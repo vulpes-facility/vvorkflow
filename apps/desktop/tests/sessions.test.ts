@@ -23,6 +23,7 @@ function recorder() {
       if (refuseAttach) throw refuseAttach
     },
     detach: async (session: string) => void sent.push(`detach ${session}`),
+    hide: async (session: string) => void sent.push(`hide ${session}`),
     write: async (session: string, data: string, binary: boolean) =>
       void sent.push(`write ${session} ${JSON.stringify(data)} ${binary}`),
     resize: async (session: string, columns: number, rows: number) =>
@@ -60,6 +61,16 @@ function terminal() {
   }
 }
 
+function pendingRequest() {
+  let resolve!: () => void
+  let reject!: (reason: Error) => void
+  const promise = new Promise<undefined>((yes, no) => {
+    resolve = () => yes(undefined)
+    reject = no
+  })
+  return { promise, resolve, reject }
+}
+
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 describe('the session hub', () => {
@@ -76,18 +87,116 @@ describe('the session hub', () => {
     expect(sent).toEqual([`attach ${info.id}`, `detach ${info.id}`])
   })
 
-  it('sends the writes and the resizes of a session in the order of the user', async () => {
+  it('keeps writes in order and combines keys while a reply is slow', async () => {
     const { requests, sent } = recorder()
+    const first = pendingRequest()
+    const write = vi
+      .spyOn(requests, 'write')
+      .mockImplementationOnce(() => first.promise)
     const session = new SessionHub(requests).session(info)
-    session.write?.('ls\r')
-    session.resize?.(100, 30)
+    session.write?.('a')
+    await flush()
+    for (const key of '한글 도 도.') session.write?.(key)
     session.write?.('\x1b[M !!', true)
+    session.write?.('\r')
+    await flush()
+    expect(write).toHaveBeenCalledTimes(1)
+    first.resolve()
     await flush()
     expect(sent).toEqual([
-      `write ${info.id} "ls\\r" false`,
-      `resize ${info.id} 100x30`,
+      `write ${info.id} "한글 도 도." false`,
       `write ${info.id} "\\u001b[M !!" true`,
+      `write ${info.id} "\\r" false`,
     ])
+  })
+
+  it('does not wait for a resize to write and sends the latest size before detach', async () => {
+    const { requests, sent } = recorder()
+    const first = pendingRequest()
+    const resize = vi
+      .spyOn(requests, 'resize')
+      .mockImplementationOnce(() => first.promise)
+    const session = new SessionHub(requests).session(info)
+    const stop = session.subscribe(terminal().sink)
+    session.resize?.(90, 30)
+    await flush()
+    for (let columns = 91; columns <= 120; columns++)
+      session.resize?.(columns, 32)
+    session.write?.('ok')
+    stop()
+    await flush()
+    expect(resize).toHaveBeenCalledTimes(1)
+    expect(sent).toEqual([`attach ${info.id}`, `write ${info.id} "ok" false`])
+    first.resolve()
+    await flush()
+    expect(sent.slice(2)).toEqual([
+      `resize ${info.id} 120x32`,
+      `detach ${info.id}`,
+    ])
+  })
+
+  for (const disconnect of [false, true]) {
+    it(`discards pending input and requires acknowledgment after ${disconnect ? 'disconnect' : 'refusal'}`, async () => {
+      const { requests } = recorder()
+      const first = pendingRequest()
+      const write = vi
+        .spyOn(requests, 'write')
+        .mockImplementationOnce(() => first.promise)
+      const hub = new SessionHub(requests)
+      const session = hub.session(info)
+      const inputError = vi.fn()
+      session.subscribe({ ...terminal().sink, inputError })
+      session.write?.('한')
+      await flush()
+      session.write?.('secret')
+      session.write?.('\r')
+      if (disconnect) hub.closed()
+      first.reject(new Error('refused'))
+      await flush()
+      expect(inputError).toHaveBeenCalledTimes(1)
+      expect(inputError).toHaveBeenCalledWith(
+        expect.stringContaining('10 bytes.'),
+      )
+      expect(inputError.mock.calls[0][0]).not.toContain('secret')
+      session.write?.('x')
+      await flush()
+      expect(write).toHaveBeenCalledTimes(1)
+      const other = vi.fn()
+      session.subscribe({ ...terminal().sink, inputError: other })
+      expect(other).toHaveBeenCalledWith(
+        expect.stringContaining('Input paused'),
+      )
+      session.resumeInput?.()
+      expect(inputError).toHaveBeenLastCalledWith(undefined)
+      session.write?.('b')
+      await flush()
+      expect(write.mock.calls.map((args) => args[1])).toEqual(['한', 'b'])
+    })
+  }
+
+  it('bounds unconfirmed input by UTF-8 size and does not send a suffix after end', async () => {
+    const { requests } = recorder()
+    const hub = new SessionHub(requests)
+    const write = vi.spyOn(requests, 'write')
+    const session = hub.session(info)
+    const inputError = vi.fn()
+    session.subscribe({ ...terminal().sink, inputError })
+    await flush()
+    session.write?.('한'.repeat(350000))
+    expect(inputError).toHaveBeenCalledWith(
+      expect.stringContaining('1050000 bytes.'),
+    )
+    session.resumeInput?.()
+    session.write?.('x')
+    hub.receive({
+      event: {
+        event: 'session.ended',
+        params: { session: info.id, exitCode: 0, signal: null },
+      },
+      size: 10,
+    })
+    await flush()
+    expect(write).not.toHaveBeenCalled()
   })
 
   it('passes the grid pixel size to the engine even when the grid stays the same', async () => {
@@ -98,6 +207,36 @@ describe('the session hub', () => {
     session.resize?.(info.columns, info.rows, pixels)
     await flush()
     expect(resize).toHaveBeenCalledWith(info.id, 80, 24, pixels)
+  })
+
+  it('assigns a reply to only one local sink and none for passive output', () => {
+    const { requests } = recorder()
+    const hub = new SessionHub(requests)
+    const session = hub.session(info)
+    const first = vi.fn()
+    const second = vi.fn()
+    const stop = session.subscribe({ ...terminal().sink, output: first })
+    session.subscribe({ ...terminal().sink, output: second })
+    const output = (passive: boolean) =>
+      hub.receive({
+        frame: {
+          kind: 'output',
+          session: info.id,
+          bytes: new Uint8Array(3),
+          passive,
+        },
+        size: 20,
+      })
+    output(false)
+    output(true)
+    stop()
+    output(false)
+    expect(first.mock.calls.map((call) => call[2])).toEqual([false, true])
+    expect(second.mock.calls.map((call) => call[2])).toEqual([
+      true,
+      true,
+      false,
+    ])
   })
 
   it('acknowledges a frame when each terminal took it', () => {
@@ -135,7 +274,36 @@ describe('the session hub', () => {
     expect(acknowledged).toEqual([26, 20])
   })
 
-  it('passes the events of a session to its terminals, and attaches again after the connection ends', async () => {
+  it('acknowledges the frames that a terminal did not take when it stops', () => {
+    const { requests, acknowledged } = recorder()
+    const hub = new SessionHub(requests)
+    const session = hub.session(info)
+    // The first terminal goes away before it takes its frames, as a
+    // disposed terminal does: it never calls `done`.
+    const gone = terminal()
+    const kept = terminal()
+    const stop = session.subscribe(gone.sink)
+    session.subscribe(kept.sink)
+    const output = (size: number) =>
+      hub.receive({
+        frame: { kind: 'output', session: info.id, bytes: new Uint8Array(3) },
+        size,
+      })
+    output(20)
+    output(30)
+    kept.takeAll()
+    expect(acknowledged).toEqual([])
+    stop()
+    expect(acknowledged).toEqual([20, 30])
+    // A late `done` of the terminal that left counts for nothing.
+    gone.takeAll()
+    output(40)
+    expect(acknowledged).toEqual([20, 30])
+    kept.takeAll()
+    expect(acknowledged).toEqual([20, 30, 40])
+  })
+
+  it('passes the events of a session to its terminals, and attaches again when the engine answers after the connection ends', async () => {
     const { requests, sent, acknowledged } = recorder()
     const hub = new SessionHub(requests)
     const session = hub.session(info)
@@ -149,7 +317,11 @@ describe('the session hub', () => {
       },
       size: 70,
     })
-    hub.receive({ event: { event: 'connection.closed', params: {} }, size: 50 })
+    // The end of the connection sends nothing; the restore attaches again.
+    hub.closed()
+    await flush()
+    expect(sent).toEqual([`attach ${info.id}`])
+    hub.restored()
     hub.receive({
       event: {
         event: 'session.ended',
@@ -163,12 +335,69 @@ describe('the session hub', () => {
       'end 0 null',
       `listener ${info.id}`,
     ])
-    expect(acknowledged).toEqual([70, 50, 80])
+    expect(acknowledged).toEqual([70, 80])
     expect(sent).toEqual([`attach ${info.id}`, `attach ${info.id}`])
     // An ended session takes no input.
     session.write?.('x')
     await flush()
     expect(sent).toHaveLength(2)
+  })
+
+  it('hides the session while none of its terminals shows, and attaches again when one shows', async () => {
+    const { requests, sent } = recorder()
+    const hub = new SessionHub(requests)
+    const session = hub.session(info)
+    const [first, second, third] = [terminal(), terminal(), terminal()]
+    session.subscribe(first.sink)
+    session.subscribe(second.sink)
+    session.setShown?.(first.sink, false)
+    await flush()
+    // The second terminal still shows.
+    expect(sent).toEqual([`attach ${info.id}`])
+    session.setShown?.(second.sink, false)
+    session.setShown?.(second.sink, false)
+    await flush()
+    expect(sent).toEqual([`attach ${info.id}`, `hide ${info.id}`])
+    // A terminal that shows brings the screen again with an attach.
+    session.setShown?.(first.sink, true)
+    await flush()
+    expect(sent).toEqual([
+      `attach ${info.id}`,
+      `hide ${info.id}`,
+      `attach ${info.id}`,
+    ])
+    // When the last terminal that shows stops, the others are hidden.
+    const stop = session.subscribe(third.sink)
+    session.setShown?.(first.sink, false)
+    await flush()
+    expect(sent).toHaveLength(3)
+    stop()
+    await flush()
+    expect(sent).toEqual([
+      `attach ${info.id}`,
+      `hide ${info.id}`,
+      `attach ${info.id}`,
+      `hide ${info.id}`,
+    ])
+  })
+
+  it('hides a hidden session again when the engine answers after the connection ends', async () => {
+    const { requests, sent } = recorder()
+    const hub = new SessionHub(requests)
+    const session = hub.session(info)
+    const hidden = terminal()
+    session.subscribe(hidden.sink)
+    session.setShown?.(hidden.sink, false)
+    await flush()
+    hub.closed()
+    hub.restored()
+    await flush()
+    expect(sent).toEqual([
+      `attach ${info.id}`,
+      `hide ${info.id}`,
+      `attach ${info.id}`,
+      `hide ${info.id}`,
+    ])
   })
 
   it('keeps a closing terminal attached until the earlier engine sends its end', async () => {
@@ -206,6 +435,54 @@ describe('the session hub', () => {
     })
     expect(ended).toEqual([info.id])
     expect(acknowledged).toEqual([80])
+  })
+
+  it('forgets a session that ended once no terminal shows it', () => {
+    const { requests } = recorder()
+    const hub = new SessionHub(requests)
+    const ended = (session: string) =>
+      hub.receive({
+        event: {
+          event: 'session.ended',
+          params: { session, exitCode: 0, signal: null },
+        },
+        size: 80,
+      })
+    // The end comes while a terminal shows it, and the terminal closes.
+    const shown = hub.session(info)
+    const unsubscribe = shown.subscribe(terminal().sink)
+    ended(info.id)
+    expect(hub.session(info)).toBe(shown)
+    unsubscribe()
+    expect(hub.session(info)).not.toBe(shown)
+    // The end of a session that no terminal shows.
+    const other = { ...info, id: '0123456789abcdef' }
+    const hidden = hub.session(other)
+    ended(other.id)
+    expect(hub.session(other)).not.toBe(hidden)
+  })
+
+  it('forgets at the restore each session that no terminal shows and the new list does not name', async () => {
+    const { requests, sent } = recorder()
+    const hub = new SessionHub(requests)
+    const at = (id: string) => ({ ...info, id })
+    // Shown, and not listed: it stays, and its attach tells if it ended.
+    const shown = hub.session(info)
+    shown.subscribe(terminal().sink)
+    // Not shown: one ended in the loss with no end event, one still runs.
+    const gone = hub.session(at('0123456789abcdef'))
+    const running = hub.session(at('fedcba9876543210'))
+    await flush()
+    sent.length = 0
+
+    hub.closed()
+    hub.restored([at('fedcba9876543210')])
+    await flush()
+
+    expect(sent).toEqual([`attach ${info.id}`])
+    expect(hub.session(info)).toBe(shown)
+    expect(hub.session(at('fedcba9876543210'))).toBe(running)
+    expect(hub.session(at('0123456789abcdef'))).not.toBe(gone)
   })
 
   it('ends a terminal whose session ended while no terminal showed it', async () => {

@@ -4,6 +4,7 @@ import {
   displayPath,
   worktreeName,
 } from '../src/pages/workbench/model/display-path'
+import { isWindowsPath } from '../src/shared/lib/display-path'
 
 describe('worktree paths', () => {
   it.each([
@@ -36,5 +37,25 @@ describe('worktree paths', () => {
     expect(childPath('C:/', 'one')).toBe('C:/one')
     expect(childPath('//?/C:/repo', 'one')).toBe('//?/C:/repo/one')
     expect(childPath('/', 'src/dir')).toBe('/src/dir')
+  })
+})
+
+describe('the system of an engine path', () => {
+  it.each([
+    ['C:\\Users\\me', true],
+    ['c:/repo', true],
+    ['\\\\?\\C:\\repo', true],
+    ['//?/c:/repo', true],
+    ['\\\\server\\share\\repo', true],
+    ['\\\\.\\pipe\\vvorkflow', true],
+    // A folder of a WSL distribution, which a Windows engine opens.
+    ['\\\\wsl.localhost\\Ubuntu\\home\\me', true],
+    ['\\\\?\\UNC\\wsl.localhost\\Ubuntu\\home\\me', true],
+    ['/Users/name/repo', false],
+    ['/tmp/a\\b', false],
+    ['//net/share', false],
+    ['', false],
+  ])('reads %s as Windows: %s', (path, windows) => {
+    expect(isWindowsPath(path)).toBe(windows)
   })
 })

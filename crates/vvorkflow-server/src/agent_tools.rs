@@ -1,7 +1,13 @@
 //! The desktop reads this local inventory. It is never exposed
 //! through a remote engine request or the workspace file API.
+mod bundle;
 pub(crate) mod codex;
+mod pager;
+pub use pager::{PagerHooks, pager_hooks};
 mod plugin;
+mod status_line;
+pub use bundle::{MAIL_VERSION, mail_plugin};
+pub use status_line::{StatusLine, status_line};
 pub(crate) mod usage;
 use plugin::Plugin;
 
@@ -21,10 +27,27 @@ pub(crate) fn program(command: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+// The engine reads or discards the output of a helper. A helper never uses
+// the console of its caller, also when a hook or the CLI starts it.
 pub(crate) fn background(path: &Path) -> tokio::process::Command {
-    let mut child = tokio::process::Command::new(path);
-    #[cfg(windows)]
-    child.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+    let mut child = tokio::process::Command::from(agent(vvorkflow_engine::process::helper(path)));
+    child
+        .kill_on_drop(true)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    child
+}
+
+// A command that the user starts in a terminal. It shares the console of
+// that terminal for its prompts, output and errors, and Ctrl+C stops it with
+// its caller.
+pub(crate) fn foreground(path: &Path) -> std::process::Command {
+    agent(vvorkflow_engine::process::in_terminal(path))
+}
+
+// An agent CLI never receives the mail credentials or the session of its
+// caller.
+fn agent(mut child: std::process::Command) -> std::process::Command {
     if let Some(home) = dirs::home_dir() {
         child.current_dir(home);
     }
@@ -38,10 +61,6 @@ pub(crate) fn background(path: &Path) -> tokio::process::Command {
     ] {
         child.env_remove(key);
     }
-    child
-        .kill_on_drop(true)
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
     child
 }
 
@@ -189,6 +208,38 @@ pub fn read_instruction(label: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The test starts itself as the child and reads its console window: the
+    // window of the caller, or none when the caller has none.
+    #[cfg(windows)]
+    #[test]
+    fn only_a_foreground_command_shares_the_console_window() {
+        const NAME: &str =
+            "agent_tools::tests::only_a_foreground_command_shares_the_console_window";
+        let window = unsafe { windows_sys::Win32::System::Console::GetConsoleWindow() } as usize;
+        if std::env::var_os("VVORKFLOW_CONSOLE_PROBE").is_some() {
+            println!("console window {window}");
+            return;
+        }
+        let probe = |mut child: std::process::Command| {
+            let output = child
+                .args(["--exact", NAME, "--nocapture", "--test-threads", "1"])
+                .env("VVORKFLOW_CONSOLE_PROBE", "1")
+                .output()
+                .unwrap();
+            let text = String::from_utf8(output.stdout).unwrap();
+            let (_, window) = text.split_once("console window ").unwrap();
+            window
+                .split_whitespace()
+                .next()
+                .unwrap()
+                .parse::<usize>()
+                .unwrap()
+        };
+        let exe = std::env::current_exe().unwrap();
+        assert_eq!(probe(foreground(&exe)), window);
+        assert_eq!(probe(background(&exe).into_std()), 0);
+    }
 
     #[test]
     fn only_read_named_instructions_and_rules() {

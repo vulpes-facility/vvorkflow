@@ -7,25 +7,46 @@ import {
   Server,
   Trash2,
 } from 'lucide-react'
-import { useContext, useState } from 'react'
-import { Button, IconButton } from '@/shared/ui'
+import { useContext, useRef, useState } from 'react'
+import { draftWarning, errorText } from '@/shared/lib'
+import { Button, DialogDescription, IconButton } from '@/shared/ui'
 import { CloseGuardContext } from '../../model/close-guard'
-import { AccessSettings, PeerPermissions } from './access-settings'
-import { PermissionNames } from './pairing'
+import { AccessSettings } from './access-settings'
+import { EngineDialog } from './engine-dialog'
+import { Grants, PermissionNames } from './pairing'
 import { AddEngine, type Method } from './add-engine'
 import type { EngineSource } from '../../model/engines'
-import type { AccessState } from '@/shared/api'
+import type { AccessState, Permission } from '@/shared/api'
 
-function message(error: unknown) {
-  return error instanceof Error ? error.message : String(error)
+const questions = {
+  use: {
+    title: 'Switch to',
+    action: 'Switch window',
+    description:
+      'Only this window will switch engines. Other windows stay connected.',
+  },
+  remove: {
+    title: 'Remove',
+    action: 'Remove engine',
+    description:
+      'This deletes the saved connection and its credential from this computer.',
+  },
+  forget: {
+    title: 'Forget',
+    action: 'Forget device',
+    description:
+      'This revokes access to this computer. To reconnect, pair the device again.',
+  },
 }
 
+type EngineAction = keyof typeof questions | 'permissions'
+
 function mailStatus(mail: AccessState['mail'], address: string) {
-  if (!mail) return 'Mail status unavailable'
-  if (!mail.active) return 'Mail idle'
+  if (!mail) return 'Pager status unavailable'
+  if (!mail.active) return 'Pager idle'
   return mail.connected.includes(address.replace(/^localhost:/, '127.0.0.1:'))
-    ? 'Mail connected'
-    : 'Mail disconnected'
+    ? 'Pager connected'
+    : 'Pager disconnected'
 }
 
 export function EngineSettings({
@@ -49,47 +70,112 @@ export function EngineSettings({
   const guard = useContext(CloseGuardContext)
   const [method, setMethod] = useState<Method>()
   const [advanced, setAdvanced] = useState(!access)
-  const [problem, setProblem] = useState<string>()
+  const [problem, setProblem] = useState<{ id: string; message: string }>()
   const [busy, setBusy] = useState(false)
-  const [editing, setEditing] = useState<string>()
+  const trigger = useRef<{ button: HTMLElement; index: number }>(null)
+  const engineList = useRef<HTMLUListElement>(null)
+  const refreshButton = useRef<HTMLButtonElement>(null)
   const [receiving, setReceiving] = useState(false)
   const [confirm, setConfirm] = useState<{
-    action: 'use' | 'remove' | 'forget'
+    open: boolean
+    action: EngineAction
+    grants?: Permission[]
     id: string | null
+    name: string
   }>()
   const [notice, setNotice] = useState<string>()
+  // A removal also deletes the local drafts: count them for the question.
+  const removing =
+    confirm?.open &&
+    (confirm.action === 'remove' || confirm.action === 'forget')
+      ? confirm.id
+      : null
+  const drafts = useQuery({
+    queryKey: ['engine-drafts', removing],
+    queryFn: () => source.drafts!(removing!),
+    enabled: !!removing && !!source.drafts,
+    gcTime: 0,
+    retry: false,
+  })
+  const counting = !!removing && !!source.drafts && drafts.isPending
+  const warning =
+    removing && source.drafts && !counting
+      ? draftWarning(drafts.isError ? null : drafts.data!, 'engine')
+      : undefined
   const blocked = busy || receiving
-  function refresh() {
-    void cache.invalidateQueries({ queryKey: ['engines'] })
-    if (access) void cache.invalidateQueries({ queryKey: ['local-access'] })
+  async function refresh() {
+    await Promise.all([
+      cache.invalidateQueries({ queryKey: ['engines'] }),
+      access && cache.invalidateQueries({ queryKey: ['local-access'] }),
+    ])
   }
-  async function apply(
-    action: 'use' | 'remove' | 'forget' | 'authorize',
-    id: string | null,
-  ) {
+  async function pick(id: string | null, button?: HTMLElement) {
+    if (!(await guard.confirmAll())) return
+    // The user can take time to answer a second question about unsaved edits.
+    if (button && (!button.isConnected || button.matches(':disabled'))) return
+    await source.pick(id)
+    clearProblem(id)
+    await refresh()
+  }
+  function clearProblem(id: string | null) {
+    setProblem((previous) => (previous?.id === id ? undefined : previous))
+  }
+  async function retry(id: string, selected: boolean) {
     if (blocked) return
-    setProblem(undefined)
+    setNotice(undefined)
     setBusy(true)
-    try {
-      if (action === 'authorize' && id !== null) {
+    const work = async () => {
+      if (selected) await pick(id)
+      else {
         await source.authorize(id)
-        refresh()
-      } else if (action === 'use') {
-        if (guard && !(await guard.confirmAll())) return
-        await source.pick(id)
-      } else if (id !== null) {
-        if (action === 'forget' && access)
-          await access.change({ action: 'forget', id: id.slice(5) })
-        else await source.remove(id)
-        refresh()
+        clearProblem(id)
+        await refresh()
       }
-    } catch (error) {
-      setProblem(message(error))
-    } finally {
-      setBusy(false)
-      setConfirm(undefined)
-      setNotice(undefined)
     }
+    await work()
+      .catch((error: unknown) => setProblem({ id, message: errorText(error) }))
+      .finally(() => setBusy(false))
+  }
+  // A switch can replace its button. A removal moves the next row to
+  // this position, or leaves the previous row at the end of the list.
+  function restoreFocus() {
+    const target = trigger.current
+    if (target?.button.isConnected && !target.button.matches(':disabled'))
+      return target.button
+    const rows = engineList.current?.children
+    const row = rows && target && rows[Math.min(target.index, rows.length - 1)]
+    if (!(row instanceof HTMLElement)) return refreshButton.current
+    return row.querySelector<HTMLButtonElement>('button:enabled') ?? row
+  }
+  // Some backups can be gone: ask the next question with the new count.
+  function refetchAndThrow(error: unknown): never {
+    void drafts.refetch()
+    throw error
+  }
+  async function apply() {
+    if (!confirm?.open || !available) return
+    const { action, id, grants } = confirm
+    if (action === 'use') await pick(id, trigger.current?.button)
+    else if (action === 'permissions') {
+      if (!access || !device || !grants) return
+      const next = await access.change({
+        action: 'update',
+        id: device.id,
+        permissions: grants,
+      })
+      cache.setQueryData(['local-access'], next)
+      return
+    } else if (id !== null) {
+      if (action === 'forget') {
+        if (!access || !device) return
+        await access
+          .change({ action: 'forget', id: device.id })
+          .catch(refetchAndThrow)
+      } else await source.remove(id).catch(refetchAndThrow)
+      clearProblem(id)
+      await refresh()
+    }
+    setNotice(undefined)
   }
   const localState = local.isError ? undefined : local.data
   const ready = !access || !!(localState?.address && localState.peers)
@@ -104,7 +190,7 @@ export function EngineSettings({
           setNotice(method === 'pair' ? 'Device paired' : 'Engine added')
           setMethod(undefined)
           setAdvanced(false)
-          refresh()
+          void refresh()
         }}
       />
     )
@@ -131,12 +217,34 @@ export function EngineSettings({
             address: device.address ? 'wss://' + device.address : '',
           }))
       : []),
-  ]
+  ].map((engine) => {
+    const device = devices.find((d) => engine.id === 'peer-' + d.id)
+    const selected = engine.id === current
+    return {
+      ...engine,
+      device,
+      selected,
+      use:
+        !selected &&
+        (!device || !!device.address) &&
+        (ready || engine.id === null),
+      forget: !selected && !!device && !!access,
+      remove: !selected && engine.id !== null && !device,
+      permissions: !!device && !!access && localState?.managed,
+    }
+  })
+  // A refresh can take away the row or change which actions it offers.
+  const target = confirm && rows.find((row) => row.id === confirm.id)
+  const device = target?.device
+  const available = !!(confirm && target?.[confirm.action] && !blocked)
+  if (confirm?.open && !available) setConfirm({ ...confirm, open: false })
+  const question =
+    confirm && confirm.action !== 'permissions'
+      ? questions[confirm.action]
+      : undefined
   const status = localState?.mail
   function start(method: Method) {
-    setProblem(undefined)
     setNotice(undefined)
-    setConfirm(undefined)
     setMethod(method)
   }
   return (
@@ -153,7 +261,7 @@ export function EngineSettings({
                 role="alert"
                 className="text-xs wrap-anywhere text-destructive"
               >
-                {message(local.error)}
+                {errorText(local.error)}
               </p>
               <Button
                 size="sm"
@@ -168,7 +276,7 @@ export function EngineSettings({
               <AccessSettings
                 access={access}
                 data={localState}
-                disabled={busy || !!confirm || !!editing || local.isFetching}
+                disabled={busy || local.isFetching}
                 onBusy={setBusy}
                 onPairing={setReceiving}
                 onConnect={() => start('pair')}
@@ -189,39 +297,56 @@ export function EngineSettings({
               {enabled ? 'Devices' : 'This window'}
             </h3>
             <IconButton
+              ref={refreshButton}
               icon={RefreshCw}
               label="Refresh connections"
               disabled={blocked || list.isFetching || local.isFetching}
-              onClick={refresh}
+              onClick={() => void refresh()}
             />
           </div>
           {list.isLoading && <p role="status">Loading engines…</p>}
           {list.error && (
             <p role="alert" className="wrap-anywhere text-destructive">
-              {message(list.error)}
+              {errorText(list.error)}
             </p>
           )}
           {list.data && (
             <ul
+              ref={engineList}
               aria-label="Engines"
               className="grid min-w-0 divide-y divide-hairline"
             >
-              {rows.map((engine) => {
+              {rows.map((engine, index) => {
                 const Icon = engine.id === null ? Laptop : Server
-                const selected = engine.id === current
+                const { selected, device } = engine
                 const unavailable =
                   engine.id !== null &&
                   list.data?.unavailableCredentials?.includes(engine.id)
                 const localVersion =
                   engine.id === null ? localState?.version : undefined
                 const release = (selected ? version : undefined) ?? localVersion
-                const device = devices.find((d) => engine.id === 'peer-' + d.id)
                 const incomingOnly = !!device && !device.address
-                const isConfirming = confirm?.id === engine.id
+                function ask(button: HTMLElement, action: EngineAction) {
+                  // In WebKit a click can focus the row. Escape can arrive
+                  // before the dialog moves focus to Cancel.
+                  button.focus({ preventScroll: true })
+                  trigger.current = { button, index }
+                  setConfirm({
+                    open: true,
+                    action,
+                    grants:
+                      action === 'permissions'
+                        ? device?.permissions
+                        : undefined,
+                    id: engine.id,
+                    name: engine.name,
+                  })
+                }
                 return (
                   <li
                     key={engine.id ?? 'local'}
-                    className="grid min-w-0 gap-2 py-2"
+                    tabIndex={-1}
+                    className="grid min-w-0 gap-2 py-2 focus-visible:outline-2 focus-visible:outline-ring"
                   >
                     <div className="flex flex-wrap items-center gap-2">
                       <Icon
@@ -257,7 +382,7 @@ export function EngineSettings({
                           (!device || device.permissions.includes('mail')) && (
                             <span className="text-xs text-muted-foreground">
                               {local.isFetching
-                                ? 'Checking mail…'
+                                ? 'Checking Pager…'
                                 : mailStatus(status, engine.address)}
                             </span>
                           )
@@ -267,14 +392,9 @@ export function EngineSettings({
                         <Button
                           size="sm"
                           variant="outline"
-                          disabled={!ready || blocked || !!editing || !!confirm}
+                          disabled={!ready || blocked}
                           aria-label={`Retry access to ${engine.name}`}
-                          onClick={() =>
-                            void apply(
-                              selected ? 'use' : 'authorize',
-                              engine.id,
-                            )
-                          }
+                          onClick={() => void retry(engine.id, selected)}
                         >
                           Retry access
                         </Button>
@@ -290,89 +410,45 @@ export function EngineSettings({
                               size="sm"
                               variant="outline"
                               aria-label={`Switch to ${engine.name}`}
-                              disabled={
-                                blocked ||
-                                !!editing ||
-                                (!ready && engine.id !== null)
-                              }
-                              onClick={() =>
-                                setConfirm({ action: 'use', id: engine.id })
+                              disabled={blocked || !engine.use}
+                              aria-haspopup="dialog"
+                              onClick={(event) =>
+                                ask(event.currentTarget, 'use')
                               }
                             >
                               Switch
                             </Button>
                           )}
-                          {engine.id !== null && (
+                          {(engine.remove || engine.forget) && (
                             <IconButton
                               icon={Trash2}
                               label={`Remove ${engine.name}`}
-                              disabled={blocked || !!editing}
-                              onClick={() =>
-                                setConfirm({
-                                  action: device ? 'forget' : 'remove',
-                                  id: engine.id,
-                                })
+                              disabled={blocked}
+                              aria-haspopup="dialog"
+                              onClick={(event) =>
+                                ask(
+                                  event.currentTarget,
+                                  engine.forget ? 'forget' : 'remove',
+                                )
                               }
                             />
                           )}
                         </div>
                       )}
                     </div>
-                    {device &&
-                      access &&
-                      localState?.managed &&
-                      !isConfirming &&
-                      (editing === device.id ? (
-                        <PeerPermissions
-                          access={access}
-                          device={device}
-                          onBusy={setBusy}
-                          onClose={() => setEditing(undefined)}
-                        />
-                      ) : (
-                        <div>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            disabled={blocked || !!confirm || !!editing}
-                            onClick={() => setEditing(device.id)}
-                          >
-                            Manage permissions
-                          </Button>
-                        </div>
-                      ))}
-                    {isConfirming && (
-                      <div className="grid gap-2 rounded-md bg-secondary p-3">
-                        <p className="text-xs wrap-anywhere">
-                          {confirm.action === 'use'
-                            ? `Use ${engine.name} in this window? Other windows stay connected.`
-                            : confirm.action === 'forget'
-                              ? `Forget ${engine.name} and revoke its access to this device?`
-                              : `Remove ${engine.name} and its saved credential from this computer?`}
-                        </p>
-                        <div className="flex flex-wrap justify-end gap-2">
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            disabled={busy}
-                            onClick={() => setConfirm(undefined)}
-                          >
-                            Cancel
-                          </Button>
-                          <Button
-                            size="sm"
-                            disabled={blocked || !!editing}
-                            onClick={() =>
-                              void apply(confirm.action, confirm.id)
-                            }
-                          >
-                            {confirm.action === 'use'
-                              ? 'Switch window'
-                              : confirm.action === 'forget'
-                                ? 'Forget device'
-                                : 'Remove engine'}
-                          </Button>
-                        </div>
+                    {engine.permissions && (
+                      <div>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-haspopup="dialog"
+                          disabled={blocked}
+                          onClick={(event) =>
+                            ask(event.currentTarget, 'permissions')
+                          }
+                        >
+                          Manage permissions
+                        </Button>
                       </div>
                     )}
                   </li>
@@ -382,12 +458,12 @@ export function EngineSettings({
           )}
           {ready && status && !status.active && rows.length > 1 && (
             <p className="text-xs text-muted-foreground">
-              Mail connects when a local agent registers.
+              Pager connects when a local agent registers.
             </p>
           )}
           {problem && (
             <p role="alert" className="text-xs wrap-anywhere text-destructive">
-              {problem}
+              {problem.message}
             </p>
           )}
           {notice && (
@@ -401,7 +477,7 @@ export function EngineSettings({
                 size="sm"
                 variant="ghost"
                 aria-expanded={advanced}
-                disabled={blocked || !!editing}
+                disabled={blocked}
                 onClick={() => setAdvanced(!advanced)}
               >
                 Advanced
@@ -418,7 +494,7 @@ export function EngineSettings({
               <Button
                 variant="outline"
                 size="sm"
-                disabled={blocked || !!editing}
+                disabled={blocked}
                 onClick={() => start('certificate')}
               >
                 Device certificate
@@ -426,7 +502,7 @@ export function EngineSettings({
               <Button
                 variant="outline"
                 size="sm"
-                disabled={blocked || !!editing}
+                disabled={blocked}
                 onClick={() => start('token')}
               >
                 Local forward
@@ -434,6 +510,52 @@ export function EngineSettings({
             </div>
           )}
         </section>
+      )}
+      {confirm && (
+        <EngineDialog
+          open={confirm.open}
+          disabled={
+            counting ||
+            (confirm.grants &&
+              (device?.clientOnly
+                ? !confirm.grants.includes('files.read')
+                : !device?.address && !confirm.grants.length))
+          }
+          title={
+            question
+              ? `${question.title} ${confirm.name}?`
+              : `Manage permissions for ${confirm.name}`
+          }
+          action={question?.action ?? 'Save permissions'}
+          destructive={
+            confirm.action === 'forget' || confirm.action === 'remove'
+          }
+          onSubmit={apply}
+          onClose={() => setConfirm({ ...confirm, open: false })}
+          finalFocus={restoreFocus}
+        >
+          {question ? (
+            <DialogDescription>
+              {warning
+                ? `${question.description} ${warning}`
+                : question.description}
+            </DialogDescription>
+          ) : (
+            confirm.grants &&
+            device && (
+              <>
+                <Grants
+                  clientOnly={device.clientOnly}
+                  value={confirm.grants}
+                  change={(grants) => setConfirm({ ...confirm, grants })}
+                />
+                <DialogDescription className="text-xs wrap-anywhere select-text">
+                  SHA-256 <span className="block font-mono">{device.id}</span>
+                </DialogDescription>
+              </>
+            )
+          )}
+        </EngineDialog>
       )}
     </div>
   )

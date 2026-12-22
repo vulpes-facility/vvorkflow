@@ -9,23 +9,23 @@ import { cn, type Platform } from '@/shared/lib'
 import {
   Button,
   Dialog,
+  focusOrigin,
   DialogContent,
   DialogTitle,
   Shortcut,
 } from '@/shared/ui'
-import { matchCommands, type Command } from '../../model/commands'
+import {
+  matchChoices,
+  matchCommands,
+  type Choice,
+  type Command,
+} from '../../model/commands'
 
 interface FilePicker {
   source: string
   worktrees: string[]
   list: NonNullable<ExplorerSource['searchFiles']>
   open: (worktree: string, path: string) => void
-}
-
-interface Choice {
-  id: string
-  name: string
-  aliases?: readonly string[]
 }
 
 interface Choices {
@@ -89,24 +89,6 @@ export function ChoiceButton({
   )
 }
 
-function matchChoices({ options, choose }: Choices, text: string): Command[] {
-  const query = text.trim().toLowerCase()
-  const words = query.split(/\s+/)
-  const exact: Choice[] = []
-  const matches: Choice[] = []
-  for (const option of options) {
-    const name = option.name.toLowerCase()
-    if (query && (name === query || option.aliases?.includes(query)))
-      exact.push(option)
-    else if (words.every((word) => name.includes(word))) matches.push(option)
-  }
-  return [...exact, ...matches].map(({ id, name }) => ({
-    id,
-    name,
-    run: () => choose(id),
-  }))
-}
-
 /**
  * The command palette (`docs/architecture.md`, "Tools", "Command palette"):
  * a combobox that filters the commands of the window, with the focus in the
@@ -129,6 +111,14 @@ export function CommandPalette({ source, onClose }: CommandPaletteProps) {
       <DialogContent
         showCloseButton={false}
         className="top-[12%] translate-y-0 gap-0 p-0 sm:max-w-lg"
+        onFocus={(event) => {
+          // Base UI can refocus the popup one frame after the previous
+          // combobox unmounts. The new combobox owns the keyboard.
+          if (event.target === event.currentTarget)
+            event.currentTarget
+              .querySelector<HTMLInputElement>('[role="combobox"]')
+              ?.focus()
+        }}
         finalFocus={() => {
           // As Base UI does for `true`, a focus that a command moved out of
           // the palette stays there.
@@ -224,7 +214,11 @@ function Palette({
           run: () => source.files.open(worktree, path),
         }))
       : 'choices' in source
-        ? matchChoices(source.choices, text)
+        ? matchChoices(source.choices.options, text).map(({ id, name }) => ({
+            id,
+            name,
+            run: () => source.choices.choose(id),
+          }))
         : matchCommands(source.commands, text)
   const title = choices?.label ?? (files ? 'Quick Open' : 'Commands')
   const current = Math.min(active, shown.length - 1)
@@ -237,7 +231,7 @@ function Palette({
   // as the element to give the focus back to, so the palette keeps the
   // element before for `finalFocus`.
   useEffect(() => {
-    const active = document.activeElement
+    const active = focusOrigin()
     // A command can reopen this palette for a choice before the closing
     // dialog has returned focus. Keep the original control across that step.
     if (

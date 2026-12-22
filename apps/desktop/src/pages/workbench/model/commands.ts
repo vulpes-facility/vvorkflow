@@ -8,9 +8,6 @@ export interface Command {
   run: () => void
 }
 
-/** The shortcut that opens the command palette; `F1` opens it too. */
-export const COMMAND_PALETTE_SHORTCUT = 'mod+shift+p'
-
 const wordsOf = (text: string) =>
   text
     .toLowerCase()
@@ -27,6 +24,40 @@ export function matchCommands(commands: Command[], text: string): Command[] {
     const words = wordsOf(command.name)
     return wanted.every((part) => words.some((word) => word.startsWith(part)))
   })
+}
+
+/** A choice of a list in the command palette, such as a language mode. */
+export interface Choice {
+  id: string
+  name: string
+  /** The other names of the choice, such as the extensions of a language. */
+  aliases?: readonly string[]
+}
+
+/**
+ * The choices whose name or alias is `text`, and then the choices whose names
+ * have each word of `text`, in their order. The letter case does not count.
+ */
+export function matchChoices<T extends Choice>(
+  options: readonly T[],
+  text: string,
+): T[] {
+  const query = text.trim().toLowerCase()
+  const words = query.split(/\s+/)
+  const exact: T[] = []
+  const matches: T[] = []
+  for (const option of options) {
+    const name = option.name.toLowerCase()
+    if (
+      query &&
+      [name, ...(option.aliases ?? [])].some(
+        (alias) => alias.toLowerCase() === query,
+      )
+    )
+      exact.push(option)
+    else if (words.every((word) => name.includes(word))) matches.push(option)
+  }
+  return [...exact, ...matches]
 }
 
 /** Recheck availability when an input runs, including after a palette closes. */

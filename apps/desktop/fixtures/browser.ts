@@ -6,6 +6,12 @@ declare global {
   interface Window {
     /** The calls of the browser of the story, in their order. */
     browserCalls?: string[]
+    /**
+     * Set by a test: each open waits until the test calls
+     * `releaseBrowserOpens`, and then records `opened` with its URL.
+     */
+    holdBrowserOpens?: boolean
+    releaseBrowserOpens?: () => void
   }
 }
 
@@ -32,8 +38,19 @@ export function sampleBrowser(): BrowserSource {
     open: (id, address, bounds) => {
       const url = urlOf(address)
       record(`open ${url} ${bounds.width > 0 && bounds.height > 0}`)
-      tell(id, url)
-      return Promise.resolve()
+      if (!window.holdBrowserOpens) {
+        tell(id, url)
+        return Promise.resolve()
+      }
+      return new Promise((resolve) => {
+        const earlier = window.releaseBrowserOpens
+        window.releaseBrowserOpens = () => {
+          earlier?.()
+          record(`opened ${url}`)
+          tell(id, url)
+          resolve()
+        }
+      })
     },
     place: (_id, _bounds, visible) => {
       record(`place ${visible}`)

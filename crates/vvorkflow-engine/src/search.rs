@@ -128,7 +128,7 @@ impl Filter {
 }
 
 /// The files of a plain folder, through its handle, sorted, with no `.git`
-/// entry and no symbolic link. Returns whether the folder has more than
+/// entry in any letter case and no symbolic link. Returns whether the folder has more than
 /// [`FILES_LIMIT`] files, which are left out.
 pub fn plain_files(dir: &Dir, filter: &Filter) -> (Vec<String>, bool) {
     let mut files = Vec::new();
@@ -144,7 +144,7 @@ pub fn plain_files(dir: &Dir, filter: &Filter) -> (Vec<String>, bool) {
             let Ok(name) = entry.file_name().into_string() else {
                 continue;
             };
-            if name == ".git" {
+            if crate::files::is_git_name(name.as_ref()) {
                 continue;
             }
             let path = if folder.is_empty() {

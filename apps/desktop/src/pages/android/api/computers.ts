@@ -1,11 +1,17 @@
 import { Channel, invoke } from '@tauri-apps/api/core'
 import { z } from 'zod'
 import {
+  hello,
   openStream,
+  Recovery,
   routeStream,
   SessionHub,
+  unreachable,
   WorktreeWatch,
+  WorkspaceWatch,
   welcomeSchema,
+  type RecoveryPart,
+  type Welcome,
 } from '@/shared/api'
 
 const pc = z.object({
@@ -32,30 +38,114 @@ export async function pair(
 export function decide(attempt: string, approve: boolean) {
   return invoke<void>('pc_decide', { attempt, approve })
 }
+/** Forgets a PC with its local workspace backups. */
 export function forget(id: string) {
   return invoke<void>('pc_forget', { id })
+}
+/** The unsaved drafts that forgetting a PC deletes. Deletes nothing. */
+export function draftCount(id: string) {
+  return invoke<number>('pc_drafts', { id })
 }
 export function disconnect() {
   return invoke<void>('pc_disconnect')
 }
-export async function resume() {
-  return welcomeSchema.parse(await invoke('pc_resume'))
+/**
+ * Opens the connection to the PC again, which ends the earlier one with
+ * `connection.closed`. The probe of the recovery then tells the result, so
+ * the answer of the app core here is not read.
+ */
+export function resume() {
+  invoke('pc_resume').catch(() => {})
+}
+
+/** What the last probe found: the answer of the PC, or its refusal. */
+export interface LinkState {
+  readonly welcome: Welcome
+  /** The refusal of the last probe, such as for a revoked trust. */
+  readonly refused?: unknown
+}
+
+/**
+ * The link to the PC. `hello` is the probe of the one recovery, as it is the
+ * check of the connection of the app, and the link keeps its answer, so that
+ * the page reads the permissions and a refusal of the PC in one place.
+ */
+class Link implements RecoveryPart {
+  private state: LinkState
+  private readonly listeners = new Set<() => void>()
+  private readonly restorers = new Set<() => void>()
+
+  constructor(welcome: Welcome) {
+    this.state = { welcome }
+  }
+
+  /** For `useSyncExternalStore`: tells each change of the state. */
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+
+  snapshot = () => this.state
+
+  /**
+   * Calls `restore` after each probe that reaches the PC.
+   *
+   * @returns The end of the subscription.
+   */
+  onRestored = (restore: () => void) => {
+    this.restorers.add(restore)
+    return () => {
+      this.restorers.delete(restore)
+    }
+  }
+
+  /** The probe of the recovery. A probe that cannot reach the PC clears a refusal. */
+  probe = async () => {
+    try {
+      this.set({ welcome: await hello() })
+    } catch (error) {
+      if (!unreachable(error))
+        this.set({ welcome: this.state.welcome, refused: error })
+      else if (this.state.refused !== undefined)
+        this.set({ welcome: this.state.welcome })
+      throw error
+    }
+  }
+
+  restored = () => {
+    for (const restore of this.restorers) restore()
+  }
+
+  private set(state: LinkState) {
+    this.state = state
+    for (const listener of this.listeners) listener()
+  }
 }
 
 export async function connect(computer: Computer) {
   const reply = await invoke('pc_connect', { id: computer.id })
   const hub = new SessionHub()
   const watch = new WorktreeWatch()
-  const route = routeStream(hub, watch)
-  const events = new EventTarget()
+  const workspaceWatch = new WorkspaceWatch()
   try {
-    const welcome = welcomeSchema.parse(reply)
-    await openStream((message) => {
-      if ('event' in message && message.event.event === 'connection.closed')
-        events.dispatchEvent(new Event('closed'))
-      route(message)
-    })
-    return { computer, hub, watch, events, welcome }
+    const link = new Link(welcomeSchema.parse(reply))
+    const recovery = new Recovery(link.probe, [
+      watch,
+      hub,
+      { restored: workspaceWatch.changed },
+      link,
+    ])
+    await openStream(
+      routeStream({
+        hub,
+        watch,
+        recovery,
+        workspaceChanged: workspaceWatch.changed,
+      }),
+    )
+    return { computer, hub, watch, workspaceWatch, recovery, link }
   } catch (e) {
     await disconnect()
     throw e

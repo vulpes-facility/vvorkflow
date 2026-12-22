@@ -9,16 +9,16 @@ The [desktop release](https://github.com/vulpes-facility/vvorkflow/releases/tag/
 [Version 0.12.1](https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.12.1) corrects a late Codex notice after the last acknowledgment.\
 The Android client is a developer preview.
 
-| Step | Scope | Status |
-| --- | --- | --- |
-| [M29 Agent plugins](#settings-and-agent-requirements) | Register Claude Code, Codex and Antigravity from a workspace terminal. | In testing |
-| [M30 Cross-engine mail](#settings-and-agent-requirements) | Exchange mail across workspaces on trusted engines. | Done |
-| [M31 Direct access](architecture/peers.md#direct-remote-access-m31) | Connect over WSS with device authentication and permissions on a network the owner controls. | In testing |
-| [M32 Agent usage](#agent-usage-m32) | Show the remaining allowance and the next reset for each supported agent in the Agents tab. | Done |
-| [M33 Mail distribution](#m33-mail-distribution) | Use the organization marketplace and keep one skill for all three agents. | Published, in testing |
-| [M34 Workspace windows](#m34-workspace-windows) | Open more than one workspace in separate native windows. | Done |
-| [M35 Peer connections](#m35-peer-connections) | Control all remote connections with one switch and grant access independently. | In testing |
-| [M36 Android](#m36-android) | Use PC workspaces, files and terminals from Android. | Preview, in testing |
+| Step                                                                | Scope                                                                                        | Status                |
+| ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | --------------------- |
+| [M29 Agent plugins](#settings-and-agent-requirements)               | Register Claude Code, Codex and Antigravity from a workspace terminal.                       | In testing            |
+| [M30 Cross-engine mail](#settings-and-agent-requirements)           | Exchange mail across workspaces on trusted engines.                                          | Done                  |
+| [M31 Direct access](architecture/peers.md#direct-remote-access-m31) | Connect over WSS with device authentication and permissions on a network the owner controls. | In testing            |
+| [M32 Agent usage](#agent-usage-m32)                                 | Show the remaining allowance and the next reset for each supported agent in the Agents tab.  | Done                  |
+| [M33 Pager distribution](#m33-pager-distribution)                   | Use the organization marketplace and keep one skill for all three agents.                    | Published, in testing |
+| [M34 Workspace windows](#m34-workspace-windows)                     | Open more than one workspace in separate native windows.                                     | Done                  |
+| [M35 Peer connections](#m35-peer-connections)                       | Control all remote connections with one switch and grant access independently.               | In testing            |
+| [M36 Android](#m36-android)                                         | Use PC workspaces, files and terminals from Android.                                         | Preview, in testing   |
 
 The remaining checks cover [agent registration](#settings-and-agent-requirements), [notices in Antigravity](#m33-mail-distribution), [pairing a Mac and a Windows PC](#m35-peer-connections) and [a physical Android phone](#m36-android).
 
@@ -31,21 +31,21 @@ On macOS, the engines from the published apps kept the terminal tab, session ID 
 The macOS check also passed for a direct update from 0.11.0 to 0.12.1.\
 Use a new workspace terminal to start a run on the updated engine.
 
-### M33 Mail distribution
+### M33 Pager distribution
 
-- The public `vulpes` marketplace MUST reference the plugin in this repository.\
+- Each IDE package MUST include its own mail plugin.\
   Each agent MUST load a single copy of the skill.\
   Limit the shared skill to commands, arguments, results and the steps to use them.\
-  Keep [installation and updates](../README.md#install-the-workspace-mail-plugin) in the app and README.\
-  See [workspace mail](architecture/mail.md#workspace-mail) for registration and delivery.
-- **Agents** MUST show the installed version and one **Install** or **Uninstall** button per agent.\
-  The button MUST run that agent's own command in a new local terminal.\
+  Keep [installation and updates](../README.md#install-the-pager-plugin) in the app and README.\
+  See [workspace messages](architecture/mail.md#workspace-messages) for registration and delivery.
+- **Agents** MUST show the installed version and the actions to install, switch or remove the plugin.\
+  Each action MUST run the bundled CLI in a new local terminal.\
   The app MUST NOT approve hooks, install a separate skill or automatically replace a previous registration.
 - Validate upgrades from the previous marketplace on macOS and Windows.\
   Verify that a changed skill invalidates the build cache and requires a version change for each agent.\
   Check registration, notices during long tasks, acknowledgment and cleanup for each supported host.
 
-The [public catalog](https://github.com/vulpes-facility/agent-plugins/blob/main/.claude-plugin/marketplace.json) points to the plugin on `main`.\
+The [public catalog](https://github.com/vulpes-facility/agent-plugins/blob/main/.claude-plugin/marketplace.json) keeps the old plugin for existing installations.\
 Tests in separate macOS and Windows profiles covered a new installation and an upgrade for all three agents.\
 Each profile had one active copy after the upgrade.\
 On both systems, updating the Codex mail plugin left the other installed plugin and its files unchanged.
@@ -89,7 +89,7 @@ They covered pairing from either side, separate permissions, one mail route, rev
 Engines on a Mac and a Windows PC exchanged workspace mail before the protocol 12 update.\
 The end-to-end check with protocol 12 on both computers is still open for M31 and M35.
 
-For this check, [pair the Mac and Windows PC](../README.md#pair-two-computers) with only **Agent mail** on both sides.\
+For this check, [pair the Mac and Windows PC](../README.md#pair-two-computers) with only **Pager** on both sides.\
 Send one message in each direction from different workspaces.\
 Confirm that each message arrives once and that neither peer can use the other computer's files or terminals.\
 Turn **Remote connections** off and on again on one computer.\
@@ -116,36 +116,36 @@ Before a mobile release, repeat the connection, keyboard and recovery checks on 
 
 ## Existing milestones
 
-| Step | Scope | Status |
-| --- | --- | --- |
-| M1 Shell | The design tokens, the window shell, accessibility, the tabs and the menus, and the icon. | Done |
-| M2 Engine base | The protocol, the roots, the folders, git, and the Explorer on real folders. | Done |
-| M3 Engine process | The protocol envelope with the version check, the projects root and the project list, the engine as a daemon, and the local socket. | Done |
-| M4 Terminals | The sessions of the engine: the pseudo-terminal, the screen state, attach and detach, and the terminal tabs on real sessions. | Done |
-| M5 Editor and viewers | Open, edit, and save files, the diff, the Markdown preview, the media viewer, the file watch, and the Explorer menus. | Done |
-| M6 Remote | The headless install of `vvorkflow-server`, WebSocket, the token, and the connection manager. | Done |
-| M7 Tools | Search, the command palette, the settings, and the browser panel. | Done |
-| M8 Release | Signing, updates, the packages of each platform, and the checks on macOS and Windows. | Done |
-| M9 Workspaces | The workspaces with their tabs and their settings, the project settings, and the engines of two versions at the same time, so that an update ends no session. | Done |
-| M10 Explorer actions | [Open a file in its default app and show a file or folder in the system file manager](architecture/files.md#external-apps-and-file-managers). | Done |
-| M11 Workspace lifetime | [Workspace backups](architecture/workspaces.md#workspace-backups), draft recovery, tab layout, isolated search and terminal sessions across workspace changes. | Done |
-| M12 Markdown and keys | Live Markdown preview, split view, code block colors and configurable shortcuts. | Done |
-| M13 Editor languages | Language detection, manual selection and file associations. | Done |
-| M14 PDF | Read PDF files in a tab with navigation, zoom and text search. | Done |
-| M15 Office | View presentations, documents and spreadsheets in read-only tabs. | Done |
-| M16 Quick Open | Find and open a file by name or path in the current workspace. | Done |
-| M17 Advanced search | Filter files, search across lines and replace confirmed matches. | Done |
-| M18 Source Control | Review changes and history, stage, unstage and commit. Show the current branch and line attribution. | Done |
-| M19 Git review | Open working and staged diffs in editor tabs and browse recent commits in Source Control. | Done |
-| M20 Partial staging | Stage or unstage selected lines and hunks and inspect changes from the editor gutter. | Done |
-| M21 Line history | Navigate from inline blame to commit details, line history and file revisions. | Done |
-| M22 Commit graph | Explore branches, merges, commit details and comparisons across revisions. | Done |
-| M23 Git operations | Use external Git tools to manage branches, create or remove worktrees, fetch, pull, push, sync, and manage remotes, stashes and tags. | External |
-| M24 Linked worktrees | Detect linked checkouts, group approved paths in Explorer and keep nested checkouts separate in Search and file watches. | Done |
-| M25 Workspace mail | Deliver messages between active Claude Code, Codex and Antigravity runs in one workspace on one engine. | Done |
-| M26 Settings layout | Group settings by category, search across categories and show which terminal profile each layer inherits. | Done |
-| M27 Agents tab | Find Claude Code, Codex and Antigravity on the active engine and configure them in Settings > Harnesses. | Done |
-| M28 Agent files | Find and edit agent instructions and configuration files in the active workspace. | Done |
+| Step                   | Scope                                                                                                                                                          | Status   |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| M1 Shell               | The design tokens, the window shell, accessibility, the tabs and the menus, and the icon.                                                                      | Done     |
+| M2 Engine base         | The protocol, the roots, the folders, git, and the Explorer on real folders.                                                                                   | Done     |
+| M3 Engine process      | The protocol envelope with the version check, the projects root and the project list, the engine as a daemon, and the local socket.                            | Done     |
+| M4 Terminals           | The sessions of the engine: the pseudo-terminal, the screen state, attach and detach, and the terminal tabs on real sessions.                                  | Done     |
+| M5 Editor and viewers  | Open, edit, and save files, the diff, the Markdown preview, the media viewer, the file watch, and the Explorer menus.                                          | Done     |
+| M6 Remote              | The headless install of `vvorkflow-server`, WebSocket, the token, and the connection manager.                                                                  | Done     |
+| M7 Tools               | Search, the command palette, the settings, and the browser panel.                                                                                              | Done     |
+| M8 Release             | Signing, updates, the packages of each platform, and the checks on macOS and Windows.                                                                          | Done     |
+| M9 Workspaces          | The workspaces with their tabs and their settings, the project settings, and the engines of two versions at the same time, so that an update ends no session.  | Done     |
+| M10 Explorer actions   | [Open a file in its default app and show a file or folder in the system file manager](architecture/files.md#external-apps-and-file-managers).                  | Done     |
+| M11 Workspace lifetime | [Workspace backups](architecture/workspaces.md#workspace-backups), draft recovery, tab layout, isolated search and terminal sessions across workspace changes. | Done     |
+| M12 Markdown and keys  | Live Markdown preview, split view, code block colors and configurable shortcuts.                                                                               | Done     |
+| M13 Editor languages   | Language detection, manual selection and file associations.                                                                                                    | Done     |
+| M14 PDF                | Read PDF files in a tab with navigation, zoom and text search.                                                                                                 | Done     |
+| M15 Office             | View presentations, documents and spreadsheets in read-only tabs.                                                                                              | Done     |
+| M16 Quick Open         | Find and open a file by name or path in the current workspace.                                                                                                 | Done     |
+| M17 Advanced search    | Filter files, search across lines and replace confirmed matches.                                                                                               | Done     |
+| M18 Source Control     | Review changes and history, stage, unstage and commit. Show the current branch and line attribution.                                                           | Done     |
+| M19 Git review         | Open working and staged diffs in editor tabs and browse recent commits in Source Control.                                                                      | Done     |
+| M20 Partial staging    | Stage or unstage selected lines and hunks and inspect changes from the editor gutter.                                                                          | Done     |
+| M21 Line history       | Navigate from inline blame to commit details, line history and file revisions.                                                                                 | Done     |
+| M22 Commit graph       | Explore branches, merges, commit details and comparisons across revisions.                                                                                     | Done     |
+| M23 Git operations     | Use external Git tools to manage branches, create or remove worktrees, fetch, pull, push, sync, and manage remotes, stashes and tags.                          | External |
+| M24 Linked worktrees   | Detect linked checkouts, group approved paths in Explorer and keep nested checkouts separate in Search and file watches.                                       | Done     |
+| M25 Workspace mail     | Deliver messages between active Claude Code, Codex and Antigravity runs in one workspace on one engine.                                                        | Done     |
+| M26 Settings layout    | Group settings by category, search across categories and show which terminal profile each layer inherits.                                                      | Done     |
+| M27 Agents tab         | Find Claude Code, Codex and Antigravity on the active engine and configure them in Settings > Agents.                                                          | Done     |
+| M28 Agent files        | Find and edit agent instructions and configuration files in the active workspace.                                                                              | Done     |
 
 ## Agent usage (M32)
 
@@ -170,7 +170,7 @@ The browser checks include an empty allowance, missing data, a stale snapshot an
 
 ## Settings and agent requirements
 
-Version 0.8.0 includes [workspace mail](architecture/mail.md#workspace-mail) through the CLI (M25).\
+Version 0.8.0 includes [workspace messages](architecture/mail.md#workspace-messages) through the CLI (M25).\
 Version 0.9.0 includes M26 through M28.
 
 The following checks used separate profiles and local test models.
@@ -192,29 +192,29 @@ Before plugin 1.5.0, Codex on the tested Mac registered with `--no-daemon` and f
 A [shared Codex server](https://github.com/openai/codex/issues/64518) can use the environment of a different terminal.\
 The 1.6.0 integration tests cover missing and stale terminal variables, three runs in two terminals in the same folder, ID prefixes, generated retry keys and the shared inbox.\
 Check the new registration flow on macOS and Windows with the default daemon and Remote Control.\
-See [the launch instructions](../README.md#install-the-workspace-mail-plugin) for this case.
+See [the launch instructions](../README.md#install-the-pager-plugin) for this case.
 
 - **M26** The [Settings tab](architecture/workbench.md#settings) MUST support category selection and search in both wide and narrow layouts.\
   Filtering MUST preserve unfinished input.\
   Each workspace or project that inherits a terminal profile MUST show the profile and its source.
 - **M27** The Agents tab in the activity bar MUST show which supported programs the active engine can find.\
-  The user MUST be able to change the command and arguments for each program in **Settings > Harnesses**.\
+  The user MUST be able to change the command and arguments for each program in **Settings > Agents**.\
   Opening the tab MUST NOT start an agent.
 - **M28** The user MUST be able to see the project and path of each agent file, including `CLAUDE.md` and `AGENTS.md`.\
   Selecting a project file MUST open it in the existing editor with the usual save and draft recovery rules.
 - **M29** After plugin setup, a normal launch of `claude`, `codex` or `agy` in a workspace terminal MUST register a distinct run without an MCP server.\
   The plugin MUST use the engine CLI for mail and the agent's hooks or monitor for events.\
-  The plugins MUST share the [mail skill](../plugins/vvorkflow-mail/skills/vvorkflow-mail/SKILL.md).\
+  The plugins MUST share the [mail skill](../crates/vvorkflow-server/mail/skills/vpager/SKILL.md).\
   A catalog MUST reference this source. It MUST NOT install another copy alongside the plugin.\
   Ending the run or its bound terminal MUST remove its registration without disrupting agents in other terminals.\
   Launch from the Agents tab is optional. The mail CLI MUST NOT launch a harness.
-- **M30** The engine MUST automatically register active mail listeners on [trusted engines](architecture/mail.md#mail-between-engines) without a workspace invitation.\
+- **M30** The engine MUST automatically register active mail listeners on [trusted engines](architecture/mail.md#pager-between-engines) without a workspace invitation.\
   For example, an agent in a macOS workspace can send mail to a Windows workspace on a registered engine for testing.\
   Matching workspace names, paths or Git remotes MUST NOT grant access.\
   Removing a saved engine MUST prevent further deliveries through that connection.\
   Delivery MUST preserve run IDs, retry keys, acknowledgments and event notifications.\
   A retry MUST NOT redirect a message to a replacement run.\
-  The [Mail view](architecture/workbench.md#mail-view) MUST let the owner inspect current registrations and recent deliveries without consuming an agent's mail.
+  The [Pager view](architecture/workbench.md#pager-view) MUST let the owner inspect current registrations and the history of each agent and room without consuming an agent's messages.
 
 The Agents tab does not include enable switches, session management or task coordination.\
 The [terminal session](architecture/terminals.md#terminal-sessions) determines how long an agent can run.
@@ -236,7 +236,7 @@ The [terminal session](architecture/terminals.md#terminal-sessions) determines h
 - The workspace MUST restore language overrides and the page, scroll position and zoom of an open viewer where applicable.
 
 In a Markdown tab, Ctrl+Shift+V opens the preview and returns to the source from the preview.\
-The file tab menu also has **Preview to the side**.\
+The file tab menu also has **Open Markdown preview to the side**.\
 In **Settings**, select **Hotkeys** and search for a command or key combination.\
 Focus the hotkey field in the command's row and press the keys.\
 The app keeps the overrides in `settings.json`.\

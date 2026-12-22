@@ -2,6 +2,8 @@ import { useEffect, useRef } from 'react'
 import type { Menu } from '@/shared/api'
 import { formatShortcut, type Platform } from '@/shared/lib'
 import {
+  closeMenus,
+  focusOrigin,
   Menubar,
   MenubarContent,
   MenubarItem,
@@ -9,8 +11,8 @@ import {
   MenubarSeparator,
   MenubarTrigger,
 } from '@/shared/ui'
-import { commandKey, hasModal } from '../../model/command-input'
-import { runEditAction } from './edit-action'
+import { keyOwner } from '../../model/command-input'
+import { runEditAction } from '../edit-action'
 
 interface MenuBarProps {
   menus: Menu[]
@@ -21,20 +23,36 @@ interface MenuBarProps {
 /**
  * The menu bar of the title bar on Windows and Linux. `F10`, or `Alt`
  * pressed and released alone, gives it the focus, and Escape gives the focus
- * back to the element that had it before, where the edit items act. A
- * terminal keeps `F10` for its program.
+ * back to the element that had it before, where the edit items act. In the
+ * menu bar, these keys give the focus back too, and in an open menu, they
+ * close the menu, which gives the focus back. A terminal and a dialog keep
+ * them, by the rule of `keyOwner`.
  */
 export function MenuBar({ menus, platform, onCommand }: MenuBarProps) {
   const root = useRef<HTMLDivElement>(null)
   const before = useRef<Element | null>(null)
+  const escape = useRef(false)
   const remember = () => {
-    const active = document.activeElement
-    if (!root.current?.contains(active)) before.current = active
+    const active = focusOrigin()
+    // The popup is in a portal outside the menu bar.
+    if (
+      !root.current?.contains(active) &&
+      !active?.closest('[data-slot="menubar-content"]')
+    )
+      before.current = active
   }
   const back = () =>
-    before.current instanceof HTMLElement && before.current.isConnected
+    before.current instanceof HTMLElement &&
+    before.current !== document.body &&
+    before.current.isConnected
       ? before.current
       : true
+  // The focus leaves the menu bar for the element that had it before.
+  const leave = (target: EventTarget | null) => {
+    const focus = back()
+    if (focus !== true) focus.focus()
+    else if (target instanceof HTMLElement) target.blur()
+  }
 
   useEffect(() => {
     const enter = () => {
@@ -44,25 +62,26 @@ export function MenuBar({ menus, platform, onCommand }: MenuBarProps) {
         ?.focus()
     }
     const plain = (event: KeyboardEvent) =>
-      !event.ctrlKey &&
-      !event.shiftKey &&
-      !event.metaKey &&
-      commandKey(event) &&
-      !hasModal() &&
-      !(event.target instanceof Element && event.target.closest('.xterm'))
+      !event.ctrlKey && !event.shiftKey && !event.metaKey
+    // The window gives the focus to the menu bar. As in the menus of
+    // Windows and GTK, the menu bar gives the focus back, and an open menu
+    // closes and gives the focus back.
+    const act = (event: KeyboardEvent) => {
+      const owner = keyOwner(event, platform)
+      if (!owner) return
+      event.preventDefault()
+      if (owner === 'window') enter()
+      else if (owner === 'menubar') leave(event.target)
+      else closeMenus()
+    }
     let altAlone = false
     const down = (event: KeyboardEvent) => {
-      altAlone = event.key === 'Alt' && plain(event)
-      if (event.key === 'F10' && !event.altKey && plain(event)) {
-        event.preventDefault()
-        enter()
-      }
+      altAlone =
+        event.key === 'Alt' && plain(event) && !!keyOwner(event, platform)
+      if (event.key === 'F10' && !event.altKey && plain(event)) act(event)
     }
     const up = (event: KeyboardEvent) => {
-      if (event.key === 'Alt' && altAlone && plain(event)) {
-        event.preventDefault()
-        enter()
-      }
+      if (event.key === 'Alt' && altAlone && plain(event)) act(event)
       altAlone = false
     }
     window.addEventListener('keydown', down)
@@ -71,7 +90,7 @@ export function MenuBar({ menus, platform, onCommand }: MenuBarProps) {
       window.removeEventListener('keydown', down)
       window.removeEventListener('keyup', up)
     }
-  }, [])
+  }, [platform])
 
   return (
     <Menubar
@@ -86,17 +105,21 @@ export function MenuBar({ menus, platform, onCommand }: MenuBarProps) {
           !target.matches('[data-slot="menubar-trigger"]')
         )
           return
-        const focus = back()
-        if (focus !== true) focus.focus()
-        else if (target instanceof HTMLElement) target.blur()
+        leave(target)
       }}
     >
       {menus.map((menu) => (
-        <MenubarMenu key={menu.label}>
+        <MenubarMenu
+          key={menu.label}
+          onOpenChange={(_, details) => {
+            // Escape closes the popup first. A second Escape leaves the bar.
+            escape.current = details.reason === 'escape-key'
+          }}
+        >
           <MenubarTrigger className="@max-xs/titlebar:px-1">
             {menu.label}
           </MenubarTrigger>
-          <MenubarContent finalFocus={back}>
+          <MenubarContent finalFocus={() => escape.current || back()}>
             {menu.items.map((item, index) => {
               if (item.kind === 'separator')
                 return <MenubarSeparator key={`separator-${index}`} />

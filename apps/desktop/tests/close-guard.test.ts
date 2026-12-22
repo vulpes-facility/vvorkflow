@@ -118,6 +118,105 @@ describe('the close guard', () => {
   })
 })
 
+/** The value of a promise, or `pending` when it did not settle yet. */
+function settled<T>(promise: Promise<T>) {
+  return Promise.race([
+    promise,
+    new Promise<'pending'>((resolve) => setTimeout(() => resolve('pending'))),
+  ])
+}
+
+describe('the answer to each question', () => {
+  it('closes a panel whose edits reached the disk while the question was open', async () => {
+    const { guard: closing, asked } = guard()
+    const closed: string[] = []
+    closing.mark('a', saved(true))
+    closing.close([panel('a', closed)])
+    // A save that the user started before the close goes through.
+    closing.mark('a', undefined)
+
+    await asked[0]?.save()
+
+    expect(closed).toEqual(['a'])
+  })
+
+  it('keeps the panel and the window after a save that throws, and tells why', async () => {
+    const { guard: closing, asked } = guard()
+    const errors: unknown[] = []
+    closing.configure(undefined, (error) => errors.push(error))
+    const closed: string[] = []
+    closing.mark('a', {
+      title: 'a.ts',
+      save: () => Promise.reject(new Error('The disk is full.')),
+    })
+
+    closing.close([panel('a', closed)])
+    await asked[0]?.save()
+    const window = closing.confirmEdits()
+    await asked[1]?.save()
+
+    expect(closed).toEqual([])
+    expect(await settled(window)).toBe(false)
+    expect(errors).toEqual([
+      new Error('The disk is full.'),
+      new Error('The disk is full.'),
+    ])
+  })
+
+  it('takes no answer to a question that a new one replaced', async () => {
+    const { guard: closing, asked } = guard()
+    const closed: string[] = []
+    let saves = 0
+    closing.mark('a', {
+      title: 'a.ts',
+      save: async () => {
+        saves += 1
+        return true
+      },
+    })
+    closing.close([panel('a', closed)])
+    void closing.confirmEdits()
+
+    asked[0]?.discard()
+    await asked[0]?.save()
+
+    expect(closed).toEqual([])
+    expect(saves).toBe(0)
+    expect(closing.has('a')).toBe(true)
+  })
+
+  it('saves once for two answers to one question, as a double click on Save', async () => {
+    const { guard: closing, asked } = guard()
+    const closed: string[] = []
+    let saves = 0
+    closing.mark('a', {
+      title: 'a.ts',
+      save: async () => {
+        saves += 1
+        return true
+      },
+    })
+    closing.close([panel('a', closed)])
+
+    await Promise.all([asked[0]?.save(), asked[0]?.save()])
+
+    expect(saves).toBe(1)
+    expect(closed).toEqual(['a'])
+  })
+
+  it('cancels the open question when a new one comes, so that each gets one answer', async () => {
+    const { guard: closing, asked } = guard()
+    closing.mark('a', saved(true))
+
+    const first = closing.confirmEdits()
+    const second = closing.confirmEdits()
+
+    expect(await settled(first)).toBe(false)
+    asked[1]?.discard()
+    expect(await settled(second)).toBe(true)
+  })
+})
+
 it('keeps the terminal panel when the engine cannot end the session', async () => {
   const { guard: closing, asked } = guard()
   const closed: string[] = []

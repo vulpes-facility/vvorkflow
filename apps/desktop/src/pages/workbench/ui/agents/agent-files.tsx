@@ -1,3 +1,4 @@
+import { InstructionAgent } from './instruction-agent'
 import { displayPath } from '../../model/display-path'
 import { useContext, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -6,14 +7,23 @@ import { ChangesContext } from '../../model/changes'
 import type { ExplorerRepository, ExplorerSource } from '../../model/explorer'
 import { ChoiceButton } from '../command-palette/command-palette'
 
-interface Props {
+export interface AgentFilesProps {
   source: ExplorerSource
   repositories: ExplorerRepository[]
   active?: string
   open: (tree: string, path: string) => void
 }
 
-export function AgentFiles({ repositories, active, source, open }: Props) {
+/**
+ * The instruction files of a worktree of the workspace: the root files and
+ * the known folders of the agents, from the watched Explorer directories.
+ */
+export function AgentFiles({
+  repositories,
+  active,
+  source,
+  open,
+}: AgentFilesProps) {
   const [choice, select] = useState<string>()
   const trees = repositories.flatMap((repo) =>
     repo.worktrees.map((tree) => ({ ...tree, project: repo.name })),
@@ -24,8 +34,7 @@ export function AgentFiles({ repositories, active, source, open }: Props) {
     trees.find((t) => t.current) ??
     trees[0]
   return (
-    <section className="grid min-w-0 gap-2 border-t border-hairline px-3 py-3 text-ui">
-      <h3 className="font-medium">Project files</h3>
+    <div className="grid min-w-0 gap-2 px-3">
       {selected ? (
         <>
           {trees.length > 1 && (
@@ -54,7 +63,7 @@ export function AgentFiles({ repositories, active, source, open }: Props) {
       ) : (
         <span className="text-muted-foreground">No project open</span>
       )}
-    </section>
+    </div>
   )
 }
 
@@ -91,7 +100,10 @@ function Folder({
   tree,
   folder,
   open,
-}: Pick<Props, 'source' | 'open'> & { tree: string; folder: string }) {
+}: Pick<AgentFilesProps, 'source' | 'open'> & {
+  tree: string
+  folder: string
+}) {
   const changes = useContext(ChangesContext)
   const listing = useQuery({
     queryKey: ['explorer', source.id, 'directory', tree, folder],
@@ -139,6 +151,7 @@ function Folder({
               className="size-icon-sm shrink-0 text-muted-foreground"
             />
             {path}
+            <InstructionAgent path={path} />
           </button>
         )
       })}

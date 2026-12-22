@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
-import { listen } from '@tauri-apps/api/event'
+import { onWindowEvent } from './window'
 
 /** An edit action of the system, on the element of the focus. */
 export type EditAction =
@@ -48,16 +48,7 @@ export function setMenus(menus: Menu[]): Promise<void> {
  * @returns The end of the subscription, also before the listener is ready.
  */
 export function onMenuCommand(listener: (id: string) => void): () => void {
-  let ended = false
-  let stop: (() => void) | undefined
-  void listen<string>('menu-command', ({ payload }) => {
+  return onWindowEvent('menu-command', (payload) => {
     if (typeof payload === 'string') listener(payload)
-  }).then((unlisten) => {
-    if (ended) unlisten()
-    else stop = unlisten
   })
-  return () => {
-    ended = true
-    stop?.()
-  }
 }

@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
+import { tabToControl } from './keyboard.js'
 
 // A text file of the Explorer in a tab of the editor area: the edits, the
 // saves, the conflicts, and the close with unsaved edits
@@ -10,10 +11,13 @@ declare global {
     sampleFiles?: {
       document: (worktree: string, path: string) => Promise<Uint8Array>
       read: (worktree: string, path: string) => Promise<{ text: string }>
+      write: (...args: string[]) => Promise<unknown>
       change: (path: string, text: string, watched?: boolean) => void
     }
     /** The links that the previews opened outside the app. */
     openedLinks?: string[]
+    /** Lets a held write of the sample files go on. */
+    finishWrite?: () => void
   }
 }
 
@@ -40,6 +44,97 @@ const disk = (page: Page) =>
       (await window.sampleFiles!.read(worktree, 'scratch.md')).text,
     worktree,
   )
+
+for (const action of ['click', 'dblclick', 'Enter'] as const) {
+  test(`Explorer ${action} focuses the editor of a new, active or background tab`, async ({
+    page,
+  }) => {
+    await page.goto(story)
+    const row = page.getByRole('treeitem', { name: /^scratch\.md/ })
+    const editor = page.getByRole('textbox', { name: 'scratch.md' })
+    const open = () => (action === 'Enter' ? row.press('Enter') : row[action]())
+
+    await open()
+    await expect(editor).toBeFocused()
+    await editor.press('End')
+    await page.keyboard.type(' draft')
+    for (let i = 0; i < 5; i++) await page.keyboard.press('Shift+ArrowLeft')
+
+    await open()
+    await expect(editor).toBeFocused()
+    await page.keyboard.type('plan')
+    await expect(editor).toContainText('# Job queue plan')
+
+    await page.getByRole('tab', { name: 'Welcome', exact: true }).click()
+    await expect(editor).toBeHidden()
+    await open()
+    await expect(editor).toBeFocused()
+    await expect(editor).toContainText('# Job queue plan')
+    await expect(tab(page)).toHaveCount(1)
+  })
+}
+
+// The browser turns the IME off for a key while the page reports a focus that
+// is not editable (terminal-composition.spec.ts). CDP queues the press and the
+// IME edits in order, as a busy renderer gets them.
+test('a press on a tab gives its content the focus, and the editor the IME edits that follow', async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== 'chromium', 'CDP requires Chromium.')
+  const editor = await openScratch(page)
+  await page.keyboard.press('Control+Home')
+  // A tab without a text input gives the focus to its content area.
+  await page.getByRole('tab', { name: 'Welcome', exact: true }).click()
+  await expect(
+    page
+      .getByRole('tabpanel', { name: 'Welcome' })
+      .getByRole('region', { name: 'Welcome' }),
+  ).toBeFocused()
+  const client = await page.context().newCDPSession(page)
+  const box = (await tab(page).boundingBox())!
+  const mouse = (type: 'mousePressed' | 'mouseReleased') =>
+    client.send('Input.dispatchMouseEvent', {
+      type,
+      x: box.x + box.width / 2,
+      y: box.y + box.height / 2,
+      button: 'left',
+      clickCount: 1,
+    })
+  const compose = (text: string) =>
+    client.send('Input.imeSetComposition', {
+      text,
+      selectionStart: text.length,
+      selectionEnd: text.length,
+    })
+  const commit = (text: string) => client.send('Input.insertText', { text })
+  await Promise.all([
+    mouse('mousePressed'),
+    mouse('mouseReleased'),
+    compose('ㅎ'),
+    compose('하'),
+    compose('한'),
+    commit('한'),
+    compose('ㄱ'),
+    compose('그'),
+    compose('글'),
+    commit('글'),
+  ])
+  await expect(editor).toBeFocused()
+  await expect(editor).toContainText('한글# Job queue')
+})
+
+test('a right click on an open file returns focus to its Explorer row', async ({
+  page,
+}) => {
+  const editor = await openScratch(page)
+  await expect(editor).toBeFocused()
+  const row = page.getByRole('treeitem', { name: /^scratch\.md/ })
+  await row.click({ button: 'right' })
+  await expect(page.getByRole('menu')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(row).toBeFocused()
+})
 
 test('a file opens from the Explorer, and mod+S saves its edits', async ({
   page,
@@ -122,6 +217,10 @@ test('a close with unsaved edits asks first, and keeps or drops them', async ({
   await page.keyboard.press('Meta+W')
   await dialog.getByRole('button', { name: 'Do not save' }).click()
   await expect(tab(page)).toHaveCount(0)
+  // The close dialog returns focus after the tab disappears.
+  await expect(
+    page.getByRole('tab', { name: 'Welcome', exact: true }),
+  ).toBeFocused()
   expect(await disk(page)).toMatch(/^# Job queue/)
 
   // Save writes them, then closes the tab.
@@ -139,6 +238,44 @@ async function openScratchAgain(page: Page) {
   const editor = page.getByRole('textbox', { name: 'scratch.md' })
   await editor.press('Control+Home')
 }
+
+test('the question before a close lists two unsaved files of the same name', async ({
+  page,
+}) => {
+  const errors: string[] = []
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(message.text())
+  })
+  await page.goto(story)
+  // The main worktree has a README.md too.
+  await page
+    .getByRole('treeitem', { name: 'main ~/code/vvorkflow', exact: true })
+    .focus()
+  await page.keyboard.press('ArrowRight')
+  const rows = page.getByRole('treeitem', { name: /^README\.md/ })
+  await expect(rows).toHaveCount(2)
+  const focused = page.locator('.cm-content:focus')
+  for (const index of [0, 1]) {
+    await rows.nth(index).focus()
+    await page.keyboard.press('Enter')
+    await expect(focused).toHaveCount(1)
+    await page.keyboard.type('Edit. ')
+    await expect(focused).toContainText('Edit. ')
+  }
+  await expect(
+    page.getByRole('tab', { name: 'README.md', exact: true }),
+  ).toHaveCount(2)
+  await page.getByRole('tab', { name: 'Welcome' }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Close others' }).click()
+  const dialog = page.getByRole('dialog', {
+    name: 'Save the changes to 2 files?',
+  })
+  await expect(dialog.getByRole('listitem')).toHaveText([
+    'README.md',
+    'README.md',
+  ])
+  expect(errors.filter((text) => text.includes('same key'))).toEqual([])
+})
 
 test('a save over a file that another program changed asks first', async ({
   page,
@@ -170,6 +307,42 @@ test('a save over a file that another program changed asks first', async ({
   await dialog.getByRole('button', { name: 'Use disk version' }).click()
   await expect(editor).toHaveText('Theirs.')
   await expect(tab(page)).toHaveAccessibleDescription('')
+})
+
+test('the question of a conflict stays, with its buttons disabled, until the overwrite ends', async ({
+  page,
+}) => {
+  const editor = await openScratch(page)
+  await editor.press('Control+Home')
+  await page.keyboard.type('Mine. ')
+  await page.evaluate(() =>
+    window.sampleFiles!.change('scratch.md', 'Other.\n'),
+  )
+  await page.keyboard.press('Meta+S')
+  const dialog = page.getByRole('dialog', {
+    name: 'scratch.md changed on the disk',
+  })
+  await expect(dialog).toBeVisible()
+  // The write of the overwrite waits until the test lets it go.
+  await page.evaluate(() => {
+    const files = window.sampleFiles!
+    const write = files.write
+    files.write = (...args) =>
+      new Promise((resolve, reject) => {
+        window.finishWrite = () => void write(...args).then(resolve, reject)
+      })
+  })
+  await dialog.getByRole('button', { name: 'Overwrite' }).click()
+  for (const name of ['Cancel', 'Use disk version', 'Overwrite'])
+    await expect(dialog.getByRole('button', { name })).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeVisible()
+
+  await page.evaluate(() => window.finishWrite!())
+  await expect(dialog).toBeHidden()
+  await expect(editor).toBeFocused()
+  await expect(tab(page)).toHaveAccessibleDescription('')
+  expect(await disk(page)).toMatch(/^Mine\. # Job queue/)
 })
 
 for (const restored of [false, true]) {
@@ -226,9 +399,13 @@ for (const choice of ['Use disk version', 'Overwrite']) {
         Promise.reject(new Error('File unavailable'))
     })
     await dialog.getByRole('button', { name: choice }).click()
-    await expect(page.getByText('File unavailable')).toBeVisible()
+    await expect(
+      page.locator('[data-slot="status-notice"]').getByRole('alert'),
+    ).toHaveText('File unavailable')
     await expect(editor).toContainText('Keep.')
-    await expect(tab(page)).toHaveAccessibleDescription('Unsaved changes')
+    await expect(tab(page)).toHaveAccessibleDescription(
+      'Unsaved changes. File unavailable',
+    )
     await editor.press('Meta+w')
     await expect(
       page.getByRole('dialog', { name: 'Save the changes to scratch.md?' }),
@@ -298,6 +475,10 @@ test('the menu of a file tab opens its diff with the text of HEAD', async ({
   const row = page.getByRole('treeitem', { name: /^editor-area\.tsx/ })
   await row.focus()
   await page.keyboard.press('Enter')
+  // Let the new editor take focus before moving it back to the tab.
+  await expect(
+    page.getByRole('textbox', { name: /editor-area\.tsx$/ }),
+  ).toBeFocused()
   const fileTab = page.getByRole('tab', { name: /^editor-area\.tsx$/ })
   await fileTab.focus()
   await page.keyboard.press('Shift+F10')
@@ -313,6 +494,50 @@ test('the menu of a file tab opens its diff with the text of HEAD', async ({
   await expect(page.locator('.cm-content').last()).toContainText(
     'const RETRY_DELAY_MS = 250',
   )
+})
+
+test('the menu of a media tab has no Open changes, which only a text file has', async ({
+  page,
+}) => {
+  await page.goto(story)
+  await page.getByRole('treeitem', { name: /^photo\.jpg/ }).focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('img', { name: 'photo.jpg' })).toBeVisible()
+  await page.getByRole('tab', { name: 'photo.jpg', exact: true }).focus()
+  await page.keyboard.press('Shift+F10')
+  const menu = page.getByRole('menu')
+  await expect(
+    menu.getByRole('menuitem', { name: 'Close', exact: true }),
+  ).toBeVisible()
+  await expect(
+    menu.getByRole('menuitem', { name: 'Open changes' }),
+  ).toHaveCount(0)
+})
+
+test('Find of the window searches the editable side of a wide diff', async ({
+  page,
+}) => {
+  await page.goto(story)
+  await page.getByRole('treeitem', { name: /^editor-area\.tsx/ }).focus()
+  await page.keyboard.press('Enter')
+  await expect(
+    page.getByRole('textbox', { name: /editor-area\.tsx$/ }),
+  ).toBeFocused()
+  await page.getByRole('tab', { name: /^editor-area\.tsx$/ }).focus()
+  await page.keyboard.press('Shift+F10')
+  await page.getByRole('menuitem', { name: 'Open changes' }).click()
+  const diffTab = page.getByRole('tab', { name: 'editor-area.tsx (changes)' })
+  await expect(page.locator('.cm-mergeView')).toBeVisible()
+
+  // The command of the menus, the palette and the shortcut, outside the
+  // editor, opens the search where mod+F in the editor opens it.
+  await diffTab.focus()
+  await page.keyboard.press('Meta+f')
+  const sides = page.locator('.cm-mergeViewEditor')
+  await expect(
+    sides.last().getByRole('textbox', { name: 'Find' }),
+  ).toBeFocused()
+  await expect(sides.first().locator('.cm-search')).toHaveCount(0)
 })
 
 test('a link with a scheme in the preview opens outside the app', async ({
@@ -340,6 +565,20 @@ test('a link with a scheme in the preview opens outside the app', async ({
   ])
 })
 
+test('a file that the Explorer opens in the drawer of a narrow window closes the drawer', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 480 })
+  await page.goto(story)
+  const explorer = page.getByRole('tab', { name: 'Explorer' })
+  await expect(explorer).toHaveAttribute('aria-expanded', 'false')
+  await explorer.click()
+  await page.getByRole('treeitem', { name: /^scratch\.md/ }).focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('tabpanel', { name: 'Explorer' })).toBeHidden()
+  await expect(page.getByRole('textbox', { name: 'scratch.md' })).toBeFocused()
+})
+
 test('an image and a video of the Explorer open in the media viewer', async ({
   page,
 }) => {
@@ -352,6 +591,23 @@ test('an image and a video of the Explorer open in the media viewer', async ({
   await page.getByRole('treeitem', { name: /^clip\.webm/ }).focus()
   await page.keyboard.press('Enter')
   await expect(page.locator('video[src="/media/clip.webm"]')).toBeVisible()
+})
+
+test('a preview that shows again takes the focus, as a new preview does', async ({
+  page,
+}) => {
+  const editor = await openScratch(page)
+  const preview = page.getByRole('region', { name: 'Markdown preview' })
+  const showPreview = async () => {
+    await tab(page).focus()
+    await page.keyboard.press('Shift+F10')
+    await page.getByRole('menuitem', { name: 'Preview to the side' }).click()
+  }
+  await showPreview()
+  await expect(preview).toBeFocused()
+  await editor.click()
+  await showPreview()
+  await expect(preview).toBeFocused()
 })
 
 test('the menu of a Markdown tab opens its preview, which shows each save', async ({
@@ -404,7 +660,9 @@ test('Ctrl+Shift+V toggles a full-width live preview and keeps the draft', async
   await expect(tab(page)).toHaveAccessibleDescription('Unsaved changes')
   expect(await disk(page)).toBe(before)
   await tab(page).click({ button: 'right' })
-  await page.getByRole('menuitem', { name: 'Preview to the side' }).click()
+  await page
+    .getByRole('menuitem', { name: 'Open Markdown preview to the side' })
+    .click()
   await expect(editor).toBeVisible()
   await expect(preview).toBeFocused()
   await editor.press('Meta+a')
@@ -413,6 +671,68 @@ test('Ctrl+Shift+V toggles a full-width live preview and keeps the draft', async
     preview.getByRole('heading', { name: 'New heading' }),
   ).toBeVisible()
   expect(await disk(page)).toBe(before)
+})
+
+// The preview parses the draft only after a pause in typing, so that a key
+// never waits for a parse (docs/conventions/design.md, "Markdown preview and
+// media viewer"). The clock of the page is fake, so the test controls the
+// pause. The worker answers on its own time, so the test counts the texts
+// that the preview sends to it, and waits for the document of the last one.
+test('the preview to the side reads the draft after a pause in typing, not on each key', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const post = Worker.prototype.postMessage as (
+      this: Worker,
+      ...message: unknown[]
+    ) => void
+    const counted = window as { parses?: number }
+    Worker.prototype.postMessage = function (this: Worker, ...message) {
+      counted.parses = (counted.parses ?? 0) + 1
+      post.apply(this, message)
+    }
+  })
+  const parses = () =>
+    page.evaluate(() => (window as { parses?: number }).parses ?? 0)
+  await page.clock.install()
+  const editor = await openScratch(page)
+  await tab(page).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Preview to the side' }).click()
+  const preview = page.getByRole('region', { name: 'Markdown preview' })
+  await expect(
+    preview.getByRole('heading', { name: 'Job queue' }),
+  ).toBeVisible()
+  // The menu has closed and the preview has the keyboard, so no move of the
+  // focus waits when the clock stops.
+  await expect(preview).toBeFocused()
+  const parsed = await parses()
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000)
+
+  /** Runs the tasks that wait, such as a render of React, but no timer. */
+  const settle = () =>
+    page.evaluate(async () => {
+      for (let round = 0; round < 20; round++)
+        await new Promise((done) => {
+          const channel = new MessageChannel()
+          channel.port1.onmessage = done
+          channel.port2.postMessage(undefined)
+        })
+    })
+  await editor.press('Control+Home')
+  await page.keyboard.press('Shift+End')
+  await page.keyboard.type('# Typed title')
+  await expect(editor).toContainText('# Typed title')
+  await settle()
+  expect(await parses()).toBe(parsed)
+  await page.clock.runFor(299)
+  await settle()
+  expect(await parses()).toBe(parsed)
+  await expect(preview).not.toContainText('Typed title')
+  await page.clock.runFor(1)
+  await expect(
+    preview.getByRole('heading', { name: 'Typed title' }),
+  ).toBeVisible()
+  expect(await parses()).toBe(parsed + 1)
 })
 
 test('a shortcut can be changed and reset without stealing Save', async ({
@@ -465,7 +785,11 @@ test('Change language mode opens a searchable palette and Escape keeps the curre
   await command.press('Enter')
   const mode = page.getByRole('combobox', { name: 'Language mode' })
   await expect(mode).toBeFocused()
-  await mode.fill('no-such-language')
+  // Base UI can restore focus to the popup a frame after the command
+  // input disappears. The next keys must still go to the new combobox.
+  await page.getByRole('dialog').focus()
+  await page.keyboard.type('no-such-language')
+  await expect(mode).toHaveValue('no-such-language')
   await expect(page.getByText('No matching options.')).toBeVisible()
   await mode.press('Enter')
   await expect(mode).toBeFocused()
@@ -567,6 +891,35 @@ test('a PDF preview renders pages, zooms and finds text without an editor', asyn
   await expect(page.locator('.cm-editor')).toHaveCount(0)
 })
 
+test('the fields of the PDF reader show the focus as the other fields do', async ({
+  page,
+}) => {
+  await page.goto(story)
+  await page.getByRole('treeitem', { name: /^report\.pdf/ }).press('Enter')
+  const preview = page.getByRole('region', { name: 'Document preview' })
+  await expect(preview.locator('canvas')).toHaveAttribute(
+    'aria-label',
+    'Page 1',
+  )
+  const focusRing = (field: Locator) =>
+    field.evaluate((element: HTMLElement) => {
+      element.focus()
+      return getComputedStyle(element).boxShadow
+    })
+  // A field of the Search view, which is the shared input.
+  await page.getByRole('tab', { name: 'Search' }).click()
+  await page.getByRole('button', { name: 'Filters', exact: true }).click()
+  const expected = await focusRing(
+    page.getByRole('textbox', { name: 'Files to include' }),
+  )
+  expect(expected).not.toBe('none')
+  for (const field of [
+    preview.getByRole('spinbutton', { name: 'Page number' }),
+    preview.getByRole('searchbox', { name: 'Find in document' }),
+  ])
+    expect(await focusRing(field)).toBe(expected)
+})
+
 test('invalid input cannot open a file or close the current tab', async ({
   page,
 }) => {
@@ -599,6 +952,43 @@ test('invalid input cannot open a file or close the current tab', async ({
     await expect(tab(page)).toBeVisible()
   }
   await tab(page).press('Meta+w')
+  await expect(tab(page)).toHaveCount(0)
+})
+
+test('on French AZERTY, the printed Z undoes in the editor and the printed W closes the tab', async ({
+  page,
+}) => {
+  // The keyboard rule (docs/architecture/workbench.md, "Keyboard"): a
+  // shortcut follows the letter that the layout prints, not its position.
+  await page.goto(story + '&args=platform:windows')
+  await page.getByRole('treeitem', { name: /^scratch\.md/ }).press('Enter')
+  const editor = page.getByRole('textbox', { name: 'scratch.md' })
+  await expect(editor).toBeFocused()
+  await editor.press('End')
+  await page.keyboard.type(' draft')
+  await expect(editor).toContainText('draft')
+  // On AZERTY, Z is where US has W, and W is where US has Z.
+  const press = (key: string, code: string) =>
+    editor.evaluate(
+      (element, [key, code]) => {
+        element.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key,
+            code,
+            keyCode: key.toUpperCase().charCodeAt(0),
+            ctrlKey: true,
+            bubbles: true,
+            cancelable: true,
+          }),
+        )
+      },
+      [key, code] as const,
+    )
+  await press('z', 'KeyW')
+  await expect(editor).not.toContainText('draft')
+  await expect(tab(page)).toBeVisible()
+  await expect(editor).toBeFocused()
+  await press('w', 'KeyZ')
   await expect(tab(page)).toHaveCount(0)
 })
 
@@ -727,6 +1117,36 @@ test('Go back crosses file tabs without saving the draft', async ({ page }) => {
   expect(await disk(page)).not.toContain('draft text')
 })
 
+test('Go back from a media tab returns to the last place in a text editor', async ({
+  page,
+}) => {
+  const editor = await openScratch(page)
+  await editor.press('Control+g')
+  const line = page.locator('.cm-goto-line input[name=line]')
+  await line.fill('3')
+  await line.press('Enter')
+  await page.getByRole('treeitem', { name: /^photo\.jpg/ }).focus()
+  await page.keyboard.press('Enter')
+  const viewer = page.locator('[data-viewer-focus]:visible')
+  await expect(viewer).toBeFocused()
+  // The page stays busy after the editor gets the focus, as on a loaded
+  // computer, so the browser reports its caret at the start of the text late.
+  await page.evaluate(() => {
+    const busy = ({ target }: FocusEvent) => {
+      if (!(target instanceof Element && target.matches('.cm-content'))) return
+      document.removeEventListener('focusin', busy)
+      const end = performance.now() + 300
+      while (performance.now() < end);
+    }
+    document.addEventListener('focusin', busy)
+  })
+  await viewer.press('Control+Alt+b')
+  await expect(editor).toBeFocused()
+  await expect(
+    page.locator('.cm-lineNumbers:visible .cm-activeLineGutter'),
+  ).toHaveText('3')
+})
+
 test('a move leaves an unsaved file and its draft in place', async ({
   page,
 }) => {
@@ -743,4 +1163,102 @@ test('a move leaves an unsaved file and its draft in place', async ({
   await page.keyboard.press('Escape')
   await expect(editor).toContainText('x# Job queue')
   await expect(file).toHaveAttribute('aria-level', '3')
+})
+
+// The notices of a file tab are in the status bar while the tab shows
+// (docs/conventions/design.md, "Shell", item 8).
+const notice = (page: Page) => page.locator('[data-slot="status-notice"]')
+const changedOnDisk =
+  'scratch.md changed on the disk. A save asks before it overwrites it.'
+/** The editor area and the file editor, which a notice never moves. */
+const layout = (page: Page) =>
+  Promise.all(
+    [
+      page.getByRole('main', { name: 'Editor' }),
+      page.locator('.cm-editor').filter({ visible: true }),
+    ].map((region) => region.boundingBox()),
+  )
+
+test('a change on the disk shows in the status bar for its tab, waits on the tab, and never moves the editor', async ({
+  page,
+}) => {
+  const editor = await openScratch(page)
+  const before = await layout(page)
+  await editor.press('Control+End')
+  await page.keyboard.type('Edit.')
+  await page.evaluate(() =>
+    window.sampleFiles!.change('scratch.md', 'Newer.\n'),
+  )
+  await expect(notice(page).getByRole('status')).toHaveText(changedOnDisk)
+  const use = notice(page).getByRole('button', { name: 'Use disk version' })
+  await expect(use).toBeVisible()
+  expect(await layout(page)).toEqual(before)
+
+  // Another tab shows its own notices: none here. The change waits on its tab.
+  await page.getByRole('tab', { name: 'Welcome' }).click()
+  await expect(notice(page).getByRole('button')).toHaveCount(0)
+  await expect(notice(page).getByRole('status')).toHaveText('')
+  await expect(tab(page)).toHaveAccessibleDescription(
+    `Unsaved changes. ${changedOnDisk}`,
+  )
+  await tab(page).click()
+  await expect(notice(page).getByRole('status')).toHaveText(changedOnDisk)
+  expect(await layout(page)).toEqual(before)
+
+  // The keyboard takes the disk text, as one step of the undo history.
+  await notice(page).getByRole('button', { name: changedOnDisk }).focus()
+  await tabToControl(page)
+  await expect(use).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(editor).toHaveText('Newer.')
+  await expect(notice(page).getByRole('button')).toHaveCount(0)
+  await expect(tab(page)).not.toHaveAttribute('aria-description')
+  await editor.press('Meta+z')
+  await expect(editor).toContainText('Edit.')
+  expect(await layout(page)).toEqual(before)
+})
+
+test('a failed save shows in the status bar before a change on the disk, and never moves the editor', async ({
+  page,
+}) => {
+  const editor = await openScratch(page)
+  const before = await layout(page)
+  await editor.press('Control+End')
+  await page.keyboard.type('Edit.')
+  await page.evaluate(() => {
+    window.sampleFiles!.write = () => Promise.reject(new Error('Disk full'))
+  })
+  await editor.press('Meta+s')
+  await expect(notice(page).getByRole('alert')).toHaveText('Disk full')
+  expect(await layout(page)).toEqual(before)
+  // A notice that can lose edits comes first.
+  await page.evaluate(() =>
+    window.sampleFiles!.change('scratch.md', 'Newer.\n'),
+  )
+  await expect(tab(page)).toHaveAccessibleDescription(
+    'Unsaved changes. Disk full',
+  )
+  await expect(notice(page).getByRole('alert')).toHaveText('Disk full')
+  await expect(notice(page).getByRole('status')).toHaveText('')
+  expect(await layout(page)).toEqual(before)
+})
+
+test('in a narrow window a change on the disk shows its action and never moves the editor', async ({
+  page,
+}) => {
+  const editor = await openScratch(page)
+  await page.setViewportSize({ width: 320, height: 480 })
+  await editor.click()
+  await editor.press('Control+End')
+  const before = await layout(page)
+  await page.keyboard.type('Edit.')
+  await page.evaluate(() =>
+    window.sampleFiles!.change('scratch.md', 'Newer.\n'),
+  )
+  const use = notice(page).getByRole('button', { name: 'Use disk version' })
+  await expect(use).toBeVisible()
+  const box = (await use.boundingBox())!
+  expect(box.x + box.width).toBeLessThanOrEqual(320)
+  expect(box.height).toBeGreaterThanOrEqual(24)
+  expect(await layout(page)).toEqual(before)
 })

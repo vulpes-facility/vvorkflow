@@ -9,7 +9,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { cn, type Platform } from '@/shared/lib'
+import { cn, useVirtualRows, type Platform } from '@/shared/lib'
 import {
   ContextMenu,
   ContextMenuContent,
@@ -40,6 +40,8 @@ interface ExplorerTreeProps {
   onExpandedChange: (expanded: ReadonlySet<string>) => void
   /** Opens a file, on a click or on Enter. */
   onOpenFile?: (id: string) => void
+  /** Tells the id of each row that the user selects. */
+  onSelect?: (id: string) => void
   /**
    * The actions of the menu of a row, which shows each one that is there:
    * on a right click, Shift+F10, or the Menu key.
@@ -87,12 +89,18 @@ export function ExplorerTree({
   expanded,
   onExpandedChange,
   onOpenFile,
+  onSelect,
   actions = {},
 }: ExplorerTreeProps) {
   /** The place of the row of the open menu, and the id of that row. */
   // The row of the menu, with its place; a repository row has no place.
   const [menu, setMenu] = useState<{ id: string; place?: RowPlace }>()
   const [selectedId, setSelectedId] = useState<string | undefined>()
+  /** Selects the row that the user chose. */
+  function select(id: string) {
+    setSelectedId(id)
+    onSelect?.(id)
+  }
   const [focusedId, setFocusedId] = useState<string | undefined>()
   const items = useRef(new Map<string, HTMLLIElement>())
   // The item that has the focus, until the focus leaves the tree.
@@ -118,6 +126,19 @@ export function ExplorerTree({
     focusedId && rows.some((row) => row.node.id === focusedId)
       ? focusedId
       : rows[0]?.node.id
+  // A large folder can have thousands of rows: only the rows near the scroll
+  // area render, and the tab stop of the tree always does.
+  const {
+    ref: list,
+    items: shown,
+    focus: focusRow,
+  } = useVirtualRows({
+    ids: rows.map((row) => row.node.id),
+    kindOf: () => 'row',
+    // A row is as high as a target (WCAG 2.2 SC 2.5.8).
+    fallback: 24,
+    keep: rows.findIndex((row) => row.node.id === activeId),
+  })
 
   // The removed item took the focus with it, so give the focus to its survivor.
   useEffect(() => {
@@ -137,8 +158,8 @@ export function ExplorerTree({
 
   function focus(id: string) {
     setFocusedId(id)
-    setSelectedId(id)
-    items.current.get(id)?.focus()
+    select(id)
+    focusRow(id)
   }
 
   function activate(node: TreeNode) {
@@ -231,11 +252,11 @@ export function ExplorerTree({
         focus(rows[rows.length - 1].node.id)
         break
       case 'Enter':
-        setSelectedId(node.id)
+        select(node.id)
         activate(node)
         break
       case ' ':
-        setSelectedId(node.id)
+        select(node.id)
         break
       case 'ContextMenu':
       case 'F10': {
@@ -276,6 +297,7 @@ export function ExplorerTree({
   const canReveal = place && actions.reveal
   const tree = (
     <ul
+      ref={list}
       role="tree"
       aria-label={label}
       onKeyDown={onKeyDown}
@@ -315,13 +337,24 @@ export function ExplorerTree({
       }}
       className="py-1 select-none"
     >
-      {rows.map(({ node, level, position, siblings }) => {
+      {shown.map((item) => {
+        if (item.kind === 'space')
+          return (
+            <li
+              key={item.key}
+              role="none"
+              aria-hidden
+              style={{ height: item.height }}
+            />
+          )
+        const { node, level, position, siblings } = rows[item.index]!
         // An empty folder has nothing to open, so it has no expanded state.
         const hasChildren = node.expandable
         const isOpen = hasChildren && expanded.has(node.id)
         return (
           <li
             key={node.id}
+            data-row-id={node.id}
             ref={(element) => {
               if (element) items.current.set(node.id, element)
               else items.current.delete(node.id)

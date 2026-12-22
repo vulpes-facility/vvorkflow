@@ -1,4 +1,17 @@
-export { currentWindowControls, isTauri, type WindowControls } from './window'
+export {
+  WorkspaceWatch,
+  removalMessage,
+  sameDefinition,
+  workspaceFailure,
+  legacyWorkspaceMessage,
+} from './workspace-watch'
+export {
+  currentWindowControls,
+  isTauri,
+  readTerminalSelection,
+  setWindowTitle,
+  type WindowControls,
+} from './window'
 export {
   acknowledge,
   addEngine,
@@ -22,11 +35,16 @@ export {
   listAgents,
   readAgentUsage,
   readMail,
+  readMailHistory,
+  clearMailHistory,
+  type MailHistoryQuery,
+  type MailHistoryTarget,
   listProfiles,
   listRecentWorkspaces,
   openWorkspace,
   saveWorkspaceState,
   writeWorkspace,
+  watchWorkspace,
   listSessions,
   mediaUrl,
   openFolder,
@@ -40,6 +58,7 @@ export {
   readSettings,
   readStatus,
   removeEngine,
+  engineDrafts,
   copyEntry,
   renameEntry,
   resizeSession,
@@ -104,7 +123,9 @@ export {
   type MenuItem,
   type SystemItem,
 } from './menu'
-export { routeStream } from './stream'
+export { Recovery, unreachable, type RecoveryPart } from './recovery'
+export { SessionList } from './session-list'
+export { routeStream, type StreamParts } from './stream'
 export { WorktreeWatch, type WatchRequests } from './worktrees'
 export {
   deviceAccess,

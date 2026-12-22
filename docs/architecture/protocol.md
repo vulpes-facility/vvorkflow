@@ -4,12 +4,12 @@
 
 ## Transports
 
-| Transport    | Between                                                                                                                          | Status    |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------- | --------- |
-| Tauri IPC    | The web UI and the app core.                                                                                                     | Done      |
-| Local socket | The app core and the engine on the same computer: a Unix socket, or a named pipe on Windows ([Engine process](engine.md#engine-process)). | Done (M3) |
-| TCP          | The app core and a remote engine through a local port. The owner supplies secure forwarding.                                     | Done (M6) |
-| WSS          | The app core or a peer engine and a remote engine over a network the owner controls. Both devices authenticate with TLS.         | Testing (M31) |
+| Transport    | Between                                                                                                                                   | Status        |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| Tauri IPC    | The web UI and the app core.                                                                                                              | Done          |
+| Local socket | The app core and the engine on the same computer: a Unix socket, or a named pipe on Windows ([Engine process](engine.md#engine-process)). | Done (M3)     |
+| TCP          | The app core and a remote engine through a local port. The owner supplies secure forwarding.                                              | Done (M6)     |
+| WSS          | The app core or a peer engine and a remote engine over a network the owner controls. Both devices authenticate with TLS.                  | Testing (M31) |
 
 Each connection of the app core carries WebSocket frames, on the local socket or over TCP.\
 A text frame holds one JSON message of the protocol.\
@@ -54,22 +54,40 @@ The receiver checks each message against the schema, at run time.
 8. A client keeps at most 16 requests open on a connection: sent, and not answered yet.\
    The engine closes the connection of a client that sends more.
 9. An event is a text frame with an `event` and `params`.\
-   The engine can send it at any time after `hello`, between the answers.
+   The engine can send it at any time after `hello`, between the answers.\
+   The engine answers a WebSocket ping with a pong.\
+   The app core sends a ping after 20 seconds with no message of the engine, and ends the connection when no message comes in 20 seconds more ([Limits](limits.md#memory-limits)).\
+   A network that drops with no reset gives no error for minutes, or never on an idle connection, so this ends such a connection too, with `connection.closed` (rule 13).\
+   The time counts only while the app core reads the connection, not while it waits for the web UI (rule 12).
 10. The engine does the requests of a terminal session that must keep their order when it reads them ([Attach, output, and input](terminals.md#attach-output-and-input)).\
     Each other request runs on a worker, and its answer can come in any order.
 11. Over Tauri IPC, the web UI gives the app core one channel.\
-    On it, the app core sends each event as JSON and each binary frame as bytes, in the order of the connection.
+    On it, the app core sends each event as JSON and each binary frame as bytes, in the order of the connection.\
+    It sends them in batches: one channel message holds the events and the frames that are ready, each after its length as 4 bytes in big-endian order, and the web UI splits it in order.\
+    The echo and the IME latency come first, so a batch goes at once when the web UI acknowledged every byte of the earlier batches (rule 12).\
+    At most one batch goes in each frame while the web UI is busy: while it did not acknowledge them, the next batch waits until 16 ms after the last one ([Limits](limits.md#memory-limits)).\
+    A batch holds at most 1 MiB, or one larger frame.
 12. The web UI writes the frames to its terminal in their order, one after the end of the other, and tells the app core the bytes that the terminal took.\
+    When a terminal closes, the web UI MUST tell at once the bytes of each frame that the terminal did not take yet, so that a closed terminal never stops the channel.\
     It tells the bytes of an event when it has noted what the event asks for, before the requests that follow from it.\
     The app core counts the bytes of the frames and the events that the web UI did not take yet, also those that are on their way to it.\
     When the count is 1 MiB or more, it stops to read the connection, so that the limits of the engine apply, and no queue of the app grows without a limit.\
     One frame can take the count above 1 MiB, and a frame has at most 32 MiB and 21 bytes, so the count stays below 33 MiB and 21 bytes.
 13. When the connection of the app core to the engine ends, each open request fails, and the app core sends the event `connection.closed` on the channel:\
     after the last frame of that connection, and before the first frame of the next connection.\
-    The attachments of that connection are gone: the web UI attaches again, and the next request opens a new connection.\
+    The attachments and the watches of that connection are gone: the web UI attaches and watches again (rule 14), and the next request opens a new connection.\
     An attach is safe to repeat, so an event that the web UI reads late only brings the screen again.\
     The app core never sends a request again by itself.\
     The engine never sends this event.
+14. After `connection.closed`, the web UI restores its parts in one place (`apps/desktop/src/shared/api/recovery.ts`).\
+    At once, each part forgets what the connection held, and sends no request.\
+    Then the web UI sends a probe: on the desktop it lists the sessions, so that the list shows the sessions of the engine again, and on Android it sends `hello`.\
+    The first probe goes at once.\
+    After a probe that does not reach the engine, the next one waits, first 0.5 seconds, and then twice the last wait, up to 10 seconds ([Limits](limits.md#memory-limits)).\
+    A probe reaches the engine when the engine answers it, also with a refusal; the app core gives `failedPrecondition` when it cannot reach the engine.\
+    When a probe reaches the engine, each part asks again for what the connection held: the web UI watches each worktree again ([Changes](files.md#changes)), attaches each terminal that shows, and reads the mail and the workspace again.\
+    A new `connection.closed` starts again from the first probe.\
+    So no part sends its requests while the network is down, and each part comes back without an action of the user.
 
 Status: the methods, the version check, `shutdown`, and the envelope with the `id` are done (M3).\
 The events and the binary frames of the engine, the channel of the Tauri IPC with its limit of 1 MiB, and the event `connection.closed` of the app core are done (M4).

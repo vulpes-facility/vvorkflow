@@ -1,6 +1,11 @@
 import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 
+// Linux has two independent selections. The browser exposes only CLIPBOARD.
+export function readTerminalSelection(primary: boolean) {
+  return invoke<string>('read_terminal_selection', { primary })
+}
+
 /** The controls of the native window, for the custom title bar. */
 export interface WindowControls {
   newWindow: () => Promise<void>
@@ -29,9 +34,51 @@ export interface WindowControls {
   guardClose: (canClose: () => Promise<boolean>) => () => void
 }
 
+/**
+ * Calls `listener` with the payload of each event `name` that the app core
+ * sends to this window. The global `listen` of `@tauri-apps/api/event` also
+ * hears the events of the other windows, because Tauri gives an event for
+ * one window to each listener with the target `Any`.
+ *
+ * @returns The end of the subscription, also before the listener is ready:
+ *   no event reaches `listener` after it.
+ */
+export function onWindowEvent(
+  name: string,
+  listener: (payload: unknown) => void,
+): () => void {
+  let ended = false
+  let stop: (() => void) | undefined
+  void getCurrentWindow()
+    // The app core can send an event after the end and before the answer
+    // of the registration.
+    .listen(name, ({ payload }) => {
+      if (!ended) listener(payload)
+    })
+    .then((unlisten) => {
+      if (ended) unlisten()
+      else stop = unlisten
+    })
+  return () => {
+    ended = true
+    stop?.()
+  }
+}
+
 /** Whether the web UI runs in a Tauri window, and not in a browser. */
 export function isTauri(): boolean {
   return '__TAURI_INTERNALS__' in window
+}
+
+/**
+ * Sets the title of the current window, which the taskbar and the window
+ * switcher of the system show. Outside Tauri, it does nothing.
+ */
+export function setWindowTitle(title: string): void {
+  if (isTauri())
+    void getCurrentWindow()
+      .setTitle(title)
+      .catch(() => {})
 }
 
 /**

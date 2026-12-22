@@ -2,7 +2,10 @@
 //! of xterm.js 6.0.0 does it (MIT License, Copyright (c) 2014-2018 The
 //! xterm.js authors), with the options of the terminal of the web UI: the
 //! terminal name `xterm`, the scrollback of 5,000 lines, no window options, and
-//! the character widths of Unicode 11.
+//! the character widths of Unicode 11. It also keeps the keyboard modes of
+//! xterm.js 6.1 as its options `vtExtensions.win32InputMode` and
+//! `vtExtensions.kittyKeyboard` keep them; a terminal without these options
+//! ignores their sequences.
 
 use super::buffer::{
     Attr, BG_DIM, BG_ITALIC, BG_OVERLINE, BG_PROTECTED, Buffer, CM_MASK, CM_P16, CM_P256, CM_RGB,
@@ -15,6 +18,16 @@ use super::width_table::{BMP_COMBINING, BMP_WIDE, HIGH_COMBINING, HIGH_WIDE};
 
 /// The lines of the scrollback of the normal buffer.
 pub(super) const SCROLLBACK: usize = 5000;
+
+/// The most characters that one REP prints, in lines of the terminal: a REP
+/// with a larger count prints this many, a known limit
+/// (`docs/architecture/terminals.md`, "Screen state"). The terminal of the web
+/// UI has the same limit (`apps/desktop/src/shared/ui/terminal-repeat.ts`).
+const REPEAT_LINES: usize = 1;
+
+/// The most entries of each stack of the Kitty keyboard flags: a push to a
+/// full stack removes its oldest entry, as in xterm.js.
+const KITTY_STACK: usize = 16;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum MouseProtocol {
@@ -46,6 +59,12 @@ pub(super) struct Modes {
     pub send_focus: bool,
     pub bracketed_paste: bool,
     pub synchronized: bool,
+    /// The terminal tells the program each change of the color scheme
+    /// (DECSET 2031).
+    pub color_scheme_updates: bool,
+    /// The terminal sends each key as a win32 input record (DECSET 9001),
+    /// which ConPTY sets.
+    pub win32_input: bool,
     /// The shape of the cursor (DECSCUSR): 1 block, 3 underline, 5 bar.
     pub cursor_shape: Option<u8>,
     pub cursor_shape_blink: Option<bool>,
@@ -63,6 +82,8 @@ impl Default for Modes {
             wraparound: true,
             reverse_wraparound: false,
             send_focus: false,
+            color_scheme_updates: false,
+            win32_input: false,
             bracketed_paste: false,
             synchronized: false,
             cursor_shape: None,
@@ -70,6 +91,37 @@ impl Default for Modes {
             mouse_protocol: MouseProtocol::None,
             mouse_encoding: MouseEncoding::Default,
         }
+    }
+}
+
+/// The Kitty keyboard flags of the program, as xterm.js keeps them: the flags
+/// in use, the flags that each screen saves while the other screen is in use,
+/// and a stack for each screen.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Kitty {
+    pub flags: i32,
+    /// The flags of the normal screen, which the switch to the alternate
+    /// screen saves.
+    pub main_flags: i32,
+    /// The flags of the alternate screen, which the switch to the normal
+    /// screen saves.
+    pub alt_flags: i32,
+    pub main_stack: Vec<i32>,
+    pub alt_stack: Vec<i32>,
+}
+
+impl Kitty {
+    /// A switch to the alternate screen. xterm.js swaps the flags at each
+    /// switch, also when the screen is in use already.
+    fn enter_alt(&mut self) {
+        self.main_flags = self.flags;
+        self.flags = self.alt_flags;
+    }
+
+    /// A switch to the normal screen, also when it is in use already.
+    fn leave_alt(&mut self) {
+        self.alt_flags = self.flags;
+        self.flags = self.main_flags;
     }
 }
 
@@ -83,6 +135,7 @@ pub(super) struct Emulator {
     pub alt_active: bool,
     pub cur: Attr,
     pub modes: Modes,
+    pub kitty: Kitty,
     /// These three are options of xterm.js, which a full reset keeps.
     pub convert_eol: bool,
     pub cursor_blink: bool,
@@ -92,10 +145,17 @@ pub(super) struct Emulator {
     pub glevel: usize,
     pub charset: Option<char>,
     pub title: Option<String>,
+    /// The count of the titles that the program set.
+    pub titles: u64,
     /// The width and the join of the last printed character.
     pub join: u32,
     /// The answers to the queries of the program.
     pub replies: Vec<u8>,
+    /// The bytes of each query of the output, in order: each request that
+    /// xterm.js or its image add-on answers.
+    pub queries: Vec<u8>,
+    /// The CSI or OSC that the emulator dispatched last is a query.
+    queried: bool,
 }
 
 fn in_ranges(code: u32, ranges: &[(u32, u32)]) -> bool {
@@ -170,6 +230,7 @@ impl Emulator {
             alt_active: false,
             cur: Attr::default(),
             modes: Modes::default(),
+            kitty: Kitty::default(),
             convert_eol: false,
             cursor_blink: false,
             cursor_hidden: false,
@@ -177,8 +238,11 @@ impl Emulator {
             glevel: 0,
             charset: None,
             title: None,
+            titles: 0,
             join: 0,
             replies: Vec::new(),
+            queries: Vec::new(),
+            queried: false,
         }
     }
 
@@ -251,7 +315,10 @@ impl Emulator {
 
     // Printing.
 
-    fn print_codes(&mut self, data: &[u32]) {
+    /// Prints the characters of `data`, as one `print` of xterm.js.
+    fn print_codes(&mut self, data: impl IntoIterator<Item = u32>) {
+        let mut data = data.into_iter().peekable();
+        let printed = data.peek().is_some();
         let columns = self.columns;
         let wraparound = self.modes.wraparound;
         let insert = self.modes.insert;
@@ -262,14 +329,14 @@ impl Emulator {
         {
             let buffer = self.buffer_mut();
             let x = buffer.x;
-            if x > 0 && !data.is_empty() && buffer.lines[row].width(x - 1) == 2 {
+            if x > 0 && printed && buffer.lines[row].width(x - 1) == 2 {
                 buffer.lines[row].set_cell_from_codepoint(x - 1, 0, 1, cur);
             }
         }
 
         let mut join = self.join;
         let mut row = row;
-        for &raw in data {
+        for raw in data {
             let mut code = raw;
             if code < 127
                 && let Some(table) = replacements
@@ -367,7 +434,7 @@ impl Emulator {
         let buffer = self.buffer_mut();
         let x = buffer.x;
         if x < columns
-            && !data.is_empty()
+            && printed
             && buffer.lines[row].width(x) == 0
             && !buffer.lines[row].has_content(x)
         {
@@ -737,14 +804,10 @@ impl Emulator {
         if codes.is_empty() {
             return;
         }
-        // More characters than the lines of the buffer hold change nothing
-        // that a terminal keeps, so the engine stops there.
-        let n = n.min((self.rows + SCROLLBACK + 1) * self.columns);
-        let mut data = Vec::with_capacity(codes.len() * n);
-        for _ in 0..n {
-            data.extend_from_slice(&codes);
-        }
-        self.print_codes(&data);
+        // xterm.js prints a copy of all the characters; the engine prints the
+        // same characters without the copy.
+        let n = n.min(REPEAT_LINES * self.columns);
+        self.print_codes(codes.iter().copied().cycle().take(codes.len() * n));
     }
 
     // The modes.
@@ -790,19 +853,77 @@ impl Emulator {
                 1048 => self.restore_cursor(),
                 1049 if on => {
                     self.save_cursor();
+                    self.kitty.enter_alt();
                     self.activate_alt_buffer();
                 }
-                47 | 1047 if on => self.activate_alt_buffer(),
+                47 | 1047 if on => {
+                    self.kitty.enter_alt();
+                    self.activate_alt_buffer();
+                }
                 1049 => {
+                    self.kitty.leave_alt();
                     self.activate_normal_buffer();
                     self.restore_cursor();
                 }
-                47 | 1047 => self.activate_normal_buffer(),
+                47 | 1047 => {
+                    self.kitty.leave_alt();
+                    self.activate_normal_buffer();
+                }
                 2004 => self.modes.bracketed_paste = on,
                 2026 => self.modes.synchronized = on,
+                2031 => self.modes.color_scheme_updates = on,
+                9001 => self.modes.win32_input = on,
                 _ => {}
             }
         }
+    }
+
+    // The Kitty keyboard flags.
+
+    fn kitty_stack(&mut self) -> &mut Vec<i32> {
+        if self.alt_active {
+            &mut self.kitty.alt_stack
+        } else {
+            &mut self.kitty.main_stack
+        }
+    }
+
+    /// `CSI = flags ; mode u`: mode 1 (or none) sets the flags, mode 2 adds
+    /// them, and mode 3 removes them.
+    fn kitty_set(&mut self, params: &Params) {
+        let flags = params.get(0);
+        let mode = match params.len() {
+            0 | 1 => 1,
+            _ => params.get(1),
+        };
+        match mode {
+            0 | 1 => self.kitty.flags = flags,
+            2 => self.kitty.flags |= flags,
+            3 => self.kitty.flags &= !flags,
+            _ => {}
+        }
+    }
+
+    /// `CSI > flags u`: puts the flags in use on the stack of the screen, and
+    /// uses the new flags.
+    fn kitty_push(&mut self, params: &Params) {
+        let flags = std::mem::replace(&mut self.kitty.flags, params.get(0));
+        let stack = self.kitty_stack();
+        if stack.len() >= KITTY_STACK {
+            stack.remove(0);
+        }
+        stack.push(flags);
+    }
+
+    /// `CSI < count u`: takes `count` entries (at least 1) from the stack of
+    /// the screen, and uses the last one; an empty stack gives no flags.
+    fn kitty_pop(&mut self, params: &Params) {
+        let count = usize::try_from(params.get(0)).unwrap_or(0).max(1);
+        let stack = self.kitty_stack();
+        let keep = stack.len().saturating_sub(count);
+        let flags = if keep == 0 { 0 } else { stack[keep] };
+        stack.truncate(keep);
+        self.kitty.flags = flags;
     }
 
     pub(super) fn activate_alt_buffer(&mut self) {
@@ -1025,6 +1146,7 @@ impl Emulator {
             mouse_encoding: self.modes.mouse_encoding,
             ..Modes::default()
         };
+        self.kitty = Kitty::default();
         self.reset_charsets();
         let buffer = self.buffer_mut();
         buffer.saved_x = 0;
@@ -1042,7 +1164,9 @@ impl Emulator {
             cursor_blink: self.cursor_blink,
             cursor_hidden: self.cursor_hidden,
             title: self.title.take(),
+            titles: self.titles,
             replies: std::mem::take(&mut self.replies),
+            queries: std::mem::take(&mut self.queries),
             ..fresh
         };
     }
@@ -1144,7 +1268,7 @@ const CHARSET_FLAGS: &[u8] = b"0AB4C5RQKYE6ZH7=";
 
 impl Perform for Emulator {
     fn print(&mut self, data: &[u32]) {
-        self.print_codes(data);
+        self.print_codes(data.iter().copied());
     }
 
     fn execute(&mut self, code: u32) {
@@ -1167,6 +1291,7 @@ impl Perform for Emulator {
         let columns = self.columns;
         let final_byte = code as u8;
         let p0 = params.get(0);
+        self.queried = is_csi_query(collect, final_byte, p0);
         match (collect, final_byte) {
             (b"", b'@') => self.insert_chars(Self::count(params, 0)),
             (b" ", b'@') => {
@@ -1292,6 +1417,9 @@ impl Perform for Emulator {
             (b"", b'r') => self.set_scroll_region(params),
             (b"", b's') => self.save_cursor(),
             (b"", b'u') => self.restore_cursor(),
+            (b"=", b'u') => self.kitty_set(params),
+            (b">", b'u') => self.kitty_push(params),
+            (b"<", b'u') => self.kitty_pop(params),
             (b"'", b'}') => {
                 let n = Self::count(params, 0);
                 let x = self.buffer().x;
@@ -1343,9 +1471,17 @@ impl Perform for Emulator {
     }
 
     fn osc_end(&mut self, osc: &Osc, success: bool) {
+        // A color report: OSC 4, 10, 11, or 12 with `?` for a color.
+        self.queried = success
+            && osc.complete()
+            && matches!(osc.id, Some(4 | 10 | 11 | 12))
+            && osc.payload.split(';').any(|part| part == "?");
         if success && osc.complete() {
             match osc.id {
-                Some(0 | 2) => self.title = Some(osc.payload.clone()),
+                Some(0 | 2) => {
+                    self.title = Some(osc.payload.clone());
+                    self.titles += 1;
+                }
                 Some(8) => self.set_hyperlink(&osc.payload),
                 _ => {}
             }
@@ -1356,6 +1492,62 @@ impl Perform for Emulator {
     fn dcs_end(&mut self) {
         self.join = 0;
     }
+
+    fn sequence_end(&mut self, start: &[u8], end: &[u8], complete: bool) {
+        let query = std::mem::take(&mut self.queried) || is_string_query(start);
+        if query && complete {
+            self.queries.extend_from_slice(start);
+            self.queries.extend_from_slice(end);
+        }
+    }
+}
+
+/// Whether a CSI sequence asks the terminal for an answer, as xterm.js and
+/// its image add-on answer them: the device attributes, the device status and
+/// the cursor position, a mode (DECRQM), the version (XTVERSION), the Kitty
+/// keyboard flags, the size of the window or of a cell, and the graphics
+/// attributes (XTSMGRAPHICS).
+fn is_csi_query(collect: &[u8], final_byte: u8, p0: i32) -> bool {
+    match (collect, final_byte) {
+        (b"" | b">", b'c') | (b"" | b"?", b'n') | (b">", b'q') | (b"?", b'u' | b'S') => true,
+        (b"$" | b"?$", b'p') => true,
+        (b"", b't') => matches!(p0, 14 | 16 | 18),
+        _ => false,
+    }
+}
+
+/// Whether a DCS or APC string asks the terminal for an answer: a status
+/// string (DECRQSS), a capability (XTGETTCAP), or a Kitty graphics command,
+/// which the image add-on answers. `start` is the string from its
+/// introducer, ESC or C1.
+fn is_string_query(start: &[u8]) -> bool {
+    let body = if let Some(rest) = start.strip_prefix(b"\x1b") {
+        rest
+    } else if let Some(rest) = start.strip_prefix("\u{90}".as_bytes()) {
+        // The C1 DCS, as UTF-8.
+        return dcs_query(rest);
+    } else if let Some(rest) = start.strip_prefix("\u{9f}".as_bytes()) {
+        // The C1 APC, as UTF-8.
+        return rest.starts_with(b"G");
+    } else {
+        return false;
+    };
+    match body.split_first() {
+        Some((b'P', rest)) => dcs_query(rest),
+        Some((b'_', rest)) => rest.starts_with(b"G"),
+        _ => false,
+    }
+}
+
+/// Whether the parameters and the intermediate and final bytes of a DCS ask
+/// for a status string (`$q`) or a capability (`+q`).
+fn dcs_query(rest: &[u8]) -> bool {
+    let at = rest
+        .iter()
+        .position(|byte| !matches!(byte, b'0'..=b'9' | b';' | b':'))
+        .unwrap_or(rest.len());
+    let rest = &rest[at..];
+    rest.starts_with(b"$q") || rest.starts_with(b"+q")
 }
 
 #[cfg(test)]

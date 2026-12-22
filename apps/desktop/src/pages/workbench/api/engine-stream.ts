@@ -1,12 +1,19 @@
 import {
+  clearMailHistory,
+  listSessions,
   openStream,
   readMail,
+  readMailHistory,
   readAgentUsage,
+  Recovery,
   routeStream,
   SessionHub,
+  SessionList,
   unwatchWorktree,
   watchWorktree,
   WorktreeWatch,
+  WorkspaceWatch,
+  watchWorkspace,
 } from '@/shared/api'
 import type { UsageAgent, UsageSource } from '../model/agent-usage'
 import type { MailSource } from '../model/mail'
@@ -33,10 +40,15 @@ function mailChanged() {
 }
 
 export const engineMail: MailSource = {
-  async read(workspace) {
+  async read() {
     await openEngineStream()
-    return readMail(workspace)
+    return readMail()
   },
+  async history(query) {
+    await openEngineStream()
+    return readMailHistory(query)
+  },
+  clear: clearMailHistory,
   subscribe(notify) {
     mailListeners.add(notify)
     return () => mailListeners.delete(notify)
@@ -58,6 +70,34 @@ export const worktreeWatch = new WorktreeWatch({
   },
 })
 
+export const workspaceWatch = new WorkspaceWatch(async (key) => {
+  await openEngineStream()
+  return watchWorkspace(key)
+})
+
+/** The terminal sessions of the engine, without the sessions that ended. */
+export const sessionList = new SessionList(async () => {
+  await openEngineStream()
+  return listSessions()
+})
+sessionHub.onEnd((id) => sessionList.change(id, null))
+
+/**
+ * The restore after the end of the connection
+ * (`docs/architecture/protocol.md`, rule 14): the session list is the probe,
+ * so that it shows the sessions of the engine again; then the watches, the
+ * attachments of the shown terminals, the mail and the workspace come back.
+ */
+export const recovery = new Recovery(sessionList.refresh, [
+  worktreeWatch,
+  {
+    closed: () => sessionHub.closed(),
+    restored: () => sessionHub.restored(sessionList.get()),
+  },
+  { restored: mailChanged },
+  { restored: workspaceWatch.changed },
+])
+
 let opened: Promise<void> | undefined
 
 /**
@@ -67,13 +107,14 @@ let opened: Promise<void> | undefined
  */
 export function openEngineStream(): Promise<void> {
   opened ??= openStream(
-    routeStream(
-      sessionHub,
-      worktreeWatch,
-      undefined,
+    routeStream({
+      hub: sessionHub,
+      watch: worktreeWatch,
+      recovery,
       mailChanged,
       usageChanged,
-    ),
+      workspaceChanged: workspaceWatch.changed,
+    }),
   ).catch((error: unknown) => {
     opened = undefined
     throw error

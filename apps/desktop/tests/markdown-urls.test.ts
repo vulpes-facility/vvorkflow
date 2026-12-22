@@ -6,6 +6,23 @@ import {
   localImagePaths,
   pathInWorktree,
 } from '../src/pages/workbench/model/markdown-urls.ts'
+import { parseMarkdown } from '../src/pages/workbench/model/markdown-document.ts'
+
+/** The images of a Markdown text, from the parse of the preview. */
+const imagesOf = (text: string) => parseMarkdown(text, 'md-').images
+
+/** Forms that a browser reads in two ways: a link and an image block both. */
+const twoReadings = [
+  'https:picture.png',
+  'HTTP:picture.png',
+  'https:/picture.png',
+  'https:./picture.png',
+  'http:picture.png',
+  'https://user:pass@example.com/a.png',
+  'https://user@example.com/a.png',
+  'https://',
+  '%2F%2Fexample.com/a.png',
+]
 
 describe('classifyImageSource', () => {
   it.each([
@@ -48,16 +65,7 @@ describe('classifyImageSource', () => {
     })
   })
 
-  it.each([
-    'https:picture.png',
-    'HTTP:picture.png',
-    'https:/picture.png',
-    'https:./picture.png',
-    'http:picture.png',
-    'https://user:pass@example.com/a.png',
-    'https://user@example.com/a.png',
-    'https://',
-  ])('blocks the form with two readings %j', (source) => {
+  it.each(twoReadings)('blocks the form with two readings %j', (source) => {
     expect(classifyImageSource(source).kind).toBe('blocked')
   })
 
@@ -127,13 +135,25 @@ describe('classifyLinkTarget', () => {
     expect(classifyLinkTarget(href)).toEqual({ kind: 'blocked' })
   })
 
+  it.each(twoReadings)('blocks the form with two readings %j', (href) => {
+    expect(classifyLinkTarget(href)).toEqual({ kind: 'blocked' })
+  })
+
+  it.each(['https://a.example/x', 'mailto:a@b.c', './b.md'])(
+    'opens %j',
+    (href) => {
+      expect(classifyLinkTarget(href)).toEqual({ kind: 'open', url: href })
+    },
+  )
+
   it.each([
-    'https://a.example/x',
-    'http://a.example',
-    'mailto:a@b.c',
-    './b.md',
-  ])('opens %j', (href) => {
-    expect(classifyLinkTarget(href)).toEqual({ kind: 'open', url: href })
+    ['http://a.example', 'http://a.example/'],
+    ['//a.example/x', 'https://a.example/x'],
+    ['HTTPS://A.example/A b', 'https://a.example/A%20b'],
+    ['\\\\a.example/x', 'https://a.example/x'],
+  ])('opens the remote link %j at the URL that an image loads', (href, url) => {
+    expect(classifyLinkTarget(href)).toEqual({ kind: 'open', url })
+    expect(classifyImageSource(href)).toMatchObject({ kind: 'remote', url })
   })
 
   it('decodes an anchor', () => {
@@ -159,11 +179,13 @@ describe('countRemoteImages', () => {
       '![d](data:image/png;base64,AAAA)',
       '[ref]: //cdn.example.com/b.png',
     ].join('\n\n')
-    expect(countRemoteImages(text)).toBe(2)
+    expect(countRemoteImages(imagesOf(text))).toBe(2)
   })
 
   it('does not count raw HTML, which the preview removes', () => {
-    expect(countRemoteImages('<img src="https://example.com/a.png">')).toBe(0)
+    expect(
+      countRemoteImages(imagesOf('<img src="https://example.com/a.png">')),
+    ).toBe(0)
   })
 })
 
@@ -171,7 +193,10 @@ describe('localImagePaths', () => {
   it('gives the local images as the document wrote them, and no remote one', () => {
     const text =
       '![a](img/a.png) ![b](https://example.com/b.png)\n\n![c][ref]\n\n[ref]: ../c%20d.png'
-    expect(localImagePaths(text)).toEqual(['img/a.png', '../c%20d.png'])
+    expect(localImagePaths(imagesOf(text))).toEqual([
+      'img/a.png',
+      '../c%20d.png',
+    ])
   })
 })
 

@@ -12,6 +12,27 @@
   },
   "overrides": [
     {
+      "files": ["src/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "@tauri-apps/api/event",
+                "importNames": ["listen", "once"],
+                "message": "Use onWindowEvent of src/shared/api/window.ts: the global listener also hears the events that the app core sends to the other windows."
+              },
+              {
+                "name": "cn",
+                "message": "Use cn of @/shared/lib: it knows the names that the theme of the app adds, such as text-ui."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "files": ["src/shared/ui/**"],
       "rules": {
         "react/only-export-components": "off"

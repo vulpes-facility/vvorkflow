@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 /// The version of this protocol. It changes at each change that an older
 /// client or engine cannot read, also a new method.
-pub const PROTOCOL_VERSION: u32 = 12;
+pub const PROTOCOL_VERSION: u32 = 14;
 
 /// The first protocol version whose session requests, frames, and session
 /// events keep their shape in each later version, so that an app can use the
@@ -73,16 +73,32 @@ pub enum Request {
     /// Read the provider's allowance on this engine, without starting a turn.
     #[serde(rename = "agent.usage")]
     ReadAgentUsage(ReadAgentUsage),
-    /// Read the activity of one workspace without consuming agent mail.
+    /// Read the runs and the rooms without consuming agent mail.
     #[serde(rename = "mail.read")]
     ReadMail(ReadMail),
+    /// Read the mail history of this engine for the person who audits it.
+    /// Answers a [`MailHistory`].
+    #[serde(rename = "mail.history")]
+    ReadMailHistory(ReadMailHistory),
+    /// Clears the mail history of this engine, except the messages that a
+    /// recipient has not acknowledged. Answers [`Done`].
+    #[serde(rename = "mail.clear")]
+    ClearMailHistory(ClearMailHistory),
     /// Attaches the connection to a session: the screen comes, then the
     /// output. Answers its [`SessionInfo`].
     #[serde(rename = "session.attach")]
-    AttachSession(SessionRef),
+    AttachSession(AttachSession),
     /// Detaches the connection from a session, which continues. Answers [`Done`].
     #[serde(rename = "session.detach")]
     DetachSession(SessionRef),
+    /// Hides the terminal of the connection for a session, which continues.
+    /// Until the next attach, the connection gets no output of the session,
+    /// but the full screen before its end, a snapshot before each query that
+    /// no other terminal answers, and each title that the program sets.
+    /// Answers [`Done`], or `notFound` when the connection is not attached
+    /// to the session. Since protocol 14.
+    #[serde(rename = "session.hide")]
+    HideSession(SessionRef),
     /// Sends input to the program of a session. Answers [`Done`] when the
     /// input is in the queue of the session.
     #[serde(rename = "session.write")]
@@ -200,6 +216,7 @@ pub enum Response {
     Agents(Vec<AgentProgram>),
     AgentUsage(AgentUsage),
     Mail(MailSnapshot),
+    MailHistory(MailHistory),
     Text(FileText),
     Version(FileVersion),
     Range(FileRange),
@@ -466,10 +483,10 @@ pub struct UsageDetails {
     pub session_cost_micros_usd: Option<u64>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
-pub struct ReadMail {
-    pub workspace: String,
-}
+/// Reads the live state of the mail on the engine: the runs and the rooms.
+/// The messages are in the history (`mail.history`).
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct ReadMail {}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
@@ -498,21 +515,6 @@ pub struct MailRun {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct MailMessage {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub room: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub broadcast: Option<bool>,
-    pub id: String,
-    pub from: MailRun,
-    pub to: MailRun,
-    pub reply_to: Option<String>,
-    pub body: String,
-    pub time_ms: u64,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct MailRoom {
     pub id: String,
     pub description: String,
@@ -526,11 +528,155 @@ pub struct MailSnapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub machine: Option<String>,
     pub runs: Vec<MailRun>,
-    pub messages: Vec<MailMessage>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct MailChanged {}
+
+/// An agent ledger or a room log of the mail history.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct MailHistoryTarget {
+    pub kind: MailHistoryKind,
+    /// The public ID of an agent, or the ID of a room.
+    pub id: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum MailHistoryKind {
+    Agent,
+    Room,
+}
+
+/// Reads the index of the mail history, or one page of a ledger or a room
+/// log, newest first.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadMailHistory {
+    /// Without a target, the answer is the index: each ledger and room log,
+    /// without bodies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<MailHistoryTarget>,
+    /// The `nextCursor` of the previous page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<String>,
+    /// The number of records, 50 by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = 100))]
+    pub limit: Option<u32>,
+}
+
+/// Clears one ledger or room log, or without a target the whole history.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ClearMailHistory {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<MailHistoryTarget>,
+}
+
+/// The index of the mail history, or one page of records.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MailHistory {
+    pub agents: Vec<MailHistoryAgent>,
+    pub rooms: Vec<MailHistoryRoom>,
+    pub records: Vec<MailRecord>,
+    pub next_cursor: Option<String>,
+}
+
+/// The ledger of one public agent ID.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MailHistoryAgent {
+    pub id: String,
+    pub agent: Option<MailAgent>,
+    pub workspace: String,
+    pub updated_ms: u64,
+    /// A limit, the end of the day, or a full queue of the history dropped
+    /// an unacknowledged letter.
+    pub lost: bool,
+    pub messages: u32,
+    /// The changes of the ledger that the engine could not save in the last
+    /// day, such as when the queue of its history was full. Earlier engines
+    /// omit it.
+    #[serde(default)]
+    pub unsaved: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MailHistoryRoom {
+    pub id: String,
+    pub updated_ms: u64,
+    pub records: u32,
+    /// The changes of the room log that the engine could not save in the
+    /// last day. Earlier engines omit it.
+    #[serde(default)]
+    pub unsaved: u32,
+}
+
+/// A sender, a recipient or the agent of a room change, as the engine saw
+/// it at that time.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MailParty {
+    pub id: String,
+    pub agent: Option<MailAgent>,
+    pub workspace: String,
+    pub machine: Option<String>,
+}
+
+/// The result of a delivery: `pending` has no receipt yet, `absent` is a
+/// room member that left the roster before the send, and `failed` is a peer
+/// engine that the engine could not reach.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum MailDeliveryState {
+    Pending,
+    Accepted,
+    Duplicate,
+    Full,
+    Gone,
+    Absent,
+    Failed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MailDelivery {
+    pub party: MailParty,
+    /// The message of this recipient in a room send.
+    pub message: Option<String>,
+    pub delivery: MailDeliveryState,
+    pub acked_ms: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum MailRecordKind {
+    Message,
+    Join,
+    Leave,
+    Describe,
+}
+
+/// A message, or in a room log also a join, a leave or a new description.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MailRecord {
+    pub kind: MailRecordKind,
+    pub id: String,
+    pub time_ms: u64,
+    /// The sender of a message, or the agent of a room change.
+    pub from: MailParty,
+    /// Each recipient of a message. A room change has none.
+    pub to: Vec<MailDelivery>,
+    pub room: Option<String>,
+    pub broadcast: bool,
+    pub reply_to: Option<String>,
+    pub body: Option<String>,
+    pub description: Option<String>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct AgentProgram {
@@ -573,6 +719,25 @@ pub struct ListSessions {
 pub struct SessionRef {
     /// The id of the session: 16 lowercase hexadecimal digits.
     pub session: String,
+}
+
+/// A terminal that can render output without answering its queries.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachSession {
+    pub session: String,
+    /// Accept output frames of kind 2. Older engines ignore this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passive_output: Option<bool>,
+}
+
+impl From<SessionRef> for AttachSession {
+    fn from(target: SessionRef) -> Self {
+        Self {
+            session: target.session,
+            passive_output: None,
+        }
+    }
 }
 
 /// Input for the program of a session.
@@ -623,6 +788,9 @@ pub struct SessionInfo {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct OpenWorkspace {
+    /// Watch the definition only. A folder stops the previous watch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watch: Option<bool>,
     /// The absolute path of a workspace file, whose name ends with
     /// `.vvorkflow-workspace`, or of a folder, which is a workspace of one
     /// project.
@@ -633,6 +801,9 @@ pub struct OpenWorkspace {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WriteWorkspace {
+    /// Last version read, or an empty string to create. Earlier clients omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_version: Option<String>,
     /// The absolute path of the file, whose name ends with
     /// `.vvorkflow-workspace`.
     pub path: String,
@@ -656,6 +827,8 @@ pub struct WorkspaceSettings {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Workspace {
+    /// SHA-256 of the file bytes. Null for folders or a filtered list.
+    pub version: Option<String>,
     /// The canonical path of the workspace file, or of the folder of its one
     /// project: the key of its state and of its sessions.
     pub key: String,
@@ -712,6 +885,9 @@ pub enum Event {
     /// Files of a watched worktree changed.
     #[serde(rename = "worktree.changed")]
     WorktreeChanged(WorktreeChanged),
+    /// Read the watched workspace again. No file content on the stream.
+    #[serde(rename = "workspace.changed")]
+    WorkspaceChanged(Done),
     /// Invalidate the last mail snapshot. No private data on the stream.
     #[serde(rename = "mail.changed")]
     MailChanged(MailChanged),
@@ -759,6 +935,8 @@ pub struct ConnectionClosed {}
 /// The kinds of the binary frames of the terminal output.
 pub const FRAME_OUTPUT: u8 = 0;
 pub const FRAME_SCREEN: u8 = 1;
+/// Output for a terminal that must draw it without answering queries.
+pub const FRAME_PASSIVE_OUTPUT: u8 = 2;
 /// The bytes of a session id in a binary frame.
 pub const SESSION_ID_LENGTH: usize = 16;
 
@@ -769,6 +947,7 @@ pub const SESSION_ID_LENGTH: usize = 16;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Frame<'a> {
     Output {
+        passive: bool,
         session: &'a str,
         bytes: &'a [u8],
     },
@@ -784,7 +963,19 @@ impl<'a> Frame<'a> {
     /// The bytes of the frame. A session id is always 16 ASCII characters.
     pub fn encode(&self) -> Vec<u8> {
         let (kind, session, bytes) = match self {
-            Frame::Output { session, bytes } => (FRAME_OUTPUT, session, bytes),
+            Frame::Output {
+                session,
+                bytes,
+                passive,
+            } => (
+                if *passive {
+                    FRAME_PASSIVE_OUTPUT
+                } else {
+                    FRAME_OUTPUT
+                },
+                session,
+                bytes,
+            ),
             Frame::Screen { session, bytes, .. } => (FRAME_SCREEN, session, bytes),
         };
         let mut out = Vec::with_capacity(1 + SESSION_ID_LENGTH + 4 + bytes.len());
@@ -807,7 +998,8 @@ impl<'a> Frame<'a> {
         let (session, rest) = rest.split_at(SESSION_ID_LENGTH);
         let session = std::str::from_utf8(session).ok()?;
         match kind {
-            FRAME_OUTPUT => Some(Frame::Output {
+            FRAME_OUTPUT | FRAME_PASSIVE_OUTPUT => Some(Frame::Output {
+                passive: kind == FRAME_PASSIVE_OUTPUT,
                 session,
                 bytes: rest,
             }),
@@ -1004,7 +1196,11 @@ pub struct GitCommit {
     pub commit: String,
     pub author: String,
     pub time: i64,
+    /// The first line of the message.
     pub summary: String,
+    /// The full message, with the summary as its first line. An earlier
+    /// engine omits it, and the client then shows the summary.
+    pub message: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -1207,9 +1403,13 @@ pub fn schema() -> schemars::Schema {
         agent_usage: AgentUsage,
         read_mail: ReadMail,
         mail_snapshot: MailSnapshot,
+        read_mail_history: ReadMailHistory,
+        clear_mail_history: ClearMailHistory,
+        mail_history: MailHistory,
         agent_program: AgentProgram,
         terminal_profile: TerminalProfile,
         session_ref: SessionRef,
+        attach_session: AttachSession,
         write_session: WriteSession,
         resize_session: ResizeSession,
         session_info: SessionInfo,
@@ -1317,6 +1517,7 @@ mod tests {
     fn the_frames_have_the_shape_of_the_architecture() {
         let session = "5f0c2a9e41b7d386";
         let output = Frame::Output {
+            passive: false,
             session,
             bytes: b"ls\r\n",
         };
@@ -1325,6 +1526,15 @@ mod tests {
         assert_eq!(&bytes[1..17], session.as_bytes());
         assert_eq!(&bytes[17..], b"ls\r\n");
         assert_eq!(Frame::decode(&bytes), Some(output));
+        let passive = Frame::Output {
+            session,
+            bytes: b"ls\r\n",
+            passive: true,
+        };
+        let copy = passive.encode();
+        assert_eq!(copy[0], 2);
+        assert_eq!(&copy[1..], &bytes[1..]);
+        assert_eq!(Frame::decode(&copy), Some(passive));
         let screen = Frame::Screen {
             session,
             columns: 300,
@@ -1353,6 +1563,40 @@ mod tests {
             shutdown.request,
             Request::Shutdown(Shutdown { force: Some(true) })
         ));
+    }
+
+    /// A history request names its ledger or room log with a kind and an ID.
+    /// Without a target, it reads the index or clears the whole history.
+    #[test]
+    fn mail_history_requests_name_a_ledger_or_a_room() {
+        let read: ClientMessage = serde_json::from_value(json!({
+            "id": 1, "method": "mail.history",
+            "params": {"target": {"kind": "room", "id": "test-team"}, "cursor": "c", "limit": 10}
+        }))
+        .unwrap();
+        let Request::ReadMailHistory(read) = read.request else {
+            panic!()
+        };
+        assert_eq!(
+            read.target,
+            Some(MailHistoryTarget {
+                kind: MailHistoryKind::Room,
+                id: "test-team".into(),
+            })
+        );
+        assert_eq!((read.cursor.as_deref(), read.limit), (Some("c"), Some(10)));
+        let clear: ClientMessage =
+            serde_json::from_value(json!({"id": 2, "method": "mail.clear", "params": {}})).unwrap();
+        assert!(matches!(
+            clear.request,
+            Request::ClearMailHistory(ClearMailHistory { target: None })
+        ));
+        let agent = MailHistoryTarget {
+            kind: MailHistoryKind::Agent,
+            id: "a1".into(),
+        };
+        let agent = serde_json::to_value(agent).unwrap();
+        assert_eq!(agent, json!({"kind": "agent", "id": "a1"}));
     }
 
     /// The committed schema MUST match the types; the TypeScript client is

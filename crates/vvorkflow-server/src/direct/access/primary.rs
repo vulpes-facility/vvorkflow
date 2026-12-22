@@ -37,23 +37,32 @@ impl Profile {
     }
 
     // Only the current owner can release the port. A process with an older
-    // release or a different root must leave that owner alone.
-    async fn request(&self) -> Option<(WebSocketStream<ClientStream>, bool)> {
+    // release or a different root must leave that owner alone. Ask every
+    // earlier engine at once, so that one that does not answer never uses up
+    // the deadline of the owner.
+    async fn request(&self) -> Option<WebSocketStream<ClientStream>> {
         let release = self.endpoint.version()?.to_string();
         let mut others = self.endpoint.others().ok()?;
         others.retain(|ep| ep.earlier_than(&self.endpoint));
-        others.sort_by_key(|ep| std::cmp::Reverse(ep.version()));
-        for ep in others {
-            let request = Local::Handover(Handover {
-                profile: self.key.clone(),
-                release: release.clone(),
-                first: vvorkflow_protocol::FIRST_SESSION_PROTOCOL,
-                protocol: vvorkflow_protocol::PROTOCOL_VERSION,
-            });
-            if let Ok(mut ws) = connect(&ep, request).await
-                && let Ok(active) = read(&mut ws).await
-            {
-                return Some((ws, active));
+        let mut asked = others
+            .into_iter()
+            .map(|ep| {
+                let request = Local::Handover(Handover {
+                    profile: self.key.clone(),
+                    release: release.clone(),
+                    first: vvorkflow_protocol::FIRST_SESSION_PROTOCOL,
+                    protocol: vvorkflow_protocol::PROTOCOL_VERSION,
+                });
+                async move {
+                    let mut ws = connect(&ep, request).await.ok()?;
+                    read::<_, bool>(&mut ws).await.ok()?;
+                    Some(ws)
+                }
+            })
+            .collect::<futures_util::stream::FuturesUnordered<_>>();
+        while let Some(answer) = asked.next().await {
+            if answer.is_some() {
+                return answer;
             }
         }
         None
@@ -113,20 +122,13 @@ impl Manager {
             self.problem = Some(SECONDARY.into());
             return Ok(());
         }
+        // The new owner keeps the lock and its local work also when the
+        // address does not open. The connection manager shows the problem,
+        // and a busy address opens at a retry, also while the previous owner
+        // still frees the port as it drains.
         self.restore(direct).await;
-        if let Some((mut ws, was_listening)) = previous {
-            let success = !was_listening || direct.is_some();
-            if !success {
-                self.primary = None;
-                self.retry = None;
-            }
-            let _ = timeout(DEADLINE, send(&mut ws, &success)).await;
-            if !success {
-                return Err(self
-                    .problem
-                    .take()
-                    .unwrap_or_else(|| "Listener handover failed.".into()));
-            }
+        if let Some(mut ws) = previous {
+            let _ = timeout(DEADLINE, send(&mut ws, &true)).await;
         }
         profile.active.store(true, Ordering::Release);
         Ok(())
@@ -137,7 +139,7 @@ impl Manager {
         claim: Handover,
         direct: &mut Option<DirectListener>,
     ) -> Result<Reply, String> {
-        let profile = self.profile.as_ref().ok_or(SECONDARY)?;
+        let profile = self.profile.clone().ok_or(SECONDARY)?;
         if !profile.active()
             || claim.profile != profile.key
             || !(claim.first..=claim.protocol).contains(&vvorkflow_protocol::PROTOCOL_VERSION)
@@ -147,6 +149,9 @@ impl Manager {
         {
             return Err(SECONDARY.into());
         }
+        // Remove the unconfirmed grants while this engine holds the lock, so
+        // the next owner never loads them.
+        self.revoke_unconfirmed(direct.as_ref())?;
         let listening = direct.is_some();
         if let Some(current) = direct.as_ref() {
             let path = self.file.clone().ok_or(SECONDARY)?;
@@ -196,5 +201,267 @@ impl Manager {
             }
         }
         Ok(Reply::Done)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // An engine in a temporary folder before its start. It never reads the
+    // trust file of this user.
+    fn engine(folder: &Path) -> Manager {
+        std::fs::create_dir_all(folder.join("config")).unwrap();
+        let endpoint = Endpoint::in_folder(folder.join("run"));
+        endpoint.prepare().unwrap();
+        Manager {
+            primary: None,
+            profile: Some(Arc::new(Profile::new(
+                &endpoint,
+                folder,
+                &folder.join("config/x"),
+            ))),
+            transferring: false,
+            retired: None,
+            file: Some(folder.join("config/listener.json")),
+            preferred: None,
+            enabled: false,
+            retry: None,
+            delay: 1,
+            generation: Uuid::new_v4(),
+            problem: None,
+            root: folder.to_owned(),
+            unconfirmed: Vec::new(),
+        }
+    }
+
+    // An engine with a listener, its own trust file and the primary lock, in
+    // a temporary folder.
+    async fn primary(folder: &Path) -> (Manager, Option<DirectListener>, PathBuf) {
+        let trust = folder.join("direct/trusted.json");
+        std::fs::create_dir_all(trust.parent().unwrap()).unwrap();
+        std::fs::write(&trust, "[]").unwrap();
+        let mut manager = engine(folder);
+        let profile = manager.profile.clone().unwrap();
+        profile.active.store(true, Ordering::Release);
+        manager.primary = profile.claim().unwrap();
+        manager.enabled = true;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let direct = DirectListener::new(listener, Device::generate().unwrap(), trust.clone());
+        (manager, Some(direct.unwrap()), trust)
+    }
+
+    // A Unix socket path has a short limit, and the macOS TMPDIR is long.
+    fn folder() -> tempfile::TempDir {
+        #[cfg(unix)]
+        return tempfile::tempdir_in("/tmp").unwrap();
+        #[cfg(windows)]
+        return tempfile::tempdir().unwrap();
+    }
+
+    // The access connection that an engine of an earlier release takes
+    // first, with its request.
+    async fn request(
+        listener: &mut crate::Listener,
+    ) -> (WebSocketStream<crate::ServerStream>, Local) {
+        let stream = listener.accept().await.unwrap();
+        let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+        let local = read(&mut ws).await.unwrap();
+        (ws, local)
+    }
+
+    // The current owner on an earlier endpoint: it holds the lock until the
+    // request of the new release, releases its listener, and tells the
+    // answer of the new owner.
+    fn owner(manager: &Manager, release: &str) -> tokio::task::JoinHandle<bool> {
+        let profile = manager.profile.as_ref().unwrap();
+        let lock = profile.claim().unwrap().unwrap();
+        let mut listener = profile.endpoint.of_version(release).bind().unwrap();
+        tokio::spawn(async move {
+            let (mut ws, local) = request(&mut listener).await;
+            assert!(matches!(local, Local::Handover(_)));
+            drop(lock);
+            send(&mut ws, &true).await.unwrap();
+            read(&mut ws).await.unwrap()
+        })
+    }
+
+    // The previous owner can still hold the port for a moment as it
+    // drains. The new owner keeps its local work and tries again.
+    #[tokio::test]
+    async fn a_new_owner_stays_primary_and_retries_when_the_handed_address_is_busy() {
+        let folder = folder();
+        let mut manager = engine(folder.path());
+        let busy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = busy.local_addr().unwrap();
+        let preference = Preference::Remote {
+            enabled: true,
+            address: Some(address),
+        };
+        write(manager.file.as_ref().unwrap(), &preference).unwrap();
+        let previous = owner(&manager, "0.0.1");
+        let mut direct = None;
+        assert_eq!(manager.start_primary(&mut direct).await, Ok(()));
+        assert!(manager.primary.is_some() && !manager.secondary());
+        assert!(direct.is_none() && manager.pending());
+        let busy = format!("Another process is using {address}.");
+        assert_eq!(manager.problem.as_ref(), Some(&busy));
+        assert!(previous.await.unwrap(), "the previous owner drains");
+    }
+
+    // Only the owner answers. An earlier engine that takes the request and
+    // never answers must not use up the deadline of the handover.
+    #[tokio::test]
+    async fn a_stuck_earlier_engine_does_not_delay_the_handover_of_the_owner() {
+        let folder = folder();
+        let mut manager = engine(folder.path());
+        let profile = manager.profile.clone().unwrap();
+        let mut stuck = profile.endpoint.of_version("0.0.2").bind().unwrap();
+        let _stuck = tokio::spawn(async move {
+            let _taken = request(&mut stuck).await;
+            std::future::pending::<()>().await;
+        });
+        let previous = owner(&manager, "0.0.1");
+        let mut direct = None;
+        assert_eq!(manager.start_primary(&mut direct).await, Ok(()));
+        assert!(manager.primary.is_some(), "{:?}", manager.problem);
+        assert!(previous.await.unwrap());
+    }
+
+    fn granted(trust: &Path) -> Vec<Entry> {
+        serde_json::from_slice(&std::fs::read(trust).unwrap()).unwrap()
+    }
+
+    fn peer(address: &str) -> Entry {
+        Entry {
+            client_only: false,
+            name: "peer".into(),
+            certificate: Device::generate().unwrap().certificate().into(),
+            address: Some(address.parse().unwrap()),
+            permissions: Permissions([Permission::Read].into()),
+        }
+    }
+
+    async fn pair(
+        manager: &mut Manager,
+        direct: &mut Option<DirectListener>,
+        entry: &Entry,
+    ) -> Uuid {
+        let (generation, pairing) = (manager.generation, Uuid::new_v4());
+        let pair = Change::Pair {
+            generation,
+            pairing,
+            entry: entry.clone(),
+        };
+        assert!(manager.change(pair, direct).await.is_ok());
+        pairing
+    }
+
+    async fn hand_over(manager: &mut Manager, direct: &mut Option<DirectListener>) {
+        let claim = Handover {
+            profile: manager.profile.as_ref().unwrap().key.clone(),
+            release: "999.0.0".into(),
+            first: vvorkflow_protocol::FIRST_SESSION_PROTOCOL,
+            protocol: vvorkflow_protocol::PROTOCOL_VERSION,
+        };
+        let released = manager.change(Change::Handover(claim), direct).await;
+        assert!(matches!(released, Ok(Reply::Released(true))));
+        assert!(manager.secondary());
+    }
+
+    async fn settle(
+        manager: &mut Manager,
+        direct: &mut Option<DirectListener>,
+        pairing: Uuid,
+        saved: bool,
+    ) -> Result<Reply, String> {
+        manager
+            .change(Change::Settle { pairing, saved }, direct)
+            .await
+    }
+
+    #[tokio::test]
+    async fn a_handover_removes_the_grant_of_an_unfinished_pairing() {
+        let folder = tempfile::tempdir().unwrap();
+        let (mut manager, mut direct, trust) = primary(folder.path()).await;
+        let entry = peer("127.0.0.2:7879");
+        let pairing = pair(&mut manager, &mut direct, &entry).await;
+        assert!(granted(&trust).contains(&entry));
+        // The other engine has not confirmed its save yet.
+        hand_over(&mut manager, &mut direct).await;
+        assert!(!granted(&trust).contains(&entry));
+        // The secondary never writes the file, and never reports a success.
+        let written = std::fs::read(&trust).unwrap();
+        let failed = settle(&mut manager, &mut direct, pairing, false).await;
+        assert!(matches!(failed, Ok(Reply::Done)));
+        let saved = settle(&mut manager, &mut direct, pairing, true).await;
+        assert_eq!(saved.err().as_deref(), Some(EXPIRED));
+        assert_eq!(std::fs::read(&trust).unwrap(), written);
+    }
+
+    #[tokio::test]
+    async fn a_pairing_settles_once_and_a_saved_grant_survives_a_handover() {
+        let folder = tempfile::tempdir().unwrap();
+        let (mut manager, mut direct, trust) = primary(folder.path()).await;
+        let (kept, failed) = (peer("127.0.0.2:7879"), peer("127.0.0.3:7879"));
+        let first = pair(&mut manager, &mut direct, &kept).await;
+        let second = pair(&mut manager, &mut direct, &failed).await;
+        let done = settle(&mut manager, &mut direct, first, true).await;
+        assert!(matches!(done, Ok(Reply::Done)));
+        let undone = settle(&mut manager, &mut direct, second, false).await;
+        assert!(matches!(undone, Ok(Reply::Done)));
+        assert!(granted(&trust) == [kept.clone()]);
+        hand_over(&mut manager, &mut direct).await;
+        assert!(granted(&trust) == [kept]);
+    }
+
+    async fn settings(manager: &mut Manager, direct: &mut Option<DirectListener>, action: Action) {
+        let changed = manager.change(Change::Settings(action), direct).await;
+        assert!(matches!(changed, Ok(Reply::View(_))));
+    }
+
+    fn edit(entry: &Entry) -> Action {
+        Action::Update {
+            id: fingerprint(entry).unwrap(),
+            permissions: Permissions([Permission::Read, Permission::Write].into()),
+        }
+    }
+
+    // The device identifies an unconfirmed grant. An edit of its
+    // permissions does not confirm it.
+    #[tokio::test]
+    async fn an_edited_unconfirmed_grant_goes_at_a_handover_or_a_failed_exchange() {
+        let folder = tempfile::tempdir().unwrap();
+        let (mut manager, mut direct, trust) = primary(folder.path()).await;
+        let (failed, handed) = (peer("127.0.0.2:7879"), peer("127.0.0.3:7879"));
+        let pairing = pair(&mut manager, &mut direct, &failed).await;
+        pair(&mut manager, &mut direct, &handed).await;
+        settings(&mut manager, &mut direct, edit(&failed)).await;
+        settings(&mut manager, &mut direct, edit(&handed)).await;
+        let undone = settle(&mut manager, &mut direct, pairing, false).await;
+        assert!(matches!(undone, Ok(Reply::Done)));
+        assert_eq!(granted(&trust).len(), 1);
+        hand_over(&mut manager, &mut direct).await;
+        assert!(granted(&trust).is_empty());
+    }
+
+    // A forgotten device can pair again. The end of its first exchange
+    // never removes the grant of the second.
+    #[tokio::test]
+    async fn the_end_of_an_earlier_exchange_keeps_a_new_pairing_of_the_device() {
+        let folder = tempfile::tempdir().unwrap();
+        let (mut manager, mut direct, trust) = primary(folder.path()).await;
+        let entry = peer("127.0.0.2:7879");
+        let earlier = pair(&mut manager, &mut direct, &entry).await;
+        let forget = Action::Forget {
+            id: fingerprint(&entry).unwrap(),
+        };
+        settings(&mut manager, &mut direct, forget).await;
+        let later = pair(&mut manager, &mut direct, &entry).await;
+        let done = settle(&mut manager, &mut direct, later, true).await;
+        assert!(matches!(done, Ok(Reply::Done)));
+        let stale = settle(&mut manager, &mut direct, earlier, false).await;
+        assert!(stale.is_ok());
+        assert!(granted(&trust) == [entry]);
     }
 }

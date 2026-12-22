@@ -43,9 +43,10 @@ jobs:
           fetch-depth: 0
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        if: github.event_name == 'pull_request'
       - run: pnpm --filter vvorkflow install --frozen-lockfile --ignore-scripts
-        if: github.event_name == 'pull_request'
+      # Each change, also one of the documents only, keeps their format.
+      - name: Check the format of the documents
+        run: pnpm lint:docs
       - name: Check the pull request title
         if: github.event_name == 'pull_request'
         env:
@@ -63,7 +64,7 @@ jobs:
 
   checks:
     needs: plan
-    if: needs.plan.outputs.mode == 'full' || needs.plan.outputs.mode == 'native'
+    if: contains(fromJSON('["full","changed","native"]'), needs.plan.outputs.mode)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -127,7 +128,7 @@ jobs:
   # app on each system.
   video:
     needs: plan
-    if: needs.plan.outputs.mode == 'full' || needs.plan.outputs.mode == 'native'
+    if: contains(fromJSON('["full","changed","native"]'), needs.plan.outputs.mode)
     runs-on: ubuntu-24.04
     steps:
       - name: Install ffmpeg
@@ -174,8 +175,10 @@ jobs:
       - name: Install tauri-driver
         run: cargo install tauri-driver --locked
 
-      - name: Build the app
-        run: pnpm --filter @vvorkflow/desktop tauri build --debug --no-bundle
+      # The previous app comes from a release package. Debug engines have
+      # a separate desktop profile and cannot take over its sessions.
+      - name: Build the app in the release profile
+        run: pnpm --filter @vvorkflow/desktop tauri build --no-bundle
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -189,7 +192,7 @@ jobs:
 
       - name: Run the tests of the real app
         env:
-          VVORKFLOW_APP: ${{ github.workspace }}/target/debug/vvorkflow-desktop
+          VVORKFLOW_APP: ${{ github.workspace }}/target/release/vvorkflow-desktop
           VVORKFLOW_LONG_VIDEO: ${{ runner.temp }}/long.webm
           # docs/conventions/tooling.md, rule 15: a machine with no display.
           WEBKIT_DISABLE_DMABUF_RENDERER: "1"
@@ -237,10 +240,17 @@ jobs:
         shell: pwsh
         run: .github/scripts/open-webview2-port.ps1 vvorkflow-desktop.exe
 
+      # A real helper program for the check that the helpers of the Agents
+      # view show no window (apps/desktop/e2e-app/app.test.ts).
+      - name: Install the Codex CLI
+        run: npm install --global @openai/codex@0.179.0
+
       - name: Run the tests of the real app
         env:
           VVORKFLOW_APP: ${{ github.workspace }}\target\debug\vvorkflow-desktop.exe
           VVORKFLOW_LONG_VIDEO: ${{ runner.temp }}\long.webm
+          # The runner may show windows: observe the windows of the helpers.
+          VVORKFLOW_OBSERVE_WINDOWS: "1"
         run: pnpm --filter @vvorkflow/desktop test:app
 
   # The app core with WKWebView on macOS, which no WebDriver drives: the app
@@ -288,13 +298,17 @@ jobs:
           retention-days: 7
 
   # The Playwright tests of the screen stories: WCAG 2.2 AA, the target sizes,
-  # and the user flows, in Chromium and WebKit. They need no Rust.
+  # and the user flows, in Chromium and WebKit. They need no Rust. On develop
+  # only the tests that the change touches run (docs/conventions/git.md).
   screens:
     needs: plan
-    if: needs.plan.outputs.mode == 'full'
+    if: needs.plan.outputs.mode == 'full' || needs.plan.outputs.mode == 'changed'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Playwright compares the change with its base in the history.
+          fetch-depth: ${{ needs.plan.outputs.mode == 'changed' && '0' || '1' }}
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
@@ -303,7 +317,16 @@ jobs:
       - name: Install the browsers of Playwright
         run: pnpm --filter @vvorkflow/desktop exec playwright install --with-deps chromium webkit
 
-      - run: pnpm --filter @vvorkflow/desktop screens
+      - name: Run the Playwright tests
+        env:
+          MODE: ${{ needs.plan.outputs.mode }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ "$MODE" = changed ]; then
+            pnpm --filter @vvorkflow/desktop screens --only-changed="$BASE" --pass-with-no-tests
+          else
+            pnpm --filter @vvorkflow/desktop screens
+          fi
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
@@ -318,7 +341,7 @@ jobs:
   # (docs/conventions/tooling.md, rule 6).
   crates:
     needs: plan
-    if: needs.plan.outputs.mode == 'full' || needs.plan.outputs.mode == 'native'
+    if: contains(fromJSON('["full","changed","native"]'), needs.plan.outputs.mode)
     strategy:
       fail-fast: false
       matrix:
@@ -336,6 +359,12 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
+      # The app core of Android uses the engine crate without its default
+      # features. On Windows, an item that only Unix code or the host feature
+      # uses is then unused, so its cfg must match the cfg of its users.
+      - name: Check the engine crate without its default features
+        if: runner.os == 'Windows'
+        run: cargo clippy -p vvorkflow-server --no-default-features --locked -- -D warnings
       - run: cargo test --locked --no-fail-fast --workspace
         env:
           # The test of the credential store writes to the store of the

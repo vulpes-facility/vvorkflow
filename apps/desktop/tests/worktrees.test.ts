@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
+import type { StreamMessage } from '@/shared/api'
 
 // The process boundary: the IPC of Tauri, which the watch does not reach here.
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(), Channel: class {} }))
-const { routeStream, SessionHub, WorktreeWatch } = await import('@/shared/api')
+const { Recovery, routeStream, SessionHub, WorktreeWatch } =
+  await import('@/shared/api')
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
 
@@ -35,17 +37,24 @@ describe('the worktree watch', () => {
     expect(sent).toEqual(['/code/a', '/code/b', '/code/b'])
   })
 
-  it('watches again after the end of the connection, and then tells that each path can be new', async () => {
-    const { sent, requests } = recorder()
+  it('watches again when the engine answers after the end of the connection, and then tells that each path can be new', async () => {
+    const { sent, refused, requests } = recorder()
     const watch = new WorktreeWatch(requests)
     const changes: unknown[] = []
     const stop = watch.subscribe((change) => changes.push(change))
     await watch.watch('/code/a')
     watch.receive({ worktree: '/code/a', paths: ['notes.md'] })
 
+    // The end of the connection sends nothing.
     watch.closed()
     await flush()
-    expect(sent).toEqual(['/code/a', '/code/a'])
+    expect(sent).toEqual(['/code/a'])
+    // A watch that fails while the network is down comes back at the restore.
+    refused.add('/code/a')
+    await watch.watch('/code/a')
+    watch.restored()
+    await flush()
+    expect(sent).toEqual(['/code/a', '/code/a', '/code/a'])
     expect(changes).toEqual([
       { worktree: '/code/a', paths: ['notes.md'] },
       { worktree: '/code/a', paths: null },
@@ -58,27 +67,35 @@ describe('the worktree watch', () => {
 })
 
 describe('the route of the stream', () => {
-  it('sends a change to the watch, the sessions to the hub, and the end of the connection to both', async () => {
+  it('sends a change to the watch, the sessions to the hub, and the end of the connection to the recovery', async () => {
     const { requests } = recorder()
     const watch = new WorktreeWatch(requests)
     const acknowledged: number[] = []
     const hub = new SessionHub({
       attach: async () => {},
       detach: async () => {},
+      hide: async () => {},
       write: async () => {},
       resize: async () => {},
       acknowledge: (bytes) => void acknowledged.push(bytes),
     })
     const taken: number[] = []
     let mailChanges = 0
-    const route = routeStream(
+    const mailChanged = () => {
+      mailChanges += 1
+    }
+    const recovery = new Recovery(async () => {}, [
+      watch,
+      hub,
+      { restored: mailChanged },
+    ])
+    const route = routeStream({
       hub,
       watch,
-      (bytes) => void taken.push(bytes),
-      () => {
-        mailChanges += 1
-      },
-    )
+      recovery,
+      taken: (bytes) => void taken.push(bytes),
+      mailChanged,
+    })
     const changes: unknown[] = []
     watch.subscribe((change) => changes.push(change))
     await watch.watch('/code/a')
@@ -101,13 +118,76 @@ describe('the route of the stream', () => {
     route({ event: { event: 'connection.closed', params: {} }, size: 50 })
     await flush()
 
-    expect(taken).toEqual([60, 40])
+    expect(taken).toEqual([60, 40, 50])
     expect(mailChanges).toBe(2)
-    expect(acknowledged).toEqual([70, 50])
+    expect(acknowledged).toEqual([70])
     expect(changes).toEqual([
       { worktree: '/code/a', paths: ['a.ts'] },
       { worktree: '/code/a', paths: null },
     ])
+  })
+
+  it('goes on after a terminal stops during large output', () => {
+    // The app core reads the connection while the web UI has less than
+    // 1 MiB of the stream to take (STREAM_LIMIT of the app client).
+    const limit = 1024 * 1024
+    let unread = 0
+    const waiting: StreamMessage[] = []
+    const taken = (bytes: number) => {
+      unread -= bytes
+      pass()
+    }
+    const hub = new SessionHub({
+      attach: async () => {},
+      detach: async () => {},
+      hide: async () => {},
+      write: async () => {},
+      resize: async () => {},
+      acknowledge: taken,
+    })
+    let mailChanges = 0
+    const watch = new WorktreeWatch(recorder().requests)
+    const route = routeStream({
+      hub,
+      watch,
+      recovery: new Recovery(async () => {}, [watch, hub]),
+      taken,
+      mailChanged: () => {
+        mailChanges += 1
+      },
+    })
+    function pass() {
+      while (waiting.length > 0 && unread < limit) {
+        const message = waiting.shift()!
+        unread += message.size
+        route(message)
+      }
+    }
+    const session = '5f0c2a9e41b7d386'
+    // A terminal that never takes its output, as one that closes before
+    // xterm.js writes it.
+    const stop = hub
+      .session({
+        id: session,
+        title: 'zsh',
+        folder: '/code/a',
+        columns: 80,
+        rows: 24,
+      })
+      .subscribe({ screen() {}, output() {}, resize() {}, end() {} })
+    for (let i = 0; i < 32; i++)
+      waiting.push({
+        frame: { kind: 'output', session, bytes: new Uint8Array(3) },
+        size: 64 * 1024,
+      })
+    waiting.push({ event: { event: 'mail.changed', params: {} }, size: 30 })
+    pass()
+    expect(unread).toBe(limit)
+    expect(mailChanges).toBe(0)
+    stop()
+    expect(mailChanges).toBe(1)
+    expect(waiting).toEqual([])
+    expect(unread).toBe(0)
   })
 })
 
@@ -126,6 +206,7 @@ it('drops removed worktrees and orders a fast reopen after unwatch', async () =>
   watch.sync(new Set(['main', 'linked']))
   await flush()
   watch.closed()
+  watch.restored()
   await flush()
   expect(calls).toEqual([
     'watch main',

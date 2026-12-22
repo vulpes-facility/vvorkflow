@@ -1,5 +1,6 @@
 //! Direct, bidirectional mail between the owner's registered engines.
 //! Never advertise a route received from another engine.
+mod recovery;
 mod wire;
 use super::*;
 use crate::{Endpoint, Token};
@@ -8,6 +9,7 @@ use tokio::sync::{mpsc, oneshot};
 
 pub(crate) const PATH: &str = "/mailbox/peers/v1";
 const DEADLINE: Duration = Duration::from_secs(10);
+const MAX_REPLACED: usize = 16;
 type Reply = Result<Value, &'static str>;
 
 #[derive(Debug, Clone)]
@@ -94,18 +96,30 @@ enum Packet {
         platform: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         machine: Option<String>,
+        // The engine reads Acknowledged. Earlier engines leave it out.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        acks: bool,
     },
     RosterPart(HashMap<Uuid, Run>),
     Roster(HashMap<Uuid, Run>),
     Deliver {
         to: Uuid,
         letter: Letter,
+        // The room send of the letter. Earlier engines leave it out.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        group: Option<Uuid>,
     },
     Receipt {
         id: Uuid,
         result: Delivery,
     },
     Confirm {
+        to: Uuid,
+        from: Uuid,
+        id: Uuid,
+    },
+    /// The recipient `from` acknowledged the letter `id` of the run `to`.
+    Acknowledged {
         to: Uuid,
         from: Uuid,
         id: Uuid,
@@ -118,6 +132,11 @@ enum Delivery {
     Duplicate,
     Full,
     Gone,
+}
+
+enum Queued {
+    Deliver(Box<Outgoing>),
+    Acknowledged { to: Uuid, from: Uuid, id: Uuid },
 }
 
 struct Outgoing {
@@ -136,8 +155,12 @@ struct Route {
     platform: String,
     machine: Option<String>,
     runs: HashMap<Uuid, Run>,
-    tx: mpsc::Sender<Outgoing>,
+    tx: mpsc::Sender<Queued>,
     owner: Option<Uuid>,
+    acks: bool,
+    // The instances that this route and its predecessors at the same
+    // address replaced, newest last.
+    replaced: VecDeque<Uuid>,
 }
 
 impl Route {
@@ -289,6 +312,27 @@ impl Peers {
         }
     }
 
+    pub(super) fn describe(&self, run: Uuid) -> Option<MailRun> {
+        let routes = self.routes();
+        routes
+            .values()
+            .find_map(|route| Some(route.describe(run, route.runs.get(&run)?)))
+    }
+
+    /// Sends an acknowledgment to the engine of a remote sender, if that
+    /// engine reads it. Whether the sender is remote.
+    pub(super) fn acknowledge(&self, to: Uuid, from: Uuid, id: Uuid) -> bool {
+        let routes = self.routes();
+        let Some(route) = routes.values().find(|route| route.runs.contains_key(&to)) else {
+            return false;
+        };
+        if route.acks {
+            // A full queue loses only this record of the acknowledgment.
+            let _ = route.tx.try_send(Queued::Acknowledged { to, from, id });
+        }
+        true
+    }
+
     pub(super) fn visible_runs(&self) -> Vec<MailRun> {
         let mut peers = Vec::new();
         let mut seen = std::collections::HashSet::new();
@@ -336,14 +380,14 @@ impl Peers {
         let (reply, response) = oneshot::channel();
         route
             .tx
-            .try_send(Outgoing {
+            .try_send(Queued::Deliver(Box::new(Outgoing {
                 recipient: route.describe(to, &route.runs[&to]),
                 to,
                 key: key.into(),
                 letter,
                 reply,
                 expires: Instant::now() + DEADLINE,
-            })
+            })))
             .map_err(|_| "Peer engine unavailable or busy.")?;
         Ok((link, response))
     }
@@ -445,6 +489,7 @@ impl Mail {
 
     async fn dial(&self, dest: Destination, owner: Uuid, ready: watch::Sender<bool>) {
         let mut wake = self.peers.dial.subscribe();
+        let mut delay = recovery::FIRST;
         loop {
             wake.borrow_and_update();
             let connected = self
@@ -479,11 +524,25 @@ impl Mail {
                     }
                 }
             }
-            ready.send_replace(false);
-            // No background polling. Only a local registration, a list request
-            // or a connection manager change retries a failed connection.
-            if wake.changed().await.is_err() {
-                break;
+            if ready.send_replace(false) {
+                delay = recovery::FIRST;
+            }
+            // No timer on a live route, including a connection initiated
+            // by the other engine. Only failed connections need backoff.
+            let retry = !self.members().is_empty()
+                && !self
+                    .peers
+                    .routes()
+                    .values()
+                    .any(|r| r.address == Some(dest.address));
+            tokio::select! {
+                result = wake.changed() => {
+                    if result.is_err() {break;}
+                    delay = recovery::FIRST;
+                }
+                _ = tokio::time::sleep(delay), if retry => {
+                    delay = (delay*2).min(recovery::MAX);
+                }
             }
         }
     }
@@ -537,13 +596,18 @@ fn append_roster(runs: &mut HashMap<Uuid, Run>, batch: HashMap<Uuid, Run>) -> Re
 struct Link<'a> {
     mail: &'a Mail,
     id: Uuid,
-    outgoing: mpsc::Receiver<Outgoing>,
+    outgoing: mpsc::Receiver<Queued>,
 }
 
 impl Drop for Link<'_> {
     fn drop(&mut self) {
-        let removed = self.mail.peers.routes().remove(&self.id).is_some();
-        if removed {
+        let removed = self.mail.peers.routes().remove(&self.id);
+        if let Some(route) = removed {
+            // A saved destination may have been using the inbound half
+            // of a simultaneous dial. Its worker has no socket to wake it.
+            if route.owner.is_none() && route.address.is_some() && route.ready {
+                self.mail.peers.listening();
+            }
             self.mail
                 .refresh_subscriptions(&mut self.mail.members(), None);
             self.mail.activity.changed();
@@ -565,12 +629,14 @@ impl<'a> Link<'a> {
                 engine: mail.peers.instance,
                 machine: mail.peers.machine.clone(),
                 platform: std::env::consts::OS.into(),
+                acks: true,
             })
             .await?;
         let Packet::Hello {
             engine,
             platform,
             machine,
+            acks,
         } = channel.read().await?
         else {
             return Err(());
@@ -585,18 +651,39 @@ impl<'a> Link<'a> {
             return Err(());
         }
         let mut routes = mail.peers.routes();
-        // Keep one full-duplex link. For simultaneous dials both ends
-        // prefer the same direction. A single dial from either side works.
-        if let Some(peer) = address
-            && let Some((&previous, route)) = routes
-                .iter()
-                .find(|(_, r)| r.address == Some(peer) && r.engine == engine)
-        {
+        let mut replaced = VecDeque::new();
+        if let Some(peer) = address {
+            // Keep one full-duplex link. For simultaneous dials between the
+            // same instances both ends prefer the same direction. A replaced
+            // instance cannot take the address back while its replacement
+            // lives, so two engines with one device identity cannot loop.
             let prefer_dial = mail.peers.instance < engine;
-            if route.owner.is_some() == prefer_dial || owner.is_some() != prefer_dial {
+            if routes.values().any(|r| {
+                r.address == Some(peer)
+                    && (r.replaced.contains(&engine)
+                        || r.engine == engine
+                            && r.owner.is_some() != owner.is_some()
+                            && owner.is_some() != prefer_dial)
+            }) {
                 return Err(());
             }
-            routes.remove(&previous);
+            // One engine at a time listens on a saved address, so a newly
+            // authenticated link replaces every route there: a half-open
+            // socket after the peer wakes, or the runs of an instance that
+            // restarted or handed over without a close. Dropping a route
+            // drops its sender, which also ends its link.
+            routes.retain(|_, r| {
+                if r.address != Some(peer) {
+                    return true;
+                }
+                replaced.append(&mut r.replaced);
+                replaced.push_back(r.engine);
+                false
+            });
+            replaced.retain(|id| *id != engine);
+            while replaced.len() > MAX_REPLACED {
+                replaced.pop_front();
+            }
         }
         routes.insert(
             id,
@@ -609,6 +696,8 @@ impl<'a> Link<'a> {
                 runs: HashMap::new(),
                 tx,
                 owner,
+                acks,
+                replaced,
             },
         );
         Ok((Self { mail, id, outgoing }, channel))
@@ -623,19 +712,32 @@ impl<'a> Link<'a> {
         let mut parts = HashMap::new();
         channel.send_roster(self.mail.roster()).await?;
         let mut pending = HashMap::<Uuid, Outgoing>::new();
+        let changed = recovery::host_change();
+        tokio::pin!(changed);
         loop {
             let expiry = pending.values().map(|out| out.expires).min();
             tokio::select! {
+                _ = &mut changed => return Err(()),
                 _ = tokio::time::sleep_until(expiry.unwrap_or_else(Instant::now)), if expiry.is_some() => return Err(()),
                 _ = roster.changed() => channel.send_roster(self.mail.roster()).await?,
-                out = self.outgoing.recv(), if pending.len() < MAX_PENDING => {
-                    let out = out.ok_or(())?;
+                queued = self.outgoing.recv(), if pending.len() < MAX_PENDING => {
+                    let out = match queued.ok_or(())? {
+                        Queued::Deliver(out) => *out,
+                        Queued::Acknowledged { to, from, id } => {
+                            channel.send(&Packet::Acknowledged { to, from, id }).await?;
+                            continue;
+                        }
+                    };
                     if roster.has_changed().unwrap_or(false) {
                         roster.borrow_and_update();
                         channel.send_roster(self.mail.roster()).await?;
                     }
                     let id = out.letter.id;
-                    let packet = Packet::Deliver { to: out.to, letter: out.letter.clone() };
+                    let packet = Packet::Deliver {
+                        to: out.to,
+                        letter: out.letter.clone(),
+                        group: out.letter.group,
+                    };
                     channel.send(&packet).await?;
                     pending.insert(id, out);
                 }
@@ -667,7 +769,8 @@ impl<'a> Link<'a> {
                             notify.send_replace(true);
                         }
                     }
-                    Packet::Deliver { to, letter } => {
+                    Packet::Deliver { to, mut letter, group } => {
+                        letter.group = group;
                         let id = letter.id;
                         let result = self.deliver(to,letter)?;
                         channel.send(&Packet::Receipt { id, result }).await?;
@@ -683,6 +786,7 @@ impl<'a> Link<'a> {
                             recipient.unconfirmed.remove(&(from, id));
                         }
                     }
+                    Packet::Acknowledged { to, from, id } => self.acknowledged(to, from, id),
                 }
             }
         }
@@ -702,7 +806,10 @@ impl<'a> Link<'a> {
             return Ok(Delivery::Gone);
         };
         let stamp = (letter.from, letter.id);
-        if recipient.unconfirmed.contains(&stamp) {
+        // A letter that the history restored after a restart is also known.
+        if recipient.unconfirmed.contains(&stamp)
+            || recipient.pending.iter().any(|known| known.id == letter.id)
+        {
             return Ok(Delivery::Duplicate);
         }
         let Some(sender) = route.runs.get(&letter.from) else {
@@ -724,14 +831,40 @@ impl<'a> Link<'a> {
             return Ok(Delivery::Full);
         }
         recipient.unconfirmed.insert(stamp);
-        self.mail.activity.record(
-            &recipient.workspace,
+        let from = route.describe(letter.from, sender);
+        self.mail.history.record(
+            &history::Entry::new(
+                &letter,
+                history::Party::of(&from),
+                letter.from,
+                self.mail.history.now(),
+            ),
+            &history::Recipient::new(
+                history::Party::local(recipient),
+                history::Delivery::Accepted,
+                letter.group.map(|_| letter.id),
+            ),
             None,
-            route.describe(letter.from, sender),
-            activity::local(recipient),
-            &letter,
+            Some(&recipient.owner()),
         );
         Ok(Delivery::Accepted)
+    }
+
+    // Only a sender on this engine and a recipient on this link count.
+    fn acknowledged(&self, to: Uuid, from: Uuid, id: Uuid) {
+        let recipient = {
+            let routes = self.mail.peers.routes();
+            let Some(run) = routes.get(&self.id).and_then(|route| route.runs.get(&from)) else {
+                return;
+            };
+            run.address.unwrap_or(from)
+        };
+        let Some(sender) = self.mail.members().get(&to).map(|member| member.address) else {
+            return;
+        };
+        self.mail
+            .history
+            .acknowledge(id, recipient, &[sender], None);
     }
 
     fn finish(&self, out: Outgoing, result: Delivery) {
@@ -739,23 +872,34 @@ impl<'a> Link<'a> {
         let Some(sender) = members.get_mut(&out.letter.from) else {
             return;
         };
+        let (party, owner) = (history::Party::local(sender), sender.owner());
         let Some(receipt) = sender.sent.get_mut(&out.key) else {
             return;
         };
         if receipt.pending != Some((self.id, out.to)) || receipt.id != out.letter.id {
             return;
         }
+        let delivery = match result {
+            Delivery::Accepted => history::Delivery::Accepted,
+            Delivery::Duplicate => history::Delivery::Duplicate,
+            Delivery::Full => history::Delivery::Full,
+            Delivery::Gone => history::Delivery::Gone,
+        };
+        let now = self.mail.history.now();
+        self.mail.history.record(
+            &history::Entry::new(&out.letter, party, out.letter.from, now),
+            &history::Recipient::new(
+                history::Party::of(&out.recipient),
+                delivery,
+                out.letter.group.map(|_| out.letter.id),
+            ),
+            Some(&owner),
+            None,
+        );
         let reply = match result {
             Delivery::Accepted | Delivery::Duplicate => {
                 receipt.pending = None;
                 let id = receipt.id;
-                self.mail.activity.record(
-                    &sender.workspace,
-                    None,
-                    activity::local(sender),
-                    out.recipient,
-                    &out.letter,
-                );
                 Ok(json!({"id":id,"duplicate":matches!(result,Delivery::Duplicate)}))
             }
             Delivery::Gone | Delivery::Full => {

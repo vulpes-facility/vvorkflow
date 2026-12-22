@@ -52,6 +52,30 @@ export const protocol = z.object({
     .describe(
       'Times are UTC seconds. Only the client converts them to local time.',
     ),
+  attach_session: z
+    .object({
+      passiveOutput: z
+        .union([
+          z
+            .boolean()
+            .describe(
+              'Accept output frames of kind 2. Older engines ignore this field.',
+            ),
+          z
+            .null()
+            .describe(
+              'Accept output frames of kind 2. Older engines ignore this field.',
+            ),
+        ])
+        .describe(
+          'Accept output frames of kind 2. Older engines ignore this field.',
+        )
+        .optional(),
+      session: z.string(),
+    })
+    .describe(
+      'A terminal that can render output without answering its queries.',
+    ),
   attribution: z.object({
     author: z.string(),
     branch: z.string(),
@@ -76,6 +100,28 @@ export const protocol = z.object({
     })
     .describe(
       'A path with a git status, relative to its worktree, with `/` between the\nnames. A folder that git reports as a whole, such as an ignored or an\nuntracked folder, ends with `/`.',
+    ),
+  clear_mail_history: z
+    .object({
+      target: z
+        .union([
+          z
+            .object({
+              id: z
+                .string()
+                .describe('The public ID of an agent, or the ID of a room.'),
+              kind: z.enum(['agent', 'room']),
+            })
+            .describe('An agent ledger or a room log of the mail history.'),
+          z
+            .null()
+            .describe('An agent ledger or a room log of the mail history.'),
+        ])
+        .describe('An agent ledger or a room log of the mail history.')
+        .optional(),
+    })
+    .describe(
+      'Clears one ledger or room log, or without a target the whole history.',
     ),
   create_directory: z
     .object({
@@ -287,6 +333,16 @@ export const protocol = z.object({
           .describe('Files of a watched worktree changed.'),
         z
           .object({
+            event: z.literal('workspace.changed'),
+            params: z
+              .record(z.string(), z.any())
+              .describe('The answer of a request that has no value.'),
+          })
+          .describe(
+            'Read the watched workspace again. No file content on the stream.',
+          ),
+        z
+          .object({
             event: z.literal('mail.changed'),
             params: z.record(z.string(), z.any()),
           })
@@ -409,9 +465,26 @@ export const protocol = z.object({
   git_commit: z.object({
     author: z.string(),
     commit: z.string(),
+    message: z
+      .union([
+        z
+          .string()
+          .describe(
+            'The full message, with the summary as its first line. An earlier\nengine omits it, and the client then shows the summary.',
+          ),
+        z
+          .null()
+          .describe(
+            'The full message, with the summary as its first line. An earlier\nengine omits it, and the client then shows the summary.',
+          ),
+      ])
+      .describe(
+        'The full message, with the summary as its first line. An earlier\nengine omits it, and the client then shows the summary.',
+      )
+      .optional(),
     parents: z.array(z.string()),
     refs: z.string(),
-    summary: z.string(),
+    summary: z.string().describe('The first line of the message.'),
     time: z.number().int(),
   }),
   git_commit_files: z.object({
@@ -517,50 +590,146 @@ export const protocol = z.object({
         .optional(),
     })
     .describe('Lists the terminal sessions.'),
+  mail_history: z
+    .object({
+      agents: z.array(
+        z
+          .object({
+            agent: z
+              .union([
+                z.literal('claude'),
+                z.literal('codex'),
+                z.literal('agy'),
+                z.literal(null),
+              ])
+              .optional(),
+            id: z.string(),
+            lost: z
+              .boolean()
+              .describe(
+                'A limit, the end of the day, or a full queue of the history dropped\nan unacknowledged letter.',
+              ),
+            messages: z.number().int().gte(0),
+            unsaved: z
+              .number()
+              .int()
+              .gte(0)
+              .describe(
+                'The changes of the ledger that the engine could not save in the last\nday, such as when the queue of its history was full. Earlier engines\nomit it.',
+              )
+              .default(0),
+            updatedMs: z.number().int().gte(0),
+            workspace: z.string(),
+          })
+          .describe('The ledger of one public agent ID.'),
+      ),
+      nextCursor: z.union([z.string(), z.null()]).optional(),
+      records: z.array(
+        z
+          .object({
+            body: z.union([z.string(), z.null()]).optional(),
+            broadcast: z.boolean(),
+            description: z.union([z.string(), z.null()]).optional(),
+            from: z
+              .object({
+                agent: z
+                  .union([
+                    z.literal('claude'),
+                    z.literal('codex'),
+                    z.literal('agy'),
+                    z.literal(null),
+                  ])
+                  .optional(),
+                id: z.string(),
+                machine: z.union([z.string(), z.null()]).optional(),
+                workspace: z.string(),
+              })
+              .describe(
+                'The sender of a message, or the agent of a room change.',
+              ),
+            id: z.string(),
+            kind: z.enum(['message', 'join', 'leave', 'describe']),
+            replyTo: z.union([z.string(), z.null()]).optional(),
+            room: z.union([z.string(), z.null()]).optional(),
+            timeMs: z.number().int().gte(0),
+            to: z
+              .array(
+                z.object({
+                  ackedMs: z
+                    .union([z.number().int().gte(0), z.null()])
+                    .optional(),
+                  delivery: z
+                    .enum([
+                      'pending',
+                      'accepted',
+                      'duplicate',
+                      'full',
+                      'gone',
+                      'absent',
+                      'failed',
+                    ])
+                    .describe(
+                      'The result of a delivery: `pending` has no receipt yet, `absent` is a\nroom member that left the roster before the send, and `failed` is a peer\nengine that the engine could not reach.',
+                    ),
+                  message: z
+                    .union([
+                      z
+                        .string()
+                        .describe(
+                          'The message of this recipient in a room send.',
+                        ),
+                      z
+                        .null()
+                        .describe(
+                          'The message of this recipient in a room send.',
+                        ),
+                    ])
+                    .describe('The message of this recipient in a room send.')
+                    .optional(),
+                  party: z
+                    .object({
+                      agent: z
+                        .union([
+                          z.literal('claude'),
+                          z.literal('codex'),
+                          z.literal('agy'),
+                          z.literal(null),
+                        ])
+                        .optional(),
+                      id: z.string(),
+                      machine: z.union([z.string(), z.null()]).optional(),
+                      workspace: z.string(),
+                    })
+                    .describe(
+                      'A sender, a recipient or the agent of a room change, as the engine saw\nit at that time.',
+                    ),
+                }),
+              )
+              .describe('Each recipient of a message. A room change has none.'),
+          })
+          .describe(
+            'A message, or in a room log also a join, a leave or a new description.',
+          ),
+      ),
+      rooms: z.array(
+        z.object({
+          id: z.string(),
+          records: z.number().int().gte(0),
+          unsaved: z
+            .number()
+            .int()
+            .gte(0)
+            .describe(
+              'The changes of the room log that the engine could not save in the\nlast day. Earlier engines omit it.',
+            )
+            .default(0),
+          updatedMs: z.number().int().gte(0),
+        }),
+      ),
+    })
+    .describe('The index of the mail history, or one page of records.'),
   mail_snapshot: z.object({
     machine: z.union([z.string(), z.null()]).optional(),
-    messages: z.array(
-      z.object({
-        body: z.string(),
-        broadcast: z.union([z.boolean(), z.null()]).optional(),
-        from: z.object({
-          agent: z.enum(['claude', 'codex', 'agy']),
-          id: z.string(),
-          remote: z
-            .union([
-              z.object({
-                engine: z.string(),
-                machine: z.union([z.string(), z.null()]).optional(),
-                platform: z.string(),
-                workspace: z.string(),
-              }),
-              z.null(),
-            ])
-            .optional(),
-          workspace: z.union([z.string(), z.null()]).optional(),
-        }),
-        id: z.string(),
-        replyTo: z.union([z.string(), z.null()]).optional(),
-        room: z.union([z.string(), z.null()]).optional(),
-        timeMs: z.number().int().gte(0),
-        to: z.object({
-          agent: z.enum(['claude', 'codex', 'agy']),
-          id: z.string(),
-          remote: z
-            .union([
-              z.object({
-                engine: z.string(),
-                machine: z.union([z.string(), z.null()]).optional(),
-                platform: z.string(),
-                workspace: z.string(),
-              }),
-              z.null(),
-            ])
-            .optional(),
-          workspace: z.union([z.string(), z.null()]).optional(),
-        }),
-      }),
-    ),
     rooms: z
       .union([
         z.array(
@@ -629,6 +798,23 @@ export const protocol = z.object({
         .describe(
           'The absolute path of a workspace file, whose name ends with\n`.vvorkflow-workspace`, or of a folder, which is a workspace of one\nproject.',
         ),
+      watch: z
+        .union([
+          z
+            .boolean()
+            .describe(
+              'Watch the definition only. A folder stops the previous watch.',
+            ),
+          z
+            .null()
+            .describe(
+              'Watch the definition only. A folder stops the previous watch.',
+            ),
+        ])
+        .describe(
+          'Watch the definition only. A folder stops the previous watch.',
+        )
+        .optional(),
     })
     .describe('Opens a workspace (`docs/architecture.md`, "Workspaces").'),
   patch: z.object({ patch: z.string(), revision: z.string() }),
@@ -656,7 +842,58 @@ export const protocol = z.object({
         ),
     })
     .describe('Reads a text file of a worktree.'),
-  read_mail: z.object({ workspace: z.string() }),
+  read_mail: z
+    .record(z.string(), z.any())
+    .describe(
+      'Reads the live state of the mail on the engine: the runs and the rooms.\nThe messages are in the history (`mail.history`).',
+    ),
+  read_mail_history: z
+    .object({
+      cursor: z
+        .union([
+          z.string().describe('The `nextCursor` of the previous page.'),
+          z.null().describe('The `nextCursor` of the previous page.'),
+        ])
+        .describe('The `nextCursor` of the previous page.')
+        .optional(),
+      limit: z
+        .union([
+          z
+            .number()
+            .int()
+            .gte(1)
+            .lte(100)
+            .describe('The number of records, 50 by default.'),
+          z.null().describe('The number of records, 50 by default.'),
+        ])
+        .describe('The number of records, 50 by default.')
+        .optional(),
+      target: z
+        .union([
+          z
+            .object({
+              id: z
+                .string()
+                .describe('The public ID of an agent, or the ID of a room.'),
+              kind: z.enum(['agent', 'room']),
+            })
+            .describe(
+              'Without a target, the answer is the index: each ledger and room log,\nwithout bodies.',
+            ),
+          z
+            .null()
+            .describe(
+              'Without a target, the answer is the index: each ledger and room log,\nwithout bodies.',
+            ),
+        ])
+        .describe(
+          'Without a target, the answer is the index: each ledger and room log,\nwithout bodies.',
+        )
+        .optional(),
+    })
+    .describe(
+      'Reads the index of the mail history, or one page of a ledger or a room\nlog, newest first.',
+    ),
   read_range: z
     .object({
       length: z
@@ -1174,23 +1411,137 @@ export const protocol = z.object({
         z
           .object({
             method: z.literal('mail.read'),
-            params: z.object({ workspace: z.string() }),
+            params: z
+              .record(z.string(), z.any())
+              .describe(
+                'Reads the live state of the mail on the engine: the runs and the rooms.\nThe messages are in the history (`mail.history`).',
+              ),
           })
           .describe(
-            'Read the activity of one workspace without consuming agent mail.',
+            'Read the runs and the rooms without consuming agent mail.',
+          ),
+        z
+          .object({
+            method: z.literal('mail.history'),
+            params: z
+              .object({
+                cursor: z
+                  .union([
+                    z
+                      .string()
+                      .describe('The `nextCursor` of the previous page.'),
+                    z.null().describe('The `nextCursor` of the previous page.'),
+                  ])
+                  .describe('The `nextCursor` of the previous page.')
+                  .optional(),
+                limit: z
+                  .union([
+                    z
+                      .number()
+                      .int()
+                      .gte(1)
+                      .lte(100)
+                      .describe('The number of records, 50 by default.'),
+                    z.null().describe('The number of records, 50 by default.'),
+                  ])
+                  .describe('The number of records, 50 by default.')
+                  .optional(),
+                target: z
+                  .union([
+                    z
+                      .object({
+                        id: z
+                          .string()
+                          .describe(
+                            'The public ID of an agent, or the ID of a room.',
+                          ),
+                        kind: z.enum(['agent', 'room']),
+                      })
+                      .describe(
+                        'Without a target, the answer is the index: each ledger and room log,\nwithout bodies.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'Without a target, the answer is the index: each ledger and room log,\nwithout bodies.',
+                      ),
+                  ])
+                  .describe(
+                    'Without a target, the answer is the index: each ledger and room log,\nwithout bodies.',
+                  )
+                  .optional(),
+              })
+              .describe(
+                'Reads the index of the mail history, or one page of a ledger or a room\nlog, newest first.',
+              ),
+          })
+          .describe(
+            'Read the mail history of this engine for the person who audits it.\nAnswers a [`MailHistory`].',
+          ),
+        z
+          .object({
+            method: z.literal('mail.clear'),
+            params: z
+              .object({
+                target: z
+                  .union([
+                    z
+                      .object({
+                        id: z
+                          .string()
+                          .describe(
+                            'The public ID of an agent, or the ID of a room.',
+                          ),
+                        kind: z.enum(['agent', 'room']),
+                      })
+                      .describe(
+                        'An agent ledger or a room log of the mail history.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'An agent ledger or a room log of the mail history.',
+                      ),
+                  ])
+                  .describe(
+                    'An agent ledger or a room log of the mail history.',
+                  )
+                  .optional(),
+              })
+              .describe(
+                'Clears one ledger or room log, or without a target the whole history.',
+              ),
+          })
+          .describe(
+            'Clears the mail history of this engine, except the messages that a\nrecipient has not acknowledged. Answers [`Done`].',
           ),
         z
           .object({
             method: z.literal('session.attach'),
             params: z
               .object({
-                session: z
-                  .string()
+                passiveOutput: z
+                  .union([
+                    z
+                      .boolean()
+                      .describe(
+                        'Accept output frames of kind 2. Older engines ignore this field.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'Accept output frames of kind 2. Older engines ignore this field.',
+                      ),
+                  ])
                   .describe(
-                    'The id of the session: 16 lowercase hexadecimal digits.',
-                  ),
+                    'Accept output frames of kind 2. Older engines ignore this field.',
+                  )
+                  .optional(),
+                session: z.string(),
               })
-              .describe('Names a terminal session.'),
+              .describe(
+                'A terminal that can render output without answering its queries.',
+              ),
           })
           .describe(
             'Attaches the connection to a session: the screen comes, then the\noutput. Answers its [`SessionInfo`].',
@@ -1210,6 +1561,22 @@ export const protocol = z.object({
           })
           .describe(
             'Detaches the connection from a session, which continues. Answers [`Done`].',
+          ),
+        z
+          .object({
+            method: z.literal('session.hide'),
+            params: z
+              .object({
+                session: z
+                  .string()
+                  .describe(
+                    'The id of the session: 16 lowercase hexadecimal digits.',
+                  ),
+              })
+              .describe('Names a terminal session.'),
+          })
+          .describe(
+            'Hides the terminal of the connection for a session, which continues.\nUntil the next attach, the connection gets no output of the session,\nbut the full screen before its end, a snapshot before each query that\nno other terminal answers, and each title that the program sets.\nAnswers [`Done`], or `notFound` when the connection is not attached\nto the session. Since protocol 14.',
           ),
         z
           .object({
@@ -1615,6 +1982,23 @@ export const protocol = z.object({
                   .describe(
                     'The absolute path of a workspace file, whose name ends with\n`.vvorkflow-workspace`, or of a folder, which is a workspace of one\nproject.',
                   ),
+                watch: z
+                  .union([
+                    z
+                      .boolean()
+                      .describe(
+                        'Watch the definition only. A folder stops the previous watch.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'Watch the definition only. A folder stops the previous watch.',
+                      ),
+                  ])
+                  .describe(
+                    'Watch the definition only. A folder stops the previous watch.',
+                  )
+                  .optional(),
               })
               .describe(
                 'Opens a workspace (`docs/architecture.md`, "Workspaces").',
@@ -1628,6 +2012,23 @@ export const protocol = z.object({
             method: z.literal('workspace.write'),
             params: z
               .object({
+                expectedVersion: z
+                  .union([
+                    z
+                      .string()
+                      .describe(
+                        'Last version read, or an empty string to create. Earlier clients omit it.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'Last version read, or an empty string to create. Earlier clients omit it.',
+                      ),
+                  ])
+                  .describe(
+                    'Last version read, or an empty string to create. Earlier clients omit it.',
+                  )
+                  .optional(),
                 path: z
                   .string()
                   .describe(
@@ -2044,6 +2445,23 @@ export const protocol = z.object({
         .any()
         .describe('The state of its tabs that the web UI kept, or none.')
         .optional(),
+      version: z
+        .union([
+          z
+            .string()
+            .describe(
+              'SHA-256 of the file bytes. Null for folders or a filtered list.',
+            ),
+          z
+            .null()
+            .describe(
+              'SHA-256 of the file bytes. Null for folders or a filtered list.',
+            ),
+        ])
+        .describe(
+          'SHA-256 of the file bytes. Null for folders or a filtered list.',
+        )
+        .optional(),
     })
     .describe('A workspace that the engine opened.'),
   workspace_settings: z
@@ -2120,6 +2538,23 @@ export const protocol = z.object({
     .describe('Input for the program of a session.'),
   write_workspace: z
     .object({
+      expectedVersion: z
+        .union([
+          z
+            .string()
+            .describe(
+              'Last version read, or an empty string to create. Earlier clients omit it.',
+            ),
+          z
+            .null()
+            .describe(
+              'Last version read, or an empty string to create. Earlier clients omit it.',
+            ),
+        ])
+        .describe(
+          'Last version read, or an empty string to create. Earlier clients omit it.',
+        )
+        .optional(),
       path: z
         .string()
         .describe(

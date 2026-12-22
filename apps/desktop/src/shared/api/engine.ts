@@ -1,13 +1,14 @@
 import { Channel, convertFileSrc, invoke } from '@tauri-apps/api/core'
 import { z } from 'zod'
 import { protocol } from './protocol.gen.ts'
+import { errorText } from '../lib/error-text'
 
 // The types come from `protocol.gen.ts`, which `pnpm generate:protocol` makes
 // from the JSON Schema of the Rust crate `vvorkflow-protocol`.
 const types = protocol.shape
 
 /** The protocol version of this client, which `hello` sends to the engine. */
-export const PROTOCOL_VERSION = 12
+export const PROTOCOL_VERSION = 14
 
 /**
  * The params and the value of each method of the engine. The generator types
@@ -55,6 +56,11 @@ export const methods = {
     params: types.read_mail,
     result: types.mail_snapshot,
   },
+  'mail.history': {
+    params: types.read_mail_history,
+    result: types.mail_history,
+  },
+  'mail.clear': { params: types.clear_mail_history, result: types.done },
   'agent.usage': {
     params: types.read_agent_usage,
     result: types.agent_usage,
@@ -67,8 +73,12 @@ export const methods = {
     params: types.list_profiles,
     result: types.terminal_profile.array(),
   },
-  'session.attach': { params: types.session_ref, result: types.session_info },
+  'session.attach': {
+    params: types.attach_session,
+    result: types.session_info,
+  },
   'session.detach': { params: types.session_ref, result: types.done },
+  'session.hide': { params: types.session_ref, result: types.done },
   'session.write': { params: types.write_session, result: types.done },
   'session.resize': { params: types.resize_session, result: types.done },
   'session.kill': { params: types.session_ref, result: types.done },
@@ -147,7 +157,7 @@ function refusal(thrown: unknown): EngineRequestError {
   const refused = types.engine_error.safeParse(thrown)
   return refused.success
     ? new EngineRequestError(refused.data.code, refused.data.message)
-    : new EngineRequestError('invalidResponse', String(thrown))
+    : new EngineRequestError('invalidResponse', errorText(thrown))
 }
 
 /**
@@ -354,12 +364,19 @@ export function addEngine(
 }
 
 /**
- * Removes a remote engine and its token.
+ * Removes a remote engine with its token, its local workspace backups and its
+ * approved worktrees. The backups go first, so a failure keeps the engine.
  *
- * @throws {EngineRequestError} `failedPrecondition` for the engine in use.
+ * @throws {EngineRequestError} `failedPrecondition` for the engine in use, or
+ * for backups that stay.
  */
 export async function removeEngine(id: string): Promise<void> {
   await command('remove_engine', { id }, z.null())
+}
+
+/** The unsaved drafts that removing a remote engine deletes. Deletes nothing. */
+export async function engineDrafts(id: string): Promise<number> {
+  return command('engine_drafts', { id }, z.number().int().nonnegative())
 }
 
 /**
@@ -437,7 +454,7 @@ export async function readDocument(
     const bytes = await invoke<ArrayBuffer>('read_document', { worktree, path })
     return new Uint8Array(bytes)
   } catch (reason) {
-    throw new Error(String(reason), { cause: reason })
+    throw new Error(errorText(reason), { cause: reason })
   }
 }
 
@@ -645,14 +662,29 @@ export async function startupFolders(): Promise<string[] | null> {
   return parsed.data
 }
 
-/** A duplicate request focuses the existing workspace window. */
-export function claimWorkspace(key: string | null): Promise<boolean> {
-  return command('claim_workspace', { key }, z.boolean())
+/**
+ * Gives this window the workspace `key`, or none, and the workspaces of
+ * `continues` that no other window owns (`docs/architecture/workspaces.md`,
+ * "Terminals of a workspace").
+ *
+ * @returns The keys of `continues` that the window owns now, or `undefined`
+ *   when another window owns `key`: that window gets the focus.
+ */
+export async function claimWorkspace(
+  key: string | null,
+  continues: readonly string[],
+): Promise<string[] | undefined> {
+  const kept = await command(
+    'claim_workspace',
+    { key, continues },
+    z.array(z.string()).nullable(),
+  )
+  return kept ?? undefined
 }
 
 /** A binary frame of a terminal session (docs/architecture.md, "Attach, output, and input"). */
 export type SessionFrame =
-  | { kind: 'output'; session: string; bytes: Uint8Array }
+  | { kind: 'output'; session: string; bytes: Uint8Array; passive?: boolean }
   | {
       kind: 'screen'
       session: string
@@ -666,15 +698,36 @@ export type StreamMessage =
   { event: EngineEvent; size: number } | { frame: SessionFrame; size: number }
 
 /**
+ * Splits one message of the channel into the messages of the stream: the app
+ * core sends them in batches, each message after its length as 4 bytes in
+ * big-endian order (`docs/architecture/protocol.md`, rule 11).
+ *
+ * @returns Each message in its order, and the bytes after the last one that
+ *   are no complete message, if any.
+ */
+export function splitStreamBatch(data: ArrayBuffer): Uint8Array[] {
+  const view = new DataView(data)
+  const messages: Uint8Array[] = []
+  let at = 0
+  while (at + 4 <= data.byteLength) {
+    const end = at + 4 + view.getUint32(at)
+    if (end > data.byteLength) break
+    messages.push(new Uint8Array(data, at + 4, end - at - 4))
+    at = end
+  }
+  if (at < data.byteLength) messages.push(new Uint8Array(data, at))
+  return messages
+}
+
+/**
  * Reads one message of the stream: a JSON event starts with `{`, and a frame
  * starts with its kind, 0 for output and 1 for a screen.
  *
  * @returns The message, or undefined for bytes that are neither.
  */
 export function readStreamMessage(
-  data: ArrayBuffer,
+  bytes: Uint8Array,
 ): StreamMessage | undefined {
-  const bytes = new Uint8Array(data)
   const size = bytes.byteLength
   if (bytes[0] === 0x7b) {
     let value: unknown
@@ -688,13 +741,18 @@ export function readStreamMessage(
   }
   if (size < 17) return undefined
   const session = String.fromCharCode(...bytes.subarray(1, 17))
-  if (bytes[0] === 0)
+  if (bytes[0] === 0 || bytes[0] === 2)
     return {
-      frame: { kind: 'output', session, bytes: bytes.subarray(17) },
+      frame: {
+        kind: 'output',
+        session,
+        bytes: bytes.subarray(17),
+        passive: bytes[0] === 2,
+      },
       size,
     }
   if (bytes[0] === 1 && size >= 21) {
-    const view = new DataView(data)
+    const view = new DataView(bytes.buffer, bytes.byteOffset, size)
     return {
       frame: {
         kind: 'screen',
@@ -711,8 +769,8 @@ export function readStreamMessage(
 
 /**
  * Opens the stream of the engine: the app core sends each event and each
- * frame of the connection on it, in order. A new stream replaces the last
- * one. The caller MUST tell each message that it took with `acknowledge`,
+ * frame of the connection on it, in order, in batches. A new stream replaces
+ * the last one. The caller MUST tell each message that it took with `acknowledge`,
  * or the app core stops to read the engine after 1 MiB.
  *
  * @param onMessage Gets each message; bytes that are no message are taken
@@ -723,9 +781,11 @@ export async function openStream(
 ): Promise<void> {
   const channel = new Channel<ArrayBuffer>()
   channel.onmessage = (data) => {
-    const message = readStreamMessage(data)
-    if (message) onMessage(message)
-    else acknowledge(data.byteLength)
+    for (const bytes of splitStreamBatch(data)) {
+      const message = readStreamMessage(bytes)
+      if (message) onMessage(message)
+      else acknowledge(bytes.byteLength)
+    }
   }
   await invoke('stream', { channel })
 }
@@ -790,6 +850,10 @@ export function openWorkspace(path: string): Promise<Workspace> {
   return request('workspace.open', { path })
 }
 
+export function watchWorkspace(path: string): Promise<Workspace> {
+  return request('workspace.open', { path, watch: true })
+}
+
 /**
  * Writes the projects and the settings of a workspace to a workspace file.
  *
@@ -801,8 +865,14 @@ export function writeWorkspace(
   path: string,
   projects: string[],
   settings: WorkspaceSettings,
+  expectedVersion: Workspace['version'],
 ): Promise<Workspace> {
-  return request('workspace.write', { path, projects, settings })
+  return request('workspace.write', {
+    path,
+    projects,
+    settings,
+    expectedVersion,
+  })
 }
 
 /** Lists the recent workspaces of the engine, the last one that opened first. */
@@ -831,8 +901,26 @@ export function listProfiles(): Promise<TerminalProfile[]> {
   return request('session.profiles', {})
 }
 
-export function readMail(workspace: string) {
-  return request('mail.read', { workspace })
+/** The live runs and rooms of the engine, without their messages. */
+export function readMail() {
+  return request('mail.read', {})
+}
+
+export type MailHistoryQuery = z.input<typeof types.read_mail_history>
+export type MailHistoryTarget = NonNullable<MailHistoryQuery['target']>
+
+/**
+ * The index of the mail history of the engine, or one page of the records of
+ * an agent or a room, newest first (docs/architecture/workbench.md, "Pager
+ * view").
+ */
+export function readMailHistory(query: MailHistoryQuery) {
+  return request('mail.history', query)
+}
+
+/** Clears the history of an agent, of a room, or of the whole engine. */
+export async function clearMailHistory(target?: MailHistoryTarget) {
+  await request('mail.clear', target ? { target } : {})
 }
 
 /** Locate installed programs on the connected engine without running them. */
@@ -856,12 +944,23 @@ export function listSessions(): Promise<SessionInfo[]> {
  * its output. Throws `notFound` for a session that ended.
  */
 export function attachSession(session: string): Promise<SessionInfo> {
-  return request('session.attach', { session })
+  return request('session.attach', { session, passiveOutput: true })
 }
 
 /** Detaches the connection from a session, which continues. */
 export async function detachSession(session: string): Promise<void> {
   await request('session.detach', { session })
+}
+
+/**
+ * Hides the terminal of the connection for a session until the next attach:
+ * the session sends no output, but its full screen before its end, a
+ * snapshot before a query that no other terminal answers, and each title of
+ * the program. Throws `notFound` when the connection is not attached, for
+ * example to a session of an engine of an earlier version.
+ */
+export async function hideSession(session: string): Promise<void> {
+  await request('session.hide', { session })
 }
 
 /** The Base64 of bytes, with padding. */

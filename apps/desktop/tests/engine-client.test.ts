@@ -100,7 +100,7 @@ describe('the stream of the engine', () => {
         params: { session: '5f0c2a9e41b7d386', exitCode: 0, signal: null },
       }),
     )
-    expect(readStreamMessage(json.buffer)).toEqual({
+    expect(readStreamMessage(json)).toEqual({
       event: {
         event: 'session.ended',
         params: { session: '5f0c2a9e41b7d386', exitCode: 0, signal: null },
@@ -109,20 +109,57 @@ describe('the stream of the engine', () => {
     })
     const id = new TextEncoder().encode('5f0c2a9e41b7d386')
     const output = new Uint8Array([0, ...id, 0x6c, 0x73])
-    expect(readStreamMessage(output.buffer)).toEqual({
+    expect(readStreamMessage(output)).toEqual({
       frame: {
         kind: 'output',
+        passive: false,
         session: '5f0c2a9e41b7d386',
         bytes: new Uint8Array([0x6c, 0x73]),
       },
       size: 19,
     })
+    output[0] = 2
+    expect(readStreamMessage(output)).toMatchObject({
+      frame: {
+        kind: 'output',
+        passive: true,
+        bytes: new Uint8Array([0x6c, 0x73]),
+      },
+      size: 19,
+    })
     const screen = new Uint8Array([1, ...id, 1, 44, 0, 2, 0x78])
-    expect(readStreamMessage(screen.buffer)).toMatchObject({
+    expect(readStreamMessage(screen)).toMatchObject({
       frame: { kind: 'screen', columns: 300, rows: 2 },
       size: 22,
     })
-    expect(readStreamMessage(new Uint8Array([7, 1]).buffer)).toBeUndefined()
+    expect(readStreamMessage(new Uint8Array([7, 1]))).toBeUndefined()
+  })
+
+  it('splits a batch into its messages in their order', async () => {
+    const { splitStreamBatch, readStreamMessage } =
+      await import('../src/shared/api/engine.ts')
+    const id = new TextEncoder().encode('5f0c2a9e41b7d386')
+    const output = [0, ...id, 0x6c, 0x73]
+    const screen = [1, ...id, 0, 80, 0, 24, 0x78]
+    const batch = new Uint8Array([
+      ...[0, 0, 0, output.length],
+      ...output,
+      ...[0, 0, 0, screen.length],
+      ...screen,
+      // Bytes that are no complete message.
+      ...[0, 0, 1],
+    ])
+    const parts = splitStreamBatch(batch.buffer)
+    expect(parts).toEqual([
+      new Uint8Array(output),
+      new Uint8Array(screen),
+      new Uint8Array([0, 0, 1]),
+    ])
+    expect(readStreamMessage(parts[1])).toMatchObject({
+      frame: { kind: 'screen', columns: 80, rows: 24 },
+      size: screen.length,
+    })
+    expect(splitStreamBatch(new ArrayBuffer(0))).toEqual([])
   })
 
   it('sends input as Base64 of UTF-8, or of bytes for binary input', async () => {

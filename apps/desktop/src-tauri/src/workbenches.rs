@@ -1,12 +1,16 @@
 //! A workbench owns its router, byte acknowledgments, workspace lease and
 //! media listener. Local routers share the daemon, never their stream sinks.
+//!
+//! A window owns the workspace that it shows and the workspaces that it
+//! continues, on its engine (`docs/architecture/workspaces.md`, "Terminals of
+//! a workspace"): no other window of the app owns them at the same time.
 use super::{
     EngineState, MAIN_WEBVIEW, access, browser_error, engine_client, engines::Engines,
     media_listener, read_range,
 };
 use std::{
     collections::HashMap,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Mutex,
         atomic::{AtomicU64, Ordering},
@@ -23,7 +27,12 @@ type Route = (
 pub struct Workbench {
     engine: EngineState,
     current: Option<String>,
-    workspace: Option<String>,
+    /// The keys of the workspaces that the window owns: the key of its
+    /// workspace first, then the keys of the workspaces that it continues.
+    workspaces: Vec<String>,
+    /// The folders that the window opens at start, which a later start of
+    /// the app handed over, or none.
+    startup: Option<Vec<String>>,
     media: Option<media_listener::MediaListener>,
 }
 
@@ -42,7 +51,8 @@ impl Workbench {
             engine,
             current,
             media,
-            workspace: None,
+            workspaces: Vec::new(),
+            startup: None,
         })
     }
 }
@@ -70,6 +80,14 @@ impl Workbenches {
         let view = views.get(label).ok_or_else(closed)?;
         Ok((view.engine.clone()?, view.current.clone()))
     }
+    /// The folders that a later start of the app handed to the window.
+    pub fn startup(&self, label: &str) -> Option<Vec<String>> {
+        self.views
+            .lock()
+            .unwrap()
+            .get(label)
+            .and_then(|v| v.startup.clone())
+    }
     pub fn current(&self, label: &str) -> Option<String> {
         self.views
             .lock()
@@ -93,6 +111,21 @@ impl Workbenches {
             .unwrap()
             .values()
             .any(|v| v.current.as_deref() == Some(id))
+    }
+    /// The window that owns the workspace of the first folder that a later
+    /// start of the app handed over, on the local engine, as its new window
+    /// would open it.
+    pub fn owner_of_folder(&self, folders: &[String]) -> Option<String> {
+        let path = std::path::Path::new(folders.first()?);
+        // The engine keys a workspace by the canonical path of what it opens.
+        let canonical = path.is_absolute().then(|| path.canonicalize().ok())??;
+        let key = canonical.to_str()?;
+        self.views
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(_, view)| view.current.is_none() && view.workspaces.iter().any(|k| k == key))
+            .map(|(label, _)| label.clone())
     }
     pub fn multiple(&self) -> bool {
         self.views.lock().unwrap().len() > 1
@@ -147,7 +180,7 @@ impl Workbenches {
         if views.iter().any(|(id, view)| {
             id != label
                 && view.current.as_deref() == engine
-                && view.workspace.as_ref().is_some_and(|owner| {
+                && view.workspaces.iter().any(|owner| {
                     owner == key
                         || canonical
                             .as_deref()
@@ -161,18 +194,42 @@ impl Workbenches {
         Ok(())
     }
 
-    fn claim(&self, label: &str, key: Option<String>) -> Result<Option<String>, EngineError> {
+    /// Gives the window `label` the workspace `key`, or none, and the
+    /// workspaces of `continues` that no other window owns on its engine.
+    fn claim(
+        &self,
+        label: &str,
+        key: Option<String>,
+        continues: Vec<String>,
+    ) -> Result<Claim, EngineError> {
         let mut views = self.views.lock().unwrap();
         let current = &views.get(label).ok_or_else(closed)?.current;
-        if key.is_some()
-            && let Some((other, _)) = views.iter().find(|(id, view)| {
-                id.as_str() != label && &view.current == current && view.workspace == key
-            })
-        {
-            return Ok(Some(other.clone()));
+        let owner = |wanted: &str| {
+            views
+                .iter()
+                .find(|(id, view)| {
+                    id.as_str() != label
+                        && &view.current == current
+                        && view.workspaces.iter().any(|owned| owned == wanted)
+                })
+                .map(|(id, _)| id.clone())
+        };
+        let Some(key) = key else {
+            views.get_mut(label).unwrap().workspaces.clear();
+            return Ok(Claim::Owned(Vec::new()));
+        };
+        if let Some(other) = owner(&key) {
+            return Ok(Claim::Taken(other));
         }
-        views.get_mut(label).unwrap().workspace = key;
-        Ok(None)
+        let mut kept: Vec<String> = Vec::new();
+        for wanted in continues {
+            if wanted != key && !kept.contains(&wanted) && owner(&wanted).is_none() {
+                kept.push(wanted);
+            }
+        }
+        views.get_mut(label).unwrap().workspaces =
+            std::iter::once(key).chain(kept.iter().cloned()).collect();
+        Ok(Claim::Owned(kept))
     }
 
     pub fn remove(&self, label: &str) {
@@ -180,13 +237,69 @@ impl Workbenches {
     }
 }
 
+/// What a claim gives a window.
+#[derive(Debug, PartialEq)]
+enum Claim {
+    /// The window owns the workspace, and these workspaces that it continues.
+    Owned(Vec<String>),
+    /// The window with this label owns the workspace.
+    Taken(String),
+}
+
 fn closed() -> EngineError {
     browser_error("The workspace window closed.".into())
 }
 
-pub fn open(app: &AppHandle, main: bool) -> Result<(), EngineError> {
+/// The engine of a window, and the id of its remote engine.
+pub type Picked = (EngineState, Option<String>);
+
+/// The engine of the first window: the engine that the app picked, or the
+/// local engine. The credential store can be slow or wait for the user.
+pub fn picked(engines: &Engines, settings: &Path) -> Picked {
+    if !vvorkflow_server::access::configured(settings) {
+        return (engine_client(None, settings.to_owned()), None);
+    }
+    let current = engines.list().current;
+    let engine = engines
+        .current()
+        .and_then(|target| engine_client(target, settings.to_owned()));
+    (engine, current)
+}
+
+/// Picks the engine of the first window with `pick` on a thread of its own,
+/// and gives it to `open` there. The credential store can be slow or wait
+/// for the user, and the thread that starts the app runs its windows, so it
+/// MUST go on.
+pub fn first(
+    pick: impl FnOnce() -> Picked + Send + 'static,
+    open: impl FnOnce(Picked) + Send + 'static,
+) -> std::io::Result<()> {
+    std::thread::Builder::new()
+        .name("first window".into())
+        .spawn(move || open(pick()))
+        .map(drop)
+}
+
+/// Opens the first window of the app with the engine that the app picked.
+pub fn open_first(app: &AppHandle, (engine, current): Picked) -> Result<String, EngineError> {
+    build(app, true, engine, current, None)
+}
+
+/// Opens another window, on the local engine, with the folders that a later
+/// start of the app handed over.
+pub fn open(app: &AppHandle, startup: Option<Vec<String>>) -> Result<String, EngineError> {
+    let settings = app.state::<Workbenches>().settings.clone();
+    build(app, false, engine_client(None, settings), None, startup)
+}
+
+fn build(
+    app: &AppHandle,
+    main: bool,
+    engine: EngineState,
+    current: Option<String>,
+    startup: Option<Vec<String>>,
+) -> Result<String, EngineError> {
     let views = app.state::<Workbenches>();
-    let engines = app.state::<Engines>();
     let mut config = app
         .config()
         .app
@@ -199,19 +312,8 @@ pub fn open(app: &AppHandle, main: bool) -> Result<(), EngineError> {
         config.label = format!("workbench-{}", views.next.fetch_add(1, Ordering::Relaxed));
     }
     let label = config.label.clone();
-    let selected = main && vvorkflow_server::access::configured(&views.settings);
-    let current = if selected {
-        engines.list().current
-    } else {
-        None
-    };
-    let target = if selected {
-        engines.current()
-    } else {
-        Ok(None)
-    };
-    let engine = target.and_then(|t| engine_client(t, views.settings.clone()));
-    let view = Workbench::new(engine, current)?;
+    let mut view = Workbench::new(engine, current)?;
+    view.startup = startup;
     views.views.lock().unwrap().insert(label.clone(), view);
     let result = tauri::WebviewWindowBuilder::from_config(app, &config)
         .and_then(|b| b.enable_clipboard_access().build());
@@ -219,26 +321,74 @@ pub fn open(app: &AppHandle, main: bool) -> Result<(), EngineError> {
         views.remove(&label);
         return Err(browser_error(error.to_string()));
     }
+    Ok(label)
+}
+
+/// Gives the focus to the window of a later start of the app: the window
+/// that owns the workspace of its first folder, as a second claim does, or a
+/// new window with its folders.
+pub fn open_handed(app: &AppHandle, folders: Vec<String>) -> Result<(), String> {
+    let label = match app.state::<Workbenches>().owner_of_folder(&folders) {
+        Some(owner) => owner,
+        None => {
+            open(app, Some(folders).filter(|f| !f.is_empty())).map_err(|error| error.message)?
+        }
+    };
+    focus(app, &label).map_err(|error| error.message)
+}
+
+fn focus(app: &AppHandle, label: &str) -> Result<(), EngineError> {
+    let target = app.get_window(label).ok_or_else(closed)?;
+    let _ = target.unminimize();
+    take_foreground(&target).map_err(|err| browser_error(err.to_string()))
+}
+
+/// Brings a window to the foreground as the system allows, and never with a
+/// pressed key: on Windows, `set_focus` presses Alt when the system refuses,
+/// and that ends a composition of the IME in the window of another program.
+/// Windows lets the app take the foreground when it has the foreground, or
+/// when a later start that may take it lets the app take it
+/// (`instance::start`). Else the taskbar button of the window flashes.
+#[cfg(windows)]
+fn take_foreground(window: &tauri::Window) -> tauri::Result<()> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
+    let handle = window.hwnd()?;
+    // SAFETY: the handle is the handle of an open window of this app.
+    if unsafe { SetForegroundWindow(handle.0) } == 0 {
+        window.request_user_attention(Some(tauri::UserAttentionType::Informational))?;
+    }
     Ok(())
+}
+
+#[cfg(not(windows))]
+fn take_foreground(window: &tauri::Window) -> tauri::Result<()> {
+    window.set_focus()
 }
 
 #[tauri::command]
 pub async fn new_window(app: AppHandle) -> Result<(), EngineError> {
-    open(&app, false)
+    open(&app, None).map(|_| ())
 }
 
+/// Gives the window the workspace `key`, or none, and the workspaces of
+/// `continues` that no other window owns.
+///
+/// Returns the keys of `continues` that the window owns now, or none when
+/// another window owns `key`: that window gets the focus.
 #[tauri::command]
-pub fn claim_workspace(window: Window, key: Option<String>) -> Result<bool, EngineError> {
-    let views = window.state::<Workbenches>();
-    if let Some(other) = views.claim(window.label(), key)? {
-        let target = window.get_window(&other).ok_or_else(closed)?;
-        let _ = target.unminimize();
-        target
-            .set_focus()
-            .map_err(|err| browser_error(err.to_string()))?;
-        return Ok(false);
+pub fn claim_workspace(
+    app: AppHandle,
+    window: Window,
+    key: Option<String>,
+    continues: Vec<String>,
+) -> Result<Option<Vec<String>>, EngineError> {
+    match window
+        .state::<Workbenches>()
+        .claim(window.label(), key, continues)?
+    {
+        Claim::Owned(kept) => Ok(Some(kept)),
+        Claim::Taken(other) => focus(&app, &other).map(|()| None),
     }
-    Ok(true)
 }
 
 pub fn destroyed(window: &Window) {
@@ -262,7 +412,8 @@ mod tests {
                 Workbench {
                     current,
                     engine: Err(closed()),
-                    workspace: None,
+                    workspaces: Vec::new(),
+                    startup: None,
                     media: None,
                 },
             );
@@ -270,20 +421,79 @@ mod tests {
         views
     }
 
+    fn claim(views: &Workbenches, label: &str, key: &str, continues: &[&str]) -> Claim {
+        let continues = continues.iter().map(|key| key.to_string()).collect();
+        views.claim(label, Some(key.into()), continues).unwrap()
+    }
+
+    fn owned(keys: &[&str]) -> Claim {
+        Claim::Owned(keys.iter().map(|key| key.to_string()).collect())
+    }
+
     #[test]
     fn only_one_window_can_write_a_workspace_on_each_engine() {
         let views = three_windows();
-        let key = || Some("work".to_string());
-        assert_eq!(views.claim("main", key()).unwrap(), None);
+        assert_eq!(claim(&views, "main", "work", &[]), owned(&[]));
         assert_eq!(
-            views.claim("workbench-1", key()).unwrap(),
-            Some("main".into())
+            claim(&views, "workbench-1", "work", &[]),
+            Claim::Taken("main".into())
         );
-        assert_eq!(views.claim("workbench-2", key()).unwrap(), None);
+        assert_eq!(claim(&views, "workbench-2", "work", &[]), owned(&[]));
         views.remove("main");
-        assert_eq!(views.claim("workbench-1", key()).unwrap(), None);
-        assert!(views.claim("main", key()).is_err());
+        assert_eq!(claim(&views, "workbench-1", "work", &[]), owned(&[]));
+        assert!(
+            views
+                .claim("main", Some("work".into()), Vec::new())
+                .is_err()
+        );
         assert!(views.router("browser-main").is_err());
+    }
+
+    #[test]
+    fn a_window_keeps_the_workspace_that_it_continues() {
+        let views = three_windows();
+        assert_eq!(claim(&views, "main", "project", &[]), owned(&[]));
+        // Add project saves a workspace file, which continues the project.
+        assert_eq!(
+            claim(&views, "main", "file", &["project"]),
+            owned(&["project"])
+        );
+        assert_eq!(
+            claim(&views, "workbench-1", "project", &[]),
+            Claim::Taken("main".into())
+        );
+        // A workspace that another window owns stays with that window.
+        assert_eq!(claim(&views, "workbench-1", "other", &[]), owned(&[]));
+        assert_eq!(
+            claim(&views, "main", "file", &["project", "other", "file"]),
+            owned(&["project"])
+        );
+        // A window that shows no workspace owns none.
+        views.claim("main", None, Vec::new()).unwrap();
+        assert_eq!(claim(&views, "workbench-1", "project", &[]), owned(&[]));
+    }
+
+    #[test]
+    fn a_handed_folder_goes_to_the_window_that_owns_its_workspace() {
+        let views = three_windows();
+        let root = tempfile::tempdir().unwrap();
+        for folder in ["app", "other"] {
+            std::fs::create_dir(root.path().join(folder)).unwrap();
+        }
+        let path = |relative: &str| root.path().join(relative).to_str().unwrap().to_owned();
+        let key = root.path().join("app").canonicalize().unwrap();
+        let key = key.to_str().unwrap();
+        let handed = [path("other/../app")];
+        assert_eq!(views.owner_of_folder(&handed), None);
+        // A window of a remote engine shows another computer.
+        claim(&views, "workbench-2", key, &[]);
+        assert_eq!(views.owner_of_folder(&handed), None);
+        claim(&views, "workbench-1", key, &[]);
+        assert_eq!(views.owner_of_folder(&handed), Some("workbench-1".into()));
+        assert_eq!(views.owner_of_folder(&[path("other")]), None);
+        assert_eq!(views.owner_of_folder(&[path("missing")]), None);
+        assert_eq!(views.owner_of_folder(&["app".into()]), None);
+        assert_eq!(views.owner_of_folder(&[]), None);
     }
 
     #[tokio::test]
@@ -295,8 +505,9 @@ mod tests {
         std::fs::write(&file, "{}").unwrap();
         std::fs::create_dir(root.path().join("folder")).unwrap();
         let key = file.canonicalize().unwrap().to_str().unwrap().to_owned();
-        views.claim("main", Some(key.clone())).unwrap();
+        views.claim("main", Some(key.clone()), Vec::new()).unwrap();
         let save = Request::WriteWorkspace(WriteWorkspace {
+            expected_version: None,
             path: root
                 .path()
                 .join("folder/../active.vvorkflow-workspace")

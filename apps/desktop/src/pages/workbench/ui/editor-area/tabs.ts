@@ -31,13 +31,17 @@ export function openFile(
   reveal?: Reveal,
 ) {
   const open = api.getPanel(filePanelId(kind, worktree, path))
-  if (open) {
-    if (reveal) open.api.updateParameters({ reveal })
-    open.api.setActive()
-    if (reveal || worktree === undefined) focusTab(open)
-    return
-  }
-  focusTab(addFile(api, kind, worktree, path, reveal))
+  if (open && reveal) open.api.updateParameters({ reveal })
+  show(open ?? addFile(api, kind, worktree, path, reveal))
+}
+
+/**
+ * Shows a tab that an open asked for, new or open, and gives its content the
+ * focus.
+ */
+function show(panel: IDockviewPanel) {
+  panel.api.setActive()
+  focusTab(panel)
 }
 
 export function openReview(
@@ -46,9 +50,7 @@ export function openReview(
   path: string,
   comparison: string,
 ) {
-  const panel = addReview(api, worktree, path, comparison)
-  panel.api.setActive()
-  focusTab(panel)
+  show(addReview(api, worktree, path, comparison))
 }
 
 function addReview(
@@ -96,12 +98,10 @@ export function showPreview(
 ) {
   const source = api.getPanel(filePanelId('file', worktree, path))
   const preview = api.getPanel(filePanelId('preview', worktree, path))
-  if (preview) {
-    if (split && source && source.group === preview.group)
-      preview.api.moveTo({ group: source.group, position: 'right' })
-    preview.api.setActive()
-  } else {
-    focusTab(
+  if (preview && split && source && source.group === preview.group)
+    preview.api.moveTo({ group: source.group, position: 'right' })
+  show(
+    preview ??
       addFile(
         api,
         'preview',
@@ -112,8 +112,7 @@ export function showPreview(
           ? { referencePanel: source, direction: split ? 'right' : 'within' }
           : undefined,
       ),
-    )
-  }
+  )
 }
 
 function addFile(
@@ -340,20 +339,15 @@ function addTab(
 
 /** Opens the Settings tab, or shows the one that is open. */
 export function openSettings(api: DockviewApi) {
-  const open = api.getPanel('settings')
-  if (open) {
-    open.api.setActive()
-    focusTab(open)
-    return
-  }
   const params: EditorTabParams = { kind: 'settings' }
-  focusTab(
-    api.addPanel({
-      id: 'settings',
-      component: 'settings',
-      title: 'Settings',
-      params,
-    }),
+  show(
+    api.getPanel('settings') ??
+      api.addPanel({
+        id: 'settings',
+        component: 'settings',
+        title: 'Settings',
+        params,
+      }),
   )
 }
 
@@ -361,7 +355,7 @@ export function openSettings(api: DockviewApi) {
 export function openBrowser(api: DockviewApi) {
   const browserId = `b-${crypto.randomUUID().slice(0, 8)}`
   const params: EditorTabParams = { kind: 'browser', browserId }
-  focusTab(
+  show(
     api.addPanel({
       id: `browser\0${browserId}`,
       component: 'browser',

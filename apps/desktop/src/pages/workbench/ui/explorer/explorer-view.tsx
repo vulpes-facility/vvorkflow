@@ -32,6 +32,7 @@ import { ChangesContext } from '../../model/changes'
 import { NameDialog } from '../name-dialog/name-dialog'
 import { ExplorerTree, type RowActions } from './explorer-tree'
 import { TrashDialog } from './trash-dialog'
+import { errorText } from '@/shared/lib'
 
 interface ExplorerViewProps {
   platform: Platform
@@ -47,6 +48,8 @@ interface ExplorerViewProps {
    */
   defaultExpanded?: string[]
   onOpenFile?: (id: string) => void
+  /** Tells the id of each row that the user selects. */
+  onSelect?: (id: string) => void
   /** Opens a folder in the external terminal, from the menu of its row. */
   onOpenInTerminal?: (folder: string) => void
   /** Takes a repository away from the workspace, from the menu of its row. */
@@ -97,6 +100,7 @@ export function ExplorerView({
   onMove,
   defaultExpanded,
   onOpenFile,
+  onSelect,
   onOpenInTerminal,
   onRemoveRepository,
 }: ExplorerViewProps) {
@@ -194,7 +198,7 @@ export function ExplorerView({
           target.current = place.path
             ? entryNodeId(place.worktree, place.path)
             : worktreeNodeId(place.worktree)
-          setOpenError(error instanceof Error ? error.message : String(error))
+          setOpenError(errorText(error))
         },
       )
     })
@@ -288,22 +292,24 @@ export function ExplorerView({
   const [approving, setApproving] = useState(false)
   const candidate = pending.find((item) => item.path === selected)
   async function approve() {
-    if (!candidate || !source.approveWorktree || approving) return
+    const approveWorktree = source.approveWorktree
+    if (!candidate || !approveWorktree || approving) return
     setApproving(true)
-    try {
-      await source.approveWorktree(candidate.project, candidate.path)
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['settings'] }),
-        queryClient.invalidateQueries({
-          queryKey: ['engine', 'open', candidate.project],
-        }),
-      ])
-    } catch (error) {
-      setOpenError(error instanceof Error ? error.message : String(error))
-    } finally {
-      setApproving(false)
-      select(undefined)
-    }
+    await Promise.resolve()
+      .then(() => approveWorktree(candidate.project, candidate.path))
+      .then(() =>
+        Promise.all([
+          queryClient.invalidateQueries({ queryKey: ['settings'] }),
+          queryClient.invalidateQueries({
+            queryKey: ['engine', 'open', candidate.project],
+          }),
+        ]),
+      )
+      .catch((error: unknown) => setOpenError(errorText(error)))
+      .finally(() => {
+        setApproving(false)
+        select(undefined)
+      })
   }
 
   const naming = asked && asked.kind !== 'trash' ? asked : undefined
@@ -383,6 +389,7 @@ export function ExplorerView({
           expanded={expanded}
           onExpandedChange={setExpanded}
           onOpenFile={onOpenFile}
+          onSelect={onSelect}
           actions={actions}
         />
       </div>

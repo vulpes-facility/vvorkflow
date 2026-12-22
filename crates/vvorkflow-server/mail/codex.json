@@ -1,0 +1,87 @@
+{
+  "name": "vpager",
+  "version": "1.9.1",
+  "description": "Pager exchanges workspace mail between agents in vvorkflow.",
+  "interface": {
+    "displayName": "Pager"
+  },
+  "hooks": {
+    "hooks": {
+      "SessionStart": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "/bin/sh -c 'cli=$VVORKFLOW_CLI; if [ ! -x \"$cli\" ]; then file=\"${XDG_RUNTIME_DIR:-$HOME/.local/share}/vvorkflow/mail-cli\"; if [ -r \"$file\" ]; then IFS= read -r cli < \"$file\"; fi; fi; if [ -x \"$cli\" ]; then exec \"$cli\" agent hook codex; fi'",
+              "commandWindows": "$cli = $env:VVORKFLOW_CLI; if (!$cli -or !(Test-Path -LiteralPath $cli -PathType Leaf)) { $file = Join-Path $env:LOCALAPPDATA 'vvorkflow\\mail-cli'; if (!(Test-Path -LiteralPath $file -PathType Leaf)) { exit 0 }; $cli = Get-Content -LiteralPath $file -Encoding UTF8 -TotalCount 1 }; if ($cli -and (Test-Path -LiteralPath $cli -PathType Leaf)) { & $cli agent hook codex }"
+            }
+          ]
+        }
+      ],
+      "UserPromptSubmit": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "/bin/sh -c 'cli=$VVORKFLOW_CLI; if [ ! -x \"$cli\" ]; then file=\"${XDG_RUNTIME_DIR:-$HOME/.local/share}/vvorkflow/mail-cli\"; if [ -r \"$file\" ]; then IFS= read -r cli < \"$file\"; fi; fi; if [ -x \"$cli\" ]; then exec \"$cli\" agent hook codex; fi'",
+              "commandWindows": "$cli = $env:VVORKFLOW_CLI; if (!$cli -or !(Test-Path -LiteralPath $cli -PathType Leaf)) { $file = Join-Path $env:LOCALAPPDATA 'vvorkflow\\mail-cli'; if (!(Test-Path -LiteralPath $file -PathType Leaf)) { exit 0 }; $cli = Get-Content -LiteralPath $file -Encoding UTF8 -TotalCount 1 }; if ($cli -and (Test-Path -LiteralPath $cli -PathType Leaf)) { & $cli agent hook codex }",
+              "async": true,
+              "timeout": 86400
+            }
+          ]
+        }
+      ],
+      "PostToolUse": [
+        {
+          "matcher": "Bash",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "/bin/sh -c 'cli=$VVORKFLOW_CLI; if [ ! -x \"$cli\" ]; then file=\"${XDG_RUNTIME_DIR:-$HOME/.local/share}/vvorkflow/mail-cli\"; if [ -r \"$file\" ]; then IFS= read -r cli < \"$file\"; fi; fi; if [ -x \"$cli\" ]; then exec \"$cli\" agent hook codex; fi'",
+              "commandWindows": "$cli = $env:VVORKFLOW_CLI; if (!$cli -or !(Test-Path -LiteralPath $cli -PathType Leaf)) { $file = Join-Path $env:LOCALAPPDATA 'vvorkflow\\mail-cli'; if (!(Test-Path -LiteralPath $file -PathType Leaf)) { exit 0 }; $cli = Get-Content -LiteralPath $file -Encoding UTF8 -TotalCount 1 }; if ($cli -and (Test-Path -LiteralPath $cli -PathType Leaf)) { & $cli agent hook codex }",
+              "async": true,
+              "timeout": 86400
+            }
+          ]
+        }
+      ],
+      "Stop": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "/bin/sh -c 'cli=$VVORKFLOW_CLI; if [ ! -x \"$cli\" ]; then file=\"${XDG_RUNTIME_DIR:-$HOME/.local/share}/vvorkflow/mail-cli\"; if [ -r \"$file\" ]; then IFS= read -r cli < \"$file\"; fi; fi; if [ -x \"$cli\" ]; then exec \"$cli\" agent hook codex; fi'",
+              "commandWindows": "$cli = $env:VVORKFLOW_CLI; if (!$cli -or !(Test-Path -LiteralPath $cli -PathType Leaf)) { $file = Join-Path $env:LOCALAPPDATA 'vvorkflow\\mail-cli'; if (!(Test-Path -LiteralPath $file -PathType Leaf)) { exit 0 }; $cli = Get-Content -LiteralPath $file -Encoding UTF8 -TotalCount 1 }; if ($cli -and (Test-Path -LiteralPath $cli -PathType Leaf)) { & $cli agent hook codex }"
+            }
+          ]
+        }
+      ],
+      "Interrupt": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "/bin/sh -c 'cli=$VVORKFLOW_CLI; if [ ! -x \"$cli\" ]; then file=\"${XDG_RUNTIME_DIR:-$HOME/.local/share}/vvorkflow/mail-cli\"; if [ -r \"$file\" ]; then IFS= read -r cli < \"$file\"; fi; fi; if [ -x \"$cli\" ]; then exec \"$cli\" agent hook codex; fi'",
+              "commandWindows": "$cli = $env:VVORKFLOW_CLI; if (!$cli -or !(Test-Path -LiteralPath $cli -PathType Leaf)) { $file = Join-Path $env:LOCALAPPDATA 'vvorkflow\\mail-cli'; if (!(Test-Path -LiteralPath $file -PathType Leaf)) { exit 0 }; $cli = Get-Content -LiteralPath $file -Encoding UTF8 -TotalCount 1 }; if ($cli -and (Test-Path -LiteralPath $cli -PathType Leaf)) { & $cli agent hook codex }"
+            }
+          ]
+        }
+      ],
+      "SessionEnd": [
+        {
+          "hooks": [
+            {
+              "type": "command",
+              "command": "/bin/sh -c 'cli=$VVORKFLOW_CLI; if [ ! -x \"$cli\" ]; then file=\"${XDG_RUNTIME_DIR:-$HOME/.local/share}/vvorkflow/mail-cli\"; if [ -r \"$file\" ]; then IFS= read -r cli < \"$file\"; fi; fi; if [ -x \"$cli\" ]; then exec \"$cli\" agent hook codex; fi'",
+              "commandWindows": "$cli = $env:VVORKFLOW_CLI; if (!$cli -or !(Test-Path -LiteralPath $cli -PathType Leaf)) { $file = Join-Path $env:LOCALAPPDATA 'vvorkflow\\mail-cli'; if (!(Test-Path -LiteralPath $file -PathType Leaf)) { exit 0 }; $cli = Get-Content -LiteralPath $file -Encoding UTF8 -TotalCount 1 }; if ($cli -and (Test-Path -LiteralPath $cli -PathType Leaf)) { & $cli agent hook codex }"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "skills": "./skills/",
+  "author": {
+    "name": "vulpes-facility"
+  }
+}

@@ -4,10 +4,18 @@ import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { Terminal, type ITheme } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
-import { useEffect, useId, useRef } from 'react'
-import type { TerminalSession } from '@/shared/api'
-import { readColorToken, readPixelToken, readToken } from '@/shared/lib'
+import { useEffect, useId, useRef, useState } from 'react'
+import type { TerminalSession, TerminalSink } from '@/shared/api'
+import {
+  isWindowsPath,
+  readColorToken,
+  readPixelToken,
+  readToken,
+} from '@/shared/lib'
+import { Button } from './button'
 import { bridgeHangulComposition } from './hangul-composition'
+import { holdKeyUps, windowsKeys } from './terminal-keyboard'
+import { limitRepeat } from './terminal-repeat'
 
 /** The theme of the terminal, from the color tokens of the current scheme. */
 function terminalTheme(): ITheme {
@@ -38,13 +46,20 @@ function terminalTheme(): ITheme {
   }
 }
 
+type SendInput = (data: string, binary: boolean) => void
+
 export interface TerminalSurfaceProps {
   session: TerminalSession
   mac?: boolean
   webgl?: boolean
   readOnly?: boolean
   description: string
-  handleKey?: (event: KeyboardEvent, terminal: Terminal) => boolean
+  bindInput?: (
+    terminal: Terminal,
+    signal: AbortSignal,
+    send: SendInput,
+    commitComposition: () => void,
+  ) => SendInput
   /** Gets each title that the program sets. */
   onTitleChange?: (title: string) => void
   /** Gets the end of the shell, after the terminal shows it. */
@@ -67,12 +82,13 @@ export function TerminalSurface({
   webgl = false,
   readOnly = false,
   description,
-  handleKey,
+  bindInput,
   onTitleChange,
   onEnd,
   screenReaderMode = false,
   onOpenLink,
 }: TerminalSurfaceProps) {
+  const [problem, setProblem] = useState<string>()
   const host = useRef<HTMLDivElement>(null)
   // The terminal stays when the mode changes: only its option changes.
   const terminalRef = useRef<Terminal | undefined>(undefined)
@@ -82,11 +98,14 @@ export function TerminalSurface({
     if (terminalRef.current)
       terminalRef.current.options.screenReaderMode = screenReaderMode
   }, [screenReaderMode])
+  const endedRef = useRef(false)
   const blocked = useRef(readOnly)
   useEffect(() => {
-    blocked.current = readOnly
-    if (terminalRef.current) terminalRef.current.options.disableStdin = readOnly
-  }, [readOnly])
+    blocked.current = readOnly || !!problem
+    if (terminalRef.current)
+      terminalRef.current.options.disableStdin =
+        endedRef.current || blocked.current
+  }, [readOnly, problem])
   const hint = useId()
   // The terminal stays when the parent gives another function.
   const titleChange = useRef(onTitleChange)
@@ -131,50 +150,131 @@ export function TerminalSurface({
         },
       },
     })
+    // A session on Windows runs in ConPTY, which asks for win32 input records
+    // (DECSET 9001), and its programs can ask for the Kitty keyboard protocol,
+    // as in Windows Terminal 1.25. Terminal.app and GNOME Terminal have
+    // neither, so a session on macOS or Linux does not either.
+    const records = isWindowsPath(session.folder ?? '') && windowsKeys(terminal)
     terminalRef.current = terminal
     const fit = new FitAddon()
     terminal.loadAddon(fit)
     terminal.loadAddon(new Unicode11Addon())
     terminal.unicode.activeVersion = '11'
-    // Bound the SIXEL and iTerm image data separately for each open surface.
+    const repeat = limitRepeat(terminal)
+    // Bound the three image protocols separately for each open surface.
     terminal.loadAddon(
       new ImageAddon({
         storageLimit: 32,
         pixelLimit: 8_000_000,
         sixelSizeLimit: 8 * 1024 * 1024,
         iipSizeLimit: 8 * 1024 * 1024,
+        kittySupport: true,
+        kittySizeLimit: 8 * 1024 * 1024,
       }),
     )
 
-    if (handleKey)
-      terminal.attachCustomKeyEventHandler((event) =>
-        handleKey(event, terminal),
-      )
+    const bindings = new AbortController()
     // The scheme changes the class of the root, so follow it.
     const scheme = new MutationObserver(() => {
       terminal.options.theme = terminalTheme()
     })
     scheme.observe(document.documentElement, { attributeFilter: ['class'] })
 
-    let ended = false
+    endedRef.current = false
+    const direct: SendInput = (data, binary) => {
+      if (data && !disposed && !endedRef.current && !blocked.current)
+        session.write?.(data, binary)
+    }
+    const keyUps = records ? holdKeyUps(direct) : undefined
+    const send = keyUps?.send ?? direct
+    let write = send
+    // xterm emits onUserInput immediately before onData for keys, IME,
+    // paste and mouse reports. onData alone cannot tell a pasted reply
+    // from a real one. If the private event goes away, preserve all input.
+    const core = (
+      terminal as unknown as {
+        _core?: {
+          coreService?: {
+            onUserInput?: (listener: () => void) => { dispose(): void }
+          }
+        }
+      }
+    )._core?.coreService
+    let userInput = false
+    let passive = false
+    const user = core?.onUserInput?.(() => {
+      userInput = true
+    })
+    // A screen restore sets the modes of the program again. When it sets the
+    // focus mode (1004), xterm.js reports the focus at once, though the focus
+    // did not change: drop that one report (docs/architecture/terminals.md).
+    let restoring = false
+    let restoredFocusMode = false
+    const focusMode = terminal.parser.registerCsiHandler(
+      { prefix: '?', final: 'h' },
+      (params) => {
+        if (restoring && params.includes(1004)) restoredFocusMode = true
+        return false
+      },
+    )
     const input = terminal.onData((data) => {
-      if (!ended && !blocked.current) session.write?.(data)
+      const typed = userInput
+      userInput = false
+      if (restoredFocusMode && (data === '\x1b[I' || data === '\x1b[O')) {
+        restoredFocusMode = false
+        return
+      }
+      // Focus reports and Win32 modifier-only keys lack the user flag.
+      if (
+        passive &&
+        user &&
+        !typed &&
+        data !== '\x1b[I' &&
+        data !== '\x1b[O' &&
+        !data.endsWith('_')
+      )
+        return
+      write(data, false)
     })
-    const binary = terminal.onBinary((data) => {
-      if (!ended && !blocked.current) session.write?.(data, true)
-    })
+    const binary = terminal.onBinary((data) => write(data, true))
     const title = terminal.onTitleChange((text) => titleChange.current?.(text))
-    // The output before a size change is for the size before it. The
-    // terminal changes its size only at the change of the session, after
-    // that output, so that its screen stays the screen of the engine.
-    function takeSize(columns: number, rows: number) {
-      terminal.write('', () => terminal.resize(columns, rows))
+    // resize() flushes queued writes, except when an image is still decoding.
+    // Drain the old grid first and keep later bytes out of that flush.
+    let disposed = false
+    let resized = Promise.resolve()
+    let queuedPassive = false
+    function output(
+      data: string | Uint8Array,
+      done?: () => void,
+      nextPassive = false,
+    ) {
+      void resized.then(() => {
+        if (disposed) return
+        // xterm can still be decoding a previous frame. Change the reply
+        // role in its write queue, before it parses the first new frame.
+        if (queuedPassive !== nextPassive) {
+          queuedPassive = nextPassive
+          terminal.write('', () => {
+            passive = nextPassive
+          })
+        }
+        terminal.write(data, done)
+      })
+    }
+    function takeSize(columns: number, rows: number, reset = false) {
+      resized = new Promise<void>((resolve) => {
+        output('', () => {
+          terminal.resize(columns, rows)
+          if (reset) terminal.reset()
+          resolve()
+        })
+      })
     }
     let asked: string | undefined
     function fitHost() {
       const size = fit.proposeDimensions()
       if (!size || Number.isNaN(size.cols) || Number.isNaN(size.rows)) return
-      if (ended || !session.resize) {
+      if (endedRef.current || !session.resize) {
         if (size.cols !== terminal.cols || size.rows !== terminal.rows)
           terminal.resize(size.cols, size.rows)
         return
@@ -197,23 +297,28 @@ export function TerminalSurface({
     // Take the output from the start. Until the terminal opens, its buffer
     // keeps the output, within the scrollback limit.
     let opened = false
-    const unsubscribe = session.subscribe({
+    const sink: TerminalSink = {
+      // An alert in the PTY stream can split an escape sequence.
+      inputError: setProblem,
       screen(columns, rows, bytes, done) {
-        terminal.write('', () => {
-          terminal.resize(columns, rows)
-          terminal.reset()
+        takeSize(columns, rows, true)
+        output('', () => {
+          restoring = true
         })
-        terminal.write(bytes, () => {
+        output(bytes, () => {
+          restoring = false
+          restoredFocusMode = false
           done()
           // The session takes the size of this terminal.
           asked = undefined
           if (opened) fitHost()
         })
       },
-      output: (data, done) => terminal.write(data, done),
+      output,
       resize: takeSize,
       end(code, signal) {
-        ended = true
+        endedRef.current = true
+        setProblem(undefined)
         terminal.options.disableStdin = true
         const how =
           signal !== null
@@ -221,21 +326,25 @@ export function TerminalSurface({
             : code !== null
               ? `code ${code}`
               : 'no code'
-        terminal.write(`\r\n\x1b[2m[The shell ended with ${how}.]\x1b[22m\r\n`)
+        output(`\r\n\x1b[2m[The shell ended with ${how}.]\x1b[22m\r\n`)
         shellEnd.current?.()
       },
-    })
+    }
+    const unsubscribe = session.subscribe(sink)
 
     // Open only with the real font and a visible host: the font sets the
     // width of the cells, and a hidden host has no size to fit.
     let fontReady = false
-    let disposed = false
-    let removeBridge: (() => void) | undefined
     let webglEnabled = webgl
     let renderer: WebglAddon | undefined
-    function restoreDomRenderer() {
+    // Only a terminal that shows holds a WebGL context: a page has at most
+    // 16, and Chromium takes the oldest from a terminal that shows.
+    function releaseRenderer() {
       renderer?.dispose()
       renderer = undefined
+    }
+    function restoreDomRenderer() {
+      releaseRenderer()
       if (
         !disposed &&
         element?.isConnected &&
@@ -244,33 +353,59 @@ export function TerminalSurface({
       )
         fitHost()
     }
+    function loadRenderer() {
+      if (!webglEnabled || renderer) return
+      // WebGL draws block and box characters to the cell edges. Disposing
+      // the add-on restores xterm's DOM renderer on the same live buffer.
+      try {
+        renderer = new WebglAddon()
+        renderer.onContextLoss(restoreDomRenderer)
+        terminal.loadAddon(renderer)
+      } catch {
+        restoreDomRenderer()
+      }
+    }
+
+    function tabWhilePaused(event: KeyboardEvent) {
+      if (blocked.current && event.key === 'Tab') event.stopPropagation()
+    }
 
     function openWhenReady() {
       if (disposed || opened || !fontReady || !element) return
       if (!element.isConnected || !element.clientWidth || !element.clientHeight)
         return
       opened = true
+      attached.disconnect()
       terminal.open(element)
-      if (webglEnabled) {
-        // WebGL draws block and box characters to the cell edges. Disposing
-        // the add-on restores xterm's DOM renderer on the same live buffer.
-        try {
-          renderer = new WebglAddon()
-          renderer.onContextLoss(restoreDomRenderer)
-          terminal.loadAddon(renderer)
-        } catch {
-          restoreDomRenderer()
-        }
-      }
+      // A paused terminal must let Tab reach the resume button.
+      element.addEventListener('keydown', tabWhilePaused, true)
+      loadRenderer()
       terminal.textarea?.setAttribute('data-tab-focus', '')
       terminal.textarea?.setAttribute('aria-describedby', hint)
-      removeBridge = bridgeHangulComposition(terminal)
+      const commit = bridgeHangulComposition(terminal, bindings.signal)
+      write = bindInput?.(terminal, bindings.signal, send, commit) ?? send
       fitHost()
+    }
+    // A terminal that does not show, such as in a hidden tab, takes no
+    // output and holds no renderer. When it shows, the session sends its
+    // screen, and the terminal takes a renderer again.
+    let hidden = false
+    function hide() {
+      releaseRenderer()
+      if (hidden) return
+      hidden = true
+      session.setShown?.(sink, false)
+    }
+    function show() {
+      if (!hidden) return
+      hidden = false
+      session.setShown?.(sink, true)
+      if (opened) loadRenderer()
     }
     // A hidden tab has no size; a fit would squeeze the grid to 2 columns.
     const resize = new ResizeObserver(([entry]) => {
       const { width, height } = entry.contentRect
-      if (!width || !height) return
+      if (!width || !height) return hide()
       // In a scaled webview Chromium can report a physical canvas smaller
       // than xterm's drawing buffer, clipping whole rows of text.
       const pixels = entry.devicePixelContentBoxSize?.[0]
@@ -282,10 +417,22 @@ export function TerminalSurface({
         webglEnabled = false
         if (renderer) return restoreDomRenderer()
       }
-      if (opened) fitHost()
-      else openWhenReady()
+      show()
+      if (!opened) return openWhenReady()
+      fitHost()
     })
     resize.observe(element)
+    // The observer reports no size for a host that does not show at the start.
+    if (!element.isConnected || !element.clientWidth || !element.clientHeight)
+      hide()
+    // A terminal that the user selects must have its input before the next
+    // key (docs/architecture/terminals.md). So open in the task that shows the
+    // host, not at the next frame, when the resize observer reports it.
+    const attached = new MutationObserver(openWhenReady)
+    attached.observe(document, { childList: true, subtree: true })
+    // The load of a font that is already loaded ends before the next task.
+    // Do not use document.fonts.check(): WebKit also counts a font that still
+    // loads with font-display: swap, and the cells then take the fallback size.
     void document.fonts
       .load(`${fontSize}px ${fontFamily}`)
       .catch(() => [])
@@ -296,24 +443,47 @@ export function TerminalSurface({
 
     return () => {
       disposed = true
-      removeBridge?.()
+      keyUps?.dispose()
+      element.removeEventListener('keydown', tabWhilePaused, true)
+      bindings.abort()
       unsubscribe()
       scheme.disconnect()
       resize.disconnect()
+      attached.disconnect()
+      user?.dispose()
+      focusMode.dispose()
       input.dispose()
       binary.dispose()
       title.dispose()
+      repeat.dispose()
       terminal.dispose()
       terminalRef.current = undefined
     }
-  }, [session, mac, webgl, hint, handleKey])
+  }, [session, mac, webgl, hint, bindInput])
 
   return (
     <div
       data-terminal
-      className="h-full min-h-0 bg-terminal py-1 pl-3 font-mono"
+      className="relative h-full min-h-0 bg-terminal py-1 pl-3 font-mono"
     >
       <div ref={host} className="h-full" />
+      {problem && (
+        <div className="absolute inset-x-0 bottom-0 z-10 flex flex-wrap items-center gap-2 bg-chrome p-2 font-sans text-ui text-foreground">
+          <span role="alert" className="min-w-0 flex-1">
+            {problem}
+          </span>
+          <Button
+            className="min-h-12"
+            disabled={readOnly}
+            onClick={() => {
+              session.resumeInput?.()
+              terminalRef.current?.focus()
+            }}
+          >
+            Resume input
+          </Button>
+        </div>
+      )}
       <p id={hint} hidden>
         {description}
       </p>

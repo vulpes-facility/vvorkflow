@@ -1,11 +1,11 @@
 import { Fence } from './fence'
-import type { Components } from 'react-markdown'
+import type { Components } from 'hast-util-to-jsx-runtime'
 import { cn } from '@/shared/lib'
 import { Checkbox, Heading, Link } from './markdown-elements'
 import { MarkdownImage } from './markdown-image'
 
 /** The elements of a document, in the design tokens. */
-export const markdownComponents: Components = {
+export const markdownComponents: Partial<Components> = {
   h1: (props) => <Heading level={1} {...props} />,
   h2: (props) => <Heading level={2} {...props} />,
   h3: (props) => <Heading level={3} {...props} />,

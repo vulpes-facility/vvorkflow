@@ -9,8 +9,8 @@ impl Mail {
         agent: Agent,
     ) -> (Uuid, Access, watch::Receiver<Signal>) {
         let (key, native) = (Uuid::new_v4(), Uuid::new_v4());
-        let (id, rx) = self
-            .register(workspace, agent, (key, native), None, None)
+        let (id, rx, _) = self
+            .register(workspace, agent, (key, native), None, None, None)
             .unwrap();
         (id, (agent, key, native), rx.unwrap())
     }
@@ -33,10 +33,17 @@ fn send(id: Uuid, key: &str) -> Command {
 }
 
 fn data(mail: &Mail, access: Access, command: Command) -> Value {
-    let Answer::Once(v) = mail.call(access, command).unwrap() else {
-        panic!("missing answer")
-    };
-    v
+    result(mail, access, command).unwrap()
+}
+
+/// The result of a command, also of a page that the thread of the history
+/// reads.
+fn result(mail: &Mail, access: Access, command: Command) -> Result<Value, &'static str> {
+    match mail.call(access, command)? {
+        Answer::Once(value) => Ok(value),
+        Answer::Later(page) => page.blocking_recv().unwrap(),
+        _ => panic!("missing answer"),
+    }
 }
 
 #[test]
@@ -61,7 +68,6 @@ fn discovery_is_global_but_a_new_run_gets_no_previous_membership() {
     assert!(mail.call(a, send(first, "self")).is_err());
     data(&mail, a, send(third, "other"));
     assert_eq!(data(&mail, c, Command::Inbox)[0]["from"], json!(first));
-    assert!(mail.snapshot("two").messages[0].room.is_none());
     mail.members().remove(&second);
     let (new, access, _) = mail.join("one".into(), Agent::Claude);
     assert_ne!(new, second);
@@ -125,7 +131,7 @@ fn codex_registration_requires_its_private_key_and_thread() {
 }
 
 #[tokio::test]
-async fn notices_coalesce_until_drained_and_do_not_contain_mail() {
+async fn new_arrivals_wake_a_listener_even_with_unacknowledged_mail() {
     use tokio_tungstenite::tungstenite::protocol::Role;
     let mail = Mail::default();
     let (_, a, _) = mail.join("w".into(), Agent::Claude);
@@ -147,7 +153,16 @@ async fn notices_coalesce_until_drained_and_do_not_contain_mail() {
             .unwrap(),
         notice
     );
+    data(&mail, b, Command::Inbox);
     let next = data(&mail, a, send(second, "two"));
+    assert_eq!(
+        timeout(Duration::from_secs(2), reader.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap(),
+        notice
+    );
     data(
         &mail,
         b,
@@ -198,44 +213,26 @@ fn full_inboxes_refuse_delivery_without_spending_the_retry_key() {
     assert_eq!(data(&mail, a, send(second, "later"))["duplicate"], false);
 }
 
+// The workbench reads the live state only, and each change notifies it. The
+// messages are in the history.
 #[test]
-fn workbench_history_is_scoped_bounded_and_independent_of_inbox_state() {
-    let mail = Mail::default();
+fn the_workbench_snapshot_has_live_state_and_each_delivery_changes_it() {
+    let (mail, _root) = recorded();
     let mut changes = mail.updates();
-    let (first, a, _) = mail.join("one".into(), Agent::Claude);
-    let (second, b, _) = mail.join("one".into(), Agent::Agy);
+    let (_, a, _) = mail.join("one".into(), Agent::Claude);
+    let (second, _, _) = mail.join("one".into(), Agent::Agy);
     let (_, c, _) = mail.join("two".into(), Agent::Claude);
     assert!(changes.has_changed().unwrap());
     changes.borrow_and_update();
     assert!(mail.call(c, send(Uuid::new_v4(), "refused")).is_err());
     assert!(!changes.has_changed().unwrap());
-    let sent = data(&mail, a, send(second, "private-key"));
     data(&mail, a, send(second, "private-key"));
+    // The notice comes when the history keeps the delivery.
+    mail.history.flush();
     assert!(changes.has_changed().unwrap());
-    let view = mail.snapshot("one");
+    let view = mail.snapshot();
     assert_eq!(view.runs.len(), 3);
-    assert_eq!(view.messages.len(), 1);
-    let message = &view.messages[0];
-    assert_eq!(message.from.id, first.to_string());
-    assert_eq!(message.to.id, second.to_string());
-    assert_eq!(message.id, sent["id"]);
     assert!(!json!(view).to_string().contains("private-key"));
-    assert_eq!(mail.snapshot("two").runs, view.runs);
-    assert!(mail.snapshot("two").messages.is_empty());
-    assert_eq!(data(&mail, b, Command::Inbox)[0]["id"], message.id);
-    data(&mail, b, Command::Ack(message.id.parse().unwrap()));
-    assert_eq!(mail.snapshot("one"), view);
-    for n in 0..256 {
-        let sent = data(&mail, a, send(second, &n.to_string()));
-        data(
-            &mail,
-            b,
-            Command::Ack(serde_json::from_value(sent["id"].clone()).unwrap()),
-        );
-    }
-    let recent = mail.snapshot("one");
-    assert_eq!(recent.messages.len(), 256);
-    assert!(!recent.messages.contains(message));
 }
 
 #[test]
@@ -378,7 +375,6 @@ async fn owner_withdraws_only_after_the_last_ack_and_rearms_for_the_next_batch()
     let mut first = Some(data(&mail, a, send(id, "one-0")));
     for batch in 0..6 {
         let one = first.take().unwrap();
-        let two = data(&mail, a, send(id, &format!("two-{batch}")));
         let expected = |reply| Message::text(serde_json::to_string(&reply).unwrap());
         let event = timeout(Duration::from_secs(2), reader.next())
             .await
@@ -387,6 +383,15 @@ async fn owner_withdraws_only_after_the_last_ack_and_rearms_for_the_next_batch()
             .unwrap();
         assert_eq!(event, expected(Response::Queue(thread)));
         mail.call(b, Command::Inbox).unwrap();
+        // The first queue entry can already have been consumed. Ask the
+        // owner to reconcile it again without withdrawing anything yet.
+        let two = data(&mail, a, send(id, &format!("two-{batch}")));
+        let again = timeout(Duration::from_secs(2), reader.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(again, expected(Response::Queue(thread)));
         let mut completion = None;
         for (index, letter) in [one, two].iter().enumerate() {
             let ack = Command::Ack(serde_json::from_value(letter["id"].clone()).unwrap());
@@ -447,6 +452,40 @@ async fn an_owner_that_skips_a_drained_batch_releases_ack_without_a_round_trip()
         .unwrap();
     mail.members().remove(&id);
     task.await.unwrap();
+}
+
+#[test]
+fn members_who_leave_or_end_locally_are_not_reported_absent() {
+    let mail = Mail::default();
+    let (_, a, _) = mail.join("one".into(), Agent::Claude);
+    let (_, b, _) = mail.join("one".into(), Agent::Codex);
+    let (ended, c, _) = mail.join("two".into(), Agent::Claude);
+    let (_, d, _) = mail.join("two".into(), Agent::Agy);
+    for key in [a, b, c, d] {
+        data(&mail, key, join_room("team"));
+    }
+    // A local run can leave or end, but it never loses its link.
+    data(&mail, b, Command::Leave("team".into()));
+    mail.unregister(&mut mail.members(), ended);
+    let cast = |key: String| Command::Broadcast {
+        room: "team".into(),
+        key,
+        body: "news".into(),
+    };
+    let Ok(Answer::Broadcast(first)) = mail.call(a, cast("0".into())) else {
+        panic!()
+    };
+    let accepted = (1..600)
+        .take_while(|n| mail.call(a, cast(n.to_string())).is_ok())
+        .count()
+        + 1;
+    let errors = first.iter().filter(|(_, r)| r.is_err()).count();
+    println!(
+        "deliveries={} absent_errors={errors} accepted_sends={accepted}",
+        first.len()
+    );
+    assert_eq!((first.len(), errors), (1, 0));
+    assert_eq!(accepted, 600);
 }
 
 fn join_room(name: &str) -> Command {
@@ -563,15 +602,7 @@ fn broadcasts_snapshot_recipients_and_replies_stay_in_their_room() {
     assert_eq!(received[0]["from"], json!(from));
     assert_eq!(received[0]["broadcast"], true);
     assert_eq!(received[0]["room"], "ship");
-    assert_eq!(mail.snapshot("/work/a").messages.len(), 2);
-    assert_eq!(mail.snapshot("/work/b").messages.len(), 1);
-    assert_eq!(mail.snapshot("/work/c").messages.len(), 1);
-    assert!(mail.snapshot("/work/d").messages.is_empty());
-    assert!(
-        !json!(mail.snapshot("/work/d"))
-            .to_string()
-            .contains("/work/")
-    );
+    assert!(!json!(mail.snapshot()).to_string().contains("/work/"));
     data(&mail, d, join_room("ship"));
     data(&mail, c, Command::Leave("ship".into()));
     let Ok(Answer::Broadcast(retry)) = mail.call(a, cast("one")) else {
@@ -614,10 +645,18 @@ fn broadcasts_snapshot_recipients_and_replies_stay_in_their_room() {
     assert!(mail.call(a, cast("two")).is_err());
 }
 
+// A mail with a history in a temporary folder.
+fn recorded() -> (Mail, tempfile::TempDir) {
+    let root = tempfile::tempdir().unwrap();
+    let clock: history::Clock = Arc::new(|| 1_800_000_000_000);
+    let mail = Mail::at(root.path().join("history"), clock);
+    (mail, root)
+}
+
 #[test]
-fn direct_history_paginates_without_acknowledging_or_leaking_other_mail() {
-    let mail = Mail::default();
-    let (_, a, _) = mail.join("one".into(), Agent::Claude);
+fn direct_history_shows_sent_and_received_mail_without_acknowledging_it() {
+    let (mail, _root) = recorded();
+    let (from, a, _) = mail.join("one".into(), Agent::Claude);
     let (to, b, mut signal) = mail.join("two".into(), Agent::Agy);
     let history = |cursor, limit| Command::History { cursor, limit };
     let send_one = |n: usize| -> Uuid {
@@ -627,29 +666,172 @@ fn direct_history_paginates_without_acknowledging_or_leaking_other_mail() {
     let second = send_one(2);
     let third = send_one(3);
     let page = data(&mail, b, history(None, 2));
+    assert_eq!(page["self"], json!(to));
     assert_eq!(page["messages"][0]["id"], json!(third));
+    assert_eq!(page["messages"][0]["from"], json!(from));
+    assert_eq!(page["messages"][0]["body"], "private body");
+    let delivered = json!([{"id": to, "delivery": "accepted"}]);
+    assert_eq!(page["messages"][0]["to"], delivered);
     assert_eq!(page["next_cursor"], json!(second));
     assert_eq!(data(&mail, b, Command::Inbox).as_array().unwrap().len(), 3);
-    assert_eq!(signal.borrow_and_update().batch, Some(first));
-    for id in [first, second, third] {
-        data(&mail, b, Command::Ack(id.to_string()));
-    }
-    let fourth = send_one(4);
+    assert_eq!(signal.borrow_and_update().batch, Some(third));
+    data(&mail, b, Command::Ack(first.to_string()));
     let older = data(&mail, b, history(Some(second), 2));
     assert_eq!(older["messages"].as_array().unwrap().len(), 1);
     assert_eq!(older["messages"][0]["id"], json!(first));
+    assert!(older["messages"][0]["to"][0]["acked_ms"].is_u64());
     assert!(older["next_cursor"].is_null());
-    assert_eq!(data(&mail, a, history(None, 2))["messages"], json!([]));
-    assert!(mail.call(a, history(Some(second), 1)).is_err());
+    // The sender sees what it sent, with the acknowledgment of the recipient.
+    let sent = data(&mail, a, history(None, MAX_PAGE));
+    let sent: Vec<_> = sent["messages"].as_array().unwrap().iter().collect();
+    assert_eq!(sent.len(), 3);
+    assert_eq!(sent[0]["to"], delivered);
+    assert_eq!(sent[2]["id"], json!(first));
+    assert!(sent[2]["to"][0]["acked_ms"].is_u64());
+    let reply = Command::Send {
+        target: Target::Reply(second.to_string()),
+        key: "reply".into(),
+        body: "done".into(),
+    };
+    data(&mail, b, reply);
+    let answer = &data(&mail, a, history(None, 1))["messages"][0];
+    assert_eq!(
+        (answer["from"].clone(), answer["reply_to"].clone()),
+        (json!(to), json!(second))
+    );
+    assert!(result(&mail, b, history(Some(Uuid::new_v4()), 1)).is_err());
     for limit in [0, MAX_PAGE + 1] {
         assert!(mail.call(b, history(None, limit)).is_err());
     }
-    data(&mail, b, Command::Ack(fourth.to_string()));
-    for n in 5..=MAX_HISTORY + 2 {
-        data(&mail, b, Command::Ack(send_one(n).to_string()));
+    // An engine without a history says so, instead of an empty page.
+    let bare = Mail::default();
+    let (_, c, _) = bare.join("three".into(), Agent::Codex);
+    assert!(bare.call(c, history(None, 1)).is_err());
+}
+
+/// A send never waits for the files of the history, as when another engine
+/// of the profile or a slow disk holds them: the letter arrives at once.
+#[test]
+fn a_send_does_not_wait_for_the_files_of_the_history() {
+    let (mail, root) = recorded();
+    let mail = Arc::new(mail);
+    let (_, a, _) = mail.join("one".into(), Agent::Claude);
+    let (to, b, _) = mail.join("two".into(), Agent::Agy);
+    let folder = root.path().join("history");
+    std::fs::create_dir_all(&folder).unwrap();
+    let holder = std::fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(folder.join("history.lock"))
+        .unwrap();
+    holder.lock().unwrap();
+    let (sent, answered) = std::sync::mpsc::channel();
+    let sender = {
+        let mail = Arc::clone(&mail);
+        std::thread::spawn(move || sent.send(data(&mail, a, send(to, "held"))))
+    };
+
+    // The time limit only stops a test that would wait forever.
+    let answer = answered.recv_timeout(Duration::from_secs(10));
+    let inbox = answer.is_ok().then(|| data(&mail, b, Command::Inbox));
+    drop(holder);
+    let _ = sender.join().unwrap();
+    let inbox = inbox.expect("the send waited for the files of the history");
+    assert_eq!(inbox[0]["body"], "private body");
+}
+
+#[test]
+fn room_history_shows_only_the_messages_of_the_agent() {
+    let (mail, _root) = recorded();
+    let (first, a, _) = mail.join("one".into(), Agent::Claude);
+    let (second, b, _) = mail.join("two".into(), Agent::Agy);
+    let (third, c, _) = mail.join("three".into(), Agent::Codex);
+    let cast = |access, body: &str| {
+        let send = Command::Broadcast {
+            room: "ship".into(),
+            key: body.into(),
+            body: body.into(),
+        };
+        let Ok(Answer::Broadcast(results)) = mail.call(access, send) else {
+            panic!()
+        };
+        results
+    };
+    let messages = |access, room: &str, cursor| {
+        let command = Command::RoomHistory {
+            room: room.into(),
+            cursor,
+            limit: 1,
+        };
+        data(&mail, access, command)
+    };
+    data(&mail, a, join_room("ship"));
+    data(&mail, b, join_room("ship"));
+    cast(b, "before");
+    data(&mail, c, join_room("ship"));
+    let describe = Command::Describe {
+        room: "ship".into(),
+        description: "release".into(),
+    };
+    data(&mail, b, describe);
+    let receipts: HashMap<_, _> = cast(a, "after")
+        .into_iter()
+        .map(|(to, answer)| {
+            let Ok(Answer::Once(receipt)) = answer else {
+                panic!()
+            };
+            (to, receipt["id"].clone())
+        })
+        .collect();
+    // The sender has one entry, with the message of each recipient.
+    let page = messages(a, "ship", None);
+    let sent = &page["messages"][0];
+    assert_eq!(
+        (sent["from"].clone(), sent["body"].clone()),
+        (json!(first), json!("after"))
+    );
+    let to = sent["to"].as_array().unwrap();
+    assert_eq!(to.len(), 2);
+    for recipient in to {
+        let id: Uuid = serde_json::from_value(recipient["id"].clone()).unwrap();
+        assert!(id == second || id == third);
+        assert_eq!(recipient["message"], receipts[&id]);
     }
-    assert!(mail.call(b, history(Some(second), 1)).is_err());
-    assert_eq!(mail.members()[&to].history.len(), MAX_HISTORY);
+    let older = messages(
+        a,
+        "ship",
+        serde_json::from_value(page["next_cursor"].clone()).unwrap(),
+    );
+    assert_eq!(older["messages"][0]["body"], "before");
+    assert!(older["next_cursor"].is_null());
+    // A later member sees only what reached it: no earlier message or record.
+    let page = messages(c, "ship", None);
+    assert_eq!(page["messages"][0]["id"], receipts[&third]);
+    assert!(page["next_cursor"].is_null());
+    assert_eq!(messages(c, "other", None)["messages"], json!([]));
+    assert_eq!(
+        data(
+            &mail,
+            c,
+            Command::History {
+                cursor: None,
+                limit: 5
+            }
+        )["messages"],
+        json!([])
+    );
+    assert!(
+        mail.call(
+            c,
+            Command::RoomHistory {
+                room: "-bad".into(),
+                cursor: None,
+                limit: 1
+            }
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -715,7 +897,7 @@ fn room_changes_are_opt_in_scoped_and_share_the_mail_notice() {
     assert_eq!(batch[1]["event"], "room.describe");
     assert_eq!(batch[2]["event"], "room.leave");
     assert_eq!(batch[2]["agent"], json!(other));
-    assert!(!signal.has_changed().unwrap());
+    assert!(signal.has_changed().unwrap());
     assert_eq!(events(Some(false))["subscriptions"], json!(["dm.received"]));
     data(&mail, c, Command::Leave("build".into()));
     assert_eq!(changes(), batch);
@@ -867,11 +1049,9 @@ fn restart_removes_only_stale_credentials_from_its_own_endpoint() {
         crate::Endpoint::in_folder(base.path().canonicalize().unwrap().join("vvorkflow"));
     endpoint.prepare().unwrap();
     let _lock = endpoint.lock().unwrap();
-    let stale = registration::issue(&endpoint, Agent::Codex, Uuid::new_v4(), Uuid::new_v4())
-        .unwrap()
-        .keep()
-        .unwrap();
-    let live = registration::issue(
+    let stale =
+        registration::store(&endpoint, Agent::Codex, Uuid::new_v4(), Uuid::new_v4()).unwrap();
+    let live = registration::store(
         &endpoint.of_version("0.0.9"),
         Agent::Claude,
         Uuid::new_v4(),
@@ -940,4 +1120,68 @@ fn ambiguous_prefixes_cannot_send_reply_or_remove_pending_items() {
         1
     );
     assert_eq!(data(&mail, recipient, Command::Inbox)[0]["id"], json!(one));
+}
+
+#[test]
+fn a_read_codex_notice_does_not_suppress_new_mail_before_ack() {
+    use codex::Event::*;
+    let mail = Mail::default();
+    let (_, sender, _) = mail.join("a".into(), Agent::Claude);
+    let (id, access, mut owner) = mail.join("b".into(), Agent::Codex);
+    let turn = Uuid::new_v4();
+    let hook = |event| mail.codex(access.1, access.2, turn, event);
+    let Answer::Turn(mut wait) = hook(Start) else {
+        panic!()
+    };
+    data(&mail, sender, send(id, "one"));
+    wait.try_recv().unwrap();
+    assert!(owner.borrow_and_update().via_hook);
+    data(&mail, access, Command::Inbox);
+    let next = data(&mail, sender, send(id, "two"));
+    assert!(owner.has_changed().unwrap());
+    let signal = owner.borrow_and_update().clone();
+    assert!(!signal.via_hook);
+    assert_eq!(json!(signal.batch), next["id"]);
+    assert!(matches!(hook(Rearm), Answer::Once(_)));
+    hook(Finish);
+    assert!(!owner.has_changed().unwrap());
+}
+
+#[test]
+fn recovery_requires_the_original_address_harness_and_workspace() {
+    let mail = Mail::default();
+    let (id, old, _) = mail.join("a/project".into(), Agent::Claude);
+    let (_, sender, _) = mail.join("a/project".into(), Agent::Agy);
+    data(&mail, old, join_room("example"));
+    data(&mail, sender, send(id, "pending"));
+    mail.unregister(&mut mail.members(), id);
+    assert!(mail.call(old, Command::Inbox).is_err());
+    for (workspace, agent, address) in [
+        ("b/project", Agent::Claude, id),
+        ("a/project", Agent::Codex, id),
+        ("a/project", Agent::Claude, Uuid::new_v4()),
+        ("a/project", Agent::Claude, id),
+    ] {
+        let (new, access, mut signal) = mail.join(workspace.into(), agent);
+        {
+            let mut members = mail.members();
+            members.get_mut(&new).unwrap().address = address;
+            mail.restore(&mut members, new, None);
+        }
+        let matched = workspace == "a/project" && agent == Agent::Claude && address == id;
+        assert_eq!(signal.borrow_and_update().batch.is_some(), matched);
+        assert_eq!(
+            data(&mail, access, Command::Inbox)
+                .as_array()
+                .unwrap()
+                .len(),
+            usize::from(matched)
+        );
+        assert_eq!(
+            data(&mail, access, Command::Rooms(None))["joined"] == json!(["example"]),
+            matched
+        );
+        assert!(mail.call(old, Command::Inbox).is_err());
+        mail.members().remove(&new);
+    }
 }

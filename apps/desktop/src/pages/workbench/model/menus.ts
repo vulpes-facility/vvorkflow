@@ -125,7 +125,7 @@ function sources(platform: Platform): { label: string; items: ItemSource[] }[] {
   ]
 }
 
-const editNames: Record<EditAction, string> = {
+export const editNames: Record<EditAction, string> = {
   undo: 'Undo',
   redo: 'Redo',
   cut: 'Cut',

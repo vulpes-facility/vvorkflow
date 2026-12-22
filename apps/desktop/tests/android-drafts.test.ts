@@ -76,11 +76,42 @@ it('keeps edits made while saving against the newly written PC version', async (
   await book.flush()
 })
 
-it('never replaces a damaged or unknown backup with an empty workspace', () => {
-  for (const state of [
+it('opens a backup with a draft that it cannot read, and writes that entry back unchanged', async () => {
+  const save = vi.fn(async () => {})
+  // A draft with no text and no version.
+  const unknown = file
+  const book = new DraftBook(
+    'workspace',
+    { android: 1, drafts: [{ ...file, ...edit }, unknown] },
+    save,
+  )
+  expect(book.snapshot()).toEqual([{ ...file, ...edit }])
+  expect(book.unreadable).toBe('drafts')
+  book.update({ ...file, path: 'other.ts' }, edit)
+  await book.flush()
+  expect(save).toHaveBeenLastCalledWith('workspace', {
+    android: 1,
+    drafts: [
+      { ...file, ...edit },
+      { ...file, ...edit, path: 'other.ts' },
+      unknown,
+    ],
+  })
+})
+
+it('never writes over a backup that it cannot read, such as one of another version', async () => {
+  for (const saved of [
     { android: 2, drafts: [] },
-    { android: 1, drafts: [file] },
     { tabs: [] },
-  ])
-    expect(() => new DraftBook('workspace', state)).toThrow()
+    'not a backup',
+  ]) {
+    const save = vi.fn(async () => {})
+    const book = new DraftBook('workspace', saved, save)
+    expect(book.snapshot()).toEqual([])
+    expect(book.unreadable).toBe('backup')
+    book.update(file, edit)
+    expect(book.snapshot()).toEqual([{ ...file, ...edit }])
+    await book.flush()
+    expect(save).not.toHaveBeenCalled()
+  }
 })

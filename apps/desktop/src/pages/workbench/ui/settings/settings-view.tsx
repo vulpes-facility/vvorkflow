@@ -1,3 +1,8 @@
+import type { Home, PluginNotices } from '../../model/plugin-notices'
+import type { UsageSource } from '../../model/agent-usage'
+import type { TerminalStart } from '../../model/harnesses'
+import { PluginSettings } from './plugin-settings'
+import { StatusLine } from './status-line'
 import { displayPath } from '../../model/display-path'
 import { SettingsSwitch } from './settings-switch'
 import { Check } from 'lucide-react'
@@ -26,6 +31,7 @@ import {
   type SettingsRequest,
   type SettingsSource,
 } from '../../model/settings'
+import { errorText } from '@/shared/lib'
 
 const themes: { value: ColorTheme; label: string }[] = [
   { value: 'system', label: 'System' },
@@ -91,6 +97,10 @@ export function SettingsView({
   source,
   request,
   harnesses,
+  home,
+  notices,
+  usage,
+  startTerminal,
   engines,
   engineVersion,
   profiles = [],
@@ -102,6 +112,10 @@ export function SettingsView({
   source: SettingsSource
   request?: SettingsRequest
   harnesses?: HarnessSource
+  home?: Home
+  notices?: PluginNotices
+  usage?: UsageSource
+  startTerminal?: (start: TerminalStart) => void
   engines?: EngineSource
   engineVersion?: string
   profiles?: string[]
@@ -142,6 +156,7 @@ export function SettingsView({
         <HarnessSettings
           key={key}
           command={command}
+          startTerminal={startTerminal}
           shell={defaultProfile ?? ''}
           path={path}
           value={value}
@@ -173,12 +188,15 @@ export function SettingsView({
 
   const changeLayer = async (layer: SettingsLayer, next: string | null) => {
     setProblem(undefined)
-    try {
-      await layer.setTerminalProfile(next)
-      return true
-    } catch (thrown) {
-      setProblem(thrown instanceof Error ? thrown.message : String(thrown))
-    }
+    return Promise.resolve()
+      .then(() => layer.setTerminalProfile(next))
+      .then(
+        () => true as const,
+        (thrown: unknown) => {
+          setProblem(errorText(thrown))
+          return undefined
+        },
+      )
   }
   const profileSelect = (
     id: string,
@@ -212,7 +230,7 @@ export function SettingsView({
     setProblem(undefined)
     setChanged(next)
     queryClient.setQueryData(['settings'], next)
-    try {
+    const save = async () => {
       queryClient.setQueryData(['settings'], await source.write(next))
       setChanged(undefined)
       if (
@@ -221,12 +239,14 @@ export function SettingsView({
       ) {
         await queryClient.invalidateQueries({ queryKey: ['engine', 'open'] })
       }
-    } catch (thrown) {
-      setProblem(thrown instanceof Error ? thrown.message : String(thrown))
+      return true
+    }
+    return save().catch(async (thrown: unknown) => {
+      setProblem(errorText(thrown))
       setChanged(undefined)
       await queryClient.invalidateQueries({ queryKey: ['settings'] })
       return false
-    }
+    })
   }
 
   function toggle(
@@ -285,9 +305,6 @@ export function SettingsView({
                     type="radio"
                     name={themeId}
                     value={value}
-                    data-tab-focus={
-                      settings.colorTheme === value ? '' : undefined
-                    }
                     checked={settings.colorTheme === value}
                     onChange={() =>
                       void change({ ...settings, colorTheme: value })
@@ -326,6 +343,34 @@ export function SettingsView({
             />
           ),
         },
+        mail:
+          home && harnesses && read
+            ? {
+                label: 'Pager settings',
+                hint: 'Manage Pager on this computer.',
+                terms:
+                  'Claude Code Codex Antigravity install remove uninstall update version compatibility restart refresh usage automatic',
+                section: true,
+                control: (
+                  <PluginSettings
+                    home={home}
+                    notices={notices ?? {}}
+                    settings={settings}
+                    harnesses={harnesses}
+                    startTerminal={startTerminal}
+                  />
+                ),
+              }
+            : undefined,
+        statusLine: home
+          ? {
+              label: 'Claude Code status line',
+              hint: 'Report usage from workspace terminals.',
+              terms: 'limits tokens statusLine',
+              section: true,
+              control: <StatusLine home={home} usage={usage} />,
+            }
+          : undefined,
         claude: harness('claude'),
         codex: harness('codex'),
         agy: harness('agy'),
@@ -436,7 +481,7 @@ export function SettingsView({
               section: true,
               hint: 'Turn remote connections on or off and choose what to share with each device.',
               terms:
-                'remote access IP address port certificates pairing permissions devices mail token local forward',
+                'remote access IP address port certificates pairing permissions devices pager token local forward',
               control: (
                 <EngineSettings source={engines} version={engineVersion} />
               ),
@@ -471,17 +516,14 @@ export function SettingsView({
                       variant="outline"
                       size="sm"
                       onClick={async () => {
-                        try {
+                        const choose = async () => {
                           const path = await source.chooseWorktreeRoot?.()
                           if (path)
                             await change({ ...settings, worktreeRoot: path })
-                        } catch (error) {
-                          setProblem(
-                            error instanceof Error
-                              ? error.message
-                              : String(error),
-                          )
                         }
+                        await choose().catch((error: unknown) =>
+                          setProblem(errorText(error)),
+                        )
                       }}
                     >
                       Choose folder…

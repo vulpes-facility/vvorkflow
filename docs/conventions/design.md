@@ -9,14 +9,17 @@ There is no separate design file.
 2. Give each primitive its role with a semantic variable, in both the light theme (`:root`) and the dark theme (`.dark`).\
    A semantic variable MUST refer to one primitive with `var(--vv-*)`.
 3. Use the semantic variables only through the Tailwind utilities of `src/app/styles/index.css`, for example `bg-editor` and `text-muted-foreground`.\
-   Do not write a raw color in a component, and do not use an arbitrary color class.
+   Do not write a raw color in a component, and do not use an arbitrary color class.\
+   A size, a font size or a radius also comes from a utility of the theme or a `--vv-*` token, also inside `min()` or `calc()`: do not write a raw length, such as `text-[0.8rem]`, in an arbitrary value.\
+   Merge classes only with `cn` of `src/shared/lib`, which knows each name that the theme adds, such as the font size `text-ui` and the size `h-row`; a later class of a group replaces an earlier one, and a class of another group with the same prefix, such as the color of `text-primary-foreground`, stays.
+   oxlint refuses an import of the `cn` package in `src/`, and `apps/desktop/tests/class-names.test.ts` checks each name of the theme.
 4. Map each third-party theme, such as dockview, to the semantic variables, as `src/app/styles/dockview-theme.css` does.
 5. The app icon is the exception to rule 1, because an icon file cannot read `tokens.css`.\
    Its source, `apps/desktop/src-tauri/icons/icon.svg`, keeps the sRGB values of the tokens that it uses.\
    After a change to it, run `pnpm --filter @vvorkflow/desktop tauri icon src-tauri/icons/icon.svg -o src-tauri/icons`, and keep only the desktop sizes.
 6. `apps/desktop/tests/design-tokens.test.ts` checks these rules in part:\
-   the structure of `tokens.css` (rules 1 and 2), raw color values and Tailwind palette colors in `src/` (rule 3), and the contrast rules below.\
-   It does not check raw sizes or opacity modifiers such as `bg-primary/80`, so check those in review.\
+   the structure of `tokens.css` (rules 1 and 2), raw color values, raw lengths in arbitrary values and Tailwind palette colors in `src/` (rule 3), and the contrast rules below.\
+   It does not check opacity modifiers such as `bg-primary/80`, so check those in review.\
    When you add a semantic color, add its pairs to that test.
 
 ## Related information
@@ -38,6 +41,7 @@ The app MUST conform to WCAG 2.2 Level AA.
    When a hairline is also a control, such as the separator of the side bar, a grip with the `--grip` color identifies the control.
 2. Each pointer target MUST be 24 by 24 CSS pixels or more.\
    This is why a list row is 24 px high.\
+   A check box is the shared `Checkbox`, which is 24 by 24 CSS pixels, so a row with a check box, such as a line of partial staging, is 24 px high too.\
    Keep the root font size at the default 16 px, because the Tailwind sizes are in rem.\
    `pnpm screens` measures each target of each screen.\
    Mark a target that is not a control, such as the close icon of a tab, with `data-pointer-target`.
@@ -45,6 +49,10 @@ The app MUST conform to WCAG 2.2 Level AA.
    Do not put an opacity modifier on a focus color, such as `ring-ring/50`.\
    When a change removes the focused element, hides it, or makes it inert, move the focus to a visible control, as `useFocusRescue` does for the side bar and its views.\
    When the user opens a new tab, its main control MUST receive keyboard focus inside the app.\
+   An open of a tab that is open already, such as Open preview for a file with a preview, shows that tab and gives its main control the focus in the same way.\
+   A primary pointer press on a tab of the editor area MUST give the focus to the same control in the same event, as in VS Code and Windows Terminal: the text input of a terminal or an editor, or the content area of a tab without a text input, such as the Welcome tab, Settings, a preview or a media file.\
+   The tab does not keep the focus ([Keyboard focus and the IME](../architecture/terminals.md#keyboard-focus-and-the-ime)).\
+   The keyboard navigation of the tabs, the tab menu, the middle button and a drag do not change.\
    A diff gives focus to the changed text.\
    A slow read MUST NOT take focus back after the user moves it.\
    Workspace restoration and session list updates MUST NOT request focus or activate the window.\
@@ -68,14 +76,18 @@ The app MUST conform to WCAG 2.2 Level AA.
    At `--vv-narrow-max-w` (640 px) and less the side bar closes by itself.\
    There the activity bar and `mod+B` open it as a drawer under the header row and over the editor area.\
    The editor area and the status bar are inert until Escape or the activity bar closes the drawer, and the header row with the window buttons stays usable.\
+   Each tab that the drawer or the palette opens, such as a file of the Explorer, a match of the Search view or a change of Source Control, closes the drawer first, so that the tab shows and takes the focus.\
    In a wider window the side bar cannot make the editor area narrower than `--vv-editor-min-w`.\
    The Welcome tab lays out by the width of the editor area, and the status bar items wrap to more rows.\
    The editor content and the terminal are two-dimensional content, which the criterion leaves out.
 9. Respect `prefers-reduced-motion`.\
+   A dialog, popover, menu or command palette MUST release keyboard input as soon as it starts to close.\
+   During the exit animation it MUST NOT take focus from another control.\
    Only menus, popovers, and the command palette move, for 120 to 160 ms.
 10. `pnpm screens` checks each screen story with axe-core, for the rules of WCAG 2.0, 2.1, and 2.2 at Level A and AA.\
     It also measures each pointer target, and finds horizontal scroll in the page and in each scroll area.\
-    A screen MUST pass all of these checks.
+    A screen MUST pass all of these checks.\
+    The checks leave out the focus guards of Base UI (`[data-base-ui-focus-guard]`), visually hidden spans of 1 by 1 CSS pixels that keep the focus order of a popup, because they are not controls: in WebKit on macOS, Base UI gives them `role="button"` only so that its focus trap catches the cursor of VoiceOver (`e2e/screen-checks.ts`).
 
 ## Shell
 
@@ -89,20 +101,42 @@ The shell follows value 5 of the [core values](../core-values.md).
    The view title of the side bar is in the row below the strip, at the height of the editor tabs.
 2. On macOS the window has an overlay title bar, and the system window buttons are in the top-left corner.\
    On Windows and Linux the window has no decorations, and the title bar holds the window buttons of the platform.\
-   When the menus and the window buttons share a narrow title bar, hide the project and branch to keep the buttons in view.\
+   The title bar shows the name of the workspace of the window, and the branch when the workspace has one project.\
+   The title of the native window is the name of the workspace and `vvorkflow`, such as `atlas - vvorkflow`, or `vvorkflow` with no workspace, so that the taskbar and the window switcher tell the windows apart.\
+   When the menus and the window buttons share a narrow title bar, hide the workspace and branch to keep the buttons in view.\
    `src-tauri/tauri.macos.conf.json` repeats the whole window object of `tauri.conf.json`, because Tauri merges the platform file as a JSON Merge Patch, which replaces an array and does not merge it.
 3. The title bar and the top strip of the activity bar and the side bar drag the window (`data-tauri-drag-region`).
 4. When the side bar is closed on macOS, the window buttons reach into the title bar, so the title bar content starts after them.
 5. Actions open from context menus, as value 5 says.\
-   A menu shows only the actions that apply now, and hides the others.\
+   The desktop workbench MUST prevent the default browser menu in debug and release builds.\
+   A right click on an empty area of the tab strip, status bar, side bar, activity bar or Welcome tab MUST open no menu.\
+   Web pages in browser tabs and terminal sessions keep their own controls.\
+   A right click, Shift+F10 or the Menu key in a code editor MUST open Cut, Copy, Paste and Select all with the shortcuts of the platform.\
+   A text field MUST also show Undo and Redo.\
+   The edit menu MUST disable commands that cannot apply to the current selection, access or history.\
+   Escape MUST close the menu and return focus to the editor or field without closing its dialog.\
+   If two menus close together, only the menu that received the last input MAY return focus.\
+   Other context menus show only the actions that apply now, and hide the others.\
    When an action opens a new tab, its content receives focus after the menu closes.\
    When an action takes away the element that opened the menu, the focus goes to the element that is active after it.\
    Otherwise the focus goes back to the element that had it before the menu opened.\
    A press that opens a menu on a part that cannot take the focus, such as the side bar header, keeps the focus where it is.
 6. A question to the user, such as the name of a new project, is a modal dialog over a scrim (`--scrim`).\
-   The dialog keeps the focus and its keys: the shortcuts of the window do nothing while the focus is in a dialog (`isDialogKey`).\
-   Escape closes it, and the focus goes back to the control that opened it.\
-   A dialog starts empty each time it opens.\
+   The dialog keeps the focus and blocks window shortcuts (`hasModal`).\
+   Before the action starts, Escape MUST close the dialog and discard changes.\
+   When the dialog closes, focus MUST return to the control that opened it.\
+   If the action removes a row, move focus to the next row or, for the last row, to the previous row.\
+   If a refresh removes a device or its action before confirmation, close the dialog and move focus to the nearest available row.\
+   If another window changes the remote connections switch during an address edit, keep the draft, disable submission and explain the change.\
+   While the engine applies a change, the dialog MUST show progress and stay open.\
+   If the change fails, the dialog MUST show the error and keep the input.\
+   Each time a dialog opens, it MUST discard input that the user did not save.\
+   An edit dialog MUST show the current values.\
+   The Rename dialog MUST focus the name field and set the selection before it first appears or accepts input.\
+   Select the text up to the last dot. If there is no dot after the first character, select the whole name.\
+   The first typed character MUST replace the selection.\
+   If the first key is Shift+F10, the edit menu MUST open with Copy enabled.\
+   A dialog for a new name MUST start empty.\
    A control that opens a list for a single choice SHOULD use the command palette (`ChoiceButton`).\
    The palette MUST mark the current value separately from the option under the keyboard cursor.\
    Filtering and moving through options MUST NOT change the value.\
@@ -111,6 +145,77 @@ The shell follows value 5 of the [core values](../core-values.md).
    The name, the icon, and the data, such as a path, are sufficient.\
    An error shows as a warning icon, with its message in a tooltip on hover and on keyboard focus, and in an alert for assistive technology.\
    The owner asked for this rule on 2026-11-09.
+8. A notice of the workbench, such as a failed workspace backup, a failed save, a file that changed on the disk, a problem with the workspace file, a failed action or a terminal problem, MUST NOT move or resize the editor area, the content of a tab or another region.\
+   It shows in the status bar (`Notice`), never as a row above or below a region.\
+   The status bar shows one notice at a time, by one rule (`firstNotice`).\
+   It shows first the notice that can lose edits, then the result of the last action, and then the state of a file, the workspace or a terminal.\
+   A notice of a tab, such as a change on the disk, shows only while its tab is active (`PanelNotices`).\
+   Until then it waits on the tab: the tab shows the icon of the notice in the place of the unsaved mark, and gives the message after "Unsaved changes" in its description.\
+   The notice takes only the free space after the start items, on their row, so it never adds a row to the status bar.\
+   With too little space, it covers the items before it on that row, so that its icon and its actions stay whole.\
+   Each covered item hides whole and keeps its place, so that no label shows cut, until the notice goes.\
+   The text stays on one line and ends with an ellipsis when it is cut.\
+   The icon and the text are one button, with the full message as its name and in a tooltip on hover and on keyboard focus, also when only the icon has room.\
+   An action with a name, such as **Use disk version**, is a text button, 24 CSS pixels high, before the icon buttons.\
+   **Retry** and **Dismiss** are icon buttons of 24 by 24 CSS pixels with a name and a tooltip.\
+   An error is in an alert, and information is in a status (WCAG 2.2 SC 4.1.3).\
+   These live regions stay in the page without a notice, so that a screen reader reads each new notice.\
+   The colors are the tokens of the status bar, with `--destructive` for an error.\
+   The text of an error notice comes from one rule (`errorText`): the message of an error, or of a refusal of the app core, which comes as a plain object with a message.\
+   The owner asked for this rule on 2026-12-19, after a backup notice pushed the editor down.
+
+## Side bar views
+
+1. A view of the side bar MUST NOT fold out an item in its content.\
+   Only these parts fold: a whole section, the Explorer tree, the file groups of the Search results, which are a tree, and the Replace and Filters rows of the Search view, which are tools of the view and fold in their row.\
+   Each section that folds as a whole uses `SideBarSection` (`src/pages/workbench/ui/side-bar/side-bar-section.tsx`): one header with the title, an optional count, and optional controls at its end.\
+   A section is open each time its view opens, and the app MUST NOT keep its state.
+2. Details MUST open with no change of the layout.\
+   A summary and a direct link stay in the row.\
+   Short details open in a popover at their control (`Popover` in `src/shared/ui/popover.tsx`).\
+   Long text, a long list, and a confirmation open in a modal dialog, with the `Dialog` of `src/shared/ui/dialog.tsx`, as in Settings.\
+   A confirmation acts only on the scope that it names when it opens: it binds the engine and the target at that time.\
+   When that engine or that target is no longer valid, the confirmation MUST close without an action, and it MUST NOT act on a different scope.\
+   A modal dialog is not only for a question (item 6 of [Shell](#shell)).
+3. A popover opens from its control with a click, Enter, or Space, and not on hover.\
+   Escape, a click outside, and the control close it.\
+   When the focus was in the popover, it goes back to the control.\
+   A click on another control keeps the focus on that control, also during the exit animation (`keepMovedFocus`).\
+   A popover is not modal: Tab can move the focus out of it, and then it closes.\
+   While a popover is open, the shortcuts of the window and the input of a terminal keep working (`hasModal`).\
+   A shortcut that moves the focus out of the popover, or opens another layer such as the palette, a dialog or a menu, closes it.\
+   Such a shortcut acts from the trigger of the popover (`focusOrigin`): the layer gives the focus back to the trigger when it closes, and F6 moves from the region of the trigger.\
+   Its targets are 24 by 24 CSS pixels or more, it uses only the design tokens, and it stays in a window of 320 CSS pixels.\
+   Content that shows on hover or keyboard focus, such as the tooltip of its control, follows WCAG 2.2 SC 1.4.13: Escape closes it, the pointer can move onto it, and it stays until the user moves away.\
+   A tooltip slides in by no more than its offset from its control, so it never moves over the control where the pointer rests.
+4. A browser page hides while a popover covers it, because a webview stays over the web UI ([Browser panel](../architecture/workbench.md#browser-panel)).
+5. `e2e/details.spec.ts` checks these rules on the `Screens/Details` stories: the place of each row before and after a popover or a dialog opens, the keyboard, the focus, the window of 320 CSS pixels, and the browser page.
+
+## Editor tabs
+
+These rules apply to each kind of tab in each group of the editor area: a file, a diff, a review, a preview, a terminal, a browser page, Settings and Welcome.
+
+1. A tab is as wide as its title, up to `--vv-tab-max-w` (200 CSS pixels), and never wider than its group.\
+   The icon, the unsaved mark and the close icon keep their size.
+2. A longer title ends with an ellipsis on one line.\
+   The suffix of a file tab stays, and the file name ends with the ellipsis, as in `very-long-na… (changes)`.\
+   A suffix is `(changes)`, `(preview)`, `(read-only)` or the comparison of a review.\
+   A suffix that is longer than the tab, such as a commit range, leaves `--vv-tab-name-min-w` for the start of the name.
+3. The accessible name of a tab is its whole title.
+4. A hover, after the delay of the tooltips, and a keyboard focus of a tab show its tooltip: the whole title, and after it the path of a file or the address of a page, on one line above the tab.\
+   When the line does not fit above the tab, as in a narrow window or with a long path, the tooltip opens under the tab.\
+   The tooltip never covers its tab, also while it slides in.\
+   A terminal, Settings and Welcome show only the title.\
+   Two files with the same name are different in the paths of their tooltips.\
+   Escape closes the tooltip, and the pointer can move onto it (WCAG 2.2 SC 1.4.13).\
+   The close icon keeps its own tooltip, and the tab menu and a drag close the tooltip of the tab.\
+   The focus that the tab menu gives back when it closes is not a new keyboard focus, so the tooltip stays closed.\
+   A browser page hides while a tooltip covers it, because a webview stays over the web UI; a tooltip at the side of the page, such as the tooltip of its tab above the tab, leaves it shown ([Browser panel](../architecture/workbench.md#browser-panel)).
+5. A row with more tabs than it shows scrolls on one line.\
+   The selected tab of each group and the focused tab show in their row.\
+   The count of the hidden tabs keeps its width, so that a scroll does not change the width of the row.
+6. The focus ring and the accent line of the active tab follow the bounds of the tab.\
+   The keyboard navigation, the tab menu, the middle button, a drag and a press on a tab do not change (see item 3 of [Accessibility](#accessibility)).
 
 ## Settings
 
@@ -118,7 +223,10 @@ The shell follows value 5 of the [core values](../core-values.md).
    Show the full list only when the user selects **All settings**.\
    Keep short descriptions for consequences or choices that the label cannot explain.\
    A wide tab shows the categories on the left.\
-   A narrow tab uses the command palette to select a category and puts each control below its label when space is limited.
+   A narrow tab uses the command palette to select a category and puts each control below its label when space is limited.\
+   The list of the settings is the content area of the tab.\
+   When Settings opens, also on a category, and when the user presses its tab, the content area MUST take the focus, so that the arrow keys and Page Up and Page Down scroll it.\
+   No setting changes until the user moves to a control with Tab or the pointer, so an arrow key never changes the color theme.
 2. Search covers all categories that have controls in the current window.\
    A change of category clears the search.\
    Clearing the search restores the previous category.\
@@ -137,36 +245,63 @@ The shell follows value 5 of the [core values](../core-values.md).
 
 ## Agents
 
-The Agents view shows the current engine and one row per supported program.\
-Each row shows the program path or its detection status.\
-For a detected default command, show the remaining percentage beside its period and the local reset time at the end of the row.\
-Place a refresh button next to each report and keep the last figures visible during a refresh.\
-Group the expiry time, account scope, tokens and cost under the update time.\
-Label stale and unavailable data in text.\
-Place one shortcut to **Settings > Harnesses** beside the engine name.\
-For each harness, place **Path** above **Arguments** and align the input fields to the right of their labels.\
-Use a single-line input for each field.\
-Only **Start** in the Agents view runs the saved command.\
-Save and Reset apply only to that harness on the selected engine.\
-Cancel and Escape MUST discard edits without changing the saved command.\
-Project files shows the selected worktree path and each file path relative to it.\
-The picker changes only the worktree shown in this view.\
-Open **User instructions** in read-only editor tabs and keep them separate from **Project files**.\
-Expand each agent, its usage details and **Mail plugin** by default.\
-Remember the last state of each section.\
-Under **Mail plugin**, show one **Install** or **Uninstall** button per agent next to its status.\
-Opening the view and refreshing paths MUST NOT start a terminal or change a plugin.
+1. The Agents view has three sections that fold as a whole: **Allowance**, **Workspace**, and **User** (item 1 of [Side bar views](#side-bar-views)).\
+   **Refresh** in the header of the side bar reads the programs, the user files, and the usage reports again.
+2. **Allowance** has one flat row for each supported agent.\
+   The row shows the agent name and the freshness of its report: **Updated** or **Stale as of** with a local time, **Checking**, **Waiting for limits**, **Usage unavailable**, or **Not installed**.\
+   Under the name, each limit window shows its period, a meter of the allowance left, the percentage left, and its local reset time when it is available.\
+   The windows of a group of models, as Antigravity reports them, show under the name of their group.\
+   A refresh keeps the last figures visible.
+3. Activating the row of an agent opens its usage details in a popover at the side of the row: the status and the engine, and the source, the update time, and the token and cost figures when the report has them.\
+   A click anywhere on the row opens the popover.
+4. **Workspace** shows the instruction files of one worktree of the workspace, each with its path relative to the worktree.\
+   The picker changes only the worktree that this section shows.
+5. **User** shows the instruction files in the home folder and in the configuration folders of the agents on the local engine.\
+   On a remote engine, it says that only the local engine shows them.\
+   They open in read-only editor tabs, apart from the files of the workspace.
+6. The Agents view is read-only.\
+   It shows no executable path, no custom command, no Pager state, and no setup text: **Settings > Agents** and **Settings > Plugins** show them.\
+   Opening the view and refreshing it MUST NOT start a terminal or change a plugin.
+7. In **Settings > Agents**, each agent has **Path** above **Arguments**, with the input fields to the right of their labels.\
+   Each field is a single-line input.\
+   Only **Start** runs the saved command.\
+   **Save** and **Reset** apply only to that agent on the selected engine.\
+   Cancel and Escape MUST discard edits without a change to the saved command.
+8. **Settings > Plugins** shows **Pager** on the local engine.\
+   It shows **Install** or **Uninstall** beside the version, and **Use** with the IDE version when a switch is available.\
+   A dot on **Settings** and an icon beside each agent show what needs attention.\
+   On hover and keyboard focus, the dot shows a summary, and the icon shows the agent, the versions, the session information, and the action.\
+   For Pager in Codex, the `/hooks` action stays until Codex confirms the approval of all six hooks.\
+   A failure to read the approval state shows its reason.\
+   Both marks go away when the problem is solved.
+9. **Settings > Plugins** shows the usage source and the last Claude Code report.\
+   The app MUST change the Claude Code status line only after consent in a modal dialog in **Plugins**, the same dialog as the other confirmations in Settings.\
+   The dialog shows the file and the command, closes on Escape, and gives the focus back on cancel.\
+   Removal MUST restore the previous state only when the entry is unchanged.\
+   For an existing command, **Plugins** shows the one line to add and leaves the command unchanged.
 
-## Mail
+## Pager
 
-Center each agent icon across both lines.\
-Show the agent name and the first four characters of its run ID above the machine and workspace.\
-Show the full ID and location on hover and keyboard focus.\
-Show rooms only when at least one exists. Selecting a room shows its description and filters the view.\
-Show the sender, recipient and local time above a preview of up to two lines.\
-When both agents have the same name, include the first four characters of each run ID.\
-Expanding the row replaces the preview with selectable text.\
-Keep the workspace, delivery time, message ID and reply reference under **Delivery details**.
+1. The view has three sections that fold as a whole: **Rooms**, **Agents**, and **Messages** (item 1 of [Side bar views](#side-bar-views)).\
+   Each header shows the count of its items, and the header of **Messages** ends with **Clear history**.\
+   **Rooms** stays when there is no room, and says so.
+2. A room row shows the room ID and the count of its members, or **Ended** for a room that only the history keeps.\
+   Selecting the row shows its records in **Messages** and filters **Agents** by its members, and selecting it again clears the selection.\
+   A room that is gone, neither live nor in the history, clears its selection, so that a later room with the same ID starts unselected.\
+   The details button at the end of the row opens the description and the members in a popover.
+3. An agent row shows the agent name and the first four characters of its ID above the machine and the workspace, with the icon centered across both lines.\
+   An agent that ended has its own icon, and **Ended** after its place.\
+   Its tooltip shows the full ID and the location on hover and keyboard focus.\
+   Selecting the row shows its records, also in a selected room, and selecting it again clears the selection.\
+   An agent that is gone clears its selection in the same way.
+4. A message row shows the sender, the recipient or the room of a room send, the local time, and a mark for the state of its delivery, above a preview of up to two lines.\
+   When both agents have the same name, each name has the first four characters of its ID.\
+   Activating the row opens a modal dialog with the full text as selectable plain text and the delivery details: the sender, the room, the time, the message ID, the reply reference, and the delivery and the acknowledgment of each recipient.
+5. A join and a leave are plain rows with the time. A description change opens the new description in a popover.\
+   When the engine could not save changes of the selected ledger or room log, the first line of **Messages** shows their count with the mark of a failed delivery, such as "2 records were not saved".\
+   **Show older** at the end of **Messages** adds the next page.
+6. **Clear history** opens a modal dialog, which names the scope and the engine and says that unacknowledged messages stay.\
+   The scope is the selected room, the selected agent, or the whole history when the dialog opens (item 2 of [Side bar views](#side-bar-views)).
 
 ## Explorer
 
@@ -209,6 +344,7 @@ An agent runs its real TUI in it (value 3).
 
 1. The terminal uses xterm.js with its WebGL renderer on macOS and Windows.\
    It uses the DOM renderer on other platforms, when WebGL is unavailable, when the drawing resolution does not match the display or when the context cannot recover.\
+   Only a terminal that shows holds a WebGL context.\
    It reads its theme from the color tokens with `readColorToken`, which converts the OKLCH values to sRGB, and it follows the color scheme.\
    It opens after its font loads, so that the cells have the right width.\
    The xterm.js image add-on draws SIXEL and iTerm2 inline images in the same terminal.
@@ -217,20 +353,59 @@ An agent runs its real TUI in it (value 3).
    The terminal raises the contrast of each color to 4.5:1 at run time (`minimumContrastRatio`), so the colors that a program picks also meet SC 1.4.3.\
    A selection has its own opaque background and foreground.
 3. The program takes each key that the terminal emulators of the system give to a program, also Tab, Escape, and the function keys, such as F6.\
-   `terminalKeyTarget` decides the exceptions, which are the keys that those terminal emulators keep for themselves:
-   - On macOS, the Command shortcuts go to the workbench, as in iTerm2 and Terminal.app.
-   - On Windows and Linux, the Ctrl+Shift letters go to the workbench, as in Windows Terminal and GNOME Terminal, and Ctrl+Shift+C copies the selection.
-     The other Ctrl shortcuts, such as Ctrl+W, go to the program.
+   `terminalKeyTarget` decides the exceptions, which are the keys that those terminal emulators keep for themselves.\
+   It reads each key by the [keyboard rule](../architecture/workbench.md#keyboard), so a letter below is the letter that the layout prints:
+   - On macOS, use the copy and paste keys of Terminal.app before workbench shortcuts.\
+     Command+C copies selected text. Command+V pastes the clipboard.\
+     Shift+Command+V and the middle button paste the terminal selection.\
+     Other Command shortcuts go to the workbench. Ctrl+C and Ctrl+V go to the program.
+   - On Windows, use the copy and paste keys of Windows Terminal 1.25 before workbench shortcuts.\
+     A drag selects text without copying it. Ctrl+Shift+A selects all text. Escape clears a selection.\
+     Ctrl+C, Ctrl+Shift+C, Ctrl+Insert and Enter copy selected text and clear the selection.\
+     Without a selection, Ctrl+C interrupts the program and Enter goes to the program.\
+     Ctrl+V, Ctrl+Shift+V and Shift+Insert let the WebView paste once through xterm.js.\
+     A middle click does not paste.\
+     Send clipboard reads and subsequent input in user order. Keep at most 1 MiB of data behind a pending read.\
+     If a read fails, the terminal loses focus or the limit is exceeded, discard pending reads and input, including Enter.\
+     If the program requests mouse events, give it the mouse unless the user holds Shift.\
+     Only registered Ctrl+Shift letter shortcuts run workbench commands. Send other Ctrl+Shift letters to the program.\
+     An IME keeps its keys during composition. A character from AltGr stays a character.\
+     A terminal of a session on Windows sends the keys as Windows Terminal 1.25: win32 input records, and the Kitty keys after a program pushes flags ([Keys on Windows](../architecture/terminals.md#keys-on-windows)).\
+     Use the same rules for all programs and clipboard formats. Remote programs have no access to the local clipboard through this feature.
+   - On Linux, follow GNOME Terminal. Selecting text sets PRIMARY and leaves CLIPBOARD unchanged.\
+     Ctrl+Shift+C and Ctrl+Insert copy to CLIPBOARD. Ctrl+Shift+V and Ctrl+Shift+Insert paste CLIPBOARD.\
+     Shift+Insert and the middle button paste PRIMARY. Only a focused workbench can request either selection from GTK.\
+     Other registered Ctrl+Shift letters go to the workbench. Send the remaining Ctrl keys to the program.
+   - The terminal MUST prevent the default browser menu for both pointer and keyboard requests.\
+     A right click MUST send the press and release to a program that requests mouse reports unless the user holds Shift.
+   - On all desktop systems, a right click that does not go to the program, Shift+right click, the Menu key and Shift+F10 MUST open the terminal menu.\
+     Show Copy, Paste and Select all. Disable Copy without a selection and Paste when input is disabled.\
+     Opening the menu MUST NOT copy or paste. Escape MUST return focus to the terminal.\
+     Paste MUST use the clipboard and keep the order of subsequent input.\
+     The menu belongs to the terminal for pending reads. Cancel the queue when focus leaves both.
+   - On macOS and Linux, a program that requests mouse reports gets the middle button unless Shift is down.\
+     Keep the order of reads and later input, and use the same limits and cancellation rules as on Windows.
    - The shortcut of the Explorer (`mod+Shift+E`) is one of those keys, and it moves the focus out of the terminal (SC 2.1.2).
 4. The Explorer tooltip and the **Show Explorer** command in the palette show the shortcut.\
    The accessible description of the terminal input explains how to move focus to the Explorer.\
    The status bar MUST NOT repeat this shortcut when the terminal has focus.
 5. The cursor does not blink (SC 2.2.2).
 6. The input of the terminal is invisible and takes the keys and the IME.\
+   A pointer press on a terminal tab gives the focus to this input in the same event (see item 3 of [Accessibility](#accessibility)).\
+   Before the first focus and each time focus returns, place the input at the visible cursor.\
+   Keep the current composition and scroll position when focus returns.\
    The screen capture leaves it out of the target size check, because the pointer target is the whole terminal.
 7. A syllable of an IME shows at the cursor while it changes, and goes to the program once, when it is complete.\
    The Korean IME of WebKit fires no composition events: it inserts each syllable and edits it in place.\
-   `bridgeHangulComposition` gives xterm.js the composition events of those edits.
+   `bridgeHangulComposition` gives xterm.js the composition events of those edits.\
+   In Chromium and for these WebKit edits, send the completed text before the next key or a loss of focus.\
+   On a paste, send the current syllable once before the clipboard text.\
+   If a new composition starts during a clipboard read, keep the edit until it ends. Send it after the paste.\
+   In WebKit, a direct edit after a syllable can have no preceding key event. Send that edit with the syllable, also in screen reader mode.\
+   The IME can move the caret of the input back into the text that it holds. Take each syllable at the caret, not at the end of that text.\
+   In Chromium, the IME can end a syllable with a key and then insert the character of that key, such as a digit or a period, outside a composition. Send that character after the syllable, also in screen reader mode.\
+   If the engine does not confirm a write, show an alert outside the output stream and pause input until the user selects **Resume input**.\
+   Tab MUST reach this button while input is paused.
 8. A hyperlink that a program writes (OSC 8) opens in the browser on Command+click on macOS, as in iTerm2, and on Ctrl+click on Windows and Linux.\
    A click without the key does what it does in the terminal, such as a selection.
 
@@ -238,7 +413,6 @@ Known gaps:
 
 - The terminal does not expose its output to assistive technology yet.\
   The screen reader mode of xterm.js comes with a setting.
-- Paste with Ctrl+Shift+V relies on the paste of the webview.
 
 ## Editor
 
@@ -272,7 +446,8 @@ Both are CodeMirror 6, in `apps/desktop/src/pages/workbench/ui/editor/`.
    In both editable and read-only comparisons, drag the divider or focus it and press Left or Right to adjust the panes.
    Each pane keeps at least 20% of the available width.
    Double-click the divider or press Enter on it to restore equal widths.
-   The tab keeps the ratio when the layout changes to one column and back.
+   The tab keeps the ratio when the layout changes to one column and back.\
+   The layout switch keeps the content, the cursor, the focus (not from another control, also when the search is open), the search, and the undo history, and waits for the end of an IME composition.
    The merge view is the scroll area of the wide diff: it takes the height of its host.\
    Its rules are in `src/app/styles/editor.css`, scoped to `data-diff-host`, because the theme of an editor cannot reach the elements around it.
 6. The keyboard can always leave (SC 2.1.2).\
@@ -318,11 +493,19 @@ Both are CodeMirror 6, in `apps/desktop/src/pages/workbench/ui/editor/`.
 9. A hidden panel is detached from the document and loses its scroll positions.\
    The editor ignores a width of 0, and puts the scroll positions back when it has a size again.
 10. The key bindings follow the `platform` prop and not the user agent: `mod` is Command on macOS and Control elsewhere.
+11. The line note of the current line is information on the screen only.\
+    It is a marker in a CodeMirror layer above the text, and not a widget in the line, so it does not change the cursor, a selection, a click, the goal column, Home and End, typing at the end of the line, an IME composition, the line height, or the scroll width.\
+    It starts 24 CSS pixels after the end of the line and stops with an ellipsis at the right edge of the text area or of the visible area, whichever comes first. With less than 48 pixels of room, it does not show.\
+    It is 24 pixels high, centered on the line, with the `--muted-foreground` color.\
+    A click on it, or the key of the command **Show the line history** (`mod+Shift+B`) in the editor, opens the line history.\
+    It has no tab stop, so Tab still indents, and its tooltip shows the shortcut.\
+    An answer that comes during an IME composition does not show. The editor asks again when the composition ends.
+12. The editor keeps its cursor and its selection each time it gets the focus, from a tab, **Go back**, a shortcut or another source, also when the page is busy.\
+    A browser puts the caret at the start of an editable element that gets the focus while the selection of the page is in another place.
+    So the focus event of the editor sets the selection of the page to the main selection of the editor, before CodeMirror reads the caret (`keepSelectionOnFocus` in `editor-kit.ts`).
 
 Known gaps:
 
-- The layout switch of the diff keeps the content, the cursor, the focus (not from another control, also when the search is open), and the search, and waits for the end of an IME composition.\
-  It does not keep the undo history.
 - A text with a `\r` in a line, from a mixed text, shows a control character at the end of that line.
 - In the wide diff, F6 lands on the original side first.
 - The editor has no auto-closing of brackets, no folding, and no autocomplete.
@@ -334,13 +517,19 @@ A later change connects them to the files of the Explorer.\
 They get their data through props, and they make no request to the engine.\
 The only loads that they allow are the URLs that the host gives (`resolveImage` and `src`), and the remote images that the user allowed.
 
-1. The preview uses `react-markdown` with `remark-gfm`: tables, task lists, strikethrough, autolinks, and footnotes.\
-   The preview removes raw HTML (`skipHtml`), and MUST NOT use `rehype-raw`.
+1. The preview reads GitHub Flavored Markdown with `remark-gfm`: tables, task lists, strikethrough, autolinks, and footnotes.\
+   `parseMarkdown` parses each change of the text once into one HTML tree.
+   The preview renders that tree with `hast-util-to-jsx-runtime`, and the images of the document, the count of the remote images and the paths of the local images, come from the same tree.\
+   The parse removes raw HTML, and MUST NOT keep it (`allowDangerousHtml` or `rehype-raw`).\
+   The preview of a file reads the draft of its editor after the draft has stayed the same for 300 ms, as the preview of VS Code does.\
+   One worker for each window parses each text (`MarkdownParser`), and the preview keeps its last tree until the next one comes, which renders in a React transition, so a key never waits for a parse or a render.\
+   When the worker cannot start or fails, each text parses on the main thread.\
+   The worker has no DOM, so the build takes the decoder of character references that needs none (`decode-named-character-reference`, an alias in `vite.config.ts`).
 2. A source or a target that has a scheme other than `http`, `https`, and (for a link) `mailto` is blocked, also when the scheme has a tab, capitals, a space, or percent escapes.\
-   A remote image has one canonical URL (`//host` gets `https`), and the preview loads exactly that URL.\
-   A form with two readings, such as `https:name.png` or a URL with a password, is blocked.\
+   A remote image or link has one canonical URL (`//host` gets `https`), and the preview loads or opens exactly that URL.\
+   A form with two readings, such as `https:name.png` or a URL with a password, is blocked, for a link as for an image.\
    A blocked link is plain text, and a blocked image is a placeholder.\
-   `classifyImageSource` and `classifyLinkTarget` decide this, and Vitest and `e2e/markdown-preview.spec.ts` test it.
+   One rule for links and images, `classifyAddress` under `classifyImageSource` and `classifyLinkTarget`, decides this, and Vitest and `e2e/markdown-preview.spec.ts` test it.
 3. A remote image makes no request until the user allows it.\
    Its place is a placeholder of one line with an icon and the host name.\
    One icon button at the top allows the images of the document, and only when the document has a remote image.
@@ -377,6 +566,7 @@ Use the shared design tokens and the system light or dark theme.\
 Keep touch controls at least 48 CSS pixels high and icon buttons at least 48 CSS pixels wide.\
 Keep the editor and the terminal above the on-screen keyboard.\
 Check both portrait and landscape layouts on Android.\
+The screen tests check each Android screen in portrait and in landscape, at 640 × 320 or 844 × 390 CSS pixels: the page does not scroll, each control outside a scroll area is in the window, and the editor and the terminal keep three lines or more in view.\
 The Back gesture MUST leave a terminal running.\
 Show connection and permission errors inline so that they are available without hover.
 

@@ -220,7 +220,7 @@ async fn the_session_of_an_engine_of_an_earlier_release_stays_until_it_ends() {
         command
     });
     let (sink, mut stream) = mpsc::unbounded_channel();
-    router.stream(move |bytes| {
+    router.stream(move |bytes: Vec<u8>| {
         let _ = sink.send(bytes);
     });
     let list = || Request::ListSessions(ListSessions::default());
@@ -229,6 +229,7 @@ async fn the_session_of_an_engine_of_an_earlier_release_stays_until_it_ends() {
     if protocol >= 5 {
         let opened = router
             .request(Request::OpenWorkspace(OpenWorkspace {
+                watch: None,
                 path: key.to_owned(),
             }))
             .await
@@ -237,9 +238,12 @@ async fn the_session_of_an_engine_of_an_earlier_release_stays_until_it_ends() {
         assert_eq!(opened["state"]["groups"][0]["tabs"][0]["sessionId"], old);
     }
     router
-        .request(Request::AttachSession(SessionRef {
-            session: old.clone(),
-        }))
+        .request(Request::AttachSession(
+            SessionRef {
+                session: old.clone(),
+            }
+            .into(),
+        ))
         .await
         .unwrap();
     let new = router

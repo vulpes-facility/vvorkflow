@@ -16,7 +16,7 @@
 use std::collections::VecDeque;
 use std::hash::{BuildHasher, Hasher};
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -32,6 +32,15 @@ pub const MAX_SESSIONS: usize = 64;
 pub const OUTPUT_LIMIT: usize = 1024 * 1024;
 /// The most bytes of input that wait for the pseudo-terminal.
 pub const INPUT_LIMIT: usize = 1024 * 1024;
+/// The most bytes of output that the state of a session reads in one hold of
+/// its lock. The output that makes the most work for its size, such as RIS,
+/// ED, or REP, keeps one part below about 20 ms, so the writer of each
+/// connection and the other requests of the session wait at most that long
+/// (`docs/architecture/terminals.md`, "Attach, output, and input").
+const OUTPUT_PART: usize = 64;
+/// The least time between two overload snapshots of one client of a session
+/// (`docs/architecture/limits.md`).
+pub const SNAPSHOT_TIME: Duration = Duration::from_millis(50);
 /// The time that the engine reads the output that is left after the shell ends.
 const DRAIN_TIME: Duration = Duration::from_secs(1);
 /// The time between SIGHUP and SIGKILL when a session is killed.
@@ -55,14 +64,19 @@ pub struct Exit {
 /// What a session has for a client, in order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Delivery {
-    /// The screen bytes of the state, for a terminal of this size.
+    /// The screen bytes of the state, for a terminal of this size: with the
+    /// scrollback, or, in an overload snapshot, the visible rows only.
     Screen {
         columns: u16,
         rows: u16,
         bytes: Vec<u8>,
     },
     /// The next bytes of the program.
-    Output(Vec<u8>),
+    Output {
+        bytes: Vec<u8>,
+        /// Draw this output but leave the replies to another terminal.
+        passive: bool,
+    },
     /// The size changed: the output after it is for this size.
     Resized { columns: u16, rows: u16 },
     /// The session ended. Nothing of the session comes after it.
@@ -92,20 +106,354 @@ enum Subscription {
 
 struct Queue {
     subscription: Subscription,
+    accepts_passive: bool,
     client: ClientId,
     items: VecDeque<Delivery>,
     bytes: usize,
     /// The client waits for a screen: no output goes to its queue.
     screen: bool,
+    /// The client fell behind: its queue overflowed, and until the overload
+    /// ends, it gets overload snapshots, and the output changes only the
+    /// state.
+    behind: bool,
+    /// Output or a size change came after the last snapshot of a client that
+    /// is behind.
+    stale: bool,
+    /// The time of the last overload snapshot of the client.
+    snapshot_at: Option<Instant>,
+    /// The terminal of the client does not show. Until the client attaches
+    /// again, its queue takes no output.
+    hidden: bool,
+    /// The output of the current read changed the queue: the end of the read
+    /// calls `wake`.
+    changed: bool,
     wake: Waker,
+}
+
+impl Queue {
+    fn new(
+        subscription: Subscription,
+        accepts_passive: bool,
+        client: ClientId,
+        screen: bool,
+        wake: Waker,
+    ) -> Self {
+        Queue {
+            subscription,
+            accepts_passive,
+            client,
+            items: VecDeque::new(),
+            bytes: 0,
+            screen,
+            behind: false,
+            stale: false,
+            snapshot_at: None,
+            hidden: false,
+            changed: false,
+            wake,
+        }
+    }
+
+    /// Drops the output of the queue, and the state of an overload or of a
+    /// hidden terminal: only the end stays.
+    fn clear(&mut self) {
+        self.items.retain(|item| matches!(item, Delivery::Ended(_)));
+        self.bytes = 0;
+        self.screen = false;
+        self.behind = false;
+        self.stale = false;
+        self.snapshot_at = None;
+        self.hidden = false;
+        self.changed = false;
+    }
 }
 
 struct State {
     terminal: Terminal,
     clients: Vec<Queue>,
+    /// The count of the titles that the hidden terminals got.
+    titles: u64,
     #[cfg(windows)]
     shell_output: bool,
     ended: bool,
+}
+
+impl State {
+    /// Attaches `client` for the output: its queue waits for a screen, also
+    /// when the client was attached, so that the next take gives the full
+    /// screen.
+    fn attach(&mut self, client: ClientId, wake: Waker, accepts_passive: bool) {
+        match self.clients.iter_mut().find(|queue| queue.client == client) {
+            Some(queue) => {
+                queue.clear();
+                queue.screen = true;
+                if queue.subscription == Subscription::EndOnly {
+                    queue.subscription = Subscription::OutputAndEndWatch;
+                }
+                queue.accepts_passive = accepts_passive;
+                queue.wake = wake;
+            }
+            None => self.clients.push(Queue::new(
+                Subscription::Output,
+                accepts_passive,
+                client,
+                true,
+                wake,
+            )),
+        }
+    }
+
+    /// Hides the terminal of `client` until the client attaches again.
+    /// Returns false when the client is not attached for the output.
+    fn hide(&mut self, client: ClientId) -> bool {
+        let Some(queue) = self
+            .clients
+            .iter_mut()
+            .find(|queue| queue.client == client && queue.subscription != Subscription::EndOnly)
+        else {
+            return false;
+        };
+        queue.clear();
+        queue.hidden = true;
+        true
+    }
+
+    /// Notes a read with no query that the engine answered. ConPTY asks for
+    /// the cursor position before the shell starts: that query alone is not
+    /// output from a running shell.
+    fn note_shell_output(&mut self) {
+        #[cfg(windows)]
+        {
+            self.shell_output = true;
+        }
+    }
+
+    /// Reads one part of the output of the program: the state keeps it, and
+    /// each attached client gets it, unless it waits for a screen, is behind,
+    /// or hid its terminal. A hidden terminal gets each title that the part
+    /// sets. A client whose queue is full falls behind. The part continues
+    /// the last output frame of a client when it `continues` the same read
+    /// and nothing came after that frame, so that a read stays one frame when
+    /// no client takes it before its end.
+    ///
+    /// When no client can take the part, a client that waits for a screen, is
+    /// behind, or hid its terminal still answers its queries: it gets a
+    /// snapshot of the state and then the queries, so that each query gets
+    /// exactly one answer.
+    ///
+    /// Returns the answers to the queries in the part, and the answers that no
+    /// client gives, for the input of the program.
+    fn read(&mut self, part: &[u8], continues: bool) -> (bool, Vec<u8>) {
+        let replies = self.terminal.write(part);
+        let queries = self.terminal.queries();
+        // Decide once for this part, before the connections drain their
+        // queues. An old terminal always answers, so give it priority.
+        let responder = self
+            .clients
+            .iter()
+            .filter(|q| {
+                q.subscription != Subscription::EndOnly
+                    && !q.screen
+                    && !q.behind
+                    && !q.hidden
+                    && q.bytes + part.len() <= OUTPUT_LIMIT
+            })
+            .min_by_key(|q| q.accepts_passive)
+            .map(|q| q.client);
+        for queue in &mut self.clients {
+            if queue.screen || queue.hidden || queue.subscription == Subscription::EndOnly {
+                continue;
+            }
+            if queue.behind {
+                if !queue.stale {
+                    queue.stale = true;
+                    queue.changed = true;
+                }
+                continue;
+            }
+            queue.bytes += part.len();
+            queue.changed = true;
+            if queue.bytes > OUTPUT_LIMIT {
+                queue.items.clear();
+                queue.bytes = 0;
+                queue.behind = true;
+                queue.stale = true;
+                continue;
+            }
+            let passive = queue.accepts_passive && responder != Some(queue.client);
+            match queue.items.back_mut() {
+                Some(Delivery::Output {
+                    bytes,
+                    passive: last,
+                }) if continues && *last == passive => bytes.extend_from_slice(part),
+                _ => queue.items.push_back(Delivery::Output {
+                    bytes: part.to_vec(),
+                    passive,
+                }),
+            }
+        }
+        self.give_title();
+        let asked = if responder.is_none() && !queries.is_empty() {
+            self.ask(queries)
+        } else {
+            false
+        };
+        let answered = !replies.is_empty();
+        let unanswered = if responder.is_none() && !asked {
+            replies
+        } else {
+            Vec::new()
+        };
+        (answered, unanswered)
+    }
+
+    /// Gives `queries` to a client that waits for a screen, is behind, or
+    /// hid its terminal, after a snapshot of the state, so that its terminal
+    /// answers them from that state. A terminal that shows comes first.
+    /// Returns false when no such client is attached.
+    fn ask(&mut self, queries: Vec<u8>) -> bool {
+        let Some(queue) = self
+            .clients
+            .iter_mut()
+            .filter(|q| {
+                q.subscription != Subscription::EndOnly && (q.screen || q.behind || q.hidden)
+            })
+            .min_by_key(|q| (q.hidden, q.accepts_passive))
+        else {
+            return false;
+        };
+        queue.items.push_back(Delivery::Screen {
+            columns: self.terminal.columns(),
+            rows: self.terminal.rows(),
+            bytes: self.terminal.snapshot(),
+        });
+        queue.items.push_back(Delivery::Output {
+            bytes: queries,
+            passive: false,
+        });
+        queue.changed = true;
+        true
+    }
+
+    /// Gives each hidden terminal the title sequence of the program, when it
+    /// set a title since the last one that they got.
+    fn give_title(&mut self) {
+        let titles = self.terminal.titles();
+        if titles == self.titles {
+            return;
+        }
+        self.titles = titles;
+        let mut bytes = b"\x1b]2;".to_vec();
+        bytes.extend_from_slice(self.terminal.title().unwrap_or_default().as_bytes());
+        bytes.push(0x07);
+        for queue in &mut self.clients {
+            // The title answers nothing, but only a client that takes
+            // passive output gets it as passive output.
+            if queue.hidden {
+                queue.items.push_back(Delivery::Output {
+                    bytes: bytes.clone(),
+                    passive: queue.accepts_passive,
+                });
+                queue.changed = true;
+            }
+        }
+    }
+
+    /// Tells each client whose queue the read changed, at the end of the read.
+    fn wake_changed(&mut self) {
+        for queue in &mut self.clients {
+            if std::mem::take(&mut queue.changed) {
+                (queue.wake)();
+            }
+        }
+    }
+
+    /// Changes the size of the state, and tells each client before the
+    /// output that follows.
+    fn resize(&mut self, columns: u16, rows: u16) {
+        self.terminal.resize(columns, rows);
+        for queue in &mut self.clients {
+            // The screen that a hidden terminal gets when it shows has the
+            // new size.
+            if queue.screen || queue.hidden || queue.subscription == Subscription::EndOnly {
+                continue;
+            }
+            // The next snapshot of a client that is behind has the new size.
+            if queue.behind {
+                if !queue.stale {
+                    queue.stale = true;
+                    (queue.wake)();
+                }
+            } else {
+                queue.items.push_back(Delivery::Resized { columns, rows });
+                (queue.wake)();
+            }
+        }
+    }
+
+    /// Takes what waits for `client` at the time `now`, as [`Session::take`]
+    /// describes.
+    fn take(&mut self, client: ClientId, now: Instant) -> Vec<Delivery> {
+        let State {
+            terminal, clients, ..
+        } = self;
+        let Some(index) = clients.iter().position(|queue| queue.client == client) else {
+            return Vec::new();
+        };
+        let queue = &mut clients[index];
+        // The queued output, or the queries for a client that waits for a
+        // screen or is behind, each after the snapshot of its state; then the
+        // screen of this moment, if one is due; then the end.
+        let end = match queue.items.back() {
+            Some(Delivery::Ended(_)) => queue.items.pop_back(),
+            _ => None,
+        };
+        let ended = end.is_some();
+        let mut out: Vec<Delivery> = queue.items.drain(..).collect();
+        // An attach asks for the full screen, and so does the end of an
+        // overload: the client took the last snapshot and no output came
+        // after it, or the session ended. A hidden terminal gets the full
+        // screen before the end, so that it shows the last output.
+        if queue.screen || (queue.behind && (!queue.stale || ended)) || (queue.hidden && ended) {
+            queue.screen = false;
+            queue.behind = false;
+            queue.stale = false;
+            out.push(Delivery::Screen {
+                columns: terminal.columns(),
+                rows: terminal.rows(),
+                bytes: terminal.screen(),
+            });
+        } else if queue.behind
+            && queue
+                .snapshot_at
+                .is_none_or(|last| now >= last + SNAPSHOT_TIME)
+        {
+            queue.stale = false;
+            queue.snapshot_at = Some(now);
+            out.push(Delivery::Screen {
+                columns: terminal.columns(),
+                rows: terminal.rows(),
+                bytes: terminal.snapshot(),
+            });
+            // The writer of the connection takes again after it sent the
+            // snapshot: that take tells that the client took it.
+            (queue.wake)();
+        }
+        queue.bytes = 0;
+        if let Some(end) = end {
+            out.push(end);
+            clients.remove(index);
+        }
+        out
+    }
+
+    /// The time at which a delivery for `client` waits, as [`Session::due`]
+    /// describes.
+    fn due(&self, client: ClientId) -> Option<Instant> {
+        let queue = self.clients.iter().find(|queue| queue.client == client)?;
+        let last = queue.snapshot_at?;
+        (queue.behind && queue.stale).then_some(last + SNAPSHOT_TIME)
+    }
 }
 
 /// The input that waits for the pseudo-terminal.
@@ -121,7 +469,7 @@ pub struct Session {
     folder: String,
     shell: String,
     workspace: Option<String>,
-    state: Mutex<State>,
+    state: Turns<State>,
     ended: Condvar,
     input: Arc<Input>,
     master: Mutex<Option<Box<dyn MasterPty + Send>>>,
@@ -147,6 +495,42 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// A lock that the reader of the output takes for one part at a time, and
+/// that each other thread gets before the next part. The lock of the standard
+/// library is not fair: without the turns, the reader could take it again at
+/// once after each part.
+struct Turns<T> {
+    value: Mutex<T>,
+    /// The threads that wait for the value, except the reader.
+    waiting: AtomicUsize,
+}
+
+impl<T> Turns<T> {
+    fn new(value: T) -> Self {
+        Turns {
+            value: Mutex::new(value),
+            waiting: AtomicUsize::new(0),
+        }
+    }
+
+    /// The value, for each thread but the reader.
+    fn lock(&self) -> MutexGuard<'_, T> {
+        self.waiting.fetch_add(1, Ordering::AcqRel);
+        let value = lock(&self.value);
+        self.waiting.fetch_sub(1, Ordering::AcqRel);
+        value
+    }
+
+    /// The value, for the next part of the reader, after each thread that
+    /// waits for it.
+    fn lock_part(&self) -> MutexGuard<'_, T> {
+        while self.waiting.load(Ordering::Acquire) > 0 {
+            std::thread::yield_now();
+        }
+        lock(&self.value)
+    }
+}
+
 /// Checks a size in columns and rows.
 pub fn check_size(columns: u16, rows: u16) -> Result<(), EngineError> {
     if COLUMNS.contains(&columns) && ROWS.contains(&rows) {
@@ -168,7 +552,7 @@ pub fn check_size(columns: u16, rows: u16) -> Result<(), EngineError> {
 impl Session {
     /// Prove that a mailbox registration came from this shell.
     pub fn admits_mailbox(&self, key: uuid::Uuid) -> bool {
-        self.mailbox_key == key && !lock(&self.state).ended
+        self.mailbox_key == key && !self.state.lock().ended
     }
 
     /// Match an OS session leader or one of the processes on a Windows console.
@@ -181,7 +565,7 @@ impl Session {
     }
 
     pub fn info(&self) -> Info {
-        let state = lock(&self.state);
+        let state = self.state.lock();
         Info {
             id: self.id.clone(),
             title: state.terminal.title().unwrap_or(&self.shell).to_owned(),
@@ -192,48 +576,35 @@ impl Session {
         }
     }
 
-    /// Reads output of the program: the state keeps it, and each attached
-    /// client gets it, unless it waits for a screen. A full queue becomes a
-    /// screen. While no client is attached, the engine answers the queries
-    /// for the cursor position and the device attributes.
+    /// Reads one read of the output of the program, in parts of
+    /// [`OUTPUT_PART`] bytes, each in one hold of the lock of the state. While
+    /// no client is attached, the engine answers the queries for the cursor
+    /// position and the device attributes.
     fn output(&self, bytes: &[u8]) {
-        let mut state = lock(&self.state);
-        // Nothing of the session comes after its end.
-        if state.ended {
-            return;
-        }
-        let replies = state.terminal.write(bytes);
-        // ConPTY asks for the cursor position before the shell starts.
-        // That query alone is not output from a running shell.
-        #[cfg(windows)]
-        if replies.is_empty() {
-            state.shell_output = true;
-        }
-        if !replies.is_empty()
-            && state
-                .clients
-                .iter()
-                .all(|q| q.subscription == Subscription::EndOnly)
-        {
-            let mut queue = lock(&self.input.queue);
-            if queue.0.len() + replies.len() <= INPUT_LIMIT {
-                queue.0.extend(replies);
-                self.input.ready.notify_one();
+        let parts = bytes.chunks(OUTPUT_PART);
+        let last = parts.len().saturating_sub(1);
+        let mut answered = false;
+        for (index, part) in parts.enumerate() {
+            let mut state = self.state.lock_part();
+            // Nothing of the session comes after its end.
+            if state.ended {
+                return;
             }
-        }
-        for queue in &mut state.clients {
-            if queue.screen || queue.subscription == Subscription::EndOnly {
-                continue;
+            let (answers, replies) = state.read(part, index > 0);
+            answered |= answers;
+            if index == last {
+                state.wake_changed();
+                if !answered {
+                    state.note_shell_output();
+                }
             }
-            queue.bytes += bytes.len();
-            if queue.bytes > OUTPUT_LIMIT {
-                queue.items.clear();
-                queue.bytes = 0;
-                queue.screen = true;
-            } else {
-                queue.items.push_back(Delivery::Output(bytes.to_vec()));
+            if !replies.is_empty() {
+                let mut queue = lock(&self.input.queue);
+                if queue.0.len() + replies.len() <= INPUT_LIMIT {
+                    queue.0.extend(replies);
+                    self.input.ready.notify_one();
+                }
             }
-            (queue.wake)();
         }
     }
 
@@ -245,36 +616,23 @@ impl Session {
     /// messages allow it, such as after the answer of the attach. Each
     /// delivery after the screen calls `wake`.
     pub fn attach(&self, client: ClientId, wake: Waker) -> Result<Info, EngineError> {
+        self.attach_with_options(client, wake, false)
+    }
+
+    /// Only clients that opted in can receive output without a reply duty.
+    pub fn attach_with_options(
+        &self,
+        client: ClientId,
+        wake: Waker,
+        accepts_passive: bool,
+    ) -> Result<Info, EngineError> {
         {
-            let mut state = lock(&self.state);
+            let mut state = self.state.lock();
             if state.ended {
                 return Err(self.gone());
             }
-            match state
-                .clients
-                .iter_mut()
-                .find(|queue| queue.client == client)
-            {
-                Some(queue) => {
-                    queue
-                        .items
-                        .retain(|item| matches!(item, Delivery::Ended(_)));
-                    queue.bytes = 0;
-                    queue.screen = true;
-                    if queue.subscription == Subscription::EndOnly {
-                        queue.subscription = Subscription::OutputAndEndWatch;
-                    }
-                    queue.wake = wake;
-                }
-                None => state.clients.push(Queue {
-                    subscription: Subscription::Output,
-                    client,
-                    items: VecDeque::new(),
-                    bytes: 0,
-                    screen: true,
-                    wake,
-                }),
-            }
+            // The caller takes the screen after the answer.
+            state.attach(client, wake, accepts_passive);
         }
         Ok(self.info())
     }
@@ -282,7 +640,7 @@ impl Session {
     /// Keep the end event for a listed session even without a terminal view.
     /// This client must not take over responses to the shell's queries.
     pub fn watch_end(&self, client: ClientId, wake: Waker) -> bool {
-        let mut state = lock(&self.state);
+        let mut state = self.state.lock();
         if state.ended {
             return false;
         }
@@ -291,21 +649,20 @@ impl Session {
                 queue.subscription = Subscription::OutputAndEndWatch;
             }
         } else {
-            state.clients.push(Queue {
-                subscription: Subscription::EndOnly,
+            state.clients.push(Queue::new(
+                Subscription::EndOnly,
+                false,
                 client,
-                items: VecDeque::new(),
-                bytes: 0,
-                screen: false,
+                false,
                 wake,
-            });
+            ));
         }
         true
     }
 
     /// Drop the screen and output. Return whether an end watch remains.
     pub fn detach_output(&self, client: ClientId) -> bool {
-        let mut state = lock(&self.state);
+        let mut state = self.state.lock();
         let Some(index) = state.clients.iter().position(|q| q.client == client) else {
             return false;
         };
@@ -315,54 +672,48 @@ impl Session {
             return false;
         }
         queue.subscription = Subscription::EndOnly;
-        queue.screen = false;
-        queue
-            .items
-            .retain(|item| matches!(item, Delivery::Ended(_)));
-        queue.bytes = 0;
+        queue.clear();
         true
+    }
+
+    /// Hides the terminal of `client`: until the client attaches again, it
+    /// gets no output, but the full screen before the end, a snapshot before
+    /// each query that no other client answers, and each title that the
+    /// program sets (`docs/architecture/terminals.md`). Returns false when
+    /// the client is not attached for the output.
+    pub fn hide(&self, client: ClientId) -> bool {
+        self.state.lock().hide(client)
     }
 
     /// Removes a client. The session continues.
     pub fn detach(&self, client: ClientId) {
-        lock(&self.state)
+        self.state
+            .lock()
             .clients
             .retain(|queue| queue.client != client);
     }
 
     /// Takes what waits for a client: a screen, made from the state of this
-    /// moment, or the queued output and events. After [`Delivery::Ended`],
-    /// the client is no longer attached.
+    /// moment, or the queued output and events. A client that fell behind
+    /// gets an overload snapshot of the visible rows at most once each
+    /// [`SNAPSHOT_TIME`], while output came after the last one, and then the
+    /// full screen. After [`Delivery::Ended`], the client is no longer
+    /// attached.
     pub fn take(&self, client: ClientId) -> Vec<Delivery> {
-        let mut state = lock(&self.state);
-        let State {
-            terminal, clients, ..
-        } = &mut *state;
-        let Some(index) = clients.iter().position(|queue| queue.client == client) else {
-            return Vec::new();
-        };
-        let queue = &mut clients[index];
-        let mut out = Vec::new();
-        if queue.screen {
-            queue.screen = false;
-            out.push(Delivery::Screen {
-                columns: terminal.columns(),
-                rows: terminal.rows(),
-                bytes: terminal.screen(),
-            });
-        }
-        out.extend(queue.items.drain(..));
-        queue.bytes = 0;
-        if matches!(out.last(), Some(Delivery::Ended(_))) {
-            clients.remove(index);
-        }
-        out
+        self.state.lock().take(client, Instant::now())
+    }
+
+    /// The time at which a delivery for a client waits, if one waits for a
+    /// time: the writer of the connection takes again at that time, also
+    /// when nothing wakes it before.
+    pub fn due(&self, client: ClientId) -> Option<Instant> {
+        self.state.lock().due(client)
     }
 
     /// Puts all the bytes in the input queue, or none of them
     /// (`failedPrecondition` when the queue has no room).
     pub fn write(&self, data: &[u8]) -> Result<(), EngineError> {
-        if lock(&self.state).ended {
+        if self.state.lock().ended {
             return Err(self.gone());
         }
         let mut queue = lock(&self.input.queue);
@@ -386,7 +737,7 @@ impl Session {
         pixels: Option<TerminalPixels>,
     ) -> Result<(), EngineError> {
         check_size(columns, rows)?;
-        let mut state = lock(&self.state);
+        let mut state = self.state.lock();
         if state.ended {
             return Err(self.gone());
         }
@@ -399,13 +750,7 @@ impl Session {
                 pixel_height: pixels.height,
             });
         }
-        state.terminal.resize(columns, rows);
-        for queue in &mut state.clients {
-            if !queue.screen && queue.subscription != Subscription::EndOnly {
-                queue.items.push_back(Delivery::Resized { columns, rows });
-                (queue.wake)();
-            }
-        }
+        state.resize(columns, rows);
         Ok(())
     }
 
@@ -417,7 +762,7 @@ impl Session {
         let session = Arc::clone(self);
         let deadline = Instant::now() + KILL_TIME;
         std::thread::spawn(move || {
-            let state = lock(&session.state);
+            let state = session.state.lock();
             let (state, _) = session
                 .ended
                 .wait_timeout_while(
@@ -479,7 +824,7 @@ impl Session {
     pub(crate) fn hang_up(&self) {
         // Closing ConPTY while the process is still attaching can make
         // Windows show a DLL initialization error (0xc0000142).
-        if !lock(&self.state).shell_output {
+        if !self.state.lock().shell_output {
             self.force();
             return;
         }
@@ -502,7 +847,7 @@ impl Session {
     /// Whether the shell ended: a client that got [`Delivery::Ended`] sees it,
     /// because both change under one lock.
     pub fn has_ended(&self) -> bool {
-        lock(&self.state).ended
+        self.state.lock().ended
     }
 
     /// Ends the session after its shell ended: each attached client gets
@@ -510,7 +855,7 @@ impl Session {
     /// job that outlives the shell keeps it open.
     fn end(&self, exit: Exit) {
         {
-            let mut state = lock(&self.state);
+            let mut state = self.state.lock();
             state.ended = true;
             self.ended.notify_all();
             for queue in &mut state.clients {
@@ -727,9 +1072,10 @@ impl Sessions {
             shell: name,
             workspace,
             ended: Condvar::new(),
-            state: Mutex::new(State {
+            state: Turns::new(State {
                 terminal: Terminal::new(columns, rows),
                 clients: Vec::new(),
+                titles: 0,
                 #[cfg(windows)]
                 shell_output: false,
                 ended: false,
@@ -1093,5 +1439,432 @@ mod port {
         let reader = master.try_clone_reader().map_err(io::Error::other)?;
         let writer = master.take_writer().map_err(io::Error::other)?;
         Ok((Reader(reader), Writer(writer), Stop))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A state with one attached client, and the count of its wakes.
+    fn attached() -> (State, Arc<AtomicUsize>) {
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&wakes);
+        let state = State {
+            terminal: Terminal::new(80, 24),
+            titles: 0,
+            clients: vec![Queue::new(
+                Subscription::Output,
+                false,
+                1,
+                false,
+                Arc::new(move || {
+                    count.fetch_add(1, Ordering::Relaxed);
+                }),
+            )],
+            #[cfg(windows)]
+            shell_output: false,
+            ended: false,
+        };
+        (state, wakes)
+    }
+
+    /// Reads `read` as [`Session::output`] does, in parts of `part` bytes.
+    fn read(state: &mut State, read: &[u8], part: usize) {
+        for (index, bytes) in read.chunks(part).enumerate() {
+            state.read(bytes, index > 0);
+        }
+        state.wake_changed();
+    }
+
+    fn output(bytes: &[u8]) -> Delivery {
+        Delivery::Output {
+            bytes: bytes.to_vec(),
+            passive: false,
+        }
+    }
+
+    /// A state whose client fell behind: 100 numbered lines, 77 of them in
+    /// the scrollback of the 24 rows, and then more output than the queue
+    /// holds, which only overwrites the first row.
+    fn behind() -> (State, Arc<AtomicUsize>) {
+        let (mut state, wakes) = attached();
+        let lines: String = (1..=100).map(|n| format!("\r\nline {n:03}")).collect();
+        read(&mut state, lines.as_bytes(), OUTPUT_PART);
+        state.take(1, Instant::now());
+        let flood = b"\x1b[1;1Hflood".repeat(OUTPUT_LIMIT / 11 + 1);
+        read(&mut state, &flood, 4096);
+        (state, wakes)
+    }
+
+    /// The screen bytes of a screen frame, as text.
+    fn screen_of(delivery: &Delivery) -> String {
+        match delivery {
+            Delivery::Screen { bytes, .. } => String::from_utf8_lossy(bytes).into_owned(),
+            other => panic!("not a screen: {other:?}"),
+        }
+    }
+
+    /// A client that falls behind gets snapshots of the visible rows, at most
+    /// one each [`SNAPSHOT_TIME`], and the output between them changes only
+    /// the state. Each snapshot wakes the client, so that the writer of the
+    /// connection takes again after it sent the snapshot. When the client
+    /// took a snapshot and no output came after it, the overload ends: the
+    /// client gets the full screen, with the scrollback, and then output.
+    #[test]
+    fn a_client_that_falls_behind_gets_snapshots_until_it_took_one_with_no_output_after_it() {
+        let (mut state, wakes) = behind();
+        let start = Instant::now();
+        let woken = wakes.load(Ordering::Relaxed);
+        let taken = state.take(1, start);
+        assert_eq!(taken.len(), 1, "{taken:?}");
+        let snapshot = screen_of(&taken[0]);
+        assert!(snapshot.contains("flood"), "{snapshot:?}");
+        assert!(snapshot.contains("line 100"), "{snapshot:?}");
+        assert!(!snapshot.contains("line 001"), "{snapshot:?}");
+        assert_eq!(wakes.load(Ordering::Relaxed), woken + 1);
+
+        // Output before the time: the next snapshot waits for it.
+        read(&mut state, b"\x1b[2;1Hmore", OUTPUT_PART);
+        assert_eq!(state.take(1, start + SNAPSHOT_TIME / 2), []);
+        assert_eq!(state.due(1), Some(start + SNAPSHOT_TIME));
+        let taken = state.take(1, start + SNAPSHOT_TIME);
+        assert_eq!(taken.len(), 1, "{taken:?}");
+        let snapshot = screen_of(&taken[0]);
+        assert!(snapshot.contains("more"), "{snapshot:?}");
+        assert!(!snapshot.contains("line 001"), "{snapshot:?}");
+        assert_eq!(state.due(1), None);
+
+        // The client took that snapshot, and no output came after it.
+        let taken = state.take(1, start + SNAPSHOT_TIME);
+        assert_eq!(taken.len(), 1, "{taken:?}");
+        let screen = screen_of(&taken[0]);
+        assert!(screen.contains("line 001"), "{screen:?}");
+        assert!(screen.contains("more"), "{screen:?}");
+        read(&mut state, b"\r\nafter", OUTPUT_PART);
+        assert_eq!(state.take(1, start + SNAPSHOT_TIME), [output(b"\r\nafter")]);
+    }
+
+    /// The end of the session also ends an overload: the client gets the
+    /// full screen before the end, even when the next snapshot waits.
+    #[test]
+    fn the_end_of_a_session_gives_a_client_that_is_behind_the_full_screen() {
+        let (mut state, _) = behind();
+        let start = Instant::now();
+        state.take(1, start);
+        read(&mut state, b"\x1b[2;1Hlast", OUTPUT_PART);
+        let exit = Exit {
+            code: Some(0),
+            signal: None,
+        };
+        // As `Session::end` does.
+        state.clients[0].items.push_back(Delivery::Ended(exit));
+        let taken = state.take(1, start + SNAPSHOT_TIME / 2);
+        assert_eq!(taken.len(), 2, "{taken:?}");
+        let screen = screen_of(&taken[0]);
+        assert!(screen.contains("line 001"), "{screen:?}");
+        assert!(screen.contains("last"), "{screen:?}");
+        assert_eq!(taken[1], Delivery::Ended(exit));
+    }
+
+    /// The queries that xterm.js and its image add-on answer: the device
+    /// attributes, the status and cursor reports, the mode reports, the
+    /// version, the keyboard flags, the window reports, the graphics
+    /// attributes, the color reports, the status strings, the capabilities,
+    /// and the Kitty graphics.
+    const QUERIES: [&[u8]; 23] = [
+        b"\x1b[c",
+        b"\x1b[0c",
+        b"\x1b[>c",
+        b"\x1b[5n",
+        b"\x1b[6n",
+        b"\x1b[?6n",
+        b"\x1b[?996n",
+        b"\x1b[4$p",
+        b"\x1b[?2004$p",
+        b"\x1b[>q",
+        b"\x1b[>0q",
+        b"\x1b[?u",
+        b"\x1b[14t",
+        b"\x1b[16t",
+        b"\x1b[18t",
+        b"\x1b[?1;1;0S",
+        b"\x1b]4;1;?\x07",
+        b"\x1b]10;?\x07",
+        b"\x1b]11;?\x07",
+        b"\x1b]12;?\x07",
+        b"\x1bP$qr\x1b\\",
+        b"\x1bP+q544e\x1b\\",
+        b"\x1b_Gi=1,a=q;AAAA\x1b\\",
+    ];
+
+    /// A query while the only client is behind gets exactly one answer: the
+    /// engine does not answer it, and the client gets a snapshot of the state
+    /// and then the query, which its terminal answers.
+    #[test]
+    fn a_query_while_the_client_is_behind_goes_to_the_client_after_a_snapshot() {
+        for query in QUERIES {
+            let (mut state, _) = behind();
+            let start = Instant::now();
+            state.take(1, start);
+            let (_, unanswered) = state.read(query, false);
+            assert_eq!(unanswered, b"", "{:?}", String::from_utf8_lossy(query));
+            let taken = state.take(1, start);
+            assert_eq!(
+                taken.len(),
+                2,
+                "{:?}: {taken:?}",
+                String::from_utf8_lossy(query)
+            );
+            assert!(!screen_of(&taken[0]).contains("line 001"));
+            assert_eq!(
+                taken[1],
+                Delivery::Output {
+                    bytes: query.to_vec(),
+                    passive: false
+                },
+                "{:?}",
+                String::from_utf8_lossy(query)
+            );
+        }
+    }
+
+    /// The snapshot before a query has the state of the query, so the
+    /// terminal of the client answers as it would with all the output.
+    #[test]
+    fn the_terminal_of_a_client_that_is_behind_answers_from_the_state_of_the_query() {
+        let (mut state, _) = behind();
+        let start = Instant::now();
+        state.take(1, start);
+        state.read(b"\x1b[3;7H\x1b[6n", false);
+        let mut client = Terminal::new(80, 24);
+        let mut replies = Vec::new();
+        for delivery in state.take(1, start) {
+            match delivery {
+                Delivery::Screen { bytes, .. } => {
+                    client = Terminal::new(80, 24);
+                    client.write(&bytes);
+                }
+                Delivery::Output { bytes, .. } => replies.extend(client.write(&bytes)),
+                other => panic!("{other:?}"),
+            }
+        }
+        assert_eq!(replies, b"\x1b[3;7R");
+    }
+
+    /// A client that waits for its screen answers a query too: it gets a
+    /// snapshot and the query before that screen.
+    #[test]
+    fn a_query_while_the_client_waits_for_its_screen_comes_before_the_screen() {
+        let (mut state, _) = attached();
+        read(&mut state, b"\r\nline 001", OUTPUT_PART);
+        state.take(1, Instant::now());
+        // As `Session::attach` asks for the screen again.
+        state.clients[0].screen = true;
+        let (_, unanswered) = state.read(b"\x1b]11;?\x07", false);
+        assert_eq!(unanswered, b"");
+        let taken = state.take(1, Instant::now());
+        assert_eq!(taken.len(), 3, "{taken:?}");
+        assert!(matches!(taken[0], Delivery::Screen { .. }));
+        assert_eq!(taken[1], output(b"\x1b]11;?\x07"));
+        assert!(screen_of(&taken[2]).contains("line 001"));
+    }
+
+    /// Output that asks nothing changes only the state of a client that is
+    /// behind.
+    #[test]
+    fn output_that_asks_nothing_does_not_go_to_a_client_that_is_behind() {
+        let others: [&[u8]; 8] = [
+            b"\x1b[1m",
+            b"\x1b[2;3H",
+            b"\x1b]0;title\x07",
+            b"\x1b]11;#000000\x07",
+            b"\x1b[22t",
+            b"\x1b[?2026h",
+            b"\x1bPq#0;2;0;0;0\x1b\\",
+            b"\x1b_Xnote\x1b\\",
+        ];
+        for other in others {
+            let (mut state, _) = behind();
+            let start = Instant::now();
+            state.take(1, start);
+            state.read(other, false);
+            assert_eq!(
+                state.take(1, start),
+                [],
+                "{:?}",
+                String::from_utf8_lossy(other)
+            );
+        }
+    }
+
+    /// A state whose only client hid its terminal after 30 numbered lines.
+    fn hidden() -> State {
+        let (mut state, _) = attached();
+        let lines: String = (1..=30).map(|n| format!("\r\nline {n:03}")).collect();
+        read(&mut state, lines.as_bytes(), OUTPUT_PART);
+        state.take(1, Instant::now());
+        assert!(state.hide(1));
+        state
+    }
+
+    /// A hidden terminal takes no output and no size change, and gets the
+    /// full screen, with the scrollback, when its client attaches again.
+    #[test]
+    fn a_hidden_terminal_takes_no_output_and_gets_the_screen_when_it_shows() {
+        let mut state = hidden();
+        read(&mut state, b"\r\nline 031 while hidden", OUTPUT_PART);
+        state.resize(90, 30);
+        assert_eq!(state.take(1, Instant::now()), []);
+        assert_eq!(state.due(1), None);
+        state.attach(1, Arc::new(|| {}), false);
+        let taken = state.take(1, Instant::now());
+        assert_eq!(taken.len(), 1, "{taken:?}");
+        assert!(matches!(
+            taken[0],
+            Delivery::Screen {
+                columns: 90,
+                rows: 30,
+                ..
+            }
+        ));
+        let screen = screen_of(&taken[0]);
+        assert!(screen.contains("line 001"), "{screen:?}");
+        assert!(screen.contains("line 031 while hidden"), "{screen:?}");
+    }
+
+    /// The end of the session gives a hidden terminal the full screen, so
+    /// that it shows the last output, and then the end.
+    #[test]
+    fn a_hidden_terminal_gets_the_full_screen_and_then_the_end() {
+        let mut state = hidden();
+        read(&mut state, b"\r\nthe last words", OUTPUT_PART);
+        let exit = Exit {
+            code: Some(0),
+            signal: None,
+        };
+        state.clients[0].items.push_back(Delivery::Ended(exit));
+        let taken = state.take(1, Instant::now());
+        assert_eq!(taken.len(), 2, "{taken:?}");
+        assert!(screen_of(&taken[0]).contains("the last words"));
+        assert_eq!(taken[1], Delivery::Ended(exit));
+    }
+
+    /// A query that no other client answers goes to a hidden terminal after
+    /// a snapshot, so that it gets exactly one answer.
+    #[test]
+    fn a_hidden_terminal_answers_a_query_that_no_other_client_answers() {
+        let mut state = hidden();
+        let (_, unanswered) = state.read(b"\x1b[3;7H\x1b]11;?\x07", false);
+        assert_eq!(unanswered, b"");
+        let taken = state.take(1, Instant::now());
+        assert_eq!(taken.len(), 2, "{taken:?}");
+        assert!(!screen_of(&taken[0]).contains("line 001"));
+        assert_eq!(taken[1], output(b"\x1b]11;?\x07"));
+    }
+
+    /// Each title that the program sets goes to a hidden terminal, as the
+    /// title sequence alone, so that its tab shows the title. It is passive
+    /// output only for a client that takes passive output.
+    #[test]
+    fn a_hidden_terminal_gets_each_title_of_the_program() {
+        let mut state = hidden();
+        read(
+            &mut state,
+            b"\x1b]0;\xe2\x9c\xb3 working\x07output",
+            OUTPUT_PART,
+        );
+        read(&mut state, b"more output", OUTPUT_PART);
+        read(&mut state, b"\x1b]2;first\x07\x1b]2;done\x07", OUTPUT_PART);
+        assert_eq!(
+            state.take(1, Instant::now()),
+            [
+                Delivery::Output {
+                    bytes: "\x1b]2;\u{2733} working\x07".into(),
+                    passive: false,
+                },
+                Delivery::Output {
+                    bytes: b"\x1b]2;done\x07".to_vec(),
+                    passive: false,
+                },
+            ]
+        );
+    }
+
+    /// A size change while a client is behind comes with its next snapshot,
+    /// which has the new size.
+    #[test]
+    fn a_size_change_while_behind_comes_with_the_next_snapshot() {
+        let (mut state, _) = behind();
+        let start = Instant::now();
+        state.take(1, start);
+        state.resize(100, 30);
+        assert_eq!(state.due(1), Some(start + SNAPSHOT_TIME));
+        let taken = state.take(1, start + SNAPSHOT_TIME);
+        assert!(
+            matches!(
+                taken.as_slice(),
+                [Delivery::Screen {
+                    columns: 100,
+                    rows: 30,
+                    ..
+                }]
+            ),
+            "{taken:?}"
+        );
+    }
+
+    /// The parts of one read make one frame and one wake. A take or a size
+    /// change between two parts starts a new frame, and so does the next
+    /// read: no byte is lost or comes twice, and the order stays.
+    #[test]
+    fn the_parts_of_a_read_stay_one_frame() {
+        let (mut state, wakes) = attached();
+        read(&mut state, b"one read in parts", 5);
+        read(&mut state, b"next", 5);
+        assert_eq!(
+            Vec::from(std::mem::take(&mut state.clients[0].items)),
+            [output(b"one read in parts"), output(b"next")]
+        );
+        assert_eq!(wakes.load(Ordering::Relaxed), 2);
+
+        state.read(b"taken", false);
+        let taken = std::mem::take(&mut state.clients[0].items);
+        state.clients[0].items.push_back(Delivery::Resized {
+            columns: 80,
+            rows: 24,
+        });
+        state.read(b" after", true);
+        state.read(b" more", true);
+        assert_eq!(Vec::from(taken), [output(b"taken")]);
+        assert_eq!(
+            Vec::from(std::mem::take(&mut state.clients[0].items)),
+            [
+                Delivery::Resized {
+                    columns: 80,
+                    rows: 24
+                },
+                output(b" after more")
+            ]
+        );
+    }
+
+    /// The reader takes the lock for one part at a time: a thread that waits
+    /// for it gets it before the next part.
+    #[test]
+    fn a_waiting_thread_gets_the_lock_before_the_next_part() {
+        let turns = Arc::new(Turns::new(Vec::new()));
+        let part = turns.lock_part();
+        let other = {
+            let turns = Arc::clone(&turns);
+            std::thread::spawn(move || turns.lock().push("other"))
+        };
+        while turns.waiting.load(Ordering::Acquire) == 0 {
+            std::thread::yield_now();
+        }
+        drop(part);
+        turns.lock_part().push("next part");
+        other.join().unwrap();
+        assert_eq!(*turns.lock(), ["other", "next part"]);
     }
 }

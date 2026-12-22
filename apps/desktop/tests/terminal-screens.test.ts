@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { Terminal } from '@xterm/headless'
 import { describe, expect, it } from 'vitest'
+import { limitRepeat } from '../src/shared/ui/terminal-repeat.ts'
 
 // The screen bytes of the engine, for the records of
 // `crates/vvorkflow-engine/tests/screens/`: a terminal that gets the screen
@@ -97,7 +98,11 @@ class Player {
   }
 }
 
-/** A terminal with the options of the terminal view of the web UI. */
+/**
+ * A terminal with the options of the terminal view of the web UI, and with
+ * the keyboard modes of a session on Windows: the win32 input mode and the
+ * Kitty keyboard protocol. A terminal without them ignores their sequences.
+ */
 function newTerminal(cols: number, rows: number): Terminal {
   const terminal = new Terminal({
     cols,
@@ -105,9 +110,11 @@ function newTerminal(cols: number, rows: number): Terminal {
     scrollback: 5000,
     cursorBlink: false,
     allowProposedApi: true,
+    vtExtensions: { win32InputMode: true, kittyKeyboard: true },
   })
   terminal.loadAddon(new Unicode11Addon())
   terminal.unicode.activeVersion = '11'
+  limitRepeat(terminal)
   return terminal
 }
 
@@ -126,9 +133,21 @@ interface Core {
   buffers: { normal: Core['buffer']; alt: Core['buffer'] }
   coreService: {
     isCursorHidden: boolean
-    decPrivateModes: { cursorStyle?: string; cursorBlink?: boolean }
+    decPrivateModes: {
+      cursorStyle?: string
+      cursorBlink?: boolean
+      colorSchemeUpdates: boolean
+      win32InputMode: boolean
+    }
+    kittyKeyboard: {
+      flags: number
+      mainFlags: number
+      altFlags: number
+      mainStack: number[]
+      altStack: number[]
+    }
   }
-  coreMouseService: { activeEncoding: string }
+  mouseStateService: { activeEncoding: string }
   _inputHandler: {
     _curAttrData: {
       fg: number
@@ -203,10 +222,17 @@ function state(terminal: Terminal): unknown {
     lines,
     regions,
     modes: terminal.modes,
+    // The program hears of a change of the color scheme (DECSET 2031).
+    colorSchemeUpdates:
+      internals.coreService.decPrivateModes.colorSchemeUpdates,
+    // The keyboard modes: the win32 input mode (DECSET 9001), and the Kitty
+    // keyboard flags of the program, with the stack of each screen.
+    win32InputMode: internals.coreService.decPrivateModes.win32InputMode,
+    kitty: structuredClone(internals.coreService.kittyKeyboard),
     hidden: internals.coreService.isCursorHidden,
     shape: internals.coreService.decPrivateModes.cursorStyle,
     shapeBlink: internals.coreService.decPrivateModes.cursorBlink,
-    encoding: internals.coreMouseService.activeEncoding,
+    encoding: internals.mouseStateService.activeEncoding,
     blink: terminal.options.cursorBlink,
     convertEol: terminal.options.convertEol,
     attributes: [attributes.fg, attributes.bg, attributes.extended.ext],

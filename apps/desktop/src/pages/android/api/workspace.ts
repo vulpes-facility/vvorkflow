@@ -15,6 +15,13 @@ export interface Opened {
 
 export async function openProjects(path: string): Promise<Opened> {
   const workspace = await openWorkspace(path)
+  return loadProjects(workspace, new DraftBook(workspace.key, workspace.state))
+}
+
+export async function loadProjects(
+  workspace: Workspace,
+  drafts: DraftBook,
+): Promise<Opened> {
   const repositories = await Promise.allSettled(
     workspace.projects.map(openFolder),
   )
@@ -38,7 +45,7 @@ export async function openProjects(path: string): Promise<Opened> {
   return {
     workspace,
     trees,
-    drafts: new DraftBook(workspace.key, workspace.state),
+    drafts,
     unavailable,
   }
 }

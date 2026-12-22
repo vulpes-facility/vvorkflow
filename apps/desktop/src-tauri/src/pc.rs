@@ -131,9 +131,27 @@ impl Computers {
         {
             return Err("Disconnect from this PC first.".into());
         }
-        let mut pins = self.pins.lock().unwrap().clone();
-        pins.retain(|p| p.computer().id != id);
-        self.save(pins)
+        self.drafts(id)
+            .forget(|| async {
+                let mut pins = self.pins.lock().unwrap().clone();
+                pins.retain(|p| p.computer().id != id);
+                self.save(pins)
+            })
+            .await
+    }
+
+    /// The local backups of the workspaces of a PC.
+    fn drafts(&self, id: &str) -> Drafts {
+        Drafts::new(self.root.join("peer-workspaces"), id.to_owned())
+    }
+
+    /// The unsaved drafts that forgetting a PC deletes, for the question
+    /// before it. Deletes nothing.
+    pub async fn draft_count(&self, id: &str) -> Result<usize, String> {
+        let drafts = self.drafts(id);
+        tokio::task::spawn_blocking(move || drafts.count())
+            .await
+            .map_err(message)?
     }
 
     pub fn decide(&self, attempt: &str, approve: bool) -> Result<(), String> {
@@ -299,6 +317,7 @@ impl Computers {
                 | CreateSession(_)
                 | AttachSession(_)
                 | DetachSession(_)
+                | HideSession(_)
                 | WriteSession(_)
                 | ResizeSession(_)
                 | KillSession(_)
@@ -309,7 +328,7 @@ impl Computers {
             });
         }
         let (id, client) = self.current.lock().unwrap().clone().ok_or_else(offline)?;
-        Drafts::new(self.root.join("peer-workspaces"), id)
+        self.drafts(&id)
             .request(request, |r| client.request(r))
             .await
     }

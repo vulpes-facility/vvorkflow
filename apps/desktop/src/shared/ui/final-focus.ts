@@ -3,16 +3,16 @@ type FinalFocusFunction<Args extends unknown[]> = (
   ...args: Args
 ) => boolean | HTMLElement | null | void
 
-/** The popups of the UI kit that take the focus. */
-const popups =
-  '[data-slot="context-menu-content"], [data-slot="menubar-content"], [data-slot="dialog-content"]'
+// Two different context menus can close in the same frame. The popup
+// that received the last press owns focus, even after it unmounts.
+const popups = '[data-focus-owner]'
 
-/** The target of the last pointer press or key press of the user. */
-let lastInput: EventTarget | null = null
+let lastOwner: string | undefined
 
 if (typeof document !== 'undefined') {
   const record = (event: Event) => {
-    if (event.isTrusted) lastInput = event.target
+    if (event.isTrusted && event.target instanceof Element)
+      lastOwner = event.target.closest<HTMLElement>(popups)?.dataset.focusOwner
   }
   document.addEventListener('pointerdown', record, true)
   document.addEventListener('keydown', record, true)
@@ -33,28 +33,26 @@ if (typeof document !== 'undefined') {
  * inside it. A focus that the app moves while the popup closes, such as to a
  * row in the place of a removed row, does not stop the focus of `finalFocus`.
  *
- * @param slot The `data-slot` of the popup.
- * @returns For a function, a function that gives `false`, so that Base UI
- *   moves no focus, while the focus is on an element other than the body,
- *   and that element is in an open popup of the UI kit, or the last press
- *   of the user was outside each popup of `slot`. Otherwise it gives what
- *   `finalFocus` gives. A boolean or a ref is unchanged.
+ * @param owner The unique ID of the popup.
+ * @returns A function that leaves focus with the user or the next popup.
+ *   A boolean or a ref is unchanged.
  */
 export function keepMovedFocus<Args extends unknown[], Other>(
   finalFocus: FinalFocusFunction<Args> | Other,
-  slot: string,
+  owner: string,
 ): FinalFocusFunction<Args> | Other {
   if (typeof finalFocus !== 'function') return finalFocus
   const target = finalFocus as FinalFocusFunction<Args>
   return (...args: Args) => {
+    // A menu and its dialog can unmount in the same frame. Both see the
+    // body until Base UI runs their focus jobs. Only the last popup owns it.
+    if (lastOwner && lastOwner !== owner) return false
     const active = document.activeElement
     if (
       active instanceof HTMLElement &&
       active !== document.body &&
       active.isConnected &&
-      (active.closest(popups)?.hasAttribute('data-open') ||
-        (lastInput instanceof Element &&
-          !lastInput.closest(`[data-slot="${slot}"]`)))
+      (active.closest(popups)?.hasAttribute('data-open') || lastOwner !== owner)
     )
       return false
     return target(...args)

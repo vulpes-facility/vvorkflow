@@ -1,5 +1,19 @@
-import type { LucideIcon } from 'lucide-react'
+import {
+  Info,
+  RefreshCw,
+  TriangleAlert,
+  X,
+  type LucideIcon,
+} from 'lucide-react'
+import { useLayoutEffect, useRef } from 'react'
 import { cn } from '@/shared/lib'
+import {
+  IconButton,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/shared/ui'
+import type { Notice } from '../../model/notices'
 
 /** One item of the status bar. */
 export interface StatusItem {
@@ -14,23 +28,46 @@ export interface StatusItem {
   onClick?: () => void
 }
 
+/** The notice that the status bar shows; its level only orders the notices. */
+export type StatusNotice = Omit<Notice, 'level'>
+
 interface StatusBarProps {
   start?: StatusItem[]
   end?: StatusItem[]
+  notice?: StatusNotice
 }
 
-/** The bar under the editor area, with short facts about the workspace. */
-export function StatusBar({ start = [], end = [] }: StatusBarProps) {
+/**
+ * The bar under the editor area, with short facts about the workspace and
+ * the current notice. A notice never changes the layout: it takes only the
+ * free space of the bar (docs/conventions/design.md, "Notices").
+ */
+export function StatusBar({ start = [], end = [], notice }: StatusBarProps) {
+  const bar = useRef<HTMLElement>(null)
+  // A notice with too little room covers the items before it: hide each of
+  // them whole after each change of the items, the notice or the width.
+  useLayoutEffect(() => {
+    const footer = bar.current
+    if (!footer) return
+    const observer = new ResizeObserver(() => hideCovered(footer))
+    observer.observe(footer)
+    return () => observer.disconnect()
+  }, [])
+  useLayoutEffect(() => {
+    if (bar.current) hideCovered(bar.current)
+  })
   return (
     <footer
+      ref={bar}
       aria-label="Status"
       data-region="status-bar"
       // The top hairline is drawn over the items, so that they keep the full 24 px height.
       className="relative flex min-h-statusbar shrink-0 flex-wrap items-stretch justify-between bg-chrome px-1 text-xs text-chrome-foreground before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:z-10 before:h-px before:bg-hairline"
     >
       {/* In a narrow window the items wrap to more rows, so that no label is cut (WCAG 2.2 SC 1.4.10). */}
-      <div className="flex min-w-0 flex-wrap items-stretch">
+      <div className="flex min-w-0 flex-1 flex-wrap items-stretch">
         {start.map(renderItem)}
+        <NoticeSlot notice={notice} />
       </div>
       <div className="flex min-w-0 flex-wrap items-stretch">
         {end.map(renderItem)}
@@ -57,6 +94,7 @@ function renderItem(item: StatusItem) {
     return (
       <button
         key={item.id}
+        data-status-item
         type="button"
         title={item.description}
         onClick={item.onClick}
@@ -70,8 +108,115 @@ function renderItem(item: StatusItem) {
     )
   }
   return (
-    <span key={item.id} title={item.description} className={className}>
+    <span
+      key={item.id}
+      data-status-item
+      title={item.description}
+      className={className}
+    >
       {content}
     </span>
+  )
+}
+
+/**
+ * Hides each item under the notice whole, so that no label shows cut. The
+ * hidden items keep their place, so the layout stays, and they leave the
+ * focus order and the accessibility tree until the notice goes.
+ */
+function hideCovered(footer: HTMLElement) {
+  const notice = footer.querySelector('[data-notice]')?.getBoundingClientRect()
+  for (const item of footer.querySelectorAll<HTMLElement>(
+    '[data-status-item]',
+  )) {
+    const box = item.getBoundingClientRect()
+    const covered =
+      !!notice &&
+      box.right > notice.left + 0.5 &&
+      box.left < notice.right - 0.5 &&
+      box.bottom > notice.top + 0.5 &&
+      box.top < notice.bottom - 0.5
+    item.style.visibility = covered ? 'hidden' : ''
+  }
+}
+
+/**
+ * The free space after the last item of the start, on its row. Its size
+ * never counts in the layout of the bar, so a notice never adds a row. With
+ * too little space, the notice covers the items before it on its row, so
+ * that its icon and actions stay whole, and those items hide. The live
+ * regions stay in the page, so that a screen reader reads each new notice.
+ */
+function NoticeSlot({ notice }: { notice?: StatusNotice }) {
+  const info = notice?.tone === 'info'
+  const Icon = info ? Info : TriangleAlert
+  return (
+    <div
+      data-slot="status-notice"
+      className="flex min-w-0 grow basis-0 justify-end contain-inline-size"
+    >
+      <p role="alert" className="sr-only">
+        {notice && !info ? notice.message : ''}
+      </p>
+      <p role="status" className="sr-only">
+        {notice && info ? notice.message : ''}
+      </p>
+      {notice && (
+        // The text takes 24 px at least and its own width at most; the
+        // smallest notice is the icon and the actions.
+        <div
+          data-notice
+          className="relative grid h-statusbar w-full min-w-min shrink-0 grid-cols-[minmax(--spacing(6),max-content)_auto] items-center justify-start bg-chrome"
+        >
+          {/* The icon and the text are one button, also when the text has no room: its name and its tooltip, on hover and on keyboard focus, have all of the text. */}
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <button
+                  type="button"
+                  className={cn(
+                    'flex h-statusbar min-w-0 items-center gap-1.5 px-1 outline-none hover:bg-hover focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset',
+                    info ? 'text-chrome-foreground' : 'text-destructive',
+                  )}
+                />
+              }
+            >
+              <Icon
+                className="size-icon-sm shrink-0"
+                strokeWidth={1.75}
+                aria-hidden
+              />
+              <span className="truncate whitespace-nowrap">
+                {notice.message}
+              </span>
+            </TooltipTrigger>
+            <TooltipContent side="top" align="start" className="wrap-anywhere">
+              {notice.message}
+            </TooltipContent>
+          </Tooltip>
+          <div className="flex items-center">
+            {notice.action && (
+              <button
+                type="button"
+                onClick={notice.action.run}
+                className="flex h-statusbar min-w-6 shrink-0 items-center px-2 whitespace-nowrap outline-none hover:bg-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
+              >
+                {notice.action.label}
+              </button>
+            )}
+            {notice.retry && (
+              <IconButton
+                icon={RefreshCw}
+                label="Retry"
+                onClick={notice.retry}
+              />
+            )}
+            {notice.dismiss && (
+              <IconButton icon={X} label="Dismiss" onClick={notice.dismiss} />
+            )}
+          </div>
+        </div>
+      )}
+    </div>
   )
 }

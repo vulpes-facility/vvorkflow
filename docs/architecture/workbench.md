@@ -7,13 +7,30 @@
 **File > New window**, the palette command and the configurable `mod+Shift+N` shortcut open a native window.\
 The first window can restore the last workspace.\
 Each additional window starts on Welcome with the local engine.\
+The app MUST run one process for each settings folder and engine.\
+A second start of the app with the same settings folder MUST open a new window in the running app, as New window does, with the folders of its command line, and then stop.\
+When a window owns the workspace of its first folder, that window MUST get the focus instead, and no new window opens.\
+The running app MUST take the foreground only as the operating system allows, and MUST NOT press a key to take it, because a pressed key can end a composition of the IME in the window of another program.\
+On Windows, the second start lets the running app take the foreground, which works only when the second start can take it, for example when the program in the foreground started it.\
+Else Windows decides: it gives the app the foreground, for example when its foreground lock has run out, or it refuses, and the taskbar button of the window flashes while the program in the foreground keeps the keyboard focus (`apps/desktop/e2e-app/foreground.test.ts`).\
+An app with another settings folder, such as a test or a check build, runs alone, and so does a build with its own engine, such as another version or a debug build.\
+The running app listens beside the engine endpoint of the user, with the same checks of the user (`apps/desktop/src-tauri/src/instance.rs`).\
 The window owns its router, terminal stream, media listener, child browser views and workspace claim.\
+The claim holds the workspace of the window and the workspaces that it continues ([Terminals of a workspace](workspaces.md#terminals-of-a-workspace)).\
 The operating system menu sends actions to the focused window.\
+Each window hears only the events that the app core sends to it, such as a menu command, a new address of one of its browser pages and a change of the peers, and not the events of the other windows.\
 A second claim for the same engine and canonical workspace key MUST focus the first window.\
 Before writing a workspace file or backup, the app MUST reject a request for a workspace that another window owns on that engine.\
 This check also applies when **Add project to workspace** opens a save dialog before the new workspace has a claim.\
 Closing a window releases its claim and connections.\
-The engine keeps the running terminals.
+A close of tabs or of the window with unsaved edits asks one question at a time: a new question gets the answer Cancel for the open one, so that each question gets one answer.\
+Only the first answer to the open question acts: a second answer, such as a second click on Save, and an answer to a question that a new one replaced do nothing.\
+For the answer Save, a tab whose edits reached the disk since the question counts as saved, and a save that fails keeps its tab and the window open, with the error as a notice in the status bar.\
+The engine keeps the running terminals.\
+The title bar and the title of the native window, which the taskbar and the window switcher show, MUST show the name of the workspace of the window.\
+While the window restores its connection to the engine ([Protocol](protocol.md#protocol), rule 14), the status bar shows one notice, "Reconnecting…", from the first probe that does not reach the engine until a probe reaches it.\
+A first probe that reaches the engine shows no notice.\
+The notice follows the rule of the notices ([Design](../conventions/design.md), "Shell", item 8), so it never moves the layout.
 
 ## Commands and input
 
@@ -23,8 +40,16 @@ The workbench model MUST check that the command is available for the current tar
 A delayed palette selection MUST expire if the workspace or the target tab changes.
 A modal dialog MUST keep the commands of the window from changing the workbench behind it.
 
+One table in `apps/desktop/src/pages/workbench/model/shortcuts.ts` has the name and the key of each command of the workbench and of the editor, with the keys that the system and text fields keep.\
+Two commands MUST NOT have the same key on a platform, and a test checks each platform.\
+In a terminal, a key that the terminal gives to a program still goes to the program ([Terminal](../conventions/design.md#terminal)).\
+The menus, the palette, the tooltips, the editor, and Hotkeys read their keys from this table.\
+A command has one name: the menus, the palette, the buttons, and Hotkeys read it from this table, and no other list keeps a copy.\
+Only a command of a terminal profile or of a terminal session has a name of its own, from its profile or its title.
+
 A control MUST keep the input it owns.
 A key that an input method or another control handled MUST NOT trigger an application command.
+The [keyboard rule](#keyboard) gives the key of a keydown.
 Holding a key MAY repeat navigation or text input.
 It MUST NOT repeat a command that closes a tab or accepts a dialog.
 An editor, a terminal and the Explorer each have commands local to their focus and selection.
@@ -33,6 +58,44 @@ The end of a session, a file change and a workspace switch are separate events.
 They MUST NOT imply consent to discard edits or stop a running terminal.
 The API adapter sends requests to the engine.
 The engine MUST check the worktree boundary and the expected file revision independently of the UI.
+
+### Keyboard
+
+One rule gives the key of each keydown for the shortcuts of the workbench, the Hotkeys recorder and the keys of the terminal.\
+`shortcutKey` in `apps/desktop/src/pages/workbench/model/shortcuts.ts` has the rule.\
+CodeMirror reads its key bindings in the same order: the character first, and the position only when the character does not match.
+
+The W3C UI Events specification gives the attributes of the rule.\
+`key` is the character of the key in the current layout, and the specification uses it for shortcuts.\
+With Control held, `key` is the character without Control, with Shift and AltGr.\
+`code` is the physical position of the key, with the name of the key at that position on a US layout.\
+`getModifierState('AltGraph')` tells AltGr, and `isComposing` is true for the keys of an IME composition.\
+`keyCode` is a legacy attribute: on Windows, Chromium gives in it the virtual-key code of the current layout.\
+Only the win32 input records of a terminal use it ([Keys on Windows](terminals.md#keys-on-windows)).
+
+A shortcut follows the character that the current layout prints, as the native menus of macOS, Windows and GTK and CodeMirror do.\
+The position is only the fallback.
+
+1. A key of an IME composition (`isComposing`, or the key code 229) MUST NOT run a command or reach a program as a key.\
+   The IME owns its keys until the composition ends, as in the editors of each system.
+2. AltGr makes text, never a shortcut: a key with `getModifierState('AltGraph')`.\
+   Windows can give AltGr as Ctrl+Alt, also without the AltGraph state.\
+   Thus on Windows with Ctrl+Alt, only an ASCII character in `key` gives a key, and the position gives no key.\
+   Each key binding of the editor and of its search panel also checks the AltGraph state, because CodeMirror reads a Ctrl+Alt letter by its key code on macOS and Linux.
+3. A key of the number row (`Digit0` to `Digit9`) is its digit, also on a layout that needs Shift for the digits, such as French AZERTY.
+4. A key with one ASCII character in `key` is that character, with a letter in lower case.\
+   Thus a shortcut follows the letter that the layout prints, such as Z on German QWERTZ, and A, Z, W and the comma on French AZERTY.
+5. Another writing key (a letter, digit or punctuation position, such as `KeyA`, `Comma` or `Backquote`) is the US character of its position.\
+   This applies to a character of a layout that is not Latin, such as Hangul or Cyrillic, and to a dead key.\
+   Thus a layout that is not Latin keeps the shortcuts in their places.
+6. Each other key is its name, such as `F1`, `Enter` or `Insert`.
+
+`apps/desktop/tests/keyboard-layouts.test.ts` checks the rule with one layout for each class: Korean (not Latin, with an IME), English (US), English (US, international) with dead keys, German (AltGr text), French AZERTY (moved Latin letters) and Russian (not Latin, with no Latin letters).
+
+A key goes to the window, that is, to its shortcuts, to `F6` and to the keys of the menu bar, only when no control and no IME has it, no modal dialog is open, and the focus is not in a key recorder, a menu or an inert part.\
+An open menu keeps its keys, and on Windows and Linux, `F10` and `Alt` close it (see "Menus").\
+A terminal keeps each key that `terminalKeyTarget` does not give to the workbench.\
+`keyOwner` in `apps/desktop/src/pages/workbench/model/command-input.ts` has this rule.
 
 ## Command palette
 
@@ -43,7 +106,9 @@ The engine MUST check the worktree boundary and the expected file revision indep
    The arrow keys move in the list, Enter runs the command, and Escape closes the palette and gives the focus back.
 4. The palette follows the combobox pattern of the WAI-ARIA Authoring Practices, with `aria-activedescendant`, and the focus stays in the combobox.
 5. The workbench SHOULD use this palette for lists of choices.\
-   The language mode, file associations, terminal profiles, external terminal apps, Git worktrees and search scopes use it.
+   The language mode, file associations, terminal profiles, external terminal apps, Git worktrees and search scopes use it.\
+   In a list of choices, the choices whose name or alias is the text come first, and then the choices whose names contain each word of the text.\
+   The letter case does not count.
 6. The language indicator in the status bar and **Change language mode** open the same list for the active editor.\
    The user can search for a language by name, alias or extension.\
    **Automatic** shows the language from file associations or the filename.\
@@ -54,14 +119,14 @@ The engine MUST check the worktree boundary and the expected file revision indep
 1. The window has a menu bar with the commands of the window: on macOS, the menu bar of the system; on Windows and Linux, a menu bar at the start of the title bar, as the custom title bar of VS Code has.
 2. The menus and their items:
 
-   | Menu      | Items                                                                                                                                                                                                                                                                                                         |
-   | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-   | vvorkflow | macOS only: About vvorkflow, Settings… (`mod+,`), Check for updates…, Services, Hide vvorkflow, Hide others, Show all, Quit vvorkflow                                                                                                                                                                         |
-   | File      | New window (`mod+Shift+N`), New project… (`mod+N`), Open folder… (`mod+O`), Open workspace…, Add project to workspace…, New terminal (`mod+Shift+T`), New browser tab, Open in external terminal, Save (`mod+S`), Close tab (`mod+W`), and Close window (`Cmd+Shift+W`) on macOS; on Windows and Linux, also Settings… (`mod+,`) and Exit |
-   | Edit      | Undo, Redo, Cut, Copy, Paste, Select all, Find (`mod+F`)                                                                                                                                                                                                                                                      |
-   | View      | Command palette (`mod+Shift+P`), Explorer (`mod+Shift+E`), Search (`mod+Shift+F`), Toggle side bar (`mod+B`), Engine settings, and Full screen on macOS                                                                                                                                                              |
-   | Window    | macOS only: Minimize, Zoom, Close window                                                                                                                                                                                                                                                                      |
-   | Help      | Windows and Linux only: Check for updates…                                                                                                                                                                                                                                                                    |
+   | Menu      | Items                                                                                                                                                                                                                                                                                                                                                          |
+   | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | vvorkflow | macOS only: About vvorkflow, Settings (`mod+,`), Check for updates, Services, Hide vvorkflow, Hide others, Show all, Quit vvorkflow                                                                                                                                                                                                                            |
+   | File      | New window (`mod+Shift+N`), New project… (`mod+N`), Quick Open (`mod+P`), Open folder… (`mod+O`), Open workspace…, Add project to workspace…, New terminal (`mod+Shift+T`), New browser tab, Open in external terminal, Save (`mod+S`), Close tab (`mod+W`), and Close window (`Cmd+Shift+W`) on macOS; on Windows and Linux, also Settings (`mod+,`) and Exit |
+   | Edit      | Undo, Redo, Cut, Copy, Paste, Select all, Find (`mod+F`)                                                                                                                                                                                                                                                                                                       |
+   | View      | Command palette (`mod+Shift+P`), Show Explorer (`mod+Shift+E`), Show Search (`mod+Shift+F`), Show Source Control (`Ctrl+Shift+G`), Show Agents, Show Pager, Toggle side bar (`mod+B`), Toggle Markdown preview (`Ctrl+Shift+V`), Open Markdown preview to the side, Change language mode, Engine settings, and Full screen on macOS                            |
+   | Window    | macOS only: Minimize, Zoom, Close window                                                                                                                                                                                                                                                                                                                       |
+   | Help      | Windows and Linux only: Check for updates                                                                                                                                                                                                                                                                                                                      |
 
 3. One list of the web UI defines the menus.\
    Each item names a command of the window, which the command palette also runs, or an edit action of the system.\
@@ -70,19 +135,25 @@ The engine MUST check the worktree boundary and the expected file revision indep
    The shortcut of an item is its key equivalent, so the menu takes the key, and the app core sends the web UI the id of the command; Save, Close tab, and Find then act on the active tab, as their keys did.\
    The edit items are the items of the system, which act on the element of the focus in the webview.
 5. On Windows and Linux, the menu bar follows the menubar pattern of the WAI-ARIA Authoring Practices: `F10`, or `Alt` pressed and released alone, gives it the focus, the arrow keys move in it, and Escape gives the focus back.\
+   In an open menu, `F10` and `Alt` close the menu and give the focus back to the element where the menu opened, as in the menus of Windows and GTK.\
+   They do not give the focus to the menu bar.\
+   In the menu bar with no open menu, `F10` and `Alt` leave the menu bar and give the focus back to the element that had it before.\
+   On macOS, they do nothing in a menu, and `F6` does nothing in an open menu on each system.\
+   A terminal and a modal dialog keep `F10` and `Alt`, by the rule of the window keys in "Keyboard".\
    The shortcuts stay with the web UI, and the menus show them.\
    The edit items act on the element of the focus: Paste reads the clipboard through the Clipboard API, which the app core allows only for the webview `main`.
 
 ## Agents
 
 The Agents view and Settings share the result of `agent.list` for the connected engine.\
-Refresh in the Agents view requests the paths again.\
+**Refresh** in the header of the Agents view requests the programs, the user files and the usage reports again.\
 The engine checks absolute folders from PATH and common installation folders for `claude`, `codex` and `agy`.\
 It does not start a shell or run an agent to detect it.\
-The shortcut in Agents opens **Harnesses** in the existing Settings tab.\
+The Agents view shows the allowance of each agent and the instruction files that the agents read.\
+The user configures and starts agents in **Settings > Agents**.\
 The app stores the program and its arguments by engine and agent.\
 The app stores the argument line as entered and can read older lists of separate arguments.\
-Saving or resetting a command updates the Agents view without starting a terminal.\
+Saving or resetting a command updates the Agents view and Settings without starting a terminal.\
 A project file cannot change these commands.
 
 For each detected agent with its default command, the view also calls `agent.usage` on the active engine.\
@@ -93,9 +164,10 @@ A failed read keeps the previous in-memory result and marks it stale.\
 The window keeps each report in memory by engine and agent after the user leaves **Agents**.\
 The client marks the report stale at the first reset or after 15 minutes.\
 Returning to the view or the window refreshes expired reports.\
-The user can refresh one report or all paths and reports at any time.
+The user can refresh all reports at any time.
 
 - Codex reads [account limits](https://developers.openai.com/codex/app-server/) and optional lifetime tokens from a short-lived app server over standard input and output.\
+  The app server MUST run with plugins disabled so that a usage check cannot update a marketplace or replace a cached plugin.\
   A metered response supersedes the legacy single limit.\
   Other conversations use different servers, so this client cannot depend on their `account/rateLimits/updated` events.
 - Antigravity uses [`agy usage --json`](https://antigravity.google/docs/cli/commands/usage/).\
@@ -117,65 +189,131 @@ The app quotes the configured or detected executable for that shell, appends the
 The shell interprets the argument line.\
 Project files and workspace settings cannot supply that line or select the shell for this action.
 
-Codex uses the same **Start** action as the other harnesses.\
+Codex uses the same **Start** action as the other agents.\
+Until Codex detects vvorkflow directly, **Start** supplies `KITTY_WINDOW_ID=0` to the Codex process and its children for [inline images](terminals.md#inline-images).\
+The shell MUST keep its previous environment after Codex exits.
+Commands that the user types and plugin management commands do not get this hint.\
 The app MUST NOT override the Codex daemon settings.\
-The [mail plugin](mail.md) can register after the first prompt.\
+[Pager](mail.md) can register after the first prompt.\
 The engine uses the calling console when available and the conversation's working directory for detached hooks.
 
-The project files picker selects one open worktree.\
+The picker of the **Workspace** section selects one open worktree.\
 The view uses the watched Explorer directories for root instructions and known configuration folders.\
 It opens a selected file in the existing editor and keeps its unsaved edits.
 
-On the local engine, **User instructions** shows known Markdown files in the home folder and the Claude Code, Codex and Antigravity configuration folders.\
+On the local engine, the **User** section shows known Markdown files in the home folder and the Claude Code, Codex and Antigravity configuration folders.\
 These are candidates. The agent decides which files it loads.\
 The main webview opens a listed file of up to 1 MiB in a read-only editor tab.\
 The tab has no worktree and MUST stay out of saved workspace state.\
 The app MUST resolve the label against the current inventory and MUST NOT grant workspace access to the home folder.\
-Neither operation is available on the remote protocol.
+Neither operation is available on the remote protocol.\
+On a remote engine, the **User** section says that only the local engine shows user instructions.
 
-Each agent and **Mail plugin** start expanded.\
-A meter shows the percentage left for each period.\
-The refresh button sits beside the start button and spins during the request unless the user prefers reduced motion.\
-Usage details start collapsed and show reset times, the report source, token counts, cost and setup instructions when available.\
-The app keeps only their open or closed state in local webview storage.
+The **Allowance**, **Workspace** and **User** sections fold as a whole ([Side bar views](../conventions/design.md#side-bar-views)).\
+The meter for each period shows the percentage left and the local reset time.\
+The row of an agent opens its usage details in a popover: the status, the source, the engine, the update time, the token counts and the cost when available.\
+The view shows no setup text: **Settings > Plugins** shows the state of the usage sources and of Pager.
 
-**Mail plugin** shows each agent's registration and version.\
-For Claude Code and Codex, a cached version alone does not indicate an installation.\
-The previous `@vvorkflow` registration has its own label and removal command.\
-If both marketplaces have a registration, the user MUST resolve the conflict in the agent.
+On the local engine, **Settings > Plugins** shows the usage sources and the latest Claude Code report.\
+The app MUST change the Claude Code status line only with the user's consent in this section.\
+The dialog shows the file and the command before the user confirms.\
+The desktop resolves the server executable and the user settings path.\
+It accepts no path or command from the webview.\
+On Windows, the command starts the server from Windows PowerShell without a pipeline, so that the JSON input from Git Bash or PowerShell reaches the server unchanged.\
+It adds `statusLine` only when the field is absent and records the command and whether it created the file.\
+Removal MUST restore the previous state only if the record and the field still match.\
+Other edits MUST survive removal.\
+If a status line already exists, the app shows the command with `--passthrough` and leaves the file unchanged.\
+The command displays the model, context and available limits outside the IDE as well.\
+Only an authenticated workspace terminal can send a report to the local engine.
 
-Each row has one **Install** or **Uninstall** button.\
-Only a detected default command in a local workspace can run the [agent's plugin command](../../README.md#install-the-workspace-mail-plugin).\
-The button opens a new terminal at the projects root and sends the fixed command and Enter once.\
-The terminal uses the system shell and stays open for prompts and output.\
-Plugin management MUST NOT execute a command from a project or a custom agent setting, approve hooks or remove another registration.\
-The agent manages the marketplace and the plugin files.\
-While the view stays open, it checks the registration until it changes or 30 seconds elapse.\
-Closing the terminal or refreshing **Agents** also updates the inventory.
+The Settings dot summarizes plugin problems.\
+The icon for each affected agent shows the versions, the action and any affected sessions.\
+For the bundled Pager, the desktop queries Codex `hooks/list` with a temporary `CODEX_HOME`.\
+It includes only the verified Pager files, registration, relevant feature flags and the hook state for that registration.\
+It MUST NOT start this check with the user's plugin cache or marketplace sources.\
+The desktop removes the temporary folder when Codex and its child processes release it.\
+The desktop returns only a status to the webview.\
+It checks the default user configuration, which cannot confirm overrides in a specific running session.\
+The approval notice stays until Codex reports all six expected events exactly once with enabled and trusted hooks.\
+A hook that Codex reports as modified needs a new approval in `/hooks`.\
+Check again when the window gets focus or the user opens **Settings** or **Plugins**.\
+The app MUST NOT start Codex on a timer to check the hooks.\
+**Refresh plugins** also requests a check.\
+A failed check shows the reason and the action in `/hooks`.\
+The local mail inventory identifies the local Codex runs by public ID.\
+It does not record the plugin version at startup.\
+The app MUST explain this limit and recommend a restart only for sessions that predate a change of the registration or the version of Pager in Codex.\
+When the app sees such a change, it records the Codex runs that are alive at that moment in local webview storage.\
+When the change happened while the app was closed, or no record exists, it records the runs of the first session list that it reads.\
+If the session list is unavailable, the notice says that the app cannot tell which sessions to restart and gives the reason.\
+A run leaves the record when it ends.\
+A run that starts after the change never enters the record.\
+All windows share the record, and only a newer inventory can replace it.\
+Without a change, running sessions cause no notice.
 
-## Mail view
+**Pager** shows the registration and the version for each local agent.\
+A cache alone does not establish registration.\
+If two sources are active, resolve the conflict in the agent.\
+Only a detected default command in a local workspace can run the [install or uninstall command](../../README.md#install-the-pager-plugin).\
+Before installation, the desktop checks the [requirements in the IDE](../../crates/vvorkflow-server/mail/compatibility.json).\
+If the check fails, the app shows the error on hover and keyboard focus and keeps the terminal closed.\
+Uninstall does not require this check.
 
-1. **Mail** in the activity bar and **Show Mail** in the command palette open a read-only view.\
-   The view shows runs in all local workspaces and the runs advertised by direct peers.\
+The app starts a new terminal at the projects root and sends the fixed `vv plugin` command.\
+The CLI MUST request confirmation before it changes an installation.\
+It accepts only an operation and an agent name.\
+The agent CLI MUST use the same terminal for its prompts, output, errors and Ctrl+C.\
+The server executable includes the plugin files and builds a versioned local marketplace for Claude Code and Codex.\
+It verifies the files before use and refuses a different source with the same name.\
+A path in a different form for the same folder, such as `\\?\C:\...` on Windows, is the same source.\
+The Claude Code CLI disables the previous user registration and installs from the local folder.\
+Codex switches the registration in one configuration file write and retains other plugins, cached versions and hook approvals.\
+The Antigravity CLI disables `vvorkflow-mail` before it installs Pager from the local folder.\
+The user MUST review and approve the six `vpager` hooks in Codex `/hooks` after the switch from `vvorkflow-mail`.\
+An older or newer installed version can switch to the IDE version with the same command.\
+The app MUST NOT approve hooks or accept an installation source from a project.\
+While the view is open it checks for a change for up to 30 seconds.\
+Closing the terminal or selecting **Refresh** also updates the inventory.
+
+## Pager view
+
+1. **Pager** in the activity bar and **Show Pager** in the command palette open a read-only view.\
+   **Rooms** and **Agents** show the live state: the runs in all local workspaces, the runs advertised by direct peers, and their rooms.\
+   They also show each agent ledger and room log of the history index that has no live run or room, as ended.\
+   Thus the owner can read the history of an agent or a room after it ends.\
    The **Rooms** section stays visible when there are no rooms.\
-   Each row shows the room ID and a one-line description with an ellipsis if it overflows.\
-   Expanding a room shows the full description and its members, and filters the messages without changing membership.\
-   Collapsing the room restores the full roster and message list.\
-   Selecting a run filters the messages by its public ID.\
+   The details button of a room row opens its full description and its members in a popover.\
+   Selecting a room shows its room log in **Messages** and filters the agents by its members, without changing membership.\
+   Selecting an agent shows its ledger. With a selected room, the view filters the room log by the agent.\
+   When the selected ledger or room log has changes that the engine could not save, **Messages** starts with their count, such as "2 records were not saved".\
+   Selecting a room or an agent again clears the selection. Without a selection, **Messages** shows a hint.\
+   **Show older** reads the next page, only on an action of the user.\
+   A message opens a modal dialog with its full body and the delivery and the acknowledgment of each recipient.\
+   **Clear history** asks for a confirmation in a modal dialog, which names the scope and the engine, and then calls `mail.clear` for the room, the agent or the whole history that it named.\
+   When the selection or the engine changes, the dialog closes and clears nothing.\
    The view MUST show message bodies as plain text and MUST NOT acknowledge messages.
-2. The workbench uses `mail.read` with the workspace key on the app connection.\
-   Neither the agent CLI nor the engine-to-engine mail protocol provides this request.\
-   The response MUST omit credentials, retry keys, native conversation IDs and message bodies unrelated to the selected workspace.\
+2. The workbench reads the live state with `mail.read` on the app connection, and the messages with `mail.history`.\
+   The response of `mail.read` has no message, and it MUST omit credentials, retry keys and native conversation IDs.\
    This interface has the same trust boundary as the app connection.
-3. The engine records local and incoming messages when the inbox accepts them.\
-   It records outgoing peer mail on receipt of delivery confirmation.\
-   The engine keeps at most 256 recent deliveries in memory across all workspaces.\
-   This history survives acknowledgment and run exit, and ends with the engine.\
-   It MUST NOT be part of workspace backups.
-4. A read arms one `mail.changed` event on the app connection.\
-   A registration, membership, description or peer roster change or a delivery invalidates the snapshot.\
+3. A read of `mail.read` or `mail.history` arms one `mail.changed` event on the app connection.\
+   A registration, membership, description or peer roster change invalidates the snapshot, and so does each change of a history shard: a delivery, a failed delivery, an acknowledgment, a room record, a clear or an expiry.\
+   A read that changes no shard sends no event, so a read after the event does not start a loop.\
    The event contains no mail data.\
    The open view reads the next snapshot after a change or reconnection without polling.
+4. `mail.history` reads the [mail history](mail.md#history) of the engine for its owner.\
+   Without a target, it answers the index: each agent ledger and each room log, with no message body, and the count of its changes that the engine could not save in the last day ([History](mail.md#history), rule 5).\
+   With a target, an agent or a room, it answers one page of records, newest first, and the `nextCursor` of the next page.\
+   A page has 1–100 records, 50 by default. An expired or unknown cursor returns an error.\
+   A record of a message has the sender, each recipient with its delivery and its acknowledgment, the room, the reply reference and the body.\
+   A room log also has the joins, the leaves and the description changes.\
+   Each engine answers only for its own history. The app reads each connected engine on its own connection.
+5. `mail.clear` clears one agent ledger or room log, or without a target the whole history.\
+   It keeps each message that a recipient has not acknowledged or whose receipt is pending.\
+   It also keeps the rooms and the loss notice of each ledger, because the next registration of the agent needs them.\
+   A clear leaves no record.
+6. `mail.read`, `mail.history` and `mail.clear` require the `admin` grant.\
+   Neither the agent CLI nor the engine-to-engine mail protocol provides them.
 
 ## Settings
 
@@ -201,9 +339,9 @@ Closing the terminal or refreshing **Agents** also updates the inventory.
    | File associations                   | App                     | Built-in language detection                                                       |
    | Stop the local engine when idle     | App                     | Off                                                                               |
    | Screen reader mode of the terminals | App                     | Off                                                                               |
-   | Terminal profile                    | App, workspace, project | The default profile of the engine ([Profiles](terminals.md#profiles))                         |
+   | Terminal profile                    | App, workspace, project | The default profile of the engine ([Profiles](terminals.md#profiles))             |
    | External terminal                   | App                     | The default app of the operating system ([External terminal](#external-terminal)) |
-   | Git worktrees                       | App                     | `.worktrees` in the projects root, with no saved approvals                         |
+   | Git worktrees                       | App                     | `.worktrees` in the projects root, with no saved approvals                        |
    | Hotkeys                             | App                     | Built-in shortcuts for the platform                                               |
 
    A change applies at once, and stays after a new start.
@@ -246,14 +384,27 @@ The browser panel is a child webview of Tauri 2 multiwebview, with the `unstable
 
 1. A browser tab is a tab of the editor area, which the command New browser tab opens.\
    It has an address bar, with the address, Back, Forward, and Reload, and under it the page: a child webview of the window, which the app core places over the area of the tab.
-2. A webview stays over the web UI, so the app core hides the page while its tab does not show, and while a dialog or a menu of the window is open.
+2. A webview stays over the web UI, so the app core hides the page while its tab does not show, and while a layer of the window covers the page: a dialog, a menu, a list, a popover, a tooltip, or the drawer of a narrow window whose box overlaps the box of the page.\
+   A layer at the side of the page, such as the tooltip of the activity bar, leaves the page shown, and a layer that moves into or out of the page, as a popup does when it gets its place, changes the cover.\
+   A tab that does not show reads no layout of its area and watches nothing until it shows again.\
+   The tab that shows reads its area at most once a frame after the web UI changes.
 3. The address is a URL with `http` or `https`.\
    A text with no scheme gets `http` for `localhost`, `127.0.0.1`, and `[::1]`, and `https` for each other host.\
-   The app core refuses each other scheme, also for a navigation in the page, because the system gives another scheme to another app.
+   One navigation boundary applies to the first address of a page, the address bar, a link, a redirect, and a new window: a web page with `http` or `https` and a host, outside the app.\
+   The app core refuses each other scheme, because the system gives another scheme to another app.\
+   It also refuses the origin of the web UI, and each scheme that the app serves (`tauri`, `ipc`, `asset`, `isolation`, and `vvfile`) in each form of its host, with any case, port, or final dot, so that a page never shares the origin of the web UI.\
+   A page opens no new window: when the address of the new window is in the boundary, it opens in the page.
 4. The page gets no permission of the app: each capability names only the webview `main` of the web UI, and not the window, whose capabilities each webview in it would get.\
    The scheme `vvfile` answers only the webview `main`, so a page cannot read a file of a worktree.
 5. The app core tells the web UI each new address of a page, and the address bar shows it.\
+   As in Chrome and Firefox, the address bar keeps what the user types: an address of the page that comes during an edit waits for the end of the edit.\
+   Escape, a focus that leaves the field, and an address that opens end the edit, and the address bar then shows the address of the page.\
+   A refused address stays with its error until Escape or a change, so that its warning mark can tell why.\
    The close of a tab closes its page.
+6. A tab that comes back with its workspace opens its page when the tab first shows, as a browser restores its tabs.\
+   Thus a tab that does not show loads no page.\
+   The requests of a page go to the app core one after another, so the close of a tab closes its page also after an open that has not ended.\
+   While a request has not ended, Enter in the address bar does nothing.
 
 Status: the search (`crates/vvorkflow-engine/src/search.rs`, `apps/desktop/src/pages/workbench/ui/search/`) the command palette (`apps/desktop/src/pages/workbench/ui/command-palette/`), the settings (`apps/desktop/src-tauri/src/settings.rs`, `apps/desktop/src/pages/workbench/ui/settings/`), and the browser panel (`apps/desktop/src-tauri/src/browser.rs`, `apps/desktop/src/pages/workbench/ui/browser/`) are done (M7).\
 The `app` and `app-windows` jobs of CI check on Linux and Windows that a page of the browser panel has the size of the area of its tab, and hides while the command palette is open; on Linux, Tauri 2.13 places the pages at their bounds.\

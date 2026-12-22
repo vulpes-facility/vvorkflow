@@ -28,6 +28,15 @@ export const Pair: Story = {
   globals: { colorScheme: 'light' },
 }
 export const Computers: Story = {}
+/** The question before Studio Mac goes, with its unsaved drafts. */
+export const ComputersForget: Story = {
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(
+      await canvas.findByRole('button', { name: 'Forget Studio Mac' }),
+    )
+    await canvas.findByText(/unsaved drafts/)
+  },
+}
 export const Workspaces: Story = {
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(
@@ -69,3 +78,14 @@ export const Terminal: Story = {
     />
   ),
 }
+
+// The same screens in landscape (`docs/conventions/design.md`, "Android"),
+// which the screen capture shows at the size of a phone on its side.
+export const PairLandscape: Story = { ...Pair }
+export const ComputersLandscape: Story = { ...Computers }
+export const ComputersForgetLandscape: Story = { ...ComputersForget }
+export const WorkspacesLandscape: Story = { ...Workspaces }
+export const FilesLandscape: Story = { ...Files }
+export const EditorLandscape: Story = { ...Editor }
+export const ReadOnlyLandscape: Story = { ...ReadOnly }
+export const TerminalLandscape: Story = { ...Terminal }

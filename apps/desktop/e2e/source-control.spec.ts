@@ -9,6 +9,67 @@ declare global {
 const story =
   '/iframe.html?id=screens-workbench--source-control&viewMode=story&globals=a11y.manual:!true'
 
+// Each section of the side bar folds as a whole, with one header
+// (docs/conventions/design.md, "Side bar views").
+test('the sections of Source Control fold as a whole, and Graph opens the history', async ({
+  page,
+}) => {
+  await page.goto(story)
+  await page.getByRole('tab', { name: 'Source Control' }).click()
+  const side = page.getByRole('tabpanel', { name: 'Source Control' })
+  const staged = side.getByRole('button', { name: /^Staged Changes/ })
+  const changes = side.getByRole('button', { name: /^Changes/ })
+  const history = side.getByRole('button', { name: 'Recent Commits' })
+  const diff = side.getByRole('button', { name: 'Working diff scratch.md' })
+  const commit = side.getByRole('button', { name: /Add the job queue/ })
+  await expect(staged).toContainText('0')
+  await expect(changes).toContainText('1')
+  await changes.click()
+  await expect(changes).toHaveAttribute('aria-expanded', 'false')
+  await expect(diff).toHaveCount(0)
+  await expect(staged).toHaveAttribute('aria-expanded', 'true')
+  await changes.press('Enter')
+  await expect(diff).toBeVisible()
+  await history.click()
+  await expect(history).toHaveAttribute('aria-expanded', 'false')
+  await expect(commit).toHaveCount(0)
+  await side.getByRole('button', { name: 'Graph', exact: true }).click()
+  const graph = side.getByRole('button', { name: 'Commit graph' })
+  await expect(graph).toHaveAttribute('aria-expanded', 'true')
+  await expect(commit).toBeVisible()
+})
+
+test('a section header of Source Control and of Pager is the same as one of Agents', async ({
+  page,
+}) => {
+  const header = (name: string | RegExp) =>
+    page.getByRole('button', { name }).evaluate((button) => {
+      const style = getComputedStyle(button)
+      return {
+        height: button.getBoundingClientRect().height,
+        weight: style.fontWeight,
+        padding: style.paddingLeft,
+        size: style.fontSize,
+      }
+    })
+  await page.goto(
+    '/iframe.html?id=screens-workbench--agents&viewMode=story&globals=a11y.manual:!true',
+  )
+  await page.getByRole('tab', { name: 'Agents' }).click()
+  const agents = await header('Allowance')
+  await page.goto(story)
+  await page.getByRole('tab', { name: 'Source Control' }).click()
+  expect(await header(/^Staged Changes/)).toEqual(agents)
+  expect(await header(/^Changes/)).toEqual(agents)
+  expect(await header('Recent Commits')).toEqual(agents)
+  await page.goto(
+    '/iframe.html?id=screens-workbench--pager&viewMode=story&globals=a11y.manual:!true',
+  )
+  await page.getByRole('tab', { name: 'Pager' }).click()
+  expect(await header(/^Rooms/)).toEqual(agents)
+  expect(await header(/^Messages/)).toEqual(agents)
+})
+
 test('Source Control separates staged changes and requires a confirmed commit', async ({
   page,
 }) => {
@@ -107,13 +168,16 @@ test('recent commits open read-only comparisons beside the editable file', async
   await expect(entry).not.toContainText('\u00b7')
   await expect(entry.locator('time')).toBeVisible()
   await entry.click()
-  const compare = side.getByRole('button', {
+  const compare = page.getByRole('dialog').getByRole('button', {
     name: 'Compare scratch.md at a1b2c3d4',
   })
+  // A file closes the dialog and opens its comparison.
   await compare.click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(page.locator('[data-diff-host]:visible')).toContainText(
     'committed text',
   )
+  await entry.click()
   await compare.click()
   await expect(
     page.getByRole('tab', { name: /scratch.md .*a1b2c3d4/ }),
@@ -122,6 +186,50 @@ test('recent commits open read-only comparisons beside the editable file', async
     side.getByRole('button', { name: 'Stage scratch.md' }),
   ).toBeVisible()
   await expect(page.getByRole('dialog')).not.toBeVisible()
+})
+
+test('a commit opens its details in a modal dialog, and the list does not move', async ({
+  page,
+}) => {
+  await page.goto(story)
+  await page.getByRole('tab', { name: 'Source Control' }).click()
+  const side = page.getByRole('tabpanel', { name: 'Source Control' })
+  // The side bar, also while the dialog hides it from assistive technology.
+  const rows = () =>
+    page.locator('[data-region="side-bar"]').evaluate((panel) =>
+      [...panel.querySelectorAll('h3, button')].map((element) => {
+        const { x, y, width, height } = element.getBoundingClientRect()
+        return [x, y, width, height]
+      }),
+    )
+  const entry = side.getByRole('button', { name: /Add the job queue/ })
+  await expect(entry).toBeVisible()
+  // A row opens a dialog, and does not fold out.
+  await expect(entry).toHaveAttribute('aria-haspopup', 'dialog')
+  const before = await rows()
+  await entry.press('Enter')
+  const dialog = page.getByRole('dialog', { name: 'Commit details' })
+  await expect(dialog).toContainText(
+    'Add the job queue\n\nThe queue runs one job at a time.\nA failed job runs again until it has used all its attempts.',
+    { useInnerText: true },
+  )
+  await expect(dialog).toContainText('Commit' + 'a1b2c3d4'.repeat(5))
+  await expect(dialog).toContainText('AuthorAlex Kim')
+  await expect(dialog).toContainText('Rangebbbbbbbb..a1b2c3d4')
+  await expect(dialog).not.toContainText('Merge of')
+  await expect(
+    dialog.getByRole('region', { name: 'Changed files' }).getByRole('button'),
+  ).toHaveText(['scratch.md'])
+  expect(await rows()).toEqual(before)
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await expect(entry).toBeFocused()
+
+  await side
+    .getByRole('button', { name: /Merge 'retry' into the queue/ })
+    .click()
+  await expect(dialog).toContainText('Merge ofa1b2c3d4, dddddddd')
+  await expect(dialog).toContainText('Rangea1b2c3d4..c0ffee00')
 })
 
 test('the file menu and Source Control keep distinct diff tabs for one path', async ({
@@ -162,7 +270,7 @@ test('line attribution follows the cursor, marks edits and never enters saved te
   await page.goto(story)
   await page.getByRole('treeitem', { name: /^scratch\.md/ }).press('Enter')
   const editor = page.locator('.cm-content[contenteditable=true]')
-  const note = editor.locator('.cm-line-blame')
+  const note = page.locator('.cm-line-blame')
   await expect(note).toContainText('Author 1')
   await expect(note).toContainText('a1b2c3d4')
   await expect(note).toContainText('On feat/terminal-tabs')
@@ -224,6 +332,27 @@ test('line annotation and gutter open read-only history and live changes', async
   await expect(page.locator('[data-diff-host]:visible')).toBeVisible()
 })
 
+test('the line history marks the commit of the line, whose details open over it', async ({
+  page,
+}) => {
+  await page.goto(story)
+  await page.getByRole('treeitem', { name: /^scratch\.md/ }).press('Enter')
+  await page.locator('.cm-line-blame').click()
+  const history = page.getByRole('dialog', { name: 'scratch.md' })
+  const current = history.locator('[aria-current="true"]')
+  await expect(current).toHaveCount(1)
+  await expect(current).toContainText('Add the job queue')
+  await current.click()
+  const details = page.getByRole('dialog', { name: 'Commit details' })
+  await expect(details).toContainText('The queue runs one job at a time.')
+  // A file closes both dialogs and opens its comparison.
+  await details.getByRole('button', { name: /Compare scratch/ }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.locator('[data-diff-host]:visible')).toContainText(
+    'committed text',
+  )
+})
+
 test('graph compares two commits without checking either out', async ({
   page,
 }) => {
@@ -231,10 +360,15 @@ test('graph compares two commits without checking either out', async ({
   await page.getByRole('tab', { name: 'Source Control' }).click()
   const side = page.getByRole('tabpanel', { name: 'Source Control' })
   await side.getByRole('button', { name: 'Graph', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Commit details' })
   await side.getByRole('button', { name: /Initial queue/ }).click()
-  await side.getByText('Set as comparison base').click()
+  await dialog.getByRole('button', { name: 'Set as comparison base' }).click()
+  await expect(dialog).toContainText('(comparison base)')
+  await page.keyboard.press('Escape')
+  await expect(side.getByText('Clear comparison base bbbbbbbb')).toBeVisible()
   await side.getByRole('button', { name: /Add the job queue/ }).click()
-  await side.getByRole('button', { name: /Compare scratch/ }).click()
+  await expect(dialog).toContainText('Rangebbbbbbbb..a1b2c3d4')
+  await dialog.getByRole('button', { name: /Compare scratch/ }).click()
   await expect(
     page.getByRole('tab', { name: /bbbbbbbb → a1b2c3d4/ }),
   ).toBeVisible()

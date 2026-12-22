@@ -8,9 +8,8 @@ import {
 import type { Platform } from '@/shared/lib'
 import type { CommandEntry } from './menus'
 import { dispatchCommand, type Command } from './commands'
-import { commandKey, hasModal } from './command-input'
+import { hasModal, windowKey } from './command-input'
 import { chord, normalize } from './shortcuts'
-import { terminalKeyTarget } from './terminal-keys'
 
 /** All window inputs resolve the id against the last committed command table.
  * Discard delayed requests when their workspace or active panel changes. */
@@ -37,25 +36,24 @@ export function useWorkbenchCommands(
     const state = current.current
     if (state) dispatchCommand(state.table, id, state.blocked || hasModal())
   }, [])
-  const action = (id: string) => () => {
-    const state = current.current
-    if (state && state.panel === panel && state.workspace === workspace)
-      runCommand(id)
-  }
+  // An action keeps its identity while the active panel and the workspace
+  // stay, so that a tab that reads it renders again only when they change.
+  const action = useCallback(
+    (id: string) => () => {
+      const state = current.current
+      if (state && state.panel === panel && state.workspace === workspace)
+        runCommand(id)
+    },
+    [panel, workspace, runCommand],
+  )
   const commands: Command[] = table.flatMap((entry) =>
     entry.run ? [{ ...entry, run: action(entry.id) }] : [],
   )
 
   const press = useEffectEvent((event: KeyboardEvent) => {
-    if (!commandKey(event, true) || blocked || hasModal()) return
+    if (blocked || !windowKey(event, platform, true)) return
     const target = event.target instanceof Element ? event.target : null
-    if (target?.closest('[data-record-key], [role=menu], [inert]')) return
     const mac = platform === 'macos'
-    if (
-      target?.closest('.xterm') &&
-      terminalKeyTarget(event, mac) !== 'workbench'
-    )
-      return
     const key = chord(event, platform)
     const palette =
       event.key === 'F1' &&
@@ -74,9 +72,14 @@ export function useWorkbenchCommands(
       target?.closest('input,textarea,select,[contenteditable=true]') &&
       !target.closest('.cm-content,.xterm') &&
       (entry.id.startsWith('markdown-') ||
-        ['find', 'save', 'language-mode', 'go-to-line', 'go-back'].includes(
-          entry.id,
-        ))
+        [
+          'find',
+          'save',
+          'language-mode',
+          'go-to-line',
+          'go-back',
+          'line-history',
+        ].includes(entry.id))
     )
       return
     if (target?.closest('.cm-editor') && ['save', 'find'].includes(entry.id))

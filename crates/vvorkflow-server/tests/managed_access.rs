@@ -1,9 +1,16 @@
 //! A desktop-managed daemon with its own home, identity and runtime.
 //! Windows Credential Manager does not use HOME, so never use it in this test.
 #![cfg(unix)]
+mod support;
+
+use socket2::{Domain, Socket, Type};
 use std::{
     path::{Path, PathBuf},
     process::{Child, Command},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU16, Ordering},
+    },
     time::Duration,
 };
 use tokio::{
@@ -67,6 +74,45 @@ async fn read(ep: &Endpoint) -> access::State {
     access::settings(ep, Action::Read).await.unwrap()
 }
 
+/// The ports of the machines of these tests: below the ephemeral ports of
+/// Linux (from 32768) and macOS (from 49152), so the kernel never gives one
+/// as the local port of a connection or of a bind to port 0.
+const MACHINE_PORTS: std::ops::Range<u16> = 20000..32768;
+
+/// The fixed ports of vvorkflow and its tools, which a machine never takes:
+/// the WebDriver of the app tests, the dev servers of Vite and Storybook,
+/// the remote engine and the direct access of the documents, the remote
+/// debugging of WebView2, and the SSH tunnel of CI.
+const KNOWN_PORTS: [u16; 8] = [4444, 5173, 6006, 7878, 7879, 9222, 17878, 17879];
+
+/// A port on 127.0.0.1 for a machine, which can stop and start to listen on
+/// it again: a port of `MACHINE_PORTS` that no other machine of this
+/// process got, and that no program on this computer uses. A bind without
+/// SO_REUSEADDR proves it free, as it fails while any socket uses the port,
+/// also a listener on all addresses; the next port is tried then. The bind
+/// does not listen, so it reaches no service.
+fn machine_port() -> u16 {
+    static PICKED: AtomicU16 = AtomicU16::new(0);
+    let span = MACHINE_PORTS.end - MACHINE_PORTS.start;
+    // Each test process starts at a place of its own.
+    let start = u16::try_from(std::process::id() % u32::from(span)).unwrap();
+    for _ in 0..span {
+        let next = PICKED.fetch_add(1, Ordering::Relaxed) % span;
+        let port = MACHINE_PORTS.start + (start + next) % span;
+        if KNOWN_PORTS.contains(&port) {
+            continue;
+        }
+        let socket = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
+        if socket
+            .bind(&std::net::SocketAddr::from(([127, 0, 0, 1], port)).into())
+            .is_ok()
+        {
+            return port;
+        }
+    }
+    panic!("No port for a machine is free");
+}
+
 struct Machine {
     program: PathBuf,
     server: Option<Server>,
@@ -102,11 +148,9 @@ impl Machine {
             .await
             .is_err()
         );
-        let address = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .to_string();
+        // A legacy engine of a test gives this address back and binds it
+        // again, so no other test may take its port in between.
+        let address = format!("127.0.0.1:{}", machine_port());
         let state = access::settings(
             &ep,
             Action::Bind {
@@ -301,20 +345,27 @@ async fn release_fixture() {
     .unwrap();
 }
 
+// The fixture runs from a copy with the name of the server, so it publishes
+// the mail CLI path as an installed release does.
+fn release_program(home: &Path, release: &str) -> PathBuf {
+    home.join(release).join("vvorkflow-server")
+}
+
 async fn upgrade(pc: &mut Machine, release: &str) -> (Endpoint, Server) {
     let home = pc._home.path();
-    let server = Server(
-        Command::new(std::env::current_exe().unwrap())
+    let program = release_program(home, release);
+    std::fs::create_dir(program.parent().unwrap()).unwrap();
+    std::fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
+    let server = Server(support::start_copy(
+        Command::new(&program)
             .args(["--exact", "release_fixture"])
             .env_clear()
             .env("VVORKFLOW_TEST_RELEASE", release)
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", home)
             .env("XDG_RUNTIME_DIR", home)
-            .env("VVORKFLOW_ROOT", home.join("projects"))
-            .spawn()
-            .unwrap(),
-    );
+            .env("VVORKFLOW_ROOT", home.join("projects")),
+    ));
     let next = pc.ep.of_version(release);
     let old = std::mem::replace(&mut pc.ep, next);
     let previous = pc.server.replace(server).unwrap();
@@ -393,7 +444,13 @@ async fn a_lower_release_cannot_take_back_a_newer_engines_listener() {
     let mut pc = Machine::start().await;
     let (_, mut first) = upgrade(&mut pc, "1.10.0-d12").await;
     retired(&mut first).await;
+    let mail_cli = pc.ep.folder().join("mail-cli");
+    let primary = release_program(pc._home.path(), "1.10.0-d12");
+    let published = || PathBuf::from(std::fs::read_to_string(&mail_cli).unwrap().trim_end());
+    assert_eq!(published(), primary);
     let (active, _newer) = upgrade(&mut pc, "1.9.0-d12").await;
+    // Only the primary engine names the CLI for the hooks.
+    assert_eq!(published(), primary);
     assert!(!read(&pc.ep).await.managed);
     assert!(read(&pc.ep).await.address.is_none());
     assert!(
@@ -404,6 +461,155 @@ async fn a_lower_release_cannot_take_back_a_newer_engines_listener() {
     assert_eq!(read(&active).await.address.as_ref(), Some(&pc.address));
     retired(pc.server.as_mut().unwrap()).await;
     assert_eq!(read(&active).await.address.as_ref(), Some(&pc.address));
+}
+
+// A desktop engine of a release from before the saved choice: it reports
+// only the address where it listens, and stops or starts to listen when the
+// app asks. It refuses each other request, as an engine with sessions does.
+struct Legacy {
+    port: Arc<Mutex<Option<std::net::TcpListener>>>,
+    asked: Arc<Mutex<Vec<Option<String>>>>,
+}
+
+impl Legacy {
+    fn start(pc: &Machine) -> Legacy {
+        use futures_util::{SinkExt, StreamExt};
+        use tokio_tungstenite::{accept_async, tungstenite::Message};
+        let held = std::net::TcpListener::bind(&pc.address).unwrap();
+        let legacy = Legacy {
+            port: Arc::new(Mutex::new(Some(held))),
+            asked: Arc::default(),
+        };
+        let root = pc._home.path().join("projects").canonicalize().unwrap();
+        let mut listener = pc.ep.of_version("0.0.1").bind().unwrap();
+        let (port, asked) = (legacy.port.clone(), legacy.asked.clone());
+        tokio::spawn(async move {
+            while let Ok(stream) = listener.accept().await {
+                let (port, asked, root) = (port.clone(), asked.clone(), root.clone());
+                tokio::spawn(async move {
+                    let Ok(mut ws) = accept_async(stream).await else {
+                        return;
+                    };
+                    while let Some(Ok(Message::Text(text))) = ws.next().await {
+                        let message: serde_json::Value = serde_json::from_str(&text).unwrap();
+                        let answer = if let Some(action) = message.get("Settings") {
+                            let mut held = port.lock().unwrap();
+                            if action["action"] == "bind" {
+                                let address = action["address"].as_str().map(str::to_owned);
+                                asked.lock().unwrap().push(address.clone());
+                                held.take();
+                                *held = address.map(|a| std::net::TcpListener::bind(a).unwrap());
+                            }
+                            let address = held
+                                .as_ref()
+                                .map(|port| port.local_addr().unwrap().to_string());
+                            serde_json::json!({"Ok": {"address": address, "addresses": [],
+                                "devices": [], "managed": true, "problem": null}})
+                        } else if message["method"] == "hello" {
+                            let welcome =
+                                serde_json::json!({"protocol": PROTOCOL_VERSION, "root": root});
+                            serde_json::json!({"id": message["id"], "result": welcome})
+                        } else {
+                            let refused = serde_json::json!({"code": "failedPrecondition",
+                                "message": "A session is still running."});
+                            serde_json::json!({"id": message["id"], "error": refused})
+                        };
+                        if ws.send(Message::text(answer.to_string())).await.is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        legacy
+    }
+
+    fn asked(&self) -> Vec<Option<String>> {
+        self.asked.lock().unwrap().clone()
+    }
+
+    fn listening(&self) -> bool {
+        self.port.lock().unwrap().is_some()
+    }
+}
+
+// The engine of a new release waits while a legacy engine keeps the saved
+// address. An explicit change of the owner takes it at once.
+/// The ports that the kernel gives as the local port of a connection or of
+/// a bind to port 0.
+fn ephemeral_ports() -> std::ops::RangeInclusive<u16> {
+    #[cfg(target_os = "linux")]
+    let text = std::fs::read_to_string("/proc/sys/net/ipv4/ip_local_port_range").unwrap();
+    #[cfg(target_os = "macos")]
+    let text = String::from_utf8(
+        Command::new("sysctl")
+            .args([
+                "-n",
+                "net.inet.ip.portrange.first",
+                "net.inet.ip.portrange.last",
+            ])
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    let mut ports = text.split_whitespace().map(|port| port.parse().unwrap());
+    ports.next().unwrap()..=ports.next().unwrap()
+}
+
+// A machine stops and starts to listen on its address, for example when a
+// legacy engine gives it back after a failed change. Its port stays free in
+// between: the kernel never gives it to a connection or to a bind to port 0
+// of another test.
+#[tokio::test]
+async fn a_machine_listens_on_a_port_that_the_kernel_never_assigns() {
+    let pc = Machine::start().await;
+    let port: u16 = pc.address.rsplit_once(':').unwrap().1.parse().unwrap();
+    let ephemeral = ephemeral_ports();
+    assert!(
+        !ephemeral.contains(&port),
+        "The port {port} is one of the ephemeral ports {ephemeral:?}"
+    );
+}
+
+async fn waiting_for_a_legacy_engine() -> (Machine, Legacy) {
+    let mut pc = Machine::start().await;
+    pc.server.take();
+    let legacy = Legacy::start(&pc);
+    pc.restart().await;
+    let state = read(&pc.ep).await;
+    assert!(state.retrying && state.address.is_none());
+    (pc, legacy)
+}
+
+#[tokio::test]
+async fn an_explicit_change_takes_the_address_of_a_legacy_engine() {
+    let (pc, legacy) = waiting_for_a_legacy_engine().await;
+    let address = Some(pc.address.clone());
+    let state = access::settings(&pc.ep, Action::Bind { address })
+        .await
+        .unwrap();
+    assert_eq!(state.address.as_ref(), Some(&pc.address));
+    assert!(!state.retrying && state.problem.is_none());
+    assert_eq!(legacy.asked(), [None]);
+    assert!(!legacy.listening());
+}
+
+#[tokio::test]
+async fn a_failed_change_gives_the_address_back_to_the_legacy_engine() {
+    let (pc, legacy) = waiting_for_a_legacy_engine().await;
+    // No computer has an address of TEST-NET-1 (RFC 5737).
+    let address = Some("192.0.2.1:7879".to_owned());
+    assert!(
+        access::settings(&pc.ep, Action::Bind { address })
+            .await
+            .is_err()
+    );
+    assert_eq!(legacy.asked(), [None, Some(pc.address.clone())]);
+    assert!(legacy.listening());
+    let state = read(&pc.ep).await;
+    assert!(state.retrying && state.address.is_none());
+    assert_eq!(state.preferred_address.as_ref(), Some(&pc.address));
 }
 
 #[tokio::test]
@@ -459,7 +665,7 @@ async fn a_new_primary_takes_the_port_and_reaches_each_older_terminal_directly()
         assert_eq!(read(&pc.ep).await.address, Some(pc.address.clone()));
         let latest = peer.to(&pc);
         let (send, mut stream) = tokio::sync::mpsc::unbounded_channel();
-        latest.stream(move |event| {
+        latest.stream(move |event: Vec<u8>| {
             let _ = send.send(event);
         });
         let newest = session(latest.request(create_terminal()).await.unwrap());
@@ -481,7 +687,7 @@ async fn a_new_primary_takes_the_port_and_reaches_each_older_terminal_directly()
         latest.request(Request::KillSession(middle)).await.unwrap();
         retired(&mut previous).await;
         latest
-            .request(Request::AttachSession(old.clone()))
+            .request(Request::AttachSession(old.clone().into()))
             .await
             .unwrap();
         loop {
@@ -514,7 +720,7 @@ async fn a_new_primary_takes_the_port_and_reaches_each_older_terminal_directly()
         while !String::from_utf8_lossy(&output).contains("vvprimary") {
             let frame = stream.recv().await.unwrap();
             latest.ack(frame.len());
-            if let Some(vvorkflow_protocol::Frame::Output { session, bytes }) =
+            if let Some(vvorkflow_protocol::Frame::Output { session, bytes, .. }) =
                 vvorkflow_protocol::Frame::decode(&frame)
             {
                 assert_eq!(session, old.session);
@@ -708,13 +914,9 @@ async fn pairing_configures_one_mail_link_and_both_owners_can_stop_it() {
         let b = Machine::start().await;
         exchange(&a, &b, true).await;
         let (left, right) = tokio::join!(a.register("development"), b.register("review"));
-        let runs = |workspace: &str| {
-            Request::ReadMail(vvorkflow_protocol::ReadMail {
-                workspace: workspace.into(),
-            })
-        };
-        for (client, key) in [(&left.0, "development"), (&right.0, "review")] {
-            while client.request(runs(key)).await.unwrap()["runs"]
+        let runs = || Request::ReadMail(vvorkflow_protocol::ReadMail {});
+        for client in [&left.0, &right.0] {
+            while client.request(runs()).await.unwrap()["runs"]
                 .as_array()
                 .unwrap()
                 .is_empty()
@@ -730,9 +932,9 @@ async fn pairing_configures_one_mail_link_and_both_owners_can_stop_it() {
                 sleep(Duration::from_millis(20)).await;
             }
         }
-        for (client, key) in [(&left.0, "development"), (&right.0, "review")] {
+        for client in [&left.0, &right.0] {
             assert_eq!(
-                client.request(runs(key)).await.unwrap()["runs"]
+                client.request(runs()).await.unwrap()["runs"]
                     .as_array()
                     .unwrap()
                     .len(),
@@ -850,6 +1052,134 @@ async fn a_workspace_client_has_no_return_route_and_needs_explicit_pc_access() {
     .unwrap()
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn workspace_watches_share_definitions_and_keep_access_checks() {
+    use vvorkflow_protocol::{OpenWorkspace, WorkspaceSettings, WriteWorkspace};
+    timeout(Duration::from_secs(30), async {
+        let host = Machine::start().await;
+        let guest = Machine::start().await;
+        exchange(&host, &guest, true).await;
+        let root = host._home.path().join("projects").canonicalize().unwrap();
+        let file = root.join("shared.vvorkflow-workspace");
+        let path = file.to_str().unwrap().to_owned();
+        let one = root.join("one");
+        let two = root.join("two");
+        std::fs::create_dir(&one).unwrap();
+        std::fs::create_dir(&two).unwrap();
+        std::fs::write(&file, r#"{"projects":[{"path":"one"}]}"#).unwrap();
+        let local = EngineClient::new(host.ep.clone(), || panic!("engine stopped"));
+        let open = |watch| {
+            Request::OpenWorkspace(OpenWorkspace {
+                path: path.clone(),
+                watch,
+            })
+        };
+        let save = |expected_version| {
+            Request::WriteWorkspace(WriteWorkspace {
+                path: path.clone(),
+                expected_version,
+                projects: vec![two.to_string_lossy().into_owned()],
+                settings: WorkspaceSettings {
+                    terminal_profile: Some("sh".to_owned()),
+                },
+            })
+        };
+        let reader = guest.to(&host);
+        let first = reader.request(open(Some(true))).await.unwrap();
+        let original = first["version"].as_str().unwrap().to_owned();
+        assert_eq!(
+            reader
+                .request(save(Some(original.clone())))
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::PermissionDenied
+        );
+        let outside = host._home.path().join("private.vvorkflow-workspace");
+        std::fs::write(&outside, "{}").unwrap();
+        assert_eq!(
+            reader
+                .request(Request::OpenWorkspace(OpenWorkspace {
+                    path: outside.to_string_lossy().into_owned(),
+                    watch: Some(true),
+                }))
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::PermissionDenied
+        );
+        host.update(
+            &guest,
+            Permissions([Permission::Read, Permission::Write].into()),
+        )
+        .await;
+        let remote = guest.to(&host);
+        let subscribe = |client: &EngineClient| {
+            let (send, stream) = tokio::sync::mpsc::unbounded_channel();
+            client.stream(move |bytes: Vec<u8>| {
+                let event: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+                if event["event"] == "workspace.changed" {
+                    let _ = send.send(bytes.len());
+                }
+            });
+            stream
+        };
+        let mut a = subscribe(&local);
+        let mut b = subscribe(&remote);
+        // The legacy save on this connection must use the last explicit open.
+        local.request(open(None)).await.unwrap();
+        for client in [&local, &remote] {
+            let view = client.request(open(Some(true))).await.unwrap();
+            assert_eq!(view, first);
+            assert!(view["state"].is_null());
+        }
+        remote.request(save(Some(original.clone()))).await.unwrap();
+        local.ack(a.recv().await.unwrap());
+        remote.ack(b.recv().await.unwrap());
+        assert_eq!(
+            local.request(save(None)).await.unwrap_err().code,
+            ErrorCode::Conflict
+        );
+        assert_eq!(
+            remote.request(save(Some(original))).await.unwrap_err().code,
+            ErrorCode::Conflict
+        );
+        let latest = local.request(open(Some(true))).await.unwrap();
+        assert_eq!(latest["projects"], serde_json::json!([two]));
+        assert_eq!(latest["settings"]["terminalProfile"], "sh");
+        assert_eq!(remote.request(open(Some(true))).await.unwrap(), latest);
+        std::fs::write(&file, "{").unwrap();
+        remote.ack(b.recv().await.unwrap());
+        assert_eq!(
+            remote.request(open(Some(true))).await.unwrap_err().code,
+            ErrorCode::InvalidArgument
+        );
+        let replacement = root.join("replacement");
+        std::fs::write(&replacement, "{}").unwrap();
+        std::fs::rename(&replacement, &file).unwrap();
+        remote.ack(b.recv().await.unwrap());
+        assert_eq!(
+            remote.request(open(Some(true))).await.unwrap()["projects"],
+            serde_json::json!([])
+        );
+        std::fs::remove_file(&file).unwrap();
+        std::os::unix::fs::symlink(&outside, &file).unwrap();
+        assert_eq!(
+            remote.request(open(Some(true))).await.unwrap_err().code,
+            ErrorCode::PermissionDenied
+        );
+        assert!(
+            remote
+                .request(save(Some(latest["version"].as_str().unwrap().to_owned())))
+                .await
+                .is_err()
+        );
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "{}");
+    })
+    .await
+    .expect("Both clients receive workspace changes");
+}
+
 /// A disposable loopback PC for the Android WebView test. This test is driven
 /// by e2e-app/android.test.ts. It never uses the desktop owner's live engine.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -888,6 +1218,7 @@ async fn android_pc_fixture() {
     // keys that the desktop receives instead of the caller's spelling.
     let workspace = local
         .request(Request::OpenWorkspace(vvorkflow_protocol::OpenWorkspace {
+            watch: None,
             path: path(&project),
         }))
         .await
@@ -925,6 +1256,7 @@ async fn android_pc_fixture() {
     local
         .request(Request::WriteWorkspace(
             vvorkflow_protocol::WriteWorkspace {
+                expected_version: None,
                 path: path(&root.join("group.vvorkflow-workspace")),
                 projects: vec![path(&project), path(&private), path(&root.join("another"))],
                 settings: Default::default(),
@@ -934,6 +1266,7 @@ async fn android_pc_fixture() {
         .unwrap();
     local
         .request(Request::OpenWorkspace(vvorkflow_protocol::OpenWorkspace {
+            watch: None,
             path: path(&private),
         }))
         .await

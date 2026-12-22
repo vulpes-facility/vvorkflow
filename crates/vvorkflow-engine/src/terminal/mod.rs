@@ -17,7 +17,9 @@
 //! - a saved cursor on a line that left the screen bytes comes back on the
 //!   first line;
 //! - the title is cut to 1,024 bytes;
-//! - with one row, the empty end of a line that wraps comes back as spaces.
+//! - with one row, the empty end of a line that wraps comes back as spaces;
+//! - a REP prints at most as many characters as the terminal has columns, as
+//!   the terminal of the web UI does.
 
 mod buffer;
 mod charsets;
@@ -70,14 +72,28 @@ impl Terminal {
     /// the device attributes (DA1, DA2), in their order. Each other query gets
     /// no answer from the engine.
     pub fn write(&mut self, output: &[u8]) -> Vec<u8> {
+        self.emulator.queries.clear();
         self.parser.advance(&mut self.emulator, output);
         std::mem::take(&mut self.emulator.replies)
+    }
+
+    /// The bytes of each query in the output of the last [`Self::write`], in
+    /// order: each request that xterm.js or its image add-on answers, such as
+    /// the device attributes, the cursor position, or a color.
+    pub fn queries(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.emulator.queries)
     }
 
     /// The last title that the program set with OSC 0 or OSC 2, cut to 1,024
     /// bytes, or none.
     pub fn title(&self) -> Option<&str> {
         self.emulator.title.as_deref()
+    }
+
+    /// The count of the titles that the program set, so that a reader can
+    /// tell that the title changed.
+    pub fn titles(&self) -> u64 {
+        self.emulator.titles
     }
 
     /// Changes the size, which [`COLUMNS`] and [`ROWS`] limit, as xterm.js
@@ -110,6 +126,13 @@ impl Terminal {
     /// output continues it.
     pub fn screen(&self) -> Vec<u8> {
         screen::screen(&self.emulator, &self.parser.pending(), SCREEN_LIMIT)
+    }
+
+    /// The screen bytes of the visible rows only, with no line of the
+    /// scrollback: an overload snapshot for a client that fell behind
+    /// (`docs/architecture/terminals.md`, "Attach, output, and input").
+    pub fn snapshot(&self) -> Vec<u8> {
+        screen::snapshot(&self.emulator, &self.parser.pending())
     }
 }
 

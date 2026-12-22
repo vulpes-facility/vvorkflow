@@ -1,320 +1,132 @@
-import { useState } from 'react'
 import {
   skipToken,
   useIsFetching,
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import { Play, RefreshCw, Settings2 } from 'lucide-react'
-import { Button, IconButton } from '@/shared/ui'
-import {
-  harnessCommand,
-  harnessKey,
-  harnessNames as names,
-} from '../../model/harnesses'
-import {
-  usageAgent,
-  usageFreshFor,
-  type UsageSource,
-} from '../../model/agent-usage'
-import { AgentAllowance } from './agent-allowance'
-import { AgentDetails } from './agent-details'
-import { useAgentSections } from '../../model/agent-sections'
-import type { WorkbenchPageProps } from '../page-props'
-import { UserInstructions } from './user-instructions'
+import { RefreshCw } from 'lucide-react'
+import { IconButton } from '@/shared/ui'
 import type { agentHome, listAgents } from '@/shared/api'
+import { harnessKey, harnessNames as names } from '../../model/harnesses'
+import type { UsageSource } from '../../model/agent-usage'
 import type { Settings } from '../../model/settings'
-
-type Program = Awaited<ReturnType<typeof listAgents>>[number]
-type Plugin = Awaited<ReturnType<typeof agentHome.list>>['plugins'][number]
-
-function pluginCommand({ command, installed, legacy }: Plugin) {
-  const id = legacy ? 'vvorkflow-mail@vvorkflow' : 'vvorkflow-mail@vulpes'
-  switch (command) {
-    case 'claude':
-      return installed
-        ? 'claude plugin uninstall ' + id + ' --keep-data'
-        : 'claude plugin install vvorkflow-mail --marketplace vulpes-facility/agent-plugins'
-    case 'codex':
-      return installed
-        ? 'codex plugin remove ' + id
-        : 'codex plugin marketplace add vulpes-facility/agent-plugins && codex plugin add vvorkflow-mail@vulpes'
-    case 'agy':
-      return installed
-        ? 'agy plugin uninstall vvorkflow-mail'
-        : 'agy plugin install https://github.com/vulpes-facility/vvorkflow/tree/main/plugins/vvorkflow-mail'
-  }
-}
+import { SideBarSection } from '../side-bar/side-bar-section'
+import { AgentAllowance } from './agent-allowance'
+import { AgentFiles, type AgentFilesProps } from './agent-files'
+import { UserInstructions } from './user-instructions'
 
 interface Props {
   engine: string
-  shell?: string
   name: string
   list: typeof listAgents
+  /** The user folders of the local engine. A remote engine has none. */
   home?: typeof agentHome
-  openInstruction: (path: string) => void
   usage?: UsageSource
-  openSettings: () => void
   settings: Settings
-  startTerminal?: WorkbenchPageProps['onNewTerminalWith']
+  openInstruction: (path: string) => void
+  /** The instruction files of the workspace, when a workspace is open. */
+  workspace?: AgentFilesProps
 }
 
+/** The queries of the Agents view on an engine, which its Refresh reads again. */
+const refreshed = ['agent-programs', 'agent-home', 'agent-usage']
+
+/**
+ * The Agents view (docs/architecture/workbench.md, "Agents"): the allowance
+ * of each agent and its freshness, and the instruction files that the agents
+ * read, in the sections Allowance, Workspace and User.
+ */
 export function Agents({
   engine,
-  shell,
   name,
   list,
   home,
-  openInstruction,
   usage,
-  openSettings,
   settings,
-  startTerminal,
+  openInstruction,
+  workspace,
 }: Props) {
-  const client = useQueryClient()
-  const readingUsage = useIsFetching({ queryKey: ['agent-usage', engine] })
   const programs = useQuery({
     queryKey: ['agent-programs', engine],
     queryFn: list,
     retry: false,
   })
-  // The shell stays open after the CLI exits. Recheck only until the
-  // registration changes or the command needs more time or user input.
-  const [checks, setChecks] = useState<
-    Record<string, { installed: boolean; until: number }>
-  >({})
   const inventory = useQuery({
     queryKey: ['agent-home', engine],
-    queryFn: () => home!.list(),
-    enabled: !!home,
+    queryFn: home?.list ?? skipToken,
     retry: false,
-    refetchInterval: ({ state }) =>
-      !state.error &&
-      state.data?.plugins.some(({ command, installed }) => {
-        const check = checks[command]
-        return check?.installed === installed && Date.now() < check.until
-      })
-        ? 2000
-        : false,
   })
-  const configured = (program: Program) =>
-    settings.agentCommands?.[harnessKey(engine, program.command)]
   return (
     <div className="min-w-0 text-ui">
-      <div className="flex items-center justify-between gap-2 px-3 py-1 text-muted-foreground">
-        <span className="min-w-0 flex-1 truncate">{name}</span>
-        <IconButton
-          icon={Settings2}
-          label="Open harness settings"
-          onClick={openSettings}
-        />
-        <IconButton
-          icon={RefreshCw}
-          className="motion-safe:disabled:[&_svg]:animate-spin"
-          label="Refresh agent paths and usage"
-          disabled={
-            programs.isFetching || inventory.isFetching || readingUsage > 0
-          }
-          onClick={() => {
-            void programs.refetch()
-            if (home) void inventory.refetch()
-            if (usage)
-              void client.invalidateQueries({
-                queryKey: ['agent-usage', engine],
-              })
-          }}
-        />
-      </div>
-      {programs.error && (
-        <p role="alert" className="px-3 wrap-anywhere text-destructive">
-          {programs.error.message}
-        </p>
-      )}
-      {programs.data?.map((program) => {
-        const label = names[program.command] ?? program.command
-        const launch = configured(program)
-        const path =
-          launch?.program || program.path || (launch && program.command)
-        const line =
-          path && shell && harnessCommand(path, launch?.args ?? '', shell)
-        return (
-          <AgentRow
-            key={program.command}
-            agent={program.command}
-            label={label}
-            engine={engine}
-            name={name}
-            path={path}
-            custom={!!launch}
-            usage={
-              path && (!launch || program.command === 'claude')
-                ? usage
-                : undefined
-            }
-            onStart={
-              line && startTerminal
-                ? () => startTerminal({ command: line, inWorkspace: true })
-                : undefined
-            }
-          />
-        )
-      })}
-      {home && inventory.error && (
-        <p role="alert" className="px-3 wrap-anywhere text-destructive">
-          {String(inventory.error)}
-        </p>
-      )}
-      {home && inventory.data && (
-        <>
-          <AgentDetails
-            section="mail-plugin"
-            label={<span className="font-medium">Mail plugin</span>}
-            className="border-t border-hairline px-3 py-2"
-          >
-            <ul className="grid gap-2 pt-2 pl-4">
-              {inventory.data.plugins.map((plugin) => {
-                const { command, installed, version, legacy, conflict } = plugin
-                const program = programs.data?.find(
-                  (agent) => agent.command === command,
-                )
-                const action = installed ? 'Uninstall' : 'Install'
-                const line = pluginCommand(plugin)
-                return (
-                  <li
-                    key={command}
-                    className="flex flex-wrap items-center justify-between gap-1"
-                  >
-                    <div className="grid min-w-0 gap-0.5">
-                      <span>{names[command]}</span>
-                      <span className="text-xs wrap-anywhere text-muted-foreground">
-                        {conflict
-                          ? 'Two installations found. Keep one in your agent.'
-                          : installed
-                            ? (version ?? 'Installed') +
-                              (legacy ? ' · @vvorkflow' : '')
-                            : 'Not installed'}
-                      </span>
-                    </div>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      aria-label={action + ' mail plugin for ' + names[command]}
-                      title={line}
-                      disabled={
-                        !startTerminal ||
-                        !program?.path ||
-                        !!configured(program) ||
-                        conflict ||
-                        programs.isError ||
-                        inventory.isError ||
-                        programs.isFetching ||
-                        inventory.isFetching
-                      }
-                      onClick={() => {
-                        startTerminal?.({ command: line })
-                        setChecks((previous) => ({
-                          ...previous,
-                          [command]: { installed, until: Date.now() + 30_000 },
-                        }))
-                      }}
-                    >
-                      {action}
-                    </Button>
-                  </li>
-                )
-              })}
-            </ul>
-            {!startTerminal && (
-              <p className="pt-2 pl-4 text-xs text-muted-foreground">
-                Open a workspace to manage plugins.
-              </p>
-            )}
-          </AgentDetails>
+      <SideBarSection title="Allowance">
+        {programs.error && (
+          <p role="alert" className="px-3 wrap-anywhere text-destructive">
+            {programs.error.message}
+          </p>
+        )}
+        <ul aria-label="Agents">
+          {programs.data?.map(({ command, path }) => {
+            const launch = settings.agentCommands?.[harnessKey(engine, command)]
+            const found = !!(launch || path)
+            return (
+              <AgentAllowance
+                key={command}
+                engine={engine}
+                name={name}
+                agent={command}
+                label={names[command] ?? command}
+                found={found}
+                // The engine reads a report only for the default command,
+                // and the Claude Code status line for any command.
+                usage={
+                  found && (!launch || command === 'claude') ? usage : undefined
+                }
+              />
+            )
+          })}
+        </ul>
+      </SideBarSection>
+      <SideBarSection title="Workspace">
+        {workspace ? (
+          <AgentFiles {...workspace} />
+        ) : (
+          <p className="px-3 text-muted-foreground">No workspace open</p>
+        )}
+      </SideBarSection>
+      <SideBarSection title="User">
+        {!home ? (
+          // The user folders of a remote engine are on another computer.
+          <p className="px-3 text-muted-foreground">
+            Only the local engine shows user instructions
+          </p>
+        ) : inventory.error ? (
+          <p role="alert" className="px-3 wrap-anywhere text-destructive">
+            {String(inventory.error)}
+          </p>
+        ) : (
           <UserInstructions
-            files={inventory.data.files}
+            files={inventory.data?.files ?? []}
             open={openInstruction}
           />
-        </>
-      )}
+        )}
+      </SideBarSection>
     </div>
   )
 }
 
-function AgentRow({
-  agent,
-  label,
-  engine,
-  name,
-  path,
-  custom,
-  usage,
-  onStart,
-}: Pick<Props, 'engine' | 'name' | 'usage'> & {
-  agent: string
-  label: string
-  path?: string | null
-  custom: boolean
-  onStart?: () => void
-}) {
-  const open = useAgentSections((state) => state[agent] ?? true)
-  const read =
-    usage && usageAgent(agent)
-      ? async () => {
-          const report = await usage.read(agent)
-          if (report.agent !== agent) throw new Error('Unexpected provider')
-          return report
-        }
-      : skipToken
-  const query = useQuery({
-    queryKey: ['agent-usage', engine, agent],
-    queryFn: read,
-    enabled: open && read !== skipToken,
-    staleTime: ({ state }) => usageFreshFor(state.data, state.dataUpdatedAt),
-    gcTime: Infinity,
-    retry: false,
-  })
+/** The Refresh of the Agents view, in the header of the side bar. */
+export function AgentsRefresh({ engine }: { engine: string }) {
+  const client = useQueryClient()
+  const matches = ({ queryKey }: { queryKey: readonly unknown[] }) =>
+    queryKey[1] === engine && refreshed.includes(String(queryKey[0]))
+  const fetching = useIsFetching({ predicate: matches })
   return (
-    <AgentDetails
-      section={agent}
-      label={<span className="font-medium">{label}</span>}
-      className="border-t border-hairline px-3 py-2"
-      actions={
-        <>
-          {read !== skipToken && (
-            <IconButton
-              icon={RefreshCw}
-              label={'Refresh ' + label + ' usage'}
-              className="motion-safe:disabled:[&_svg]:animate-spin"
-              disabled={query.isFetching}
-              onClick={() => void query.refetch({ cancelRefetch: false })}
-            />
-          )}
-          {onStart && (
-            <IconButton
-              label={'Start ' + label}
-              icon={Play}
-              onClick={onStart}
-            />
-          )}
-        </>
-      }
-    >
-      <div className="grid min-w-0 gap-1 pl-4">
-        <span className="text-xs wrap-anywhere text-muted-foreground select-text">
-          {path || 'Not found'}
-        </span>
-        {read !== skipToken && (
-          <AgentAllowance
-            query={query}
-            name={name}
-            agent={agent}
-            label={label}
-          />
-        )}
-        {custom && (
-          <span className="text-xs text-muted-foreground">Custom command</span>
-        )}
-      </div>
-    </AgentDetails>
+    <IconButton
+      icon={RefreshCw}
+      className="motion-safe:disabled:[&_svg]:animate-spin"
+      label="Refresh Agents"
+      disabled={fetching > 0}
+      onClick={() => void client.invalidateQueries({ predicate: matches })}
+    />
   )
 }

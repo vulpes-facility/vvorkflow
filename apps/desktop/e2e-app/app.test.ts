@@ -1,19 +1,20 @@
 // The real app through `tauri-driver`, with the real engine
 // (docs/conventions/tooling.md): what the screen stories cannot show. CI
-// builds the app with `tauri build --debug --no-bundle`, and runs this file
-// on Linux under Xvfb with WebKitWebDriver through `tauri-driver`, and on
-// Windows with the WebDriver of Edge for WebView2, whose path is in
+// uses a release build on Linux for the update from a packaged app and
+// a debug build on Windows. Linux uses Xvfb with WebKitWebDriver through
+// `tauri-driver`. Windows uses the WebDriver of Edge for WebView2, whose path is in
 // `VVORKFLOW_NATIVE_DRIVER`. Without `VVORKFLOW_APP`, the tests do nothing.
 import assert from 'node:assert/strict'
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import {
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   realpathSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs'
 import { createServer as createWebServer } from 'node:http'
@@ -21,10 +22,12 @@ import { createServer, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, before, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { engineIds, running, runEnvironment, stopRun } from './profile.ts'
 import { activeTitle, screen, typeInTerminal } from './terminal.ts'
 import { Key, listens, Session, until } from './webdriver.ts'
 
-/** The app of this commit, as `tauri build --debug --no-bundle` makes it. */
+/** The app of this commit, built without a bundle. */
 const app = process.env.VVORKFLOW_APP
 /** The app of the last release, with its engine next to it. */
 const earlierApp = process.env.VVORKFLOW_EARLIER_APP
@@ -35,20 +38,43 @@ const driver = 'http://127.0.0.1:4444'
 // A temporary folder only when the tests run.
 const base = app ? mkdtempSync(join(tmpdir(), 'vv-app-')) : ''
 const root = join(base, 'projects')
-/** The folder of the endpoints of the engines that the tests start. */
-const runtime = join(base, 'run')
 let tauriDriver: ChildProcess | undefined
 
 /**
- * The environment of the apps and their engines: the folders of the tests.
- * On Linux, the apps get it from the driver; on Windows, from the test.
+ * The folder of a fake agy for the window test of the Agents view, first on
+ * PATH of the apps and their engines, only on a runner of CI that observes
+ * the windows.
+ */
+const shapes =
+  base && process.platform === 'win32' && process.env.VVORKFLOW_OBSERVE_WINDOWS
+    ? join(base, 'shapes')
+    : ''
+
+/**
+ * The fake agy: only while the file `active` is in its folder, it runs
+ * Windows PowerShell in `for /f` and then a console program, as the
+ * launcher of an agent can.
+ */
+const fakeAgy = `@echo off
+if not exist "%~dp0active" goto done
+for /f "delims=" %%I in ('powershell.exe -NoLogo -NoProfile -NonInteractive -Command "Write-Output launcher"') do set "SHAPE=%%I"
+ping -n 2 127.0.0.1 >nul
+:done
+echo {}
+`
+/** The name of PATH in the environment of this process. */
+const pathKey =
+  Object.keys(process.env).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH'
+
+/**
+ * The environment of the apps and their engines of this run, with its own
+ * folders (`profile.ts`), and the fake agy first on PATH where the window
+ * test runs. On Linux, the apps get it from the driver; on Windows, from the
+ * test.
  */
 const environment = () => ({
-  ...process.env,
-  VVORKFLOW_ROOT: root,
-  XDG_RUNTIME_DIR: runtime,
-  XDG_CONFIG_HOME: join(base, 'config'),
-  XDG_DATA_HOME: join(base, 'data'),
+  ...runEnvironment(base),
+  ...(shapes && { [pathKey]: `${shapes};${process.env[pathKey]}` }),
 })
 
 /** A new project in the projects root, with a file. */
@@ -59,33 +85,12 @@ function project(name: string): string {
   return folder
 }
 
-/**
- * Stops the engines that the tests started on Linux: the processes whose
- * environment has the folder of the tests. The engines keep their sessions
- * after the apps close, and no other engine stops. On Windows, the engines
- * write to their log files only, so they hold no output of the CI step.
- */
-function stopTestEngines() {
-  if (process.platform !== 'linux') return
-  const mark = `XDG_RUNTIME_DIR=${runtime}`
-  for (const pid of readdirSync('/proc').filter((name) => /^\d+$/.test(name))) {
-    try {
-      const environment = readFileSync(`/proc/${pid}/environ`, 'utf8').split(
-        '\0',
-      )
-      const command = readFileSync(`/proc/${pid}/cmdline`, 'utf8')
-      if (environment.includes(mark) && command.includes('vvorkflow-server'))
-        process.kill(Number(pid))
-    } catch {
-      // The process ended, or belongs to another user.
-    }
-  }
-}
-
 before(async () => {
   if (!app) return
-  mkdirSync(root, { recursive: true })
-  mkdirSync(runtime, { recursive: true, mode: 0o700 })
+  if (shapes) {
+    mkdirSync(shapes)
+    writeFileSync(join(shapes, 'agy.cmd'), fakeAgy.replaceAll('\n', '\r\n'))
+  }
   // The apps and their engines get these folders from the driver.
   // The driver, WebKitWebDriver, and the apps are one process group, which
   // the end of the tests stops: a process that stays would hold the output
@@ -115,7 +120,7 @@ after(() => {
       // The group ended.
     }
   }
-  stopTestEngines()
+  stopRun([], base, app)
 })
 
 /** The titles of the tabs and the text of the Welcome tab, for an error. */
@@ -184,6 +189,394 @@ async function openFile(session: Session, name: string) {
   )
 }
 
+// Run before any other test starts this version's engine. It stays alive
+// after the app closes, and the earlier version cannot take over from it.
+test(
+  'the session of the app of the last release stays after an update',
+  { skip: !app || !earlierApp, timeout },
+  async () => {
+    const folder = project('update')
+    let session = await Session.start(
+      driver,
+      earlierApp!,
+      [folder],
+      environment(),
+    )
+    try {
+      // A new terminal starts in the first open folder, once it is open.
+      await opened(session, 'update')
+      await runInNewTerminal(session, printLine('-old'), '42-old')
+    } finally {
+      await session.close()
+    }
+
+    session = await Session.start(driver, app!, [folder], environment())
+    try {
+      const terminal = await until(
+        () => session.findText('[role="tab"]', 'update'),
+        'the terminal of the last release has a tab',
+      ).catch(async (thrown: unknown) => {
+        throw new Error(`${String(thrown)}: ${await describe(session)}`)
+      })
+      await terminal.click()
+      await until(
+        async () => (await screen(session)).includes('42-old'),
+        'its screen comes back',
+      )
+    } finally {
+      await session.close()
+    }
+  },
+)
+
+/** What the observer of the windows saw (window-probe.ps1). */
+interface Seen {
+  kind: 'process' | 'window' | 'mark' | 'setting'
+  /** The ms since the observer started when it saw the entry. */
+  t: number
+  pid: number
+  ppid?: number
+  name?: string
+  /** The start of a process in ms since the observer started. */
+  created?: number
+  command?: string
+  class?: string
+  title?: string
+}
+
+/** The observer of the windows of this desktop, until `stop`. */
+interface Observer {
+  /** Writes a mark, which the observer records with its time. */
+  mark(name: string): Promise<void>
+  /** Stops the observer, and returns what it saw. */
+  stop(): Promise<Seen[]>
+}
+
+/** Waits for `ms` milliseconds. */
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+/**
+ * Waits until `child` ends, for at most `ms` milliseconds, and stops it with
+ * its children after them. It returns whether the child ended by itself.
+ */
+async function ended(child: ChildProcess, ms: number): Promise<boolean> {
+  if (child.exitCode !== null || child.signalCode !== null) return true
+  const exit = new Promise<boolean>((resolve) =>
+    child.once('exit', () => resolve(true)),
+  )
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => resolve(false), ms)
+  })
+  const done = await Promise.race([exit, late])
+  clearTimeout(timer)
+  if (!done && child.pid)
+    spawnSync('taskkill', ['/T', '/F', '/PID', String(child.pid)])
+  return done
+}
+
+/**
+ * Starts the passive observer of the windows of this desktop. It stops by
+ * itself after 10 minutes, and `stop` stops it at the latest 10 seconds
+ * after it asks.
+ */
+async function observeWindows(): Promise<Observer> {
+  const folder = mkdtempSync(join(tmpdir(), 'vv-windows-'))
+  const [out, ready, stop, marks] = [
+    'seen.jsonl',
+    'ready',
+    'stop',
+    'marks',
+  ].map((name) => join(folder, name))
+  mkdirSync(marks)
+  const probe = join(
+    dirname(fileURLToPath(import.meta.url)),
+    'window-probe.ps1',
+  )
+  const observer = spawn(
+    'pwsh',
+    [
+      '-NoProfile',
+      '-File',
+      probe,
+      '-Out',
+      out,
+      '-Ready',
+      ready,
+      '-Stop',
+      stop,
+      '-Marks',
+      marks,
+    ],
+    { stdio: ['ignore', 'inherit', 'inherit'] },
+  )
+  const lines = () =>
+    existsSync(out)
+      ? readFileSync(out, 'utf8')
+          .split('\n')
+          .filter(Boolean)
+          .map((line) => JSON.parse(line) as Seen)
+      : []
+  // The observer compiles its C# with Add-Type before it observes, which
+  // can take longer than the other steps on a busy runner. An observer that
+  // ends before it is ready fails the test at once.
+  const exited = new Promise<never>((_, reject) =>
+    observer.once('exit', (code, signal) =>
+      reject(
+        new Error(
+          `The observer of the windows ended with ${code ?? signal} before it was ready.`,
+        ),
+      ),
+    ),
+  )
+  const started = until(
+    async () => existsSync(ready),
+    'the observer of the windows starts',
+    60_000,
+  )
+  // The promise that loses the race fails later with no one to wait for it.
+  for (const late of [exited, started]) late.catch(() => {})
+  try {
+    await Promise.race([started, exited])
+  } catch (thrown) {
+    await ended(observer, 0)
+    throw thrown
+  }
+  return {
+    async mark(name) {
+      writeFileSync(join(marks, name), '')
+      await until(
+        async () => lines().some((e) => e.kind === 'mark' && e.name === name),
+        `the observer records the mark ${name}`,
+      )
+    },
+    async stop() {
+      writeFileSync(stop, '')
+      await ended(observer, 10_000)
+      return lines()
+    },
+  }
+}
+
+/** The classes of a window of a console: conhost, and Windows Terminal. */
+const consoleWindows = ['ConsoleWindowClass', 'CASCADIA_HOSTING_WINDOW_CLASS']
+
+/** The processes that the observer saw, and the chain of each one. */
+function processTree(seen: Seen[]) {
+  const processes = new Map<number, Seen>()
+  for (const entry of seen)
+    if (entry.kind === 'process') processes.set(entry.pid, entry)
+  /**
+   * The process `pid` and its parents, up to a process that the observer
+   * did not see, a process seen before in the chain, or a parent that
+   * started after its child, whose id belongs to another process by now.
+   */
+  const chain = (pid: number): Seen[] => {
+    const found: Seen[] = []
+    for (let p = processes.get(pid); p && !found.includes(p);) {
+      found.push(p)
+      const parent = p.ppid ? processes.get(p.ppid) : undefined
+      if (
+        parent?.created !== undefined &&
+        p.created !== undefined &&
+        parent.created > p.created
+      )
+        break
+      p = parent
+    }
+    return found
+  }
+  const describe = (process: Seen) =>
+    chain(process.pid)
+      .map((p) => `${p.name} ${p.pid}${p.command ? ` (${p.command})` : ''}`)
+      .join(' < ')
+  return { processes, chain, describe }
+}
+
+// A helper program of the app or of the engine, such as the usage of an
+// agent that the Agents view reads, never shows a window
+// (docs/architecture/engine.md, "Child processes"). It runs only on a runner
+// of CI with `VVORKFLOW_OBSERVE_WINDOWS`: its check of the observer shows a
+// console window, and the Codex CLI of the runner is a real helper.
+test(
+  'the helper programs of the Agents view show no window on Windows',
+  {
+    skip:
+      !app ||
+      process.platform !== 'win32' ||
+      !process.env.VVORKFLOW_OBSERVE_WINDOWS,
+    timeout,
+  },
+  async (t) => {
+    const observer = await observeWindows()
+    let seen: Seen[] = []
+    let check: ChildProcess | undefined
+    let session: Session | undefined
+    try {
+      // A check of the observer: a console program of a process without a
+      // console gets a new console, which the default terminal shows.
+      await observer.mark('check')
+      check = spawn('cmd.exe', ['/d', '/c', 'ping -n 3 127.0.0.1 >nul'], {
+        detached: true,
+        stdio: 'ignore',
+      })
+      await ended(check, 20_000)
+      // The window of the check closes after its program.
+      await pause(3_000)
+      await observer.mark('agents')
+      // The fake agy runs its launcher while the Agents view reads the usage.
+      writeFileSync(join(shapes, 'active'), '')
+      try {
+        session = await Session.start(
+          driver,
+          app!,
+          [project('agents-view')],
+          environment(),
+        )
+        await opened(session, 'agents-view')
+        await (
+          await session.wait('button[role="tab"][aria-label="Agents"]')
+        ).click()
+        // The view reads the usage when it opens, and Refresh is off until
+        // the read ends: the usage of Codex starts its app server, which
+        // ends without an account, and agy runs its launcher.
+        await session.wait(
+          'button[aria-label="Refresh Agents"]:not([disabled])',
+          90_000,
+        )
+        await pause(5_000)
+      } finally {
+        await session?.close()
+        rmSync(join(shapes, 'active'), { force: true })
+      }
+      await observer.mark('end')
+    } finally {
+      if (check) await ended(check, 0)
+      seen = await observer.stop()
+    }
+    const { processes, chain, describe } = processTree(seen)
+    // Each time belongs to the last mark before it.
+    const marks = seen
+      .filter((e) => e.kind === 'mark')
+      .sort((a, b) => a.t - b.t)
+    const period = (time: number) =>
+      marks.filter((m) => m.t <= time).at(-1)?.name ?? 'before'
+    const setting = seen.find((e) => e.kind === 'setting')?.name
+    t.diagnostic(`the default terminal of this user: ${setting}`)
+    // Each new console: the process that conhost started for, its parent.
+    const consoles = [...processes.values()].filter(
+      (p) => p.name?.toLowerCase() === 'conhost.exe' && (p.created ?? -1) >= 0,
+    )
+    for (const host of consoles)
+      t.diagnostic(
+        `${period(host.created!)}: console ${host.pid} (${host.command}) of ${describe(processes.get(host.ppid!) ?? host)}`,
+      )
+    const windows = seen.filter((e) => e.kind === 'window')
+    for (const window of windows)
+      t.diagnostic(
+        `${period(window.t)}: ${window.class} "${window.title}" of ${describe(processes.get(window.pid) ?? window)}`,
+      )
+    // For each period, whether a console window showed in it.
+    for (const mark of marks) {
+      const shown = windows
+        .filter(
+          (w) => period(w.t) === mark.name && consoleWindows.includes(w.class!),
+        )
+        .map((w) => w.class)
+      t.diagnostic(
+        `summary ${mark.name}: ${shown.length ? shown.join(', ') : 'no console window'}`,
+      )
+    }
+    const under = (pid: number | undefined, root: (p: Seen) => boolean) =>
+      pid !== undefined && chain(pid).some(root)
+    const ofApp = (p: Seen) =>
+      p.pid === session?.app?.pid || p.name === 'vvorkflow-server.exe'
+    const own = ['vvorkflow-desktop.exe', 'msedgewebview2.exe']
+    // Each program that the app or its engine started while the Agents view
+    // read the usage.
+    for (const p of processes.values())
+      if (
+        period(p.created ?? -1) === 'agents' &&
+        !own.includes(p.name ?? '') &&
+        under(p.pid, ofApp)
+      )
+        t.diagnostic(`agents: ${describe(p)}`)
+    // The check shows a new console of its own.
+    assert.ok(
+      windows.some(
+        (w) => period(w.t) === 'check' && consoleWindows.includes(w.class!),
+      ),
+      'the observer sees the new console of its check',
+    )
+    // No console window, and no window of a process under the app or its
+    // engine, except the windows of the app and of its WebView2.
+    const shown = windows
+      .filter((w) => period(w.t) === 'agents')
+      .filter(
+        (w) =>
+          consoleWindows.includes(w.class!) ||
+          (under(w.pid, ofApp) &&
+            !own.includes(processes.get(w.pid)?.name ?? '')),
+      )
+      .map(
+        (w) =>
+          `${w.class} "${w.title}" of ${describe(processes.get(w.pid) ?? w)}`,
+      )
+    const helperConsoles = consoles
+      .filter((c) => period(c.created!) === 'agents' && under(c.ppid, ofApp))
+      .map((c) => describe(processes.get(c.ppid!)!))
+    assert.deepEqual(
+      shown,
+      [],
+      `a helper program showed a window; the consoles of the helpers: ${JSON.stringify(helperConsoles)}`,
+    )
+  },
+)
+
+test(
+  'a later run of the tests on Windows has its own settings and engine',
+  { skip: !app || process.platform !== 'win32', timeout },
+  async () => {
+    // A run of this file starts the engine of its own folders. A later run on
+    // the same computer, such as a later step of CI or a run of a developer,
+    // must not meet the settings or the engine of this run.
+    let session = await Session.start(
+      driver,
+      app!,
+      [project('this-run')],
+      environment(),
+    )
+    try {
+      await opened(session, 'this-run')
+    } finally {
+      await session.close()
+    }
+    const later = mkdtempSync(join(tmpdir(), 'vv-app-'))
+    const folder = join(later, 'projects', 'later-run')
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(join(folder, 'notes.md'), '# later run\n')
+    session = await Session.start(driver, app!, [folder], runEnvironment(later))
+    try {
+      await opened(session, 'later-run').catch(async (thrown: unknown) => {
+        throw new Error(`${String(thrown)}: ${await describe(session)}`)
+      })
+    } finally {
+      await session.close()
+    }
+    // The later run has its own engine, which wrote its process id in the
+    // folders of the later run. The end of a run stops that engine by its
+    // process id, and no other engine.
+    const programs = [join(dirname(app!), 'vvorkflow-server.exe')]
+    assert.equal(running(engineIds(later), programs).length, 1)
+    stopRun([], later, app!)
+    await until(
+      async () => running(engineIds(later), programs).length === 0,
+      'the engine of the later run stops',
+    )
+    assert.equal(running(engineIds(base), programs).length, 1)
+  },
+)
+
 test(
   'Windows shows native paths and installed shells in Terminal settings',
   { skip: !app || process.platform !== 'win32', timeout },
@@ -227,7 +620,7 @@ test(
 )
 
 test(
-  'Windows passes SIXEL and inline PNG output through ConPTY to WebView2',
+  'Windows passes SIXEL, iTerm2 and Kitty output through ConPTY to WebView2',
   { skip: !app || process.platform !== 'win32', timeout },
   async () => {
     const folder = project('terminal-images')
@@ -241,7 +634,9 @@ test(
       '\x1b[2J\x1b[H\x1bPq"1;1;24;12#1;2;100;0;0#1!24~-!24~\x1b\\' +
         `\x1b[4;1H\x1b]1337;File=inline=1;size=${png.length}:` +
         png.toString('base64') +
-        '\x07\x1b[10;1Himages-complete\r\n',
+        '\x07\x1b[9;1H\x1b_Ga=T,t=d,f=100,i=49408,q=2,C=1;' +
+        png.toString('base64') +
+        '\x1b\\\x1b[14;1Himages-complete\r\n',
     )
     const session = await Session.start(driver, app!, [folder], environment())
     try {
@@ -253,21 +648,30 @@ test(
           'images-complete',
         )
         const pixels = () =>
-          session.run<{ sixel: string; pngAlpha: number } | null>(`
+          session.run<{
+            sixel: string
+            pngAlpha: number
+            kittyAlpha: number
+          } | null>(`
             const term = document.querySelector('.dv-active-group .xterm-screen')
-            const canvas = term?.querySelector('canvas.xterm-image-layer')
+            const canvas = term?.querySelector('canvas.xterm-image-layer-top')
             if (!canvas) return null
             const ctx = canvas.getContext('2d')
             const cell = canvas.height / term.querySelector('.xterm-rows').childElementCount
             return {
               sixel: ctx.getImageData(4, 4, 1, 1).data.join(','),
-              pngAlpha: ctx.getImageData(14, 3 * cell + 32, 1, 1).data[3]
+              pngAlpha: ctx.getImageData(14, 3 * cell + 32, 1, 1).data[3],
+              kittyAlpha: ctx.getImageData(14, 8 * cell + 32, 1, 1).data[3]
             }
           `)
         await until(async () => {
           const sample = await pixels()
-          return sample?.sixel === '255,0,0,255' && sample.pngAlpha > 0
-        }, 'SIXEL and PNG pixels').catch(async (error: unknown) => {
+          return (
+            sample?.sixel === '255,0,0,255' &&
+            sample.pngAlpha > 0 &&
+            sample.kittyAlpha > 0
+          )
+        }, 'SIXEL, iTerm2 and Kitty pixels').catch(async (error: unknown) => {
           throw new Error(`${String(error)}: ${JSON.stringify(await pixels())}`)
         })
       } finally {
@@ -283,6 +687,92 @@ test(
         }
       }
     } finally {
+      await session.close()
+    }
+  },
+)
+
+test(
+  'Windows gives Shift+Enter to a reader of key records and to a Kitty program',
+  { skip: !app || process.platform !== 'win32', timeout },
+  async () => {
+    // As in Windows Terminal 1.25 (docs/architecture/terminals.md, "Keys on
+    // Windows"): ConPTY asks for win32 input records, so a reader of key
+    // records, such as PSReadLine, gets Shift; a program that pushes Kitty
+    // flags, such as Claude Code, gets the Kitty key; plain Enter is CR.
+    const folder = project('terminal-keys')
+    writeFileSync(
+      join(folder, 'records.ps1'),
+      [
+        "Write-Host 'records-ready'",
+        'do {',
+        '  $key = [Console]::ReadKey($true)',
+        "  Write-Host ('key {0} {1} {2}' -f $key.Key, [int]$key.KeyChar, $key.Modifiers)",
+        "} until ($key.Key -eq 'Q')",
+      ].join('\r\n'),
+    )
+    writeFileSync(
+      join(folder, 'kitty.js'),
+      // Prints each key of the input, by its bytes and not by its reads: one
+      // read can hold more than one key.
+      `process.stdin.setRawMode(true)
+process.stdout.write('\\x1b[>1ukitty-ready\\r\\n')
+let pending = ''
+process.stdin.on('data', (data) => {
+  pending += data.toString('latin1')
+  for (;;) {
+    const sequence = /^\\x1b\\[[0-?]*[ -\\/]*[@-~]/.exec(pending)
+    const key = sequence ? sequence[0] : pending.startsWith('\\x1b') ? '' : pending[0]
+    if (!key) break
+    pending = pending.slice(key.length)
+    process.stdout.write('key ' + JSON.stringify(key) + '\\r\\n')
+    if (key === 'q') {
+      process.stdout.write('\\x1b[<u')
+      process.exit(0)
+    }
+  }
+})
+`,
+    )
+    const session = await Session.start(driver, app!, [folder], environment())
+    const shows = (text: string) =>
+      until(async () => (await screen(session)).includes(text), `${text} shows`)
+    try {
+      await opened(session, 'notes.md')
+      await runInNewTerminal(
+        session,
+        'powershell -NoProfile -ExecutionPolicy Bypass -File records.ps1',
+        'records-ready',
+      )
+      await session.keys([Key.return])
+      await session.keys([Key.shift, Key.return])
+      await session.keys([Key.control, Key.return])
+      await session.keys(['q'])
+      await shows('key Enter 13 0')
+      await shows('key Enter 13 Shift')
+      await shows('key Enter 10 Control')
+      await typeInTerminal(session, 'node kitty.js')
+      await shows('kitty-ready')
+      await session.keys([Key.shift, Key.return])
+      await session.keys([Key.return])
+      // The Enter of the keypad is KP_ENTER of the Kitty keys.
+      await session.keys([Key.shift, Key.enter])
+      await session.keys(['q'])
+      await shows('key "\\u001b[13;2u"')
+      await shows('key "\\r"')
+      await shows('key "\\u001b[57414;2u"')
+    } catch (thrown) {
+      throw new Error(`${String(thrown)}: ${await screen(session)}`)
+    } finally {
+      const selector = '.dv-active-group textarea[aria-label="Terminal input"]'
+      const input = await session.find(selector)
+      if (input) {
+        await input.type(`exit${Key.enter}`)
+        await until(
+          async () => !(await session.find(selector)),
+          'the test shell exits',
+        )
+      }
       await session.close()
     }
   },
@@ -321,6 +811,39 @@ test(
         async () => (await screen(session)).includes('42-vv'),
         'the screen of the session comes back',
       )
+    } finally {
+      await session.close()
+    }
+  },
+)
+
+test(
+  'a terminal that closes during large output leaves the stream of the window going',
+  { skip: !app, timeout },
+  async () => {
+    const folder = project('flood')
+    const session = await Session.start(driver, app!, [folder], environment())
+    const input = '.dv-active-group textarea[aria-label="Terminal input"]'
+    try {
+      // A file tab stays open when the terminal tabs close.
+      await openFile(session, 'notes.md')
+      // Each shell prints 16 MiB and ends, so that its tab closes while its
+      // terminal has output that it did not take yet.
+      for (let round = 1; round <= 2; round++) {
+        await ready(session)
+        await session.keys([Key.control, Key.shift, 't'])
+        await typeInTerminal(
+          session,
+          `node -e "const b=Buffer.alloc(1<<20,120);for(let i=0;i<16;i++)process.stdout.write(b)" && exit`,
+        )
+        await until(
+          async () => !(await session.find(input)),
+          `the terminal of round ${round} closes`,
+          60_000,
+        )
+      }
+      // The stream still brings the answers and the output of a terminal.
+      await runInNewTerminal(session, printLine('-after'), '42-after')
     } finally {
       await session.close()
     }
@@ -417,44 +940,6 @@ test(
       assert.equal(played.error, null, JSON.stringify(played))
       assert.ok(played.duration > 0)
       assert.ok(played.time > played.duration * 0.7)
-    } finally {
-      await session.close()
-    }
-  },
-)
-
-test(
-  'the session of the app of the last release stays after an update',
-  { skip: !app || !earlierApp, timeout },
-  async () => {
-    const folder = project('update')
-    let session = await Session.start(
-      driver,
-      earlierApp!,
-      [folder],
-      environment(),
-    )
-    try {
-      // A new terminal starts in the first open folder, once it is open.
-      await opened(session, 'update')
-      await runInNewTerminal(session, printLine('-old'), '42-old')
-    } finally {
-      await session.close()
-    }
-
-    session = await Session.start(driver, app!, [folder], environment())
-    try {
-      const terminal = await until(
-        () => session.findText('[role="tab"]', 'update'),
-        'the terminal of the last release has a tab',
-      ).catch(async (thrown: unknown) => {
-        throw new Error(`${String(thrown)}: ${await describe(session)}`)
-      })
-      await terminal.click()
-      await until(
-        async () => (await screen(session)).includes('42-old'),
-        'its screen comes back',
-      )
     } finally {
       await session.close()
     }
@@ -704,6 +1189,11 @@ test(
         ).catch(async (thrown: unknown) => {
           throw new Error(`${String(thrown)}: ${await describe(session)}`)
         })
+        const dialogAction = (label: string) =>
+          until(
+            () => session.findText('[role="dialog"][data-open] button', label),
+            label + ' shows in the dialog',
+          )
         const engineAction = (label: string) =>
           until(
             () =>
@@ -716,13 +1206,18 @@ test(
         await (
           await session.wait('[aria-label="Peer connections"] [role="switch"]')
         ).click()
-        await session.run(`const options=document.querySelector('[aria-label="Engine connections"] select')
+        await session.wait('[role="dialog"][data-open]')
+        await session.run(`const options=document.querySelector('[role="dialog"] select')
           if(options){options.value='';options.dispatchEvent(new Event('change',{bubbles:true}))}
           return true`)
         await (
           await session.wait('input[placeholder="100.64.0.2:7879"]')
         ).type('127.0.0.1:' + (await freePort()))
-        await (await engineAction('Turn on')).click()
+        await (await dialogAction('Turn on')).click()
+        await until(
+          async () => !(await session.find('[role="dialog"]')),
+          'the address dialog closes',
+        )
         await (await engineAction('Advanced')).click()
         await (await engineAction('Local forward')).click()
         await (
@@ -743,7 +1238,7 @@ test(
         await add.click()
         const use = await session.wait('[aria-label="Switch to Far box"]')
         await use.click()
-        await (await engineAction('Switch window')).click()
+        await (await dialogAction('Switch window')).click()
         await until(
           () => session.findText('[aria-label="Status"] button', 'Far box'),
           'the current window connects to the remote engine',

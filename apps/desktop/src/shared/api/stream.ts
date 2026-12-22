@@ -1,20 +1,35 @@
 import { acknowledge, type readAgentUsage, type StreamMessage } from './engine'
+import type { Recovery } from './recovery'
 import type { SessionHub } from './sessions'
 import type { WorktreeWatch } from './worktrees'
 
+/** The parts that take the messages of the stream. */
+export interface StreamParts {
+  hub: SessionHub
+  watch: WorktreeWatch
+  recovery: Recovery
+  /** Tells the app core the bytes of a message that the web UI took. */
+  taken?: (bytes: number) => void
+  mailChanged?: () => void
+  usageChanged?: (agent: Parameters<typeof readAgentUsage>[0]) => void
+  workspaceChanged?: () => void
+}
+
 /**
  * Sends each message of the stream of the app core to its part: a change of
- * a worktree to the watches, and the frames and the events of the sessions
- * to the session hub, which tells the app core when the terminals took
- * them. The end of the connection goes to both.
+ * a worktree to the watches, the frames and the events of the sessions to
+ * the session hub, which tells the app core when the terminals took them,
+ * and the end of the connection to the recovery, which restores each part.
  */
-export function routeStream(
-  hub: SessionHub,
-  watch: WorktreeWatch,
-  taken: (bytes: number) => void = acknowledge,
-  mailChanged?: () => void,
-  usageChanged?: (agent: Parameters<typeof readAgentUsage>[0]) => void,
-): (message: StreamMessage) => void {
+export function routeStream({
+  hub,
+  watch,
+  recovery,
+  taken = acknowledge,
+  mailChanged,
+  usageChanged,
+  workspaceChanged,
+}: StreamParts): (message: StreamMessage) => void {
   return (message) => {
     if ('event' in message) {
       const { event } = message
@@ -34,9 +49,15 @@ export function routeStream(
         taken(message.size)
         return
       }
+      if (event.event === 'workspace.changed') {
+        workspaceChanged?.()
+        taken(message.size)
+        return
+      }
       if (event.event === 'connection.closed') {
-        mailChanged?.()
-        watch.closed()
+        recovery.closed()
+        taken(message.size)
+        return
       }
     }
     hub.receive(message)

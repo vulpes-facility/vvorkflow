@@ -13,7 +13,7 @@ Workbench windows  ── Tauri IPC ──  App core
 
 - The React workbench shows a workspace and sends requests to the native app.
 - The Tauri app manages windows, native commands, credentials and engine connections.
-- The Rust engine owns workspaces, file access, terminal sessions and agent mail.\
+- The Rust engine owns workspaces, file access, terminal sessions and Pager messages.\
   Running terminal sessions keep the engine alive when the app closes.
 - The Rust protocol types define the JSON Schema for the TypeScript client.
 
@@ -36,17 +36,17 @@ The projects root, workspace files, tabs, backups and terminal ownership.\
 ### [Engine lifetime](architecture/engine.md)
 
 Process startup, shutdown and the handover between engine versions.\
-[Engine process](architecture/engine.md#engine-process), [Engine versions](architecture/engine.md#engine-versions).
+[Engine process](architecture/engine.md#engine-process), [Engine versions](architecture/engine.md#engine-versions), [Child processes](architecture/engine.md#child-processes).
 
 ### [Terminals](architecture/terminals.md)
 
 Sessions, profiles, terminal screens, input, output and session shutdown.\
 [Terminal sessions](architecture/terminals.md#terminal-sessions), [Session](architecture/terminals.md#session), [Profiles](architecture/terminals.md#profiles), [Screen state](architecture/terminals.md#screen-state), [Attach, output, and input](architecture/terminals.md#attach-output-and-input), [Engine stop with sessions](architecture/terminals.md#engine-stop-with-sessions).
 
-### [Agent mail](architecture/mail.md)
+### [Pager](architecture/mail.md)
 
 Agent registration, notification hooks and message delivery on one or more engines.\
-[Workspace mail](architecture/mail.md#workspace-mail), [Mail between engines](architecture/mail.md#mail-between-engines).
+[Workspace messages](architecture/mail.md#workspace-messages), [Pager between engines](architecture/mail.md#pager-between-engines).
 
 ### [File access](architecture/files.md)
 
@@ -65,8 +65,8 @@ Search, source control, file navigation, editor navigation and Git review.\
 
 ### [Workbench](architecture/workbench.md)
 
-Commands, input, menus, the palette, Agents, Mail, Settings and the browser.\
-[Commands and input](architecture/workbench.md#commands-and-input), [Command palette](architecture/workbench.md#command-palette), [Menus](architecture/workbench.md#menus), [Agents](architecture/workbench.md#agents), [Mail view](architecture/workbench.md#mail-view), [Settings](architecture/workbench.md#settings), [External terminal](architecture/workbench.md#external-terminal), [Browser panel](architecture/workbench.md#browser-panel).
+Commands, input, menus, the palette, Agents, Pager, Settings and the browser.\
+[Commands and input](architecture/workbench.md#commands-and-input), [Command palette](architecture/workbench.md#command-palette), [Menus](architecture/workbench.md#menus), [Agents](architecture/workbench.md#agents), [Pager view](architecture/workbench.md#pager-view), [Settings](architecture/workbench.md#settings), [External terminal](architecture/workbench.md#external-terminal), [Browser panel](architecture/workbench.md#browser-panel).
 
 ### [Resource and security rules](architecture/limits.md)
 

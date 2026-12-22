@@ -192,16 +192,5 @@ fn collect(mut child: Child) {
 /// Starts the process in a group of its own, so that it continues when the
 /// app, or the terminal that started the app, stops.
 fn detach(command: &mut Command) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.process_group(0);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        command.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
-    }
+    vvorkflow_engine::process::detach(command);
 }

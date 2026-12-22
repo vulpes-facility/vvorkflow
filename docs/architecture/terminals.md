@@ -71,14 +71,87 @@ An external terminal MUST open in the selected folder, including a subfolder wit
    When the engine has no profile of that name, a new terminal starts the default profile.\
    With more than one profile, the command palette also has New terminal with each profile.
 
+### Desktop terminal menu
+
+On Windows, macOS and Linux, a right click, Shift+right click, Shift+F10 and the Menu key open the same terminal menu.\
+If the program requests mouse reports, a plain right click MUST send the press and release to the program and MUST NOT open a menu.\
+Shift+right click MUST open the menu without sending the press or the release.\
+The browser menu MUST stay closed.
+
+Opening the menu does not change the clipboard.\
+Copy is available only with a selection. Paste requires enabled input. Select all selects the terminal buffer.\
+Paste reads the clipboard (CLIPBOARD on Linux) and commits the current IME edit before it sends the text.\
+On Windows, Paste clears the terminal selection so that the next Enter goes to the program.\
+Keep pending reads and subsequent input in order while focus stays in the terminal or its menu.\
+Cancel the queue on a read error, a move of focus outside both, a window blur, disposal or more than 1 MiB of waiting data.\
+The keyboard shortcuts and the middle button follow the [rules of each system](../conventions/design.md).
+
+### Keyboard focus and the IME
+
+1. A primary pointer press on a terminal tab gives the keyboard focus to the terminal input of that tab in the same event, as a click on a tab does in Windows Terminal.\
+   The tab does not keep the focus.\
+   The keyboard navigation of the tabs, Shift for a floating group, the close icon, the middle button, a drag and the tab menu do not change.\
+   The same rule applies to the other tabs of the editor area, with the same reason for an editor ([Design](../conventions/design.md#accessibility)).
+2. A terminal that the user shows MUST have its input before the next key.\
+   When its font is loaded, the terminal opens in the task that shows its host, and does not wait for the next frame.
+3. The reason is the IME model of Chromium in WebView2.\
+   For each key, the browser uses the focus that the page reported last.\
+   While an element that is not editable has the focus, such as a tab, the Explorer or the body, the IME is off: Chromium focuses a disabled TSF document.\
+   A busy page gets the key later and gives it to the element that has the focus then.\
+   Thus a key that the user types after a press on a terminal can go to the terminal without the IME, as a Latin letter: with the Korean IME, "그래" becomes "rmfo".\
+   An IME edit that the page gets while an element that is not editable has the focus is lost.\
+   So the focus MUST go from one terminal input to the next directly, and MUST NOT stay on an element that is not editable between them.
+4. While the terminal input has the focus, a busy page gets the keys and the IME edits in their order, and the terminal sends each syllable once ([Design](../conventions/design.md)).
+5. Open issue: the page cannot change the IME decision for a key that comes before the page handles a press.\
+   If an element that is not editable, such as a row of the Explorer, has the focus, and the user presses a terminal and types while the page is busy, these keys skip the IME.\
+   This does not yet meet the requirement that Hangul input stays correct while the computer is slow.
+
+### Keys on Windows
+
+1. A terminal of a session that runs on Windows sends the keys as Windows Terminal 1.25 sends them.\
+   The folder of the session tells the system of the engine: a path of Windows is a drive, a UNC name or a device namespace.\
+   The engine gives the folder as its own absolute path, the open folder or the projects root where the shell starts, also for a WSL profile and for a folder of a WSL distribution (`\\wsl.localhost\...`).\
+   So each session of an engine on Windows, which runs through ConPTY, has a path of Windows, and a session of an engine on macOS or Linux has a path that starts with `/`.\
+   A terminal of a session on macOS or Linux takes neither mode below, as Terminal.app and GNOME Terminal: for example, Shift+Enter sends CR.
+2. ConPTY asks for the win32 input mode (DECSET 9001) at its start and after each full reset.\
+   In this mode, the terminal sends a win32 input record (`CSI Vk ; Sc ; Uc ; Kd ; Cs ; Rc _`) for each keydown and each keyup, also for a modifier key alone.\
+   So a program that reads key records, such as PSReadLine or a crossterm program such as Codex, gets Shift+Enter, Ctrl+Enter, and Alt+Enter.\
+   A lone key-up record goes with the next write of the session, or after at most 100 ms when no other input comes (`KEY_UP_HOLD` in `apps/desktop/src/shared/ui/terminal-keyboard.ts`), and the order of the records and the text does not change.\
+   The reason is the one write in flight of a session (Attach, output, and input, rule 7): a keydown that comes during a write of a key-up waits for its answer, and in the app-windows job, keys at 40 ms then came about 7 ms later with the mode than without it.\
+   The limit is longer than the time between the keys of a fast typist, and short enough that a program that follows the release of a key gets it within 0.1 s.
+3. A program can push Kitty keyboard flags (`CSI > flags u`), as Claude Code does.\
+   While the flags of the screen in use are not 0, the terminal sends the Kitty keys and no records, for the keydown and for the keyup, as `HandleKey` in `src/terminal/input/terminalInput.cpp` of Windows Terminal does.\
+   ConPTY gives them to the program: for example, Shift+Enter sends `CSI 13 ; 2 u`.
+4. A record has these values:
+   - the virtual-key code of the active layout, which Chromium gives in `keyCode` on Windows, or the code of the position when `keyCode` is 0 or 229: on French AZERTY, the key on the position of Q gives the code of A;
+   - the scan code of the position (`code`);
+   - the character of the key, with Caps Lock, or for Ctrl and a letter, the control character of the letter of the virtual-key code, as Windows gives it, also on a layout that is not Latin, such as Korean;
+   - the states of Shift, Ctrl, Alt, and the enhanced keys, and of Caps Lock, Num Lock, and Scroll Lock.
+5. The [keyboard rule](workbench.md#keyboard) does not change: an IME keeps its keys, and its text goes as text, as the text of AltGr and of a paste.\
+   The IME also keeps the keyups of its keys (`isComposing`, or the key code 229): no record goes before its text, so the text does not wait for the answer of an earlier write.\
+   The keyups of the keys of AltGr text go as records, and the programs ignore them.\
+   Plain CR is Enter in each mode, so the Pager and the paste still end a line with CR.\
+   The terminal sends a Ctrl+Shift letter or a Ctrl+Alt letter itself only without either mode, because each mode sends these keys.
+6. xterm.js 6.1 has both modes, but it sends records before the Kitty keys, its record has the code of the US position and no lock states, and it sends records for the keyups of the keys of an IME.\
+   `apps/desktop/src/shared/ui/terminal-keyboard.ts` changes these private parts of xterm.js once for each terminal of a session on Windows, as the limit of REP uses a private function (Screen state, rule 5).\
+   If a later version does not have one of them, the terminal takes the Kitty keyboard protocol only and sends no records, the app writes one warning to the log, and `apps/desktop/tests/terminal-keyboard.test.ts` fails for the installed xterm.js package.
+7. `apps/desktop/e2e/terminal-keyboard-modes.spec.ts` checks the records and the Kitty keys of Enter, Shift+Enter, Ctrl+Enter, and Alt+Enter in Chromium, with one layout for each class: English (US), German (AltGr text), French (AZERTY), and Korean (2-set) with a composition.\
+   The `app-windows` job of CI runs a reader of key records and a Kitty program in the real app.
+
 ### Inline images
 
 On macOS and Windows, the terminal loads the xterm.js WebGL add-on after it opens.\
 The add-on draws block and box characters to the edges of their cells.\
 If WebGL cannot start, the display scale is inconsistent or the context cannot recover, the existing terminal switches to the DOM renderer and fits the grid again.\
 The session and buffer MUST survive this switch.\
-An attached terminal uses the xterm.js image add-on to draw SIXEL and iTerm2 inline images in the output.\
-The add-on reports SIXEL support in the primary device attributes (DA1).\
+Only a terminal that shows holds a WebGL context, because a page has at most 16 and Chromium takes the oldest one from a terminal that shows.\
+A terminal that stops to show, such as in a hidden tab, releases its context and hides its session (Attach, output, and input, rule 2), and loads the add-on again when it shows; so a terminal that lost its context tries WebGL again when it shows.\
+An attached terminal uses the xterm.js image add-on to draw SIXEL, iTerm2 and Kitty inline images.\
+The add-on reports SIXEL support in the primary device attributes (DA1) and answers Kitty graphics queries.\
+Kitty programs MUST send the bytes directly (`t=d`).
+The terminal does not read image paths or shared memory from terminal output.\
+The client waits for pending image decoding before it resizes the grid.
+It queues the output for the new grid until the resize completes.\
 The shell profile does not change these capabilities.\
 The engine omits images from the screen it sends to a client.\
 After a client gets a new screen, the program MUST send the image again to show it.
@@ -96,7 +169,13 @@ An existing shell keeps its host until the session ends.
    the cursor, its saved copy, and the scroll region;\
    the colors and the styles;\
    the title;\
-   and the modes that change the input or the output, such as bracketed paste, the mouse modes, the focus events, the application cursor keys, and the keyboard protocol.
+   the modes that change the input or the output, such as bracketed paste, the mouse modes, the focus events, the application cursor keys and keypad, the reports of a change of the color scheme (DECSET 2031), and the win32 input mode (DECSET 9001);\
+   and the Kitty keyboard flags of the program, as xterm.js keeps them: the flags in use, the flags that each screen saves at a switch, and a stack of at most 16 entries for each screen, with the push, the pop, and the set of the program.\
+   ConPTY sets the win32 input mode at its start and after each full reset.\
+   The screen bytes set these keyboard modes again, so that a terminal that takes them sends the same keys after an attach, after a new connection, and when it shows again after `session.hide`.\
+   A terminal of a session on Windows takes these modes ([Keys on Windows](#keys-on-windows)).\
+   A terminal of a session on macOS or Linux does not turn them on in xterm.js (`vtExtensions`), so it ignores their sequences, and a program that asks for one of them gets the keys of a terminal without it.\
+   xterm.js has no modifyOtherKeys, so the engine does not keep it.
 2. From this state the engine makes the screen bytes: bytes that draw the same state in a terminal that was reset to the size of the session.\
    The terminal of the web UI is xterm.js, so the measure is xterm.js:\
    for each recorded output in `crates/vvorkflow-engine/tests/screens/`, a terminal that gets the screen bytes of a position and then the output after it MUST show the same as a terminal that gets all the output.\
@@ -108,7 +187,8 @@ An existing shell keeps its host until the session ends.
 4. The screen bytes have at most 32 MiB.\
    When they would be larger, the engine leaves out the oldest lines of the scrollback.\
    That is always sufficient: a cell keeps at most 32 bytes of text, so the two screens of the largest size, with each style on each cell, and the other state without the scrollback, are less than 32 MiB.\
-   A test makes the screen bytes of that largest state.
+   A test makes the screen bytes of that largest state.\
+   An overload snapshot (Attach, output, and input, rule 4) is the screen bytes with no line of the scrollback.
 5. Known limits of the state:\
    a cell keeps the combining characters only up to its 32 bytes;\
    an empty cell keeps only its background color;\
@@ -116,14 +196,32 @@ An existing shell keeps its host until the session ends.
    links (OSC 8) and images are not kept, but the text of a link keeps the dashed underline that xterm.js shows;\
    the colors that OSC 4, 10, 11, and 12 set are not kept;\
    a saved cursor on a line that left the screen bytes comes back on the first line;\
-   with one row, the empty end of a line that wraps comes back as spaces.
-6. A query of the program, such as the cursor position or the colors, gets its answer from the terminal of an attached client, because that terminal has the keyboard and the colors that the answer tells.\
-   While no client is attached, the engine answers the queries for the cursor position and the device attributes, and no other query.\
-   Known limits: when two clients are attached to one session, the program gets two answers; and a query in output that the engine discarded gets no answer.
+   with one row, the empty end of a line that wraps comes back as spaces.\
+   A REP (`CSI Ps b`) prints at most as many characters as the terminal has columns, in the engine and in the terminal of the web UI (`REPEAT_LINES` in `crates/vvorkflow-engine/src/terminal/emulator.rs` and in `apps/desktop/src/shared/ui/terminal-repeat.ts`).\
+   A program repeats a character in one line, so its output does not change.\
+   Without the limit, one REP in the engine could print 2.6 million cells under the lock of the session, and xterm.js copies all the characters into one array before it prints them, so that a count of 2,147,483,647 blocks the window for about a minute.\
+   For a larger count, xterm.js without the limit prints more lines, and moves more lines into the scrollback.\
+   For the limit, the terminal of the web UI uses the private function `_core._inputHandler.repeatPrecedingCharacter` of xterm.js: if a later version does not have it, a REP with a larger count prints nothing, so that the line can differ from the engine until the next screen frame, and `apps/desktop/tests/terminal-repeat.test.ts` fails for each installed xterm.js package.\
+   The keys of a terminal of a session on Windows also use private parts of xterm.js, with the same kind of test ([Keys on Windows](#keys-on-windows), rule 6).
+6. For each block of output, the engine selects one attached client to answer the queries of the program.\
+   The client uses its terminal for the answers, for example the cursor position, device attributes and colors.\
+   The engine selects the first queue that can receive the block, with priority for a client that cannot read passive output.\
+   A client that watches only for the end, waits for a screen, is behind (Attach, output, and input, rule 4), hid its terminal (Attach, output, and input, rule 2) or would exceed the queue limit cannot receive the block.\
+   After a detach, the next block uses the remaining queues.\
+   The block that completes a split query sets which client answers it.\
+   If no queue can receive the block, a client that waits for a screen, is behind, or hid its terminal answers its queries, so that each query gets exactly one answer; a terminal that shows comes first:\
+   the engine queues for that client a snapshot of the state after the block, then the bytes of the queries, before the screen that the client waits for, and does not answer them itself.\
+   The queries are the requests that xterm.js and its image add-on answer: the device attributes, the device status and the cursor position, a mode (DECRQM), the version (XTVERSION), the size of the window or of a cell, the graphics attributes, a color (OSC 4, 10, 11, and 12), a status string (DECRQSS), a capability (XTGETTCAP), and the Kitty graphics commands.\
+   Known limit: the answer comes from the state after the block of at most 64 bytes, not from the state at the query, and a query string of more than 4 KiB is not given.\
+   If no client is attached for the output, the engine answers only the cursor position and device attributes.\
+   If the selected client loses the output or disconnects before it answers, the engine does not replay the query.
 
 ### Attach, output, and input
 
 1. `session.attach` adds the connection to the attached clients of the session, asks for a screen for that client, and answers the session.\
+   A client that can draw output without answering queries sets the optional `passiveOutput` field to true.\
+   An earlier engine ignores the field.\
+   An earlier client always answers, so two such clients or an earlier engine can still give duplicate answers.\
    A screen that a client waits for is a mark, not bytes: while the mark is set, the engine queues no output of that session for that client.\
    When the writer of the connection is ready for it, the engine makes the screen frame from the state of that moment and takes the mark away, in one step under the lock of the session; the output after that moment goes to the queue.\
    So the client gets the answer, then the screen, then each byte of output after it, with no byte lost and no byte twice, and the engine keeps at most one screen frame for a client at a time.\
@@ -134,17 +232,38 @@ An existing shell keeps its host until the session ends.
    From protocol 6, the router sets `watchEnds` to true in `session.list` for other local engine versions.\
    Each listed session sends the connection one `session.ended` even if the terminal never attaches or detaches before it ends.\
    An end watch alone receives no output and leaves terminal queries to the engine.\
-   Closing the connection removes the watch and the session continues.
+   Closing the connection removes the watch and the session continues.\
+   From protocol 14, `session.hide` hides the terminal of an attached client, which does not show, for example in a hidden tab.\
+   Until the next `session.attach`, which brings the full screen, the engine queues no output and no size change of that session for that client.\
+   It queues only what the hidden terminal needs: the title sequence (OSC 2) after each read that sets a title, so that the tab shows it; a snapshot and the query for each query that no other client answers (Screen state, rule 6); and the full screen before the end of the session, so that the terminal shows the last output.\
+   A client that is not attached gets `notFound`, also for a session of an engine of an earlier version, which keeps sending the output of the session to the terminal.\
+   The web UI hides a session while none of its terminals shows, and attaches it again when one shows; after `connection.closed`, it attaches each session again and hides it again if no terminal of it shows.
 3. Terminal output is a binary frame.\
    Byte 0 is the kind, and bytes 1 to 16 are the session id.\
    Kind 0 is output: the other bytes are the next bytes of the program.\
    Kind 1 is a screen: bytes 17 and 18 are the columns, bytes 19 and 20 are the rows, each as a big-endian number, and the other bytes are the screen bytes.\
-   The client sets its terminal to that size, resets it, and then writes the screen bytes.
+   The client sets its terminal to that size, resets it, and then writes the screen bytes.\
+   The screen bytes set the modes of the program again, but the terminal sends no focus report for the focus mode (1004) that they set, because the focus did not change.\
+   Kind 2 has the same bytes as kind 0 after the first byte.\
+   The engine MUST send kind 2 only to a client that set `passiveOutput` to true.\
+   All views draw the output, but only the first view of the client that receives kind 0 answers queries.\
+   The terminal changes this role in the output queue so that a later block cannot change the handling of an earlier one.
 4. Each attached client has an output queue for each session, with a limit of 1 MiB for its output frames.\
    The thread that reads the pseudo-terminal never waits for a client.\
-   When a queue is full, the engine discards it, and asks for a screen for that client, as an attach does; the frames that the writer of the connection already took stay in their order.\
+   It reads each read into the state in parts of at most 64 bytes, each in one hold of the lock of the session, and each other thread that waits for the lock gets it before the next part.\
+   So the writer of a connection and the requests of the session wait for at most one part: about 20 ms on a current desktop computer for the output that makes the most work for its size, such as RIS, ED, or REP.\
+   The parts of one read go to a client as one output frame, unless the writer of the connection takes the frame before the last part.\
+   When a queue is full, the client falls behind: the engine discards the queue, and the frames that the writer of the connection already took stay in their order.\
+   While a client is behind, the output and the size changes change only the state, and the client gets overload snapshots: screen frames of the visible rows, with no line of the scrollback.\
+   The engine makes a snapshot when output or a size change came after the last one, at most one in each 50 ms ([Limits](limits.md#memory-limits), `SNAPSHOT_TIME`), and the writer of the connection wakes at the time of the next one.\
+   A snapshot wakes the writer again, so that it takes again after it sent the snapshot.\
+   When that take finds no output after the snapshot, the client took the last snapshot, and the overload ends with the full screen, with the scrollback; the end of the session also ends the overload with the full screen.\
+   So a terminal in a flood skips frames, as a standard terminal does, and its end state is the same as after a full screen.\
    A screen frame does not count for the limit.
 5. `session.write` sends input to the program.\
+   Each view MUST send the input of the user, even if the bytes are the same as an answer.\
+   The web UI uses the user input event of xterm.js to distinguish keys, IME input, paste and mouse reports from answers.\
+   The engine does not filter writes by their contents.\
    Its `data` is the input bytes in Base64 (RFC 4648, with padding): the web UI encodes the text of the keyboard as UTF-8, and takes each character of binary input, such as an old mouse report, as one byte.\
    The engine puts all the bytes of a write in the input queue of the session, or refuses the write and takes none of them (`failedPrecondition` when the queue of 1 MiB has no room).\
    An answer tells that the bytes are in the queue, not that the program read them.\
@@ -159,9 +278,15 @@ An existing shell keeps its host until the session ends.
    The output before the event is for the size before it: a terminal that changes its size first draws that output in the wrong cells, and its screen is no longer the screen of the engine.\
    So the web UI asks for the size of the tab with `session.resize`, and its terminal keeps the size of the session until the event.\
    Known limit: the engine and the terminal each wrap the long lines of the scrollback again by their own rules, so these lines can differ until the next screen frame.
-7. The engine does `session.attach`, `session.detach`, `session.write`, and `session.resize` when it reads them, in the order of the connection, and they never wait for the pseudo-terminal.\
-   The web UI and the app core send the writes and the resizes of one session one after the other, so that their order is the order of the user.\
-   They do not send a write again that got no answer.
+7. The engine does `session.attach`, `session.detach`, `session.hide`, `session.write`, and `session.resize` when it reads them, in the order of the connection, and they never wait for the pseudo-terminal.\
+   The web UI sends the input of each session in order.\
+   While it waits for a reply, it combines consecutive writes with the same encoding.\
+   It sends size changes independently and keeps only the last size that it did not send.\
+   Attach and detach wait for both queues. Neither queue can pass an attach or detach.\
+   The web UI keeps at most 1 MiB of input without confirmation per session.\
+   If a write fails, the connection closes with input pending, or the limit is exceeded, pause input and discard pending writes.\
+   Show the number of bytes without confirmation. Never show the input or send it again.\
+   **Resume input** accepts new input only.
 8. The session ends when its shell ends.\
    The engine then reads the output that is left, for at most 1 second, and sends it.\
    After it, each attached client gets the event `session.ended` once, with the exit code (a number from 0 to 4,294,967,295, or none) and the signal that ended the shell (a number, or none; always none on Windows), and no frame of that session after it.\
@@ -195,6 +320,7 @@ An existing shell keeps its host until the session ends.
    `force` stays in the protocol for the engines and the apps of protocol 4 and earlier.
 
 Status: the sessions of the engine are done (M4), in `crates/vvorkflow-engine/src/session.rs`, with the methods, the frames, the events, and `shutdown` with `force`.\
-The screen state is done, in `crates/vvorkflow-engine/src/terminal/`: the engine reads the output as xterm.js 6.0.0 reads it, with the options of the web UI, and also wraps the long lines again as xterm.js does at a change of the size.\
+The engine in `crates/vvorkflow-engine/src/terminal/` follows the screen model of xterm.js 6.0.0.
+The desktop tests compare the restored screen with the pinned xterm.js version, including the way it wraps long lines after a resize.\
 The terminal tabs show the real sessions: New terminal on the Welcome tab (`mod+Shift+T`) starts a session in the first open worktree, a tab that stays hidden for 5 minutes drops its terminal, and the close of a terminal tab ends the session, after a question.\
 The primary uses the sessions of an earlier engine and stops it only when it has no session ([Engine versions](engine.md#engine-versions)).

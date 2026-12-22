@@ -33,12 +33,17 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
    Each other path is a plain relative path in that worktree, as [`conventions/engine.md`](../conventions/engine.md) says, and it MUST NOT be empty.\
    The engine does each request through the handle of the worktree, and never opens a path of the request as an absolute path.
 2. Each path and each name in the protocol is the exact name, as UTF-8.\
-   A listing leaves out a name that is not valid UTF-8, and `folder.open` refuses a folder whose path is not valid UTF-8 (`invalidArgument`).\
-   The engine never puts a replacement character in a name, so two entries never have one name in the protocol.
-3. The engine refuses each request of this section for the `.git` entry of a worktree and for each path in it (`permissionDenied`).\
-   The check is on the entries that the request reaches through its handles, and not only on its names:\
-   the engine refuses when the entry, or a folder above it in the worktree, is the same entry of the file system as `.git`.\
-   So a name in another letter case, a symbolic link, and another name of the file system for that folder, such as a short name on Windows, are refused too.
+   A listing and the git status leave out a name that is not valid UTF-8.\
+   `folder.open` refuses a folder whose path is not valid UTF-8 (`invalidArgument`), and leaves out a worktree of its repository whose path is not valid UTF-8.\
+   The engine never puts a replacement character in a name, so two entries never have one name in the protocol.\
+   Inside the engine, each path that git writes, such as the path of a worktree or of a git directory, keeps its exact bytes; the engine leaves out a path that is not UTF-8 only in its answers.
+3. The engine refuses each request of this section for a `.git` entry at any depth of a worktree, and for each path in it (`permissionDenied`).\
+   This rule also applies to a `.git` name that does not exist yet, so no request can make a `.git` entry, and to a folder with no repository.\
+   The engine compares each name of the path, and each name after the symbolic links in the worktree, with `.git` in each letter case.\
+   It also compares the entries that the request reaches through its handles:\
+   the engine refuses when the entry, or a folder above it in the worktree, is the same entry of the file system as the `.git` entry of its folder.\
+   So a symbolic link, and another name of the file system for that folder, such as a short name on Windows, are refused too.\
+   `directory.list` has the same rule for its folder, and leaves out each `.git` entry in each letter case.
 4. On Windows, the engine refuses a name with a colon, which can name another stream of a file, and the name of a device (`invalidArgument`).
 5. A request reads and writes only a regular file, and lists, makes, renames, and deletes only files, folders, and symbolic links.\
    The engine refuses each other kind, such as a pipe or a device (`invalidArgument`).
@@ -69,6 +74,7 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
    The web UI keeps, for each open file, the version of the text that its edits started from, and a save sends that version as `expected`.\
    A later read does not change that version while the file has unsaved edits.\
    After a `conflict`, the web UI asks the user: to write over the file, it reads the file again and writes with the new version; to take the file of the disk, it drops the edits.\
+   The question stays, with its answers disabled, until the write over the file ends, and a new `conflict` asks again.\
    An answer to a save is about the text of that request: the edits that the user made after it stay unsaved.
 8. A save with no edit writes the bytes that the engine read: the web UI keeps the line endings and a byte order mark of the text.
 9. From M5, a message to the engine has at most 32 MiB, because the JSON of a text of 4 MiB can have 24 MiB.\
@@ -114,15 +120,19 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
 1. `worktree.watch` tells the engine that this connection watches an open worktree, and `worktree.unwatch` ends that; each one is safe to repeat.\
    The app stops the watches for checkouts that leave the active workspace.\
    The end of the connection ends its watches.\
-   The web UI watches a worktree before it reads it, so that no change is lost between the read and the watch, and watches again after `connection.closed`.
+   The web UI watches a worktree before it reads it, so that no change is lost between the read and the watch.\
+   After `connection.closed`, it watches each worktree again when the engine answers, and then reads each path of it again, because the changes in between are lost ([Protocol](protocol.md#protocol), rule 14).
 2. The engine watches a worktree while a connection watches it, with one watch of the system for all its connections.\
    It does not watch the folders that git ignores.\
+   On Linux, the engine removes the watches of a folder and its children when the folder moves, disappears or becomes ignored.\
+   A new folder at the same path gets new watches.\
    It does not follow a symbolic link out of the worktree.
 3. The engine collects the changes of 100 ms, and sends each connection that watches the worktree the event `worktree.changed` with `{worktree, paths}`.\
    `paths` holds at most 256 changed paths, relative to the worktree.\
    `paths` is `null` when each path can be new: for more than 256 paths, when the system lost changes, when a folder was made, renamed, or deleted, when an ignore rule changed, and when the path of the worktree no longer leads to its handle.
 4. A connection has at most one event that waits for each worktree: the engine adds the new paths to it, up to the limit, and never waits for a client.
 5. The engine also watches the git data of the worktree, in the folders that git names: `HEAD`, the index, the references, and `packed-refs`, but not the objects.\
+   The engine watches `info/exclude` in the common Git directory and reads the ignore rules again when that file changes.\
    The engine watches the common Git directory for the first linked checkout and the `worktrees` directory for registrations, moves and removals.\
    A change there sends `worktree.changed` with `paths` as `null`.\
    This watch gives a client no way to read the git data.
@@ -130,7 +140,8 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
    For `paths` as `null`, it reads again each folder that the Explorer shows, each open file and diff, the worktrees of the repository, and the git status.\
    It does these reads a few at a time, in the limit of 16 open requests, and one read of a thing stands for all the events before it.
 7. An open file with no unsaved edits takes the new text.\
-   An open file with unsaved edits keeps them, and shows that the file changed on the disk.
+   An open file with unsaved edits keeps them, and shows that the file changed on the disk as a [notice](../conventions/design.md#shell) of its tab, with **Use disk version**.\
+   **Use disk version** replaces the edits with the text of the disk as one step of the undo history, and a save still asks before it overwrites the file.
 8. Known limit: the system can refuse a watch, for example at the limit of inotify watches on Linux, and a change in an ignored folder sends no event.\
    So the web UI also reads all again when the window gets the focus, and reads an open file again when its tab shows.\
    The engine writes a refused watch to its log.
@@ -141,12 +152,14 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
    Each one refuses a name that is there (`conflict`).
 2. `entry.rename` gives a file, a folder, or a symbolic link a new path in the same worktree.\
    It uses an operation of the system that cannot write over an entry, and refuses a new path that is another entry (`conflict`), and a folder that moves into itself (`invalidArgument`).\
-   A change of only the letter case of a name works.\
+   A change of only the letter case of a name works: the new name differs from the old name only in the letter case, and names the same entry in the same folder.\
+   Another name of the same file (a hard link) is another entry, also in another letter case, so a rename onto it is refused too, and both names stay.\
    A new path on another file system is refused (`failedPrecondition`); the engine does not copy and delete.
 3. `entry.delete` moves a file, a folder, or a symbolic link to the trash of the machine of the engine: the freedesktop trash on Linux, also with no desktop, the Trash on macOS, and the Recycle Bin on Windows.\
    When the trash cannot take the entry, the engine refuses (`failedPrecondition`), and deletes nothing.\
    It never deletes for good.
 4. A rename and a delete act on the entry itself: for a symbolic link, on the link and not on its target.\
+   So the engine checks a link through its folder and its own name, and not through its target, which can be outside the worktree.\
    No request renames or deletes the worktree itself.
 5. `entry.copy` copies a saved file or folder inside one worktree.
    The engine MUST refuse links, special files, Git data, nested worktrees, and a destination inside the source folder.
@@ -158,7 +171,8 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
 
 Status: `file.read`, `file.write`, and `git.show` are done (M5), in `crates/vvorkflow-engine/src/files.rs`, with the three error codes and the messages of 32 MiB.\
 The web UI opens a text file of the Explorer in a tab, saves it with `mod+S` from the version that its edits started from, asks after a `conflict`, asks before a tab with unsaved edits closes, and reads an open file again when the window gets the focus and when its tab shows (Text, rules 6 to 8, and Changes, rule 8).\
-Open changes in the menu of a file tab opens its diff with the text of `HEAD` (Text, rule 10), and Open preview opens the preview of a Markdown file, with its local images.\
+Open changes in the menu of a tab of a text file opens its diff with the text of `HEAD` (Text, rule 10); a media file and a document have no Open changes, because they do not open in the text editor.\
+Open preview opens the preview of a Markdown file, with its local images.\
 `file.readRange` and the scheme `vvfile` are done (Ranges, rules 1 to 6): an image, a video, or a sound of the Explorer opens in the media viewer.\
 `directory.create`, `entry.copy`, `entry.rename`, and `entry.delete` are done (Entries), in `crates/vvorkflow-engine/src/entries.rs`: the menu of a row of the Explorer makes a file or a folder, renames an entry, and moves it to the trash, after a question.\
 The watch is done (Changes): the engine watches in `crates/vvorkflow-engine/src/watch.rs`, the connection sends `worktree.changed`, and the web UI watches each worktree before its first read, in `apps/desktop/src/shared/api/worktrees.ts`, and reads again after each change, in `apps/desktop/src/pages/workbench/model/changes.ts`.\

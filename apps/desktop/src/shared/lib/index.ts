@@ -1,3 +1,5 @@
+export { displayPath, isWindowsPath } from './display-path'
+export { errorText } from './error-text'
 export { cn } from './utils'
 export { detectPlatform, type Platform } from './platform'
 export { formatShortcut, shortcutKeys } from './shortcut'
@@ -8,3 +10,7 @@ export {
   type ColorScheme,
 } from './color-scheme'
 export { readColorToken, readPixelToken, readToken } from './tokens'
+export { draftWarning } from './removal'
+export { counted, plural } from './plural'
+export { useVirtualRows, type VirtualItem } from './virtual-rows'
+export { useSettledValue } from './settled-value'

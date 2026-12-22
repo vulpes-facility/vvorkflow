@@ -55,6 +55,14 @@ const ANSWER: Duration = Duration::from_secs(10);
 #[cfg(feature = "host")]
 const TURN: Duration = Duration::from_secs(60);
 
+/// The time with no message of the engine after which the client sends a
+/// ping, and then the time in which a pong or another message must come
+/// before the client ends the connection. A network that drops with no reset
+/// gives no error for a long time, or never on an idle connection; this ends
+/// it in at most twice this time after the last message
+/// (`docs/architecture/limits.md`).
+const KEEPALIVE: Duration = Duration::from_secs(20);
+
 /// The stream of a connection: the local endpoint, or a TCP connection to
 /// a loopback port.
 pub(crate) trait Transport: AsyncRead + AsyncWrite + Send + Unpin {}
@@ -72,7 +80,21 @@ pub const STREAM_LIMIT: usize = 1024 * 1024;
 const MAX_ENGINE_MESSAGE: usize = 33 * 1024 * 1024;
 
 /// Where the client passes each event and each binary frame on: the web UI.
-type Sink = Arc<dyn Fn(Vec<u8>) + Send + Sync>;
+pub trait StreamSink: Send + Sync {
+    /// Passes one event or binary frame on.
+    fn send(&self, bytes: Vec<u8>);
+
+    /// Tells that the web UI took `bytes` of what the sink passed on.
+    fn taken(&self, _bytes: usize) {}
+}
+
+impl<F: Fn(Vec<u8>) + Send + Sync> StreamSink for F {
+    fn send(&self, bytes: Vec<u8>) {
+        self(bytes);
+    }
+}
+
+type Sink = Arc<dyn StreamSink>;
 type OnEnd = Arc<dyn Fn(String) + Send + Sync>;
 
 /// The stream to the web UI, and the bytes on it that the web UI did not
@@ -102,7 +124,7 @@ impl Flow {
         self.room.notify_waiters();
     }
 
-    /// Takes away `bytes` that the web UI took.
+    /// Takes away `bytes` that the web UI took, and tells the sink.
     pub(crate) fn ack(&self, bytes: usize) {
         let _ = self
             .unread
@@ -110,13 +132,16 @@ impl Flow {
                 Some(unread.saturating_sub(bytes))
             });
         self.room.notify_waiters();
+        if let Some(sink) = self.sink() {
+            sink.taken(bytes);
+        }
     }
 
     /// Passes bytes on, and counts them until the web UI takes them.
     fn pass(&self, bytes: Vec<u8>) {
         if let Some(sink) = self.sink() {
             self.unread.fetch_add(bytes.len(), Ordering::AcqRel);
-            sink(bytes);
+            sink.send(bytes);
         }
     }
 
@@ -356,11 +381,11 @@ impl EngineClient {
     }
 
     /// Sets the stream of the web UI: each event and each binary frame of the
-    /// engine goes to `sink`, in the order of the connection. An event is its
-    /// JSON text, and a frame is its bytes, so the first byte tells them
-    /// apart: `{` starts an event. A new stream replaces the last one, and
-    /// starts with no bytes to take.
-    pub fn stream(&self, sink: impl Fn(Vec<u8>) + Send + Sync + 'static) {
+    /// engine goes to `sink`, in the order of the connection, and the sink
+    /// hears of each [`Self::ack`]. An event is its JSON text, and a frame is
+    /// its bytes, so the first byte tells them apart: `{` starts an event. A
+    /// new stream replaces the last one, and starts with no bytes to take.
+    pub fn stream(&self, sink: impl StreamSink + 'static) {
         self.flow.stream(Arc::new(sink));
     }
 
@@ -400,6 +425,13 @@ impl EngineClient {
             Err(Refused::OtherVersion) => Reach::NoProtocol,
             Err(Refused::Failed(_)) => Reach::Failed,
         }
+    }
+
+    /// Closes the connection with `connection.closed` on the stream, so that
+    /// the web UI attaches the sessions of that connection again.
+    #[cfg(feature = "host")]
+    async fn close(&self) {
+        drop(self.connection.lock().await.current.take());
     }
 
     /// Closes the connection with no `connection.closed` on the stream, for
@@ -490,7 +522,7 @@ impl EngineClient {
             return match tokio::time::timeout(ANSWER, result).await {
                 Ok(answer) => answer,
                 Err(_) => {
-                    self.close_quietly().await;
+                    self.close().await;
                     Err(refused("The earlier engine did not answer in time.".into()))
                 }
             };
@@ -790,6 +822,9 @@ impl Connection {
         });
         let answers = Arc::clone(&pending);
         let ending = Arc::clone(&relay);
+        // A weak sender: the queue of the writer still closes with the
+        // connection.
+        let ping = outbox.downgrade();
         // The connection ends when the reader ends: the writer then stops
         // too, so that the socket closes, and the engine has its place again.
         let write = writer.abort_handle();
@@ -798,7 +833,20 @@ impl Connection {
                 // While the web UI did not take enough, the engine waits, so
                 // that its limits apply, and no queue of the app grows.
                 flow.wait_for_room().await;
-                let Some(Ok(message)) = source.next().await else {
+                // The silence of the engine counts only while the client
+                // reads. Each message, a pong too, shows that it is there.
+                let next = match tokio::time::timeout(KEEPALIVE, source.next()).await {
+                    Ok(next) => next,
+                    Err(_) => {
+                        if let Some(ping) = ping.upgrade() {
+                            let _ = ping.try_send(Message::Ping(Default::default()));
+                        }
+                        tokio::time::timeout(KEEPALIVE, source.next())
+                            .await
+                            .unwrap_or_default()
+                    }
+                };
+                let Some(Ok(message)) = next else {
                     break;
                 };
                 let text = match message {
@@ -907,4 +955,207 @@ fn stopped() -> EngineError {
 
 fn lost(error: io::Error) -> EngineError {
     refused(format!("The connection to the engine failed: {error}."))
+}
+
+#[cfg(all(test, feature = "host"))]
+mod tests {
+    use super::*;
+
+    /// A WebSocket on an in-memory pipe, a transport that never resets by
+    /// itself: the socket of the client, and the socket of the engine.
+    async fn pipe() -> (
+        Socket,
+        tokio_tungstenite::WebSocketStream<tokio::io::DuplexStream>,
+    ) {
+        let (near, far) = tokio::io::duplex(4 * 1024 * 1024);
+        let engine = tokio::spawn(tokio_tungstenite::accept_async(far));
+        let near: Box<dyn Transport> = Box::new(near);
+        let (client, _) = tokio_tungstenite::client_async("ws://localhost/", near)
+            .await
+            .unwrap();
+        (client, engine.await.unwrap().unwrap())
+    }
+
+    /// The stream of the web UI, and what reaches it.
+    fn web_ui() -> (Arc<Flow>, mpsc::UnboundedReceiver<Vec<u8>>) {
+        let flow = Arc::new(Flow::default());
+        let (sink, stream) = mpsc::unbounded_channel();
+        flow.stream(Arc::new(move |bytes| {
+            let _ = sink.send(bytes);
+        }));
+        (flow, stream)
+    }
+
+    /// The sink of the web UI hears of each acknowledgment.
+    #[test]
+    fn the_sink_hears_of_the_bytes_that_the_web_ui_took() {
+        #[derive(Default)]
+        struct Taken(Mutex<Vec<usize>>);
+        impl StreamSink for Taken {
+            fn send(&self, _bytes: Vec<u8>) {}
+
+            fn taken(&self, bytes: usize) {
+                self.0.lock().unwrap().push(bytes);
+            }
+        }
+        let flow = Flow::default();
+        let taken = Arc::new(Taken::default());
+        flow.stream(taken.clone());
+        flow.ack(5);
+        flow.ack(7);
+        assert_eq!(*taken.0.lock().unwrap(), [5, 7]);
+    }
+
+    fn is_closed(bytes: &[u8]) -> bool {
+        serde_json::from_slice::<Value>(bytes)
+            .is_ok_and(|event| event["event"] == "connection.closed")
+    }
+
+    /// The longest time from the last message of a silent engine to the end
+    /// of its connection.
+    const SILENT: Duration = Duration::from_secs(40);
+
+    /// The time that a test waits for something that must not come.
+    const LONG: Duration = Duration::from_secs(600);
+
+    // The network drops with no reset, as a relay or a laptop that sleeps
+    // can do: the engine holds its socket, and reads and writes nothing.
+    #[tokio::test(start_paused = true)]
+    async fn a_connection_that_stops_answering_without_a_reset_ends_with_a_notice() {
+        let (socket, engine) = pipe().await;
+        let (flow, mut stream) = web_ui();
+        let start = tokio::time::Instant::now();
+        let connection = Connection::run(socket, flow, None);
+
+        let notice = tokio::time::timeout(LONG, stream.recv())
+            .await
+            .expect("no connection.closed in 10 minutes")
+            .unwrap();
+
+        assert!(is_closed(&notice));
+        assert!(start.elapsed() <= SILENT, "{:?}", start.elapsed());
+        assert!(connection.is_gone());
+        drop(engine);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_connection_that_answers_pings_stays_open() {
+        let (socket, mut engine) = pipe().await;
+        let (flow, mut stream) = web_ui();
+        let connection = Connection::run(socket, flow, None);
+        // An engine that reads answers each ping with a pong, as the engine
+        // does, and sends nothing else.
+        let pings = tokio::spawn(async move {
+            let mut pings = 0;
+            while let Some(Ok(message)) = engine.next().await {
+                if matches!(message, Message::Ping(_)) {
+                    pings += 1;
+                }
+            }
+            pings
+        });
+
+        tokio::time::sleep(LONG).await;
+
+        assert!(stream.try_recv().is_err(), "the connection ended");
+        assert!(!connection.is_gone());
+        drop(connection);
+        let pings = pings.await.unwrap();
+        assert!(pings >= LONG.as_secs() / SILENT.as_secs(), "{pings} pings");
+    }
+
+    // While the web UI did not take enough, the client reads nothing, so the
+    // silence of the engine counts only from the moment that it reads again.
+    #[tokio::test(start_paused = true)]
+    async fn a_connection_counts_the_silence_only_while_it_reads() {
+        let (socket, mut engine) = pipe().await;
+        let (flow, mut stream) = web_ui();
+        let connection = Connection::run(socket, Arc::clone(&flow), None);
+        let output = [0; 64 * 1024];
+        let frame = Frame::Output {
+            passive: false,
+            session: "5f0c2a9e41b7d386",
+            bytes: &output,
+        }
+        .encode();
+        for _ in 0..=STREAM_LIMIT / output.len() {
+            engine.send(Message::binary(frame.clone())).await.unwrap();
+        }
+
+        tokio::time::sleep(LONG).await;
+        let mut taken = 0;
+        while let Ok(bytes) = stream.try_recv() {
+            assert!(!is_closed(&bytes), "the connection ended");
+            taken += bytes.len();
+        }
+        assert!(!connection.is_gone());
+
+        let start = tokio::time::Instant::now();
+        flow.ack(taken);
+        let notice = loop {
+            let bytes = tokio::time::timeout(LONG, stream.recv())
+                .await
+                .expect("no connection.closed in 10 minutes")
+                .unwrap();
+            if is_closed(&bytes) {
+                break bytes;
+            }
+        };
+        assert!(is_closed(&notice));
+        assert!(start.elapsed() <= SILENT, "{:?}", start.elapsed());
+        drop(engine);
+    }
+
+    // The sessions of the web UI on that connection lose their output, so
+    // the web UI hears the end and attaches its terminals again.
+    #[tokio::test]
+    async fn an_earlier_engine_that_does_not_answer_in_time_ends_with_a_notice() {
+        // A Unix socket path has a short limit, and the macOS TMPDIR is long.
+        #[cfg(unix)]
+        let base = tempfile::tempdir_in("/tmp").unwrap();
+        #[cfg(windows)]
+        let base = tempfile::tempdir().unwrap();
+        let endpoint = Endpoint::in_folder(base.path().join("run"));
+        endpoint.prepare().unwrap();
+        let _lock = endpoint.lock().unwrap();
+        let mut listener = endpoint.bind().unwrap();
+        let (taken, mut held) = mpsc::unbounded_channel();
+        let engine = tokio::spawn(async move {
+            let stream = listener.accept().await.unwrap();
+            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+            while let Some(Ok(Message::Text(text))) = socket.next().await {
+                let message: Value = serde_json::from_str(&text).unwrap();
+                if message["method"] != "hello" {
+                    let _ = taken.send(());
+                    continue;
+                }
+                let protocol = &message["params"]["protocol"];
+                let answer =
+                    serde_json::json!({"id": message["id"], "result": {"protocol": protocol}});
+                socket
+                    .send(Message::text(answer.to_string()))
+                    .await
+                    .unwrap();
+            }
+        });
+        let flow = Arc::new(Flow::default());
+        let (sink, mut stream) = mpsc::unbounded_channel();
+        flow.stream(Arc::new(move |bytes| {
+            let _ = sink.send(bytes);
+        }));
+        let scope = crate::router::Scope::default();
+        let client = EngineClient::other(endpoint, flow, Arc::new(|_| ()), scope);
+        let request = client.request(Request::ListSessions(Default::default()));
+        tokio::pin!(request);
+        tokio::select! {
+            _ = &mut request => panic!("the engine never answers"),
+            Some(()) = held.recv() => {}
+        }
+        // The clock moves on by itself to the answer time.
+        tokio::time::pause();
+        assert!(request.await.unwrap_err().message.contains("in time"));
+        let notice: Value = serde_json::from_slice(&stream.try_recv().unwrap()).unwrap();
+        assert_eq!(notice["event"], "connection.closed");
+        engine.abort();
+    }
 }

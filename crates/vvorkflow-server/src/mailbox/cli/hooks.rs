@@ -29,17 +29,21 @@ pub(super) fn identity(binding: Option<(Agent, Uuid)>) -> Result<(Agent, Uuid), 
     }
 }
 
+/// With `caller`, the engine checks that the processes of this call belong
+/// to a terminal of the conversation. A hook and a command without an
+/// explicit `--session` set it.
 pub(super) async fn call(
     binding: Option<(Agent, Uuid)>,
     command: Option<Command>,
+    caller: bool,
 ) -> Result<Socket, String> {
-    let processes = if binding.is_none() {
-        terminal_processes()
+    let (agent, native) = identity(binding)?;
+    let key = registration::key(agent, native)?;
+    let processes = if caller {
+        terminal_processes(agent)
     } else {
         Vec::new()
     };
-    let (agent, native) = identity(binding)?;
-    let key = registration::key(agent, native)?;
     request(
         &Endpoint::of_user()?,
         Request::Plugin {
@@ -53,32 +57,15 @@ pub(super) async fn call(
     .await
 }
 
-// Capture the caller before the detached owner gets a separate console.
-// portable-pty starts each Unix shell as the leader of its own session.
 #[cfg(unix)]
-fn terminal_processes() -> Vec<u32> {
-    // SAFETY: getsid(0) reads the current process's session ID.
-    let leader = unsafe { libc::getsid(0) };
-    u32::try_from(leader).into_iter().collect()
-}
+mod unix;
+#[cfg(unix)]
+use unix::terminal_processes;
 
 #[cfg(windows)]
-fn terminal_processes() -> Vec<u32> {
-    use windows_sys::Win32::System::Console::GetConsoleProcessList;
-    let mut ids = vec![0; 32];
-    loop {
-        // SAFETY: the buffer holds exactly the supplied number of process IDs.
-        let count = unsafe { GetConsoleProcessList(ids.as_mut_ptr(), ids.len() as u32) } as usize;
-        if count <= ids.len() {
-            ids.truncate(count);
-            return ids;
-        }
-        if count > 1024 {
-            return vec![];
-        }
-        ids.resize(count, 0);
-    }
-}
+mod caller;
+#[cfg(windows)]
+use caller::terminal_processes;
 
 pub(super) fn register(
     binding: Option<(Agent, Uuid)>,
@@ -86,6 +73,7 @@ pub(super) fn register(
     workspace: Option<&str>,
     terminal: Option<&str>,
     parent: u32,
+    source: Option<&str>,
 ) -> Result<Uuid, String> {
     let (agent, native) = identity(binding)?;
     let name = match agent {
@@ -100,7 +88,9 @@ pub(super) fn register(
         },
         workspace: workspace.map(str::to_owned),
         terminal: terminal.map(str::to_owned),
-        processes: terminal_processes(),
+        processes: terminal_processes(agent),
+        cleared: source == Some("clear"),
+        resumed: source == Some("resume"),
     };
     // Only public routing data goes through argv, including on Windows.
     let encoded = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&scope).map_err(error)?);
@@ -123,7 +113,7 @@ use windows::start;
 fn start(name: &str, native: Uuid, scope: &str, parent: u32) -> Result<Uuid, String> {
     use std::process::Stdio;
 
-    let mut process = std::process::Command::new(std::env::current_exe().map_err(error)?);
+    let mut process = vvorkflow_engine::process::helper(std::env::current_exe().map_err(error)?);
     process
         .args([
             "agent",
@@ -136,11 +126,7 @@ fn start(name: &str, native: Uuid, scope: &str, parent: u32) -> Result<Uuid, Str
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        process.process_group(0);
-    }
+    vvorkflow_engine::process::detach(&mut process);
     // The owner outlives this hook. Only its first line goes to this pipe.
     let mut child = process.spawn().map_err(error)?;
     let mut line = String::new();
@@ -313,6 +299,18 @@ fn agy_command(input: &Value, native: Uuid) -> Option<Value> {
 
 pub(super) async fn hook(name: &str, parent: Option<&str>) -> Result<(), String> {
     let agent = agent(name)?;
+    // A shared Codex daemon can run hooks without the workspace environment.
+    // Preserve that path unless the host identifies another terminal.
+    let present = |name| std::env::var_os(name).is_some_and(|value| !value.is_empty());
+    let workspace = present("VVORKFLOW_SESSION") || present("VVORKFLOW_MAILBOX_KEY");
+    if !workspace
+        && (agent != Agent::Codex
+            || std::env::var("TERM_PROGRAM")
+                .is_ok_and(|name| !name.is_empty() && name != "vvorkflow")
+            || present("WT_SESSION"))
+    {
+        return Ok(());
+    }
     let Some(input) = event_json(std::io::stdin().lock())? else {
         return Ok(());
     };
@@ -328,23 +326,27 @@ pub(super) async fn hook(name: &str, parent: Option<&str>) -> Result<(), String>
     };
     let native = id
         .as_str()
-        .ok_or("No conversation ID.")?
-        .parse::<Uuid>()
-        .map_err(error)?;
+        .ok_or("No conversation ID.".to_owned())
+        .and_then(|value| value.parse::<Uuid>().map_err(error));
+    let native = match native {
+        Ok(id) => id,
+        Err(_) if !workspace => return Ok(()),
+        Err(reason) => return Err(reason),
+    };
+    if event.as_str() != Some("SessionStart") && registration::key(agent, native).is_err() {
+        return Ok(());
+    }
     if agent == Agent::Agy && event == "PreToolUse" {
         if let Some(output) = agy_command(&input, native) {
             println!("{output}");
         }
         return Ok(());
     }
-    if event.as_str() != Some("SessionStart") && registration::key(agent, native).is_err() {
-        return Ok(());
-    }
     match event.as_str() {
         Some("SessionStart") => {
             // In sh the parent of the hook shell is the harness even if
-            // the shell forks instead of replacing itself. cmd.exe passes
-            // the literal $PPID, and the Windows owner watches the terminal.
+            // the shell forks instead of replacing itself. The Windows
+            // owner watches the terminal without a parent PID.
             let parent = parent
                 .and_then(|value| value.parse::<u32>().ok())
                 .unwrap_or(0);
@@ -354,6 +356,7 @@ pub(super) async fn hook(name: &str, parent: Option<&str>) -> Result<(), String>
                 None,
                 None,
                 parent,
+                input["source"].as_str(),
             ) {
                 Ok(id) => id,
                 Err(reason)
@@ -374,7 +377,7 @@ pub(super) async fn hook(name: &str, parent: Option<&str>) -> Result<(), String>
                 );
             } else {
                 let notice = format!(
-                    "Workspace mail ID {id}. Use the vvorkflow-mail skill and CLI for mail. Do not poll. Send replies before vv ack."
+                    "Workspace mail ID {id}. Use the installed workspace mail skill (vpager or legacy vvorkflow-mail) and CLI for mail. Do not poll. Send replies before vv ack."
                 );
                 println!(
                     "{}",
@@ -388,8 +391,16 @@ pub(super) async fn hook(name: &str, parent: Option<&str>) -> Result<(), String>
             codex_turn(native, event, &input).await?;
         }
         Some("SessionEnd") => {
-            let mut ws = call(Some((agent, native)), None).await?;
-            read(&mut ws).await?;
+            // The same conversation can start in a second terminal, which
+            // refuses it. Its end there leaves the original registration.
+            let clear = (input["reason"] == "clear").then_some(Command::Clear);
+            let mut ws = call(Some((agent, native)), clear, true).await?;
+            match read(&mut ws).await {
+                Err(reason) if reason == registration::OTHER_TERMINAL => {}
+                result => {
+                    result?;
+                }
+            }
         }
         _ => return Err("Unsupported mailbox hook.".into()),
     }

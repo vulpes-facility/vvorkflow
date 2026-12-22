@@ -41,29 +41,24 @@ To open only the web UI in a browser, run `pnpm --filter @vvorkflow/desktop dev:
 
 ## View images in a terminal
 
-The built-in terminal can display SIXEL and iTerm2 inline images.\
+The built-in terminal can display Kitty graphics sent directly (`t=d`), SIXEL and iTerm2 inline images.\
 The program that runs in the terminal selects the image format.\
 To see an image at its original size, open the file in the Explorer.
 
-The Windows desktop package includes [Microsoft ConPTY](https://www.nuget.org/packages/Microsoft.Windows.Console.ConPTY/1.25.260930003).\
+The Windows desktop package includes [Microsoft ConPTY](https://www.nuget.org/packages/Microsoft.Windows.Console.ConPTY/1.25.261109001).\
 If you move the Windows engine to another computer, keep `conpty.dll`, `OpenConsole.exe` and `LICENSE-conpty.txt` next to `vvorkflow-server.exe`.\
 The console host that comes with Windows can discard SIXEL data.\
 When a program offers iTerm2 inline PNG output, you can also use it in PowerShell and cmd.
 
-[Codex CLI 0.177.4](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/terminal-detection/src/lib.rs#L308-L317) checks `TERM_PROGRAM` before `TERM`.\
-Its [SIXEL previews](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/tui/src/sidebar_image.rs#L118-L126) need the terminal size in pixels and are at most 160 × 80 pixels.\
-Sessions on the 0.13.0 release engine report zero pixels.\
-After you update the app and the engine, open a new terminal on macOS or Linux and run this command.
+For Codex image previews, select **Settings > Agents > Codex > Start**.\
+The app sets `KITTY_WINDOW_ID=0` for this launch because [Codex CLI 0.178.0](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/tui/src/terminal_capabilities/images.rs#L102-L125) uses this hint to send Kitty graphics.\
+The shell keeps its original `TERM` and `TERM_PROGRAM` values.
+
+If you start Codex yourself in a macOS or Linux shell, you can use the same hint for one command.
 
 ```sh
-env -u TERM_PROGRAM TERM=xterm-sixel codex
+env KITTY_WINDOW_ID=0 codex
 ```
-
-This change applies to Codex and its child processes.\
-Keep the default `TERM` for the shell because some systems have no `xterm-sixel` terminfo entry.
-
-On native Windows, [Codex CLI 0.178.0-alpha.5](https://github.com/openai/codex/blob/rust-v0.178.0-alpha.5/codex-rs/tui/src/tui/image_cells.rs) cannot get the cell size in pixels from [its console library](https://github.com/openai-oss-forks/crossterm/blob/dba8a0c326f197ff20ad2653cbecd736eb8374d0/src/terminal/sys/windows.rs#L64-L69).\
-This prevents its SIXEL preview even when the terminal can display images from other programs.
 
 ## Android preview
 
@@ -139,9 +134,9 @@ It checks workspace isolation, versioned saves, draft recovery, terminal continu
   Use the file icon to edit the file.
   In a diff for a modified text file, choose **Select lines**.
   Check individual changes or a complete hunk and select **Stage selected lines** or **Unstage selected lines**.
-  Expand a commit under **Recent Commits** to compare its files with its first parent.
+  Select a commit under **Recent Commits** to see its full message, ID, parents and changed files, and select a file to compare it with the first parent.
   Choose **Graph** to see merges and branch tips.
-  Expand one commit, choose **Set as comparison base**, then expand another commit and select a changed file.
+  Select one commit, choose **Set as comparison base**, then select another commit and a changed file.
   Source Control shows the current branch of the selected worktree.
   Use GitHub Desktop or the Git CLI to create or switch branches.
   Select another worktree to inspect it without switching branches.
@@ -154,11 +149,13 @@ It checks workspace isolation, versioned saves, draft recovery, terminal continu
 
 ## Inspect agents
 
-Open **Agents** in the activity bar to see where the connected engine finds Claude Code, Codex and Antigravity.\
-Each agent, its usage details and **Mail plugin** start expanded.\
-The app remembers which sections you collapse.\
-On the local engine, select a file under **User instructions** to open it in a read-only editor tab.\
-Open **Settings > Harnesses** or select **Open harness settings** next to the engine name.\
+Open **Agents** in the activity bar to see the allowance of Claude Code, Codex and Antigravity and the instruction files that they read.\
+The view has the sections **Allowance**, **Workspace** and **User**.\
+Each section folds as a whole and is open each time you open the view.\
+Under **Workspace**, choose a worktree to open files such as `CLAUDE.md`, `AGENTS.md` or `.codex/config.toml` in the editor.\
+On the local engine, select a file under **User** to open it in a read-only editor tab.
+
+To see where the engine finds an agent, or to configure or start it, open **Settings > Agents**.\
 Enter the executable path or command name in **Path** without surrounding quotes.\
 Leave it empty to use the detected executable.\
 Enter **Arguments** on one line as you would in the engine’s default shell, for example `--profile "code review"`.\
@@ -166,97 +163,101 @@ Select **Save** to keep the values for that engine or **Reset** to use the detec
 In an open workspace, select **Start** next to the agent to run the command in a new terminal.\
 The app quotes the executable path and passes the argument line to the shell as written.\
 The shell interprets quotes, variables and operators in that line.\
-The app adds no flags to the command.\
-Under **Project files**, choose a worktree to open files such as `CLAUDE.md`, `AGENTS.md` or `.codex/config.toml` in the editor.
+The app adds no flags to the command.
 
 ### Account usage
 
-For a detected program, **Agents** shows a meter with the allowance left for each period.\
+For a detected program, **Allowance** shows a meter with the allowance left for each period.\
 The window keeps the last report in memory when you leave **Agents**.\
-Open **Usage details** to see local reset times, the report source and expiry, and any token or cost figures.\
+Each meter shows its local reset time when available.\
+Select the row of an agent to see the status, source, engine, update time and any token or cost figures.\
 The report expires at the first reset or after 15 minutes, whichever comes first.\
-Return to **Agents** to refresh expired reports, or select **Refresh** beside the agent name to read its report now.\
-The refresh button next to the engine name checks all paths and reports.\
-If a read fails, **Stale** identifies the last available figures.\
+Return to **Agents** to refresh expired reports, or select **Refresh** in the header of **Agents** to read all reports now.\
+If a read fails, **Stale as of** identifies the last available figures.\
 A custom start command disables the Codex and Antigravity checks.
 
-Codex and Antigravity use the account on the connected engine.\
-To send [Claude Code status line data](https://code.claude.com/docs/en/statusline), start Claude Code in a workspace terminal.\
+Codex and Antigravity read usage automatically from the account on the connected engine.\
+On the local engine, open **Settings > Plugins** to check the sources and the last [Claude Code status line](https://code.claude.com/docs/en/statusline) report.\
+If you have no status line, select **Enable status line**, review the file and command, and select **Enable**.\
+The app changes the Claude Code status line only with your consent in **Plugins**.\
+The line shows the model, context usage and available limits inside and outside vvorkflow.\
+Only a vvorkflow workspace terminal sends numeric usage fields to the local engine.\
+To restore the previous state, select **Remove status line** and confirm.\
+The app removes only the unchanged entry it added.
+
+If you already have a status line, the app leaves it in place.\
+To report usage, put the command with `--passthrough` from **Plugins** before your existing command in the input pipeline.\
+Start Claude Code in a workspace terminal and check **Last report** in **Plugins**.\
 On supported plans, Claude Code includes limits only after its first API response.\
-**Refresh** reads the latest report on the engine.\
-A session that reports only tokens or cost cannot replace a report with limits.\
-To check limits in Claude Code, run [`/usage`](https://code.claude.com/docs/en/costs#using-the-usage-command).\
-This command does not guarantee an update to the status line.\
-If you have no status line, you can use this command as the `statusLine.command` value in a Bash shell.
+A report with only tokens or cost cannot replace a report with limits.\
+To check limits directly, run [`/usage`](https://code.claude.com/docs/en/costs#using-the-usage-command) in Claude Code.
 
-```sh
-if [ -n "$VVORKFLOW_CLI" ]; then "$VVORKFLOW_CLI" usage claude; fi
-```
+## Read Pager activity
 
-If you already use a script, keep it.\
-For example, in a Bash status line script that reads its input into `input`, add this after the read.
-
-```sh
-if [ -n "$VVORKFLOW_CLI" ]; then
-  printf '%s' "$input" | "$VVORKFLOW_CLI" usage claude >/dev/null
-fi
-```
-
-For a pipeline, `"$VVORKFLOW_CLI" usage claude --passthrough` copies its input to the next command unchanged.\
-On PowerShell, use `& $env:VVORKFLOW_CLI usage claude` for the same adapter.\
-The engine receives only numeric fields from the status line.\
-The app never changes Claude Code settings or starts a model turn to read limits.
-
-## Read agent mail
-
-Open **Mail** in the activity bar or run **Show Mail** from the command palette.\
-The list shows registered runs in all local workspaces and on directly connected engines.\
-Each row shows the agent and its short ID above the machine and workspace.\
+Open **Pager** in the activity bar or run **Show Pager** from the command palette.\
+**Rooms** and **Agents** show the rooms and the registered runs in all local workspaces and on directly connected engines.\
+They also show the rooms and the agents of this engine that ended but still have a history, marked **Ended**.\
+Each agent row shows the agent and its short ID above the machine and workspace.\
 Hover over a row for the complete ID.\
-Select a room to see its description, participants and messages for the current workspace.\
-Select it again to clear the filter.\
-Select a run to filter its messages.\
-Select a message to read the full text.\
-Open **Delivery details** to see the sender, recipient, time, message ID and reply reference.
+Select the details button of a room to see its description and members.
 
+Select a room or an agent to see its messages in **Messages**.\
+A room also shows its joins, leaves and description changes.\
+An agent shows the messages that it sent and received on this engine.\
+Select an agent in a selected room to see only its records in that room.\
+Select **Show older** for earlier records.\
+Select a message to read the full text with the sender, the time, the message ID, the reply reference, and the delivery and acknowledgment of each recipient.
+
+The engine keeps this [history](docs/architecture/mail.md#history) for a day.\
+Each engine keeps only the messages that crossed it.\
 The view is read-only.\
 Opening a message does not acknowledge it or change the agent's notifications.\
-The engine keeps the last 256 deliveries across its workspaces in memory.\
-You see only deliveries that involve the active workspace.\
-The record can outlive the agent until it leaves this list or the engine stops.\
 The agent CLI cannot read this history.
+
+To clear the history, select **Clear history** in the header of **Messages** and confirm.\
+It clears the selected room or agent, or the whole history of the engine when nothing is selected.\
+Messages that a recipient has not acknowledged stay.
 
 ## Send messages between agents
 
-### Install the workspace mail plugin
+### Install the Pager plugin
 
-Install the [mail plugin](plugins/vvorkflow-mail) on the computer that runs the engine.\
-Use version 1.7.0 with this engine for automatic conversation selection.
+The IDE includes the [Pager](crates/vvorkflow-server/mail) plugin for messages between agents.\
+The plugin and its skill both use the ID `vpager`.\
+Use a new local workspace terminal on the computer that runs the engine.\
+After an IDE upgrade or downgrade, use the same install command to select the matching version.
 
-In a local workspace, open **Agents > Mail plugin**.\
-Select **Install** next to the agent you use.\
-A new terminal runs that agent's plugin command and stays open for prompts and output.\
-The plugin includes the mail skill and the hooks for registration and notifications.\
-You do not need a separate skill installation.
+| Agent       | Install or switch          | Uninstall                    |
+| ----------- | -------------------------- | ---------------------------- |
+| Claude Code | `vv plugin install claude` | `vv plugin uninstall claude` |
+| Codex       | `vv plugin install codex`  | `vv plugin uninstall codex`  |
+| Antigravity | `vv plugin install agy`    | `vv plugin uninstall agy`    |
 
-| Agent | Install | Uninstall |
-| --- | --- | --- |
-| Claude Code | `claude plugin install vvorkflow-mail --marketplace vulpes-facility/agent-plugins` | `claude plugin uninstall vvorkflow-mail@vulpes --keep-data` |
-| Codex | `codex plugin marketplace add vulpes-facility/agent-plugins && codex plugin add vvorkflow-mail@vulpes` | `codex plugin remove vvorkflow-mail@vulpes` |
-| Antigravity | `agy plugin install https://github.com/vulpes-facility/vvorkflow/tree/main/plugins/vvorkflow-mail` | `agy plugin uninstall vvorkflow-mail` |
+In **Settings > Plugins**, select **Install**, **Use** with the IDE version, or **Uninstall**.\
+The app runs the same command in a new terminal.\
+Check the versions and type `yes` to confirm, or press Enter to cancel.\
+Select **Refresh plugins** to check the installation.\
+Hover over or focus the dot on **Settings** for a summary and the icon beside an agent for details.\
+After the switch, the dot and the Codex icon stay visible until Codex confirms all six Pager hooks.\
+If approval is missing, open `/hooks` in Codex, review the hooks and approve them.\
+Select **Refresh plugins** to check again.\
+The engine cannot identify the plugin version that each Codex run loaded.\
+When the Pager registration or version in Codex changes, the dot and the Codex icon list the local Codex sessions that were running at that moment.\
+Restart those sessions.\
+The notice clears when they end.
 
-For each detected default command, **Uninstall** replaces **Install** when the agent registers the plugin.\
-Select **Refresh** in **Agents** to check the versions again.\
-Use the agent's own plugin manager for updates or custom commands.
-
-Claude Code and Codex use the [organization marketplace](https://github.com/vulpes-facility/agent-plugins).\
-If the version has the label `@vvorkflow`, **Uninstall** targets that previous registration.\
-To switch sources, uninstall that copy, then select **Install**.\
-If both sources are present, keep one copy in the agent's plugin manager.
+If you use `vvorkflow-mail` from a marketplace or local folder, it stays active until you confirm the switch to Pager.\
+If two registrations are active, resolve the conflict in the agent first.\
+Claude Code and Antigravity disable the previous registration before they install Pager.\
+Codex changes the registration in one write and keeps the old cache and approvals.\
+The old approvals do not apply to the six new Pager hooks.\
+Restart sessions that used the previous plugin and review any new hook requests.
 
 Review the hooks before enabling them.\
-For mail during a Codex turn, use a new terminal from the updated engine.\
-In `/hooks`, review `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `Stop`, `Interrupt` and `SessionEnd` from `vvorkflow-mail@vulpes`.\
+For messages during a Codex turn, use a new terminal from the updated engine.\
+Restart Codex and open `/hooks`.\
+Review and approve the six `vpager` hooks for Pager notifications.\
+Check `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `Stop`, `Interrupt` and `SessionEnd` from the local `vvorkflow-ide-<version>` marketplace.\
 Each hook runs the bundled CLI with `agent hook codex`.\
 The engine checks the conversation and its local credential for each turn hook.\
 Codex can receive the notice after the current model request and tool calls finish.
@@ -275,30 +276,30 @@ If the inbox is empty, continue your work.
 Codex uses a PowerShell hook on Windows and a shell script on macOS and Linux.\
 Open a new vvorkflow workspace terminal for each agent and run `claude`, `codex` or `agy`.\
 The plugin uses the bundled CLI, with no MCP server.\
-Open the Mail view to check registration.\
+Open the Pager view to check registration.\
 Claude Code can register at startup.\
 Codex and Antigravity can wait for the first prompt before they register.\
 The hook and the agent shell both need access to the local engine endpoint.
 
-For a new Codex conversation, choose **Agents** → **Start Codex** or run `codex` in a workspace terminal.\
+For a new Codex conversation, choose **Settings > Agents > Codex > Start** or run `codex` in a workspace terminal.\
 Both methods leave the Codex daemon settings unchanged.\
 A [shared Codex server](https://github.com/openai/codex/issues/64518) can use the environment of a different terminal.\
 The plugin uses the conversation ID and working directory from the hook to register the run.\
-Check **Mail** after the first prompt.
+Check **Pager** after the first prompt.
 
 To continue an existing conversation, close it in its original client first.\
 In a vvorkflow terminal in the same project, run `codex resume --last` or `codex resume <thread-id>`.\
 If Codex reports that another app has the conversation open, wait for it to release the conversation and press **R** to retry.\
-After the first prompt, check **Mail** for the same agent ID.\
+After the first prompt, check **Pager** for the same agent ID.\
 The Codex thread ID stays the same.
 
 A Codex hook can register even when the shell sandbox cannot reach the engine socket on macOS or the pipe on Windows.\
-If the agent cannot reach the local engine, registration alone cannot deliver mail to its shell.\
-A message stays pending until the agent can acknowledge it or its registration ends.
+If the agent cannot reach the local engine, registration alone cannot deliver messages to its shell.\
+The engine keeps unacknowledged messages under the [mailbox limits](docs/architecture/mail.md#workspace-messages).
 
-### Workspace mail instructions
+### Pager instructions
 
-The [mail skill](plugins/vvorkflow-mail/skills/vvorkflow-mail/SKILL.md) is part of the plugin.\
+The [Pager skill](crates/vvorkflow-server/mail/skills/vpager/SKILL.md) is part of the plugin.\
 Install the plugin from one marketplace only.\
 If an earlier setup also installed a separate `vvorkflow-mail` skill,
 remove that copy from the same agent and scope with its skill manager.\
@@ -308,7 +309,7 @@ A skill alone cannot register a mailbox or deliver notices.
 
 Open a workspace terminal. You can run several agents in one terminal, including in tmux or screen.\
 Agents can discover each other across workspaces. They can exchange direct messages without joining a room.\
-To reach a different machine, see [Mail between engines](#mail-between-engines).
+To reach a different machine, see [Pager between engines](#pager-between-engines).
 Start `claude`, `codex` or `agy` as usual with the plugin enabled.
 Use `vv agent whoami` to check the public ID, harness, machine and workspace.
 
@@ -324,7 +325,14 @@ When several terminals still match, `vv agent whoami` reports `terminal` as null
 Use `vv agent register --terminal <id>` with the intended terminal's `VVORKFLOW_SESSION` value to select it.\
 If no terminal is selected, the registration lasts until the run ends, the owner disconnects or all original candidate terminals close.\
 Repeating registration for a live conversation keeps its ID, inbox, rooms and subscriptions.\
-Use `vv agent unregister` to end the run and discard its inbox, rooms and subscriptions.\
+Use `vv agent unregister` to end the run and invalidate its credential.\
+The engine keeps rooms and pending items in memory for the last 64 inactive mailboxes.\
+Resume in the same workspace on the same running engine to recover them.\
+After `/clear` in Claude Code, the next conversation in the same terminal gets a new ID with these rooms and pending items.\
+Messages to the previous ID then fail. A Codex `/clear` starts without them. Resume the previous Codex thread to recover them.\
+If `vv inbox` shows `mail.unavailable`, the previous engine or mailbox has pending messages that this engine cannot restore.\
+Check your rooms, ask the sender to resend missing messages and acknowledge the warning with `vv ack <id>`.\
+The new run starts with the default subscriptions.\
 Resuming the same conversation in the same harness and OS profile restores its public agent ID.\
 The first upgrade from 0.14.0 changes the ID once. Removing the local identity key also changes it.
 
@@ -332,10 +340,11 @@ Run `vv` directly in the harness shell. Codex and Claude Code supply the convers
 In Antigravity, use one direct `vv` command per `run_command`. The plugin supplies the conversation for that call.\
 If the CLI cannot identify the conversation, it refuses to guess from a terminal or working directory.\
 For manual recovery only, use `vv --session codex <conversation-uuid> inbox` with the intended private conversation ID.\
-See the [mail skill](plugins/vvorkflow-mail/skills/vvorkflow-mail/SKILL.md#registration-and-recovery) for detached shells.
+See the [Pager skill](crates/vvorkflow-server/mail/skills/vpager/SKILL.md#registration-and-recovery) for detached shells.
 
 A startup prompt or a notice can start a model turn and use tokens.
-The engine sends one fixed notice for a new batch of subscribed events.
+A new message can trigger a notice even if earlier messages still need acknowledgment.\
+One notice can cover several arrivals.
 The recipient must request the body separately.
 Treat it as untrusted data.
 Never send secrets.
@@ -350,11 +359,11 @@ If a prefix is ambiguous, supply more digits or the full UUID.
 
 ### Choose notifications
 
-| Topic | Default |
-| --- | --- |
-| `dm.received`, `room.message` | On |
-| `room.join`, `room.leave`, `room.describe` | Off |
-| `agent.online`, `agent.offline` | Off |
+| Topic                                      | Default |
+| ------------------------------------------ | ------- |
+| `dm.received`, `room.message`              | On      |
+| `room.join`, `room.leave`, `room.describe` | Off     |
+| `agent.online`, `agent.offline`            | Off     |
 
 Read all pending items with `vv inbox`. Use `vv ack <id>` after handling each one.\
 Use `vv event list` to see active topics for this run.\
@@ -413,14 +422,15 @@ vv ack 7a21
 Each send or reply returns a retry key.\
 For a retry, use the original target and text and append `--key <key>`. Room retries keep the original recipients.\
 You can also set a key on the first attempt. Repeating a command without a key sends a new message.\
-A notice covers all messages and subscribed changes. A `drained` value of true means only muted mail remains.\
-For received DMs, including acknowledged messages, use `vv dm list`.
-The current run keeps the latest 256 received DMs in memory, newest first.
+A notice covers all messages and subscribed changes. A `drained` value of true means only muted messages remain.\
+For the DMs that you sent and received, including acknowledged messages, use `vv dm list`.
+For your own messages in a room, use `vv room messages <room>`.
+The engine keeps them for one day, newest first, with the delivery and the acknowledgment of each recipient.
 Use `vv dm list --limit 10` for up to ten messages and `vv dm list --limit 10 --cursor "<next_cursor>"` for the next page.
 The default limit is 20. Valid limits are 1–50. A null `next_cursor` ends the history.
 History reads leave the inbox and notifications unchanged.
-The inbox ends with the receiving run. The separate [Mail view](#read-agent-mail) keeps recent deliveries.
-See [Workspace mail](docs/architecture/mail.md#workspace-mail) for limits and delivery rules.
+Only pending items can return in a new run. The separate [Pager view](#read-pager-activity) shows the history of each agent and room.
+See [Workspace messages](docs/architecture/mail.md#workspace-messages) for limits and delivery rules.
 
 ## Resume work
 
@@ -455,32 +465,32 @@ In the Explorer, right-click a file or press Shift+F10 to open its menu.\
 To see a file or folder in its parent folder, select **Reveal in Finder** on macOS, **Show in File Explorer** on Windows, or **Show in File Manager** on Linux.\
 These actions are available only with the local engine.
 
-## Mail between engines
+## Pager between engines
 
 Use matching desktop and engine builds on both computers for two-way pairing.\
 For example, you can send a request from a macOS project to a different Windows workspace.
 
 1. [Pair the two computers](#pair-two-computers) once.\
-   Select **Agent mail** on each computer.
+   Select **Pager** on each computer.
 2. Start an agent with the plugin enabled in a workspace terminal on each computer.\
    The engines register active runs automatically.\
    You can keep the local workspace open.\
    No workspace invitation or second connection in the opposite direction is necessary.
 3. Use `agent list` in the registered run.\
    A remote entry includes the platform, workspace name, engine ID and short hostname when available.\
-   Use an agent ID in `dm send` for a DM or [join the same room](#join-a-room) on both computers for room mail.\
+   Use an agent ID in `dm send` for a DM or [join the same room](#join-a-room) on both computers for room messages.\
    If you restore the connection, use `agent list` once on the computer with the saved connection to refresh discovery.
 
 Only add engines you trust.\
-Both engines need room support to exchange room mail. An older engine can appear in the list without any room membership.\
-The engines do not relay mail to a third engine.\
+Both engines need room support to exchange room messages. An older engine can appear in the list without any room membership.\
+The engines do not relay messages to a third engine.\
 Remove the saved destination or revoke its access to end that connection.\
-Each recipient retains previously delivered mail until acknowledgment or exit.
+The same mailbox limits apply to messages from another engine.
 
 ## Remote engine
 
 The engine can run headless on a remote machine with [remote access](docs/architecture/peers.md#remote-access) enabled.\
-The app and the remote engine MUST use the same protocol version (currently 12).\
+The app and the remote engine MUST use the same protocol version (currently 14).\
 When you update from protocol 11 or earlier, rebuild the remote engine from the same release as the app.
 
 On macOS, vvorkflow reads saved connection credentials from Keychain without opening a dialog at startup.\
@@ -501,7 +511,8 @@ On both computers, open **Settings > Engine**.\
 Select the engine name in the status bar to go directly to this category.
 
 1. Turn on **Remote connections** on each computer.\
-   On first use, select the local IP address and port of that computer and select **Turn on**.\
+   Check the local IP address and port of that computer and select **Turn on**.\
+   The dialog shows the last saved address if there is one.\
    For Tailscale, select the address of this computer on your private network.\
    Select **Custom address…** to enter a different port.
 2. On either computer, select **Allow pairing**.\
@@ -513,14 +524,14 @@ Select the engine name in the status bar to go directly to this category.
    All permissions start off.\
    Terminal access lets the other device run commands with your OS account.
 4. If the codes match, select **Codes match** on each computer within 90 seconds.\
-   For mail, select **Agent mail** on both computers and keep the local workspaces open.\
+   For Pager, select **Pager** on both computers and keep the local workspaces open.\
    To use a remote workspace, give the other device file and terminal access on its host.\
    On the other device, select **Switch** and then **Switch window**.
 
 **In use** identifies the engine of this window.\
-**Refresh connections** checks mail status.\
-**Mail idle** means that no local agent has registered.\
-Older engines can show **Mail status unavailable**.
+**Refresh connections** checks the Pager status.\
+**Pager idle** means that no local agent has registered.\
+Older engines can show **Pager status unavailable**.
 
 Use **Manage permissions** to change what this computer shares.\
 Use **Forget device** to remove the local pairing and revoke its access.\
@@ -552,7 +563,7 @@ Keep the configuration folder outside the projects root.
    Never copy `device.json`.
 3. On the engine computer, create the indicated `trusted.json` file in UTF-8.\
    Replace the placeholder below with the app computer's certificate on one line.\
-   This example grants peer mail only.
+   This example grants Pager only.
 
    ```json
    [
@@ -578,20 +589,20 @@ Keep the configuration folder outside the projects root.
    ```
 
 5. Paste the engine computer's certificate into **Remote device certificate** and select **Add**.\
-   For mail only, keep the app on the local engine.\
+   For Pager only, keep the app on the local engine.\
    For a remote workbench, grant the permissions below and select **Switch** and then **Switch window**.\
    Only the current window switches engines.
 
 The engine checks the certificate of the connecting device.\
 Each permission applies to that device across workspaces.
 
-| Permission     | Operations |
-| -------------- | ---------- |
-| `mail`         | Exchange registered runs, messages and receipts between engines. |
-| `files.read`   | Open projects and workspaces, read files, search, watch changes and inspect Git history and diffs. |
-| `files.write`  | Create projects, modify files, apply Git changes and save workspace state. |
-| `terminal`     | List profiles and agent programs, start a shell, attach to existing sessions, send input, resize and stop sessions. |
-| `admin`        | Read owner activity in the Mail tab and shut down the engine. |
+| Permission    | Operations                                                                                                          |
+| ------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `mail`        | Exchange registered runs, messages and receipts between engines.                                                    |
+| `files.read`  | Open projects and workspaces, read files, search, watch changes and inspect Git history and diffs.                  |
+| `files.write` | Create projects, modify files, apply Git changes and save workspace state.                                          |
+| `terminal`    | List profiles and agent programs, start a shell, attach to existing sessions, send input, resize and stop sessions. |
+| `admin`       | Read and clear the Pager history, and shut down the engine.                                                         |
 
 For file editing, grant both `files.read` and `files.write`.\
 Each permission is independent.\
@@ -645,16 +656,18 @@ The private updater key is in the secrets of the repository, and its public key 
 ## Tasks
 
 Run each task from the root.\
-Turborepo runs it in each package.
+Turborepo runs it in each package.\
+`pnpm lint` and `pnpm format` also check and format the documents.
 
 | Command                                      | Result                                                                                                                                                    |
 | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `pnpm dev`                                   | Starts the desktop app with hot reload.                                                                                                                   |
 | `pnpm build`                                 | Builds the web UI into `apps/desktop/dist`.                                                                                                               |
 | `pnpm lint`                                  | Checks the format and runs the linters: Prettier, oxlint, Steiger, rustfmt, and clippy.                                                                   |
+| `pnpm lint:docs`                             | Checks the format of the documents: the Markdown files of `docs/`, and `README.md`, `AGENTS.md`, and `CLAUDE.md`.                                         |
 | `pnpm check-types`                           | Checks the TypeScript types.                                                                                                                              |
 | `pnpm test`                                  | Runs the Vitest and Cargo tests.                                                                                                                          |
-| `pnpm format`                                | Formats the TypeScript and Rust code.                                                                                                                     |
+| `pnpm format`                                | Formats the TypeScript and Rust code, and the documents.                                                                                                  |
 | `pnpm --filter @vvorkflow/desktop bundle`    | Builds the installable desktop app.                                                                                                                       |
 | `pnpm --filter @vvorkflow/desktop storybook` | Opens the components and the screens in Storybook, at `http://localhost:6006`.                                                                            |
 | `pnpm --filter @vvorkflow/desktop screens`   | Captures each screen in Chromium and WebKit into `apps/desktop/screens/`, checks it against WCAG 2.2 AA, and runs the keyboard tests of the window shell. |

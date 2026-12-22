@@ -109,10 +109,29 @@ enum Change {
     Settings(Action),
     Handover(Handover),
     Finish(bool),
-    Begin { listen: bool },
-    Check { generation: Uuid, entry: Entry },
-    Pair { generation: Uuid, entry: Entry },
-    Undo(Entry),
+    Begin {
+        listen: bool,
+    },
+    Check {
+        generation: Uuid,
+        entry: Entry,
+    },
+    Pair {
+        generation: Uuid,
+        pairing: Uuid,
+        entry: Entry,
+    },
+    Settle {
+        pairing: Uuid,
+        saved: bool,
+    },
+}
+// A saved grant whose other engine has not confirmed its own save. The
+// device and the pairing identify it, so an edit keeps it unconfirmed, and
+// the end of an earlier exchange never names a new pairing of the device.
+struct Unconfirmed {
+    pairing: Uuid,
+    device: String,
 }
 struct Waiting {
     device: Arc<Device>,
@@ -152,8 +171,13 @@ pub(super) fn write(path: &Path, value: &impl Serialize) -> Result<(), String> {
     file.persist(path).map_err(error)?;
     Ok(())
 }
-fn entries() -> Result<Vec<Entry>, String> {
-    match std::fs::read(Device::trust_path()?) {
+// A listener keeps its grants in its own file. Without a listener, the
+// grants are in the trust file of this user.
+fn trust_file(direct: Option<&DirectListener>) -> Result<PathBuf, String> {
+    direct.map_or_else(Device::trust_path, |d| Ok(d.path.clone()))
+}
+fn entries(direct: Option<&DirectListener>) -> Result<Vec<Entry>, String> {
+    match std::fs::read(trust_file(direct)?) {
         Ok(data) => serde_json::from_slice(&data).map_err(error),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(e) => Err(error(e)),
@@ -172,7 +196,7 @@ pub struct Peer {
 }
 
 pub fn peers() -> Result<Vec<Peer>, String> {
-    routes(&entries()?)
+    routes(&entries(None)?)
 }
 
 pub(super) fn routes(entries: &[Entry]) -> Result<Vec<Peer>, String> {
@@ -269,6 +293,8 @@ pub(crate) struct Manager {
     generation: Uuid,
     problem: Option<String>,
     root: PathBuf,
+    // An unconfirmed grant never survives a handover.
+    unconfirmed: Vec<Unconfirmed>,
 }
 impl Manager {
     pub async fn start(
@@ -295,6 +321,7 @@ impl Manager {
             generation: Uuid::new_v4(),
             problem: None,
             root: root.to_owned(),
+            unconfirmed: Vec::new(),
         };
         manager.start_primary(direct).await?;
         Ok(manager)
@@ -394,6 +421,9 @@ impl Manager {
         match change {
             Change::Handover(claim) => return self.release(claim, direct),
             Change::Finish(success) => return self.finish(success, direct).await,
+            Change::Settle { pairing, saved } => {
+                return self.settle(pairing, saved, direct.as_ref());
+            }
             Change::Settings(Action::Read) => {}
             _ if self.secondary() => return Err(primary::SECONDARY.into()),
             _ => {}
@@ -401,9 +431,12 @@ impl Manager {
         if !managed && !matches!(change, Change::Settings(Action::Read)) {
             return Err("This engine is managed outside the app.".into());
         }
-        let persist = matches!(change, Change::Pair { .. });
+        let persist = match &change {
+            Change::Pair { pairing, .. } => Some(*pairing),
+            _ => None,
+        };
         match change {
-            Change::Handover(_) | Change::Finish(_) => unreachable!(),
+            Change::Handover(_) | Change::Finish(_) | Change::Settle { .. } => unreachable!(),
             Change::Settings(Action::Read) => {}
             Change::Settings(Action::Bind { address }) => {
                 let next = address.as_deref().map(direct_address).transpose()?;
@@ -413,26 +446,44 @@ impl Manager {
                     .transpose()
                     .map_err(error)?;
                 if current != next || self.problem.is_some() || self.enabled != next.is_some() {
-                    let listener = match next {
-                        Some(address) => {
-                            Some(DirectListener::open(&self.root, address, true).await?)
-                        }
-                        None => None,
-                    };
                     // Only an explicit user change may disable the old
-                    // listener. A handover must never change this file.
-                    if let Ok(Some((ep, _))) = timeout(Duration::from_secs(2), self.legacy()).await
-                    {
-                        settings(&ep, Action::Bind { address: None }).await?;
+                    // listener. A handover must never change this file. The
+                    // legacy engine frees its address first, and listens
+                    // again if the change fails, so a failed change takes
+                    // nothing away.
+                    let legacy = timeout(Duration::from_secs(2), self.legacy())
+                        .await
+                        .ok()
+                        .flatten()
+                        .map(|(ep, _)| ep);
+                    if let Some(ep) = &legacy {
+                        settings(ep, Action::Bind { address: None }).await?;
                     }
                     let preferred = next.or(self.preferred);
-                    write(
-                        self.file.as_ref().unwrap(),
-                        &Preference::Remote {
+                    let changed = async {
+                        let listener = match next {
+                            Some(address) => {
+                                Some(DirectListener::open(&self.root, address, true).await?)
+                            }
+                            None => None,
+                        };
+                        let preference = Preference::Remote {
                             enabled: next.is_some(),
                             address: preferred,
-                        },
-                    )?;
+                        };
+                        write(self.file.as_ref().unwrap(), &preference)?;
+                        Ok::<_, String>(listener)
+                    };
+                    let listener = match changed.await {
+                        Ok(listener) => listener,
+                        Err(problem) => {
+                            if let Some(ep) = &legacy {
+                                let address = self.preferred.map(|a| a.to_string());
+                                let _ = settings(ep, Action::Bind { address }).await;
+                            }
+                            return Err(problem);
+                        }
+                    };
                     self.preferred = preferred;
                     self.enabled = next.is_some();
                     self.retry = None;
@@ -455,7 +506,7 @@ impl Manager {
                     Action::Forget { id } => (id, None),
                     _ => unreachable!(),
                 };
-                let mut all = entries()?;
+                let mut all = entries(direct.as_ref())?;
                 let index = all
                     .iter()
                     .position(|e| fingerprint(e).as_ref() == Ok(&id))
@@ -465,17 +516,23 @@ impl Manager {
                 {
                     permissions.check_client()?;
                 }
-                match update {
+                let removed = match update {
                     Some(permissions)
                         if !permissions.is_empty() || all[index].address.is_some() =>
                     {
-                        all[index].permissions = permissions
+                        all[index].permissions = permissions;
+                        false
                     }
                     _ => {
                         all.remove(index);
+                        true
                     }
-                }
+                };
                 save(all, direct.as_ref())?;
+                // A removed grant has nothing left to confirm.
+                if removed {
+                    self.unconfirmed.retain(|grant| grant.device != id);
+                }
             }
             Change::Begin { listen } => {
                 let d = direct.as_ref().ok_or("Turn on remote connections first.")?;
@@ -487,33 +544,30 @@ impl Manager {
                     closed: d.lifetime.subscribe(),
                 }));
             }
-            Change::Check { generation, entry } | Change::Pair { generation, entry } => {
+            Change::Check { generation, entry }
+            | Change::Pair {
+                generation, entry, ..
+            } => {
                 if self.generation != generation || direct.is_none() {
                     return Err(EXPIRED.into());
                 }
-                let mut all = entries()?;
+                let mut all = entries(direct.as_ref())?;
                 if all.iter().any(|e| {
                     e.certificate == entry.certificate
                         || (entry.address.is_some() && e.address == entry.address)
                 }) {
                     return Err("This device or address is already paired. Remove the previous pairing first.".into());
                 }
-                if persist {
+                if let Some(pairing) = persist {
+                    let device = fingerprint(&entry)?;
                     all.push(entry);
                     save(all, direct.as_ref())?;
-                }
-                return Ok(Reply::Done);
-            }
-            Change::Undo(entry) => {
-                let mut all = entries()?;
-                if let Some(index) = all.iter().position(|e| *e == entry) {
-                    all.remove(index);
-                    save(all, direct.as_ref())?;
+                    self.unconfirmed.push(Unconfirmed { pairing, device });
                 }
                 return Ok(Reply::Done);
             }
         }
-        let devices = entries().and_then(|items| {
+        let devices = entries(direct.as_ref()).and_then(|items| {
             items
                 .into_iter()
                 .map(|entry| {
@@ -550,23 +604,80 @@ impl Manager {
             problem,
         }))
     }
+
+    // Each pairing settles once: the other engine saved its grant, or the
+    // exchange failed. Only an unconfirmed grant of this engine goes. After
+    // a handover there is none, and the pairing has expired.
+    fn settle(
+        &mut self,
+        pairing: Uuid,
+        saved: bool,
+        direct: Option<&DirectListener>,
+    ) -> Result<Reply, String> {
+        let Some(index) = self.unconfirmed.iter().position(|g| g.pairing == pairing) else {
+            return if saved {
+                Err(EXPIRED.into())
+            } else {
+                Ok(Reply::Done)
+            };
+        };
+        if !saved {
+            revoke(&[self.unconfirmed[index].device.as_str()], direct)?;
+        }
+        self.unconfirmed.remove(index);
+        Ok(Reply::Done)
+    }
+
+    // Remove every unconfirmed grant, whatever edit it got.
+    fn revoke_unconfirmed(&mut self, direct: Option<&DirectListener>) -> Result<(), String> {
+        let devices: Vec<&str> = self.unconfirmed.iter().map(|g| g.device.as_str()).collect();
+        revoke(&devices, direct)?;
+        self.unconfirmed.clear();
+        Ok(())
+    }
+}
+
+// Remove the grants of these devices.
+fn revoke(devices: &[&str], direct: Option<&DirectListener>) -> Result<(), String> {
+    if devices.is_empty() {
+        return Ok(());
+    }
+    let mut all = entries(direct)?;
+    let count = all.len();
+    all.retain(|entry| {
+        fingerprint(entry)
+            .ok()
+            .is_none_or(|id| !devices.contains(&id.as_str()))
+    });
+    if all.len() == count {
+        return Ok(());
+    }
+    save(all, direct)
 }
 
 fn save(all: Vec<Entry>, direct: Option<&DirectListener>) -> Result<(), String> {
-    let path = Device::trust_path()?;
-    if let Some(d) = direct {
-        let mut active = d.trust.lock().unwrap();
-        let next = if all.is_empty() {
-            Trust::default()
-        } else {
-            active.build(all.clone(), &d.device)?
-        };
-        write(&path, &all)?;
-        *active = next;
-        Ok(())
-    } else {
-        write(&path, &all)
-    }
+    save_with(all, direct, write)
+}
+
+/// Writes the grants with `write`, which a test can replace, and gives the
+/// listener its new trust.
+fn save_with(
+    all: Vec<Entry>,
+    direct: Option<&DirectListener>,
+    write: impl FnOnce(&Path, &Vec<Entry>) -> Result<(), String>,
+) -> Result<(), String> {
+    let path = trust_file(direct)?;
+    let Some(d) = direct else {
+        return write(&path, &all);
+    };
+    // The file lock covers the write and the swap. The write ends with an
+    // fsync, so it happens between two short holds of the trust lock, which
+    // a handshake takes (`Trust`).
+    let _file = d.file.lock().unwrap();
+    let next = d.trust.lock().unwrap().next(all.clone(), &d.device)?;
+    write(&path, &all)?;
+    *d.trust.lock().unwrap() = next;
+    Ok(())
 }
 
 async fn dispatch(tx: &Sender, change: Change) -> Result<Reply, String> {
@@ -681,13 +792,15 @@ async fn pair_device<S: AsyncRead + AsyncWrite + Unpin>(
         _=closed.changed()=>return Err(EXPIRED.into()),
         result=establish=>result?,
     };
-    // The commit point is after both owners accepted. Roll back exactly this
-    // grant if the other engine fails to save. Never remove a later edit.
+    // The commit point is after both owners accepted. Roll back this grant
+    // if the other engine fails to save.
+    let pairing = Uuid::new_v4();
     dispatch(
         tx,
         Change::Pair {
             generation,
-            entry: entry.clone(),
+            pairing,
+            entry,
         },
     )
     .await?;
@@ -696,9 +809,8 @@ async fn pair_device<S: AsyncRead + AsyncWrite + Unpin>(
         _=closed.changed()=>Err(EXPIRED.to_string()),
         result=timeout(Duration::from_secs(5),connection.saved())=>result.unwrap_or_else(|_|Err(EXPIRED.into())),
     };
-    if result.is_err() {
-        dispatch(tx, Change::Undo(entry)).await?;
-    }
+    let saved = result.is_ok();
+    dispatch(tx, Change::Settle { pairing, saved }).await?;
     result
 }
 pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
@@ -785,4 +897,77 @@ async fn review_pair(endpoint: &Endpoint, action: Local, review: Review) -> Resu
     };
     send(&mut ws, &answer).await?;
     read::<_, Result<(), String>>(&mut ws).await?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::direct::{Permission, Permissions, Reading};
+    use notify::Watcher;
+    use tokio::net::TcpListener;
+
+    /// A listener with its trust file in `folder`, which no watcher reads, and
+    /// a grant for another device.
+    async fn listener(folder: &Path) -> (DirectListener, Entry) {
+        let trust = folder.join("direct/trusted.json");
+        std::fs::create_dir_all(trust.parent().unwrap()).unwrap();
+        std::fs::write(&trust, "[]").unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut direct =
+            DirectListener::new(listener, Device::generate().unwrap(), trust.clone()).unwrap();
+        // Each test reads the file itself, at the step that it tests.
+        direct._watch.unwatch(trust.parent().unwrap()).unwrap();
+        let entry = Entry {
+            client_only: false,
+            name: "peer".into(),
+            certificate: Device::generate().unwrap().certificate().into(),
+            address: Some("127.0.0.1:7879".parse().unwrap()),
+            permissions: Permissions([Permission::Read].into()),
+        };
+        (direct, entry)
+    }
+
+    // A handshake takes the trust lock, so the lock MUST stay free while the
+    // trust file is written: the write ends with an fsync.
+    #[tokio::test]
+    async fn the_trust_lock_is_free_while_the_trust_file_is_written() {
+        let folder = tempfile::tempdir().unwrap();
+        let (direct, entry) = listener(folder.path()).await;
+        let mut free = None;
+        save_with(vec![entry], Some(&direct), |path, all| {
+            free = Some(direct.trust.try_lock().is_ok());
+            write(path, all)
+        })
+        .unwrap();
+        assert_eq!(free, Some(true), "the trust lock was held during the write");
+        // The listener takes the new trust after the write.
+        assert_eq!(direct.trust.lock().unwrap().grants.len(), 1);
+    }
+
+    // A revocation can come between a read of the watcher and the swap of
+    // that read. The swaps MUST happen in the order of the file, so the trust
+    // of the earlier read never replaces the trust of the revocation.
+    #[tokio::test]
+    async fn a_revocation_during_a_read_of_the_watcher_stays() {
+        let folder = tempfile::tempdir().unwrap();
+        let (direct, entry) = listener(folder.path()).await;
+        let device = fingerprint(&entry).unwrap();
+        save(vec![entry], Some(&direct)).unwrap();
+        let revocation = || revoke(&[&device], Some(&direct)).unwrap();
+        // The watcher reads the file while the device has its grant.
+        let reading = Reading::new(&direct.file, &direct.path, Trust::entries);
+        // The revocation takes the file as soon as the file is free.
+        let early = direct.file.try_lock().is_ok();
+        if early {
+            revocation();
+        }
+        reading.put(&direct.trust, &direct.device).unwrap();
+        if !early {
+            revocation();
+        }
+        assert!(
+            direct.trust.lock().unwrap().grants.is_empty(),
+            "the revoked device has its grant again"
+        );
+    }
 }

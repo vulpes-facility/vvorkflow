@@ -4,10 +4,30 @@ import type {
   WorkspaceTabs,
   WorkspaceView,
 } from './workspace-tabs'
+import { errorText } from '@/shared/lib'
+
+/**
+ * Whether two values of the saved state are the same: the same items in the
+ * same order, and the same fields in any order. A field that is undefined is
+ * the same as no field, as in the JSON of the file.
+ */
+function same(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false
+  if (Array.isArray(a) !== Array.isArray(b)) return false
+  const left = a as Record<string, unknown>
+  const right = b as Record<string, unknown>
+  const keys = new Set([...Object.keys(left), ...Object.keys(right)])
+  return [...keys].every((key) => same(left[key], right[key]))
+}
 
 /**
  * Keep only one write in flight. A change during a write needs another
- * snapshot before the window can leave. Never drop an editor on a refusal.
+ * snapshot before the window can leave. Each write is of the workspace that
+ * is current when it starts, so that a switch during a write gets its own
+ * write after it. Never drop an editor on a refusal. The state of the side
+ * bar is a change only when it differs, so a view that reports the state that
+ * it restored writes nothing.
  */
 export class WorkspaceJournal {
   private workspace?: WorkspaceView
@@ -26,10 +46,12 @@ export class WorkspaceJournal {
     this.report = report
   }
   expand(ids: string[]) {
+    if (same(ids, this.expanded)) return
     this.expanded = ids
     this.changed()
   }
   searched(value: WorkspaceTabs['search']) {
+    if (same(value, this.search)) return
     this.search = value
     this.changed()
   }
@@ -89,11 +111,11 @@ export class WorkspaceJournal {
     clearTimeout(this.timer)
     this.timer = undefined
     if (!this.workspace || !this.capture) return Promise.resolve(true)
-    const workspace = this.workspace
-    const capture = this.capture
     this.pending ??= Promise.resolve().then(async () => {
       try {
         for (;;) {
+          const { workspace, capture } = this
+          if (!workspace || !capture) break
           const revision = this.revision
           const state = capture()
           if (this.unavailable?.length) state.unavailable = this.unavailable
@@ -101,12 +123,12 @@ export class WorkspaceJournal {
           if (this.search) state.search = this.search
           if (this.detached.size) state.detached = [...this.detached]
           await workspace.save(workspace.key, state)
-          if (revision === this.revision || this.workspace !== workspace) break
+          if (revision === this.revision) break
         }
         this.report()
         return true
       } catch (error) {
-        this.report(error instanceof Error ? error.message : String(error))
+        this.report(errorText(error))
         return false
       } finally {
         this.pending = undefined

@@ -21,7 +21,7 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `docs/architecture/files.md` - File paths, text, byte ranges, changes, directory entries and external apps.
 - `docs/architecture/peers.md` - Connections between devices, pairing, trust, permissions and remote access.
 - `docs/architecture/tools.md` - Search, source control, file navigation, editor navigation and Git review.
-- `docs/architecture/workbench.md` - Commands, input, menus, the palette, Agents, Mail, Settings and the browser.
+- `docs/architecture/workbench.md` - Commands, input, menus, the palette, Agents, Pager, Settings and the browser.
 - `docs/architecture/limits.md` - Memory limits and security rules for the app and the engine.
 - `docs/conventions/agent-instructions.md` - The rules for `CLAUDE.md`, `AGENTS.md`, `docs/conventions/`, and the format of each index.
 - `docs/conventions/writing.md` - How to write the documents: English, ASD-STE100, BCP 14 keywords, and Semantic Line Breaks.
@@ -39,6 +39,7 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `apps/desktop/src-tauri/gen/android/` - The Android Gradle project, activity and network permission request.
 - `apps/desktop/e2e-app/android.test.ts` - The debug WebView check with a disposable PC engine.
 - `apps/desktop/src-tauri/src/workbenches.rs` - Native workspace windows, routers and workspace claims.
+- `apps/desktop/src-tauri/src/instance.rs` - One app process for each settings folder, which opens the window of a later start.
 - `apps/desktop/src-tauri/src/drafts.rs` - Local backups of remote workspaces by device and workspace key.
 - `apps/desktop/scripts/build-server.mjs` - Builds the engine process `vvorkflow-server` before `tauri dev` and `tauri build`, and copies it as the sidecar of the bundle.
 - `apps/desktop/src/app/styles/tokens.css` - The design tokens, the only source of design values, for the light and the dark theme.
@@ -49,23 +50,25 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `apps/desktop/e2e-app/` - The tests of the real app on Linux and Windows with a small WebDriver client on `fetch`, the check of the Windows update, and the check of the app core with WKWebView on macOS.
 - `apps/desktop/src/shared/api/engine.ts` - The client of the engine: each request through the Tauri IPC, with its answer parsed by the generated protocol, and the stream of the events and the frames of the terminal sessions.
 - `apps/desktop/src/shared/api/sessions.ts` - The client side of the terminal sessions: the routing of the stream to the terminals, the acknowledgments, the order of the requests, and the contract between a session and a terminal tab.
-- `apps/desktop/src/shared/api/worktrees.ts` - The watches of the worktrees on the connection of the app core, which watch each worktree before its first read and again after the connection ends.
-- `apps/desktop/src/shared/api/stream.ts` - The route of each message of the stream to the terminal sessions or to the watches of the worktrees.
+- `apps/desktop/src/shared/api/worktrees.ts` - The watches of the worktrees on the connection of the app core, which watch each worktree before its first read and again when the engine answers after the connection ends.
+- `apps/desktop/src/shared/api/stream.ts` - The route of each message of the stream to the terminal sessions, to the watches of the worktrees, or to the recovery.
+- `apps/desktop/src/shared/api/recovery.ts` - The restore of the watches, the terminals, the session list, the mail and the workspace when a probe reaches the engine after the connection ends.
 - `crates/vvorkflow-protocol/` - The protocol of the engine, as serde types, and its JSON Schema in `schema/`, the source of the TypeScript client.
-- `plugins/vvorkflow-mail/skills/vvorkflow-mail/SKILL.md` - The shared plugin instructions for workspace mail in Claude Code, Codex and Antigravity.
-- `crates/vvorkflow-server/src/agent_tools/plugin.rs` - The read-only inventory of mail plugin registrations and versions on this computer.
+- `crates/vvorkflow-server/mail/skills/vpager/SKILL.md` - The Pager instructions in Claude Code, Codex and Antigravity.
+- `crates/vvorkflow-server/src/agent_tools/bundle.rs` - The local installer of the Pager plugin that ships with the IDE.
+- `crates/vvorkflow-server/src/agent_tools/plugin.rs` - The read-only inventory of Pager plugin registrations and versions on this computer.
 - `crates/vvorkflow-server/` - The engine process, the app client and the primary engine that routes terminal requests to the earlier engines on the same computer.
 - `crates/vvorkflow-server/src/direct/access/primary.rs` - The local handover of the desktop listener and the recovery of the previous owner if the handover fails.
 - `crates/vvorkflow-engine/` - The engine: the projects root, the folders, the worktrees, the files and their entries, the watch of the worktrees, and the git status, inside the roots that the user opened, the terminal sessions with the state of their screens and the shells of their profiles, and the workspaces with the state of their tabs.
 - `.env.example` - The environment variables of the engine, such as the projects root `VVORKFLOW_ROOT`.
-- `package.json` - The root scripts that run each task with Turborepo, and the pinned versions of pnpm and Node.js.
+- `package.json` - The root scripts that run each task with Turborepo and check the format of the documents, and the pinned versions of pnpm and Node.js.
 - `pnpm-workspace.yaml` - The workspace packages, and the packages that may run install scripts.
 - `turbo.json` - The root tasks `build`, `dev`, `lint`, `check-types`, `test`, and `format`, and the root files that change every task.
 - `Cargo.toml` - The Cargo workspace and its member crates.
 - `rust-toolchain.toml` - The pinned Rust version and its components.
 - `commitlint.config.js` - The commit message rules: Conventional Commits, with the pnpm package names as scopes.
 - `lefthook.yml` - The git hook that checks each commit message with commitlint.
-- `.github/workflows/ci.yml` - The CI checks that run on each pull request, on `develop`, and on `main`.
+- `.github/workflows/ci.yml` - The CI checks that run on each pull request, on `develop`, and on `main`, with the format of the documents on each change.
 - `.github/workflows/release.yml` - release-please, and the packages of each system that go to its release.
 - `release-please-config.json` - The release-please settings: one version for the repository, with the tag `v<version>`, written in the configuration of Tauri.
 - `LICENSE` - The MIT License of the repository.

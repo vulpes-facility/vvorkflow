@@ -27,7 +27,19 @@ import type { WelcomeProject, WelcomeWorkspace } from './welcome/welcome'
 
 export interface WorkbenchPageProps {
   journal?: WorkspaceJournal
+  /**
+   * The window restores its connection to the engine, after a probe that
+   * did not reach it.
+   */
+  reconnecting?: boolean
   terminalProblem?: string
+  /** A problem with the workspace file; `info` is a notice, not an error. */
+  syncProblem?: {
+    message: string
+    tone?: 'error' | 'info'
+    retry?: () => void
+    dismiss?: () => void
+  }
   associations?: Record<string, string>
   hotkeys?: Record<string, string>
   platform: Platform
@@ -140,8 +152,11 @@ export interface WorkbenchPageProps {
   onCreateProject?: (name: string, signal: AbortSignal) => Promise<void>
   onOpenFolder?: () => void
   onAddWorktree?: () => void
-  /** Starts the shell of the user in a new terminal session. */
-  onNewTerminal?: () => void
+  /**
+   * Starts the shell of the user in a new terminal session, in the worktree
+   * that the user views (`viewed`) or another one of the workspace.
+   */
+  onNewTerminal?: (viewed?: string) => void
   /**
    * The names of the terminal profiles of the engine. The Settings tab
    * offers them, and with more than one, the command palette has New
@@ -153,8 +168,11 @@ export interface WorkbenchPageProps {
    * the user, which a new terminal starts with no setting.
    */
   defaultTerminalProfile?: string
-  /** Open a named profile, or run a user-selected command in a fresh default shell. */
-  onNewTerminalWith?: (start: TerminalStart) => void
+  /**
+   * Open a named profile, or run a user-selected command in a fresh default
+   * shell, in the worktree that the user views (`viewed`) or another one.
+   */
+  onNewTerminalWith?: (start: TerminalStart, viewed?: string) => void
   /**
    * The terminal apps of the computer. With them, the Settings tab has the
    * setting of the external terminal.
@@ -173,16 +191,64 @@ export interface WorkbenchPageProps {
   onOpenSettings?: () => void
 }
 
+/** The props of the page that the panels of the editor area read. */
+type PanelProps = Pick<
+  WorkbenchPageProps,
+  | 'platform'
+  | 'projects'
+  | 'engineError'
+  | 'engineVersion'
+  | 'engines'
+  | 'repositories'
+  | 'files'
+  | 'git'
+  | 'browser'
+  | 'settings'
+  | 'settingsLayers'
+  | 'workspace'
+  | 'terminals'
+  | 'otherTerminals'
+  | 'onShowTerminal'
+  | 'onOpenLink'
+  | 'recentWorkspaces'
+  | 'agentHome'
+  | 'agentUsage'
+  | 'terminalProfiles'
+  | 'defaultTerminalProfile'
+  | 'externalTerminals'
+  | 'hotkeys'
+  | 'associations'
+  | 'onAddWorktree'
+>
+
 /**
- * The props of the page, and the action that opens the New project dialog,
- * for the panels of the editor area, which dockview renders.
+ * The props of the page that the panels of the editor area read, which
+ * dockview renders. It names each field, so that a panel renders again only
+ * when one of them changes, not at each render of the page.
  */
 export const PageProps = createContext<
-  | (WorkbenchPageProps & {
-      settingsRequest?: SettingsRequest
-      harnesses?: HarnessSource
-      onNewProject?: () => void
-      terminalScreenReader: boolean
-    })
-  | null
+  (PanelProps & { terminalScreenReader: boolean }) | null
 >(null)
+
+/**
+ * The actions and the requests of the page that the Welcome and Settings
+ * tabs read: each action belongs to the active tab, so it changes with it,
+ * and the other panels do not read them.
+ */
+export const PageActions = createContext<
+  Pick<
+    WorkbenchPageProps,
+    | 'onOpenFolder'
+    | 'onOpenProject'
+    | 'onOpenWorkspace'
+    | 'onOpenRecentWorkspace'
+    | 'onNewTerminal'
+    | 'onNewTerminalWith'
+  > & {
+    /** Opens the New project dialog. */
+    onNewProject?: () => void
+    settingsRequest?: SettingsRequest
+    pluginNotices?: import('../model/plugin-notices').PluginNotices
+    harnesses?: HarnessSource
+  }
+>({})

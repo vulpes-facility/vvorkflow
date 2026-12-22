@@ -5,13 +5,20 @@ declare global {
     terminalInput?: string[]
     openedLinks?: string[]
     sizeRequests?: [number, number, { width: number; height: number }?][]
-    terminalOutput?: (data: string) => Promise<void>
+    terminalOutput?: (data: string, passive?: boolean) => Promise<void>
+    terminalScreen?: (
+      columns: number,
+      rows: number,
+      data: string,
+    ) => Promise<void>
+    webglContexts?: () => { live: number; evicted: number }
+    terminalShown?: string[]
   }
 }
 
 // The keyboard behavior of a terminal tab, and the F6 way between the regions.
 // The program gets each key that a terminal emulator gives to a program.
-const terminalStory = (platform: 'macos' | 'linux') =>
+const terminalStory = (platform: 'macos' | 'linux' | 'windows') =>
   `/iframe.html?id=screens-workbench--terminal&viewMode=story&globals=a11y.manual:!true&args=platform:${platform}`
 
 async function openTerminal(
@@ -71,6 +78,270 @@ test('on Linux, the Ctrl keys, Tab, and F6 go to the program, and Ctrl+Shift+E l
   await page.keyboard.press('Control+Shift+E')
   await expect(input).not.toBeFocused()
   await expect(page.locator('[data-region="side-bar"] :focus')).toHaveCount(1)
+})
+
+async function interactiveTerminal(
+  page: Page,
+  platform: 'linux' | 'macos' | 'windows',
+) {
+  await page.goto(
+    terminalStory(platform).replace('--terminal&', '--terminal-sizes&'),
+  )
+  const input = page.getByRole('textbox', { name: 'Terminal input' })
+  await input.focus()
+  await expect(page.locator('.xterm-accessibility-tree')).toContainText('A')
+  await page.evaluate(() => {
+    window.terminalInput = []
+  })
+  return input
+}
+
+for (const platform of ['macos', 'linux', 'windows'] as const) {
+  test(`${platform} keeps the browser menu out of the terminal and reports right clicks once`, async ({
+    page,
+  }) => {
+    const input = await interactiveTerminal(page, platform)
+    const menu = page.getByRole('menu')
+    const dismiss = async () => {
+      await expect(menu).toBeFocused()
+      await page.keyboard.press('Escape')
+      await expect(input).toBeFocused()
+    }
+    const screen = page.locator('.xterm-screen')
+    const requests = await page.evaluateHandle(() => {
+      const events: MouseEvent[] = []
+      // Observe the real target before the terminal stops propagation.
+      document.addEventListener(
+        'contextmenu',
+        (event) => {
+          if (
+            event.target instanceof Element &&
+            event.target.closest('.xterm, [role="menu"]')
+          )
+            events.push(event)
+        },
+        true,
+      )
+      return events
+    })
+    const right = async (modifier?: 'Shift' | 'Control') => {
+      await screen.click({
+        button: 'right',
+        modifiers: modifier ? [modifier] : [],
+      })
+      expect(
+        await requests.evaluate((events) =>
+          events.splice(0).map((event) => event.defaultPrevented),
+        ),
+      ).toEqual([true])
+    }
+    await right()
+    await expect(menu.getByRole('menuitem', { name: 'Copy' })).toBeDisabled()
+    await dismiss()
+    await right('Shift')
+    await dismiss()
+    await right('Control')
+    await dismiss()
+    expect(await inputOf(page)).toEqual([])
+    await page.evaluate(() => window.terminalOutput!('\x1b[?1000h\x1b[?1006h'))
+    await right()
+    const sent = () =>
+      inputOf(page).then((data) => data.join('').replaceAll('\x1b', 'ESC'))
+    await expect.poll(sent).toMatch(/^ESC\[<2;(\d+);(\d+)MESC\[<2;\1;\2m$/)
+    await expect(menu).toHaveCount(0)
+    const report = await sent()
+    await right('Shift')
+    await dismiss()
+    for (const key of ['ContextMenu', 'Shift+F10']) {
+      await page.keyboard.press(key)
+      await dismiss()
+    }
+    // On Windows, Menu keyup can target the popup that opened on keydown.
+    expect(
+      await requests.evaluate((events) =>
+        events.every((event) => event.defaultPrevented),
+      ),
+    ).toBe(true)
+    expect(await sent()).toBe(report)
+  })
+
+  test(`${platform} terminal menu copies the selection and orders a delayed paste before Enter`, async ({
+    page,
+  }) => {
+    const input = await interactiveTerminal(page, platform)
+    const clipboard = await page.evaluateHandle(() => {
+      const writes: string[] = []
+      const read = () =>
+        new Promise<string>((resolve) => {
+          window.finishRead = resolve
+        })
+      Object.defineProperty(navigator, 'clipboard', {
+        value: {
+          writeText: async (text: string) => {
+            writes.push(text)
+          },
+          readText: read,
+        },
+      })
+      Object.defineProperty(window, '__TAURI_INTERNALS__', {
+        value: {
+          invoke: (command: string, { primary }: { primary: boolean }) => {
+            if (command !== 'read_terminal_selection' || primary)
+              throw Error(command)
+            return read()
+          },
+        },
+      })
+      return writes
+    })
+    await page.evaluate(() =>
+      window.terminalOutput!('\x1b[2J\x1b[Hsample\r\nsecond\x1b[?2004h'),
+    )
+    const screen = page.locator('.xterm-screen')
+    const point = await screen.boundingBox()
+    if (!point) throw Error('The terminal has no screen.')
+    await page.mouse.move(point.x + 1, point.y + 5)
+    await page.mouse.down()
+    await page.mouse.move(point.x + 90, point.y + 5, { steps: 6 })
+    await page.mouse.up()
+    await screen.click({ button: 'right' })
+    const menu = page.getByRole('menu')
+    await menu.getByRole('menuitem', { name: 'Copy' }).click()
+    await expect(input).toBeFocused()
+    expect(await clipboard.jsonValue()).toEqual(['sample'])
+    await page.keyboard.press('Shift+F10')
+    await expect(menu).toBeFocused()
+    await page.keyboard.press('End')
+    await expect(
+      menu.getByRole('menuitem', { name: 'Select all' }),
+    ).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(input).toBeFocused()
+    // WebGL draws the selection on the canvas. Read what Copy sends.
+    await page.keyboard.press('ContextMenu')
+    await menu.getByRole('menuitem', { name: 'Copy' }).click()
+    await expect(input).toBeFocused()
+    expect((await clipboard.jsonValue())[1]).toMatch(/^sample\r?\nsecond/)
+    await page.keyboard.press('ContextMenu')
+    await menu.getByRole('menuitem', { name: 'Paste' }).click()
+    await expect(input).toBeFocused()
+    await page.keyboard.press('Enter')
+    expect(await inputOf(page)).toEqual([])
+    await page.evaluate(() => window.finishRead('one\ntwo'))
+    await expect
+      .poll(async () => (await inputOf(page)).join(''))
+      .toBe('\x1b[200~one\rtwo\x1b[201~\r')
+  })
+}
+
+test('Linux routes the two selections once and leaves an unbound Ctrl+Shift key to the shell', async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== 'webkit', 'Linux uses WebKitGTK.')
+  await interactiveTerminal(page, 'linux')
+  await page.evaluate(() => {
+    Object.defineProperty(window, '__TAURI_INTERNALS__', {
+      value: {
+        invoke: async (command: string, { primary }: { primary: boolean }) => {
+          if (command !== 'read_terminal_selection') throw Error(command)
+          return primary ? 'primary' : 'clipboard'
+        },
+      },
+    })
+  })
+  const sent = async () => (await inputOf(page)).join('')
+  await page.keyboard.press('Control+c')
+  await page.keyboard.press('Control+v')
+  await page.keyboard.press('Control+Shift+j')
+  await page.keyboard.press('Control+Shift+Insert')
+  await page.keyboard.press('Shift+Insert')
+  const screen = page.locator('.xterm-screen')
+  await screen.click({ button: 'middle' })
+  await page.keyboard.press('Enter')
+  const before = '\x03\x16\nclipboardprimaryprimary\r'
+  await expect.poll(sent).toBe(before)
+  await page.evaluate(() =>
+    window.terminalOutput!('\x1b[?2004h\x1b[?1000h\x1b[?1006h'),
+  )
+  await screen.click({ button: 'middle' })
+  await expect
+    .poll(async () =>
+      (await sent()).slice(before.length).replaceAll('\x1b', 'ESC'),
+    )
+    .toMatch(/^ESC\[<1;\d+;\d+MESC\[<1;\d+;\d+m$/)
+  const mouse = await sent()
+  await screen.click({ button: 'middle', modifiers: ['Shift'] })
+  await expect.poll(sent).toBe(mouse + '\x1b[200~primary\x1b[201~')
+})
+
+test('a pending Linux selection paste waits for a new composition or its cancellation', async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== 'webkit', 'Linux uses WebKitGTK.')
+  const input = await interactiveTerminal(page, 'linux')
+  await page.evaluate(() => {
+    Object.defineProperty(window, '__TAURI_INTERNALS__', {
+      value: {
+        invoke: () =>
+          new Promise<string>((resolve) => {
+            window.finishRead = resolve
+          }),
+      },
+    })
+  })
+  const sent = async () => (await inputOf(page)).join('')
+  let expected = ''
+  for (const cancel of [false, true]) {
+    await page.keyboard.insertText('한')
+    await expect(page.locator('.composition-view.active')).toContainText('한')
+    await page.keyboard.press('Shift+Insert')
+    expected += '한'
+    await expect.poll(sent).toBe(expected)
+    await page.keyboard.insertText('글')
+    await expect(page.locator('.composition-view.active')).toContainText('글')
+    await page.evaluate(() => window.finishRead('one\ntwo'))
+    expect(await sent()).toBe(expected)
+    if (cancel)
+      await input.evaluate((el) => {
+        const textarea = el as HTMLTextAreaElement
+        textarea.value = ''
+        textarea.dispatchEvent(
+          new InputEvent('input', {
+            inputType: 'deleteContentBackward',
+            bubbles: true,
+          }),
+        )
+      })
+    await page.keyboard.press('Enter')
+    expected += 'one\rtwo' + (cancel ? '' : '글') + '\r'
+    await expect.poll(sent).toBe(expected)
+  }
+})
+
+test('macOS pastes the selection with Shift+Command+V or the middle button', async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== 'webkit', 'macOS uses WebKit.')
+  await interactiveTerminal(page, 'macos')
+  await page.evaluate(() => window.terminalOutput!('\x1b[2J\x1b[Hsample'))
+  const screen = page.locator('.xterm-screen')
+  const point = await screen.boundingBox()
+  if (!point) throw Error('The terminal has no screen.')
+  for (const action of ['key', 'middle']) {
+    await page.mouse.move(point.x + 1, point.y + 5)
+    await page.mouse.down()
+    await page.mouse.move(point.x + 90, point.y + 5, { steps: 6 })
+    await page.mouse.up()
+    if (action === 'key') await page.keyboard.press('Meta+Shift+v')
+    else await screen.click({ button: 'middle' })
+    await page.keyboard.press('Enter')
+    await expect
+      .poll(async () => (await inputOf(page)).join(''))
+      .toBe(action === 'key' ? 'sample\r' : 'sample\rsample\r')
+  }
 })
 
 test('the Explorer shortcut is available in the tooltip and palette without a status bar hint', async ({
@@ -172,6 +443,17 @@ test('a terminal keeps its output while another tab is open', async ({
   )
 })
 
+test('a terminal tells its session when it stops and starts to show', async ({
+  page,
+}) => {
+  await openTerminal(page, 'macos', true)
+  const shown = () => page.evaluate(() => window.terminalShown ?? [])
+  await page.getByRole('tab', { name: /^codex feat\/explorer/ }).click()
+  await expect.poll(shown).toContain('shell-terminal-tabs false')
+  await page.getByRole('tab', { name: /^zsh feat\/terminal-tabs/ }).click()
+  await expect.poll(shown).toContain('shell-terminal-tabs true')
+})
+
 test('a terminal tab that stays hidden for 5 minutes drops its terminal, and gets its screen again', async ({
   page,
 }) => {
@@ -234,12 +516,54 @@ for (const [platform, modifier] of [
       .toEqual(['https://vitest.dev/'])
   })
 
-test('the terminal draws the output before a size change of its session at the size before it', async ({
-  page,
-}) => {
-  await page.goto(
-    '/iframe.html?id=screens-workbench--terminal-sizes&viewMode=story&globals=a11y.manual:!true',
-  )
+for (const fontLoads of [false, true])
+  test(`the terminal draws the output before a size change of its session at the size before it${fontLoads ? ', also when its font still loads' : ''}`, async ({
+    page,
+  }) => {
+    // The font starts to load before the terminal mounts, and arrives after
+    // the terminal could open. WebKit's document.fonts.check() counts such a
+    // font, with font-display: swap, as loaded.
+    let mounted = () => {}
+    if (fontLoads) {
+      const terminalMounted = new Promise<void>((resolve) => {
+        mounted = resolve
+      })
+      await page.route(
+        /geist-mono-latin-wght-normal-[^/]*\.woff2$/,
+        async (route) => {
+          const response = await route.fetch()
+          const body = await response.body()
+          await terminalMounted
+          await route.fulfill({ response, body })
+        },
+      )
+      await page.addInitScript(() => {
+        document.addEventListener('DOMContentLoaded', () => {
+          void document.fonts.load('13px "Geist Mono Variable"')
+        })
+      })
+    }
+    // The load event of the page waits for the font.
+    await page.goto(
+      '/iframe.html?id=screens-workbench--terminal-sizes&viewMode=story&globals=a11y.manual:!true',
+      { waitUntil: 'domcontentloaded' },
+    )
+    if (fontLoads) {
+      // The terminal subscribes to its session and asks for its font when it
+      // mounts. Without the font, it would open by the next frame.
+      await page.waitForFunction(() => window.terminalOutput !== undefined)
+      await page.evaluate(
+        () =>
+          new Promise((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(resolve)),
+          ),
+      )
+      mounted()
+    }
+    await expectSizeChange(page)
+  })
+
+async function expectSizeChange(page: Page) {
   const rows = page
     .locator('.xterm-accessibility-tree')
     .filter({ visible: true })
@@ -260,7 +584,7 @@ test('the terminal draws the output before a size change of its session at the s
   const pixels = requests.at(-1)![2]!
   expect(Math.abs(pixels.width - actual.width)).toBeLessThanOrEqual(1)
   expect(Math.abs(pixels.height - actual.height)).toBeLessThanOrEqual(1)
-})
+}
 
 test('WebGL can return the live terminal to DOM rendering after context loss', async ({
   page,
@@ -301,7 +625,149 @@ test('WebGL can return the live terminal to DOM rendering after context loss', a
   await expect(page.locator('.xterm-rows')).toContainText('after context loss')
 })
 
-test('the terminal advertises SIXEL and draws split SIXEL and iTerm image output', async ({
+test('a screen restore sets the focus mode again but never makes the terminal report the focus', async ({
+  page,
+}) => {
+  await page.goto(
+    '/iframe.html?id=screens-workbench--terminal-sizes&viewMode=story&globals=a11y.manual:!true&args=platform:linux',
+  )
+  await expect(
+    page.locator('.xterm-accessibility-tree > div').nth(1),
+  ).toContainText('A')
+  const input = page.getByRole('textbox', { name: 'Terminal input' })
+  await input.focus()
+  // The program turns the focus reports on: xterm.js reports the focus.
+  await page.evaluate(() => window.terminalOutput!('\x1b[?1004h'))
+  await expect
+    .poll(async () => JSON.stringify((await inputOf(page)).join('')))
+    .toBe(JSON.stringify('\x1b[I'))
+  await page.evaluate(() => {
+    window.terminalInput = []
+  })
+  // A restore sets the mode again, as each screen frame of the engine does.
+  await page.evaluate(() =>
+    window.terminalScreen!(80, 24, '\x1b[5;1Hrestored\x1b[?1004h'),
+  )
+  await expect(page.locator('.xterm-accessibility-tree')).toContainText(
+    'restored',
+  )
+  // The mode stays on: a real change of the focus is the only report.
+  await input.blur()
+  await expect
+    .poll(async () => JSON.stringify((await inputOf(page)).join('')))
+    .toBe(JSON.stringify('\x1b[O'))
+})
+
+test('only a terminal that shows holds a WebGL context, also with 20 tabs', async ({
+  page,
+}) => {
+  // Count each WebGL context, and each loss that the terminal did not ask
+  // for: Chromium takes the oldest live context from a page that has 16.
+  await page.addInitScript(() => {
+    const contexts = new Set<WebGL2RenderingContext>()
+    const released = new WeakSet<WebGL2RenderingContext>()
+    let evicted = 0
+    const getContext = HTMLCanvasElement.prototype.getContext
+    HTMLCanvasElement.prototype.getContext = function (
+      this: HTMLCanvasElement,
+      ...args: Parameters<typeof getContext>
+    ) {
+      const context = getContext.apply(this, args)
+      if (
+        args[0] === 'webgl2' &&
+        context instanceof WebGL2RenderingContext &&
+        !contexts.has(context)
+      ) {
+        contexts.add(context)
+        this.addEventListener('webglcontextlost', () => {
+          if (!released.has(context)) evicted += 1
+        })
+        const loss = context.getExtension('WEBGL_lose_context')
+        if (loss) {
+          const lose = loss.loseContext.bind(loss)
+          loss.loseContext = () => {
+            released.add(context)
+            lose()
+          }
+        }
+      }
+      return context
+    } as typeof getContext
+    window.webglContexts = () => ({
+      live: [...contexts].filter((context) => !context.isContextLost()).length,
+      evicted,
+    })
+  })
+  await page.goto(
+    '/iframe.html?id=screens-workbench--terminal-tabs&viewMode=story&globals=a11y.manual:!true&args=platform:windows',
+  )
+  const supported = await page.evaluate(() => {
+    const probe = document.createElement('canvas').getContext('webgl2')
+    probe?.getExtension('WEBGL_lose_context')?.loseContext()
+    return !!probe
+  })
+  test.skip(!supported, 'WebGL is unavailable on this runner')
+  for (let index = 1; index <= 20; index++) {
+    const tab = page.getByRole('tab', {
+      name: new RegExp(`^zsh ${index}(?!\\d)`),
+    })
+    await tab.click()
+    await expect(tab).toHaveAttribute('aria-selected', 'true')
+    await expect(
+      page.locator('[data-terminal]:visible .xterm-screen canvas:not([class])'),
+    ).toHaveCount(1)
+  }
+  expect(await page.evaluate(() => window.webglContexts!())).toEqual({
+    live: 1,
+    evicted: 0,
+  })
+})
+
+test('a passive terminal draws output and sends input but only the designated terminal answers', async ({
+  page,
+}) => {
+  await page.goto(
+    '/iframe.html?id=screens-workbench--terminal-sizes&viewMode=story&globals=a11y.manual:!true&args=platform:linux',
+  )
+  await expect(
+    page.locator('.xterm-accessibility-tree > div').nth(1),
+  ).toContainText('A')
+  const input = page.getByRole('textbox', { name: 'Terminal input' })
+  await input.focus()
+  await page.evaluate(async () => {
+    window.terminalInput = []
+    Object.defineProperty(window, '__TAURI_INTERNALS__', {
+      value: {
+        invoke: async (name: string) => {
+          if (name !== 'read_terminal_selection') throw Error(name)
+          return '\x1b[4;8R'
+        },
+      },
+    })
+    const send = window.terminalOutput!
+    // Queue the role changes before xterm gets to parse the first query.
+    await Promise.all([
+      send('\x1b[4;8H\x1b[6n'),
+      send('\x1b[5;9Hvisible\x1b[6n\x1b[c\x1b[>c\x1b]10;?\x1b\\', true),
+      send('\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\', true),
+      send('\x1b[6', true),
+      send('n'),
+      send('\x1b[6n', true),
+    ])
+  })
+  await expect(page.locator('.xterm-accessibility-tree')).toContainText(
+    'visible',
+  )
+  await page.keyboard.press('a')
+  await page.keyboard.press('ArrowUp')
+  // Paste the exact bytes of a cursor report from the passive view.
+  await page.keyboard.press('Control+Shift+Insert')
+  await expect
+    .poll(async () => (await inputOf(page)).join(''))
+    .toBe('\x1b[4;8R\x1b[5;16Ra\x1b[A\x1b[4;8R')
+})
+
+test('the terminal draws split SIXEL, Kitty and iTerm2 images and answers capability queries', async ({
   page,
 }) => {
   await page.goto(
@@ -312,7 +778,7 @@ test('the terminal advertises SIXEL and draws split SIXEL and iTerm image output
   ).toContainText('A')
   const send = (value: string) =>
     page.evaluate((data) => window.terminalOutput!(data), value)
-  const layer = page.locator('canvas.xterm-image-layer')
+  const layer = page.locator('canvas.xterm-image-layer-top')
   const pixel = (x: number, y: number) =>
     layer.evaluateAll(
       ([canvas], [x, y]) =>
@@ -334,8 +800,21 @@ test('the terminal advertises SIXEL and draws split SIXEL and iTerm image output
   await expect.poll(() => pixel(4, 4)).not.toEqual([255, 0, 0, 255])
 
   const png = await (await page.request.get('/media/transparent.png')).body()
+  await send('\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\')
+  await expect.poll(() => inputOf(page)).toContain('\x1b_Gi=31;OK\x1b\\')
+
+  // Codex transmits a PNG directly and deletes its placement by image ID.
+  const payload = png.toString('base64')
+  await send('\x1b[?1049h\x1b[H\x1b_Ga=T,t=d,f=100,i=49408,q=2,C=1,m=1;')
+  await send(payload.slice(0, 1024) + '\x1b\\\x1b_Gm=0;')
+  await send(payload.slice(1024) + '\x1b\\')
+  await expect.poll(async () => (await pixel(14, 32))[3]).toBeGreaterThan(0)
+  await send('\x1b_Ga=d,d=I,i=49408,q=2;\x1b\\')
+  await expect.poll(async () => (await pixel(14, 32))[3] ?? 0).toBe(0)
+  await send('\x1b[?1049l')
+
   await send('\x1b[H\x1b]1337;File=inline=1;size=' + png.length + ':')
-  await send(png.toString('base64') + '\x07')
+  await send(payload + '\x07')
   await expect.poll(async () => (await pixel(14, 32))[3]).toBeGreaterThan(0)
   await send('\r\ntext after images')
   await expect(page.locator('.xterm-accessibility-tree')).toContainText(
@@ -350,4 +829,47 @@ test('the tab of a terminal closes when its shell ends', async ({ page }) => {
   await page.keyboard.type('exit')
   await page.keyboard.press('Enter')
   await expect(tab).toHaveCount(0)
+})
+
+test('a refused write pauses the terminal until the user resumes input', async ({
+  page,
+}) => {
+  await page.goto(
+    '/iframe.html?id=screens-workbench--terminal-sizes&viewMode=story&globals=a11y.manual:!true',
+  )
+  const input = page.getByRole('textbox', { name: 'Terminal input' })
+  await input.focus()
+  const rows = page.locator('.xterm-accessibility-tree > div')
+  await expect(rows.nth(1)).toContainText('A')
+  // The PTY can split a cursor movement across two output frames.
+  await page.evaluate(() =>
+    window.terminalOutput!('\x1b[2J\x1b[1;1HSTART\x1b['),
+  )
+  let reject!: (e: Error) => void
+  const request = new Promise<void>((_, fail) => {
+    reject = fail
+  })
+  let calls = 0
+  await page.exposeFunction('beforeTerminalWrite', () =>
+    ++calls === 1 ? request : undefined,
+  )
+  await page.keyboard.type('run')
+  await page.keyboard.press('Enter')
+  await expect.poll(() => calls).toBe(1)
+  reject(new Error('offline'))
+  const alert = page.getByRole('alert').filter({ hasText: 'Input paused' })
+  await expect(alert).toContainText('4 bytes.')
+  await page.evaluate(() => window.terminalOutput!('5;1HEND'))
+  await expect(rows.first()).toContainText('START')
+  await expect(rows.nth(4)).toContainText('END')
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Tab')
+  const resume = page.getByRole('button', { name: 'Resume input' })
+  await expect(resume).toBeFocused()
+  expect(calls).toBe(1)
+  await page.keyboard.press('Enter')
+  await expect(input).toBeFocused()
+  await expect(alert).toHaveCount(0)
+  await page.keyboard.type('new')
+  await expect.poll(async () => (await inputOf(page)).join('')).toBe('new')
 })

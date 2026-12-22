@@ -4,6 +4,8 @@ import type { Attribution } from '@/shared/api'
 import { TabActions, isMarkdown } from '../../model/tab-actions'
 import { lineBlame, type BlameTarget } from './line-blame'
 import { ChangesContext } from '../../model/changes'
+import { shortcutOf } from '../../model/shortcuts'
+import { PageProps } from '../page-props'
 import { Compartment, EditorState, StateEffect } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import {
@@ -15,7 +17,7 @@ import {
   useState,
   type Ref,
 } from 'react'
-import type { Platform } from '@/shared/lib'
+import { formatShortcut, type Platform } from '@/shared/lib'
 import { detectIndent } from '@/shared/editor'
 import {
   accessExtension,
@@ -122,6 +124,8 @@ export function CodeEditor({
   const [blameSlot] = useState(() => new Compartment())
   const { git, panel, worktree } = blame ?? {}
   const changes = useContext(ChangesContext)
+  const historyKey = shortcutOf('line-history', useContext(PageProps)?.hotkeys)
+  const historyShortcut = historyKey ? formatShortcut(historyKey, platform) : ''
   const { documents, openChanges, review, navigation } = useContext(TabActions)
   const [note, inspect] = useState<Attribution>()
   const initialMemory = useRef(memory)
@@ -282,10 +286,17 @@ export function CodeEditor({
             changedLines({ git, panel, worktree }, path, changes, () =>
               openChanges?.(worktree, path),
             ),
-            lineBlame({ git, panel, worktree }, path, changes, inspect, () => ({
-              version: latest.current.version,
-              contents: session.current.draft(target)?.text,
-            })),
+            lineBlame(
+              { git, panel, worktree },
+              path,
+              changes,
+              inspect,
+              () => ({
+                version: latest.current.version,
+                contents: session.current.draft(target)?.text,
+              }),
+              historyShortcut,
+            ),
           ]
         : []
     target.dispatch({ effects: blameSlot.reconfigure(plugin) })
@@ -299,6 +310,7 @@ export function CodeEditor({
     openChanges,
     documents,
     documentId,
+    historyShortcut,
   ])
 
   // The platform changes the keys. The content, the selection, and the history stay.

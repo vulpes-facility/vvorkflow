@@ -142,9 +142,14 @@ async function windows(first) {
         settings: {},
       })
     : await request('workspace.open', { path })
-  if (!first && (await invoke('claim_workspace', { key })))
+  if (!first && (await invoke('claim_workspace', { key, continues: [] })))
     throw new Error('Duplicate workspace accepted')
-  if (!(await invoke('claim_workspace', { key: first ? key : project })))
+  if (
+    !(await invoke('claim_workspace', {
+      key: first ? key : project,
+      continues: [],
+    }))
+  )
     throw new Error('Workspace claim failed')
   if (first) {
     await request('workspace.saveState', { key, state: { draft: 'keep' } })
@@ -162,22 +167,31 @@ async function windows(first) {
   const resumed = Promise.withResolvers()
   const ended = Promise.withResolvers()
   const output = new Promise((resolve, reject) => {
+    const read = (bytes) => {
+      void invoke('ack', { bytes: bytes.byteLength })
+      if (
+        bytes[0] === 123 &&
+        JSON.parse(new TextDecoder().decode(bytes)).event === 'session.ended'
+      )
+        ended.resolve()
+      if (bytes[0] !== 0) return
+      text += new TextDecoder().decode(bytes.slice(17))
+      if (text.includes(first ? 'second-ok' : 'first-ok'))
+        reject(new Error('Crossed terminal streams'))
+      if (text.includes(label + '-ok')) resolve()
+      if (text.includes('still-here')) resumed.resolve()
+    }
+    // Each channel message is a batch: each message after its length as 4
+    // bytes in big-endian order.
     const callback = window.__TAURI_INTERNALS__.transformCallback(
       ({ message }) => {
         if (!message) return
-        const bytes = new Uint8Array(message)
-        void invoke('ack', { bytes: bytes.byteLength })
-        if (
-          bytes[0] === 123 &&
-          JSON.parse(new TextDecoder().decode(bytes)).event === 'session.ended'
-        )
-          ended.resolve()
-        if (bytes[0] !== 0) return
-        text += new TextDecoder().decode(bytes.slice(17))
-        if (text.includes(first ? 'second-ok' : 'first-ok'))
-          reject(new Error('Crossed terminal streams'))
-        if (text.includes(label + '-ok')) resolve()
-        if (text.includes('still-here')) resumed.resolve()
+        const view = new DataView(message)
+        for (let at = 0; at + 4 <= message.byteLength;) {
+          const length = view.getUint32(at)
+          read(new Uint8Array(message, at + 4, length))
+          at += 4 + length
+        }
       },
     )
     void invoke('stream', { channel: '__CHANNEL__:' + callback })
@@ -212,7 +226,7 @@ async function windows(first) {
   const original = await request('workspace.open', { path })
   if (original.projects[0] !== project || original.state?.draft !== 'keep')
     throw new Error('Another window changed the workspace or its draft')
-  if (!(await invoke('claim_workspace', { key: project })))
+  if (!(await invoke('claim_workspace', { key: project, continues: [] })))
     throw new Error('The closed window kept its workspace')
   await request('session.write', {
     session,

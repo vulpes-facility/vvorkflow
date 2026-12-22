@@ -18,11 +18,13 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 #[cfg(feature = "host")]
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 
 #[cfg(feature = "host")]
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "host")]
+use sha2::{Digest, Sha256};
 #[cfg(feature = "host")]
 use tokio::net::TcpListener;
 use tokio::net::TcpStream;
@@ -155,12 +157,24 @@ struct Trust {
     peers: Vec<access::Peer>,
 }
 
+// The trust lock guards memory only. A handshake takes it, so a read or a
+// write of the trust file happens outside it, and the lock is held only to
+// build the next trust from the current one and to put it in place. The
+// file lock of the listener covers each read or write of the file and the
+// swap that follows it. The swaps then happen in the order of the file, so
+// the trust of an earlier read never replaces the trust of a later write.
+// The file lock also keeps Windows from refusing to replace a file that
+// another handle reads.
 #[cfg(feature = "host")]
 impl Trust {
-    fn read(&self, path: &Path, device: &Device) -> Result<Self, String> {
+    /// The grants of a trust file.
+    fn entries(path: &Path) -> Result<Vec<Entry>, String> {
         let data =
             std::fs::read(path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
-        let entries: Vec<Entry> = serde_json::from_slice(&data).map_err(|e| e.to_string())?;
+        serde_json::from_slice(&data).map_err(|e| e.to_string())
+    }
+    /// The trust of `entries`. A grant that does not change keeps its state.
+    fn next(&self, entries: Vec<Entry>, device: &Device) -> Result<Self, String> {
         if entries.is_empty() {
             return Ok(Self::default());
         }
@@ -219,10 +233,57 @@ impl Trust {
     }
 }
 
+/// A read of the trust file, which `put` turns into the trust of the listener.
+/// It holds the file lock until its trust is in place (`Trust`).
+#[cfg(feature = "host")]
+struct Reading<'a> {
+    entries: Result<Vec<Entry>, String>,
+    _file: MutexGuard<'a, ()>,
+}
+
+#[cfg(feature = "host")]
+impl<'a> Reading<'a> {
+    /// Reads `path` with `read` under the file lock.
+    fn new(
+        file: &'a Mutex<()>,
+        path: &Path,
+        read: impl FnOnce(&Path) -> Result<Vec<Entry>, String>,
+    ) -> Self {
+        let _file = file.lock().unwrap();
+        Self {
+            entries: read(path),
+            _file,
+        }
+    }
+
+    /// Puts the trust of the read in place. A file that is not valid gives the
+    /// default trust, which refuses every device.
+    fn put(self, trust: &Mutex<Trust>, device: &Device) -> Result<(), String> {
+        let mut current = trust.lock().unwrap();
+        let next = self
+            .entries
+            .and_then(|entries| current.next(entries, device));
+        match next {
+            Ok(next) => {
+                *current = next;
+                Ok(())
+            }
+            Err(e) => {
+                *current = Trust::default();
+                Err(e)
+            }
+        }
+    }
+}
+
 #[cfg(feature = "host")]
 pub struct DirectListener {
     listener: TcpListener,
     trust: Arc<Mutex<Trust>>,
+    // The listener reads its grants from this file and never from another.
+    path: PathBuf,
+    /// Orders the reads and the writes of `path` (`Trust`).
+    file: Arc<Mutex<()>>,
     pub(crate) device: Arc<Device>,
     _watch: RecommendedWatcher,
     changed: Arc<tokio::sync::Notify>,
@@ -271,11 +332,11 @@ impl DirectListener {
 
     pub fn new(listener: TcpListener, device: Device, path: PathBuf) -> Result<Self, String> {
         let trust = Arc::new(Mutex::new(Trust::default()));
-        let state = trust.clone();
+        let file = Arc::new(Mutex::new(()));
         let folder = path.parent().ok_or("Missing trust directory.")?.to_owned();
         let device = Arc::new(device);
-        let identity = device.clone();
-        let file = path.clone();
+        let (state, lock, watched, identity) =
+            (trust.clone(), file.clone(), path.clone(), device.clone());
         let changed = Arc::new(tokio::sync::Notify::new());
         let wake = changed.clone();
         let mut watcher =
@@ -283,27 +344,26 @@ impl DirectListener {
                 if matches!(&event, Ok(event) if matches!(event.kind, EventKind::Access(_))) {
                     return;
                 }
-                let mut current = state.lock().unwrap();
-                *current = event
-                    .map_err(|e| e.to_string())
-                    .and_then(|_| current.read(&file, &identity))
-                    .unwrap_or_else(|e| {
-                        eprintln!("Direct access disabled: {e}");
-                        Trust::default()
-                    });
+                let read = |path: &Path| {
+                    event
+                        .map_err(|e| e.to_string())
+                        .and_then(|_| Trust::entries(path))
+                };
+                if let Err(e) = Reading::new(&lock, &watched, read).put(&state, &identity) {
+                    eprintln!("Direct access disabled: {e}");
+                }
                 wake.notify_one();
             })
             .map_err(|e| e.to_string())?;
         watcher
             .watch(&folder, RecursiveMode::NonRecursive)
             .map_err(|e| e.to_string())?;
-        {
-            let mut current = trust.lock().unwrap();
-            *current = current.read(&path, &device)?;
-        }
+        Reading::new(&file, &path, Trust::entries).put(&trust, &device)?;
         Ok(Self {
             listener,
             trust,
+            path,
+            file,
             device,
             _watch: watcher,
             changed,
@@ -367,9 +427,10 @@ impl Incoming {
         let Some(leaf) = session.peer_certificates().and_then(|chain| chain.first()) else {
             return;
         };
-        let Ok(key) = session.export_keying_material([0; 32], MAIL_LABEL, None) else {
+        let Ok(mail_key) = session.export_keying_material([0; 32], MAIL_LABEL, None) else {
             return;
         };
+        let device = Sha256::digest(leaf).into();
         // Recheck the current grant after the handshake, including resumed TLS.
         let origin = {
             let trust = self.trust.lock().unwrap();
@@ -379,12 +440,13 @@ impl Incoming {
             let Some(grant) = trust.grants.get(leaf) else {
                 return;
             };
-            crate::connection::Origin::Direct(
-                grant.permissions.clone(),
-                key,
-                grant.active.subscribe(),
-                grant.address,
-            )
+            crate::connection::Origin::Direct {
+                permissions: grant.permissions.clone(),
+                mail_key,
+                device,
+                active: grant.active.subscribe(),
+                address: grant.address,
+            }
         };
         crate::connection::serve(stream, shared, client, origin).await;
     }

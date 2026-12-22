@@ -3,6 +3,7 @@ import { ArrowLeft } from 'lucide-react'
 import { Button, Input } from '@/shared/ui'
 import type { EngineSource } from '../../model/engines'
 import { Pairing } from './pairing'
+import { errorText } from '@/shared/lib'
 
 export type Method = 'pair' | 'certificate' | 'token'
 
@@ -34,7 +35,7 @@ export function AddEngine({
     if (busy || pairing) return
     setBusy(true)
     setProblem(undefined)
-    try {
+    const work = async () => {
       if (showCertificate) {
         setLocal(await source.certificate())
         return
@@ -48,11 +49,10 @@ export function AddEngine({
         credential.trim(),
       )
       done()
-    } catch (reason) {
-      setProblem(reason instanceof Error ? reason.message : String(reason))
-    } finally {
-      setBusy(false)
     }
+    await work()
+      .catch((reason: unknown) => setProblem(errorText(reason)))
+      .finally(() => setBusy(false))
   }
   return (
     <>

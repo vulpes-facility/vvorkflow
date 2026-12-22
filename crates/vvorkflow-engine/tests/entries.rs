@@ -152,6 +152,75 @@ fn a_rename_moves_a_link_itself() {
     );
 }
 
+/// Another name of the same file (a hard link) is another entry: a rename
+/// onto it refuses and changes nothing, in the same folder and in another.
+#[test]
+fn a_rename_onto_a_hard_link_of_the_entry_is_a_conflict() {
+    let place = Place::new();
+    place.put("a.txt", "a\n");
+    place.put("docs/guide.md", "g\n");
+    let entry = place.worktree.join("a.txt");
+    std::fs::hard_link(&entry, place.worktree.join("b.txt")).unwrap();
+    std::fs::hard_link(&entry, place.worktree.join("docs/c.txt")).unwrap();
+    assert_eq!(code(place.rename("a.txt", "b.txt")), ErrorCode::Conflict);
+    assert_eq!(
+        code(place.rename("a.txt", "docs/c.txt")),
+        ErrorCode::Conflict
+    );
+    assert_eq!(place.names(""), ["a.txt", "b.txt", "docs"]);
+    assert_eq!(place.names("docs"), ["c.txt", "guide.md"]);
+}
+
+/// On a file system that ignores the letter case, a new name in another case
+/// of a hard link is that other entry: a rename onto it refuses. A change of
+/// only the letter case of the entry itself still works.
+#[test]
+fn hard_link_case_alias() {
+    let place = Place::new();
+    place.put("a.txt", "a\n");
+    let a = place.worktree.join("a.txt");
+    std::fs::hard_link(a, place.worktree.join("b.txt")).unwrap();
+    if place.worktree.join("B.txt").exists() {
+        assert_eq!(code(place.rename("a.txt", "B.txt")), ErrorCode::Conflict);
+        assert_eq!(place.names(""), ["a.txt", "b.txt"]);
+    }
+    place.rename("a.txt", "A.txt").unwrap();
+    assert_eq!(place.names(""), ["A.txt", "b.txt"]);
+}
+
+/// A symbolic link at `link` to `target`, a file or a folder.
+fn link(target: &Path, link: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    #[cfg(windows)]
+    if target.is_dir() {
+        std::os::windows::fs::symlink_dir(target, link).unwrap();
+    } else {
+        std::os::windows::fs::symlink_file(target, link).unwrap();
+    }
+}
+
+/// A rename acts on a link itself, so a link to a file or a folder outside
+/// the worktree moves too, and its target stays as it is.
+#[test]
+fn a_rename_moves_a_link_to_a_target_outside_the_worktree() {
+    let place = Place::new();
+    let file = place._base.path().join("outside.txt");
+    let folder = place._base.path().join("outside");
+    std::fs::write(&file, "o\n").unwrap();
+    std::fs::create_dir(&folder).unwrap();
+    link(&file, &place.worktree.join("file-link"));
+    link(&folder, &place.worktree.join("folder-link"));
+    place.rename("file-link", "file-moved").unwrap();
+    place.rename("folder-link", "folder-moved").unwrap();
+    assert_eq!(place.names(""), ["file-moved", "folder-moved"]);
+    let moved = |name: &str| std::fs::read_link(place.worktree.join(name)).unwrap();
+    assert_eq!(moved("file-moved"), file);
+    assert_eq!(moved("folder-moved"), folder);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "o\n");
+    assert!(folder.is_dir());
+}
+
 /// No request makes, renames, or deletes an entry in the git data.
 #[test]
 fn the_entries_of_the_git_data_are_refused() {

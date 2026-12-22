@@ -1,6 +1,7 @@
+import { harnessNames, type TerminalStart } from '../../model/harnesses'
 import { useId, useState } from 'react'
 import { Button, Input } from '@/shared/ui'
-import { argumentLine, harnessCommand } from '../../model/harnesses'
+import { argumentLine, harnessCommand } from '../../model/harness-command'
 import type { Settings } from '../../model/settings'
 
 type Launch = NonNullable<Settings['agentCommands']>[string]
@@ -11,11 +12,13 @@ export function HarnessSettings({
   path,
   value,
   onSave,
+  startTerminal,
 }: {
   command: string
   shell: string
   path?: string | null
   value?: Launch
+  startTerminal?: (start: TerminalStart) => void
   onSave: (launch?: Launch) => Promise<boolean>
 }) {
   const pathId = useId()
@@ -26,6 +29,11 @@ export function HarnessSettings({
     program: value?.program ?? '',
     args: argumentLine(value?.args ?? '', shell),
   }
+  const program = value?.program || path || (value && command)
+  const line =
+    shell &&
+    program &&
+    harnessCommand(program, value?.args ?? '', shell, command)
   const valid =
     harnessCommand(
       fields.program.trim() || path || command,
@@ -38,11 +46,12 @@ export function HarnessSettings({
   async function save(launch?: Launch) {
     if (busy) return
     setBusy(true)
-    try {
-      if (await onSave(launch)) discard()
-    } finally {
-      setBusy(false)
-    }
+    await Promise.resolve()
+      .then(() => onSave(launch))
+      .then((saved) => {
+        if (saved) discard()
+      })
+      .finally(() => setBusy(false))
   }
   return (
     <form
@@ -97,8 +106,22 @@ export function HarnessSettings({
           Use a single line and a valid executable path for this shell.
         </p>
       )}
-      {(draft || value) && (
+      {(draft || value || (line && startTerminal)) && (
         <div className="flex flex-wrap items-center justify-end gap-2">
+          {line && startTerminal && (
+            <Button
+              size="sm"
+              variant="outline"
+              type="button"
+              aria-label={'Start ' + harnessNames[command]}
+              disabled={busy || !!draft}
+              onClick={() =>
+                startTerminal({ command: line, inWorkspace: true })
+              }
+            >
+              Start
+            </Button>
+          )}
           {value && (
             <Button
               size="sm"

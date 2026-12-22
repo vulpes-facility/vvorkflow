@@ -1,0 +1,59 @@
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { transformSync } from '@babel/core'
+import reactCompiler from 'babel-plugin-react-compiler'
+import { expect, it } from 'vitest'
+
+const src = join(import.meta.dirname, '../src')
+
+/**
+ * The files where the React Compiler skips a component or a hook today, so
+ * that it renders again with each render of its parent. The list only
+ * shrinks: a file that compiles leaves it, and a new skip fails the test.
+ */
+const skipped: string[] = []
+
+/** An event of the logger of the React Compiler. */
+interface CompilerEvent {
+  kind: string
+  data?: string
+  detail?: { reason?: string; options?: { reason?: string } }
+}
+
+/** The reasons why the React Compiler skips a function of a file. */
+function skips(file: string): string[] {
+  const reasons: string[] = []
+  const logEvent = (_: string | null, event: CompilerEvent) => {
+    if (event.kind === 'CompileError' || event.kind === 'PipelineError')
+      reasons.push(
+        event.detail?.options?.reason ??
+          event.detail?.reason ??
+          event.data ??
+          event.kind,
+      )
+  }
+  transformSync(readFileSync(join(src, file), 'utf8'), {
+    filename: file,
+    babelrc: false,
+    configFile: false,
+    parserOpts: {
+      plugins: file.endsWith('.tsx') ? ['typescript', 'jsx'] : ['typescript'],
+    },
+    plugins: [[reactCompiler, { logger: { logEvent } }]],
+  })
+  return reasons
+}
+
+it('compiles each component and hook, except in the known files', () => {
+  const files = readdirSync(src, { recursive: true, encoding: 'utf8' })
+    .map((file) => file.replaceAll('\\', '/'))
+    .filter((file) => /\.tsx?$/.test(file) && !/\.test\.tsx?$/.test(file))
+    .sort()
+  const found = Object.fromEntries(
+    files.flatMap((file) => {
+      const reasons = skips(file)
+      return reasons.length > 0 ? [[file, reasons]] : []
+    }),
+  )
+  expect(Object.keys(found), JSON.stringify(found, null, 2)).toEqual(skipped)
+}, 120_000)

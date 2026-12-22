@@ -47,7 +47,10 @@ fn text(path: &Path) -> String {
 fn open(place: &Place, path: &Path) -> vvorkflow_protocol::Workspace {
     place
         .engine
-        .open_workspace(OpenWorkspace { path: text(path) })
+        .open_workspace(OpenWorkspace {
+            watch: None,
+            path: text(path),
+        })
         .unwrap()
 }
 
@@ -55,6 +58,7 @@ fn write(place: &Place, file: &Path, projects: &[&Path], profile: Option<&str>) 
     place
         .engine
         .write_workspace(WriteWorkspace {
+            expected_version: file.exists().then(|| open(place, file).version.unwrap()),
             path: text(file),
             projects: projects.iter().map(|project| text(project)).collect(),
             settings: WorkspaceSettings {
@@ -62,6 +66,69 @@ fn write(place: &Place, file: &Path, projects: &[&Path], profile: Option<&str>) 
             },
         })
         .unwrap();
+}
+
+#[test]
+fn only_one_save_can_replace_the_same_workspace_version() {
+    let place = place();
+    let file = place.root.join("shared.vvorkflow-workspace");
+    write(&place, &file, &[&place.root.join("api")], None);
+    let before = open(&place, &file);
+    let save = |profile: &str| {
+        place.engine.write_workspace(WriteWorkspace {
+            path: before.key.clone(),
+            expected_version: before.version.clone(),
+            projects: before.projects.clone(),
+            settings: WorkspaceSettings {
+                terminal_profile: Some(profile.to_owned()),
+            },
+        })
+    };
+    let (first, second) = std::thread::scope(|scope| {
+        let a = scope.spawn(|| save("sh"));
+        let b = scope.spawn(|| save("bash"));
+        (a.join().unwrap(), b.join().unwrap())
+    });
+    let (Ok(saved), Err(conflict)) = (if first.is_ok() {
+        (first, second)
+    } else {
+        (second, first)
+    }) else {
+        panic!("exactly one save must succeed");
+    };
+    assert_eq!(conflict.code, ErrorCode::Conflict);
+    assert_eq!(open(&place, &file), saved);
+    std::fs::remove_file(&file).unwrap();
+    assert_eq!(save("editor").unwrap_err().code, ErrorCode::Conflict);
+    assert!(!file.exists());
+}
+
+#[test]
+fn a_partial_remote_workspace_cannot_replace_the_owners_list() {
+    let place = place();
+    let file = place.root.join("shared.vvorkflow-workspace");
+    write(
+        &place,
+        &file,
+        &[&place.root.join("api"), &place.outside],
+        None,
+    );
+    let before = open(&place, &file);
+    let request = Request::WriteWorkspace(WriteWorkspace {
+        path: before.key.clone(),
+        expected_version: before.version.clone(),
+        projects: vec![text(&place.root.join("api"))],
+        settings: WorkspaceSettings::default(),
+    });
+    assert_eq!(
+        place
+            .engine
+            .handle_remote(request, &[0; 32])
+            .unwrap_err()
+            .code,
+        ErrorCode::Conflict
+    );
+    assert_eq!(open(&place, &file), before);
 }
 
 #[test]
@@ -128,6 +195,48 @@ fn a_project_that_is_gone_stays_in_its_workspace() {
     );
 }
 
+/// A remote client gets a gone project in the projects root, as the owner
+/// does, with the version of the file, and can save that list back. Only a
+/// project outside the root leaves its list.
+#[test]
+fn a_remote_client_keeps_a_gone_project_in_the_projects_root() {
+    use vvorkflow_protocol::Response;
+    let place = place();
+    let file = place.root.join("app.vvorkflow-workspace");
+    let (web, api) = (place.root.join("web"), place.root.join("api"));
+    write(&place, &file, &[&web, &api], None);
+    std::fs::remove_dir(&api).unwrap();
+    let owner = open(&place, &file);
+    let opened = OpenWorkspace {
+        watch: None,
+        path: text(&file),
+    };
+    let Response::Workspace(remote) = place
+        .engine
+        .handle_remote(Request::OpenWorkspace(opened), &[0; 32])
+        .unwrap()
+    else {
+        panic!("a workspace");
+    };
+    assert_eq!(remote.projects, owner.projects);
+    assert_eq!(remote.version, owner.version);
+    let save = WriteWorkspace {
+        path: remote.key.clone(),
+        expected_version: remote.version.clone(),
+        projects: remote.projects.clone(),
+        settings: WorkspaceSettings {
+            terminal_profile: Some("sh".to_owned()),
+        },
+    };
+    place
+        .engine
+        .handle_remote(Request::WriteWorkspace(save), &[0; 32])
+        .unwrap();
+    let saved = open(&place, &file);
+    assert_eq!(saved.projects, owner.projects);
+    assert_eq!(saved.settings.terminal_profile.as_deref(), Some("sh"));
+}
+
 #[test]
 fn the_state_of_a_workspace_comes_back_with_it_and_only_with_it() {
     let place = place();
@@ -152,6 +261,20 @@ fn the_state_of_a_workspace_comes_back_with_it_and_only_with_it() {
         .map(|project| project.name.as_str())
         .collect();
     assert_eq!(names, ["api", "web"]);
+}
+
+/// A temporary file that a stopped engine with the same process id left in
+/// the state folder never stops a write: each write takes a new name.
+#[test]
+fn a_temporary_file_that_a_stopped_engine_left_never_stops_a_write() {
+    let place = place();
+    let state = place.root.join(".vvorkflow/state");
+    std::fs::create_dir_all(&state).unwrap();
+    let left = state.join(format!(".recent.json.{}", std::process::id()));
+    std::fs::write(&left, "{").unwrap();
+    let api = open(&place, &place.root.join("api"));
+    let recent = place.engine.list_recent_workspaces(ListRecentWorkspaces {});
+    assert_eq!(recent[0].key, api.key);
 }
 
 #[test]
@@ -203,13 +326,14 @@ fn a_path_that_is_not_a_workspace_is_refused() {
     ] {
         let refused = place
             .engine
-            .open_workspace(OpenWorkspace { path })
+            .open_workspace(OpenWorkspace { watch: None, path })
             .unwrap_err();
         assert_eq!(refused.code, code, "{}", refused.message);
     }
     let refused = place
         .engine
         .write_workspace(WriteWorkspace {
+            expected_version: None,
             path: text(&place.root.join("app.json")),
             projects: Vec::new(),
             settings: WorkspaceSettings::default(),
@@ -226,9 +350,15 @@ fn a_remote_client_reaches_only_the_workspaces_in_the_projects_root() {
     std::fs::write(&inside, "{}").unwrap();
     std::fs::write(&outside, "{}").unwrap();
     let engine = &place.engine;
-    let open = |path: &Path| Request::OpenWorkspace(OpenWorkspace { path: text(path) });
+    let open = |path: &Path| {
+        Request::OpenWorkspace(OpenWorkspace {
+            watch: None,
+            path: text(path),
+        })
+    };
     let write = |path: &Path| {
         Request::WriteWorkspace(WriteWorkspace {
+            expected_version: None,
             path: text(path),
             projects: Vec::new(),
             settings: WorkspaceSettings::default(),
@@ -286,7 +416,10 @@ fn a_remote_workspace_shares_only_its_project_paths_and_never_the_owners_drafts(
     let a = &[1; 32];
     let b = &[2; 32];
     let from = |peer| {
-        let request = Request::OpenWorkspace(OpenWorkspace { path: key.clone() });
+        let request = Request::OpenWorkspace(OpenWorkspace {
+            watch: None,
+            path: key.clone(),
+        });
         let Response::Workspace(workspace) = engine.handle_remote(request, peer).unwrap() else {
             panic!("expected workspace")
         };

@@ -1,0 +1,7 @@
+[
+  {
+    "name": "inbox",
+    "description": "New workspace mail",
+    "command": "if [ -n \"$VVORKFLOW_SESSION$VVORKFLOW_MAILBOX_KEY\" ] && [ -n \"$CLAUDE_CODE_SESSION_ID$VVORKFLOW_MAILBOX_KEY\" ]; then cli=$VVORKFLOW_CLI; if [ ! -x \"$cli\" ]; then file=\"${XDG_RUNTIME_DIR:-$HOME/.local/share}/vvorkflow/mail-cli\"; if [ -r \"$file\" ]; then IFS= read -r cli < \"$file\"; fi; fi; if [ -x \"$cli\" ]; then exec \"$cli\" agent monitor; fi; fi; exec sleep 2147483647"
+  }
+]

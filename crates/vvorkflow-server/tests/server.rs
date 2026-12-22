@@ -1,5 +1,6 @@
 //! The engine process on a real local endpoint: the envelope, `hello`, the
 //! lock, the folder checks, `shutdown`, and the idle stop.
+mod support;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -93,6 +94,32 @@ async fn hello(socket: &mut Socket, protocol: u32) -> Value {
     let message = json!({"id": 1, "method": "hello", "params": {"protocol": protocol}});
     send(socket, message).await;
     receive(socket).await.unwrap()
+}
+
+// The app client pings a connection that is silent, and ends it when no
+// pong or other message comes (`client.rs`, `KEEPALIVE`).
+#[tokio::test]
+async fn the_engine_answers_a_ping_with_a_pong() {
+    let place = place();
+    let server = start(&place, limits());
+    let mut socket = connect(&place.endpoint).await;
+    hello(&mut socket, PROTOCOL_VERSION).await;
+
+    socket.send(Message::Ping("live".into())).await.unwrap();
+    let pong = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            match socket.next().await {
+                Some(Ok(Message::Pong(payload))) => return Some(payload),
+                Some(Ok(_)) => {}
+                _ => return None,
+            }
+        }
+    })
+    .await
+    .unwrap();
+
+    assert_eq!(pong.as_deref(), Some(&b"live"[..]));
+    server.abort();
 }
 
 #[tokio::test]
@@ -304,28 +331,100 @@ async fn a_client_that_does_not_say_hello_in_time_is_closed() {
     assert_eq!(closed, Ok(None));
 }
 
+/// A lasting mail connection, as each agent keeps while it runs.
+async fn mail_connection(endpoint: &Endpoint) -> Socket {
+    let stream = endpoint.connect().await.unwrap();
+    let (socket, _) = tokio_tungstenite::client_async("ws://localhost/mailbox/v1", stream)
+        .await
+        .expect("a mail connection has a place");
+    socket
+}
+
+/// The status and the reason of a handshake that the engine refuses.
+async fn refusal(endpoint: &Endpoint, path: &str) -> (u16, String) {
+    let stream = endpoint.connect().await.unwrap();
+    match tokio_tungstenite::client_async(format!("ws://localhost{path}"), stream).await {
+        Err(tokio_tungstenite::tungstenite::Error::Http(response)) => (
+            response.status().as_u16(),
+            String::from_utf8_lossy(response.body().as_deref().unwrap_or_default()).into_owned(),
+        ),
+        Err(error) => panic!("the engine closes the connection without a reason: {error}"),
+        Ok(_) => panic!("the engine takes a client after the limit"),
+    }
+}
+
 #[tokio::test]
-async fn a_client_after_the_limit_is_closed_at_once() {
+async fn a_client_after_the_limit_is_refused_with_a_reason() {
     let place = place();
     let _server = start(
         &place,
         Limits {
             clients: 2,
+            mail: 1,
             ..limits()
         },
     );
     let mut first = connect(&place.endpoint).await;
     let _second = connect(&place.endpoint).await;
-    let stream = place.endpoint.connect().await.unwrap();
-    assert!(
-        tokio_tungstenite::client_async("ws://localhost/", stream)
-            .await
-            .is_err()
+    assert_eq!(
+        refusal(&place.endpoint, "/").await,
+        (503, "Too many clients.".to_owned())
+    );
+    // The mail connections have places of their own.
+    let _mail = mail_connection(&place.endpoint).await;
+    assert_eq!(
+        refusal(&place.endpoint, "/mailbox/v1").await,
+        (503, "Too many mail connections.".to_owned())
     );
 
     // The clients in the limit still work.
     let welcome = hello(&mut first, PROTOCOL_VERSION).await;
     assert_eq!(welcome["result"]["protocol"], PROTOCOL_VERSION);
+}
+
+/// Each agent keeps lasting mail connections. Many of them leave the places
+/// of the other clients free: a new workbench and the vv CLI still connect.
+#[tokio::test]
+async fn many_mail_connections_leave_the_places_of_the_clients() {
+    let place = place();
+    let _server = start(&place, limits());
+    drop(connect(&place.endpoint).await);
+    let mut mail = Vec::new();
+    for _ in 0..40 {
+        mail.push(mail_connection(&place.endpoint).await);
+    }
+
+    let mut workbench = connect(&place.endpoint).await;
+    let welcome = hello(&mut workbench, PROTOCOL_VERSION).await;
+    assert_eq!(welcome["result"]["protocol"], PROTOCOL_VERSION);
+}
+
+/// The requests of all workers can hold their blocking threads, as slow file
+/// requests do. A blocking job of the engine, such as the workspace check of
+/// a mail registration, still gets a thread at once.
+#[test]
+fn engine_work_gets_a_blocking_thread_while_every_worker_is_busy() {
+    let limits = Limits::default();
+    let runtime = limits.runtime().unwrap();
+    let busy = Arc::new(std::sync::Barrier::new(limits.workers + 1));
+    runtime.block_on(async {
+        let (started, running) = std::sync::mpsc::channel();
+        for _ in 0..limits.workers {
+            let (busy, started) = (Arc::clone(&busy), started.clone());
+            tokio::task::spawn_blocking(move || {
+                started.send(()).unwrap();
+                busy.wait();
+            });
+        }
+        for _ in 0..limits.workers {
+            running.recv().unwrap();
+        }
+        // The time limit only stops a test that would wait forever.
+        let engine = tokio::task::spawn_blocking(|| ());
+        let ran = tokio::time::timeout(Duration::from_secs(10), engine).await;
+        busy.wait();
+        assert!(ran.is_ok(), "the work of the engine waited for a worker");
+    });
 }
 
 #[cfg(unix)]
@@ -341,9 +440,26 @@ async fn a_folder_that_other_users_can_replace_is_refused() {
     let refused = endpoint.prepare().unwrap_err();
     assert!(refused.contains("Other users can replace"), "{refused}");
 
+    assert!(refused.contains("mkdir -m 700"), "{refused}");
+    assert!(refused.contains("export XDG_RUNTIME_DIR="), "{refused}");
+    assert_eq!(
+        shared.metadata().unwrap().permissions().mode() & 0o7777,
+        0o777
+    );
+
     // With the sticky bit, as on /tmp, other users cannot rename the folder.
     std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o1777)).unwrap();
     endpoint.prepare().unwrap();
+
+    let folder = endpoint.folder();
+    std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let error = endpoint.check().unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+    assert!(error.to_string().contains("XDG_RUNTIME_DIR"), "{error}");
+    assert_eq!(
+        folder.metadata().unwrap().permissions().mode() & 0o7777,
+        0o755
+    );
 }
 
 #[cfg(unix)]
@@ -672,6 +788,54 @@ async fn create_session(socket: &mut Socket) -> String {
     .await;
     let answer = receive(socket).await.unwrap();
     answer["result"]["id"].as_str().unwrap().to_owned()
+}
+
+/// A client hides its terminal of an attached session, and attaches again
+/// for the screen. A session that the client did not attach has nothing to
+/// hide.
+#[tokio::test]
+async fn a_client_hides_its_terminal_and_attaches_again_for_the_screen() {
+    let place = place();
+    let _server = start(&place, limits());
+    let mut socket = connect(&place.endpoint).await;
+    hello(&mut socket, PROTOCOL_VERSION).await;
+    let session = create_session(&mut socket).await;
+    let answer = |id: u64| move |_: &str, texts: &[Value]| texts.iter().any(|t| t["id"] == id);
+    let find = |texts: Vec<Value>, id: u64| texts.into_iter().find(|t| t["id"] == id).unwrap();
+
+    send(
+        &mut socket,
+        json!({"id": 3, "method": "session.hide", "params": {"session": session}}),
+    )
+    .await;
+    let (_, texts) = receive_until(&mut socket, answer(3)).await;
+    assert_eq!(find(texts, 3)["error"]["code"], "notFound");
+
+    send(
+        &mut socket,
+        json!({"id": 4, "method": "session.attach", "params": {"session": session}}),
+    )
+    .await;
+    receive_until(&mut socket, answer(4)).await;
+    send(
+        &mut socket,
+        json!({"id": 5, "method": "session.hide", "params": {"session": session}}),
+    )
+    .await;
+    let (_, texts) = receive_until(&mut socket, answer(5)).await;
+    assert_eq!(find(texts, 5)["result"], json!({}));
+
+    send(
+        &mut socket,
+        json!({"id": 6, "method": "session.attach", "params": {"session": session}}),
+    )
+    .await;
+    receive_until(&mut socket, answer(6)).await;
+    let Some(Received::Binary(screen)) = receive_any(&mut socket).await else {
+        panic!("the screen comes after the attach");
+    };
+    assert_eq!(screen[0], 1);
+    assert_eq!(&screen[1..17], session.as_bytes());
 }
 
 /// A client attaches to a session: it gets the screen, then the output of
@@ -1218,4 +1382,204 @@ async fn idle_preference_never_stops_an_engine_that_accepts_remote_connections()
         assert_eq!(receive(&mut next).await.unwrap()["result"], json!({}));
         server.await.unwrap().unwrap();
     }
+}
+
+/// The engine of `VVORKFLOW_TEST_ENDPOINT`, for a test that runs this binary
+/// as a separate process.
+#[tokio::test]
+async fn isolated_engine_fixture() {
+    let Some(folder) = std::env::var_os("VVORKFLOW_TEST_ENDPOINT") else {
+        return;
+    };
+    let folder = std::path::PathBuf::from(folder);
+    let engine = Arc::new(Engine::new(&folder.join("projects")).unwrap());
+    let endpoint = Endpoint::in_folder(folder.join("run"));
+    serve(&endpoint, engine, limits(), None).await.unwrap();
+}
+
+/// A process that the test stops when it ends, also when it fails.
+struct Child(std::process::Child);
+
+impl Drop for Child {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+// The hooks of the user read one `mail-cli`. An engine on an isolated
+// endpoint, such as a check, MUST NOT write it, even as `vvorkflow-server`.
+#[tokio::test]
+async fn an_isolated_engine_leaves_the_mail_cli_of_the_user() {
+    let base = tempfile::tempdir().unwrap();
+    let base = base.path().canonicalize().unwrap();
+    let user = base.join("user");
+    let published = user.join(vvorkflow_server::PROFILE_DIR).join("mail-cli");
+    std::fs::create_dir_all(published.parent().unwrap()).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for folder in [&user, &published.parent().unwrap().to_path_buf()] {
+            std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+    }
+    std::fs::write(&published, "the user's server\n").unwrap();
+    let isolated = base.join("isolated");
+    std::fs::create_dir_all(isolated.join("projects")).unwrap();
+    let program = base
+        .join("bin")
+        .join(format!("vvorkflow-server{}", std::env::consts::EXE_SUFFIX));
+    std::fs::create_dir(program.parent().unwrap()).unwrap();
+    std::fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
+    let mut command = std::process::Command::new(&program);
+    command
+        .args(["--exact", "isolated_engine_fixture"])
+        .env("VVORKFLOW_TEST_ENDPOINT", &isolated);
+    #[cfg(unix)]
+    command.env("XDG_RUNTIME_DIR", &user).env("HOME", &user);
+    #[cfg(windows)]
+    command.env("LOCALAPPDATA", &user);
+    let mut child = Child(support::start_copy(&mut command));
+
+    // A new program can take long to start under a virus scan.
+    let endpoint = Endpoint::in_folder(isolated.join("run"));
+    let mut socket = tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            if let Ok(stream) = endpoint.connect().await
+                && let Ok((socket, _)) =
+                    tokio_tungstenite::client_async("ws://localhost/", stream).await
+            {
+                return socket;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the isolated engine listens");
+    assert_eq!(hello(&mut socket, PROTOCOL_VERSION).await["id"], 1);
+    assert_eq!(
+        std::fs::read_to_string(&published).unwrap(),
+        "the user's server\n"
+    );
+    send(
+        &mut socket,
+        json!({"id": 2, "method": "shutdown", "params": {}}),
+    )
+    .await;
+    assert_eq!(receive(&mut socket).await.unwrap()["id"], 2);
+    assert!(child.0.wait().unwrap().success());
+}
+
+/// An engine of an earlier release, as the manager of the listener sees it:
+/// it listens on `address` with the same projects root, and it holds the
+/// request to stop listening until the test releases it.
+fn legacy_engine(
+    endpoint: &Endpoint,
+    root: &std::path::Path,
+    address: std::net::SocketAddr,
+) -> (
+    JoinHandle<()>,
+    tokio::sync::mpsc::UnboundedReceiver<()>,
+    tokio::sync::watch::Sender<bool>,
+) {
+    endpoint.prepare().unwrap();
+    let lock = endpoint.lock().unwrap();
+    let mut listener = endpoint.bind().unwrap();
+    let (held, holding) = tokio::sync::mpsc::unbounded_channel();
+    let (release, released) = tokio::sync::watch::channel(false);
+    let root = root.to_string_lossy().into_owned();
+    // An earlier release reports no saved choice, only its address.
+    let state = json!({"Ok": {
+        "address": address.to_string(), "addresses": [], "devices": [],
+        "managed": true, "problem": null,
+    }});
+    let engine = tokio::spawn(async move {
+        let _lock = lock;
+        loop {
+            let stream = listener.accept().await.unwrap();
+            let (held, mut released) = (held.clone(), released.clone());
+            let (root, state) = (root.clone(), state.clone());
+            tokio::spawn(async move {
+                let Ok(mut socket) = tokio_tungstenite::accept_async(stream).await else {
+                    return;
+                };
+                while let Some(Ok(Message::Text(text))) = socket.next().await {
+                    let message: Value = serde_json::from_str(&text).unwrap();
+                    let answer = match &message["Settings"]["action"] {
+                        Value::Null => {
+                            let result = match message["method"].as_str() {
+                                Some("hello") => {
+                                    json!({"protocol": message["params"]["protocol"], "root": root})
+                                }
+                                _ => json!({}),
+                            };
+                            json!({"id": message["id"], "result": result})
+                        }
+                        action => {
+                            if action == "bind" {
+                                let _ = held.send(());
+                                let _ = released.wait_for(|free| *free).await;
+                            }
+                            state.clone()
+                        }
+                    };
+                    if socket
+                        .send(Message::text(answer.to_string()))
+                        .await
+                        .is_err()
+                    {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    (engine, holding, release)
+}
+
+/// The manager of the listener can wait for an engine of an earlier release,
+/// as when it asks that engine to stop listening. A local client still
+/// connects and gets its answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_local_client_connects_while_the_listener_manager_waits() {
+    let place = place();
+    // The saved address is in use, so the manager asks the earlier engine.
+    let busy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = busy.local_addr().unwrap();
+    let settings = place.root.with_file_name("app").join("settings.json");
+    std::fs::create_dir(settings.parent().unwrap()).unwrap();
+    std::fs::write(
+        settings.with_file_name("listener.json"),
+        json!({"enabled": true, "address": address}).to_string(),
+    )
+    .unwrap();
+    let (legacy, mut held, release) =
+        legacy_engine(&place.endpoint.of_version("0.0.1"), &place.root, address);
+    let engine = Arc::new(Engine::new(&place.root).unwrap());
+    let endpoint = place.endpoint.clone();
+    let server = tokio::spawn(async move {
+        vvorkflow_server::serve_configured(&endpoint, engine, limits(), None, None, Some(settings))
+            .await
+    });
+    drop(connect(&place.endpoint).await);
+    let endpoint = place.endpoint.clone();
+    let turn_off = tokio::spawn(async move {
+        let off = vvorkflow_server::access::Action::Bind { address: None };
+        vvorkflow_server::access::settings(&endpoint, off).await
+    });
+    held.recv().await.unwrap();
+
+    // The time limit only stops a test that would wait forever.
+    let welcome = tokio::time::timeout(Duration::from_secs(10), async {
+        let mut client = connect(&place.endpoint).await;
+        hello(&mut client, PROTOCOL_VERSION).await
+    })
+    .await;
+    release.send(true).unwrap();
+    let welcome = welcome.expect("a local client waited for the manager of the listener");
+    assert_eq!(welcome["result"]["protocol"], PROTOCOL_VERSION);
+    turn_off.await.unwrap().unwrap();
+    drop(busy);
+    legacy.abort();
+    server.abort();
 }

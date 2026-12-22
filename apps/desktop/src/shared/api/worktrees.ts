@@ -1,4 +1,5 @@
 import { unwatchWorktree, watchWorktree, type WorktreeChange } from './engine'
+import type { RecoveryPart } from './recovery'
 
 /** Calls the engine for the watches of the worktrees. */
 export interface WatchRequests {
@@ -14,13 +15,16 @@ const engineRequests: WatchRequests = {
 /**
  * The watches of the worktrees on the connection of the app core
  * (`docs/architecture.md`, "Files", "Changes"): each worktree is watched
- * once for each connection, before its first read, and again after the
- * connection ends; and each change goes to each listener.
+ * once for each connection, before its first read, and again when the
+ * engine answers after the connection ends; and each change goes to each
+ * listener.
  */
-export class WorktreeWatch {
+export class WorktreeWatch implements RecoveryPart {
   private readonly requests: WatchRequests
-  /** The watch of each worktree on this connection. */
   private readonly stopping = new Map<string, Promise<void>>()
+  /** The worktrees that the web UI watches, also after a connection ends. */
+  private readonly wanted = new Set<string>()
+  /** The watch of each worktree on this connection. */
   private readonly watched = new Map<string, Promise<void>>()
   private readonly listeners = new Set<(change: WorktreeChange) => void>()
 
@@ -37,6 +41,7 @@ export class WorktreeWatch {
    *   the next call.
    */
   watch(worktree: string): Promise<void> {
+    this.wanted.add(worktree)
     const known = this.watched.get(worktree)
     if (known) return known
     const previous = this.stopping.get(worktree)
@@ -50,6 +55,8 @@ export class WorktreeWatch {
 
   /** Stop obsolete watches in order, including on a rapid switch back. */
   sync(paths: Set<string>): void {
+    for (const path of this.wanted)
+      if (!paths.has(path)) this.wanted.delete(path)
     for (const [path, started] of this.watched) {
       if (paths.has(path)) continue
       this.watched.delete(path)
@@ -79,15 +86,17 @@ export class WorktreeWatch {
     for (const listener of this.listeners) listener(change)
   }
 
-  /**
-   * The connection ended, and its watches with it: each worktree is watched
-   * again, and then each path of it can be new, because the changes in
-   * between are lost.
-   */
+  /** The connection ended, and its watches with it. */
   closed(): void {
-    const worktrees = [...this.watched.keys()]
     this.watched.clear()
-    for (const worktree of worktrees)
+  }
+
+  /**
+   * The engine answers again: each worktree is watched again, and then each
+   * path of it can be new, because the changes in between are lost.
+   */
+  restored(): void {
+    for (const worktree of this.wanted)
       void this.watch(worktree).then(() =>
         this.receive({ worktree, paths: null }),
       )

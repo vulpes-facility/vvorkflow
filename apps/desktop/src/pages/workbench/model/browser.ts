@@ -37,3 +37,33 @@ export function hostOf(url: string): string {
     return url
   }
 }
+
+/**
+ * The requests of one page, which go to the app core one after another, so
+ * that the close of a page comes after its open.
+ */
+export interface PageRequests {
+  /** Whether a request has not ended. */
+  readonly busy: boolean
+  /** Runs `request` after the earlier requests, also after a failed one. */
+  run: <T>(request: () => Promise<T>) => Promise<T>
+}
+
+export function pageRequests(): PageRequests {
+  let last: Promise<unknown> = Promise.resolve()
+  let pending = 0
+  const settle = () => {
+    pending -= 1
+  }
+  return {
+    get busy() {
+      return pending > 0
+    },
+    run<T>(request: () => Promise<T>) {
+      pending += 1
+      const result = last.then(request)
+      last = result.then(settle, settle)
+      return result
+    },
+  }
+}

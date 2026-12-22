@@ -3,12 +3,15 @@ import {
   attachSession,
   detachSession,
   EngineRequestError,
+  hideSession,
   resizeSession,
   writeSession,
   type SessionInfo,
   type StreamMessage,
   type TerminalPixels,
 } from './engine'
+import { counted } from '../lib/plural'
+import type { RecoveryPart } from './recovery'
 
 /**
  * Where a session sends its screen and its output: the terminal of a tab.
@@ -23,10 +26,16 @@ export interface TerminalSink {
     bytes: Uint8Array,
     done: () => void,
   ) => void
-  /** Writes the next output of the program. */
-  output: (data: Uint8Array | string, done: () => void) => void
+  /** Draw passive output without answering queries from the program. */
+  output: (
+    data: Uint8Array | string,
+    done: () => void,
+    passive?: boolean,
+  ) => void
   /** The size of the session changed: the output after it is for this size. */
   resize: (columns: number, rows: number) => void
+  /** Input is paused until the user acknowledges the loss. */
+  inputError?: (message: string | undefined) => void
   /** The shell ended: the terminal keeps its text and takes no more input. */
   end: (code: number | null, signal: number | null) => void
 }
@@ -50,14 +59,24 @@ export interface TerminalSession {
    * in each character, as an old mouse report.
    */
   write?: (data: string, binary?: boolean) => void
+  /** Accept only new input. Never resend a failed write. */
+  resumeInput?: () => void
   /** Tells the process the new size of the terminal. */
   resize?: (columns: number, rows: number, pixels?: TerminalPixels) => void
+  /**
+   * Tells whether the terminal of `sink` shows. While none of the terminals
+   * of the session shows, the session sends no output, but each title of the
+   * program, a snapshot before a query that no other terminal answers, and
+   * its screen before its end; when one shows again, it sends its screen.
+   */
+  setShown?: (sink: TerminalSink, shown: boolean) => void
 }
 
 /** The requests of a session that the hub sends, which a test can replace. */
 export interface SessionRequests {
   attach: (session: string) => Promise<unknown>
   detach: (session: string) => Promise<unknown>
+  hide: (session: string) => Promise<unknown>
   write: (session: string, data: string, binary: boolean) => Promise<unknown>
   resize: typeof resizeSession
   acknowledge: (bytes: number) => void
@@ -66,9 +85,19 @@ export interface SessionRequests {
 /** One session of the engine, and the terminals that show it. */
 interface Entry {
   session: TerminalSession
-  sinks: Set<TerminalSink>
-  /** The requests of the session, one after the other, in the order of the user. */
-  queue: Promise<void>
+  /** Each terminal, and the `done` of each frame that it did not take yet. */
+  sinks: Map<TerminalSink, Set<() => void>>
+  /** The terminals that do not show. */
+  hiddenSinks: Set<TerminalSink>
+  /** The hub asked the engine to hide the session. */
+  hidden: boolean
+  writes: Promise<void>
+  sizes: Promise<void>
+  nextWrite?: { data: string; binary: boolean; bytes: number }
+  nextSize?: { columns: number; rows: number; pixels?: TerminalPixels }
+  pendingBytes: number
+  generation: number
+  inputError?: string
   ending: boolean
   ended: boolean
 }
@@ -76,6 +105,7 @@ interface Entry {
 const engineRequests: SessionRequests = {
   attach: attachSession,
   detach: detachSession,
+  hide: hideSession,
   write: writeSession,
   resize: resizeSession,
   acknowledge,
@@ -85,12 +115,15 @@ const engineRequests: SessionRequests = {
  * The client side of the terminal sessions of the engine
  * (docs/architecture.md, "Terminal sessions"): it routes the one stream of
  * the engine to the terminals of each session, and acknowledges each message
- * when all of them took it; a session attaches while a terminal shows it, and
- * detaches when none does; the input and the size of a session go one after
- * the other, in the order of the user; and the sessions attach again after
- * the connection ends.
+ * when each of them took it or stopped, so that a terminal that goes away
+ * never stops the stream; a session attaches while a terminal shows it, and
+ * detaches when none does. Each session sends input in order, independently
+ * of size changes. The sessions attach again when the engine answers after
+ * the connection ends. The hub forgets a session that ended once no terminal
+ * shows it, also one that ended during a loss of the connection.
  */
-export class SessionHub {
+export class SessionHub implements RecoveryPart {
+  private readonly encoder = new TextEncoder()
   private readonly entries = new Map<string, Entry>()
   private readonly requests: SessionRequests
   private readonly endListeners = new Set<(session: string) => void>()
@@ -116,8 +149,13 @@ export class SessionHub {
     if (known) return known.session
     const id = info.id
     const entry: Entry = {
-      sinks: new Set(),
-      queue: Promise.resolve(),
+      sinks: new Map(),
+      hiddenSinks: new Set(),
+      hidden: false,
+      writes: Promise.resolve(),
+      sizes: Promise.resolve(),
+      pendingBytes: 0,
+      generation: 0,
       ending: false,
       ended: false,
       session: {
@@ -125,23 +163,61 @@ export class SessionHub {
         title: info.title,
         folder: info.folder,
         subscribe: (sink) => {
-          entry.sinks.add(sink)
-          if (entry.sinks.size === 1 && !entry.ended) this.attach(entry)
+          if (!entry.sinks.has(sink)) entry.sinks.set(sink, new Set())
+          if (entry.inputError) sink.inputError?.(entry.inputError)
+          if (entry.sinks.size === 1 && !entry.ended) {
+            entry.hidden = false
+            this.attach(entry)
+          } else this.showOrHide(entry)
           return () => {
+            const untaken = entry.sinks.get(sink)
+            if (!untaken) return
             entry.sinks.delete(sink)
-            if (entry.sinks.size === 0 && !entry.ending && !entry.ended)
-              this.enqueue(entry, () => this.requests.detach(id))
+            entry.hiddenSinks.delete(sink)
+            if (entry.sinks.size === 0 && entry.ended) this.forget(entry)
+            else if (entry.sinks.size === 0 && !entry.ending) {
+              entry.hidden = false
+              this.barrier(entry, () => this.requests.detach(id))
+            } else this.showOrHide(entry)
+            // A terminal that stops takes no more: its frames count as taken.
+            for (const done of [...untaken]) done()
           }
         },
         write: (data, binary = false) => {
-          if (!entry.ended)
-            this.enqueue(entry, () => this.requests.write(id, data, binary))
+          if (!entry.ended && !entry.inputError && data)
+            this.write(entry, data, binary)
+        },
+        setShown: (sink, shown) => {
+          if (!entry.sinks.has(sink)) return
+          if (shown) entry.hiddenSinks.delete(sink)
+          else entry.hiddenSinks.add(sink)
+          this.showOrHide(entry)
+        },
+        resumeInput: () => {
+          if (!entry.inputError || entry.ended) return
+          entry.inputError = undefined
+          for (const sink of entry.sinks.keys()) sink.inputError?.(undefined)
         },
         resize: (columns, rows, pixels) => {
-          if (!entry.ended)
-            this.enqueue(entry, () =>
-              this.requests.resize(id, columns, rows, pixels),
-            )
+          if (entry.ended) return
+          if (entry.nextSize) {
+            Object.assign(entry.nextSize, { columns, rows, pixels })
+            return
+          }
+          const size = { columns, rows, pixels }
+          entry.nextSize = size
+          entry.sizes = entry.sizes
+            .then(async () => {
+              if (entry.nextSize === size) entry.nextSize = undefined
+              if (!entry.ended)
+                await this.requests.resize(
+                  id,
+                  size.columns,
+                  size.rows,
+                  size.pixels,
+                )
+            })
+            .catch(() => {})
         },
       },
     }
@@ -166,15 +242,20 @@ export class SessionHub {
         this.requests.acknowledge(size)
         return
       }
+      // Only the first terminal answers the queries of the program.
+      const [[responder]] = sinks
       let left = sinks.length
-      const done = () => {
-        left -= 1
-        if (left === 0) this.requests.acknowledge(size)
-      }
-      for (const sink of sinks) {
+      for (const [sink, untaken] of sinks) {
+        // Each terminal takes the frame once: with `done`, or when it stops.
+        const done = () => {
+          if (!untaken.delete(done)) return
+          left -= 1
+          if (left === 0) this.requests.acknowledge(size)
+        }
+        untaken.add(done)
         if (frame.kind === 'screen')
           sink.screen(frame.columns, frame.rows, frame.bytes, done)
-        else sink.output(frame.bytes, done)
+        else sink.output(frame.bytes, done, frame.passive || sink !== responder)
       }
       return
     }
@@ -182,7 +263,7 @@ export class SessionHub {
     switch (event.event) {
       case 'session.resized': {
         const { session, columns, rows } = event.params
-        for (const sink of this.entries.get(session)?.sinks ?? [])
+        for (const sink of this.entries.get(session)?.sinks.keys() ?? [])
           sink.resize(columns, rows)
         break
       }
@@ -191,19 +272,42 @@ export class SessionHub {
         this.end(session, exitCode, signal)
         break
       }
-      case 'connection.closed':
-        // The attachments of the connection are gone: attach again, and the
-        // next request opens a new connection.
-        for (const entry of this.entries.values())
-          if (entry.sinks.size > 0 && !entry.ended) this.attach(entry)
-        break
     }
     this.requests.acknowledge(size)
   }
 
+  /**
+   * The connection ended, and its attachments with it. The engine may have
+   * lost the input that it did not confirm: that input pauses.
+   */
+  closed(): void {
+    for (const entry of this.entries.values())
+      if (!entry.ended && entry.pendingBytes) this.pauseInput(entry)
+  }
+
+  /**
+   * The engine answers again: each session that shows attaches again, and
+   * its attach tells if it ended. A session that no terminal shows and that
+   * the new list does not name ended during the loss, with no end event: the
+   * hub forgets it.
+   *
+   * @param listed The sessions of the engine now, when the probe read them.
+   */
+  restored(listed?: readonly SessionInfo[]): void {
+    const live = listed && new Set(listed.map((each) => each.id))
+    for (const entry of this.entries.values()) {
+      const shown = entry.sinks.size > 0
+      if (shown && !entry.ended) {
+        this.attach(entry)
+        if (entry.hidden) this.hide(entry)
+      } else if (!shown && live && !live.has(entry.session.id))
+        this.forget(entry)
+    }
+  }
+
   private attach(entry: Entry) {
     const id = entry.session.id
-    this.enqueue(entry, async () => {
+    this.barrier(entry, async () => {
       try {
         await this.requests.attach(id)
       } catch (error) {
@@ -214,22 +318,99 @@ export class SessionHub {
     })
   }
 
+  /**
+   * Hides the session when none of its terminals shows, and attaches it again
+   * when one shows again, so that the screen comes.
+   */
+  private showOrHide(entry: Entry) {
+    const hidden =
+      entry.sinks.size > 0 &&
+      [...entry.sinks.keys()].every((sink) => entry.hiddenSinks.has(sink))
+    if (entry.ended || hidden === entry.hidden) return
+    entry.hidden = hidden
+    if (hidden) this.hide(entry)
+    else this.attach(entry)
+  }
+
+  /** An engine of an earlier version keeps the session attached. */
+  private hide(entry: Entry) {
+    const id = entry.session.id
+    this.barrier(entry, () => this.requests.hide(id))
+  }
+
   private end(session: string, code: number | null, signal: number | null) {
     const entry = this.entries.get(session)
     if (entry?.ended) return
     // The engine may report an end before the list of a workspace arrives.
     if (entry) {
       entry.ended = true
-      for (const sink of entry.sinks) sink.end(code, signal)
+      entry.pendingBytes = 0
+      entry.inputError = undefined
+      for (const sink of entry.sinks.keys()) sink.end(code, signal)
+      if (entry.sinks.size === 0) this.forget(entry)
     }
     for (const listener of this.endListeners) listener(session)
   }
 
-  private enqueue(entry: Entry, request: () => Promise<unknown>) {
-    // A request that failed is not sent again.
-    entry.queue = entry.queue.then(request).then(
-      () => {},
-      () => {},
-    )
+  /** Drops a session that ended, once no terminal shows it. */
+  private forget(entry: Entry) {
+    const id = entry.session.id
+    if (this.entries.get(id) === entry) this.entries.delete(id)
+  }
+
+  private write(entry: Entry, data: string, binary: boolean) {
+    const bytes = binary ? data.length : this.encoder.encode(data).length
+    entry.pendingBytes += bytes
+    // Bound unconfirmed input by the same limit as the engine's queue.
+    if (entry.pendingBytes > 1024 * 1024) {
+      this.pauseInput(entry)
+      return
+    }
+    const tail = entry.nextWrite
+    if (tail && tail.binary === binary) {
+      tail.data += data
+      tail.bytes += bytes
+      return
+    }
+    const batch = { data, binary, bytes }
+    entry.nextWrite = batch
+    const generation = entry.generation
+    entry.writes = entry.writes.then(async () => {
+      if (entry.nextWrite === batch) entry.nextWrite = undefined
+      if (entry.ended || generation !== entry.generation) return
+      try {
+        await this.requests.write(entry.session.id, batch.data, batch.binary)
+        if (!entry.ended && generation === entry.generation)
+          entry.pendingBytes -= batch.bytes
+      } catch {
+        if (!entry.ended && generation === entry.generation)
+          this.pauseInput(entry)
+      }
+    })
+  }
+
+  private pauseInput(entry: Entry) {
+    // Discard even a queued Enter. The previous write may have reached the
+    // PTY despite a lost reply. Do not echo input, which can be a password.
+    entry.generation++
+    entry.nextWrite = undefined
+    entry.inputError = `Input paused. The engine did not confirm ${counted(entry.pendingBytes, 'byte')}. Check the command before you continue.`
+    entry.pendingBytes = 0
+    for (const sink of entry.sinks.keys()) sink.inputError?.(entry.inputError)
+  }
+
+  private barrier(entry: Entry, request: () => Promise<unknown>) {
+    // Attach and detach separate batches and wait for both streams. Neither
+    // a resize nor a write can cross one of these operations.
+    entry.nextWrite = undefined
+    entry.nextSize = undefined
+    const done = Promise.all([entry.writes, entry.sizes])
+      .then(request)
+      .then(
+        () => {},
+        () => {},
+      )
+    entry.writes = done
+    entry.sizes = done
   }
 }

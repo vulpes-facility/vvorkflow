@@ -516,7 +516,7 @@ async fn the_client_stops_an_engine_whose_caller_left() {
 /// What the stream of the web UI got: each message, as the sink got it.
 fn stream_of(client: &EngineClient) -> mpsc::UnboundedReceiver<Vec<u8>> {
     let (sink, stream) = mpsc::unbounded_channel();
-    client.stream(move |bytes| {
+    client.stream(move |bytes: Vec<u8>| {
         let _ = sink.send(bytes);
     });
     stream
@@ -587,7 +587,7 @@ async fn the_stream_gets_the_frames_and_the_events_in_order() {
     let created = client.request(create_session()).await.unwrap();
     let id = created["id"].as_str().unwrap().to_owned();
     client
-        .request(Request::AttachSession(session(&id)))
+        .request(Request::AttachSession(session(&id).into()))
         .await
         .unwrap();
     let screen = next(&mut stream).await;
@@ -641,7 +641,7 @@ async fn the_client_stops_to_read_while_the_web_ui_takes_nothing() {
     let created = client.request(create_session()).await.unwrap();
     let id = created["id"].as_str().unwrap().to_owned();
     client
-        .request(Request::AttachSession(session(&id)))
+        .request(Request::AttachSession(session(&id).into()))
         .await
         .unwrap();
     let input = {
@@ -746,7 +746,7 @@ async fn the_client_reaches_a_remote_engine_with_its_token() {
     assert_eq!(refused.message, "The remote engine refuses the token.");
 
     let (sent, mut events) = tokio::sync::mpsc::unbounded_channel();
-    client.stream(move |event| {
+    client.stream(move |event: Vec<u8>| {
         let _ = sent.send(event);
     });
     client.set_remote_enabled(false).await;
@@ -826,11 +826,7 @@ async fn direct_authentication_permissions_revocation_and_reattachment() {
             .contains("workbench")
     );
     let owner = connect(&admin, &cert);
-    let mail_view = || {
-        Request::ReadMail(vvorkflow_protocol::ReadMail {
-            workspace: "code".into(),
-        })
-    };
+    let mail_view = || Request::ReadMail(vvorkflow_protocol::ReadMail {});
     assert!(owner.request(mail_view()).await.is_ok());
     assert_eq!(
         owner.request(create_session()).await.unwrap_err().code,
@@ -843,6 +839,8 @@ async fn direct_authentication_permissions_revocation_and_reattachment() {
         .unwrap();
     for req in [
         mail_view(),
+        Request::ReadMailHistory(Default::default()),
+        Request::ClearMailHistory(Default::default()),
         create_session(),
         Request::WriteFile(WriteFile {
             worktree: "x".into(),
@@ -869,14 +867,14 @@ async fn direct_authentication_permissions_revocation_and_reattachment() {
     let created = client.request(create_session()).await.unwrap();
     let id = created["id"].as_str().unwrap();
     client
-        .request(Request::AttachSession(session(id)))
+        .request(Request::AttachSession(session(id).into()))
         .await
         .unwrap();
     drop(client);
     let resumed = connect(&terminal, &cert);
     let mut frames = stream_of(&resumed);
     resumed
-        .request(Request::AttachSession(session(id)))
+        .request(Request::AttachSession(session(id).into()))
         .await
         .unwrap();
     let screen = next(&mut frames).await;
@@ -892,6 +890,78 @@ async fn direct_authentication_permissions_revocation_and_reattachment() {
         .await
         .unwrap();
     owner
+        .request(Request::Shutdown(Shutdown { force: Some(true) }))
+        .await
+        .unwrap();
+    server.await.unwrap().unwrap();
+}
+
+/// A device keeps one workspace state across its connections. Each TLS
+/// session has a new exporter key, so the state follows the certificate.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_direct_device_reads_its_workspace_state_after_it_reconnects() {
+    use vvorkflow_protocol::{OpenWorkspace, SaveWorkspaceState};
+    use vvorkflow_server::{Device, DirectClient, DirectListener, serve_with_direct};
+    let place = place();
+    std::fs::create_dir(place.root.join("demo")).unwrap();
+    let engine = Arc::new(Engine::new(&place.root).unwrap());
+    let endpoint = endpoint(&place);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let host = Device::generate().unwrap();
+    let cert = host.certificate().to_owned();
+    let laptop = Device::generate().unwrap();
+    let phone = Device::generate().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("trusted.json");
+    let grants = json!([
+        {"certificate": laptop.certificate(), "permissions":["files.read", "files.write", "admin"]},
+        {"certificate": phone.certificate(), "permissions":["files.read", "files.write"]}
+    ]);
+    std::fs::write(&file, grants.to_string()).unwrap();
+    let direct = DirectListener::new(listener, host, file).unwrap();
+    let server = tokio::spawn(async move {
+        serve_with_direct(&endpoint, engine, Limits::default(), None, Some(direct)).await
+    });
+    let connect =
+        |device: &Device| EngineClient::direct(DirectClient::new(device, address, &cert).unwrap());
+    let open = || {
+        Request::OpenWorkspace(OpenWorkspace {
+            path: place.root.join("demo").display().to_string(),
+            watch: None,
+        })
+    };
+    let state = |workspace: &Value| workspace["state"].clone();
+    let save = |key: &Value, text: &str| {
+        Request::SaveWorkspaceState(SaveWorkspaceState {
+            key: key.as_str().unwrap().to_owned(),
+            state: json!({ "tabs": [text] }),
+        })
+    };
+    let remote_files = || {
+        std::fs::read_dir(place.root.join(".vvorkflow/state"))
+            .unwrap()
+            .filter(|entry| {
+                let name = entry.as_ref().unwrap().file_name();
+                name.to_string_lossy().starts_with("remote-")
+            })
+            .count()
+    };
+
+    let first = connect(&laptop);
+    let workspace = first.request(open()).await.unwrap();
+    let key = workspace["key"].clone();
+    first.request(save(&key, "first")).await.unwrap();
+    drop(first);
+    let second = connect(&laptop);
+    let workspace = second.request(open()).await.unwrap();
+    assert_eq!(state(&workspace), json!({ "tabs": ["first"] }));
+    second.request(save(&key, "second")).await.unwrap();
+    assert_eq!(remote_files(), 1);
+    let other = connect(&phone);
+    assert_eq!(state(&other.request(open()).await.unwrap()), Value::Null);
+
+    second
         .request(Request::Shutdown(Shutdown { force: Some(true) }))
         .await
         .unwrap();
@@ -932,7 +1002,7 @@ async fn a_new_terminal_accepts_a_command_before_its_tab_attaches() {
         .await
         .unwrap();
     client
-        .request(Request::AttachSession(session(&id)))
+        .request(Request::AttachSession(session(&id).into()))
         .await
         .unwrap();
     let mut terminal = Terminal::new(80, 24);

@@ -31,3 +31,108 @@ pub async fn read_agent_instruction(
         .await
         .map_err(|error| error.to_string())?
 }
+
+#[tauri::command]
+pub async fn pager_hooks(
+    window: tauri::Window,
+    views: State<'_, Workbenches>,
+) -> Result<agent_tools::PagerHooks, String> {
+    local(&views.router(window.label()))?;
+    Ok(agent_tools::pager_hooks().await)
+}
+
+#[tauri::command]
+pub async fn claude_status_line(
+    window: tauri::Window,
+    views: State<'_, Workbenches>,
+    enabled: Option<bool>,
+) -> Result<agent_tools::StatusLine, String> {
+    local(&views.router(window.label()))?;
+    let program = super::engine_file::program().map_err(|e| e.to_string())?;
+    if !program.is_file() {
+        return Err("The local vvorkflow server is unavailable.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || agent_tools::status_line(&program, enabled))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+const MAIL_REQUIREMENTS: &[u8] =
+    include_bytes!("../../../../crates/vvorkflow-server/mail/compatibility.json");
+const CHECK_FAILED: &str = "Could not verify the bundled version of Pager.";
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MailRelease {
+    version: semver::Version,
+    minimum_engine: std::collections::HashMap<String, semver::Version>,
+}
+
+fn check_release(data: &[u8], command: &str, engine: &str) -> Result<(), String> {
+    let release: MailRelease = serde_json::from_slice(data).map_err(|_| CHECK_FAILED)?;
+    let minimum = release.minimum_engine.get(command).ok_or(CHECK_FAILED)?;
+    let current = semver::Version::parse(engine).map_err(|_| CHECK_FAILED)?;
+    if current.cmp_precedence(minimum).is_lt() {
+        return Err(format!(
+            "Pager {} requires engine {minimum} or later. Update vvorkflow (current engine {current}).",
+            release.version
+        ));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn check_mail_plugin(
+    window: tauri::Window,
+    views: State<'_, Workbenches>,
+    command: String,
+) -> Result<(), String> {
+    local(&views.router(window.label()))?;
+    check_release(
+        MAIL_REQUIREMENTS,
+        &command,
+        vvorkflow_server::ENGINE_VERSION,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RELEASE: &[u8] = MAIL_REQUIREMENTS;
+
+    #[test]
+    fn every_manifest_matches_the_install_check() {
+        let release: MailRelease = serde_json::from_slice(RELEASE).unwrap();
+        for (command, folder) in [
+            ("claude", "claude"),
+            ("codex", "codex"),
+            ("agy", "antigravity"),
+        ] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+                "../../../crates/vvorkflow-server/mail/{folder}.json"
+            ));
+            let manifest: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+            assert_eq!(manifest["version"], release.version.to_string());
+            check_release(RELEASE, command, vvorkflow_server::ENGINE_VERSION).unwrap();
+        }
+    }
+
+    #[test]
+    fn check_the_selected_harness_and_semantic_version_before_install() {
+        for command in ["claude", "codex", "agy"] {
+            check_release(RELEASE, command, "0.15.0+build").unwrap();
+            for old in ["0.9.0", "0.14.9", "0.15.0-rc.1"] {
+                assert!(
+                    check_release(RELEASE, command, old)
+                        .unwrap_err()
+                        .contains("requires engine 0.15.0")
+                );
+            }
+        }
+        assert!(check_release(RELEASE, "unknown", "1.0.0").is_err());
+        assert!(check_release(b"{}", "agy", "1.0.0").is_err());
+        assert!(check_release(RELEASE, "agy", "invalid").is_err());
+    }
+}

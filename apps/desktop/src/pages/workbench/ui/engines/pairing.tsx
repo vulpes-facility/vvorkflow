@@ -6,14 +6,15 @@ import type {
   PairTarget,
   Permission,
 } from '@/shared/api'
-import { Button } from '@/shared/ui'
+import { Button, Checkbox } from '@/shared/ui'
+import { errorText } from '@/shared/lib'
 
 const choices: [Permission, string][] = [
-  ['mail', 'Agent mail'],
+  ['mail', 'Pager'],
   ['files.read', 'Read files'],
   ['files.write', 'Change files'],
   ['terminal', 'Run terminals'],
-  ['admin', 'View mail and stop the engine'],
+  ['admin', 'View Pager and stop the engine'],
 ]
 export function PermissionNames({ value }: { value: Permission[] }) {
   if (!value.length) return 'Nothing shared'
@@ -47,9 +48,7 @@ export function Grants({
               key={permission}
               className="flex min-h-7 items-center gap-2 text-ui"
             >
-              <input
-                type="checkbox"
-                className="size-6 shrink-0 accent-primary"
+              <Checkbox
                 checked={value.includes(permission)}
                 onChange={(e) =>
                   change(
@@ -134,7 +133,7 @@ export function Pairing({
         }
       })
       .catch((reason: unknown) => {
-        if (active.current === id) setProblem(String(reason))
+        if (active.current === id) setProblem(errorText(reason))
       })
       .finally(() => {
         if (active.current === id) reset()
@@ -156,7 +155,7 @@ export function Pairing({
       await access.decide(id, grants)
     } catch (reason) {
       if (active.current === id) {
-        setProblem(String(reason))
+        setProblem(errorText(reason))
         cancel()
       }
     }

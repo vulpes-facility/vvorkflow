@@ -8,7 +8,7 @@ pub(super) struct Launch {
 }
 impl Launch {
     pub(super) fn command(&self, folder: &Path) -> Command {
-        let mut command = Command::new(&self.program);
+        let mut command = vvorkflow_engine::process::visible(&self.program);
         command.args(&self.arguments).current_dir(folder);
         command
     }

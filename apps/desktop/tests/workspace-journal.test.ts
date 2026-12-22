@@ -42,6 +42,42 @@ describe('workspace backups', () => {
     await expect(result).resolves.toBe(true)
     expect(writes).toEqual(['afirst', 'asecond'])
   })
+  it('writes the workspace of a switch when a write of the last one is still on its way', async () => {
+    const journal = new WorkspaceJournal()
+    const writes: { key: string; state: WorkspaceTabs }[] = []
+    let finish = () => {}
+    const slow = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    const save = async (key: string, state: WorkspaceTabs) => {
+      writes.push({ key, state })
+      if (key === 'a') await slow
+    }
+    journal.activate({ key: 'a', save }, () => ({ groups: [] }), {
+      groups: [],
+      expanded: ['a-tree'],
+    })
+    // The backup of A starts, as the timer after a change starts it.
+    journal.changed()
+    void journal.flush()
+    await Promise.resolve()
+
+    // The window switches to B while the engine writes A, and B changes.
+    journal.activate({ key: 'b', save }, () => ({ groups: [] }), {
+      groups: [],
+      expanded: ['b-tree'],
+    })
+    journal.changed()
+    // The window closes.
+    const close = journal.flush()
+    finish()
+
+    await expect(close).resolves.toBe(true)
+    expect(writes.map(({ key, state }) => [key, state.expanded])).toEqual([
+      ['a', ['a-tree']],
+      ['b', ['b-tree']],
+    ])
+  })
   it('blocks a switch after a failed backup and lets the user retry', async () => {
     const journal = new WorkspaceJournal()
     const report = vi.fn()
@@ -86,5 +122,51 @@ describe('workspace backups', () => {
     await journal.flush()
     expect(parseTabs(writes[0])).toEqual(state)
     expect(writes[1]).toEqual({ groups: [] })
+  })
+  it('writes the side bar state only when it changes', async () => {
+    vi.useFakeTimers()
+    try {
+      const journal = new WorkspaceJournal()
+      const writes: WorkspaceTabs[] = []
+      const search = {
+        query: 'needle',
+        matchCase: false,
+        wholeWord: false,
+        regex: false,
+        root: undefined,
+      }
+      journal.activate(
+        { key: 'a', save: (_, state) => void writes.push(state) },
+        () => ({ groups: [] }),
+        parseTabs({
+          groups: [],
+          expanded: ['tree', 'src'],
+          search: {
+            regex: false,
+            wholeWord: false,
+            matchCase: false,
+            query: 'needle',
+          },
+        }),
+      )
+      // The views report the state that they restored when they mount.
+      journal.expand(['tree', 'src'])
+      journal.searched({ ...search })
+      await vi.runAllTimersAsync()
+      expect(writes).toHaveLength(0)
+
+      journal.expand(['tree'])
+      journal.searched({ ...search, query: 'other' })
+      await vi.runAllTimersAsync()
+      expect(writes).toEqual([
+        {
+          groups: [],
+          expanded: ['tree'],
+          search: { ...search, query: 'other' },
+        },
+      ])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

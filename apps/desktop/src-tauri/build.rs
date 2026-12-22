@@ -18,7 +18,86 @@ fn stage_conpty() -> std::io::Result<()> {
             fs::write(path, bytes)?;
         }
     }
-    Ok(())
+    // The app takes the binaries only with a valid Authenticode signature of
+    // Microsoft. The stamp holds the digest of the binaries that passed the
+    // check, and comes only after it: a build that stops between the staging
+    // and the check leaves no stamp, so the next build checks them.
+    let stamp = folder.join("verified.sha256");
+    println!("cargo:rerun-if-changed={}", stamp.display());
+    let digest = verified_digest(&[CONPTY_DLL, OPENCONSOLE_EXE]);
+    if fs::read_to_string(&stamp).ok().as_deref() == Some(digest.as_str()) {
+        return Ok(());
+    }
+    let _ = fs::remove_file(&stamp);
+    let binaries = [folder.join("conpty.dll"), folder.join("OpenConsole.exe")];
+    if let Err(error) = check_microsoft_signatures(&binaries) {
+        for path in &binaries {
+            let _ = fs::remove_file(path);
+        }
+        return Err(error);
+    }
+    fs::write(stamp, digest)
+}
+
+/// The SHA-256 digest of the bytes of each binary, in hexadecimal, one line
+/// for each binary.
+#[cfg(windows)]
+fn verified_digest(binaries: &[&[u8]]) -> String {
+    use sha2::{Digest, Sha256};
+    binaries
+        .iter()
+        .map(|bytes| format!("{:x}\n", Sha256::digest(bytes)))
+        .collect()
+}
+
+/// Checks the Authenticode signature of each file with Windows PowerShell:
+/// the status is `Valid`, and the signer is Microsoft Corporation.
+#[cfg(windows)]
+fn check_microsoft_signatures(paths: &[std::path::PathBuf]) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind};
+
+    let list = paths
+        .iter()
+        .map(|path| format!("'{}'", path.display()))
+        .collect::<Vec<_>>()
+        .join(",");
+    let script = format!(
+        "$ErrorActionPreference = 'Stop'; \
+         Get-AuthenticodeSignature -LiteralPath {list} | \
+         ForEach-Object {{ '{{0}}|{{1}}' -f $_.Status, $_.SignerCertificate.Subject }}"
+    );
+    // A PowerShell 7 parent gives its module path, which Windows PowerShell
+    // cannot load: let it use its own.
+    let output = std::process::Command::new("powershell.exe")
+        .env_remove("PSModulePath")
+        .args([
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            &script,
+        ])
+        .output()?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let lines: Vec<&str> = text.lines().filter(|line| !line.is_empty()).collect();
+    let signed = |line: &&str| {
+        line.split_once('|').is_some_and(|(status, subject)| {
+            status == "Valid"
+                && subject
+                    .split(", ")
+                    .any(|part| part == "O=Microsoft Corporation")
+        })
+    };
+    if output.status.success() && lines.len() == paths.len() && lines.iter().all(signed) {
+        return Ok(());
+    }
+    Err(Error::new(
+        ErrorKind::InvalidData,
+        format!(
+            "the ConPTY binaries need a valid Authenticode signature of Microsoft: {paths:?} gave {text:?} {:?}",
+            String::from_utf8_lossy(&output.stderr)
+        ),
+    ))
 }
 
 fn main() {
@@ -37,12 +116,14 @@ fn main() {
             "pc_connect",
             "pc_disconnect",
             "pc_forget",
+            "pc_drafts",
             "pc_resume",
             "request",
             "stream",
             "media_base",
             "read_document",
             "set_menus",
+            "read_terminal_selection",
             "ack",
             "startup_folders",
             "new_window",
@@ -54,12 +135,16 @@ fn main() {
             "list_engines",
             "device_certificate",
             "agent_home",
+            "pager_hooks",
+            "claude_status_line",
+            "check_mail_plugin",
             "read_agent_instruction",
             "local_access",
             "pair_device",
             "pairing_decision",
             "add_engine",
             "authorize_engine",
+            "engine_drafts",
             "remove_engine",
             "use_engine",
             "read_settings",

@@ -10,13 +10,16 @@ import {
   File,
   GitCompare,
   Globe,
+  Info,
   Settings,
   SquareTerminal,
+  TriangleAlert,
   X,
 } from 'lucide-react'
 import {
   useContext,
   useEffect,
+  useId,
   useRef,
   useState,
   useSyncExternalStore,
@@ -29,12 +32,19 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
   LogoMark,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
 } from '@/shared/ui'
 import { CloseGuardContext } from '../../model/close-guard'
+import { childPath, displayPath } from '../../model/display-path'
+import { firstNotice, PanelNoticesContext } from '../../model/notices'
 import type { EditorSnapshot, ViewerSnapshot } from '../../model/workspace-tabs'
-import { isDocument } from '../../model/documents'
+import { isTextFile } from '../../model/documents'
 import { isMarkdown, TabActions } from '../../model/tab-actions'
+import { commandName } from '../../model/shortcuts'
 import type { Reveal } from '../editor/reveal'
+import { focusContentOnPress } from './focus-tab'
 
 /** The parameters of an editor panel that its tab reads. */
 export interface EditorTabParams {
@@ -66,7 +76,62 @@ export interface EditorTabParams {
   reveal?: Reveal
 }
 
-/** A tab of the editor area: the icon, the title, and a close icon for the pointer. */
+/**
+ * The tooltip of a tab keeps its side when it fits and else takes the other
+ * one; it moves only along the tab strip, never over the tab.
+ */
+const tabTooltipCollision = {
+  side: 'flip',
+  align: 'shift',
+  fallbackAxisSide: 'none',
+} as const
+
+const fileKinds = new Set<EditorTabParams['kind']>([
+  'file',
+  'diff',
+  'preview',
+  'review',
+])
+
+/**
+ * The two parts of the title of a tab: the name, which an ellipsis ends in a
+ * narrow tab, and the suffix of a file tab, such as ` (changes)`, which stays.
+ */
+function titleParts(title: string, params: EditorTabParams): [string, string] {
+  const name = fileKinds.has(params.kind)
+    ? params.path?.split(/[/\\]/).at(-1)
+    : undefined
+  return name && title.startsWith(name)
+    ? [name, title.slice(name.length)]
+    : [title, '']
+}
+
+/**
+ * The line of the tooltip under the title: the path of a file, or the
+ * address of a page. A terminal, the Settings and the Welcome tab have none.
+ */
+function tabDetail(params: EditorTabParams): string | undefined {
+  if (params.kind === 'browser') return params.url
+  if (!fileKinds.has(params.kind) || !params.path) return undefined
+  return displayPath(
+    params.worktree === undefined
+      ? params.path
+      : childPath(params.worktree, params.path),
+  )
+}
+
+/**
+ * The tabs that a closing tab menu gives the focus back to. That focus does
+ * not open the tooltip of the tab, which the menu closed.
+ */
+const menuFocus = new WeakSet<Element>()
+
+/**
+ * A tab of the editor area: the icon, the title, and a close icon for the
+ * pointer. A tab is as wide as its title up to `--vv-tab-max-w`, and its
+ * tooltip shows the whole title and the path or the address on a hover and on
+ * a keyboard focus.
+ */
 export function EditorTab({
   api,
   containerApi,
@@ -75,80 +140,209 @@ export function EditorTab({
   const trigger = useRef<HTMLDivElement>(null)
   const guard = useContext(CloseGuardContext)
   const unsaved = useSyncExternalStore(guard.subscribe, () => guard.has(api.id))
+  // A notice of the panel, such as a change on the disk, waits on its tab
+  // until the tab shows it in the status bar again.
+  const notices = useContext(PanelNoticesContext)
+  const panelNotices = useSyncExternalStore(notices.subscribe, () =>
+    notices.get(api.id),
+  )
+  const notice = firstNotice(panelNotices)
+  const NoticeIcon = notice?.tone === 'info' ? Info : TriangleAlert
+  const marked = unsaved || !!notice
   const close = () => {
     const panel = containerApi.getPanel(api.id)
     if (panel) guard.close([panel])
   }
   // Dockview names the tab with its title, so the state is its description.
+  const description = [unsaved && 'Unsaved changes', notice?.message]
+    .filter(Boolean)
+    .join('. ')
   useEffect(() => {
     const tab = trigger.current?.closest('[role="tab"]')
-    if (unsaved) tab?.setAttribute('aria-description', 'Unsaved changes')
+    if (description) tab?.setAttribute('aria-description', description)
     else tab?.removeAttribute('aria-description')
-  }, [unsaved])
+  }, [description])
+  useEffect(() => {
+    const tab = trigger.current?.closest<HTMLElement>('[role="tab"]')
+    if (!tab) return
+    const bindings = new AbortController()
+    focusContentOnPress(
+      tab,
+      () => containerApi.getPanel(api.id),
+      bindings.signal,
+    )
+    return () => bindings.abort()
+  }, [api, containerApi])
   const [title, setTitle] = useState(api.title ?? '')
   useEffect(() => {
     const subscription = api.onDidTitleChange((event) => setTitle(event.title))
     return () => subscription.dispose()
   }, [api])
+  // The tooltip opens on a hover after the delay of the provider, and at once
+  // on a keyboard focus of the tab. The menu and a drag close it, and the
+  // focus that the menu gives back is no new keyboard focus.
+  const [hint, setHint] = useState(false)
+  const [menu, setMenu] = useState(false)
+  const hintTrigger = useId()
+  useEffect(() => {
+    const tab = trigger.current?.closest<HTMLElement>('[role="tab"]')
+    if (!tab) return
+    const bindings = new AbortController()
+    const options = { signal: bindings.signal }
+    tab.addEventListener(
+      'focus',
+      () => {
+        if (!menuFocus.delete(tab) && tab.matches(':focus-visible'))
+          setHint(true)
+      },
+      options,
+    )
+    tab.addEventListener(
+      'blur',
+      () => {
+        menuFocus.delete(tab)
+        setHint(false)
+      },
+      options,
+    )
+    tab.addEventListener('dragstart', () => setHint(false), options)
+    return () => bindings.abort()
+  }, [])
+  // The selected tab of a group shows in its row. Dockview scrolls to it when
+  // it selects it, before the tab has its width, so scroll again when the tab
+  // changes its width. A width change of the row does not scroll, so that a
+  // scroll of the user or of a focus stays. A focus scrolls a tab into view.
+  useEffect(() => {
+    const tab = trigger.current?.closest<HTMLElement>('[role="tab"]')
+    const row = tab?.parentElement
+    if (!tab || !row) return
+    const reveal = () => {
+      if (tab.getAttribute('aria-selected') !== 'true') return
+      const box = tab.getBoundingClientRect()
+      const view = row.getBoundingClientRect()
+      if (box.left < view.left)
+        row.scrollLeft += Math.floor(box.left - view.left)
+      else if (box.right > view.right)
+        row.scrollLeft += Math.ceil(box.right - view.right)
+    }
+    const sizes = new ResizeObserver(reveal)
+    sizes.observe(tab)
+    const selection = new MutationObserver(reveal)
+    selection.observe(tab, { attributeFilter: ['aria-selected'] })
+    return () => {
+      sizes.disconnect()
+      selection.disconnect()
+    }
+  }, [])
+  const [name, suffix] = titleParts(title, params)
+  // The address of a page changes with its parameters, so read them now.
+  const detail = tabDetail(containerApi.getPanel(api.id)?.params ?? params)
 
   return (
-    <ContextMenu>
+    <ContextMenu
+      onOpenChange={(open) => {
+        setMenu(open)
+        if (open) setHint(false)
+      }}
+    >
       <ContextMenuTrigger
         ref={trigger}
-        className="group flex h-full min-w-0 items-center gap-2 pr-1.5 pl-3 text-ui"
+        className="group flex h-full min-w-0 items-center gap-2 pr-1.5 text-ui"
         onAuxClick={(event) => {
           // The middle button closes the tab, as in browsers.
           if (event.button === 1) close()
         }}
       >
-        {params.kind === 'welcome' && (
-          <LogoMark className="size-icon-sm shrink-0 text-foreground" />
-        )}
-        {params.kind === 'file' && (
-          <File
-            aria-hidden
-            strokeWidth={1.75}
-            className="size-icon-sm shrink-0 text-subtle-foreground"
-          />
-        )}
-        {(params.kind === 'diff' || params.kind === 'review') && (
-          <GitCompare
-            aria-hidden
-            strokeWidth={1.75}
-            className="size-icon-sm shrink-0 text-subtle-foreground"
-          />
-        )}
-        {params.kind === 'preview' && (
-          <Eye
-            aria-hidden
-            strokeWidth={1.75}
-            className="size-icon-sm shrink-0 text-subtle-foreground"
-          />
-        )}
-        {params.kind === 'browser' && (
-          <Globe
-            aria-hidden
-            strokeWidth={1.75}
-            className="size-icon-sm shrink-0 text-subtle-foreground"
-          />
-        )}
-        {params.kind === 'settings' && (
-          <Settings
-            aria-hidden
-            strokeWidth={1.75}
-            className="size-icon-sm shrink-0 text-subtle-foreground"
-          />
-        )}
-        {params.kind === 'terminal' && (
-          <SquareTerminal
-            aria-hidden
-            strokeWidth={1.75}
-            className="size-icon-sm shrink-0 text-subtle-foreground"
-          />
-        )}
-        <span className="truncate" title={params.path}>
-          {title}
-        </span>
+        <Tooltip
+          open={hint && !menu}
+          onOpenChange={setHint}
+          triggerId={hintTrigger}
+        >
+          {/*
+          The close icon is outside the trigger, so that its own tooltip
+          does not meet the tooltip of the tab.
+        */}
+          <TooltipTrigger
+            id={hintTrigger}
+            render={
+              <span className="flex h-full min-w-0 items-center gap-2 pl-3" />
+            }
+          >
+            {params.kind === 'welcome' && (
+              <LogoMark className="size-icon-sm shrink-0 text-foreground" />
+            )}
+            {params.kind === 'file' && (
+              <File
+                aria-hidden
+                strokeWidth={1.75}
+                className="size-icon-sm shrink-0 text-subtle-foreground"
+              />
+            )}
+            {(params.kind === 'diff' || params.kind === 'review') && (
+              <GitCompare
+                aria-hidden
+                strokeWidth={1.75}
+                className="size-icon-sm shrink-0 text-subtle-foreground"
+              />
+            )}
+            {params.kind === 'preview' && (
+              <Eye
+                aria-hidden
+                strokeWidth={1.75}
+                className="size-icon-sm shrink-0 text-subtle-foreground"
+              />
+            )}
+            {params.kind === 'browser' && (
+              <Globe
+                aria-hidden
+                strokeWidth={1.75}
+                className="size-icon-sm shrink-0 text-subtle-foreground"
+              />
+            )}
+            {params.kind === 'settings' && (
+              <Settings
+                aria-hidden
+                strokeWidth={1.75}
+                className="size-icon-sm shrink-0 text-subtle-foreground"
+              />
+            )}
+            {params.kind === 'terminal' && (
+              <SquareTerminal
+                aria-hidden
+                strokeWidth={1.75}
+                className="size-icon-sm shrink-0 text-subtle-foreground"
+              />
+            )}
+            {/*
+            The name ends with an ellipsis first. The suffix keeps its width,
+            but leaves `--vv-tab-name-min-w` for the start of the name. The
+            tab keeps the whole title as its name for assistive technology.
+          */}
+            <span className="flex min-w-0">
+              <span className="truncate">{name}</span>
+              {suffix && (
+                <span className="max-w-[calc(100%-var(--vv-tab-name-min-w))] shrink-0 overflow-hidden text-ellipsis whitespace-pre">
+                  {suffix}
+                </span>
+              )}
+            </span>
+          </TooltipTrigger>
+          {/*
+            One line above the tab, toward the title bar: the title, then the
+            path. It never covers the tab, nor the page of a browser tab, which
+            a webview keeps over the web UI. When the line does not fit above
+            the tab, it opens under the tab.
+          */}
+          <TooltipContent
+            side="top"
+            align="start"
+            collisionAvoidance={tabTooltipCollision}
+            className="max-w-(--available-width) items-baseline gap-2 wrap-anywhere"
+          >
+            <span>{title}</span>
+            {detail && <span className="text-muted-foreground">{detail}</span>}
+          </TooltipContent>
+        </Tooltip>
         {/*
         The tab itself is the focusable control (role="tab"), so the close
         icon is a pointer target only. Keyboard users close the active tab
@@ -166,22 +360,33 @@ export function EditorTab({
           className={cn(
             'group/close flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground',
             'hover:bg-hover hover:text-foreground',
-            // An unsaved tab always shows its mark, and the close icon on hover.
-            unsaved
+            // An unsaved tab, or a tab with a notice, always shows its mark,
+            // and the close icon on hover.
+            marked
               ? 'opacity-100'
               : 'opacity-0 group-hover:opacity-100 [.dv-active-tab_&]:opacity-100',
           )}
         >
-          {unsaved && (
-            <Circle
-              className="size-2.5 fill-current group-hover/close:hidden"
-              strokeWidth={0}
+          {notice ? (
+            <NoticeIcon
+              className={cn(
+                'size-icon-sm group-hover/close:hidden',
+                notice.tone !== 'info' && 'text-destructive',
+              )}
+              strokeWidth={1.75}
             />
+          ) : (
+            unsaved && (
+              <Circle
+                className="size-2.5 fill-current group-hover/close:hidden"
+                strokeWidth={0}
+              />
+            )
           )}
           <X
             className={cn(
               'size-icon-sm',
-              unsaved && 'hidden group-hover/close:block',
+              marked && 'hidden group-hover/close:block',
             )}
             strokeWidth={1.75}
           />
@@ -193,15 +398,16 @@ export function EditorTab({
         // left, it goes to the activity bar.
         finalFocus={() => {
           const tab = trigger.current?.closest<HTMLElement>('[role="tab"]')
-          if (tab?.isConnected) return tab
-          return (
-            document.querySelector<HTMLElement>(
-              '.dv-active-group [role="tab"][aria-selected="true"]',
-            ) ??
-            document.querySelector<HTMLElement>(
-              '[data-region="activity-bar"] [role="tab"][tabindex="0"]',
-            )
-          )
+          const target = tab?.isConnected
+            ? tab
+            : (document.querySelector<HTMLElement>(
+                '.dv-active-group [role="tab"][aria-selected="true"]',
+              ) ??
+              document.querySelector<HTMLElement>(
+                '[data-region="activity-bar"] [role="tab"][tabindex="0"]',
+              ))
+          if (target) menuFocus.add(target)
+          return target
         }}
       >
         <TabMenuItems
@@ -278,10 +484,10 @@ function TabMenuItems({
         </ContextMenuItem>
       )}
       {openChanges &&
-        !isDocument(path ?? '') &&
         params.kind === 'file' &&
         worktree !== undefined &&
-        path && (
+        path &&
+        isTextFile(path) && (
           <>
             <ContextMenuSeparator />
             <ContextMenuItem onClick={() => openChanges(worktree, path)}>
@@ -299,7 +505,7 @@ function TabMenuItems({
               Open preview
             </ContextMenuItem>
             <ContextMenuItem onClick={() => openPreview(worktree, path, true)}>
-              Preview to the side
+              {commandName('markdown-split')}
             </ContextMenuItem>
           </>
         )}

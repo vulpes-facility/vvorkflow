@@ -2,6 +2,7 @@ import { useContext, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { gitSource, GitState, GitAction } from '@/shared/api'
 import { ChangesContext } from './changes'
+import { errorText } from '@/shared/lib'
 
 export type GitSource = typeof gitSource
 export interface GitCommand {
@@ -54,17 +55,20 @@ export function useSourceControl(
     pending.current = true
     setBusy(true)
     setProblem('')
-    try {
-      await source.update(tree, action, value, expected)
-      return true
-    } catch (reason) {
-      setProblem(reason instanceof Error ? reason.message : String(reason))
-      return false
-    } finally {
-      await client.invalidateQueries({ queryKey: ['git', tree] })
-      pending.current = false
-      setBusy(false)
-    }
+    return Promise.resolve()
+      .then(() => source.update(tree, action, value, expected))
+      .then(
+        () => true,
+        (reason: unknown) => {
+          setProblem(errorText(reason))
+          return false
+        },
+      )
+      .finally(async () => {
+        await client.invalidateQueries({ queryKey: ['git', tree] })
+        pending.current = false
+        setBusy(false)
+      })
   }
   return { git, run, busy, problem }
 }

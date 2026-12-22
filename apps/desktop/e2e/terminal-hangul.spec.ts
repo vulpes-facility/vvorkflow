@@ -15,8 +15,10 @@ declare global {
 const story =
   '/iframe.html?id=screens-workbench--terminal&viewMode=story&globals=a11y.manual:!true&args=platform:macos'
 
-async function openTerminal(page: Page) {
-  await page.goto(story)
+async function openTerminal(page: Page, reader = false) {
+  await page.goto(
+    reader ? story.replace('--terminal&', '--terminal-screen-reader&') : story,
+  )
   await page
     .locator('.xterm-screen')
     .filter({ visible: true })
@@ -126,8 +128,10 @@ test.describe('WebKit', () => {
       ['key', 'ㅛ'],
       ['replace', '요'],
     ])
-    // The last syllable is still in the composition view, at the cursor.
-    await expect(page.locator('.composition-view.active')).toHaveText('요')
+    // xterm wraps the syllable in left-to-right marks only in the composition view.
+    await expect(page.locator('.composition-view.active')).toHaveText(
+      '\u200e요\u200e',
+    )
     expect(await sent(page)).toBe('안녕하세')
     await page.keyboard.press('Enter')
     await expect.poll(() => sent(page)).toBe('안녕하세요\r')
@@ -140,13 +144,29 @@ test.describe('WebKit', () => {
     // The text input of the browser: a trusted `beforeinput` and `input`, as
     // the IME gives for a new syllable.
     await page.keyboard.insertText('가')
-    await expect(page.locator('.composition-view.active')).toHaveText('가')
+    await expect(page.locator('.composition-view.active')).toHaveText(
+      '\u200e가\u200e',
+    )
     expect(await sent(page)).toBe('')
     await page.keyboard.insertText('나')
     await expect.poll(() => sent(page)).toBe('가')
     await page.keyboard.press('Enter')
     await expect.poll(() => sent(page)).toBe('가나\r')
   })
+
+  for (const reader of [false, true]) {
+    for (const method of ['insertText', 'press'] as const) {
+      test(`a period after Hangul via ${method}, reader ${reader}`, async ({
+        page,
+      }) => {
+        await openTerminal(page, reader)
+        await page.keyboard.insertText('가')
+        await page.keyboard[method]('.')
+        await page.keyboard.press('Enter')
+        expect(await sent(page)).toBe('가.\r')
+      })
+    }
+  }
 
   test('a character after a syllable goes with it, once', async ({ page }) => {
     await openTerminal(page)

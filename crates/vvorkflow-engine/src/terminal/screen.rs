@@ -7,7 +7,8 @@
 //! above it, which is the only way to wrap a line in xterm.js. An empty cell
 //! comes from ECH, which keeps the background color of the current
 //! attributes. Then the writer draws the alternate buffer, puts the cursor in
-//! place, and sets the modes, the attributes, and the title.
+//! place, and sets the modes, the attributes, and the title. The Kitty
+//! keyboard flags of each screen come while that screen is in use.
 
 use super::buffer::{
     Attr, BG_DIM, BG_HAS_EXTENDED, BG_ITALIC, BG_OVERLINE, BG_PROTECTED, Buffer, CM_MASK, CM_P16,
@@ -468,6 +469,8 @@ fn push_modes(out: &mut Vec<u8>, emulator: &Emulator) {
     set(modes.send_focus, "\x1b[?1004h");
     set(modes.bracketed_paste, "\x1b[?2004h");
     set(modes.synchronized, "\x1b[?2026h");
+    set(modes.color_scheme_updates, "\x1b[?2031h");
+    set(modes.win32_input, "\x1b[?9001h");
     set(modes.mouse_protocol == MouseProtocol::X10, "\x1b[?9h");
     set(modes.mouse_protocol == MouseProtocol::Vt200, "\x1b[?1000h");
     set(modes.mouse_protocol == MouseProtocol::Drag, "\x1b[?1002h");
@@ -504,6 +507,54 @@ fn push_modes(out: &mut Vec<u8>, emulator: &Emulator) {
     });
 }
 
+/// Takes the Kitty keyboard flags of the screen in use from `from` to `flags`
+/// over `stack`: a set for the oldest level, and a push for each level above
+/// it.
+fn push_kitty_stack(out: &mut Vec<u8>, from: i32, stack: &[i32], flags: i32) {
+    let mut levels = stack.iter().copied().chain([flags]);
+    let first = levels.next().unwrap_or(flags);
+    if first != from {
+        out.extend_from_slice(format!("\x1b[={first}u").as_bytes());
+    }
+    for level in levels {
+        out.extend_from_slice(format!("\x1b[>{level}u").as_bytes());
+    }
+}
+
+/// The Kitty keyboard flags of the normal screen, while the normal screen is
+/// in use: its stack and its flags, and the saved flags of each screen that a
+/// switch reads. xterm.js swaps the flags at each switch, also to the screen
+/// in use, so a second switch reads a saved value. A saved value that is not
+/// 0 needs a switch there and back, which changes no cell and no cursor.
+fn push_kitty_normal(out: &mut Vec<u8>, emulator: &Emulator) {
+    let kitty = &emulator.kitty;
+    if emulator.alt_active {
+        push_kitty_stack(out, 0, &kitty.main_stack, kitty.main_flags);
+        if kitty.alt_flags != 0 {
+            out.extend_from_slice(b"\x1b[?1047h");
+            push_kitty_stack(out, 0, &[], kitty.alt_flags);
+            out.extend_from_slice(b"\x1b[?1047l");
+        }
+        return;
+    }
+    let mut from = 0;
+    if kitty.main_flags != 0 || kitty.alt_flags != 0 || !kitty.alt_stack.is_empty() {
+        push_kitty_stack(out, from, &[], kitty.main_flags);
+        from = kitty.main_flags;
+        out.extend_from_slice(b"\x1b[?1047h");
+        push_kitty_stack(out, 0, &kitty.alt_stack, kitty.alt_flags);
+        out.extend_from_slice(b"\x1b[?1047l");
+    }
+    push_kitty_stack(out, from, &kitty.main_stack, kitty.flags);
+}
+
+/// The Kitty keyboard flags of the alternate screen, after the switch to it,
+/// which gave it its saved flags.
+fn push_kitty_alternate(out: &mut Vec<u8>, emulator: &Emulator) {
+    let kitty = &emulator.kitty;
+    push_kitty_stack(out, kitty.alt_flags, &kitty.alt_stack, kitty.flags);
+}
+
 /// The screen bytes of `emulator`, with the oldest `skip` lines of the
 /// scrollback left out, then `pending`, and the length of the output at the
 /// start of each line of the normal buffer.
@@ -525,6 +576,7 @@ fn write(emulator: &Emulator, pending: &[u8], skip: usize) -> (Vec<u8>, Vec<usiz
     write_lines(&mut writer, normal, skip, true, Some((saved_at, &saved)));
     set_tab_stops(&mut writer, normal);
     set_region(&mut writer, normal);
+    push_kitty_normal(&mut writer.out, emulator);
 
     if emulator.alt_active {
         let alt = &emulator.alt;
@@ -538,6 +590,7 @@ fn write(emulator: &Emulator, pending: &[u8], skip: usize) -> (Vec<u8>, Vec<usiz
         writer.x = 0;
         saved.save(&mut writer, 0);
         set_region(&mut writer, alt);
+        push_kitty_alternate(&mut writer.out, emulator);
     }
 
     let buffer = emulator.buffer();
@@ -568,6 +621,11 @@ fn write(emulator: &Emulator, pending: &[u8], skip: usize) -> (Vec<u8>, Vec<usiz
     print_last(&mut writer, emulator, buffer);
     writer.out.extend_from_slice(pending);
     (writer.out, writer.starts)
+}
+
+/// The screen bytes with no line of the scrollback.
+pub(super) fn snapshot(emulator: &Emulator, pending: &[u8]) -> Vec<u8> {
+    write(emulator, pending, emulator.normal.ybase).0
 }
 
 /// The screen bytes, at most `limit` bytes: the writer leaves out the oldest

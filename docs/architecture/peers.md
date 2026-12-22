@@ -29,9 +29,11 @@ app core ──WebSocket──► 127.0.0.1:7878 ══secure forwarding══�
    The engine compares it in constant time.\
    When the header is missing or the token is different, the engine refuses the handshake with the HTTP status 401.\
    No app request, including `hello` or `shutdown`, can run before the check.\
-   The separate [mail path](mail.md#mail-between-engines) uses mutual authentication and accepts no app requests.
-4. A remote client has the limits of a local client ([Engine process](engine.md#engine-process), rule 7), and the 32 clients are the clients of all listeners.
+   The separate [Pager path](mail.md#pager-between-engines) uses mutual authentication and accepts no app requests.
+4. A remote client has the limits of a local client ([Engine process](engine.md#engine-process), rule 7), and the pools of the clients and of the mail connections are for all listeners.
 5. A remote client can open and reach only the folders in the projects root, also after a symbolic link (`permissionDenied`).\
+   For a path outside the projects root, also through a symbolic link, the answer is the same whether or not the path exists.\
+   The engine tells that a path is missing only when the part of it that exists is in the projects root.\
    A local client can open each folder of its computer, as in VS Code.
 6. With remote access on, the engine does not stop when no client is connected, because no app can start an engine on another machine: only `shutdown` stops it.
 
@@ -46,6 +48,9 @@ app core ──WebSocket──► 127.0.0.1:7878 ══secure forwarding══�
    The web UI sends a token once, when the user adds the engine, and never gets it back.\
    On macOS, startup and mail synchronization MUST read saved credentials without a Keychain dialog.\
    The app core reuses validated credentials in memory until it exits, the user removes the connection or the user turns off remote connections.\
+   The credential store can be slow or wait for the user.\
+   So the app core MUST NOT hold the list of engines or the credentials in memory while it reads, writes or deletes a credential, and the list of the manager MUST NOT be read on the UI thread.\
+   At start, the app core reads the credential of the first window on a thread of its own and opens that window after the read, so the thread that starts the app and runs its windows never waits for the store.\
    If a read fails, Settings shows **Retry access** for that connection.\
    A retry for mail MUST keep the current workspace on its engine.
 4. The workbench shows one engine at a time.\
@@ -80,7 +85,7 @@ vvorkflow MUST NOT open router ports, change firewall rules or require a specifi
    Store private keys in the OS credential store or a protected key file on a headless host.
 3. The engine MUST enforce device permissions on each request.\
    Separate mail, file reads, file writes, terminal control and administration.\
-   Mail access alone MUST NOT allow file access, shell input or engine shutdown.\
+   The `mail` permission alone MUST NOT allow file access, shell input or engine shutdown.\
    Terminal access can run commands with the OS user's permissions.\
    Revocation MUST close active connections and reject new ones.
 4. Keep existing loopback connections during migration.\
@@ -100,6 +105,7 @@ The engine reads an existing listener address as an enabled preference.\
 Only the local native client uses the private `/access/v1` endpoint to configure its engine.\
 The engine MUST bind the selected address before saving it in `listener.json` beside the app settings.\
 If it cannot restore that address, local work MUST remain available.\
+While the engine changes the direct listener, also while it waits for an earlier release, the local and loopback listeners MUST take new connections.\
 The switch shows the saved choice, and the connection address shows only an active listener.\
 If the address is busy or unavailable, the engine MUST keep the choice and retry with a delay of 1 to 15 seconds.\
 It reads the preference again before each attempt.\
@@ -124,6 +130,10 @@ The `VVP2` handshake sends the listening port over TLS.\
 The receiving engine uses the source IP it observed on the connection for the return route.\
 Both peers MUST confirm the code before either can save a new grant and return route.\
 A failed exchange MUST roll back the new pairing on the side that detected the failure.\
+A grant stays unconfirmed until the other engine confirms that it saved its own grant.\
+The device and the pairing identify an unconfirmed grant: an edit of its permissions does not confirm it, and the end of an earlier exchange does not change a new pairing of the same device.\
+An unconfirmed grant MUST NOT survive a [handover](engine.md#engine-versions): the previous owner removes it before it releases the lock, so the new owner never loads it.\
+After a handover, the pairing has expired on that side, and the earlier engine MUST NOT write `trusted.json` for it.\
 A computer can keep its route with no local grants.\
 Forgetting the peer removes its local route and grants.\
 An older grant without a return address continues to work in its original direction.\
@@ -144,6 +154,10 @@ During TLS 1.3 setup, each side MUST validate the certificate chain and match th
 The address selects the route.\
 The certificate identifies the device.\
 The listener loads the device grants from `trusted.json` and watches its folder for replacements.\
+Each handshake reads the grants in memory, so the engine reads and writes `trusted.json`, with its fsync, outside the lock of the grants.\
+A lock of the file covers each read or write of the file and the change of the grants in memory that follows it.\
+The grants in memory then change in the order of the file, so a read of an earlier version of the file never restores a revoked grant.\
+This lock also keeps Windows from refusing to replace a file that another handle reads.\
 Each active connection has a reference to its grant.\
 Removing a grant or changing its permissions closes the affected connections.\
 An invalid trust file disables incoming direct access and paired mail routes.
@@ -158,7 +172,7 @@ The engine MUST NOT accept CLI requests over a direct WebSocket.
 For workbench requests, [the permission map](../../crates/vvorkflow-server/src/direct/permissions.rs) matches every Rust `Request` variant before dispatch.\
 The JSON file lists grants, with no expressions or shell command rules.\
 A new request variant MUST specify its required permission.\
-For example, `file.write` requires `files.write`, `session.write` and `agent.usage` require `terminal`, and `mail.read` and `shutdown` require `admin`.\
+For example, `file.write` requires `files.write`, `session.write` and `agent.usage` require `terminal`, and `mail.read`, `mail.history`, `mail.clear` and `shutdown` require `admin`.\
 The permissions do not imply one another.\
 The OS checks file access by a shell under the engine user's account.\
 A terminal can use all privileges of that account, including local services.\

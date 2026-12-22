@@ -2,7 +2,7 @@ import type { IDockviewPanelProps } from 'dockview-react'
 import { useContext, useEffect, useState } from 'react'
 import { JournalContext } from '../../model/workspace-journal'
 import { CloseGuardContext } from '../../model/close-guard'
-import { COMMAND_PALETTE_SHORTCUT } from '../../model/commands'
+import { shortcutOf } from '../../model/shortcuts'
 import { languageOf } from '../../model/languages'
 import { isDocument } from '../../model/documents'
 import { DocumentFile } from '../file/document-file'
@@ -12,8 +12,9 @@ import { BrowserView } from '../browser/browser-view'
 import { FileView } from '../file/file-view'
 import { MarkdownFile } from '../file/markdown-file'
 import { MediaFile } from '../file/media-file'
-import { PageProps } from '../page-props'
+import { PageActions, PageProps } from '../page-props'
 import { Review } from '../source-control/review'
+import { useRefreshPager } from '../settings/use-plugin-notices'
 import { SettingsView } from '../settings/settings-view'
 import { TerminalView } from '../terminal/terminal-view'
 import { Welcome } from '../welcome/welcome'
@@ -23,6 +24,7 @@ import { openFile } from './tabs'
 
 export function WelcomePanel() {
   const props = useContext(PageProps)
+  const actions = useContext(PageActions)
   const journal = useContext(JournalContext)
   if (!props) throw new Error('WelcomePanel renders only inside WorkbenchPage')
   return (
@@ -30,11 +32,11 @@ export function WelcomePanel() {
       platform={props.platform}
       projects={props.projects}
       engineError={props.engineError}
-      onNewProject={props.onNewProject}
-      onOpenFolder={props.onOpenFolder}
-      onOpenWorkspace={props.onOpenWorkspace}
+      onNewProject={actions.onNewProject}
+      onOpenFolder={actions.onOpenFolder}
+      onOpenWorkspace={actions.onOpenWorkspace}
       workspaces={props.recentWorkspaces}
-      onOpenRecentWorkspace={props.onOpenRecentWorkspace}
+      onOpenRecentWorkspace={actions.onOpenRecentWorkspace}
       terminals={props.otherTerminals}
       onShowTerminal={
         props.onShowTerminal &&
@@ -48,13 +50,11 @@ export function WelcomePanel() {
           }
         })
       }
-      onNewTerminal={props.onNewTerminal}
+      onNewTerminal={actions.onNewTerminal}
       onAddWorktree={props.onAddWorktree}
-      onOpenProject={props.onOpenProject}
+      onOpenProject={actions.onOpenProject}
       hotkeys={props.hotkeys}
-      commandPaletteShortcut={
-        props.hotkeys?.['command-palette'] ?? COMMAND_PALETTE_SHORTCUT
-      }
+      commandPaletteShortcut={shortcutOf('command-palette', props.hotkeys)}
     />
   )
 }
@@ -236,6 +236,7 @@ export function BrowserPanel({
 
 export function SettingsPanel({ api }: IDockviewPanelProps) {
   const props = useContext(PageProps)
+  const actions = useContext(PageActions)
   const [visible, setVisible] = useState(api.isVisible)
   useEffect(() => {
     const subscription = api.onDidVisibilityChange(({ isVisible }) =>
@@ -243,6 +244,7 @@ export function SettingsPanel({ api }: IDockviewPanelProps) {
     )
     return () => subscription.dispose()
   }, [api])
+  useRefreshPager(visible && !!props?.agentHome)
   if (!props?.settings)
     throw new Error(
       'SettingsPanel renders only inside WorkbenchPage with settings',
@@ -251,8 +253,12 @@ export function SettingsPanel({ api }: IDockviewPanelProps) {
     <SettingsView
       platform={props.platform}
       source={props.settings}
-      request={props.settingsRequest}
-      harnesses={props.harnesses}
+      request={actions.settingsRequest}
+      harnesses={actions.harnesses}
+      home={props.agentHome}
+      notices={actions.pluginNotices}
+      usage={props.agentUsage}
+      startTerminal={props.workspace ? actions.onNewTerminalWith : undefined}
       engines={visible ? props.engines : undefined}
       engineVersion={props.engineVersion}
       profiles={props.terminalProfiles}

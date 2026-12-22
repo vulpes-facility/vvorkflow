@@ -145,7 +145,7 @@ const add = (name, columns, rows, text) => {
   s += `${C("?2004h")}${C("?1002h")}${C("?1006h")}${C("?1004h")}${C("?1h")}${E}=${C("5 q")}`;
   s += `${C("5;15r")}${C("?6h")}${C("3;4H")}in region${C("?6l")}`;
   s += `${C("4h")}${C("1;1H")}INS${C("4l")}${C("?7l")}${C("2;75H")}no wrap here: abcdefghijkl${C("?7h")}`;
-  s += `${C("?45h")}${C("?2026h")}${C("20;1H")}${C("?1000h")}${C("?1016h")}`;
+  s += `${C("?45h")}${C("?2026h")}${C("?2031h")}${C("20;1H")}${C("?1000h")}${C("?1016h")}`;
   s += `${C("6 q")}${C("?25l")}${C("20h")}line feed\ncarriage${C("20l")}`;
   add("modes", 80, 24, s);
 }
@@ -305,6 +305,61 @@ const add = (name, columns, rows, text) => {
   }
   s += draw(frame("✻ Done", "입"), 3);
   add("agent", 60, 16, s);
+}
+
+// 14. REP within one line, at one line, and above it, which prints one line
+// of characters in the engine and in the terminal of the web UI.
+{
+  let s = `a${C("5b")}\r\n`;
+  s += `b${C("39b")}${C("40b")}\r\n`;
+  s += `c${C("41b")}\r\n`;
+  s += `가${C("30b")}\r\n`;
+  s += `e\u0301${C("100b")}\r\n`;
+  s += `x${C("2147483647b")}\r\n`;
+  s += `${C("?7l")}y${C("1000b")}${C("?7h")}\r\n`;
+  s += `${C("31m")}z${C("b")}${C("b")}${C("0m")} done`;
+  add("repeat", 40, 10, s);
+}
+
+// 15. The keyboard modes of a program on Windows: the win32 input mode that
+// ConPTY sets at its start and after each full reset (DECSET 9001), and the
+// Kitty keyboard flags of the programs, with a stack for each screen (push,
+// pop, and set). An agent pushes flags in the normal screen, a program in the
+// alternate screen pushes its own, one leaves the alternate screen without a
+// pop, the screens change twice in a row, a push fills the stack, and a soft
+// reset and a full reset clear the flags.
+{
+  const line = (text) => `${text} ${".".repeat(40 - text.length)}\r\n`;
+  let s = `${C("?9001h")}${C("?1004h")}` + line("shell prompt");
+  s += `${C(">1u")}` + line("agent pushed 1");
+  s += `${C(">5u")}${C("=3;2u")}` + line("agent pushed 5, set 3 with or");
+  s += `${C("=1;3u")}` + line("agent reset 1");
+  s +=
+    `${C("?1049h")}${C("H")}${C("2J")}` +
+    line("program in the alternate screen");
+  s += `${C(">31u")}${C(">7u")}` + line("program pushed 31 and 7");
+  s += `${C("=8;1u")}` + line("program set 8");
+  s += `${C("?1049l")}` + line("back in the normal screen, no pop");
+  s += `${C("<u")}` + line("agent popped 1");
+  s += `${C("?1047h")}` + line("alternate screen again");
+  s += `${C("<2u")}${C("?1047l")}` + line("normal screen again");
+  s += `${C("?1049l")}${C("?1049l")}` + line("left the normal screen twice");
+  s += `${C("?1047h")}${C("?1047h")}` + line("entered the alternate twice");
+  s += `${C("?1047l")}${C(">2u")}` + line("normal screen, pushed 2");
+  for (let i = 1; i <= 20; i++) s += C(`>${i}u`);
+  s += line("twenty pushes");
+  s += `${C("<3u")}${C("=0;1u")}` + line("popped 3, set 0");
+  s += `${C("!p")}` + line("soft reset");
+  s += `${C(">2u")}${C("?9001h")}` + line("pushed 2 after the soft reset");
+  s += `${E}c${C("?9001h")}${C("?1004h")}` + line("full reset, the mode again");
+  s +=
+    `${C(">1u")}${C("<10u")}${C(">3u")}` +
+    line("pushed 1, popped 10, pushed 3");
+  s +=
+    `${C("?1049h")}${C(">4u")}${C(">6u")}` +
+    line("alternate screen, pushed 4 and 6");
+  s += "end";
+  add("keyboard", 60, 12, s);
 }
 
 records.push("vim 80 24", "less 80 24");

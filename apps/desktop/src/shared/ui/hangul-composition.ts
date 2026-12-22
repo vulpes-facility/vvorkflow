@@ -1,4 +1,5 @@
 import type { Terminal } from '@xterm/xterm'
+import { flushComposition } from './terminal-composition'
 
 /** A Hangul syllable or jamo, which the Korean IME edits in place. */
 const HANGUL = /^[ᄀ-ᇿ㄰-㆏가-힣]+$/
@@ -20,18 +21,23 @@ const HANGUL = /^[ᄀ-ᇿ㄰-㆏가-힣]+$/
  * terminal loses the focus. It does nothing while the browser fires
  * composition events of its own.
  *
- * Only WebKit gets the bridge. In Chromium, the Korean IME fires composition
- * events, and a Hangul `insertText` outside a composition, such as from the
+ * Only WebKit needs simulated composition events. In Chromium, the Korean IME
+ * fires composition events, and a Hangul `insertText` outside a composition, such as from the
  * emoji panel, is complete text that xterm.js sends at once. A composition
  * that starts there in `beforeinput` also leaves the caret before the text.
  *
- * Call it after `terminal.open`. It returns the function that removes it.
+ * Call it after `terminal.open`. Return a function to commit before a clipboard read.
  */
-export function bridgeHangulComposition(terminal: Terminal): () => void {
+export function bridgeHangulComposition(
+  terminal: Terminal,
+  signal: AbortSignal,
+): () => void {
   const host = terminal.element
   const textarea = terminal.textarea
   const view = host?.querySelector('.composition-view')
-  if (!host || !textarea || !view || !isWebKit()) return () => {}
+  const webkit = isWebKit()
+  const commit = flushComposition(terminal, webkit, signal)
+  if (!host || !textarea || !view || !webkit) return commit ?? (() => {})
 
   // A composition that the bridge started. xterm.js ends it on a key, and
   // then its composition view is no longer active.
@@ -44,9 +50,6 @@ export function bridgeHangulComposition(terminal: Terminal): () => void {
   let text = ''
   // The browser fires composition events of its own.
   let native = false
-  // xterm.js sends this input with the composition that it ends, so it must
-  // not send it again.
-  let sentWithComposition = false
 
   const fire = (type: string, data = '') =>
     textarea.dispatchEvent(new CompositionEvent(type, { data }))
@@ -61,26 +64,23 @@ export function bridgeHangulComposition(terminal: Terminal): () => void {
       fire('compositionstart')
       started = true
       text = ''
-    } else if (composing()) {
-      // xterm.js sends the text from the start of the composition to the
-      // end of the textarea, with this character.
-      fire('compositionend', text)
-      started = false
-      sentWithComposition = true
     }
   }
 
   function input(event: InputEvent) {
     if (event.target !== textarea || native) return
-    if (sentWithComposition) {
-      sentWithComposition = false
-      if (event.inputType === 'insertText') event.stopImmediatePropagation()
-      return
-    }
     if (!composing()) return
     if (event.inputType === 'insertText') {
       // xterm.js sends the syllable when the composition ends.
       event.stopImmediatePropagation()
+      // A direct edit can add punctuation without a preceding keydown.
+      // Include it in the range now that the browser has inserted it.
+      // In screen reader mode xterm ignores a separate insertText.
+      if (event.data && !HANGUL.test(event.data)) {
+        fire('compositionend', text + event.data)
+        started = false
+        return
+      }
       text = event.data ?? ''
       fire('compositionupdate', text)
     } else if (event.inputType === 'insertReplacementText') {
@@ -102,7 +102,7 @@ export function bridgeHangulComposition(terminal: Terminal): () => void {
     const syllable = text
     fire('compositionend', syllable)
     started = false
-    if (syllable) terminal.input(syllable)
+    if (!commit && syllable) terminal.input(syllable)
   }
 
   function nativeComposition(event: CompositionEvent) {
@@ -119,11 +119,11 @@ export function bridgeHangulComposition(terminal: Terminal): () => void {
     ['compositionend', nativeComposition],
   ] as const
   for (const [type, listener] of listeners)
-    host.addEventListener(type, listener as EventListener, true)
-  return () => {
-    for (const [type, listener] of listeners)
-      host.removeEventListener(type, listener as EventListener, true)
-  }
+    host.addEventListener(type, listener as EventListener, {
+      capture: true,
+      signal,
+    })
+  return commit ?? (() => {})
 }
 
 /** Whether the page runs in WebKit: Safari, WKWebView, or WebKitGTK. */

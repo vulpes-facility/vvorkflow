@@ -1,7 +1,8 @@
 import { invoke } from '@tauri-apps/api/core'
-import { listen } from '@tauri-apps/api/event'
 import { z } from 'zod'
 import { EngineRequestError } from './engine'
+import { onWindowEvent } from './window'
+import { errorText } from '../lib/error-text'
 
 /** The area of a page in the window, in CSS pixels. */
 export interface PageBounds {
@@ -22,7 +23,7 @@ async function command(name: string, args: Record<string, unknown>) {
       .safeParse(thrown)
     throw refused.success
       ? new Error(refused.data.message)
-      : new EngineRequestError('invalidResponse', String(thrown))
+      : new EngineRequestError('invalidResponse', errorText(thrown))
   }
 }
 
@@ -78,17 +79,8 @@ export async function closePage(id: string): Promise<void> {
 export function onPageNavigated(
   listener: (id: string, url: string) => void,
 ): () => void {
-  let ended = false
-  let stop: (() => void) | undefined
-  void listen('browser-navigated', ({ payload }) => {
+  return onWindowEvent('browser-navigated', (payload) => {
     const parsed = navigated.safeParse(payload)
     if (parsed.success) listener(parsed.data.id, parsed.data.url)
-  }).then((unlisten) => {
-    if (ended) unlisten()
-    else stop = unlisten
   })
-  return () => {
-    ended = true
-    stop?.()
-  }
 }

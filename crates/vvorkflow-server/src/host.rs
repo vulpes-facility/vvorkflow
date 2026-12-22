@@ -2,11 +2,12 @@
 use super::*;
 use crate::connection::Origin;
 use std::net::Ipv4Addr;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{Notify, Semaphore, watch};
+use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, watch};
 use vvorkflow_engine::Engine;
 
 /// The limits of an engine process, so that it does not keep memory for
@@ -17,24 +18,50 @@ pub struct Limits {
     pub idle: Duration,
     /// The time that a client has for the WebSocket handshake and `hello`.
     pub hello: Duration,
-    /// The clients that the engine serves at the same time. The engine
-    /// closes the connection of a client after them at once.
+    /// The clients other than mail that the engine serves at the same time.
+    /// The handshake of a client after them gets the status 503 with the
+    /// reason. At most as many connections wait for their handshake, and
+    /// the engine closes a connection after them at once.
     pub clients: usize,
+    /// The mail connections that the engine serves at the same time: the
+    /// hooks and commands of agents, each of which keeps two while it runs,
+    /// and the mail links of other engines. The handshake of a mail
+    /// connection after them gets the status 503 with the reason.
+    pub mail: usize,
     /// The requests of all clients that run at the same time, each on a
     /// blocking thread.
     pub workers: usize,
 }
 
 impl Default for Limits {
-    /// The limits of the binary: 5 minutes, 10 seconds, 32 clients, and 8
-    /// workers.
+    /// The limits of the binary: 5 minutes, 10 seconds, 32 clients, 128
+    /// mail connections (two for each agent of 64 sessions), and 8 workers.
     fn default() -> Limits {
         Limits {
             idle: Duration::from_secs(5 * 60),
             hello: Duration::from_secs(10),
             clients: 32,
+            mail: 128,
             workers: 8,
         }
+    }
+}
+
+/// The blocking threads that the engine keeps for its own work, such as the
+/// workspace check of a mail registration or the device identity of a mail
+/// link, so that the requests of the workers never take all of them.
+const ENGINE_THREADS: usize = 8;
+
+impl Limits {
+    /// The runtime of an engine process: two threads for the connections,
+    /// the blocking threads for the requests of the workers, and
+    /// [`ENGINE_THREADS`] more for the work of the engine.
+    pub fn runtime(&self) -> std::io::Result<tokio::runtime::Runtime> {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .max_blocking_threads(self.workers + ENGINE_THREADS)
+            .enable_all()
+            .build()
     }
 }
 
@@ -102,9 +129,6 @@ pub async fn serve_configured(
             None
         }
     };
-    if let Err(error) = publish_mail_cli(endpoint) {
-        eprintln!("Could not publish the workspace mail CLI path: {error}");
-    }
     let mut remote = match remote {
         Some(Remote { port, token }) => {
             let address = (Ipv4Addr::LOCALHOST, port);
@@ -122,6 +146,19 @@ pub async fn serve_configured(
         &mut direct,
     )
     .await?;
+    // Only the engine of the user's endpoint that takes new connections names
+    // the CLI for hooks. An isolated endpoint, an earlier release or a failed
+    // handover leaves the file of the user as it is.
+    if endpoint.is_of_user()
+        && !manager.secondary()
+        && let Err(error) = mail_cli_target().and_then(|target| {
+            target.map_or(Ok(()), |(folder, program)| {
+                publish_mail_cli(&folder, &program)
+            })
+        })
+    {
+        eprintln!("Could not publish the workspace mail CLI path: {error}");
+    }
     let (access, mut commands) = tokio::sync::mpsc::channel(8);
     // The listeners go away when a client sends `shutdown`, so that no new
     // client reaches an engine that stops.
@@ -140,17 +177,21 @@ pub async fn serve_configured(
         access,
         greeted: Default::default(),
         usage: Arc::default(),
-        mail: Arc::new(mailbox::Mail::new(
-            direct.as_ref().map(|d| d.device.clone()),
-        )),
+        mail: Arc::new(
+            mailbox::Mail::new(direct.as_ref().map(|d| d.device.clone())).with_history(endpoint),
+        ),
         engine,
         workers: Arc::new(Semaphore::new(limits.workers)),
+        places: connection::Places::new(&limits),
         hello: limits.hello,
         stop: Arc::clone(&stop),
     });
     manager.sync(&direct, &shared.mail);
     let (clients, mut count) = watch::channel(0_usize);
-    let clients = Arc::new(clients);
+    let clients = Clients {
+        count: Arc::new(clients),
+        handshakes: Arc::new(Semaphore::new(limits.clients)),
+    };
     let mut starting_session = false;
     let mut retire_at = None;
     loop {
@@ -177,39 +218,24 @@ pub async fn serve_configured(
         };
         tokio::select! {
             () = manager.retry_due(), if listener.is_some() => {
-                manager.restore(&mut direct).await;
+                let work = manager.restore(&mut direct);
+                accepting(work, &mut listener, &remote, &clients, &shared).await;
                 manager.sync(&direct, &shared.mail);
             }
-            Some(cmd)=commands.recv(), if listener.is_some()=>manager.apply(cmd,&mut direct,&shared.mail).await,
+            Some(cmd) = commands.recv(), if listener.is_some() => {
+                let work = manager.apply(cmd, &mut direct, &shared.mail);
+                accepting(work, &mut listener, &remote, &clients, &shared).await;
+            }
             ()=DirectListener::trust_changed(&direct), if listener.is_some()=>manager.sync(&direct,&shared.mail),
-            accepted = accept(&mut listener) => match accepted {
-                Ok(stream) if *clients.borrow() < limits.clients => {
-                    let client = Client::join(&clients);
-                    tokio::spawn(connection::serve(stream, Arc::clone(&shared), client, Origin::Local));
-                }
-                // Too many clients: the stream closes when it drops.
-                Ok(_) => {}
-                // A failed accept, for example when the client left at once,
-                // does not stop the engine; a short wait keeps an error that
-                // repeats from taking a whole core.
-                Err(_) => tokio::time::sleep(Duration::from_millis(100)).await,
-            },
-            accepted = accept_remote(&remote) => match accepted {
-                Ok((stream, token)) if *clients.borrow() < limits.clients => {
-                    // A terminal sends each key in a small frame.
-                    let _ = stream.set_nodelay(true);
-                    let client = Client::join(&clients);
-                    let origin = Origin::Remote(token);
-                    tokio::spawn(connection::serve(stream, Arc::clone(&shared), client, origin));
-                }
-                Ok(_) => {}
-                Err(_) => tokio::time::sleep(Duration::from_millis(100)).await,
-            },
+            accepted = accept_any(&mut listener, &remote) => welcome(accepted, &clients, &shared).await,
+            // The manager replaces the direct listener, so its connections
+            // wait for the work of the manager.
             accepted = DirectListener::accept(&direct) => match accepted {
-                Ok(incoming) if *clients.borrow() < limits.clients => {
-                    tokio::spawn(incoming.serve(Arc::clone(&shared), Client::join(&clients)));
+                Ok(incoming) => {
+                    if let Some(client) = clients.join() {
+                        tokio::spawn(incoming.serve(Arc::clone(&shared), client));
+                    }
                 }
-                Ok(_) => {}
                 Err(_) => tokio::time::sleep(Duration::from_millis(100)).await,
             },
             _ = count.changed() => starting_session = false,
@@ -298,54 +324,156 @@ async fn accept_remote(
     }
 }
 
-/// One connected client, which the engine counts until it leaves.
-pub(crate) struct Client(Arc<watch::Sender<usize>>);
+/// A new local or remote connection.
+enum Accepted {
+    Local(ServerStream),
+    Remote(TcpStream, Token),
+}
+
+/// The next local or remote connection, or none while the engine listens
+/// for neither.
+async fn accept_any(
+    listener: &mut Option<Listener>,
+    remote: &Option<(TcpListener, Token)>,
+) -> std::io::Result<Accepted> {
+    tokio::select! {
+        accepted = accept(listener) => accepted.map(Accepted::Local),
+        accepted = accept_remote(remote) => {
+            accepted.map(|(stream, token)| Accepted::Remote(stream, token))
+        }
+    }
+}
+
+/// Serves a new local or remote connection that has a place.
+async fn welcome(
+    accepted: std::io::Result<Accepted>,
+    clients: &Clients,
+    shared: &Arc<connection::Shared>,
+) {
+    let Ok(accepted) = accepted else {
+        // A failed accept, for example when the client left at once, does
+        // not stop the engine; a short wait keeps an error that repeats from
+        // taking a whole core.
+        return tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    // With no place, the stream closes when it drops.
+    let Some(client) = clients.join() else {
+        return;
+    };
+    let shared = Arc::clone(shared);
+    match accepted {
+        Accepted::Local(stream) => {
+            tokio::spawn(connection::serve(stream, shared, client, Origin::Local));
+        }
+        Accepted::Remote(stream, token) => {
+            // A terminal sends each key in a small frame.
+            let _ = stream.set_nodelay(true);
+            let origin = Origin::Remote(token);
+            tokio::spawn(connection::serve(stream, shared, client, origin));
+        }
+    }
+}
+
+/// Does the work of the manager of the listener while the local and remote
+/// listeners take new connections, so that no client waits for the manager,
+/// also while it waits for an engine of an earlier release.
+async fn accepting<T>(
+    work: impl Future<Output = T>,
+    listener: &mut Option<Listener>,
+    remote: &Option<(TcpListener, Token)>,
+    clients: &Clients,
+    shared: &Arc<connection::Shared>,
+) -> T {
+    let mut work = std::pin::pin!(work);
+    loop {
+        tokio::select! {
+            biased;
+            output = &mut work => return output,
+            accepted = accept_any(listener, remote) => welcome(accepted, clients, shared).await,
+        }
+    }
+}
+
+/// The connections of the engine, which it counts from their accept until
+/// they leave. At most as many connections as the limit of the clients wait
+/// for their handshake, and the engine closes a connection after them at
+/// once. After its handshake, a connection has a place in the pool of its
+/// path ([`connection::Places`]).
+struct Clients {
+    count: Arc<watch::Sender<usize>>,
+    handshakes: Arc<Semaphore>,
+}
+
+impl Clients {
+    /// A new connection, or none when the places for handshakes are taken.
+    fn join(&self) -> Option<Client> {
+        let handshake = Arc::clone(&self.handshakes).try_acquire_owned().ok()?;
+        self.count.send_modify(|count| *count += 1);
+        Some(Client {
+            count: Arc::clone(&self.count),
+            handshake: Some(handshake),
+        })
+    }
+}
+
+/// One connection, which the engine counts until it leaves. Until its
+/// handshake ends, it also takes a place for handshakes.
+pub(crate) struct Client {
+    count: Arc<watch::Sender<usize>>,
+    handshake: Option<OwnedSemaphorePermit>,
+}
 
 impl Client {
-    fn join(clients: &Arc<watch::Sender<usize>>) -> Client {
-        clients.send_modify(|count| *count += 1);
-        Client(Arc::clone(clients))
+    /// Frees the place for handshakes after the handshake.
+    pub(crate) fn shook_hands(&mut self) {
+        self.handshake = None;
     }
 }
 
 impl Drop for Client {
     fn drop(&mut self) {
-        self.0.send_modify(|count| *count -= 1);
+        self.count.send_modify(|count| *count -= 1);
     }
 }
 
 // Only the standalone server provides the CLI. Embedded engines do not
 // replace it with their own binary.
-fn publish_mail_cli(endpoint: &Endpoint) -> std::io::Result<()> {
-    use std::io::Write;
+fn mail_cli_target() -> std::io::Result<Option<(PathBuf, String)>> {
     let exe = std::env::current_exe()?;
     if exe.file_stem().and_then(|s| s.to_str()) != Some("vvorkflow-server")
         || PROFILE_DIR != "vvorkflow"
     {
-        return Ok(());
+        return Ok(None);
     }
     let Some(program) = exe.to_str().filter(|path| !path.contains(['\n', '\r'])) else {
-        return Ok(());
+        return Ok(None);
     };
+    Ok(mail_cli_folder().map(|folder| (folder, program.to_owned())))
+}
+
+/// The folder of `mail-cli` as the shell commands of the hooks name it:
+/// `${XDG_RUNTIME_DIR:-$HOME/.local/share}/vvorkflow` on macOS and Linux, and
+/// `%LOCALAPPDATA%\vvorkflow`, the endpoint folder of the user, on Windows.
+fn mail_cli_folder() -> Option<PathBuf> {
     #[cfg(unix)]
-    let folder = match std::env::var_os("XDG_RUNTIME_DIR").filter(|s| !s.is_empty()) {
-        Some(dir) => std::path::PathBuf::from(dir).join(PROFILE_DIR),
-        None => {
-            let Some(home) = std::env::home_dir() else {
-                return Ok(());
-            };
-            home.join(".local/share").join(PROFILE_DIR)
-        }
+    let base = match std::env::var_os("XDG_RUNTIME_DIR").filter(|dir| !dir.is_empty()) {
+        Some(dir) => PathBuf::from(dir),
+        None => std::env::home_dir()?.join(".local/share"),
     };
     #[cfg(windows)]
-    let folder = endpoint.folder().to_owned();
-    if !folder.is_absolute() {
-        return Ok(());
-    }
-    if folder != endpoint.folder() {
-        std::fs::create_dir_all(&folder)?;
-    }
-    let mut file = tempfile::NamedTempFile::new_in(&folder)?;
+    let base = PathBuf::from(std::env::var_os("LOCALAPPDATA")?);
+    Some(base.join(PROFILE_DIR)).filter(|folder| folder.is_absolute())
+}
+
+/// Writes the path of `program` to the file `mail-cli` in `folder`, in place
+/// of the last one. The path is not secret, but a hook runs the program that
+/// it names, so no other user can change the folder. On Windows the folder
+/// is in the profile of the user.
+fn publish_mail_cli(folder: &Path, program: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    #[cfg(unix)]
+    let folder = &crate::endpoint::owned_folder(folder)?;
+    let mut file = tempfile::NamedTempFile::new_in(folder)?;
     writeln!(file, "{program}")?;
     file.persist(folder.join("mail-cli"))?;
     Ok(())
@@ -373,4 +501,58 @@ fn workspace_cli(endpoint: &Endpoint) -> std::io::Result<Option<tempfile::TempDi
         }
     }
     Ok(Some(dir))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::publish_mail_cli;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
+
+    fn mode(path: &Path) -> u32 {
+        std::fs::symlink_metadata(path)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777
+    }
+
+    fn set_mode(path: &Path, mode: u32) {
+        std::fs::create_dir(path).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    fn published(folder: &Path) -> Option<String> {
+        std::fs::read_to_string(folder.join("mail-cli")).ok()
+    }
+
+    // The path is not secret. Who can replace the file is what matters.
+    #[test]
+    fn only_this_user_can_replace_the_published_mail_cli_path() {
+        let base = tempfile::tempdir().unwrap();
+        let base = base.path().canonicalize().unwrap();
+        let new = base.join("data/vvorkflow");
+        publish_mail_cli(&new, "/opt/vv").unwrap();
+        assert_eq!(published(&new).as_deref(), Some("/opt/vv\n"));
+        assert_eq!(mode(&new), 0o700);
+
+        // An earlier release made the folder that other users can read.
+        let readable = base.join("readable");
+        set_mode(&readable, 0o755);
+        publish_mail_cli(&readable, "/opt/vv").unwrap();
+        assert_eq!(published(&readable).as_deref(), Some("/opt/vv\n"));
+        assert_eq!(mode(&readable), 0o755);
+
+        let writable = base.join("writable");
+        set_mode(&writable, 0o775);
+        assert!(publish_mail_cli(&writable, "/opt/vv").is_err());
+        assert_eq!(published(&writable), None);
+
+        // A link is refused, even to a private folder of this user.
+        let target = base.join("target");
+        set_mode(&target, 0o700);
+        std::os::unix::fs::symlink(&target, base.join("link")).unwrap();
+        assert!(publish_mail_cli(&base.join("link"), "/opt/vv").is_err());
+        assert_eq!(published(&target), None);
+    }
 }

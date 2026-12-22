@@ -29,6 +29,7 @@
    Project and workspace settings MUST NOT grant approval.\
    The engine MUST omit paths outside the remote projects root from both lists on a remote connection.\
    A nested checkout has its own Explorer tree, search results and file events.\
+   A checkout refuses the requests for each registered checkout inside it, also for a checkout that is pending or that a later open of another checkout leaves out.\
    Git stores registration data in `.git/worktrees`. The app MUST NOT open this directory as a checkout.
 6. The desktop app can also open other folders on its own computer, as in VS Code.\
    A remote client can open only the projects in the root.
@@ -76,7 +77,37 @@ open another one ──► its tabs take the place of the last tabs; the termina
 8. `workspace.open` takes the path of a workspace file or of a folder, and answers the key, the name, the projects as absolute paths, the settings, and the state of the workspace.\
    `workspace.write` writes the projects and the settings to a workspace file, and `workspace.recent` lists the recent workspaces of the engine with their keys and their names.\
    A remote client opens and writes only the workspace files in the projects root, and opens only the projects in it ([Remote engine](peers.md#remote-engine), rule 5).
-9. When a project of a workspace is gone, the workspace opens with its other projects, and the app shows the error for that project.
+9. When a project of a workspace is gone, the workspace opens with its other projects, and the app shows the error for that project.\
+   For a remote client too, a gone project in the projects root stays in the list, with the version of the file, so the client can write that list back.\
+   Only a project outside the projects root leaves the list of a remote client.
+
+### Workspace file changes
+
+1. Each window SHOULD subscribe after it opens a workspace file and after it reconnects.\
+   A protocol 12 engine that supports this feature includes `version` in the result of `workspace.open`.\
+   The value is the SHA-256 hash of the file bytes, or null for a folder or a list filtered by remote access.\
+   If the field is absent, the app MUST keep the previous open and save behavior and tell the user to reopen the file to see changes.
+2. `workspace.open` with `watch: true` replaces the file watch of this connection before it reads the definition.\
+   For a remote client, the engine first checks the whole path, also after its symbolic links, and starts no watch for a path that it refuses.\
+   A folder stops the previous watch.\
+   This read MUST NOT restore tabs or change recent workspaces.\
+   The engine watches the parent folder for edits, removal and replacement.\
+   It sends one `workspace.changed` event until the next read, only to a subscribed client.\
+   The app reads again on this event.\
+   A window starts the watch once for the workspace that it shows, not again at each new `version`.\
+   After a write of the window to its workspace, it reads again, so that a read on its way with the earlier version does not replace the new one.\
+   If the read fails, the app MUST show the error and keep the last valid list and settings until the file is valid again.
+3. Each window MUST apply the new projects and settings without changing its layout, drafts or terminal sessions.\
+   If another client or an external editor removes a project, the app MUST identify the removed project and keep open files and terminals available.
+4. A client sends the last `version` as `expectedVersion` on `workspace.write`, or an empty string to create a file.\
+   For a client that omits this field, the engine uses the version of the same file last opened or saved on that connection.\
+   Under the write lock, the engine checks the version before it replaces the file.\
+   A stale version MUST give `conflict`.\
+   The app retries independent additions, removals and settings changes on the latest definition.\
+   If two users change the same setting to different values, the app shows both choices and lets the user retry or dismiss the change.
+5. A remote watch requires `files.read` and a save requires `files.write`.\
+   The engine MUST check the projects root on each read and write.\
+   A remote client MUST NOT replace a workspace file with a filtered project list.
 
 ### Tabs
 
@@ -88,7 +119,8 @@ open another one ──► its tabs take the place of the last tabs; the termina
    The state is not in a project, so that a change of the tabs changes no file of a repository.\
    The name `.vvorkflow` starts with `.`, so it is not a project ([Projects root](#projects-root), rule 3).
 4. The state saved by `workspace.saveState` has a 16 MiB limit, including the key and JSON overhead.\
-   A workspace file still has a 1 MiB limit.
+   A workspace file still has a 1 MiB limit.\
+   The engine reads only a regular workspace file, and its open does not wait for a pipe or a device (`invalidArgument`).
 5. When a workspace becomes current, the window restores its groups, tab order, active tabs and split sizes.\
    It waits for the list of live sessions before it restores terminal tabs.\
    A tab with no live session or a missing file without a draft does not come back.
@@ -99,23 +131,45 @@ open another one ──► its tabs take the place of the last tabs; the termina
 
 A remote workbench keeps its own backup in the app configuration folder under `peer-workspaces`.\
 The file name is the SHA-256 hash of the peer ID, a zero byte and the workspace key.\
+The app MUST NOT give the ID of a remote engine to another engine: a new engine gets a random ID, and an engine of an earlier version keeps its ID, so its backups stay with it.\
+On Android, the ID of a PC is the hash of its certificate.\
 The client MUST use its own state, including when the host grants read access only.\
 A failed read MUST preserve the old backup.\
 An explicit file save still needs write permission on the host.
 
+The removal of a remote engine, a paired device or an Android PC also deletes its local backups, its approved worktrees and its agent commands.\
+The desktop app and Android use the same rule.\
+If the backups contain one or more unsaved drafts, the question before the removal MUST show their number and tell that the drafts go too.\
+Without drafts, the question stays the same.\
+The app MUST NOT delete anything before the user confirms.\
+**Cancel** keeps the engine and its backups.\
+The app deletes the backups first, and then removes the engine.\
+If a backup stays, the engine also stays, and the app MUST show how many backups stay.\
+A backup that the app cannot read stays, because the app cannot find its engine.\
+The app MUST NOT delete the backups of an engine that an earlier version removed without a question to the user.
+
 The window starts a backup 750 ms after the first change.\
 It waits for the last write before switching workspaces, closing the window, changing engines or installing an update.\
 If an edit arrives during a write, the window writes the new state before it leaves.\
-If the engine refuses a write, the window MUST stay open with the edits and show the error.\
+Each write is of the workspace that the window shows when the write starts: after a switch during a write, the window writes the new workspace next, and a close waits for that write too.\
+An open IME composition MUST NOT stop a backup: the backup takes the text as the screen shows it, and the change at the end of the composition starts the next backup.\
+A save still waits for the end of the composition.\
+If the engine refuses a write, the window MUST stay open with the edits and show the error as a [notice](../conventions/design.md#shell) in the status bar, with **Retry** and **Dismiss**.\
 An unexpected exit can lose changes since the last successful write.
 
 The engine keeps one JSON file per workspace in `.vvorkflow/state/` under the projects root.\
-It writes a new file and replaces the old file by rename.\
+It writes a new file with a new name for each write, syncs it to the disk, and replaces the old file by rename; on Unix it then syncs the folder, so that the new name is on the disk too.\
+A folder that refuses that sync, as some file systems do, does not fail the write, because the file is already on the disk under its new name; the engine logs the first such refusal.\
+So a file that a stopped engine left never stops a later write.\
+The engine writes a workspace file in the same way.\
 The file contains plain text, including drafts, and only its owner has access on Unix.\
 The remote workspace list omits entries outside the projects root and the private engine folder.\
 The engine also filters the project paths in a remote workspace.\
 Older clients that send backups to the engine use separate files keyed by device and workspace.\
+The device key is the SHA-256 hash of the device certificate, so a device reads the same backup on each connection.\
 Legacy token connections share one remote scope.\
+Earlier engines keyed these files by the TLS session, so each connection wrote a new file.\
+The engine does not read those files again and does not delete them.\
 A remote backup MUST NOT replace the local backup.
 
 A file or diff tab records its selection and scroll position.\
@@ -124,9 +178,11 @@ The app keeps the undo and redo history of a draft when its serialized length is
 If the original changes, the editor MUST keep the draft and check its original version on Save.\
 If the worktree is unavailable, the app retains the draft until that worktree opens again.\
 The Explorer keeps the expanded folders.\
-Search keeps the query and options and reads new results only from the worktrees in this workspace.
+Search keeps the query and options and reads new results only from the worktrees in this workspace.\
+The expanded folders and the query are a change only when they differ from the kept ones, so a view that shows the state that it restored starts no backup.
 
 Removing a project asks about its edited files and lets the user end its terminals or keep them running.\
+End terminals ends each terminal of the project, also after one that fails, and then shows the first error.\
 The Welcome tab lists the terminals that the user kept.\
 A failed terminal close shows the error and leaves the tab available.
 
@@ -135,15 +191,35 @@ A failed terminal close shows the error and leaves the tab available.
 1. A session belongs to the workspace in which the user starts it.\
    `session.create` takes the key of the current workspace, and `session.list` answers the key of each session.\
    Both fields have been optional since protocol 5, as rule 6 of [Engine versions](engine.md#engine-versions) allows.
-2. When a workspace becomes current, each of its sessions has a tab.\
+2. One rule gives each session at most one window: a session shows only in the window that owns the workspace of its key.\
+   A window owns the workspace that it shows and the workspaces that it continues.\
+   On each engine, a workspace has at most one window.\
+   When the user opens a workspace that another window owns, that window gets the focus, and the workspace does not open again ([Workspace windows](workbench.md#workspace-windows)).\
+   A switch claims its workspace before any other step, together with the workspaces that the window shows.\
+   So a window that owns the workspace gets the focus at once, and while the switch runs the window owns both, so that no other window can edit either.\
+   Each claim of a window goes in the order of its switches, also when the window opens the workspace that it shows already.\
+   The window lets go of a workspace only after it stops showing it: the claim that drops the last workspace comes after the window shows the new one.\
+   A switch that a newer one replaced, or that fails, gives the claim back to the workspaces that the window shows, unless a newer switch claimed since.\
+   A window shows only what it owns: when the app core refuses the workspace that the window shows, the window shows no workspace, and the owner gets the focus.
+3. A workspace continues another workspace when it keeps the terminals of that workspace.\
+   When the user adds a project to a workspace of one project and saves a workspace file, the new workspace continues the workspace of the project, and each workspace that the project continued.\
+   When a workspace opens, it continues the workspaces of the sessions that its saved tabs name.\
+   A window owns a workspace that it continues only when no other window owns it.\
+   If another window owns it, the sessions of that workspace show only in that window.
+4. When a workspace becomes current, each of its sessions has a tab.\
    The close of a terminal tab ends its session, after a question with two choices, End terminal and Cancel; the close of the window and a change of the workspace close no session ([Decisions](../core-values.md#decisions)).\
    A tab and its session are one: when the shell of a session ends, its tab closes with no question, and the session leaves the command palette and the list of terminals of the Welcome tab.\
-   The command palette has Show terminal for each session of the current workspace that has no tab.\
-   When the user adds a project and saves a workspace file, the new workspace also restores the sessions named in its saved tabs.
-3. A session with no key, such as a session of an engine of protocol 4, shows in the current workspace when a project of that workspace holds the folder of the session.\
-   A session with no key and no such project shows in the list of terminals of the Welcome tab, which shows it in the current workspace.
+   The command palette has Show terminal for each session of the current workspace that has no tab.
+5. A session with no key has no owner, such as a session of an engine of protocol 4 or of a window with no workspace.\
+   It shows in the list of terminals of the Welcome tab.\
+   It shows in a window only when the user shows it from that list, or when the saved tabs of the current workspace name it.
+6. New terminal starts in a worktree of the project that the user views: the project of the last tab or Explorer row that the user chose, else the first project of the workspace.\
+   It waits until the project opens, and it does not start in the projects root while the window shows a workspace.\
+   In a window with no workspace, it starts in the projects root.\
+   When the workspace of the window changes before the session shows, the window does not start the session, or ends it at once.
 
 Status: done (M9).\
 The engine part is in `crates/vvorkflow-engine/src/workspaces.rs`: the requests `workspace.open`, `workspace.write`, `workspace.recent`, and `workspace.saveState`, the state in `.vvorkflow/state/`, and the key of the workspace of each session.\
+The owner of each session is in `apps/desktop/src/pages/workbench/model/terminal-owner.ts` and `apps/desktop/src-tauri/src/workbenches.rs`, and `apps/desktop/e2e/engine-windows.spec.ts` checks these rules with the real workbench in two pages on one fake engine.\
 The web UI part is in `apps/desktop/src/pages/workbench/api/engine-workspace.ts` and `apps/desktop/src/pages/workbench/model/workspace-tabs.ts`: the dialogs of Open workspace and Add project to workspace are dialogs of the computer of the app, so they pick the paths of a remote engine only when the two computers have the same paths.\
 The `app` and `app-windows` jobs of CI check in the real app on Linux and Windows that a file tab and a terminal tab of a workspace come back when the app starts again, with the screen of the session.

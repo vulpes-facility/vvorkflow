@@ -19,9 +19,10 @@ import {
   useState,
   type KeyboardEvent,
 } from 'react'
-import { cn } from '@/shared/lib'
+import { cn, counted, errorText, useVirtualRows } from '@/shared/lib'
 import {
   Button,
+  Checkbox,
   Dialog,
   DialogContent,
   DialogTitle,
@@ -59,9 +60,14 @@ interface SearchViewProps {
 }
 
 /** One row of the tree of the results: a file, or a match in it. */
-type Row =
-  | { kind: 'file'; id: string; file: SearchFile }
-  | { kind: 'match'; id: string; file: SearchFile; match: SearchMatch }
+/**
+ * A row of the result tree, with its place among the rows of its level
+ * (`aria-posinset` of `aria-setsize`), because only the rows near the scroll
+ * area render.
+ */
+type Row = { id: string; file: SearchFile; position: number; size: number } & (
+  { kind: 'file' } | { kind: 'match'; match: SearchMatch }
+)
 
 const fileId = (file: SearchFile) => `${file.worktree}\0${file.path}`
 
@@ -116,7 +122,6 @@ export function SearchView({
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
   const [active, setActive] = useState<string>()
   const run = useRef(0)
-  const items = useRef(new Map<string, HTMLElement>())
   const alert = useId()
 
   function reset() {
@@ -153,7 +158,7 @@ export function SearchView({
         if (result.truncated) setTruncated(true)
       } catch (thrown) {
         if (run.current !== current) return
-        setError(thrown instanceof Error ? thrown.message : String(thrown))
+        setError(errorText(thrown))
         setState('idle')
         return
       }
@@ -190,9 +195,15 @@ export function SearchView({
     if (query) void start(query, next)
   }
 
-  const rows: Row[] = files.flatMap((file) => {
+  const rows: Row[] = files.flatMap((file, place) => {
     const id = fileId(file)
-    const row: Row = { kind: 'file', id, file }
+    const row: Row = {
+      kind: 'file',
+      id,
+      file,
+      position: place + 1,
+      size: files.length,
+    }
     if (collapsed.has(id)) return [row]
     return [
       row,
@@ -201,10 +212,25 @@ export function SearchView({
         id: `${id}\0${index}`,
         file,
         match,
+        position: index + 1,
+        size: file.matches.length,
       })),
     ]
   })
   const tabStop = rows.find((row) => row.id === active)?.id ?? rows[0]?.id
+  // The engine stops at 2,000 matches; only the rows near the scroll area
+  // render, and the tab stop of the tree always does.
+  const {
+    ref: list,
+    items: shown,
+    focus: focusRow,
+  } = useVirtualRows({
+    ids: rows.map((row) => row.id),
+    kindOf: (index) => rows[index]!.kind,
+    // The rows are at least as high as a target (WCAG 2.2 SC 2.5.8).
+    fallback: 24,
+    keep: rows.findIndex((row) => row.id === tabStop),
+  })
   const count = files.reduce((sum, file) => sum + file.matches.length, 0)
   const canReplace =
     !!replace && state === 'done' && count > 0 && !truncated && !pending
@@ -230,10 +256,12 @@ export function SearchView({
   const nameOf = (path: string) =>
     worktrees.find((worktree) => worktree.path === path)?.name ?? path
 
+  // A row that the keyboard moves to may not have rendered yet: it gets the
+  // focus after the render that makes it the tab stop.
   const focus = (id: string | undefined) => {
     if (!id) return
     setActive(id)
-    items.current.get(id)?.focus()
+    focusRow(id)
   }
   const setOpen = (file: SearchFile, open: boolean) => {
     const id = fileId(file)
@@ -472,9 +500,7 @@ export function SearchView({
             </label>
           ))}
           <label className="flex min-h-6 items-center gap-2">
-            <input
-              className="size-6"
-              type="checkbox"
+            <Checkbox
               checked={!!options.includeIgnored}
               onChange={() => toggle('includeIgnored')}
             />
@@ -552,18 +578,32 @@ export function SearchView({
           : state === 'done'
             ? count === 0
               ? 'No results.'
-              : `${count} ${count === 1 ? 'result' : 'results'} in ${files.length} ${files.length === 1 ? 'file' : 'files'}.${truncated ? ' The search stops at its limit.' : ''}`
+              : `${counted(count, 'result')} in ${counted(files.length, 'file')}.${truncated ? ' The search stops at its limit.' : ''}`
             : ''}
       </p>
       {rows.length > 0 && (
         <ul
+          ref={list}
           role="tree"
           aria-label="Results"
           onKeyDown={onKeyDown}
           className="-mx-3"
         >
-          {rows.map((row) => {
+          {shown.map((item) => {
+            if (item.kind === 'space')
+              return (
+                <li
+                  key={item.key}
+                  role="none"
+                  aria-hidden
+                  style={{ height: item.height }}
+                />
+              )
+            const row = rows[item.index]!
             const props = {
+              'data-row-id': row.id,
+              'aria-posinset': row.position,
+              'aria-setsize': row.size,
               tabIndex: row.id === tabStop ? 0 : -1,
               onFocus: () => setActive(row.id),
               className:
@@ -579,10 +619,6 @@ export function SearchView({
                 <li
                   key={row.id}
                   role="treeitem"
-                  ref={(element) => {
-                    if (element) items.current.set(row.id, element)
-                    else items.current.delete(row.id)
-                  }}
                   aria-level={1}
                   aria-expanded={open}
                   aria-selected={row.id === tabStop}
@@ -645,10 +681,6 @@ export function SearchView({
               <li
                 key={row.id}
                 role="treeitem"
-                ref={(element) => {
-                  if (element) items.current.set(row.id, element)
-                  else items.current.delete(row.id)
-                }}
                 aria-level={2}
                 aria-selected={row.id === tabStop}
                 onClick={() => onOpenMatch(row.file.worktree, match)}

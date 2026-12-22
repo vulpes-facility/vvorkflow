@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
+import { tabToControl } from './keyboard.js'
 
 // The settings (docs/architecture.md, "Tools", "Settings").
 declare global {
@@ -13,6 +14,7 @@ declare global {
       externalTerminal: string | null
     }
     layerProfiles?: Record<string, string | null>
+    startedIn?: (string | null)[]
   }
 }
 
@@ -52,6 +54,55 @@ test('scrolling through all settings keeps the editor tabs and category navigati
   ).toBe(0)
 })
 
+test('a press on the Settings tab gives the focus to its content area, which the arrow keys scroll without a change of the theme', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1420, height: 570 })
+  await page.goto(story('settings-tab'))
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const nav = page.getByRole('navigation', { name: 'Settings categories' })
+  await nav.getByRole('button', { name: 'All settings' }).click()
+  await page.getByRole('tab', { name: 'Welcome' }).click()
+  await page.getByRole('tab', { name: 'Settings', exact: true }).click()
+  const content = page
+    .getByRole('tabpanel', { name: 'Settings', exact: true })
+    .getByRole('region', { name: 'Settings', exact: true })
+  await expect(content).toBeFocused()
+  const scrolled = () => content.evaluate((element) => element.scrollTop)
+  expect(await scrolled()).toBe(0)
+  // In WebKit a down and up in the same frame can leave the content at
+  // the top. Release the key as soon as scrolling starts.
+  await page.keyboard.down('ArrowDown')
+  try {
+    await expect.poll(scrolled).toBeGreaterThan(0)
+  } finally {
+    await page.keyboard.up('ArrowDown')
+  }
+  // Chromium drops a key that comes as its smooth scroll ends, so wait until
+  // the scroll stops.
+  let after = -1
+  await expect
+    .poll(async () => {
+      const now = await scrolled()
+      const stopped = now > 0 && now === after
+      after = now
+      return stopped
+    })
+    .toBe(true)
+  await page.keyboard.press('PageDown')
+  await expect.poll(scrolled).toBeGreaterThan(after)
+  await page.keyboard.press('ArrowRight')
+  await expect(
+    page
+      .getByRole('group', { name: 'Color theme' })
+      .getByRole('radio', { name: 'System' }),
+  ).toBeChecked()
+  expect(
+    await page.evaluate(() => window.keptSettings?.colorTheme ?? 'system'),
+  ).toBe('system')
+  await expect(content).toBeFocused()
+})
+
 test('the Settings button opens the Settings tab, and a change is kept at once', async ({
   page,
 }) => {
@@ -62,7 +113,13 @@ test('the Settings button opens the Settings tab, and a change is kept at once',
   ).toBeVisible()
   const theme = page.getByRole('group', { name: 'Color theme' })
   await expect(theme.getByRole('radio', { name: 'System' })).toBeChecked()
-  await expect(theme.getByRole('radio', { name: 'System' })).toBeFocused()
+  // The content area takes the focus, so that an arrow key scrolls it and
+  // does not change the theme.
+  await expect(
+    page
+      .getByRole('tabpanel', { name: 'Settings', exact: true })
+      .getByRole('region', { name: 'Settings', exact: true }),
+  ).toBeFocused()
   const results = await new AxeBuilder({ page })
     .include('.dv-content-container')
     .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
@@ -262,6 +319,39 @@ test('settings filters keep a draft and search across categories', async ({
   await expect(extension).toHaveValue('.draft')
 })
 
+// One command has one name: Hotkeys shows the name that the palette and the
+// menus show.
+test('Hotkeys shows the name of each command as the palette shows it', async ({
+  page,
+}) => {
+  await page.goto(story('all-commands'))
+  // A Markdown file makes the commands of the editor and of the preview
+  // available.
+  await page
+    .getByRole('treeitem', { name: /^README\.md/ })
+    .first()
+    .press('Enter')
+  await expect(page.getByRole('textbox', { name: 'README.md' })).toBeFocused()
+  await page.keyboard.press('F1')
+  const options = page
+    .getByRole('listbox', { name: 'Commands' })
+    .getByRole('option')
+  await expect(options.first()).toBeVisible()
+  const palette = await options.evaluateAll((all) =>
+    all.map((option) => option.firstElementChild?.textContent ?? ''),
+  )
+  await page.keyboard.press('Escape')
+
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page.getByRole('button', { name: 'Hotkeys' }).click()
+  const hotkeys = await page
+    .getByRole('table', { name: 'Hotkeys' })
+    .getByRole('rowheader')
+    .allTextContents()
+  expect(hotkeys.length).toBeGreaterThan(0)
+  expect(hotkeys.filter((name) => !palette.includes(name))).toEqual([])
+})
+
 test('Hotkeys filters the table by command or key and edits the matching row', async ({
   page,
 }) => {
@@ -385,12 +475,23 @@ test('peer connections start off, grant only selected permissions and can be rev
   const toggle = group.getByRole('switch', { name: 'Remote connections' })
   await expect(toggle).not.toBeChecked()
   await toggle.click()
-  const network = group.getByLabel('Local IP address and port')
+  const dialog = page.getByRole('dialog')
+  const network = dialog.getByLabel('Local IP address and port')
+  await expect(network).toBeFocused()
   await network.selectOption('')
-  await group.getByLabel('Custom IP address and port').fill('100.64.0.7:7890')
+  await expect(dialog.getByRole('button', { name: 'Turn on' })).toBeDisabled()
+  await dialog.getByRole('textbox').fill('100.64.0.9:7890')
+  await page.keyboard.press('Escape')
+  await expect(toggle).toBeFocused()
+  await expect(toggle).not.toBeChecked()
+  await toggle.press('Space')
+  await expect(network).toHaveValue('100.64.0.2:7879')
+  await network.selectOption('')
+  await dialog.getByLabel('Custom IP address and port').fill('100.64.0.7:7890')
   await network.selectOption('100.64.0.2:7879')
-  await expect(group.getByLabel('Custom IP address and port')).toHaveCount(0)
-  await group.getByRole('button', { name: 'Turn on' }).click()
+  await expect(dialog.getByLabel('Custom IP address and port')).toHaveCount(0)
+  await dialog.getByRole('button', { name: 'Turn on' }).click()
+  await expect(toggle).toBeFocused()
   await expect(group.getByLabel('Connection address')).toHaveValue(
     'wss://100.64.0.2:7879',
   )
@@ -399,21 +500,539 @@ test('peer connections start off, grant only selected permissions and can be rev
   await expect(
     connections.getByRole('button', { name: 'Pair a device' }),
   ).toHaveCount(0)
-  await expect(group.getByLabel('Agent mail')).not.toBeChecked()
-  await group.getByLabel('Agent mail').check()
+  await expect(group.getByLabel('Pager', { exact: true })).not.toBeChecked()
+  await group.getByLabel('Pager', { exact: true }).check()
   await expect(group.getByLabel('Run terminals')).not.toBeChecked()
   await group.getByRole('button', { name: 'Codes match' }).click()
   await connections.getByRole('button', { name: 'Manage permissions' }).click()
-  await connections.getByLabel('Read files').check()
-  await connections.getByRole('button', { name: 'Save permissions' }).click()
-  await expect(connections.getByText('Agent mail, Read files')).toBeVisible()
+  await dialog.getByLabel('Read files').check()
+  await dialog.getByRole('button', { name: 'Save permissions' }).click()
+  await expect(connections.getByText('Pager, Read files')).toBeVisible()
   await toggle.click()
   await expect(toggle).not.toBeChecked()
   await expect(
     connections.getByRole('button', { name: 'Manage permissions' }),
   ).toHaveCount(0)
   await toggle.click()
-  await connections.getByRole('button', { name: 'Remove 100.64.0.8' }).click()
-  await connections.getByRole('button', { name: 'Forget device' }).click()
+  await dialog.getByRole('button', { name: 'Turn on' }).click()
+  const forget = connections.getByRole('button', { name: 'Remove 100.64.0.8' })
+  await forget.click()
+  await expect(dialog).toHaveAccessibleName('Forget 100.64.0.8?')
+  await page.keyboard.press('Escape')
+  await expect(forget).toBeFocused()
+  await forget.click()
+  await dialog.getByRole('button', { name: 'Forget device' }).click()
+  await expect(
+    connections
+      .getByRole('listitem')
+      .last()
+      .getByRole('button', { name: 'Switch to Build box' }),
+  ).toBeFocused()
   await expect(connections.getByText('100.64.0.8')).toHaveCount(0)
+})
+
+test('a closing category picker cannot take keystrokes from the new hotkey field', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 })
+  await page.goto(story('settings-hotkeys-reflow-320'))
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page.getByRole('button', { name: /Settings category/ }).click()
+  // Hold the exit animation. Move focus in the same turn as the choice,
+  // before the popup's queued focus restoration runs on the next frame.
+  await page.addStyleTag({
+    content:
+      '[data-slot="dialog-content"][data-closed] {animation-play-state:paused!important}',
+  })
+  await page.evaluate(() => {
+    const observer = new MutationObserver(() => {
+      const input = document.querySelector<HTMLInputElement>(
+        '[aria-label="Hotkey for Change language mode"]',
+      )
+      if (!input) return
+      observer.disconnect()
+      queueMicrotask(() => input.focus())
+    })
+    observer.observe(document.body, { childList: true, subtree: true })
+  })
+  await page.getByRole('option', { name: 'Hotkeys' }).click()
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  )
+  await expect(
+    page.locator('[data-slot="dialog-content"][data-closed]'),
+  ).toHaveCount(1)
+  await page.keyboard.press('Control+Alt+Shift+k')
+  const input = page.getByRole('textbox', {
+    name: 'Hotkey for Change language mode',
+  })
+  await expect(input).toHaveValue('Ctrl+Alt+Shift+K')
+  await page.evaluate(() =>
+    document
+      .querySelector('[data-slot=dialog-content][data-closed]')
+      ?.getAnimations()
+      .forEach((animation) => animation.finish()),
+  )
+  await expect(page.locator('[data-slot="dialog-content"]')).toHaveCount(0)
+  await expect(input).toBeFocused()
+})
+
+for (const kind of ['dialog', 'palette', 'menu bar', 'context menu']) {
+  test(
+    'the closing ' + kind + ' releases keyboard input to Settings',
+    async ({ page }) => {
+      await page.goto(story('settings-hotkeys-reflow-320'))
+      await page.getByRole('button', { name: 'Settings', exact: true }).click()
+      const next = page.getByLabel('Search settings')
+      await expect(next).toBeVisible()
+      await page.addStyleTag({
+        content:
+          '[data-focus-owner][data-closed] {animation-play-state:paused!important}',
+      })
+      if (kind === 'dialog') await page.keyboard.press('Control+n')
+      else if (kind === 'palette') await page.keyboard.press('F1')
+      else if (kind === 'menu bar')
+        await page
+          .getByRole('menubar')
+          .getByRole('menuitem', { name: 'File' })
+          .click()
+      else await next.click({ button: 'right' })
+      const popup = page.locator('[data-focus-owner]')
+      await expect(popup).toHaveAttribute('data-open', '')
+      await page.keyboard.press('Escape')
+      await expect(popup).toHaveAttribute('data-closed', '')
+      await next.focus()
+      // A delayed focus request must have no effect while the exit animation runs.
+      await popup.evaluate((el: HTMLElement) => el.focus())
+      await page.keyboard.type('theme')
+      await expect(next).toHaveValue('theme')
+      await popup.evaluate((el) =>
+        el.getAnimations().forEach((animation) => animation.finish()),
+      )
+      await expect(popup).toHaveCount(0)
+      await expect(next).toBeFocused()
+    },
+  )
+}
+
+// Settings > Agents and Settings > Plugins, on the stories of the agents
+// (docs/architecture/workbench.md, "Agents" and "Settings").
+
+/** Opens the Agents category of Settings. */
+async function settingsAgents(page: Page) {
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await expect(page.getByLabel('Search settings')).toBeVisible()
+  await page.getByRole('button', { name: 'Agents', exact: true }).click()
+}
+
+/** Opens the Plugins category of Settings, with the list of the plugins. */
+async function settingsPlugins(page: Page) {
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await expect(page.getByLabel('Search settings')).toBeVisible()
+  await page.getByRole('button', { name: 'Plugins', exact: true }).click()
+  await expect(
+    page.getByRole('button', { name: 'Refresh plugins' }),
+  ).toBeVisible()
+}
+
+async function configureCodex(page: Page) {
+  await settingsAgents(page)
+  const codex = page.getByRole('group', { name: 'Codex', exact: true })
+  await codex.getByLabel('Path', { exact: true }).fill('/custom/codex')
+  await codex.getByRole('button', { name: 'Save', exact: true }).click()
+}
+
+test('agent paths can be configured and reset without starting a terminal', async ({
+  page,
+}) => {
+  await page.goto(story('agents'))
+  const form = page.getByRole('group', { name: 'Antigravity', exact: true })
+  const program = form.getByLabel('Path', { exact: true })
+  const args = form.getByLabel('Arguments', { exact: true })
+  await settingsAgents(page)
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await program.fill('/custom path/agy')
+  await args.fill('--agent "custom agent"')
+  const search = page.getByLabel('Search settings')
+  await search.fill('codex')
+  await expect(form).toBeHidden()
+  await expect(
+    page.getByRole('group', { name: 'Codex', exact: true }),
+  ).toBeVisible()
+  await search.clear()
+  await expect(program).toHaveValue('/custom path/agy')
+  await form.getByRole('button', { name: 'Save', exact: true }).click()
+  await page.getByRole('tab', { name: 'Explorer' }).click()
+  // The Settings tab that is open already gives its content the focus.
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await expect(
+    page
+      .getByRole('tabpanel', { name: 'Settings', exact: true })
+      .getByRole('region', { name: 'Settings', exact: true }),
+  ).toBeFocused()
+  await page.getByRole('button', { name: 'Agents', exact: true }).click()
+  await expect(args).toHaveValue('--agent "custom agent"')
+  await program.fill('discard')
+  await page.keyboard.press('Escape')
+  await expect(
+    page.getByRole('tab', { name: 'Settings', exact: true }),
+  ).toHaveCount(1)
+  await expect(program).toHaveValue('/custom path/agy')
+  await form.getByRole('button', { name: 'Reset', exact: true }).click()
+  await expect(program).toHaveValue('')
+  await expect(page.getByRole('tab', { name: /terminal/i })).toHaveCount(0)
+})
+
+test('Start combines the executable with a single line of shell arguments only on click', async ({
+  page,
+}) => {
+  const commands = () => page.evaluate(() => window.terminalInput ?? [])
+  await page.goto(story('agents'))
+  // A file tab of the current worktree makes it the viewed worktree.
+  await page.getByRole('treeitem', { name: /^AGENTS\.md/ }).dblclick()
+  await expect(page.getByRole('textbox', { name: 'AGENTS.md' })).toBeVisible()
+  await settingsAgents(page)
+  const form = page.getByRole('group', { name: 'Claude Code', exact: true })
+  const args = form.getByLabel('Arguments', { exact: true })
+  await expect(args).toHaveJSProperty('tagName', 'INPUT')
+  await args.fill('--model sonnet --name "review team"')
+  await form.getByRole('button', { name: 'Save', exact: true }).click()
+  const start = page.getByRole('button', {
+    name: 'Start Claude Code',
+    exact: true,
+  })
+  expect(await commands()).toEqual([])
+  await start.click()
+  expect(await commands()).toEqual([
+    '/usr/local/bin/claude --model sonnet --name "review team"',
+  ])
+  // The terminal starts in the worktree that the user views.
+  expect(await page.evaluate(() => window.startedIn)).toEqual([
+    '~/code/vvorkflow.terminal-tabs',
+  ])
+  await form.getByLabel('Path', { exact: true }).fill('/custom path/claude')
+  await form.getByRole('button', { name: 'Save', exact: true }).click()
+  await start.click()
+  expect(await commands()).toEqual([
+    '/usr/local/bin/claude --model sonnet --name "review team"',
+    `'/custom path/claude' --model sonnet --name "review team"`,
+  ])
+})
+
+test('Start gives Codex the Kitty hint without a daemon flag or custom profile', async ({
+  page,
+}) => {
+  const start = page.getByRole('button', { name: 'Start Codex', exact: true })
+  const commands = () => page.evaluate(() => window.terminalInput ?? [])
+  await page.goto(story('agents'))
+  await settingsAgents(page)
+  await expect(start).toBeVisible()
+  expect(await commands()).toEqual([])
+  await start.click()
+  expect(await commands()).toEqual([
+    'env KITTY_WINDOW_ID=0 /Users/dev/.local/bin/codex',
+  ])
+  await configureCodex(page)
+  await start.click()
+  expect(await commands()).toEqual([
+    'env KITTY_WINDOW_ID=0 /Users/dev/.local/bin/codex',
+    'env KITTY_WINDOW_ID=0 /custom/codex',
+  ])
+  expect(await page.evaluate(() => window.startedProfiles ?? [])).toEqual([])
+})
+
+test('plugin notices work with hover and focus and status line changes need consent', async ({
+  page,
+}) => {
+  await page.goto(story('agents'))
+  const settings = page.getByRole('button', { name: 'Settings', exact: true })
+  const tip = page.locator('[data-slot="tooltip-content"][data-open]')
+  await expect(settings.locator('[data-plugin-notice]')).toHaveCount(1)
+  await settings.hover()
+  await expect(tip).toContainText('Pager update needed')
+  await page.mouse.move(800, 400)
+  await tabToControl(page)
+  await settings.focus()
+  await expect(tip).toContainText('Pager update needed')
+  await settingsPlugins(page)
+  const update = page.getByRole('button', { name: 'Codex Pager update needed' })
+  await update.hover()
+  await expect(tip).toContainText('Installed 1.2.1')
+  await page.mouse.move(800, 400)
+  await tabToControl(page)
+  await update.focus()
+  await expect(tip).toContainText('IDE Pager 1.8.1')
+  const enable = page.getByRole('button', { name: 'Enable status line' })
+  await enable.click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('usage claude')
+  // The same dialog as the other confirmations in Settings.
+  await expect(dialog.getByRole('button')).toHaveText(['Cancel', 'Enable'])
+  await page.keyboard.press('Escape')
+  await expect(enable).toBeFocused()
+  await enable.click()
+  await dialog.getByRole('button', { name: 'Enable', exact: true }).click()
+  await page.getByRole('button', { name: 'Remove status line' }).click()
+  await dialog.getByRole('button', { name: 'Remove', exact: true }).click()
+  await expect(enable).toBeVisible()
+  expect(await page.evaluate(() => window.terminalInput ?? [])).toEqual([])
+})
+
+test('an existing Claude status line stays in place and reports show up live', async ({
+  page,
+}) => {
+  await page.goto(story('agents-custom-line'))
+  await settingsPlugins(page)
+  await expect(page.getByText(/usage claude --passthrough/)).toBeVisible()
+  await expect(
+    page.getByRole('button', { name: /^(Enable|Remove) status line/ }),
+  ).toHaveCount(0)
+  await expect(page.getByText('No report received')).toBeVisible()
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event('example-status-line')),
+  )
+  await expect(page.getByText(/^Last report/)).toBeVisible()
+  expect(await page.evaluate(() => window.terminalInput ?? [])).toEqual([])
+})
+
+test('only bundled commands run in a new terminal', async ({ page }) => {
+  const commands = () => page.evaluate(() => window.terminalInput ?? [])
+  await page.goto(story('agents'))
+  await settingsPlugins(page)
+  const install = page.getByRole('button', {
+    name: 'Install Pager for Claude Code',
+  })
+  const uninstall = page.getByRole('button', {
+    name: 'Uninstall Pager for Codex',
+  })
+  await expect(page.getByRole('button', { name: /Pager for/ })).toHaveCount(3)
+  await expect(install).toHaveText('Install')
+  await expect(uninstall).toHaveText('Uninstall')
+  await expect(page.getByText('1.2.1', { exact: true })).toBeVisible()
+  await expect(
+    page.getByRole('button', { name: 'Uninstall Pager for Antigravity' }),
+  ).toBeDisabled()
+  expect(await commands()).toEqual([])
+  await install.click()
+  await uninstall.click()
+  expect(await commands()).toEqual([
+    'vv plugin install claude',
+    'vv plugin uninstall codex',
+  ])
+  expect(await page.evaluate(() => window.startedProfiles ?? [])).toEqual([])
+  await configureCodex(page)
+  await page.getByRole('button', { name: 'Plugins', exact: true }).click()
+  await expect(uninstall).toBeDisabled()
+  await expect(install).toBeEnabled()
+  expect(await commands()).toHaveLength(2)
+})
+
+test('legacy uninstall and new installs use the bundled CLI', async ({
+  page,
+}) => {
+  await page.goto(story('agents-plugins'))
+  await settingsPlugins(page)
+  // An install under the old name shows only as an update.
+  await expect(
+    page.getByRole('button', { name: 'Claude Code Pager update needed' }),
+  ).toBeVisible()
+  await expect(page.getByText('1.1.0', { exact: true })).toBeVisible()
+  await page
+    .getByRole('button', { name: 'Uninstall Pager for Claude Code' })
+    .click()
+  await page
+    .getByRole('button', { name: 'Install Pager for Codex', exact: true })
+    .click()
+  await page
+    .getByRole('button', {
+      name: 'Install Pager for Antigravity',
+      exact: true,
+    })
+    .click()
+  expect(await page.evaluate(() => window.terminalInput)).toEqual([
+    'vv plugin uninstall claude',
+    'vv plugin install codex',
+    'vv plugin install agy',
+  ])
+  // The CLI changed its registration while the shell remained open.
+  await expect(
+    page.getByRole('button', { name: 'Uninstall Pager for Codex' }),
+  ).toBeVisible()
+  await expect(
+    page.getByRole('button', {
+      name: 'Install Pager for Codex',
+      exact: true,
+    }),
+  ).toHaveCount(0)
+  expect(await page.evaluate(() => window.terminalInput)).toHaveLength(3)
+})
+
+test('an incompatible plugin cannot launch an installer or block removal', async ({
+  page,
+}) => {
+  await page.goto(story('agents-incompatible'))
+  await settingsPlugins(page)
+  const install = page.getByRole('button', {
+    name: 'Install Pager for Antigravity',
+  })
+  const warning = page.getByRole('button', {
+    name: 'Antigravity Pager warning',
+  })
+  const message =
+    'Pager 1.7.1 requires engine 0.15.0 or later. Update vvorkflow (current engine 0.14.0).'
+  const tooltip = page.locator('[data-slot="tooltip-content"]')
+  await expect(warning).toHaveCount(0)
+  await install.click()
+  await expect(warning).toBeVisible()
+  await expect(tooltip).toBeHidden()
+  await expect(
+    page.getByRole('group', { name: 'Pager settings' }).getByRole('alert'),
+  ).toHaveText(message)
+  await expect(install.locator('..')).not.toContainText(message)
+  await warning.hover()
+  await expect(tooltip).toHaveText(message)
+  await page.mouse.move(800, 400)
+  await page.getByRole('button', { name: 'Refresh plugins' }).focus()
+  await tabToControl(page, true)
+  await expect(warning).toBeFocused()
+  await expect(tooltip).toHaveText(message)
+  await page.keyboard.press('Escape')
+  await expect(tooltip).toBeHidden()
+  await expect(install).toBeEnabled()
+  expect(await page.evaluate(() => window.terminalInput ?? [])).toEqual([])
+  await page
+    .getByRole('button', { name: 'Uninstall Pager for Claude Code' })
+    .click()
+  expect(await page.evaluate(() => window.terminalInput)).toEqual([
+    'vv plugin uninstall claude',
+  ])
+})
+
+test('switch to the IDE version keeps removal available and launches only the bundled CLI', async ({
+  page,
+}) => {
+  await page.goto(story('agents'))
+  await settingsPlugins(page)
+  const switchSource = page.getByRole('button', {
+    name: 'Use 1.8.1 for Codex',
+  })
+  await expect(switchSource).toBeEnabled()
+  await switchSource.click()
+  expect(await page.evaluate(() => window.terminalInput)).toEqual([
+    'vv plugin install codex',
+  ])
+  await expect(
+    page.getByRole('button', { name: 'Uninstall Pager for Codex' }),
+  ).toBeEnabled()
+})
+
+test('Pager keeps the Codex approval notice until hooks/list confirms approval', async ({
+  page,
+}) => {
+  await page.goto(story('agents-pager'))
+  const settings = page.getByRole('button', { name: 'Settings', exact: true })
+  const dot = settings.locator('[data-plugin-notice]')
+  const tip = page.locator('[data-slot="tooltip-content"][data-open]')
+  await expect(dot).toHaveCount(1)
+  await settings.hover()
+  await expect(tip).toContainText('/hooks in Codex')
+  await page.mouse.move(800, 400)
+  await tabToControl(page)
+  await settings.focus()
+  await expect(tip).toContainText('six vpager hooks')
+  await settingsPlugins(page)
+  const icon = page.getByRole('button', { name: 'Codex Pager status' })
+  await icon.hover()
+  await expect(tip).toContainText('/hooks in Codex')
+  await page.mouse.move(800, 400)
+  await tabToControl(page)
+  await icon.focus()
+  await expect(tip).toContainText('six vpager hooks')
+  await page.evaluate(() =>
+    document.documentElement.setAttribute('data-approved', ''),
+  )
+  await page.getByRole('button', { name: 'Refresh plugins' }).click()
+  await expect(icon).toHaveCount(0)
+  await expect(dot).toHaveCount(0)
+  expect(await page.evaluate(() => window.terminalInput ?? [])).toEqual([])
+})
+
+test('Pager restart notices list only sessions from before a change in every window', async ({
+  page,
+  context,
+}) => {
+  const other = await context.newPage()
+  const views = [page, other]
+  // Both windows read the same engine, so give them the same state.
+  const engine = (values: { runs?: string; pager?: string }) =>
+    Promise.all(
+      views.map((view) =>
+        view.evaluate((values) => {
+          Object.assign(document.documentElement.dataset, values)
+          window.dispatchEvent(new Event('example-runs'))
+        }, values),
+      ),
+    )
+  const dot = (view: Page) =>
+    view
+      .getByRole('button', { name: 'Settings', exact: true })
+      .locator('[data-plugin-notice]')
+  const icon = page.getByRole('button', { name: 'Codex Pager status' })
+  const tip = page.locator('[data-slot="tooltip-content"][data-open]')
+  const refresh = page.getByRole('button', { name: 'Refresh plugins' })
+  await page.goto(story('agents-pager-restart'))
+  await settingsPlugins(page)
+  await other.goto(story('agents-pager-restart'))
+  await expect(other.getByRole('tab', { name: 'Agents' })).toBeVisible()
+  await engine({ runs: 'aaaaaaaa-run' })
+  await refresh.click()
+  await expect(icon).toHaveCount(0)
+  await expect(dot(page)).toHaveCount(0)
+
+  await engine({ pager: '1.8.2' })
+  await refresh.click()
+  await expect(dot(page)).toHaveCount(1)
+  await expect(dot(other)).toHaveCount(1)
+  await engine({ runs: 'aaaaaaaa-run bbbbbbbb-run' })
+  await refresh.click()
+  await icon.hover()
+  await expect(tip).toContainText('Restart sessions aaaaaaaa.')
+  await expect(tip).not.toContainText('bbbbbbbb')
+
+  await engine({ runs: 'bbbbbbbb-run' })
+  await refresh.click()
+  await expect(dot(page)).toHaveCount(0)
+  await expect(dot(other)).toHaveCount(0)
+  await other.close()
+})
+
+test('Pager waits for Settings or Plugins to open before rechecking idle approval', async ({
+  page,
+}) => {
+  await page.clock.install()
+  await page.goto(story('agents-pager'))
+  const settings = page.getByRole('button', { name: 'Settings', exact: true })
+  const dot = settings.locator('[data-plugin-notice]')
+  await settings.hover()
+  await expect(
+    page.locator('[data-slot="tooltip-content"][data-open]'),
+  ).toContainText('/hooks in Codex')
+  await page.evaluate(() =>
+    document.documentElement.setAttribute('data-approved', ''),
+  )
+  await page.clock.fastForward(65_000)
+  await expect(dot).toHaveCount(1)
+  await settings.click()
+  await expect(dot).toHaveCount(0)
+  await page.evaluate(() =>
+    document.documentElement.removeAttribute('data-approved'),
+  )
+  await page.getByRole('button', { name: 'Plugins', exact: true }).click()
+  await expect(
+    page.getByRole('button', { name: 'Codex Pager status' }),
+  ).toBeVisible()
+  await expect(dot).toHaveCount(1)
 })

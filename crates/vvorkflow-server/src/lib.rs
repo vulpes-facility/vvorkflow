@@ -5,8 +5,10 @@
 
 mod client;
 mod direct;
+#[cfg(any(unix, feature = "host"))]
+mod secret;
 
-pub use client::{EngineClient, STREAM_LIMIT};
+pub use client::{EngineClient, STREAM_LIMIT, StreamSink};
 pub use direct::{Device, DirectClient, Pair, Prompt, direct_address, validate_certificate};
 #[cfg(feature = "host")]
 pub mod agent_tools;
@@ -24,6 +26,8 @@ mod remote;
 mod router;
 #[cfg(feature = "host")]
 pub use direct::{DirectListener, Permission, Permissions, access};
+#[cfg(all(windows, feature = "host"))]
+pub use endpoint::server_process;
 #[cfg(feature = "host")]
 pub use endpoint::{ClientStream, Endpoint, Listener, ServerStream};
 #[cfg(feature = "host")]

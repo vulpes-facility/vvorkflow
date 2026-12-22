@@ -5,6 +5,7 @@ use super::*;
 use crate::Endpoint;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::{OnceLock, mpsc};
 use vvorkflow_engine::session::{Session, Sessions};
 
 #[derive(Serialize, Deserialize)]
@@ -13,6 +14,13 @@ pub(super) struct Scope {
     pub workspace: Option<String>,
     pub terminal: Option<String>,
     pub processes: Vec<u32>,
+    /// The harness started this conversation with `/clear`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cleared: bool,
+    /// The harness resumed this conversation in a running session or a new
+    /// one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub resumed: bool,
 }
 
 fn path(endpoint: &Endpoint, agent: Agent, native: Uuid) -> std::io::Result<PathBuf> {
@@ -30,21 +38,160 @@ pub(super) fn key(agent: Agent, native: Uuid) -> Result<Uuid, String> {
     Uuid::from_slice(&bytes).map_err(|_| "Invalid local mail credential.".into())
 }
 
-pub(super) fn issue(
+/// Stores the local mail credential of a conversation and returns its path.
+pub(super) fn store(
     endpoint: &Endpoint,
     agent: Agent,
     native: Uuid,
     key: Uuid,
-) -> std::io::Result<tempfile::TempPath> {
+) -> std::io::Result<PathBuf> {
     let file = path(endpoint, agent, native)?;
     let mut temp = tempfile::NamedTempFile::new_in(endpoint.folder())?;
     temp.write_all(key.as_bytes())?;
     temp.persist(&file)?;
-    tempfile::TempPath::try_from_path(file)
+    Ok(file)
+}
+
+/// The answer of a write of the credential files.
+pub(super) type Written = oneshot::Receiver<std::io::Result<()>>;
+
+type Job = Box<dyn FnOnce() + Send>;
+
+/// Runs `job` on the thread of the credential files, or here if that thread
+/// could not start.
+fn run(jobs: Option<&mpsc::Sender<Job>>, job: Job) {
+    let Some(jobs) = jobs else {
+        return job();
+    };
+    if let Err(mpsc::SendError(job)) = jobs.send(job) {
+        job();
+    }
+}
+
+/// The thread of the files of the local mail credentials. It writes and
+/// removes them in the order of the requests. The lock of the mailbox only
+/// queues a request, so no mail command waits for the disk, and the removal
+/// for an ended run never deletes the file of a later run of the same
+/// conversation.
+#[derive(Default)]
+pub(super) struct Credentials(OnceLock<Option<Thread>>);
+
+struct Thread {
+    jobs: mpsc::Sender<Job>,
+    handle: std::thread::JoinHandle<()>,
+}
+
+impl Credentials {
+    fn jobs(&self) -> Option<&mpsc::Sender<Job>> {
+        let thread = self.0.get_or_init(|| {
+            let (jobs, queue) = mpsc::channel::<Job>();
+            std::thread::Builder::new()
+                .name("mail credentials".into())
+                .spawn(move || queue.into_iter().for_each(|job| job()))
+                .map_err(|e| eprintln!("Mail credentials: {e}"))
+                .ok()
+                .map(|handle| Thread { jobs, handle })
+        });
+        thread.as_ref().map(|thread| &thread.jobs)
+    }
+
+    /// Queues the write of the credential of a conversation. The answer
+    /// comes when the file is written.
+    pub(super) fn issue(
+        &self,
+        endpoint: &Endpoint,
+        agent: Agent,
+        native: Uuid,
+        key: Uuid,
+    ) -> (Credential, Written) {
+        let (answer, answered) = oneshot::channel();
+        let target = endpoint.clone();
+        let jobs = self.jobs();
+        run(
+            jobs,
+            Box::new(move || {
+                let _ = answer.send(store(&target, agent, native, key).map(drop));
+            }),
+        );
+        let credential = Credential {
+            endpoint: endpoint.clone(),
+            agent,
+            native,
+            jobs: jobs.cloned(),
+        };
+        (credential, answered)
+    }
+
+    /// Gives `value` back when the earlier writes and removals are done.
+    pub(super) fn after<T: Send + 'static>(&self, value: T) -> oneshot::Receiver<T> {
+        let (answer, answered) = oneshot::channel();
+        run(
+            self.jobs(),
+            Box::new(move || {
+                let _ = answer.send(value);
+            }),
+        );
+        answered
+    }
+
+    /// Holds the writes and removals that come later, as a disk that does
+    /// not answer does. They go on when the sender drops.
+    #[cfg(test)]
+    pub(super) fn hold(&self) -> mpsc::Sender<()> {
+        let (release, held) = mpsc::channel::<()>();
+        run(
+            self.jobs(),
+            Box::new(move || {
+                let _ = held.recv();
+            }),
+        );
+        release
+    }
+}
+
+impl Drop for Credentials {
+    // The removals reach the disk before the engine stops.
+    fn drop(&mut self) {
+        if let Some(Some(Thread { jobs, handle })) = self.0.take() {
+            drop(jobs);
+            let _ = handle.join();
+        }
+    }
+}
+
+/// The credential file of a run, which goes away with the run.
+pub(super) struct Credential {
+    endpoint: Endpoint,
+    agent: Agent,
+    native: Uuid,
+    jobs: Option<mpsc::Sender<Job>>,
+}
+
+impl Drop for Credential {
+    fn drop(&mut self) {
+        let (endpoint, agent, native) = (self.endpoint.clone(), self.agent, self.native);
+        // A file that stays gets one line in the log, with its name and not
+        // its key. The next start of the engine removes it
+        // (`clear_stale_credentials`).
+        let remove = Box::new(move || {
+            let file = match path(&endpoint, agent, native) {
+                Ok(file) => file,
+                Err(e) => return eprintln!("Mail credentials: cannot check their folder: {e}"),
+            };
+            if let Err(e) = std::fs::remove_file(&file)
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                let name = file.file_name().unwrap_or_default().to_string_lossy();
+                eprintln!("Mail credentials: cannot remove {name}: {e}");
+            }
+        });
+        run(self.jobs.as_ref(), remove);
+    }
 }
 
 // The engine holds this version's endpoint lock before calling this.
-// A crash bypasses TempPath::drop. Leave every other version's files alone.
+// A crash skips the removal of each credential file. Leave every other
+// version's files alone.
 pub(crate) fn clear_stale_credentials(endpoint: &Endpoint) -> std::io::Result<()> {
     let prefix = format!("{}-mail-", endpoint.name());
     for entry in std::fs::read_dir(endpoint.check()?)? {
@@ -74,6 +221,9 @@ pub(super) struct Workspace {
     client: u64,
     end: Arc<Notify>,
     exact: bool,
+    captured: bool,
+    cleared: bool,
+    resumed: bool,
 }
 
 impl Workspace {
@@ -86,6 +236,26 @@ impl Workspace {
             [only] => Some(only.id()),
             _ => None,
         }
+    }
+
+    pub(super) fn terminals(&self) -> Vec<&str> {
+        self.sessions.iter().map(|s| s.id()).collect()
+    }
+
+    /// The terminal that the caller's own processes identified. A selected
+    /// terminal or a folder match is not proof.
+    pub(super) fn verified(&self) -> Option<&str> {
+        self.terminal().filter(|_| self.captured)
+    }
+
+    pub(super) fn cleared(&self) -> bool {
+        self.cleared
+    }
+
+    /// The registration continues a Claude Code session in another
+    /// conversation: the SessionStart of a `/clear` or a resume.
+    pub(super) fn continues(&self) -> bool {
+        self.cleared || self.resumed
     }
 
     // A detached hook can register before an invocation from the real terminal.
@@ -134,6 +304,9 @@ pub(super) fn calling_terminal(
 }
 
 pub(super) const MISSING: &str = "Open a vvorkflow workspace terminal in this folder first.";
+/// A caller in a terminal that the bound conversation does not use.
+pub(super) const OTHER_TERMINAL: &str =
+    "The inferred conversation belongs to another terminal. Check vv help agent.";
 fn resolve(sessions: &Sessions, scope: Scope, client: u64) -> Result<Workspace, String> {
     if !scope.cwd.is_absolute() {
         return Err(MISSING.into());
@@ -191,6 +364,9 @@ fn resolve(sessions: &Sessions, scope: Scope, client: u64) -> Result<Workspace, 
         client,
         end: Arc::new(Notify::new()),
         exact: target.is_some(),
+        captured: caller.is_some(),
+        cleared: scope.cleared,
+        resumed: scope.resumed,
     };
     for id in ids {
         let Ok(session) = sessions.get(&id) else {
@@ -239,19 +415,36 @@ pub(super) async fn join<S: AsyncRead + AsyncWrite + Unpin>(
     let monitor = monitor.filter(|key| {
         agent == Agent::Claude && workspace.sessions.iter().any(|s| s.admits_mailbox(*key))
     });
+    // The history files are read on their thread, never under the lock of
+    // the mailbox.
+    let saved = shared
+        .mail
+        .history
+        .saved(address, agent, workspace.key.clone());
+    let saved = saved.await.ok().flatten();
     let end = workspace.end.clone();
     let key = Uuid::new_v4();
-    let (id, rx) = shared.mail.register(
+    let (id, rx, written) = shared.mail.register(
         workspace.key.clone(),
         agent,
         (key, native),
         Some((&shared.endpoint, workspace, address)),
         monitor,
+        saved,
     )?;
+    // The answer goes after the credential file of the conversation.
+    let kept = match written {
+        Some(written) => matches!(written.await, Ok(Ok(()))),
+        None => true,
+    };
     let Some(rx) = rx else {
         write(ws, Response::Data(json!({"id":address,"existing":true}))).await;
         return Ok(());
     };
+    if !kept {
+        shared.mail.unregister(&mut shared.mail.members(), id);
+        return Err("Cannot keep the local mail credential.".into());
+    }
     if write(ws, Response::Data(json!({"id":address}))).await {
         let closed = async {
             loop {
@@ -272,4 +465,430 @@ pub(super) async fn join<S: AsyncRead + AsyncWrite + Unpin>(
     }
     shared.mail.unregister(&mut shared.mail.members(), id);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type Registration = (Uuid, Uuid, (Agent, Uuid, Uuid), watch::Receiver<Signal>);
+
+    /// A new registration of a Claude Code conversation in `alpha`, and the
+    /// answer of its credential file.
+    fn start(mail: &Mail, ep: &Endpoint, native: Uuid) -> (Registration, Written) {
+        let workspace = Workspace {
+            key: "alpha".into(),
+            sessions: vec![],
+            client: 1,
+            end: Arc::new(Notify::new()),
+            exact: true,
+            captured: false,
+            cleared: false,
+            resumed: false,
+        };
+        let address = identity::address(ep, Agent::Claude, native).unwrap();
+        let key = Uuid::new_v4();
+        let saved = mail.history.saved(address, Agent::Claude, "alpha".into());
+        let saved = saved.blocking_recv().ok().flatten();
+        let (run, rx, written) = mail
+            .register(
+                "alpha".into(),
+                Agent::Claude,
+                (key, native),
+                Some((ep, workspace, address)),
+                None,
+                saved,
+            )
+            .unwrap();
+        let access = (Agent::Claude, key, native);
+        ((address, run, access, rx.unwrap()), written.unwrap())
+    }
+
+    fn register(mail: &Mail, ep: &Endpoint, native: Uuid) -> Registration {
+        let (registration, written) = start(mail, ep, native);
+        written.blocking_recv().unwrap().unwrap();
+        registration
+    }
+
+    fn endpoint() -> (tempfile::TempDir, Endpoint) {
+        let root = tempfile::tempdir().unwrap();
+        let endpoint = Endpoint::in_folder(root.path().join("private"));
+        endpoint.prepare().unwrap();
+        (root, endpoint)
+    }
+
+    // The lock of the mailbox guards memory only. A registration MUST answer
+    // while the disk of the credential files does not, and the answer of its
+    // file MUST come when the disk goes on.
+    #[test]
+    fn a_registration_answers_while_the_credential_disk_does_not() {
+        let (_root, endpoint) = endpoint();
+        let mail = Mail::default();
+        let native = Uuid::new_v4();
+        let file = path(&endpoint, Agent::Claude, native).unwrap();
+        let disk = mail.credentials.hold();
+        let ((_, _, (_, key, _), _), written) = start(&mail, &endpoint, native);
+        assert!(
+            !file.exists(),
+            "the registration waited for its credential file"
+        );
+        assert!(mail.runs.try_lock().is_ok());
+        drop(disk);
+        written.blocking_recv().unwrap().unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), key.as_bytes());
+    }
+
+    // An explicit unregister MUST answer after its credential file is gone,
+    // also while the disk of the credential files does not answer. The run
+    // ends at once, and the lock of the mailbox stays free.
+    #[test]
+    fn an_unregister_answers_after_its_credential_file_is_gone() {
+        let (_root, endpoint) = endpoint();
+        let mail = Mail::default();
+        let native = Uuid::new_v4();
+        let file = path(&endpoint, Agent::Claude, native).unwrap();
+        let (_, _, (agent, key, _), _) = register(&mail, &endpoint, native);
+        assert!(file.exists());
+        let disk = mail.credentials.hold();
+        let answer = mail.plugin(agent, key, native, None, None).unwrap();
+        assert!(mail.runs.try_lock().unwrap().is_empty());
+        let Answer::Later(mut answer) = answer else {
+            panic!("the unregister answered before its credential file was gone");
+        };
+        assert!(
+            answer.try_recv().is_err(),
+            "the answer came before the disk"
+        );
+        drop(disk);
+        assert_eq!(answer.blocking_recv().unwrap(), Ok(Value::Null));
+        assert!(
+            !file.exists(),
+            "the unregister answered before its credential file was gone"
+        );
+    }
+
+    // An unregister of a run that already ended, as when the end of its
+    // owner races an explicit unregister, MUST also answer after the earlier
+    // work on the credential files.
+    #[test]
+    fn a_repeated_unregister_answers_after_the_earlier_removal() {
+        let (_root, endpoint) = endpoint();
+        let mail = Mail::default();
+        let native = Uuid::new_v4();
+        let file = path(&endpoint, Agent::Claude, native).unwrap();
+        let (_, _, (agent, key, _), _) = register(&mail, &endpoint, native);
+        let disk = mail.credentials.hold();
+        let first = mail.plugin(agent, key, native, None, None).unwrap();
+        let second = mail.plugin(agent, key, native, None, None).unwrap();
+        let (Answer::Later(first), Answer::Later(second)) = (first, second) else {
+            panic!("an unregister answered before its credential file was gone");
+        };
+        drop(disk);
+        for answer in [first, second] {
+            assert_eq!(answer.blocking_recv().unwrap(), Ok(Value::Null));
+            assert!(!file.exists());
+        }
+    }
+
+    // The credential files of a conversation change in the order of its runs,
+    // so the removal for an ended run never deletes the file of the next run.
+    #[test]
+    fn the_credential_file_of_a_conversation_follows_the_order_of_its_runs() {
+        let (_root, endpoint) = endpoint();
+        let mail = Mail::default();
+        let native = Uuid::new_v4();
+        let file = path(&endpoint, Agent::Claude, native).unwrap();
+        let disk = mail.credentials.hold();
+        let ((_, first, _, _), _) = start(&mail, &endpoint, native);
+        mail.unregister(&mut mail.members(), first);
+        let ((_, second, (_, key, _), _), written) = start(&mail, &endpoint, native);
+        drop(disk);
+        written.blocking_recv().unwrap().unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), key.as_bytes());
+        mail.unregister(&mut mail.members(), second);
+        drop(mail);
+        assert!(
+            !file.exists(),
+            "the file of the last run stays after the run"
+        );
+    }
+
+    fn send(mail: &Mail, to: Uuid, key: &str) -> Result<Answer, &'static str> {
+        let (_, sender, _) = mail.join("other".into(), Agent::Agy);
+        mail.call(
+            sender,
+            Command::Send {
+                target: Target::Agent(to.to_string()),
+                key: key.into(),
+                body: "private body".into(),
+            },
+        )
+    }
+
+    fn inbox(mail: &Mail, access: (Agent, Uuid, Uuid)) -> Vec<Value> {
+        let Answer::Once(Value::Array(items)) = mail.call(access, Command::Inbox).unwrap() else {
+            panic!()
+        };
+        items
+    }
+
+    #[test]
+    fn the_history_keeps_unacknowledged_mail_and_rooms_across_a_restart_or_handover() {
+        for case in ["restart", "handover", "a day later"] {
+            let root = tempfile::tempdir().unwrap();
+            let endpoint = Endpoint::in_folder(root.path().join("private"));
+            endpoint.prepare().unwrap();
+            let start = 1_800_000_000_000;
+            let now = Arc::new(std::sync::atomic::AtomicU64::new(start));
+            let clock: history::Clock = {
+                let now = Arc::clone(&now);
+                Arc::new(move || now.load(std::sync::atomic::Ordering::SeqCst))
+            };
+            let engine = || Mail::at(root.path().join("history"), clock.clone());
+            let native = Uuid::new_v4();
+            let mut mail = engine();
+            let (address, _, access, _) = register(&mail, &endpoint, native);
+            mail.call(
+                access,
+                Command::Join {
+                    room: "test-team".into(),
+                    description: None,
+                },
+            )
+            .unwrap();
+            send(&mail, address, "test").unwrap();
+            let next = if case == "handover" {
+                endpoint.of_version("9.0.0")
+            } else {
+                endpoint.clone()
+            };
+            if case == "a day later" {
+                now.store(
+                    start + history::DAY_MS + 1,
+                    std::sync::atomic::Ordering::SeqCst,
+                );
+            }
+            // The previous engine ends with its run and its marker.
+            mail = engine();
+            let (same, _, access, rx) = register(&mail, &next, native);
+            assert_eq!(same, address);
+            let items = inbox(&mail, access);
+            let Answer::Once(rooms) = mail.call(access, Command::Rooms(None)).unwrap() else {
+                panic!()
+            };
+            println!(
+                "{case}: notice={} first={} rooms={}",
+                rx.borrow().batch.is_some(),
+                items[0]["event"]
+                    .as_str()
+                    .or(items[0]["body"].as_str())
+                    .unwrap(),
+                rooms["joined"]
+            );
+            assert!(rx.borrow().batch.is_some());
+            if case == "a day later" {
+                assert_eq!(items[0]["event"], "mail.unavailable");
+                assert_eq!(items.len(), 1);
+                assert_eq!(rooms["joined"], json!([]));
+                continue;
+            }
+            assert_eq!(items.len(), 1);
+            assert_eq!(items[0]["body"], "private body");
+            assert_eq!(rooms["joined"], json!(["test-team"]));
+            mail.call(
+                access,
+                Command::Ack(items[0]["id"].as_str().unwrap().into()),
+            )
+            .unwrap();
+            mail = engine();
+            let (_, _, access, _) = register(&mail, &next, native);
+            assert!(inbox(&mail, access).is_empty());
+            let Answer::Once(rooms) = mail.call(access, Command::Rooms(None)).unwrap() else {
+                panic!()
+            };
+            assert_eq!(rooms["joined"], json!(["test-team"]));
+        }
+    }
+
+    // A change that the full queue of the history cannot take, as when its
+    // disk does not answer, never holds the send. It leaves a gap that the
+    // audit shows, and a recipient that lost an unacknowledged letter that
+    // way hears of it at its next registration.
+    #[test]
+    fn a_change_that_the_history_cannot_queue_leaves_a_visible_gap() {
+        let root = tempfile::tempdir().unwrap();
+        let endpoint = Endpoint::in_folder(root.path().join("private"));
+        endpoint.prepare().unwrap();
+        let clock: history::Clock = Arc::new(|| 1_800_000_000_000);
+        let engine = || Mail::at(root.path().join("history"), clock.clone());
+        let native = Uuid::new_v4();
+        let mut mail = engine();
+        let (address, _, _, _) = register(&mail, &endpoint, native);
+        let jam = mail.history.jam();
+        send(&mail, address, "test").unwrap();
+        drop(jam);
+        let runtime = tokio::runtime::Builder::new_current_thread().build();
+        let everything = Default::default();
+        let index = runtime.unwrap().block_on(mail.read_history(&everything));
+        let index = index.unwrap();
+        let ledger = index.agents.iter().find(|l| l.id == address.to_string());
+        let ledger = ledger.expect("the ledger of the recipient keeps its gap");
+        assert_eq!((ledger.unsaved, ledger.lost), (1, true));
+        assert!(index.agents.iter().all(|ledger| ledger.unsaved > 0));
+
+        mail = engine();
+        let (_, _, access, rx) = register(&mail, &endpoint, native);
+        assert!(rx.borrow().batch.is_some());
+        let items = inbox(&mail, access);
+        assert_eq!(items[0]["event"], "mail.unavailable");
+        assert_eq!(items.len(), 1);
+    }
+    // The rooms come back without pending mail too, and with the latest
+    // description.
+    #[test]
+    fn rooms_and_their_descriptions_come_back_after_a_restart() {
+        let root = tempfile::tempdir().unwrap();
+        let endpoint = Endpoint::in_folder(root.path().join("private"));
+        endpoint.prepare().unwrap();
+        let engine = || {
+            let clock: history::Clock = Arc::new(|| 1_800_000_000_000);
+            Mail::at(root.path().join("history"), clock)
+        };
+        for described in [false, true] {
+            let native = Uuid::new_v4();
+            let mail = engine();
+            let (address, _, access, _) = register(&mail, &endpoint, native);
+            let join = Command::Join {
+                room: "test-team".into(),
+                description: None,
+            };
+            mail.call(access, join).unwrap();
+            if described {
+                let describe = Command::Describe {
+                    room: "test-team".into(),
+                    description: "latest".into(),
+                };
+                mail.call(access, describe).unwrap();
+                send(&mail, address, "test").unwrap();
+            }
+            drop(mail);
+            let mail = engine();
+            let (_, _, access, _) = register(&mail, &endpoint, native);
+            let rooms = |room: Option<&str>| {
+                let list = Command::Rooms(room.map(str::to_owned));
+                let Answer::Once(rooms) = mail.call(access, list).unwrap() else {
+                    panic!()
+                };
+                rooms
+            };
+            assert_eq!(rooms(None)["joined"], json!(["test-team"]));
+            let description = if described { "latest" } else { "" };
+            assert_eq!(rooms(Some("test-team"))["description"], description);
+        }
+    }
+
+    #[test]
+    fn mail_is_accepted_while_another_engine_holds_the_marker() {
+        let root = tempfile::tempdir().unwrap();
+        let endpoint = Endpoint::in_folder(root.path().join("private"));
+        endpoint.prepare().unwrap();
+        let native = Uuid::new_v4();
+        // The earlier engine keeps its run, its letter and its locked marker.
+        let earlier = Mail::default();
+        let (address, _, _, _) = register(&earlier, &endpoint, native);
+        assert!(send(&earlier, address, "first").is_ok());
+        let later = Mail::default();
+        let (_, _, access, _) = register(&later, &endpoint.of_version("9.0.0"), native);
+        let refused = send(&later, address, "second").err();
+        let Answer::Once(inbox) = later.call(access, Command::Inbox).unwrap() else {
+            panic!()
+        };
+        println!(
+            "refused={refused:?} inbox={:?}",
+            inbox
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|item| item["event"].as_str().or(item["body"].as_str()))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(refused, None);
+        assert_eq!(inbox[0]["event"], "mail.unavailable");
+        assert_eq!(inbox[1]["body"], "private body");
+    }
+
+    #[test]
+    fn missing_mail_after_restart_handover_or_eviction_is_visible() {
+        let mut warned = 0;
+        for case in ["restart", "handover", "eviction"] {
+            let root = tempfile::tempdir().unwrap();
+            let endpoint = Endpoint::in_folder(root.path().join("private"));
+            endpoint.prepare().unwrap();
+            let native = Uuid::new_v4();
+            let mut mail = Mail::default();
+            let (address, id, access, _) = register(&mail, &endpoint, native);
+            mail.call(
+                access,
+                Command::Join {
+                    room: "test-team".into(),
+                    description: None,
+                },
+            )
+            .unwrap();
+            send(&mail, address, "test").unwrap();
+            let next = if case == "handover" {
+                endpoint.of_version("9.0.0")
+            } else {
+                endpoint.clone()
+            };
+            if case == "eviction" {
+                mail.unregister(&mut mail.members(), id);
+                for _ in 0..64 {
+                    let (other, access, _) = mail.join("alpha".into(), Agent::Agy);
+                    mail.call(
+                        access,
+                        Command::Join {
+                            room: "other-room".into(),
+                            description: None,
+                        },
+                    )
+                    .unwrap();
+                    mail.unregister(&mut mail.members(), other);
+                }
+            } else {
+                mail = Mail::default();
+            }
+            let (same, new, access, rx) = register(&mail, &next, native);
+            let Answer::Once(inbox) = mail.call(access, Command::Inbox).unwrap() else {
+                panic!()
+            };
+            let Answer::Once(rooms) = mail.call(access, Command::Rooms(None)).unwrap() else {
+                panic!()
+            };
+            let notice = rx.borrow().batch.is_some();
+            println!(
+                "{case} same_public_id={} joined={} notice={notice} event={} warning={}",
+                address == same,
+                rooms["joined"],
+                inbox[0]["event"],
+                inbox[0]["warning"]
+            );
+            assert_ne!(id, new);
+            assert_eq!(same, address);
+            if notice && inbox[0]["event"] == "mail.unavailable" {
+                warned += 1;
+                mail.call(
+                    access,
+                    Command::Ack(inbox[0]["id"].as_str().unwrap().into()),
+                )
+                .unwrap();
+                mail = Mail::default();
+                let (_, _, access, _) = register(&mail, &next, native);
+                assert!(
+                    matches!(mail.call(access,Command::Inbox),Ok(Answer::Once(v)) if v==json!([]))
+                );
+            }
+        }
+        assert_eq!(warned, 3);
+    }
 }

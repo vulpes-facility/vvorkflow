@@ -2,8 +2,7 @@
 //! shared with the user. Never match a submission by its text alone.
 use super::{NOTICE, QUEUE_TIMEOUT, Response, Socket};
 use crate::agent_tools::{
-    background,
-    codex::{Error, Server},
+    codex::{self, Error, Server},
     program,
 };
 use serde_json::{Value, json};
@@ -99,14 +98,8 @@ impl Queue {
         if matches!(result, Err(Error::Unsupported)) && needed && self.pending.is_none() {
             // Older CLIs have no submission API. Do not retry an ambiguous
             // write, and never try to remove a notice without its identity.
-            return background(path)
-                .args([
-                    "queue",
-                    "--thread",
-                    &thread.to_string(),
-                    "--message",
-                    NOTICE,
-                ])
+            return codex::command(path, "queue")
+                .args(["--thread", &thread.to_string(), "--message", NOTICE])
                 .stdout(Stdio::null())
                 .status()
                 .await

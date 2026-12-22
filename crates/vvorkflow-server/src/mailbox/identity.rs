@@ -11,11 +11,11 @@ use std::{
     path::PathBuf,
 };
 
-fn directory(endpoint: &Endpoint) -> io::Result<PathBuf> {
+pub(super) fn directory(endpoint: &Endpoint) -> io::Result<PathBuf> {
     // Standalone endpoints (including isolated test engines) have their own
     // private profile. Unix runtime directories may be erased at logout.
     #[cfg(unix)]
-    if Endpoint::of_user().is_ok_and(|user| user.folder() == endpoint.folder()) {
+    if endpoint.is_of_user() {
         let base = dirs::data_local_dir()
             .ok_or_else(|| io::Error::other("Missing local data directory."))?;
         let parent = base.join(crate::PROFILE_DIR);
@@ -74,6 +74,20 @@ pub(super) fn address(endpoint: &Endpoint, agent: Agent, native: Uuid) -> io::Re
     let mut bytes = [0; 16];
     bytes.copy_from_slice(&mac.sign().as_ref()[..16]);
     Ok(uuid::Builder::from_custom_bytes(bytes).into_uuid())
+}
+
+pub(super) fn pending_path(
+    endpoint: &Endpoint,
+    address: Uuid,
+    workspace: &str,
+) -> io::Result<PathBuf> {
+    let mut mac = hmac::Context::with_key(&key(endpoint)?);
+    mac.update(b"vvorkflow/pending/v1\0");
+    mac.update(address.as_bytes());
+    mac.update(workspace.as_bytes());
+    let tag = mac.sign();
+    let digest = Sha256::digest(tag.as_ref());
+    Ok(directory(endpoint)?.join(format!("pending-{digest:x}")))
 }
 
 #[cfg(test)]

@@ -42,8 +42,16 @@ libc = "0.2"
 
 [target."cfg(windows)".dependencies]
 keyring = "4.2.0"
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Console", "Win32_System_Pipes", "Win32_System_Threading"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Pipes", "Win32_System_Threading"] }
 
 [build-dependencies]
 semver = "1.0.28"
 serde_json = "1"
+
+[dev-dependencies]
+# A test moves the clock to a timeout instead of waiting for it.
+tokio = { version = "1.54.1", features = ["test-util"] }
+
+[target."cfg(unix)".dev-dependencies]
+# A test binds a port without SO_REUSEADDR to prove it free.
+socket2 = "0.6"

@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button } from '@/shared/ui'
+import { Button, Checkbox } from '@/shared/ui'
 import type { GitSource } from '../../model/source-control'
+import { errorText } from '@/shared/lib'
 
 interface Props {
   source: GitSource
@@ -64,17 +65,18 @@ function Rows({
     }
     wait(true)
     report('')
-    try {
-      await source.update(tree, staged ? 'unstage' : 'stage', path, revision, [
-        ...ids,
-      ])
-      set(new Set())
-    } catch (e) {
-      report(e instanceof Error ? e.message : String(e))
-    } finally {
-      await client.invalidateQueries({ queryKey: ['git', tree] })
-      wait(false)
-    }
+    await Promise.resolve()
+      .then(() =>
+        source.update(tree, staged ? 'unstage' : 'stage', path, revision, [
+          ...ids,
+        ]),
+      )
+      .then(() => set(new Set()))
+      .catch((e: unknown) => report(errorText(e)))
+      .finally(async () => {
+        await client.invalidateQueries({ queryKey: ['git', tree] })
+        wait(false)
+      })
   }
   if (!groups.length || groups.reduce((n, g) => n + g.rows.length, 0) > 5000)
     return (
@@ -101,9 +103,8 @@ function Rows({
             .map((r) => r.id)
           return (
             <div key={rows[0]?.id} className="min-w-max">
-              <label className="flex cursor-pointer gap-2 bg-hover px-3 py-1">
-                <input
-                  type="checkbox"
+              <label className="flex cursor-pointer items-center gap-2 bg-hover px-3">
+                <Checkbox
                   aria-label={'Select hunk ' + title}
                   disabled={pending}
                   checked={changed.every((id) => ids.has(id))}
@@ -116,14 +117,13 @@ function Rows({
                   <label
                     key={id}
                     className={
-                      'flex cursor-pointer gap-2 px-3 hover:bg-hover ' +
+                      'flex cursor-pointer items-center gap-2 px-3 hover:bg-hover ' +
                       (line.startsWith('+')
                         ? 'text-git-added'
                         : 'text-git-deleted')
                     }
                   >
-                    <input
-                      type="checkbox"
+                    <Checkbox
                       disabled={pending}
                       checked={ids.has(id)}
                       onChange={(e) => toggle([id], e.target.checked)}
@@ -131,7 +131,9 @@ function Rows({
                     {line}
                   </label>
                 ) : (
-                  <div key={id} className="pl-8 text-muted-foreground">
+                  // The text of a context line starts where the text of a
+                  // changed line starts, after its check box.
+                  <div key={id} className="pl-11 text-muted-foreground">
                     {line}
                   </div>
                 ),

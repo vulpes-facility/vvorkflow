@@ -1,4 +1,5 @@
 export { Button, buttonVariants } from './button'
+export { Checkbox } from './checkbox'
 export {
   ContextMenu,
   ContextMenuContent,
@@ -6,6 +7,7 @@ export {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from './context-menu'
+export { closeMenus } from './open-menus'
 export {
   Menubar,
   MenubarContent,
@@ -32,6 +34,15 @@ export { IconButton } from './icon-button'
 export { Input } from './input'
 export { Kbd, KbdGroup } from './kbd'
 export { LogoMark } from './logo'
+export {
+  focusOrigin,
+  Popover,
+  PopoverContent,
+  PopoverDescription,
+  PopoverHeader,
+  PopoverTitle,
+  PopoverTrigger,
+} from './popover'
 export { Shortcut } from './shortcut'
 export {
   ResizableHandle,
@@ -46,3 +57,4 @@ export {
   TooltipTrigger,
 } from './tooltip'
 export { TerminalSurface, type TerminalSurfaceProps } from './terminal-surface'
+export { legacyKeys } from './terminal-keyboard'

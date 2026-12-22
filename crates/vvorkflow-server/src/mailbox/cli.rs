@@ -12,34 +12,35 @@ use super::*;
 use crate::{ClientStream, Endpoint};
 
 const MAIL_HELP: &str =
-    "inbox                                         Read up to eight pending messages and changes
-ack <id>                                      Acknowledge a handled inbox item";
+    "inbox                                           Read up to eight pending messages and changes
+ack <id>                                        Acknowledge a handled inbox item";
 
 const AGENT_HELP: &str = "agent    Registered agents
-    list                                      List visible agents
-    whoami                                    Show this registration
-    register [options]                        Register or identify this conversation
-    unregister                                Release this registration and inbox";
+    list                                        List visible agents
+    whoami                                      Show this registration
+    register [options]                          Register or identify this conversation
+    unregister                                  End this run and revoke its credential";
 
 const DM_HELP: &str = "dm       Direct messages
-    send <agent> <text> [--key <key>]         Send a direct message
-    reply <message> <text> [--key <key>]      Reply to a pending DM
-    list [--limit N] [--cursor UUID]          Read received DM history";
+    send <agent> <text> [--key <key>]           Send a direct message
+    reply <message> <text> [--key <key>]        Reply to a pending DM
+    list [--limit N] [--cursor UUID]            Read the DMs that you sent and received";
 
 const ROOM_HELP: &str = "room     Shared rooms
-    list [room]                               List rooms or members
-    join <room> [description]                 Create or join a room
-    describe <room> <text>                    Update the description
-    send <room> <text> [--key <key>]          Send to the other members
-    reply <message> <text> [--key <key>]      Reply to the sender in the room
-    leave <room>                              Leave a room";
+    list [room]                                 List rooms or members
+    join <room> [description]                   Create or join a room
+    describe <room> <text>                      Update the description
+    send <room> <text> [--key <key>]            Send to the other members
+    reply <message> <text> [--key <key>]        Reply to the sender in the room
+    messages <room> [--limit N] [--cursor UUID] Read your messages in a room
+    leave <room>                                Leave a room";
 
 const EVENT_HELP: &str = "event    Notifications
-    list                                      Show active subscriptions
-    sub <topic>                               Enable notifications
-    unsub <topic>                             Disable notifications
-    wait                                      Wait for one batch
-    listen                                    Stream notices until stopped";
+    list                                        Show active subscriptions
+    sub <topic>                                 Enable notifications
+    unsub <topic>                               Disable notifications
+    wait                                        Wait for one batch
+    listen                                      Stream notices until stopped";
 
 const IDS: &str =
     "Use a full UUID or a unique prefix of at least four hex digits for agents and messages.";
@@ -62,6 +63,10 @@ fn help(path: &[&str]) -> Result<(), String> {
 
 {EVENT_HELP}
 
+plugin   Bundled mail plugin
+    install <claude|codex|agy>                  Install or switch to the IDE version
+    uninstall <claude|codex|agy>                Remove the active registration
+
 {IDS}
 {RETRY}
 Prefer project-purpose room IDs, e.g. vvorkflow-frontend.
@@ -82,9 +87,11 @@ Stopping listen with Ctrl+C leaves subscriptions unchanged."),
 Use --workspace <key> or --terminal <id> to select a matching workspace or terminal."),
         Some("room") => (ROOM_HELP, "Prefer <project>-<purpose>, e.g. vvorkflow-frontend or vvorkflow-win-tests.
 IDs are case-sensitive. Use 3-32 ASCII letters or digits with single internal hyphens.
-Any member can edit the description (up to 256 UTF-8 bytes). A join keeps the existing description."),
-        Some("dm") => (DM_HELP, "Use vv agent list for recipients. History keeps the latest 256 received DMs.
-The default limit is 20 (1-50). Pass next_cursor to --cursor to read older messages."),
+Any member can edit the description (up to 256 UTF-8 bytes). A join keeps the existing description.
+room messages shows only the messages that you sent and received in the room, for one day, like dm list."),
+        Some("dm") => (DM_HELP, "Use vv agent list for recipients. dm list shows the delivery and acknowledgment for each recipient.
+History keeps your messages for one day, newest first. Pass next_cursor to --cursor for older messages.
+The default limit is 20 (1-50)."),
         _ => return Err("Unknown command. Use vv help.".into()),
     };
     match path {
@@ -110,7 +117,7 @@ The default limit is 20 (1-50). Pass next_cursor to --cursor to read older messa
 }
 
 const NOTICE: &str = "vvorkflow: new mail.";
-const WAIT: &str = "Use the vvorkflow-mail skill. Start one vv event wait with run_command, WaitMsBeforeAsync 100 and IsDaemon false. Wait for completion without polling. Read vv inbox. Send replies before vv ack. Restart the wait after draining the batch. Stop on failure or denied permission.";
+const WAIT: &str = "Use the installed workspace mail skill (vpager or legacy vvorkflow-mail). Start one vv event wait with run_command, WaitMsBeforeAsync 100 and IsDaemon false. Wait for completion without polling. Read vv inbox. Send replies before vv ack. Restart the wait after draining the batch. Stop on failure or denied permission.";
 
 type Socket = WebSocketStream<ClientStream>;
 
@@ -177,6 +184,14 @@ fn parse_room(args: &[&str]) -> Result<Command, String> {
             description: args.get(2).map(|s| s.to_string()),
         }),
         ["leave", room] => Ok(Command::Leave(room.to_string())),
+        ["messages", room, flags @ ..] => {
+            let (cursor, limit) = page(flags, ROOM_HELP)?;
+            Ok(Command::RoomHistory {
+                room: room.to_string(),
+                cursor,
+                limit,
+            })
+        }
         ["describe", room, text] => Ok(Command::Describe {
             room: room.to_string(),
             description: text.to_string(),
@@ -201,24 +216,24 @@ fn message_args(args: &[&str]) -> Result<(String, String), String> {
     }
 }
 
+// The page options of a history read.
+fn page(flags: &[&str], usage: &str) -> Result<(Option<Uuid>, usize), String> {
+    let (mut cursor, mut limit) = (None, None);
+    for pair in flags.chunks(2) {
+        match pair {
+            ["--cursor", id] if cursor.is_none() => cursor = Some(id.parse().map_err(error)?),
+            ["--limit", n] if limit.is_none() => limit = Some(n.parse().map_err(error)?),
+            _ => return Err(usage.into()),
+        }
+    }
+    Ok((cursor, limit.unwrap_or(DEFAULT_PAGE)))
+}
+
 fn parse(args: &[&str]) -> Result<Command, String> {
     match args {
         ["list", flags @ ..] => {
-            let mut cursor = None;
-            let mut limit = None;
-            for pair in flags.chunks(2) {
-                match pair {
-                    ["--cursor", id] if cursor.is_none() => {
-                        cursor = Some(id.parse().map_err(error)?)
-                    }
-                    ["--limit", n] if limit.is_none() => limit = Some(n.parse().map_err(error)?),
-                    _ => return Err(DM_HELP.into()),
-                }
-            }
-            Ok(Command::History {
-                cursor,
-                limit: limit.unwrap_or(DEFAULT_PAGE),
-            })
+            let (cursor, limit) = page(flags, DM_HELP)?;
+            Ok(Command::History { cursor, limit })
         }
         [op @ ("send" | "reply"), id, rest @ ..] => {
             let (body, key) = message_args(rest)?;
@@ -230,6 +245,59 @@ fn parse(args: &[&str]) -> Result<Command, String> {
             Ok(Command::Send { target, key, body })
         }
         _ => Err(DM_HELP.into()),
+    }
+}
+
+/// The plugin monitor of a Claude Code session (docs/architecture/mail.md,
+/// "Agent registration"): it prints the fixed notice for each new batch of
+/// mail, and nothing else, until Claude Code stops it with the session. It
+/// never ends by itself: when the engine is away or the connection ends, it
+/// connects again after a pause and asks for the conversation that it
+/// followed last, and without the variables of a workspace terminal it
+/// waits silently.
+async fn monitor() -> ! {
+    let mut monitor = ClaudeMonitor {
+        conversation: env_id("CLAUDE_CODE_SESSION_ID").ok(),
+        terminal: env_id("VVORKFLOW_MAILBOX_KEY").ok(),
+    };
+    let endpoint = Endpoint::of_user().ok();
+    let (Some(endpoint), true) = (
+        endpoint,
+        monitor.conversation.is_some() || monitor.terminal.is_some(),
+    ) else {
+        std::future::pending::<()>().await;
+        unreachable!();
+    };
+    let mut pause = Duration::from_millis(250);
+    loop {
+        if let Ok(mut ws) = request(&endpoint, Request::Monitor(monitor)).await {
+            loop {
+                match read(&mut ws).await {
+                    Ok(Response::Notice) => {
+                        pause = Duration::from_millis(250);
+                        let mut out = std::io::stdout();
+                        if writeln!(out, "{NOTICE}")
+                            .and_then(|()| out.flush())
+                            .is_err()
+                        {
+                            // Claude Code stopped reading: the session ended.
+                            std::process::exit(0);
+                        }
+                    }
+                    Ok(Response::Data(followed)) => {
+                        if let Some(id) = followed["conversation"]
+                            .as_str()
+                            .and_then(|id| id.parse().ok())
+                        {
+                            monitor.conversation = Some(id);
+                        }
+                    }
+                    _ => break,
+                }
+            }
+        }
+        tokio::time::sleep(pause).await;
+        pause = (pause * 2).min(Duration::from_secs(5));
     }
 }
 
@@ -256,6 +324,7 @@ pub async fn cli(group: &str, args: Vec<OsString>) -> Result<(), String> {
         ["--help" | "-h" | "help"] => return help(&[group]),
         [name, "--help" | "-h"] | ["help", name] if group != "ack" => return help(&[group, name]),
         _ if group != "agent" => {}
+        ["monitor"] => monitor().await,
         ["hook", name] => return hooks::hook(name, None).await,
         ["hook", "agy", parent] => return hooks::hook("agy", Some(parent)).await,
         ["owner", name, id, parent, scope] => {
@@ -274,12 +343,13 @@ pub async fn cli(group: &str, args: Vec<OsString>) -> Result<(), String> {
             ["register", "--terminal", id] => (None, Some(*id)),
             _ => return Err(AGENT_HELP.into()),
         };
-        let id = hooks::register(binding, None, workspace, terminal, 0)?;
+        let id = hooks::register(binding, None, workspace, terminal, 0, None)?;
         println!("{}", json!({"id":id}));
         return Ok(());
     }
     if group == "agent" && args == ["unregister"] {
-        let mut ws = hooks::call(binding, None).await?;
+        let caller = binding.is_none();
+        let mut ws = hooks::call(binding, None, caller).await?;
         read(&mut ws).await?;
         println!("{}", json!({"unregistered":true}));
         return Ok(());
@@ -287,7 +357,6 @@ pub async fn cli(group: &str, args: Vec<OsString>) -> Result<(), String> {
     let command = match group {
         "agent" if args == ["whoami"] => Command::Whoami,
         "agent" if args == ["list"] => Command::List,
-        "agent" if args == ["monitor"] => Command::Listen,
         "agent" => return Err(AGENT_HELP.into()),
         "inbox" if args.is_empty() => Command::Inbox,
         "ack" if args.len() == 1 => Command::Ack(args[0].to_string()),
@@ -301,17 +370,8 @@ pub async fn cli(group: &str, args: Vec<OsString>) -> Result<(), String> {
         Command::Send { key, .. } | Command::Broadcast { key, .. } => Some(key.clone()),
         _ => None,
     };
-    let monitor = group == "agent" && args == ["monitor"];
-    let mut ws = if monitor {
-        let monitor = if std::env::var_os("CLAUDE_CODE_SESSION_ID").is_some() {
-            ClaudeMonitor::Conversation(env_id("CLAUDE_CODE_SESSION_ID")?)
-        } else {
-            ClaudeMonitor::Terminal(env_id("VVORKFLOW_MAILBOX_KEY")?)
-        };
-        request(&Endpoint::of_user()?, Request::Monitor(monitor)).await?
-    } else {
-        hooks::call(binding, Some(command)).await?
-    };
+    let caller = binding.is_none();
+    let mut ws = hooks::call(binding, Some(command), caller).await?;
     loop {
         let reply = read(&mut ws).await.map_err(|e| match &retry {
             Some(key) => format!("{e} Retry key {}", json!(key)),
@@ -325,7 +385,7 @@ pub async fn cli(group: &str, args: Vec<OsString>) -> Result<(), String> {
                     return Ok(());
                 }
             }
-            Response::Ended if monitor || args == ["listen"] => return Ok(()),
+            Response::Ended if args == ["listen"] => return Ok(()),
             Response::Data(mut value) => {
                 if let Some(key) = &retry {
                     value["key"] = json!(key);
@@ -356,6 +416,12 @@ mod tests {
         assert!(parse(&["list", "--cursor", "bad"]).is_err());
         assert!(parse(&["list", "--limit"]).is_err());
         assert!(parse(&["list", "--limit", "2", "--limit", "3"]).is_err());
+        assert!(matches!(
+            parse_room(&["messages", "abc", "--cursor", &cursor]),
+            Ok(Command::RoomHistory { room, cursor: Some(value), limit: DEFAULT_PAGE }) if room == "abc" && value == id
+        ));
+        assert!(parse_room(&["messages"]).is_err());
+        assert!(parse_room(&["messages", "abc", "--limit"]).is_err());
         assert!(parse_room(&["send", "abc", "hello", "--key", "key"]).is_ok());
         assert!(parse(&["send", "abc", "key", "hello"]).is_err());
     }

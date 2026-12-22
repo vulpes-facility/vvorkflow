@@ -34,7 +34,7 @@ fn git(directory: &Path, arguments: &[&str]) {
 /// A repository with one commit, which ignores `node_modules`, open in an
 /// engine.
 struct Place {
-    _base: tempfile::TempDir,
+    base: tempfile::TempDir,
     root: PathBuf,
     worktree: String,
     engine: Engine,
@@ -54,6 +54,10 @@ impl Place {
         std::fs::write(root.join("a.txt"), "a\n").unwrap();
         git(&root, &["add", "."]);
         git(&root, &["commit", "-q", "-m", "first"]);
+        Self::open(base, root)
+    }
+
+    fn open(base: tempfile::TempDir, root: PathBuf) -> Place {
         let root = root.canonicalize().unwrap();
         let worktree = root.to_string_lossy().into_owned();
         let engine = Engine::new(&std::env::temp_dir().canonicalize().unwrap()).unwrap();
@@ -64,7 +68,7 @@ impl Place {
             })
             .unwrap();
         Place {
-            _base: base,
+            base,
             root,
             worktree,
             engine,
@@ -339,4 +343,98 @@ fn the_registry_reports_detached_worktrees_and_parent_events_skip_nested_files()
     place.settle(1);
     git(&place.root, &["worktree", "remove", "../second"]);
     assert_eq!(place.paths(1, &[]), None);
+}
+
+#[test]
+fn a_recreated_folder_and_its_children_get_new_watches() {
+    let place = Place::new();
+    let folder = place.root.join("docs");
+    std::fs::create_dir_all(folder.join("sub")).unwrap();
+    place.watch(1);
+
+    std::fs::remove_dir_all(&folder).unwrap();
+    std::fs::create_dir_all(folder.join("sub")).unwrap();
+    assert_eq!(place.paths(1, &[]), None);
+    place.settle(1);
+    std::fs::write(folder.join("sub/file"), "new").unwrap();
+    assert_eq!(
+        place.paths(1, &["docs/sub/file"]),
+        owned(&["docs/sub/file"])
+    );
+}
+
+#[test]
+fn a_renamed_folder_reports_its_new_paths_until_it_leaves_the_worktree() {
+    let place = Place::new();
+    let folder = place.root.join("docs");
+    let outside = place.base.path().join("outside");
+    std::fs::create_dir_all(folder.join("sub")).unwrap();
+    place.watch(1);
+
+    let renamed = place.root.join("renamed");
+    std::fs::rename(folder, &renamed).unwrap();
+    assert_eq!(place.paths(1, &[]), None);
+    place.settle(1);
+    std::fs::write(renamed.join("sub/file"), "inside").unwrap();
+    assert_eq!(
+        place.paths(1, &["renamed/sub/file"]),
+        owned(&["renamed/sub/file"])
+    );
+
+    place.settle(1);
+    std::fs::rename(renamed, &outside).unwrap();
+    assert_eq!(place.paths(1, &[]), None);
+    place.settle(1);
+    std::fs::write(outside.join("sub/file"), "outside").unwrap();
+    std::fs::write(place.root.join("a.txt"), "inside").unwrap();
+    assert_eq!(place.paths(1, &["a.txt"]), owned(&["a.txt"]));
+}
+
+#[test]
+fn a_linked_checkout_uses_the_common_exclude_file() {
+    let main = Place::new();
+    git(&main.root, &["worktree", "add", "--detach", "../linked"]);
+    let linked = main.root.with_file_name("linked");
+    let place = Place::open(main.base, linked);
+    let info = main.root.join(".git/info");
+    std::fs::create_dir_all(&info).unwrap();
+    let exclude = info.join("exclude");
+    std::fs::create_dir(place.root.join("cache")).unwrap();
+    std::fs::write(&exclude, "cache/\n").unwrap();
+    place.watch(1);
+
+    std::fs::remove_file(&exclude).unwrap();
+    assert_eq!(place.paths(1, &[]), None);
+    place.settle(1);
+    std::fs::write(place.root.join("cache/file"), "visible").unwrap();
+    assert_eq!(place.paths(1, &["cache/file"]), owned(&["cache/file"]));
+
+    place.settle(1);
+    std::fs::write(&exclude, "cache/\n").unwrap();
+    assert_eq!(place.paths(1, &[]), None);
+    place.settle(1);
+    std::fs::write(place.root.join("cache/file"), "ignored").unwrap();
+    std::fs::write(place.root.join("a.txt"), "visible").unwrap();
+    assert_eq!(place.paths(1, &["a.txt"]), owned(&["a.txt"]));
+}
+
+#[test]
+fn a_new_info_folder_can_exclude_a_folder_created_later() {
+    let place = Place::new();
+    let info = place.root.join(".git/info");
+    if info.exists() {
+        std::fs::remove_dir_all(&info).unwrap();
+    }
+    place.watch(1);
+    std::fs::create_dir(&info).unwrap();
+    assert_eq!(place.paths(1, &[]), None);
+    place.settle(1);
+    std::fs::write(info.join("exclude"), "cache/\n").unwrap();
+    assert_eq!(place.paths(1, &[]), None);
+    place.settle(1);
+    std::fs::create_dir(place.root.join("cache")).unwrap();
+    place.settle(1);
+    std::fs::write(place.root.join("cache/file"), "ignored").unwrap();
+    std::fs::write(place.root.join("a.txt"), "visible").unwrap();
+    assert_eq!(place.paths(1, &["a.txt"]), owned(&["a.txt"]));
 }

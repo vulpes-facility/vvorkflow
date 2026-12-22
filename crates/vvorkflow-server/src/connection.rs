@@ -26,7 +26,7 @@ use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
-use tokio::sync::{Notify, Semaphore, mpsc};
+use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio::task::JoinSet;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
@@ -64,17 +64,20 @@ static NEXT_CLIENT: AtomicU64 = AtomicU64::new(1);
 pub(crate) enum Origin {
     Local,
     Remote(Token),
-    Direct(
-        crate::direct::Permissions,
-        [u8; 32],
-        tokio::sync::watch::Receiver<()>,
-        Option<std::net::SocketAddr>,
-    ),
+    Direct {
+        permissions: crate::direct::Permissions,
+        /// The key of this TLS session, which a peer mail link compares.
+        mail_key: [u8; 32],
+        /// The SHA-256 of the device certificate, the same on each connection.
+        device: [u8; 32],
+        active: tokio::sync::watch::Receiver<()>,
+        address: Option<std::net::SocketAddr>,
+    },
 }
 
 impl Origin {
     async fn revoked(&self) {
-        if let Self::Direct(_, _, active, _) = self {
+        if let Self::Direct { active, .. } = self {
             let _ = active.clone().changed().await;
         } else {
             std::future::pending().await
@@ -100,6 +103,7 @@ pub(crate) struct Shared {
     pub(crate) engine: Arc<Engine>,
     /// The blocking threads of all clients.
     pub(crate) workers: Arc<Semaphore>,
+    pub(crate) places: Places,
     pub(crate) hello: Duration,
     pub(crate) stop: Arc<Stop>,
 }
@@ -113,7 +117,7 @@ impl Drop for Shared {
 /// The sessions that one connection attached to, and the signal that one of
 /// them, or a watched worktree, has something for it.
 struct Attached {
-    router: Option<crate::router::SessionRouter>,
+    router: Option<Arc<crate::router::SessionRouter>>,
     client: ClientId,
     /// The device fingerprint, or one shared scope for legacy token clients.
     remote: Option<[u8; 32]>,
@@ -137,9 +141,12 @@ impl Attached {
     }
 
     /// The frames and the events that the attached sessions and the watched
-    /// worktrees have now. A session that ended is no longer attached.
-    fn take(&self) -> Vec<Message> {
+    /// worktrees have now, and the first time at which a session has a
+    /// delivery that waits for its time. A session that ended is no longer
+    /// attached.
+    fn take(&self) -> (Vec<Message>, Option<Instant>) {
         let mut messages = Vec::new();
+        let mut due: Option<Instant> = None;
         let mut sessions = self.sessions();
         sessions.retain(|id, session| {
             let mut attached = true;
@@ -158,8 +165,9 @@ impl Attached {
                         }
                         .encode(),
                     ),
-                    Delivery::Output(bytes) => Message::binary(
+                    Delivery::Output { bytes, passive } => Message::binary(
                         Frame::Output {
+                            passive,
                             session: id,
                             bytes: &bytes,
                         }
@@ -182,6 +190,9 @@ impl Attached {
                     }
                 });
             }
+            if attached && let Some(time) = session.due(self.client) {
+                due = Some(due.map_or(time, |earlier| earlier.min(time)));
+            }
             attached
         });
         drop(sessions);
@@ -194,7 +205,7 @@ impl Attached {
                 paths: change.paths,
             })));
         }
-        messages
+        (messages, due)
     }
 }
 
@@ -270,11 +281,46 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Tracked<S> {
     }
 }
 
+/// The places of the clients after their handshake, in the pool of their
+/// path. The mail of agents and of other engines has a pool of its own, so
+/// that the lasting mail connections of many agents never take the place of
+/// a workbench or of the vv CLI.
+pub(crate) struct Places {
+    clients: Arc<Semaphore>,
+    mail: Arc<Semaphore>,
+}
+
+impl Places {
+    pub(crate) fn new(limits: &crate::Limits) -> Self {
+        Self {
+            clients: Arc::new(Semaphore::new(limits.clients)),
+            mail: Arc::new(Semaphore::new(limits.mail)),
+        }
+    }
+
+    /// A place in the pool of `path`, or the reason when the pool is full.
+    fn take(&self, path: &str) -> Result<OwnedSemaphorePermit, &'static str> {
+        let (pool, full) = if path == crate::mailbox::PATH || path == crate::mailbox::peers::PATH {
+            (&self.mail, "Too many mail connections.")
+        } else {
+            (&self.clients, "Too many clients.")
+        };
+        Arc::clone(pool).try_acquire_owned().map_err(|_| full)
+    }
+}
+
+/// A handshake that the engine refuses, with its status and the reason.
+fn refused(status: StatusCode, reason: &str) -> ErrorResponse {
+    let mut refusal = ErrorResponse::new(Some(reason.to_owned()));
+    *refusal.status_mut() = status;
+    refusal
+}
+
 /// Serves one client until it leaves, until `hello` fails or does not come
 /// in the `hello` time, until the client takes no byte for [`WRITE_TIME`],
 /// or until it sends `shutdown`, which then stops the engine after the
 /// answer. Then the connection detaches from its sessions, which continue.
-pub(crate) async fn serve<S>(stream: S, shared: Arc<Shared>, _client: Client, origin: Origin)
+pub(crate) async fn serve<S>(stream: S, shared: Arc<Shared>, mut client: Client, origin: Origin)
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -288,65 +334,76 @@ where
         .max_message_size(Some(MAX_MESSAGE))
         .max_frame_size(Some(MAX_MESSAGE));
     let mut access = false;
-    let mut workbench = matches!(origin, Origin::Direct(..)) && shared.profile.is_some();
+    let mut workbench = matches!(origin, Origin::Direct { .. }) && shared.profile.is_some();
     let mut mailbox = false;
     let mut peer = None;
+    let mut place = None;
     // A remote client shows its token in the handshake, before any message.
     #[allow(
         clippy::result_large_err,
         reason = "the handshake callback of tungstenite has this error type"
     )]
-    let admit = |request: &HandshakeRequest, mut response: HandshakeResponse| match &origin {
-        // This path authenticates both engines with the mail key before
-        // exchanging any data. It cannot reach app or local CLI requests.
-        Origin::Remote(token) if request.uri().path() == crate::mailbox::peers::PATH => {
-            peer = Some((token.mail_key(), None));
-            Ok(response)
-        }
-        Origin::Remote(token)
-            if !token.admits(
-                request
-                    .headers()
-                    .get(AUTHORIZATION)
-                    .map(|value| value.as_bytes()),
-            ) =>
-        {
-            let mut refusal = ErrorResponse::new(Some("The token is missing or wrong.".to_owned()));
-            *refusal.status_mut() = StatusCode::UNAUTHORIZED;
-            Err(refusal)
-        }
-        Origin::Direct(rights, key, _, address)
-            if request.uri().path() == crate::mailbox::peers::PATH && rights.mail() =>
-        {
-            peer = Some((*key, *address));
-            Ok(response)
-        }
-        Origin::Direct(rights, ..) if request.uri().path() == "/" && rights.app() => Ok(response),
-        Origin::Direct(..) => {
-            let mut refusal = ErrorResponse::new(Some("Device access denied.".to_owned()));
-            *refusal.status_mut() = StatusCode::FORBIDDEN;
-            Err(refusal)
-        }
-        Origin::Local if request.uri().path() == crate::access::PATH => {
-            access = true;
-            Ok(response)
-        }
-        Origin::Local if request.uri().path() == crate::mailbox::PATH => {
-            mailbox = true;
-            Ok(response)
-        }
-        Origin::Local => {
-            workbench = request.uri().path() == crate::router::WORKBENCH;
-            let scope = shared
-                .profile
-                .as_ref()
-                .map_or(crate::router::STANDALONE, |profile| profile.key.as_str());
-            if let Ok(key) = scope.parse() {
-                response.headers_mut().insert(crate::router::PROFILE, key);
+    let admit = |request: &HandshakeRequest, mut response: HandshakeResponse| {
+        let response = match &origin {
+            // This path authenticates both engines with the mail key before
+            // exchanging any data. It cannot reach app or local CLI requests.
+            Origin::Remote(token) if request.uri().path() == crate::mailbox::peers::PATH => {
+                peer = Some((token.mail_key(), None));
+                Ok(response)
             }
-            Ok(response)
-        }
-        _ => Ok(response),
+            Origin::Remote(token)
+                if !token.admits(
+                    request
+                        .headers()
+                        .get(AUTHORIZATION)
+                        .map(|value| value.as_bytes()),
+                ) =>
+            {
+                Err(refused(
+                    StatusCode::UNAUTHORIZED,
+                    "The token is missing or wrong.",
+                ))
+            }
+            Origin::Direct {
+                permissions,
+                mail_key,
+                address,
+                ..
+            } if request.uri().path() == crate::mailbox::peers::PATH && permissions.mail() => {
+                peer = Some((*mail_key, *address));
+                Ok(response)
+            }
+            Origin::Direct { permissions, .. }
+                if request.uri().path() == "/" && permissions.app() =>
+            {
+                Ok(response)
+            }
+            Origin::Direct { .. } => Err(refused(StatusCode::FORBIDDEN, "Device access denied.")),
+            Origin::Local if request.uri().path() == crate::access::PATH => {
+                access = true;
+                Ok(response)
+            }
+            Origin::Local if request.uri().path() == crate::mailbox::PATH => {
+                mailbox = true;
+                Ok(response)
+            }
+            Origin::Local => {
+                workbench = request.uri().path() == crate::router::WORKBENCH;
+                let scope = shared
+                    .profile
+                    .as_ref()
+                    .map_or(crate::router::STANDALONE, |profile| profile.key.as_str());
+                if let Ok(key) = scope.parse() {
+                    response.headers_mut().insert(crate::router::PROFILE, key);
+                }
+                Ok(response)
+            }
+            _ => Ok(response),
+        }?;
+        // The pool of the path has a place for the connection until it ends.
+        let taken = shared.places.take(request.uri().path());
+        place = Some(taken.map_err(|full| refused(StatusCode::SERVICE_UNAVAILABLE, full))?);
+        Ok(response)
     };
     let handshake = tokio_tungstenite::accept_hdr_async_with_config(stream, admit, Some(config));
     let result = tokio::select! {
@@ -357,6 +414,8 @@ where
     let Ok(Ok(socket)) = result else {
         return;
     };
+    let _place = place;
+    client.shook_hands();
     if let Some((key, address)) = peer {
         tokio::select! {
             biased;
@@ -383,14 +442,14 @@ where
     let (send, outbox) = mpsc::channel::<Message>(64);
     let wake = Arc::new(Notify::new());
     let router = (workbench && shared.profile.as_ref().is_none_or(|p| p.active())).then(|| {
-        crate::router::SessionRouter::new(
+        Arc::new(crate::router::SessionRouter::new(
             shared.endpoint.clone(),
             crate::router::Scope {
                 profile: shared.profile.as_ref().map(|p| p.key.clone()),
                 remote: !matches!(origin, Origin::Local),
             },
             wake.clone(),
-        )
+        ))
     });
     let attached = Arc::new(Attached {
         router,
@@ -398,10 +457,10 @@ where
         remote: match &origin {
             Origin::Local => None,
             Origin::Remote(_) => Some([0; 32]),
-            Origin::Direct(_, key, ..) => Some(*key),
+            Origin::Direct { device, .. } => Some(*device),
         },
         permissions: match &origin {
-            Origin::Direct(rights, ..) => Some(rights.clone()),
+            Origin::Direct { permissions, .. } => Some(permissions.clone()),
             _ => None,
         },
         engine: Arc::clone(&shared.engine),
@@ -455,12 +514,34 @@ async fn read<S>(
     let mut watching_mail = false;
     let mut usage = shared.usage.updates();
     let mut watching_usage = false;
+    let workspace = Arc::new(Mutex::new(vvorkflow_engine::WorkspaceWatch::default()));
+    let changed = Arc::new(Notify::new());
+    let mut watching_workspace = false;
+    // Earlier protocol 12 clients do not echo the version they opened.
+    let last_open = Arc::new(Mutex::new(None::<(String, Option<String>)>));
+    let mut routing = attached
+        .router
+        .as_ref()
+        .map(|router| crate::router::Routing::start(Arc::clone(router), send.clone()));
     loop {
-        let message = tokio::select! {
+        // A request that no earlier engine has comes back here once.
+        let (id, request, returned) = tokio::select! {
             next = source.next() => match next {
-                Some(Ok(message)) => message,
+                Some(Ok(message)) => match request_of(message, send).await {
+                    Read::Request(id, request) => (id, *request, false),
+                    Read::Next => continue,
+                    Read::End => return,
+                },
                 _ => return,
             },
+            Some((id, request)) = crate::router::Routing::unrouted(&mut routing) => {
+                (id, request, true)
+            }
+            () = changed.notified(), if watching_workspace => {
+                watching_workspace = false;
+                if send.send(event(Event::WorkspaceChanged(Done {}))).await.is_err() { return; }
+                continue;
+            }
             _ = usage.changed(), if watching_usage => {
                 watching_usage = false;
                 let changed = vvorkflow_protocol::ReadAgentUsage { agent: vvorkflow_protocol::MailAgent::Claude };
@@ -475,35 +556,6 @@ async fn read<S>(
         };
         // Forget the requests that ended, so that the set stays small.
         while requests.try_join_next().is_some() {}
-        let text = match message {
-            Message::Text(text) => text,
-            Message::Close(_) => return,
-            // Tungstenite answers a ping by itself.
-            Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => continue,
-            Message::Binary(_) => {
-                close(send, CloseCode::Unsupported, "A request is a text frame.").await;
-                return;
-            }
-        };
-        let ClientMessage { id, request } = match serde_json::from_str(&text) {
-            Ok(message) => message,
-            Err(error) => match serde_json::from_str::<Id>(&text) {
-                Ok(Id { id }) => {
-                    let message = format!("The request is not valid: {error}.");
-                    answer(send, id, Err(refusal(ErrorCode::InvalidArgument, message))).await;
-                    continue;
-                }
-                Err(_) => {
-                    close(
-                        send,
-                        CloseCode::Policy,
-                        "A message is a request with an id.",
-                    )
-                    .await;
-                    return;
-                }
-            },
-        };
         if attached
             .permissions
             .as_ref()
@@ -521,19 +573,23 @@ async fn read<S>(
             continue;
         }
         let target = match &request {
-            Request::AttachSession(r) | Request::DetachSession(r) | Request::KillSession(r) => {
-                Some(&r.session)
-            }
+            Request::AttachSession(r) => Some(&r.session),
+            Request::DetachSession(r) | Request::KillSession(r) => Some(&r.session),
             Request::ResizeSession(r) => Some(&r.session),
             Request::WriteSession(r) => Some(&r.session),
             _ => None,
-        };
-        if greeted.load(Ordering::Acquire)
-            && let Some(router) = &attached.router
-            && let Some(target) = target
+        }
+        .cloned();
+        if !returned
+            && greeted.load(Ordering::Acquire)
+            && let Some(routing) = &routing
+            && let Some(target) = &target
             && shared.engine.sessions().get(target).is_err()
-            && router.forward(target, &request, send, id).await
         {
+            if !routing.forward(id, target.clone(), request) {
+                close(send, CloseCode::Policy, "Too many open requests.").await;
+                return;
+            }
             continue;
         }
         match request {
@@ -593,10 +649,10 @@ async fn read<S>(
                 )
                 .await;
             }
-            Request::ReadMail(view) => {
+            Request::ReadMail(_) => {
                 mail.borrow_and_update();
                 watching_mail = true;
-                let snapshot = shared.mail.snapshot(&view.workspace);
+                let snapshot = shared.mail.snapshot();
                 answer(send, id, Ok(Response::Mail(snapshot))).await;
             }
             Request::ListSessions(list) => {
@@ -617,8 +673,12 @@ async fn read<S>(
                         true
                     });
                 }
-                if let Some(router) = &attached.router {
-                    live = router.list_sessions(live).await;
+                if let Some(routing) = &routing {
+                    if !routing.list(id, live) {
+                        close(send, CloseCode::Policy, "Too many open requests.").await;
+                        return;
+                    }
+                    continue;
                 }
                 answer(send, id, Ok(Response::Sessions(live))).await;
             }
@@ -628,7 +688,11 @@ async fn read<S>(
                     .sessions()
                     .get(&target.session)
                     .and_then(|session| {
-                        let info = session.attach(attached.client, attached.waker())?;
+                        let info = session.attach_with_options(
+                            attached.client,
+                            attached.waker(),
+                            target.passive_output.unwrap_or(false),
+                        )?;
                         attached.sessions().insert(target.session, session);
                         Ok(Response::Session(vvorkflow_engine::session_info(info)))
                     });
@@ -650,6 +714,21 @@ async fn read<S>(
                     }
                 }
                 answer(send, id, Ok(Response::Done(Done {}))).await;
+            }
+            Request::HideSession(target) => {
+                let hidden = attached
+                    .sessions()
+                    .get(&target.session)
+                    .is_some_and(|session| session.hide(attached.client));
+                let value = if hidden {
+                    Ok(Response::Done(Done {}))
+                } else {
+                    Err(refusal(
+                        ErrorCode::NotFound,
+                        "The connection is not attached to this session.".into(),
+                    ))
+                };
+                answer(send, id, value).await;
             }
             Request::WriteSession(write) => {
                 let value = base64::engine::general_purpose::STANDARD
@@ -695,6 +774,30 @@ async fn read<S>(
                     close(send, CloseCode::Policy, "Too many open requests.").await;
                     return;
                 }
+                if let Request::ReadMailHistory(_) | Request::ClearMailHistory(_) = &request {
+                    // A read arms the same `mail.changed` as `mail.read`.
+                    if let Request::ReadMailHistory(_) = &request {
+                        mail.borrow_and_update();
+                        watching_mail = true;
+                    }
+                    // The thread of the history reads its encrypted files.
+                    let history = Arc::clone(&shared.mail);
+                    let send = send.clone();
+                    requests.spawn(async move {
+                        let value = match request {
+                            Request::ReadMailHistory(read) => {
+                                history.read_history(&read).await.map(Response::MailHistory)
+                            }
+                            Request::ClearMailHistory(clear) => history
+                                .clear_history(clear.target.as_ref())
+                                .await
+                                .map(|()| Response::Done(Done {})),
+                            _ => unreachable!(),
+                        };
+                        answer(&send, id, value).await;
+                    });
+                    continue;
+                }
                 if let Request::ReadAgentUsage(query) = request {
                     if query.agent == vvorkflow_protocol::MailAgent::Claude {
                         usage.borrow_and_update();
@@ -716,6 +819,12 @@ async fn read<S>(
                 // A watch starts on a blocking thread too: it reads the git
                 // status and the folders of the worktree.
                 let (client, wake) = (attached.client, attached.waker());
+                if matches!(&request, Request::OpenWorkspace(open) if open.watch == Some(true)) {
+                    watching_workspace = true;
+                }
+                let last_open = Arc::clone(&last_open);
+                let workspace = Arc::clone(&workspace);
+                let changed = Arc::clone(&changed);
                 let remote = attached.remote;
                 requests.spawn(async move {
                     let Ok(worker) = workers.acquire_owned().await else {
@@ -724,6 +833,17 @@ async fn read<S>(
                     let value = tokio::task::spawn_blocking(move || {
                         let _worker = worker;
                         match (request, remote) {
+                            (Request::OpenWorkspace(target), remote)
+                                if target.watch == Some(true) =>
+                            {
+                                workspace
+                                    .lock()
+                                    .unwrap()
+                                    .read(&engine, target, remote.is_some(), move || {
+                                        changed.notify_one()
+                                    })
+                                    .map(Response::Workspace)
+                            }
                             (Request::WatchWorktree(target), remote) => {
                                 if remote.is_some() {
                                     engine.refuse_outside_projects(&Request::WatchWorktree(
@@ -733,6 +853,28 @@ async fn read<S>(
                                 engine
                                     .watch_worktree(&target.worktree, client, wake)
                                     .map(|()| Response::Done(Done {}))
+                            }
+                            (
+                                mut request @ (Request::OpenWorkspace(_)
+                                | Request::WriteWorkspace(_)),
+                                peer,
+                            ) => {
+                                let mut last = last_open.lock().unwrap();
+                                if let Request::WriteWorkspace(write) = &mut request
+                                    && write.expected_version.is_none()
+                                    && let Some((key, version)) = &*last
+                                    && key == &write.path
+                                {
+                                    write.expected_version.clone_from(version);
+                                }
+                                let response = match peer {
+                                    Some(peer) => engine.handle_remote(request, &peer),
+                                    None => engine.handle(request),
+                                }?;
+                                if let Response::Workspace(current) = &response {
+                                    *last = Some((current.key.clone(), current.version.clone()));
+                                }
+                                Ok(response)
                             }
                             (request, Some(peer)) => engine.handle_remote(request, &peer),
                             (request, None) => engine.handle(request),
@@ -750,11 +892,56 @@ async fn read<S>(
     }
 }
 
+/// What the reader does with a message of the client.
+enum Read {
+    Request(u64, Box<Request>),
+    Next,
+    End,
+}
+
+/// The request in a message of the client. Answers a request that is not
+/// valid, and closes the connection for a message that is not a request.
+async fn request_of(message: Message, send: &mpsc::Sender<Message>) -> Read {
+    let text = match message {
+        Message::Text(text) => text,
+        Message::Close(_) => return Read::End,
+        // Tungstenite answers a ping by itself.
+        Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => return Read::Next,
+        Message::Binary(_) => {
+            close(send, CloseCode::Unsupported, "A request is a text frame.").await;
+            return Read::End;
+        }
+    };
+    match serde_json::from_str::<ClientMessage>(&text) {
+        Ok(ClientMessage { id, request }) => Read::Request(id, Box::new(request)),
+        Err(error) => match serde_json::from_str::<Id>(&text) {
+            Ok(Id { id }) => {
+                let message = format!("The request is not valid: {error}.");
+                answer(send, id, Err(refusal(ErrorCode::InvalidArgument, message))).await;
+                Read::Next
+            }
+            Err(_) => {
+                let reason = "A message is a request with an id.";
+                close(send, CloseCode::Policy, reason).await;
+                Read::End
+            }
+        },
+    }
+}
+
 /// Returns at the deadline when the client did not say `hello` before it.
 async fn hello_expires(greeted: &AtomicBool, deadline: tokio::time::Instant) {
     tokio::time::sleep_until(deadline).await;
     if greeted.load(Ordering::Acquire) {
         std::future::pending::<()>().await;
+    }
+}
+
+/// Waits until `due`, or forever without it.
+async fn until(due: Option<Instant>) {
+    match due {
+        Some(due) => tokio::time::sleep_until(due.into()).await,
+        None => std::future::pending().await,
     }
 }
 
@@ -801,6 +988,8 @@ async fn write<S>(
 ) where
     S: AsyncRead + AsyncWrite + Unpin,
 {
+    // The first time at which a session has a delivery that waits for it.
+    let mut due = None;
     'frames: loop {
         // The outbox first: the answer of a request goes before the frames
         // that the request causes, such as the screen of `session.attach`.
@@ -810,7 +999,16 @@ async fn write<S>(
                 Some(message) => vec![message],
                 None => break,
             },
-            () = attached.wake.notified() => attached.take(),
+            () = attached.wake.notified() => {
+                let (messages, next) = attached.take();
+                due = next;
+                messages
+            }
+            () = until(due) => {
+                let (messages, next) = attached.take();
+                due = next;
+                messages
+            }
         };
         for message in messages {
             let close = matches!(message, Message::Close(_));

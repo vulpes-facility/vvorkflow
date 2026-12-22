@@ -1,14 +1,27 @@
-import type { TerminalSession, TerminalSink } from '../src/shared/api'
+import {
+  SessionHub,
+  type TerminalSession,
+  type TerminalSink,
+} from '../src/shared/api'
 
 declare global {
   interface Window {
     /** Each profile that New terminal started, for the tests. */
     startedProfiles?: string[]
+    /** The viewed worktree of each start of a terminal, for the tests. */
+    startedIn?: (string | null)[]
     /** Each folder that Open in external terminal opened, for the tests. */
     openedFolders?: string[]
     /** Each size that a terminal asked its session for, for the tests. */
     sizeRequests?: [number, number, { width: number; height: number }?][]
-    terminalOutput?: (data: string) => Promise<void>
+    beforeTerminalWrite?: () => Promise<void>
+    terminalOutput?: (data: string, passive?: boolean) => Promise<void>
+    /** Sends a screen frame of the session, as the engine does on a restore. */
+    terminalScreen?: (
+      columns: number,
+      rows: number,
+      data: string,
+    ) => Promise<void>
   }
 }
 
@@ -33,9 +46,13 @@ export function openInTerminal(folder?: string) {
 }
 
 /** Starts a terminal with a profile: the stories only record it. */
-export function startProfile(start: string | { command: string }) {
+export function startProfile(
+  start: string | { command: string },
+  viewed?: string,
+) {
   if (typeof start === 'string') (window.startedProfiles ??= []).push(start)
   else (window.terminalInput ??= []).push(start.command)
+  ;(window.startedIn ??= []).push(viewed ?? null)
 }
 
 const esc = '\u001b['
@@ -55,6 +72,8 @@ declare global {
   interface Window {
     /** Each input that a terminal sent to its program, for the tests. */
     terminalInput?: string[]
+    /** Each change of a terminal that starts or stops to show, for the tests. */
+    terminalShown?: string[]
   }
 }
 
@@ -84,6 +103,9 @@ function transcript(
       if (data !== '\r') line += data
       else if (line === 'exit') for (const sink of sinks) sink.end(0, null)
       else line = ''
+    },
+    setShown(_sink, shown) {
+      ;(window.terminalShown ??= []).push(`${id} ${shown}`)
     },
   }
 }
@@ -117,26 +139,60 @@ const shellLines = [
 ]
 
 /**
+ * Lets the tests write the output and the screens of a session to `sink`
+ * (`window.terminalOutput` and `window.terminalScreen`), until the returned
+ * function stops it.
+ */
+function exposeSink(sink: TerminalSink) {
+  window.terminalOutput = (data, passive) =>
+    new Promise((done) =>
+      sink.output(new TextEncoder().encode(data), done, passive),
+    )
+  window.terminalScreen = (columns, rows, data) =>
+    new Promise((done) =>
+      sink.screen(columns, rows, new TextEncoder().encode(data), done),
+    )
+  return () => {
+    delete window.terminalOutput
+    delete window.terminalScreen
+  }
+}
+
+/**
  * A session that changes its size late, as the engine does. With each
  * change, it writes a mark at the right edge for the size before the change
  * on the first row, and for the new size on the second row.
  */
 export const lateSizeTerminal: TerminalSession = (() => {
   let sink: TerminalSink | undefined
-  return {
-    id: 'late-size',
-    title: 'zsh late size',
-    subscribe(next) {
-      sink = next
-      window.terminalOutput = (data) =>
-        new Promise((done) => next.output(new TextEncoder().encode(data), done))
-      return () => {
-        sink = undefined
-        delete window.terminalOutput
-      }
-    },
-    write(data) {
+  const session = new SessionHub({
+    attach: async () => {},
+    detach: async () => {},
+    hide: async () => {},
+    acknowledge: () => {},
+    resize: async () => {},
+    write: async (_, data) => {
+      await window.beforeTerminalWrite?.()
       ;(window.terminalInput ??= []).push(data)
+    },
+  }).session({
+    id: '0000000000000001',
+    title: 'zsh late size',
+    folder: '/code',
+    columns: 80,
+    rows: 24,
+  })
+  return {
+    ...session,
+    subscribe(next) {
+      const stop = session.subscribe(next)
+      sink = next
+      const hide = exposeSink(next)
+      return () => {
+        stop()
+        sink = undefined
+        hide()
+      }
     },
     resize(columns, rows, pixels) {
       ;(window.sizeRequests ??= []).push([columns, rows, pixels])
@@ -148,6 +204,60 @@ export const lateSizeTerminal: TerminalSession = (() => {
     },
   }
 })()
+
+/**
+ * A shell of an engine on Windows. It starts as ConPTY starts: it asks for
+ * the win32 input mode (DECSET 9001) and the focus reports (DECSET 1004).
+ */
+export const windowsTerminal: TerminalSession = (() => {
+  const session = new SessionHub({
+    attach: async () => {},
+    detach: async () => {},
+    hide: async () => {},
+    acknowledge: () => {},
+    resize: async () => {},
+    write: async (_, data) => {
+      ;(window.terminalInput ??= []).push(data)
+    },
+  }).session({
+    id: '0000000000000002',
+    title: 'pwsh',
+    folder: 'C:\\code',
+    columns: 80,
+    rows: 24,
+  })
+  return {
+    ...session,
+    subscribe(next) {
+      const stop = session.subscribe(next)
+      next.output(`${esc}?9001h${esc}?1004hPS C:\\code> `, () => {})
+      const hide = exposeSink(next)
+      return () => {
+        stop()
+        hide()
+      }
+    },
+  }
+})()
+
+/** A session with a title that is longer than the widest tab. */
+export const longTitleTerminal: TerminalSession = transcript(
+  'agent-long-title',
+  'claude ~/code/vvorkflow.terminal-tabs feat/workbench-tab-maximum-width',
+  [
+    `${prompt('~/code/vvorkflow.terminal-tabs', 'feat/workbench-tab-maximum-width')}claude`,
+  ],
+)
+
+/** Twenty shells, more than the 16 WebGL contexts of a Chromium page. */
+export const twentyTerminals: TerminalSession[] = Array.from(
+  { length: 20 },
+  (_, index) =>
+    transcript(`shell-${index + 1}`, `zsh ${index + 1}`, [
+      `${prompt('~/code/vvorkflow', 'develop')}echo shell ${index + 1}`,
+      `shell ${index + 1}`,
+    ]),
+)
 
 /** Two terminal sessions; the last one is the active tab. */
 export const terminals: TerminalSession[] = [

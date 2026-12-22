@@ -4,7 +4,10 @@ The project uses the tools of the `vulpes-conventions` plugin.\
 This file gives only the rules that are different from that plugin, or that it does not give.
 
 1. Lint TypeScript with oxlint, not ESLint.\
-   create-vite 9 makes oxlint the linter of the `react-compiler-ts` template.
+   create-vite 9 makes oxlint the linter of the `react-compiler-ts` template.\
+   In `apps/desktop/src`, the rule `no-restricted-imports` refuses `listen` and `once` of `@tauri-apps/api/event`, because a global listener also hears the events that the app core sends to the other windows.\
+   `onWindowEvent` of `src/shared/api/window.ts` listens on the current window.\
+   The same rule refuses the `cn` package, because only `cn` of `src/shared/lib` knows the names of the theme ([design.md](design.md#tokens), rule 3).
 2. Keep the shadcn components in `apps/desktop/src/shared/ui/`.\
    `components.json` points shadcn at the `shared` segments of Feature-Sliced Design.\
    You MAY change their classes to fit the design, but keep their structure and their exports, so that the diff of a later `shadcn add` stays small.\
@@ -42,14 +45,20 @@ This file gives only the rules that are different from that plugin, or that it d
     The sidecar is only in that file, because `tauri-build` copies each sidecar at each build of the app, also for the lint.\
     The script builds only for the host: it stops when Tauri builds for another target, and `tauri build --target` is not supported.\
     On Windows, the desktop build script stages the paired Microsoft ConPTY binaries and their license from the pinned `conpty-bin-vendored` crate.\
+    `Get-AuthenticodeSignature` of Windows PowerShell MUST give each binary the status `Valid` and the signer Microsoft Corporation.\
+    Otherwise the script removes the binaries and the build fails.\
+    After a passed check, the script writes the SHA-256 digests of the binaries to `binaries/conpty/verified.sha256`, and it checks the binaries again at each build whose stamp is missing or has other digests, such as after a build that stopped before its check.\
     The resource map in `tauri.windows.conf.json` puts the three files next to the engine in development builds and in the installer.\
     The [Android build](../../README.md#android-preview) uses its own frontend entry and the client features of the Rust library.\
     It MUST omit the sidecar and the local engine.
 14. The `lint` and `test` scripts of `apps/desktop` check the whole Cargo workspace.\
+    The `crates` job of CI also runs clippy on `vvorkflow-server` on Windows without its default features, the features that the app core of Android uses, so that an item whose `cfg` is wider than the `cfg` of its users fails there.\
     `apps/desktop/turbo.json` MUST include `crates/**` and the mail plugin in both tasks.
     The three mail plugins share one skill and have separate manifests.
-    The organization marketplace MUST use the plugin in this repository as its only source.\
-    When a mail plugin file changes, increase the version in each affected agent manifest.
+    The server MUST include the files in `crates/vvorkflow-server/mail/` in the IDE package.\
+    When a mail plugin file changes, increase the version in all three manifests and in `compatibility.json`.\
+    When the plugin needs a new engine feature, set `minimumEngine` to the engine version of the same commit, the `version` in `tauri.conf.json`.\
+    Thus the bundled plugin installs on the engine of its own build, also before release-please sets the next version.\
     A change to the shared skill requires a new version for all three agents.
 15. Check a change of the engine in the real app.\
     Run `pnpm --filter @vvorkflow/desktop tauri build --debug --no-bundle`, then `target/debug/vvorkflow-desktop <folder>`: each folder of the command line opens at start.\
@@ -57,6 +66,7 @@ This file gives only the rules that are different from that plugin, or that it d
     Stop it with `pkill -x vvorkflow-serve` (the name of a Linux process has at most 15 characters) to start the next check with a new engine.\
     On a machine with no display, run it under `Xvfb` and `dbus-run-session`, with `WEBKIT_DISABLE_DMABUF_RENDERER=1`.
 16. The engine reads the output of a terminal as xterm.js 6.0.0 reads it, with the options of the terminal view of the web UI.\
+    It keeps the keyboard modes as xterm.js 6.1 keeps them with the options `vtExtensions.win32InputMode` and `vtExtensions.kittyKeyboard`, so the screen test of the web UI turns on these options.\
     Change `crates/vvorkflow-engine/src/terminal/` together with each change of the version or of the options of xterm.js.\
     `crates/vvorkflow-engine/tests/screens/records.mjs` writes the synthetic records of the screen test, and `VVORKFLOW_UPDATE_SCREENS=1 cargo test -p vvorkflow-engine --test screens` writes their screen bytes.\
     A Rust test fails when the screen bytes are out of date, and a Vitest test fails when xterm.js shows them differently from the output.
@@ -65,10 +75,21 @@ This file gives only the rules that are different from that plugin, or that it d
     The program `vvorkflow-server` is also there, because the desktop app builds it and puts it in the bundle (rule 13).
 18. Test the real app in `apps/desktop/e2e-app/`: on Linux through `tauri-driver` and the WebDriver of WebKitGTK, in the `app` job of CI, and on Windows through the WebDriver of Edge of the version of the WebView2 runtime, in the `app-windows` job.\
     The tests send the W3C WebDriver commands with `fetch` of Node.js (`e2e-app/webdriver.ts`), and run with the test runner of Node.js, in place of WebdriverIO of the `vulpes-conventions` plugin: they need no package, and the few commands of WebDriver that they use are stable.\
+    Run the files of `test:app` in sequence so that the first starts of WebView2 and Windows PowerShell do not compete for the runner.\
     On Windows, the test starts the app and the driver attaches to its WebView2, whose port of remote debugging comes from the `AdditionalBrowserArguments` policy in `HKLM`: WebView2 ignores the `WEBVIEW2_*` variables in an elevated process, as on the runners.\
+    Each run of the tests has its own folders in place of the folders of the user, so its apps have their own settings, WebView2 data, and engine (`e2e-app/profile.ts`): the XDG variables on Linux, and `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, and `TEMP` on Windows.\
+    The end of a run stops the engines of the run, and no other process: on Windows each process id that an engine wrote in the folders of the run, after a check that the process runs that engine, and on Linux each engine with the runtime folder of the run in its environment.\
     No driver drives WKWebView, so on macOS, in the `app-macos` job, the app core runs with the page of `e2e-app/macos-page/` in the place of the web UI, built with its own identifier (`--config e2e-app/macos-page/tauri.json`).\
     The page uses the app core and the engine as the web UI does, and tells the test each result over HTTP; the test reads the place of a page of the browser panel from screen captures (`e2e-app/macos.test.ts`).
 19. Before implementing reusable behavior, check the standard library, the framework and the packages already in the project.\
     Use a maintained library when it covers the required behavior, especially when several platforms need the same operation.\
     Check platform support, permissions, license, maintenance and the cost of new dependencies.\
     If a platform needs custom code, isolate that code and test the behavior that the library does not cover.
+20. The React Compiler memoizes the components and the hooks of `apps/desktop/src`.\
+    `tests/react-compiler.test.ts` compiles each file, and fails when the compiler skips a function in a file that is not on its list of known files.\
+    The list only shrinks: remove a file from it when the file compiles.\
+    A component MUST NOT read a value that changes outside React, such as a field of a class or of a dockview panel, during render, because the compiler keeps the first value.\
+    Read such a value in an event handler, in an effect, or in the state initializer of a child when it mounts.
+21. Prettier checks the format of the documents: the Markdown files of `docs/`, and `README.md`, `AGENTS.md`, and `CLAUDE.md`, with its default options.\
+    `pnpm lint:docs` checks them, `pnpm lint` runs it after the linters of the packages, and `pnpm format` formats them.\
+    The `plan` job of CI runs `pnpm lint:docs` on each change, because a change of the documents only runs no other job.
