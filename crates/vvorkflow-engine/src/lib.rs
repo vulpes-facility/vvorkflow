@@ -425,9 +425,8 @@ impl Engine {
             }
             Err(failed) => {
                 let shared = path
-                    .ancestors()
-                    .skip(1)
-                    .find_map(|folder| RealPath::resolve(folder).ok())
+                    .parent()
+                    .and_then(RealPath::resolve_nearest)
                     .is_some_and(|real| self.remote_project(&real, name).is_ok());
                 Err(if shared {
                     io_error(failed, name)
@@ -1617,7 +1616,7 @@ pub fn session_info(info: session::Info) -> SessionInfo {
     SessionInfo {
         id: info.id,
         title: info.title,
-        folder: info.folder,
+        folder: info.folder.as_str().to_owned(),
         columns: info.columns,
         rows: info.rows,
         workspace: info.workspace,

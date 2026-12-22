@@ -114,24 +114,31 @@ async fn terminals(shared: &Shared, caller: &IdeCaller) -> Result<Value, String>
             .engine
             .list_sessions(ListSessions { watch_ends: None }),
     );
-    let list: Vec<Value> = sessions
-        .into_iter()
-        .filter(|info| info.workspace.as_deref() == Some(caller.workspace.as_str()))
-        .map(|info| {
-            let launched = info.launched.as_ref();
-            json!({
-                "id": info.id,
-                "title": info.title,
-                "folder": shown(&info.folder),
-                "launchedBy": launched.and_then(|l| l.parent_agent.clone()),
-                "profile": launched.map(|l| l.profile.clone()),
-                "model": launched.and_then(|l| l.model.clone()),
-                "effort": launched.and_then(|l| l.effort.clone()),
-                "depth": launched.map_or(0, |l| l.depth),
-                "self": info.id == caller.session.id.as_str(),
+    let workspace = caller.workspace.clone();
+    let own = caller.session.id.as_str().to_owned();
+    // `shown` resolves each folder on the file system.
+    let list = tokio::task::spawn_blocking(move || {
+        sessions
+            .into_iter()
+            .filter(|info| info.workspace.as_deref() == Some(workspace.as_str()))
+            .map(|info| {
+                let launched = info.launched.as_ref();
+                json!({
+                    "id": info.id,
+                    "title": info.title,
+                    "folder": shown(&info.folder),
+                    "launchedBy": launched.and_then(|l| l.parent_agent.clone()),
+                    "profile": launched.map(|l| l.profile.clone()),
+                    "model": launched.and_then(|l| l.model.clone()),
+                    "effort": launched.and_then(|l| l.effort.clone()),
+                    "depth": launched.map_or(0, |l| l.depth),
+                    "self": info.id == own,
+                })
             })
-        })
-        .collect();
+            .collect::<Vec<Value>>()
+    })
+    .await
+    .map_err(|error| error.to_string())?;
     Ok(json!({ "terminals": list }))
 }
 
@@ -173,14 +180,37 @@ fn agents(shared: &Shared, caller: &IdeCaller) -> Value {
     })
 }
 
-/// A folder as an agent reads it ([`RealPath::for_external`]): on Windows,
-/// without the `\\?\` that the engine keeps. A folder that is gone keeps
-/// the text of the engine.
+/// A folder of the protocol as an agent reads it
+/// ([`RealPath::for_external`]): on Windows, without the `\\?\` that the
+/// engine keeps. A folder that is gone keeps the text of the engine. It
+/// resolves the folder, so it runs off the async runtime.
 fn shown(folder: &str) -> String {
     RealPath::resolve(folder).map_or_else(
         |_| folder.to_owned(),
         |real| real.for_external().display().to_string(),
     )
+}
+
+/// The open worktree of the absolute path `path` of an agent, and the path
+/// in it, as [`place`] gives them. The path resolves once: a link, `..` and
+/// the case of a name lead to the file that the path names. A path that does
+/// not exist gets that answer only when the part that exists is in a
+/// worktree, so that no answer tells whether a path outside the workspace
+/// exists.
+fn locate(worktrees: &[RealPath], path: &str) -> Result<(RealPath, String), String> {
+    let outside = || format!("{path} is not in an open worktree of this workspace.");
+    let real = RealPath::resolve(path).map_err(|_| {
+        let inside = Path::new(path)
+            .parent()
+            .and_then(RealPath::resolve_nearest)
+            .is_some_and(|part| place(worktrees, &part).is_some());
+        if inside {
+            format!("{path} does not exist.")
+        } else {
+            outside()
+        }
+    })?;
+    place(worktrees, &real).ok_or_else(outside)
 }
 
 /// The open worktree of the caller that has `path`, the deepest one, and
@@ -219,10 +249,10 @@ async fn open(
     column: Option<u32>,
     diff: bool,
 ) -> Result<Value, String> {
-    let answer = |worktree: Option<&str>, relative: Option<&str>, reason: Option<String>| {
+    let answer = |worktree: Option<&RealPath>, relative: Option<&str>, reason: Option<String>| {
         json!({
             "opened": reason.is_none(),
-            "worktree": worktree.map(shown),
+            "worktree": worktree.map(|worktree| worktree.for_external().display().to_string()),
             "path": relative,
             "diff": diff,
             "line": line,
@@ -251,18 +281,10 @@ async fn open(
     let workspace = caller.workspace.clone();
     let given = path.to_owned();
     let checked = tokio::task::spawn_blocking(move || {
-        // The path of the agent resolves once: a link, `..` and the case of
-        // a name lead to the file that the path names.
-        let absolute =
-            RealPath::resolve(&given).map_err(|_| (None, format!("{given} does not exist.")))?;
         let worktrees = engine
             .workspace_worktrees(&workspace)
             .map_err(|e| (None, e.message))?;
-        let (worktree, relative) = place(&worktrees, &absolute).ok_or_else(|| {
-            let reason = format!("{given} is not in an open worktree of this workspace.");
-            (None, reason)
-        })?;
-        let worktree = worktree.as_str().to_owned();
+        let (worktree, relative) = locate(&worktrees, &given).map_err(|reason| (None, reason))?;
         let refuse = |reason: String| Err((Some((worktree.clone(), relative.clone())), reason));
         if relative.is_empty() {
             return refuse("A worktree is a folder, not a file.".into());
@@ -273,7 +295,7 @@ async fn open(
         // The read goes through the handle of the worktree: it refuses a
         // link out of the worktree, a folder, and a file that is not UTF-8.
         let read = ReadFile {
-            worktree: worktree.clone(),
+            worktree: worktree.as_str().to_owned(),
             path: relative.clone(),
         };
         if let Err(error) = engine.read_file(read) {
@@ -281,7 +303,7 @@ async fn open(
         }
         if diff {
             let status = ReadStatus {
-                worktree: worktree.clone(),
+                worktree: worktree.as_str().to_owned(),
             };
             if engine.read_status(status).is_err() {
                 return refuse("A diff needs a worktree in Git.".into());
@@ -295,11 +317,7 @@ async fn open(
         Ok(found) => found,
         Err((found, reason)) => {
             let (worktree, relative) = found.unzip();
-            return Ok(answer(
-                worktree.as_deref(),
-                relative.as_deref(),
-                Some(reason),
-            ));
+            return Ok(answer(worktree.as_ref(), relative.as_deref(), Some(reason)));
         }
     };
     if !shared.ide.watched(&caller.workspace) {
@@ -308,7 +326,7 @@ async fn open(
     }
     shared.ide.send(super::IdeEvent::open(IdeOpen {
         workspace: caller.workspace.clone(),
-        worktree: worktree.clone(),
+        worktree: worktree.as_str().to_owned(),
         path: relative.clone(),
         kind: if diff {
             IdeOpenKind::Diff
@@ -508,7 +526,7 @@ async fn launch(
         MailLaunch {
             profile: request.profile.clone(),
             session: info.id.clone(),
-            folder: shown(&info.folder),
+            folder: info.folder.for_external().display().to_string(),
             model: model.clone(),
             effort: effort.clone(),
             child: None,
@@ -516,8 +534,8 @@ async fn launch(
     );
     Ok(json!({
         "launched": true,
+        "folder": info.folder.for_external().display().to_string(),
         "session": info.id,
-        "folder": shown(&info.folder),
         "profile": request.profile,
         "model": model,
         "effort": effort,
@@ -572,6 +590,30 @@ mod tests {
             );
         }
         assert_eq!(shown("/gone/folder"), "/gone/folder");
+        // A missing path tells that it is missing only in a worktree.
+        let text = |path: &Path| path.to_str().unwrap().to_owned();
+        let missing = text(&root.join("app/src/gone.rs"));
+        assert_eq!(
+            locate(&worktrees, &missing),
+            Err(format!("{missing} does not exist."))
+        );
+        for path in [
+            base.path().join("other/gone.rs"),
+            base.path().join("gone/deeper/gone.rs"),
+            base.path().join("other/x.rs"),
+        ] {
+            let path = text(&path);
+            assert_eq!(
+                locate(&worktrees, &path),
+                Err(format!(
+                    "{path} is not in an open worktree of this workspace."
+                ))
+            );
+        }
+        assert_eq!(
+            locate(&worktrees, &text(&root.join("app/src/main.rs"))),
+            Ok((worktrees[1].clone(), "src/main.rs".into()))
+        );
         assert_eq!(private_part("a/.GIT/config"), Some("Git data"));
         assert_eq!(
             private_part(".vvorkflow/state.json"),

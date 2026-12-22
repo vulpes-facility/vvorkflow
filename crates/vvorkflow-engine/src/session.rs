@@ -96,7 +96,8 @@ pub struct Info {
     pub id: String,
     /// The last title that the program set, or the name of the shell program.
     pub title: String,
-    pub folder: String,
+    /// The folder that the shell started in, as the engine resolved it.
+    pub folder: RealPath,
     pub columns: u16,
     pub rows: u16,
     /// The key of the workspace that the session belongs to.
@@ -546,7 +547,7 @@ struct Input {
 pub struct Session {
     mailbox_key: uuid::Uuid,
     id: String,
-    folder: String,
+    folder: RealPath,
     shell: String,
     workspace: Option<String>,
     launched: Option<LaunchOrigin>,
@@ -1220,7 +1221,7 @@ impl Sessions {
         let session = Arc::new(Session {
             mailbox_key,
             id,
-            folder: folder.as_str().to_owned(),
+            folder,
             shell: name,
             workspace,
             launched: launch.as_ref().map(|launch| launch.origin.clone()),

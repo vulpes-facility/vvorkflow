@@ -34,6 +34,14 @@ impl RealPath {
             })
     }
 
+    /// The real path of the deepest part of `path` that exists, `path`
+    /// itself included, or none when no part resolves. A check can then tell
+    /// that a path is missing only where the part that exists is in reach.
+    pub fn resolve_nearest(path: &Path) -> Option<RealPath> {
+        path.ancestors()
+            .find_map(|part| RealPath::resolve(part).ok())
+    }
+
     /// The value of a text that this code wrote from [`RealPath::as_str`],
     /// such as the base of the linked worktrees or a worktree that the user
     /// approved, with no call to the file system. A link at the path after
