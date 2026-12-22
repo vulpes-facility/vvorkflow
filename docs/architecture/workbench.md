@@ -228,7 +228,8 @@ On Windows, the command starts the server from Windows PowerShell without a pipe
 It adds `statusLine` only when the field is absent and records the command and whether it created the file.\
 Removal MUST restore the previous state only if the record and the field still match.\
 Other edits MUST survive removal.\
-If a status line already exists, the app shows the command with `--passthrough` and leaves the file unchanged.\
+If a status line already exists, the app leaves the file unchanged.\
+It shows a read-only prompt for `/statusline` of Claude Code with **Copy prompt**: the prompt asks Claude Code to keep that status line and to pipe its input through the command with `--passthrough` first, which the prompt has as the engine gives it.\
 The command displays the model, context and available limits outside the IDE as well.\
 Only an authenticated workspace terminal can send a report to the local engine.
 

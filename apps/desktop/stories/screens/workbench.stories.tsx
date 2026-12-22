@@ -465,7 +465,10 @@ export const AllCommands: Story = {
   },
 }
 
-function sampleStatusLine(custom = false) {
+function sampleStatusLine(
+  custom = false,
+  passthrough = "'/Applications/vvorkflow.app/Contents/MacOS/vvorkflow-server' usage claude --passthrough",
+) {
   let managed = false
   return async (enabled?: boolean) => {
     if (enabled !== undefined) managed = enabled
@@ -473,8 +476,7 @@ function sampleStatusLine(custom = false) {
       path: '~/.claude/settings.json',
       command:
         "'/Applications/vvorkflow.app/Contents/MacOS/vvorkflow-server' usage claude",
-      passthrough:
-        "'/Applications/vvorkflow.app/Contents/MacOS/vvorkflow-server' usage claude --passthrough",
+      passthrough,
       state: custom
         ? ('custom' as const)
         : managed
@@ -602,6 +604,27 @@ export const AgentsCustomLine: Story = {
       statusLine: sampleStatusLine(true),
     },
   },
+}
+/** The custom status line with the longest command, that of Windows. */
+export const SettingsPluginsCustomLine: Story = {
+  ...AgentsCustomLine,
+  args: {
+    ...AgentsCustomLine.args,
+    agentHome: {
+      ...AgentsCustomLine.args!.agentHome!,
+      statusLine: sampleStatusLine(
+        true,
+        `powershell.exe -NoProfile -NonInteractive -Command "& 'C:/Users/dev/AppData/Local/vvorkflow/vvorkflow-server.exe' usage claude --passthrough"`,
+      ),
+    },
+  },
+}
+export const SettingsPluginsCustomLineLight: Story = {
+  ...SettingsPluginsCustomLine,
+  globals: { colorScheme: 'light' },
+}
+export const SettingsPluginsCustomLineReflow320: Story = {
+  ...SettingsPluginsCustomLineLight,
 }
 export const AgentsPlugins: Story = {
   ...AgentsUsage,
