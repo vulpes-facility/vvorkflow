@@ -245,7 +245,7 @@ The app runs the same command in a new terminal.\
 Check the versions and type `yes` to confirm, or press Enter to cancel.\
 Select **Refresh plugins** to check the installation.\
 Hover over or focus the dot on **Settings** for a summary and the icon beside an agent for details.\
-After the switch, the dot and the Codex icon stay visible until Codex confirms all six Pager hooks.\
+After the switch, the dot and the Codex icon stay visible until Codex confirms all seven Pager hooks.\
 If approval is missing, open `/hooks` in Codex, review the hooks and approve them.\
 Select **Refresh plugins** to check again.\
 The engine cannot identify the plugin version that each Codex run loaded.\
@@ -257,14 +257,14 @@ If you use `vvorkflow-mail` from a marketplace or local folder, it stays active 
 If two registrations are active, resolve the conflict in the agent first.\
 Claude Code and Antigravity disable the previous registration before they install Pager.\
 Codex changes the registration in one write and keeps the old cache and approvals.\
-The old approvals do not apply to the six new Pager hooks.\
+The old approvals do not apply to the seven new Pager hooks.\
 Restart sessions that used the previous plugin and review any new hook requests.
 
 Review the hooks before enabling them.\
 For messages during a Codex turn, use a new terminal from the updated engine.\
 Restart Codex and open `/hooks`.\
-Review and approve the six `vpager` hooks for Pager notifications.\
-Check `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `Stop`, `Interrupt` and `SessionEnd` from the local `vvorkflow-ide-<version>` marketplace.\
+Review and approve the seven `vpager` hooks for Pager notifications.\
+Check `SessionStart`, `UserPromptSubmit`, `PermissionRequest`, `PostToolUse`, `Stop`, `Interrupt` and `SessionEnd` from the local `vvorkflow-ide-<version>` marketplace.\
 Each hook runs the bundled CLI with `agent hook codex`.\
 The engine checks the conversation and its local credential for each turn hook.\
 Codex can receive the notice after the current model request and tool calls finish.

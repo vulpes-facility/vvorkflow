@@ -1,6 +1,6 @@
 //! A registration owns at most one Codex fallback notice. The queue is
 //! shared with the user. Never match a submission by its text alone.
-use super::{NOTICE, QUEUE_TIMEOUT, Response, Socket};
+use super::{NOTICE, QUEUE_TIMEOUT, Request, Response, Socket, holds::Kind};
 use crate::agent_tools::{
     codex::{self, Error, Server},
     program,
@@ -9,6 +9,27 @@ use serde_json::{Value, json};
 use std::{path::Path, process::Stdio};
 use tokio::time::timeout;
 use uuid::Uuid;
+
+// A short-lived app server owns the protocol. The queue needs only
+// requests and never starts a conversation.
+trait QueueServer {
+    fn request(
+        &mut self,
+        method: &str,
+        params: Value,
+    ) -> impl Future<Output = Result<Value, Error>> + Send;
+}
+
+impl QueueServer for Server {
+    async fn request(&mut self, method: &str, params: Value) -> Result<Value, Error> {
+        Server::request(self, method, params).await
+    }
+}
+
+enum Outcome {
+    Updated,
+    Held(Kind),
+}
 
 #[derive(Default)]
 pub(super) struct Queue {
@@ -33,7 +54,7 @@ impl Notice {
             && item["responsesapiClientMetadata"].is_null()
     }
 
-    async fn present(&self, server: &mut Server) -> Result<bool, Error> {
+    async fn present(&self, server: &mut impl QueueServer) -> Result<bool, Error> {
         // Bound both memory and work for a thread with many queued prompts.
         let mut cursor = Value::Null;
         for _ in 0..16 {
@@ -59,9 +80,38 @@ impl Notice {
 }
 
 impl Queue {
-    pub(super) async fn handle(&mut self, ws: &mut Socket, thread: Uuid, needed: bool) -> bool {
-        if let Err(error) = self.update(thread, needed).await {
-            eprintln!("{error}");
+    pub(super) async fn handle(
+        &mut self,
+        ws: &mut Socket,
+        thread: Uuid,
+        key: Uuid,
+        needed: bool,
+    ) -> bool {
+        match self.update(thread, needed).await {
+            Ok(Outcome::Held(kind)) => {
+                // The existing entry is gone before the hold reaches the
+                // engine. Leave this socket free to handle Withdraw.
+                let report = async {
+                    let mut event = super::request(
+                        &ws.endpoint,
+                        Request::QueueHeld {
+                            native: thread,
+                            key,
+                            kind,
+                        },
+                    )
+                    .await?;
+                    super::read(&mut event).await
+                };
+                if !matches!(
+                    timeout(QUEUE_TIMEOUT, report).await,
+                    Ok(Ok(Response::Data(_)))
+                ) {
+                    eprintln!("Could not report the pending Codex prompt.");
+                }
+            }
+            Ok(Outcome::Updated) => {}
+            Err(error) => eprintln!("{error}"),
         }
         // A failed attempt still completes the handshake. The server
         // never receives the contents of the queue or submission IDs.
@@ -74,9 +124,9 @@ impl Queue {
         }
     }
 
-    async fn update(&mut self, thread: Uuid, needed: bool) -> Result<(), &'static str> {
+    async fn update(&mut self, thread: Uuid, needed: bool) -> Result<Outcome, &'static str> {
         if !needed && self.pending.is_none() {
-            return Ok(());
+            return Ok(Outcome::Updated);
         }
         let path = program("codex").ok_or("Codex is unavailable.")?;
         timeout(QUEUE_TIMEOUT, self.sync(&path, thread, needed))
@@ -86,7 +136,7 @@ impl Queue {
             .ok_or("Could not update the Codex notice. Check vv inbox.")
     }
 
-    async fn sync(&mut self, path: &Path, thread: Uuid, needed: bool) -> Result<(), Error> {
+    async fn sync(&mut self, path: &Path, thread: Uuid, needed: bool) -> Result<Outcome, Error> {
         let result = match Server::open(path, true).await {
             Ok(mut server) => {
                 let result = self.reconcile(&mut server, thread, needed).await;
@@ -105,7 +155,7 @@ impl Queue {
                 .await
                 .ok()
                 .filter(|status| status.success())
-                .map(|_| ())
+                .map(|_| Outcome::Updated)
                 .ok_or(Error::Failed);
         }
         result
@@ -113,17 +163,41 @@ impl Queue {
 
     async fn reconcile(
         &mut self,
-        server: &mut Server,
+        server: &mut impl QueueServer,
         thread: Uuid,
         needed: bool,
-    ) -> Result<(), Error> {
+    ) -> Result<Outcome, Error> {
+        let hold = if needed {
+            match server
+                .request(
+                    "thread/read",
+                    json!({"threadId":thread, "includeTurns":false}),
+                )
+                .await
+            {
+                Ok(result) => {
+                    let flags = result["thread"]["status"]["activeFlags"].as_array();
+                    flags.and_then(|flags| {
+                        flags.iter().find_map(|flag| match flag.as_str() {
+                            Some("waitingOnApproval") => Some(Kind::Permission),
+                            Some("waitingOnUserInput") => Some(Kind::UserInput),
+                            _ => None,
+                        })
+                    })
+                }
+                Err(Error::Unsupported) => None,
+                Err(e) => return Err(e),
+            }
+        } else {
+            None
+        };
         if let Some(notice) = &self.pending {
             if thread != notice.thread {
                 return Err(Error::Failed);
             }
             if notice.present(server).await? {
-                if needed {
-                    return Ok(());
+                if needed && hold.is_none() {
+                    return Ok(Outcome::Updated);
                 }
                 server
                     .request(
@@ -135,6 +209,9 @@ impl Queue {
                     .await?;
             }
             self.pending = None;
+        }
+        if let Some(kind) = hold {
+            return Ok(Outcome::Held(kind));
         }
         if needed {
             let client = Uuid::new_v4();
@@ -157,7 +234,7 @@ impl Queue {
             }
             self.pending = Some(notice);
         }
-        Ok(())
+        Ok(Outcome::Updated)
     }
 }
 

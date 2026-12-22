@@ -2,6 +2,8 @@
 //! and the history continue while the harness waits for a person.
 use super::*;
 
+pub(super) const QUEUE: &str = "codex-queue";
+
 #[derive(Serialize, Deserialize, Clone, Copy)]
 pub(super) enum Kind {
     Question,

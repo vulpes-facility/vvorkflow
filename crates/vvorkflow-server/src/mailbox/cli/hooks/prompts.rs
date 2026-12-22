@@ -60,7 +60,29 @@ fn agy(event: &str, input: &Value) -> Vec<Action> {
     }
 }
 
-pub(super) fn is_notice(input: &Value) -> bool {
+fn codex_holds(event: &str, input: &Value) -> Vec<Action> {
+    let permission = || {
+        id(
+            "codex-permission",
+            &[
+                &input["turn_id"],
+                &input["tool_name"],
+                &input["tool_input"]["command"],
+            ],
+        )
+    };
+    match event {
+        "PermissionRequest" => vec![enter(permission(), Kind::Permission)],
+        "PostToolUse" => vec![leave(permission()), leave(holds::QUEUE.into())],
+        // A queued notice starts a turn and its waiter, but cannot
+        // answer a pending question or grant permission.
+        "UserPromptSubmit" if !is_notice(input) => vec![Action::ClearAll],
+        "SessionStart" | "Stop" | "Interrupt" => vec![Action::ClearAll],
+        _ => vec![],
+    }
+}
+
+fn is_notice(input: &Value) -> bool {
     input["prompt"].as_str().is_some_and(|s| s.trim() == NOTICE)
 }
 
@@ -83,7 +105,7 @@ async fn send_updates(
     let actions = match agent {
         Agent::Claude => claude(event, input),
         Agent::Agy => agy(event, input),
-        Agent::Codex => vec![],
+        Agent::Codex => codex_holds(event, input),
     };
     if actions.is_empty() {
         return Ok(());
@@ -120,6 +142,38 @@ mod tests {
             end.iter()
                 .any(|a| matches!(a,Action::Leave{id:other} if other==id))
         );
+    }
+
+    #[test]
+    fn codex_pairs_permission_by_turn_and_command_without_the_description() {
+        let mut input =
+            json!({"turn_id":"a","tool_name":"Bash","tool_input":{"command":"private"}});
+        let start = codex_holds("PermissionRequest", &input);
+        assert!(!serde_json::to_string(&start).unwrap().contains("private"));
+        input["tool_input"]["description"] = json!("optional");
+        let end = codex_holds("PostToolUse", &input);
+        assert!(matches!(end.last(),Some(Action::Leave{id}) if id==holds::QUEUE));
+        paired(start, end);
+        input["turn_id"] = json!("b");
+        let other = codex_holds("PermissionRequest", &input);
+        input["turn_id"] = json!("a");
+        assert_ne!(
+            serde_json::to_value(other).unwrap(),
+            serde_json::to_value(codex_holds("PermissionRequest", &input)).unwrap()
+        );
+        assert!(
+            codex_holds(
+                "UserPromptSubmit",
+                &json!({"prompt":format!(" {NOTICE}\n")})
+            )
+            .is_empty()
+        );
+        for event in ["SessionStart", "UserPromptSubmit", "Stop", "Interrupt"] {
+            assert!(matches!(
+                codex_holds(event, &input).as_slice(),
+                [Action::ClearAll]
+            ));
+        }
     }
 
     #[test]
