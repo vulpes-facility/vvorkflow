@@ -1,27 +1,24 @@
-// Temporary probe: how the Claude Code CLI starts, reports and stops the
-// monitors of a plugin. Claude Code talks to a fake Messages API on this
-// computer, so no account takes part. Each request body that the fake API
-// gets is what the model sees.
-import { spawn, execFileSync } from 'node:child_process'
+// Temporary probe: how the interactive Claude Code CLI starts, reports and
+// stops the monitors of a plugin, also across an exit and a resume and a
+// /clear. Claude Code runs in a pseudo-terminal and talks to a fake Messages
+// API on this computer, so no account takes part. Each request body that
+// the fake API gets is what the model sees.
+import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
+import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
 
+const pty = createRequire(path.join(process.env.PROBE_PTY_DIR, 'package.json'))('@lydell/node-pty')
 const windows = process.platform === 'win32'
 const base = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-probe-'))
 const marks = path.join(base, 'marks')
 const plugin = path.join(base, 'plugin')
 const config = path.join(base, 'config')
 const work = path.join(base, 'work')
-for (const folder of [
-  marks,
-  config,
-  work,
-  path.join(plugin, '.claude-plugin'),
-  path.join(plugin, 'monitors'),
-]) {
+for (const folder of [marks, config, work, path.join(plugin, '.claude-plugin'), path.join(plugin, 'monitors')]) {
   fs.mkdirSync(folder, { recursive: true })
 }
 const log = path.join(marks, 'log')
@@ -37,12 +34,7 @@ fs.writeFileSync(
     hooks: {
       SessionStart: [
         {
-          hooks: [
-            {
-              type: 'command',
-              command: `{ printf '%s SessionStart ' "${stamp}"; cat; echo; } >> "$PROBE_MARKS/log"`,
-            },
-          ],
+          hooks: [{ type: 'command', command: `{ printf '%s SessionStart ' "${stamp}"; cat; echo; } >> "$PROBE_MARKS/log"` }],
         },
       ],
       SessionEnd: [
@@ -83,8 +75,19 @@ fs.writeFileSync(
     },
   ]),
 )
+const project = { hasTrustDialogAccepted: true, hasCompletedProjectOnboarding: true }
+fs.writeFileSync(
+  path.join(config, '.claude.json'),
+  JSON.stringify({
+    hasCompletedOnboarding: true,
+    theme: 'dark',
+    numStartups: 5,
+    projects: { [work]: project, [work.replaceAll('\\', '/')]: project },
+  }),
+)
 
 let phase = 'none'
+let started = Date.now()
 const requests = []
 const message = (model) => ({
   id: `msg_${randomUUID()}`,
@@ -100,48 +103,28 @@ const server = http.createServer((req, res) => {
   let body = ''
   req.on('data', (chunk) => (body += chunk))
   req.on('end', () => {
-    requests.push({ phase, method: req.method, url: req.url, body })
+    requests.push({ phase, at: Date.now() - started, method: req.method, url: req.url, body })
     const send = (status, value) => {
       res.writeHead(status, { 'content-type': 'application/json' })
       res.end(JSON.stringify(value))
     }
-    if (req.method !== 'POST' || !req.url.startsWith('/v1/messages'))
-      return send(404, {
-        type: 'error',
-        error: { type: 'not_found_error', message: 'probe' },
-      })
-    if (req.url.startsWith('/v1/messages/count_tokens'))
-      return send(200, { input_tokens: 1 })
+    if (req.method !== 'POST' || !req.url.startsWith('/v1/messages')) {
+      return send(404, { type: 'error', error: { type: 'not_found_error', message: 'probe' } })
+    }
+    if (req.url.startsWith('/v1/messages/count_tokens')) return send(200, { input_tokens: 1 })
     let parsed = {}
     try {
       parsed = JSON.parse(body)
     } catch {}
     const reply = message(parsed.model ?? 'probe')
     if (!parsed.stream) return send(200, reply)
-    res.writeHead(200, {
-      'content-type': 'text/event-stream',
-      'cache-control': 'no-cache',
-    })
-    const event = (type, data) =>
-      res.write(
-        `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`,
-      )
-    event('message_start', {
-      message: { ...reply, content: [], stop_reason: null },
-    })
-    event('content_block_start', {
-      index: 0,
-      content_block: { type: 'text', text: '' },
-    })
-    event('content_block_delta', {
-      index: 0,
-      delta: { type: 'text_delta', text: 'ok' },
-    })
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
+    const event = (type, data) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`)
+    event('message_start', { message: { ...reply, content: [], stop_reason: null } })
+    event('content_block_start', { index: 0, content_block: { type: 'text', text: '' } })
+    event('content_block_delta', { index: 0, delta: { type: 'text_delta', text: 'ok' } })
     event('content_block_stop', { index: 0 })
-    event('message_delta', {
-      delta: { stop_reason: 'end_turn', stop_sequence: null },
-      usage: { output_tokens: 1 },
-    })
+    event('message_delta', { delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 1 } })
     event('message_stop', {})
     res.end()
   })
@@ -152,18 +135,27 @@ const port = server.address().port
 const bash = 'C:\\Program Files\\Git\\bin\\bash.exe'
 const environment = {
   ...process.env,
+  TERM: 'xterm-256color',
   ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}`,
-  ANTHROPIC_API_KEY: 'sk-ant-probe-0000000000000000000000000000',
+  ANTHROPIC_AUTH_TOKEN: 'probe-token',
   CLAUDE_CONFIG_DIR: config,
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
   DISABLE_AUTOUPDATER: '1',
   PROBE_MARKS: marks,
   ...(windows && fs.existsSync(bash) && { CLAUDE_CODE_GIT_BASH_PATH: bash }),
 }
-const claude = windows ? 'claude.cmd' : 'claude'
+delete environment.ANTHROPIC_API_KEY
+const root = execFileSync('npm', ['root', '-g'], { encoding: 'utf8', shell: windows }).trim()
+const claude = path.join(root, '@anthropic-ai', 'claude-code', 'bin', 'claude.exe')
 
 const note = (text) => fs.appendFileSync(log, `== ${text}\n`)
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const plain = (text) =>
+  text
+    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
+    .replace(/\x1b\][^\x07]*(\x07|\x1b\\)/g, '')
+    .replace(/\x1b[()][A-Z0-9]/g, '')
+    .replace(/[\x00-\x08\x0b-\x1f]/g, ' ')
 
 // Lists, and then stops, the processes of the monitors that never end.
 const leftovers = () => {
@@ -179,16 +171,9 @@ const leftovers = () => {
           ],
           { encoding: 'utf8' },
         )
-      : execFileSync(
-          'sh',
-          [
-            '-c',
-            "ps -eo pid,ppid,args | grep -E '2147483646|probe-native' | grep -v grep || true",
-          ],
-          {
-            encoding: 'utf8',
-          },
-        )
+      : execFileSync('sh', ['-c', "ps -eo pid,ppid,args | grep -E '2147483646|probe-native' | grep -v grep || true"], {
+          encoding: 'utf8',
+        })
   } catch (error) {
     found = `list failed: ${error.message}`
   }
@@ -203,138 +188,101 @@ const leftovers = () => {
   return found.trim() || 'none'
 }
 
-// Runs one Claude Code process. `inputs` are the user messages of a
-// stream-json session; without them the session is one `-p` prompt.
-const session = async (name, args, inputs) => {
+// The dialogs that a first start can show, each answered once with Enter.
+const dialogs = [/trust the files/i, /trust this folder/i, /text style/i, /Press Enter to continue/i, /Security notes/i]
+
+// Runs one interactive Claude Code process through `steps`: a number waits
+// that many milliseconds, a text is typed and sent with Enter.
+const run = async (name, args, steps) => {
   phase = name
+  started = Date.now()
   fs.rmSync(path.join(marks, 'ended'), { force: true })
   note(`${name}: claude ${args.join(' ')}`)
-  const stream = Boolean(inputs)
-  const child = spawn(claude, args, {
-    cwd: work,
-    env: environment,
-    shell: windows,
-    stdio: ['pipe', 'pipe', 'pipe'],
+  const term = pty.spawn(claude, args, { name: 'xterm-256color', cols: 120, rows: 40, cwd: work, env: environment })
+  let screen = ''
+  const answered = new Set()
+  term.onData((data) => {
+    screen += data
+    const tail = plain(screen.slice(-4000))
+    for (const dialog of dialogs) {
+      if (!answered.has(dialog) && dialog.test(tail)) {
+        answered.add(dialog)
+        note(`${name}: answered the dialog ${dialog} at ${Date.now() - started} ms`)
+        setTimeout(() => term.write('\r'), 500)
+      }
+    }
   })
-  let out = ''
-  let err = ''
-  child.stdout.on('data', (chunk) => (out += chunk))
-  child.stderr.on('data', (chunk) => (err += chunk))
-  const ended = new Promise((resolve) =>
-    child.on('exit', (code, signal) => resolve(`${code} ${signal ?? ''}`)),
-  )
-  const results = () => (out.match(/"type":"result"/g) ?? []).length
-  if (stream) {
-    for (const [index, text] of inputs.entries()) {
-      child.stdin.write(
-        `${JSON.stringify({ type: 'user', message: { role: 'user', content: text } })}\n`,
-      )
-      const deadline = Date.now() + 60_000
-      while (results() <= index && Date.now() < deadline) await sleep(200)
-      await sleep(5_000)
+  const ended = new Promise((resolve) => term.onExit(({ exitCode, signal }) => resolve(`${exitCode} ${signal ?? ''}`)))
+  for (const step of steps) {
+    if (typeof step === 'number') {
+      await sleep(step)
+      continue
     }
-    child.stdin.end()
-  } else {
-    child.stdin.end()
+    note(`${name}: type ${JSON.stringify(step)} at ${Date.now() - started} ms`)
+    term.write(step)
+    await sleep(700)
+    term.write('\r')
   }
-  const exit = await Promise.race([ended, sleep(90_000).then(() => 'timeout')])
-  if (exit === 'timeout') child.kill()
-  note(`${name}: exit ${exit}`)
+  let exit = await Promise.race([ended, sleep(30_000).then(() => 'timeout')])
+  if (exit === 'timeout') {
+    term.write('\x03')
+    await sleep(500)
+    term.write('\x03')
+    exit = await Promise.race([ended, sleep(10_000).then(() => 'timeout after Ctrl+C')])
+    if (exit.startsWith('timeout')) term.kill()
+  }
+  note(`${name}: exit ${exit} at ${Date.now() - started} ms`)
   await sleep(3_000)
-  const rest = leftovers()
-  note(`${name}: monitor processes 3 s after the exit: ${rest}`)
-  console.log(`\n### ${name}: exit ${exit}`)
-  console.log(`stdout (end): ${out.slice(-1500)}`)
-  console.log(`stderr (end): ${err.slice(-1500)}`)
+  note(`${name}: monitor processes 3 s after the exit: ${leftovers()}`)
+  console.log(`\n### ${name}: exit ${exit}\nscreen (end): ${plain(screen.slice(-6000)).replace(/ {3,}/g, '  ').slice(-2500)}`)
 }
 
-const excerpts = (name) => {
-  const mine = requests.filter((r) => r.phase === name)
-  console.log(
-    `\n### requests of ${name}: ${mine.map((r) => `${r.method} ${r.url}`).join(', ') || 'none'}`,
-  )
+const lastMessage = (body) => {
+  try {
+    const messages = JSON.parse(body).messages ?? []
+    return JSON.stringify(messages.at(-1)?.content).slice(0, 1500)
+  } catch {
+    return 'not JSON'
+  }
+}
+
+const report = (name) => {
+  const mine = requests.filter((r) => r.phase === name && r.url.startsWith('/v1/messages'))
+  console.log(`\n### requests of ${name}: ${mine.length}`)
   for (const [index, request] of mine.entries()) {
-    for (const match of request.body.matchAll(
-      /PROBE-[A-Z-]+|ended without producing output|exit 0\)/g,
-    )) {
-      const at = match.index
-      console.log(
-        `[${index}] …${request.body.slice(Math.max(0, at - 300), at + 300)}…`,
-      )
+    console.log(`[${index}] at ${request.at} ms, last message: ${lastMessage(request.body)}`)
+    let shown = 0
+    for (const match of request.body.matchAll(/PROBE-[A-Z-]+|ended without producing output|didn't finish|aren't restored/g)) {
+      if (shown++ >= 6) break
+      console.log(`  … ${request.body.slice(Math.max(0, match.index - 250), match.index + 250)} …`)
     }
   }
 }
 
-const transcripts = () => {
-  const files = []
-  const walk = (folder) => {
-    for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
-      const full = path.join(folder, entry.name)
-      if (entry.isDirectory()) walk(full)
-      else if (entry.name.endsWith('.jsonl')) files.push(full)
-    }
-  }
-  walk(config)
-  for (const file of files) {
-    console.log(`\n### transcript ${path.relative(config, file)}`)
-    for (const entry of fs.readFileSync(file, 'utf8').split('\n')) {
-      if (/PROBE-|Monitor|monitor|task-notification|ended without/.test(entry))
-        console.log(entry.slice(0, 1200))
-    }
-  }
+const sessionOf = (source) => {
+  const starts = [...fs.readFileSync(log, 'utf8').matchAll(/SessionStart (\{.*\})/g)].map((m) => JSON.parse(m[1]))
+  return starts.filter((s) => s.source === source).at(-1)?.session_id
 }
 
 try {
-  const version = execFileSync(claude, ['--version'], {
-    encoding: 'utf8',
-    env: environment,
-    shell: windows,
-  }).trim()
-  console.log(
-    `Claude Code ${version} on ${process.platform}, fake API on port ${port}`,
-  )
-  const printed = randomUUID()
-  const streamed = randomUUID()
+  const version = execFileSync(claude, ['--version'], { encoding: 'utf8', env: environment }).trim()
+  console.log(`Claude Code ${version} on ${process.platform}, fake API on port ${port}`)
+  const first = randomUUID()
+  const second = randomUUID()
   const common = ['--plugin-dir', plugin]
-  const json = ['--output-format', 'stream-json', '--verbose']
-  const input = ['--input-format', 'stream-json']
-  await session('print-1', [
-    '-p',
-    'first',
-    '--session-id',
-    printed,
-    ...common,
-    '--output-format',
-    'json',
-  ])
-  await session('print-2-resume', [
-    '-p',
-    'second',
-    '--resume',
-    printed,
-    ...common,
-    '--output-format',
-    'json',
-  ])
-  await session(
-    'stream-1',
-    ['-p', ...input, ...json, '--session-id', streamed, ...common],
-    ['first', 'after'],
+  // The owner's case: exit with the monitors running, then resume.
+  await run('exit-1', ['--session-id', first, ...common], [15_000, 'first', 15_000, '/exit'])
+  await run('exit-2-resume', ['--resume', first, ...common], [25_000, 'second', 15_000, '/exit'])
+  // A /clear and a /resume in a running session.
+  await run(
+    'clear-1',
+    ['--session-id', second, ...common],
+    [15_000, 'first', 12_000, '/clear', 15_000, 'after clear', 12_000, `/resume ${first}`, 15_000, 'after resume', 12_000, '/exit'],
   )
-  await session(
-    'stream-2-resume',
-    ['-p', ...input, ...json, '--resume', streamed, ...common],
-    ['second', 'after'],
-  )
+  const cleared = sessionOf('clear')
+  if (cleared) await run('clear-2-resume', ['--resume', cleared, ...common], [25_000, 'again', 12_000, '/exit'])
   console.log(`\n### marks\n${fs.readFileSync(log, 'utf8')}`)
-  for (const name of [
-    'print-1',
-    'print-2-resume',
-    'stream-1',
-    'stream-2-resume',
-  ])
-    excerpts(name)
-  transcripts()
+  for (const name of ['exit-1', 'exit-2-resume', 'clear-1', 'clear-2-resume']) report(name)
 } finally {
   leftovers()
   server.close()
