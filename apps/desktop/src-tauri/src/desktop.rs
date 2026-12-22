@@ -109,12 +109,7 @@ async fn request(
     mut request: Request,
 ) -> Result<serde_json::Value, EngineError> {
     if let Request::WriteSession(write) = &request {
-        // The Base64 text of the input: four characters for three bytes.
-        let padding = write.data.bytes().rev().take_while(|b| *b == b'=').count();
-        vvorkflow_engine::input_trace::mark(
-            "app",
-            (write.data.len() / 4 * 3).saturating_sub(padding),
-        );
+        vvorkflow_engine::input_trace::mark_base64("app", &write.data);
     }
     let (router, current) = views.route(window.label())?;
     views

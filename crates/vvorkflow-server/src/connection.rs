@@ -740,7 +740,7 @@ async fn read<S>(
                         )
                     })
                     .and_then(|data| {
-                        vvorkflow_engine::input_trace::mark("engine", data.len());
+                        vvorkflow_engine::input_trace::mark("engine", &data);
                         shared.engine.sessions().get(&write.session)?.write(&data)
                     })
                     .map(|()| Response::Done(Done {}));

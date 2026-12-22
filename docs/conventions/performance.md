@@ -62,7 +62,9 @@ The parts of the echo path of S4b, in the order that an echo takes them:
 The probes send each output twice from the engine and scan each batch of the page, so the S4b runs are not runs of S4.
 
 The app core and the engine note the parts of the input in the file that `VVORKFLOW_INPUT_TRACE` names, only in the runs of the baseline (`crates/vvorkflow-engine/src/input_trace.rs`).\
-Each line has the part, the time and the count of the bytes, never the bytes.\
+Each line has the part, the time and the count of the key bytes, never the bytes.\
+The answers of the terminal to the queries of a program, such as the place of the cursor, are escape sequences, and they also go to the engine as input, so the bytes in escape sequences do not count.\
+The generator and the harness take their times from `performance.timeOrigin` of Node, which can differ between two processes by about 16 ms on Windows, so a part between them, such as `engine`, can be a few milliseconds below 0.\
 `blocked` is the time that the generator spent in its own writes before each read.\
 Node can write to a console synchronously, and a program that blocks in its writes reads no key until a write returns.\
 The variant `yielding generator` waits for one turn of the event loop of the generator after each block of 64 KiB, as a TUI does.\
