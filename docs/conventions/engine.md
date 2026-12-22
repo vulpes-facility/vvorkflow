@@ -18,7 +18,11 @@ These rules keep each request of the protocol inside the folders that the user o
    So the engine runs git with the git directory and the worktree that git named when the folder opened, and git never looks for a repository above the root.\
    Just before git runs, the engine checks that the path of the root still leads to its handle.\
    Each path that git names or takes MUST pass the rule of a file request: no `.git` name, no path in a nested checkout, and no path in `.vvorkflow` when the root is the projects root.\
-   `Root::check_entry` keeps this rule for the entries, and `Root::check_git_path` and `Root::shows_git_path` keep it for git.
+   `Root::check_entry` keeps this rule for the entries, and `Root::check_git_path` and `Root::shows_git_path` keep it for git.\
+   The check of an entry beside a `.git` entry compares the two entries of the file system, and MUST fail closed: an entry whose identity the engine cannot read is refused with a message that says so, and only an entry that does not exist yet passes.\
+   The identity of an entry MUST NOT need a permission for the content of the entry: it is the device and the inode from a stat through the handle of the root, and on Windows the volume and the file index from an open with no access to the content, which no sharing mode of another program blocks.\
+   So the check never refuses an entry that the user cannot read, such as a file with no permissions or a file that another program holds, and a delete or a rename needs only the permissions of its folder.\
+   The stat follows the links in the root, as git follows a `.git` link, so the folder that a `.git` link leads to is git data too.
 5. Known limit: between that check and the git process, another process could replace the folder.\
    Git could then read or change another folder that the user can access.\
    A process that runs as the user already has the same access to that folder.\
@@ -38,8 +42,10 @@ These rules keep each request of the protocol inside the folders that the user o
    [Projects and workspaces](../architecture/workspaces.md#workspaces) gives the rules of the workspaces.
 10. Each reader of a search of the text of a worktree checks each folder once for git data, and keeps the result until the search ends.\
     So a file costs only the check of its own entry, not a check of each folder above it.\
-    The kept results decide only which files are git data.\
-    The search still opens each file through the handle of the root, as rule 3 says, so a kept result never lets a read out of the root.\
+    The search opens each file once, through the handle of the root, as rule 3 says, and with no link at the end of its path.\
+    That one handle gives the kind of the file, its identity for the check of its own entry, and then its text.\
+    The check MUST fail closed: a file or a folder whose identity the search cannot read, beside a `.git` entry, is git data, and the search does not read it.\
+    The kept results decide only which files are git data, so a kept result never lets a read out of the root.\
     Known limit: while a search runs, another process that runs as the user can change a folder that the search checked into a link to the git data of the root, as rule 5 says.\
     The search can then read a file of the git data one time, and show its lines.\
     It never reads a file outside the root.

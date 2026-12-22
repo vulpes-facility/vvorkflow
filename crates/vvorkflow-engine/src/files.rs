@@ -6,8 +6,8 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
-use std::rc::Rc;
 
+use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, File, OpenOptions};
 use sha2::{Digest, Sha256};
 use vvorkflow_protocol::{EngineError, ErrorCode};
@@ -59,7 +59,9 @@ pub(crate) fn is_device_name(name: &str) -> bool {
 /// compared, as an entry of the file system, with the `.git` entry of its
 /// folder, so another name of the system for that entry is refused too.
 ///
-/// A path whose entry does not exist yet is checked through its folder.
+/// A path whose entry does not exist yet is checked through its folder. The
+/// check fails closed: an entry beside a `.git` entry whose identity the
+/// engine cannot read is refused, because it can be that entry.
 pub(crate) fn refuse_git(dir: &Dir, path: &Path, shown: &str) -> Result<(), EngineError> {
     refuse_git_name(path, shown)?;
     if path.as_os_str().is_empty() {
@@ -75,9 +77,14 @@ pub(crate) fn refuse_git(dir: &Dir, path: &Path, shown: &str) -> Result<(), Engi
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
             Err(error) => return Err(io_error(error, shown)),
         };
-        // A new entry is not there yet: only its folders can be `.git`.
-        if git.is_some_and(|git| identity(dir, &entry).is_ok_and(|found| found == git)) {
-            return Err(in_git_data(shown));
+        if let Some(git) = git {
+            match identity(dir, &entry) {
+                Ok(found) if found == git => return Err(in_git_data(shown)),
+                Ok(_) => {}
+                // A new entry is not there yet: only its folders can be `.git`.
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(unchecked(error, shown)),
+            }
         }
         folder = entry;
     }
@@ -86,7 +93,7 @@ pub(crate) fn refuse_git(dir: &Dir, path: &Path, shown: &str) -> Result<(), Engi
 
 /// The checks of [`refuse_git`] for many files of one folder handle, as a
 /// search makes them: each folder is resolved and checked once, so a file
-/// costs the check of its own entry, not one for each folder above it.
+/// costs one open, which also gives the check of its own entry.
 pub(crate) struct GitChecks<'a> {
     dir: &'a Dir,
     /// The real path of each folder, as a request names it.
@@ -94,7 +101,9 @@ pub(crate) struct GitChecks<'a> {
     /// Whether each real folder, and each one above it, is no git data.
     clean: HashMap<PathBuf, bool>,
     /// The identity of the `.git` entry of each real folder, if it has one.
-    gits: HashMap<PathBuf, Option<Rc<same_file::Handle>>>,
+    gits: HashMap<PathBuf, Option<Entry>>,
+    /// The identity of an open file: [`file_entry`], which a test replaces.
+    entry_of: fn(&File) -> io::Result<Entry>,
 }
 
 impl<'a> GitChecks<'a> {
@@ -104,26 +113,53 @@ impl<'a> GitChecks<'a> {
             real: HashMap::new(),
             clean: HashMap::new(),
             gits: HashMap::new(),
+            entry_of: file_entry,
         }
     }
 
-    /// Whether a search reads `path`: a regular file, not a link, that
-    /// [`refuse_git`] does not refuse. The file takes the real path of its
-    /// folder, which each later file of that folder takes too.
-    pub(crate) fn searchable(&mut self, path: &Path, shown: &str) -> bool {
-        refuse_git_name(path, shown).is_ok()
-            && self.is_regular(path)
-            && self.refuse_file(path, shown).is_ok()
+    /// Opens `path` to read, when a search reads it: a regular file, not a
+    /// link, that [`refuse_git`] does not refuse. One handle gives the kind
+    /// and the identity of the file and then its text, so the file is
+    /// opened once. The file takes the real path of its folder, which each
+    /// later file of that folder takes too.
+    pub(crate) fn open(&mut self, path: &Path, shown: &str) -> Option<File> {
+        refuse_git_name(path, shown).ok()?;
+        let mut options = options(false);
+        options.follow(FollowSymlinks::No);
+        let file = self.dir.open_with(path, &options).ok()?;
+        let metadata = file.metadata().ok()?;
+        if !metadata.is_file() || self.refuse_file(path, &file, shown).is_err() {
+            return None;
+        }
+        #[cfg(windows)]
+        let file = self.through_reparse_point(path, shown, file, &metadata)?;
+        Some(file)
     }
 
-    fn is_regular(&self, path: &Path) -> bool {
-        self.dir
-            .symlink_metadata(path)
-            .is_ok_and(|metadata| metadata.file_type().is_file())
+    /// Windows opens a file with a reparse point that is not a link, such as
+    /// a file of a cloud folder, as its reparse point, which may not give the
+    /// text of the file. Such a file opens again through its reparse point,
+    /// only as the same entry.
+    #[cfg(windows)]
+    fn through_reparse_point(
+        &self,
+        path: &Path,
+        shown: &str,
+        file: File,
+        metadata: &cap_std::fs::Metadata,
+    ) -> Option<File> {
+        use cap_fs_ext::OsMetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0 {
+            return Some(file);
+        }
+        let again = open_file(self.dir, path, shown, false).ok()?;
+        let entry = |file: &File| (self.entry_of)(file).ok();
+        (entry(&file)? == entry(&again)?).then_some(again)
     }
 
-    /// The checks of a regular file that is not a link.
-    fn refuse_file(&mut self, path: &Path, shown: &str) -> Result<(), EngineError> {
+    /// The checks of `file`, the regular file at `path`, which is not a link.
+    fn refuse_file(&mut self, path: &Path, file: &File, shown: &str) -> Result<(), EngineError> {
         let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
             return refuse_git(self.dir, path, shown);
         };
@@ -147,8 +183,11 @@ impl<'a> GitChecks<'a> {
         if !self.clean(&folder).map_err(failed)? {
             return Err(in_git_data(shown));
         }
+        // Only a folder with a `.git` entry has a file that can be that
+        // entry under another name. A file with no identity can be that
+        // entry, so the check fails closed and refuses it.
         if let Some(git) = self.git(&folder).map_err(failed)?
-            && identity(self.dir, &real).is_ok_and(|found| found == *git)
+            && (self.entry_of)(file).map_err(|error| unchecked(error, shown))? == git
         {
             return Err(in_git_data(shown));
         }
@@ -156,16 +195,16 @@ impl<'a> GitChecks<'a> {
     }
 
     /// The identity of the `.git` entry of a real folder, if it has one.
-    fn git(&mut self, folder: &Path) -> io::Result<Option<Rc<same_file::Handle>>> {
+    fn git(&mut self, folder: &Path) -> io::Result<Option<Entry>> {
         if let Some(known) = self.gits.get(folder) {
-            return Ok(known.clone());
+            return Ok(*known);
         }
         let git = match identity(self.dir, &folder.join(".git")) {
-            Ok(git) => Some(Rc::new(git)),
+            Ok(git) => Some(git),
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
             Err(error) => return Err(error),
         };
-        self.gits.insert(folder.to_owned(), git.clone());
+        self.gits.insert(folder.to_owned(), git);
         Ok(git)
     }
 
@@ -179,9 +218,11 @@ impl<'a> GitChecks<'a> {
             return Ok(*known);
         }
         let parent = folder.parent().unwrap_or(Path::new(""));
+        // A folder with no identity can be the `.git` entry: the check fails
+        // closed, as for a file.
         let clean = self.clean(parent)?
             && match self.git(parent)? {
-                Some(git) => !identity(self.dir, folder).is_ok_and(|found| found == *git),
+                Some(git) => identity(self.dir, folder)? != git,
                 None => true,
             };
         self.clean.insert(folder.to_owned(), clean);
@@ -275,14 +316,48 @@ fn in_git_data(shown: &str) -> EngineError {
     )
 }
 
-/// The entry of the file system that a path reaches, which does not change
-/// with its name. Opening it does not wait, also for a pipe.
-fn identity(dir: &Dir, path: &Path) -> io::Result<same_file::Handle> {
-    let file = match dir.open_dir(path) {
-        Ok(folder) => folder.into_std_file(),
-        Err(_) => dir.open_with(path, &options(false))?.into_std(),
-    };
-    same_file::Handle::from_file(file)
+/// The refusal of an entry beside the git data whose identity the engine
+/// could not read, with the error of the system as its detail.
+fn unchecked(cause: io::Error, shown: &str) -> EngineError {
+    error(
+        ErrorCode::PermissionDenied,
+        format!(
+            "The engine could not check that {shown} is not the git data of the worktree, so it does not use it ({cause})."
+        ),
+    )
+}
+
+/// The identity of an entry of the file system, which does not change with
+/// its name: the device and the inode, or on Windows the volume and the
+/// file index.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Entry {
+    device: u64,
+    inode: u64,
+}
+
+impl Entry {
+    fn of(metadata: &cap_std::fs::Metadata) -> Self {
+        use cap_fs_ext::MetadataExt;
+        Self {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+        }
+    }
+}
+
+/// The identity of an open file, as [`identity`] gives it for a path.
+fn file_entry(file: &File) -> io::Result<Entry> {
+    Ok(Entry::of(&file.metadata()?))
+}
+
+/// The identity of the entry that a path reaches in the root, through the
+/// links in it, as git reads a `.git` link. It reads only the metadata of
+/// the entry, so it never needs the permission to read the entry, and it
+/// does not wait for a pipe. On Windows, it opens the entry with no access
+/// to its content, which no sharing mode of another program blocks.
+fn identity(dir: &Dir, path: &Path) -> io::Result<Entry> {
+    Ok(Entry::of(&dir.metadata(path)?))
 }
 
 /// The options that open a file to read, or to read and write. On Unix, the
@@ -609,12 +684,124 @@ mod tests {
             ("src/a.txt", true),
         ] {
             let one = refuse_git(&dir, Path::new(path), path).is_ok();
-            let many = checks.searchable(Path::new(path), path);
+            let many = checks.open(Path::new(path), path).is_some();
             assert_eq!((one, many), (allowed, allowed), "{path}");
         }
         // A search reads no link and no folder.
-        assert!(!checks.searchable(Path::new("src/into-git"), "src/into-git"));
-        assert!(!checks.searchable(Path::new("deep/x"), "deep/x"));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("a.txt", root.join("src/link.txt")).unwrap();
+            assert!(
+                checks
+                    .open(Path::new("src/link.txt"), "src/link.txt")
+                    .is_none()
+            );
+        }
+        assert!(
+            checks
+                .open(Path::new("src/into-git"), "src/into-git")
+                .is_none()
+        );
+        assert!(checks.open(Path::new("deep/x"), "deep/x").is_none());
+    }
+
+    #[test]
+    fn a_search_refuses_a_file_whose_identity_it_cannot_read_beside_a_git_entry() {
+        let base = tempfile::tempdir().unwrap();
+        let root = base.path();
+        for folder in [".git", "src", "sub"] {
+            std::fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        for file in ["top.txt", "src/a.txt", "sub/b.txt"] {
+            std::fs::write(root.join(file), "text").unwrap();
+        }
+        std::fs::write(root.join("sub/.git"), "gitdir: ../.git").unwrap();
+        let dir = Dir::open_ambient_dir(root, ambient_authority()).unwrap();
+        let mut checks = GitChecks::new(&dir);
+        // A failure of the stat of the file.
+        checks.entry_of = |_| Err(io::Error::other("no identity"));
+        // A file beside a `.git` entry can be that entry under another name,
+        // so with no identity the check refuses it. A folder with no `.git`
+        // entry needs no identity of its files.
+        for (path, allowed) in [
+            ("top.txt", false),
+            ("sub/b.txt", false),
+            ("src/a.txt", true),
+        ] {
+            let shown = path;
+            let path = Path::new(path);
+            assert_eq!(checks.open(path, shown).is_some(), allowed, "{shown}");
+            let checked = checks.refuse_file(path, &dir.open(path).unwrap(), shown);
+            assert_eq!(checked.is_ok(), allowed, "{shown}");
+            if let Err(refused) = checked {
+                assert!(
+                    refused.message.starts_with(&format!(
+                        "The engine could not check that {shown} is not the git data"
+                    )),
+                    "{}",
+                    refused.message
+                );
+            }
+        }
+    }
+
+    /// A file beside the git data of the root, and the handle of the root.
+    fn beside_git() -> (tempfile::TempDir, Dir) {
+        let base = tempfile::tempdir().unwrap();
+        std::fs::create_dir(base.path().join(".git")).unwrap();
+        std::fs::write(base.path().join("a.txt"), "text").unwrap();
+        let dir = Dir::open_ambient_dir(base.path(), ambient_authority()).unwrap();
+        (base, dir)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_that_another_program_holds_has_its_identity() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (base, dir) = beside_git();
+        // Another program holds the file with no sharing at all.
+        let _held = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .share_mode(0)
+            .open(base.path().join("a.txt"))
+            .unwrap();
+        assert!(std::fs::read(base.path().join("a.txt")).is_err());
+        refuse_git(&dir, Path::new("a.txt"), "a.txt").unwrap();
+        assert!(refuse_git(&dir, Path::new(".git"), ".git").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_entry_that_the_user_cannot_read_has_its_identity() {
+        use std::os::unix::fs::PermissionsExt;
+        let (base, dir) = beside_git();
+        let file = base.path().join("a.txt");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+        refuse_git(&dir, Path::new("a.txt"), "a.txt").unwrap();
+        // A new entry has no identity yet, and only its folder counts.
+        refuse_git(&dir, Path::new("new.txt"), "new.txt").unwrap();
+        assert!(refuse_git(&dir, Path::new(".git"), ".git").is_err());
+    }
+
+    // A junction of Windows has an absolute target, which the handle of the
+    // root does not follow.
+    #[cfg(unix)]
+    #[test]
+    fn the_folder_that_a_git_link_leads_to_is_git_data() {
+        let (base, dir) = beside_git();
+        std::fs::remove_dir(base.path().join(".git")).unwrap();
+        std::fs::create_dir(base.path().join("data")).unwrap();
+        std::fs::write(base.path().join("data/config"), "[core]").unwrap();
+        link_folder(Path::new("data"), &base.path().join(".git"));
+        for path in ["data", "data/config", "data/new"] {
+            let refused = refuse_git(&dir, Path::new(path), path).unwrap_err();
+            assert_eq!(
+                refused.message,
+                format!("{path} is in the git data of the worktree.")
+            );
+        }
+        refuse_git(&dir, Path::new("a.txt"), "a.txt").unwrap();
     }
 
     #[test]
@@ -630,21 +817,22 @@ mod tests {
         let dir = Dir::open_ambient_dir(&root, ambient_authority()).unwrap();
         let mut checks = GitChecks::new(&dir);
         let path = Path::new("src/a.txt");
-        let read = || {
-            let mut text = String::new();
-            open_file(&dir, path, "src/a.txt", false)
-                .map(|mut file| file.read_to_string(&mut text).map(|_| text))
+        let mut read = || {
+            checks.open(path, "src/a.txt").map(|mut file| {
+                let mut text = String::new();
+                file.read_to_string(&mut text).unwrap();
+                text
+            })
         };
-        assert!(checks.searchable(path, "src/a.txt"));
-        assert_eq!(read().unwrap().unwrap(), "inside");
-        // Another process swaps the folder for a link out of the root between
-        // the check and the open: the path now leads out of the root, and the
-        // open through the handle of the root refuses it, whatever the checks
-        // keep.
+        assert_eq!(read().as_deref(), Some("inside"));
+        // Another process swaps the folder for a link out of the root after
+        // the checks of the folder: the path now leads out of the root, and
+        // the open through the handle of the root refuses it, whatever the
+        // checks keep.
         std::fs::remove_dir_all(root.join("src")).unwrap();
         link_folder(&outside, &root.join("src"));
         let swapped = std::fs::read_to_string(root.join("src").join("a.txt"));
         assert_eq!(swapped.unwrap(), "outside");
-        assert!(read().is_err(), "the search read a file outside the root");
+        assert_eq!(read(), None, "the search read a file outside the root");
     }
 }
