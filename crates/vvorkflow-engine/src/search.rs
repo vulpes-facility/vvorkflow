@@ -3,7 +3,6 @@
 //! its handle, and the matches of the text of one file.
 
 use std::io::Read;
-use std::path::Path;
 
 use cap_std::fs::{Dir, File};
 use regex::{Regex, RegexBuilder};
@@ -167,13 +166,6 @@ pub fn plain_files(dir: &Dir, filter: &Filter) -> (Vec<String>, bool) {
     let truncated = files.len() > FILES_LIMIT;
     files.truncate(FILES_LIMIT);
     (files, truncated)
-}
-
-/// Whether the entry at `path` is a symbolic link, which the search does not
-/// follow, or is gone.
-pub fn is_link(dir: &Dir, path: &Path) -> bool {
-    dir.symlink_metadata(path)
-        .map_or(true, |data| data.file_type().is_symlink())
 }
 
 /// The text of a file to search: none for a file of more than

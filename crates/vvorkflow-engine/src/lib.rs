@@ -1031,8 +1031,30 @@ impl Engine {
         worktree: &str,
         options: &SearchText,
     ) -> Result<vvorkflow_protocol::FileList, EngineError> {
-        let filter = search::Filter::new(options)?;
         let root = self.root(worktree)?;
+        let mut list = self.candidate_files(&root, options)?;
+        if root.git_dir.is_some() {
+            list.paths.retain(|shown| {
+                files::file_path(shown).is_ok_and(|path| {
+                    root.dir
+                        .symlink_metadata(path)
+                        .is_ok_and(|metadata| metadata.is_file())
+                })
+            });
+        }
+        Ok(list)
+    }
+
+    /// The files of a worktree for the search: those that git lists, or
+    /// the files of a plain folder, without the private data of the projects
+    /// root. A listed file of git can be gone or a link; the search checks
+    /// each file when it reads it.
+    fn candidate_files(
+        &self,
+        root: &Root,
+        options: &SearchText,
+    ) -> Result<vvorkflow_protocol::FileList, EngineError> {
+        let filter = search::Filter::new(options)?;
         let (mut paths, truncated) = match &root.git_dir {
             Some(git_dir) => {
                 // Git takes a path, not the handle: check that the path is
@@ -1054,15 +1076,6 @@ impl Engine {
         if root.projects_root {
             paths.retain(|shown| !root.private_path(Path::new(shown)));
         }
-        if root.git_dir.is_some() {
-            paths.retain(|shown| {
-                files::file_path(shown).is_ok_and(|path| {
-                    root.dir
-                        .symlink_metadata(path)
-                        .is_ok_and(|metadata| metadata.is_file())
-                })
-            });
-        }
         Ok(vvorkflow_protocol::FileList { paths, truncated })
     }
 
@@ -1082,17 +1095,17 @@ impl Engine {
         let vvorkflow_protocol::FileList {
             paths,
             mut truncated,
-        } = self.selected_files(&request.worktree, &request)?;
+        } = self.candidate_files(&root, &request)?;
         let mut matches = Vec::new();
+        // Each folder is checked once for the whole search.
+        let mut checks = files::GitChecks::new(&root.dir);
         for shown in &paths {
             let Ok(path) = files::file_path(shown) else {
                 continue;
             };
             let file = {
                 let _changes = self.changes();
-                if files::refuse_git(&root.dir, path, shown).is_err()
-                    || search::is_link(&root.dir, path)
-                {
+                if !checks.searchable(path, shown) {
                     continue;
                 }
                 files::open_file(&root.dir, path, shown, false)
