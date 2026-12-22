@@ -72,7 +72,9 @@ open another one ──► its tabs take the place of the last tabs; the termina
 6. Open project, Open folder, and Open workspace make the workspace that they open the current workspace, in place of the last one.\
    Add project to workspace adds a project to the current workspace, and Remove from workspace takes one away; each one writes the workspace file.\
    Before the first added project of a workspace of one project, the app asks where to save the new workspace file.
-7. At start, the current workspace is the last current workspace of the engine, or the workspace of the folder of the command line.\
+7. At start, the current workspace is the workspace of the folder of the command line, or else the last current workspace of the engine.\
+   The folder of the command line MUST open with no other answer of the engine before it, so a failure of `workspace.recent` never drops it, and a failure of its open shows with the folder.\
+   A failure of the reopen of the last workspace shows in the status bar with **Retry**, and the window shows Welcome.\
    The Welcome tab lists the recent workspaces of the engine, and the projects of the root.
 8. `workspace.open` takes the path of a workspace file or of a folder, and answers the key, the name, the projects as absolute paths, the settings, and the state of the workspace.\
    `workspace.write` writes the projects and the settings to a workspace file, and `workspace.recent` lists the recent workspaces of the engine with their keys and their names.\
@@ -114,7 +116,7 @@ open another one ──► its tabs take the place of the last tabs; the termina
 1. The Welcome tab and the Settings tab belong to no workspace: they stay when the current workspace changes.
 2. Each other tab belongs to the workspace that is current when the tab opens: a file tab with the text, the diff, the Markdown preview, or the media viewer, a terminal tab, and a browser tab.\
    Only the tabs of the current workspace show.
-3. The local engine keeps the state of each local workspace: its tabs, their groups, their order, and the active tab of each group.\
+3. The local engine keeps the state of each local workspace: its tabs, their groups, their order, the active tab and the [preview tab](workbench.md#tabs) of each group.\
    It writes each state to `.vvorkflow/state/` in the projects root, in a file whose name is the SHA-256 of the key.\
    The state is not in a project, so that a change of the tabs changes no file of a repository.\
    The name `.vvorkflow` starts with `.`, so it is not a project ([Projects root](#projects-root), rule 3).

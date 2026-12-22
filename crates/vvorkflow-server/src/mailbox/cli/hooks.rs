@@ -286,7 +286,7 @@ pub(in crate::mailbox) async fn own_until_end(
             }
             _ => break,
         };
-        if !notices.handle(&mut ws, native, needed).await {
+        if !notices.handle(&mut ws, native, key, needed).await {
             break;
         }
     }
@@ -475,10 +475,18 @@ pub(super) async fn hook(name: &str, parent: Option<&str>) -> Result<(), String>
                 );
             }
         }
-        Some(event @ ("UserPromptSubmit" | "PostToolUse" | "Stop" | "Interrupt"))
-            if agent == Agent::Codex =>
-        {
-            codex_turn(native, event, &input).await?;
+        Some(
+            name
+            @ ("UserPromptSubmit" | "PermissionRequest" | "PostToolUse" | "Stop" | "Interrupt"),
+        ) if agent == Agent::Codex => {
+            if matches!(name, "Stop" | "Interrupt") {
+                // End the active wait before a release can wake it.
+                codex_turn(native, name, &input).await?;
+                prompts::update(agent, native, name, &input).await;
+            } else {
+                prompts::update(agent, native, name, &input).await;
+                codex_turn(native, name, &input).await?;
+            }
         }
         Some("SessionEnd") => {
             // The same conversation can start in a second terminal, which

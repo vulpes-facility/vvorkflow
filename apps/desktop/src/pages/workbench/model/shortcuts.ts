@@ -40,6 +40,8 @@ export const assignable = {
     name: 'Previous tab',
     keys: ['ctrl+shift+Tab', 'ctrl+PageUp', 'cmd+shift+['],
   },
+  // A preview tab that the next preview does not replace.
+  'keep-tab-open': { name: 'Keep tab open' },
   // The keys of VS Code and the browsers.
   'move-tab-left': { name: 'Move tab left', keys: ['ctrl+shift+PageUp'] },
   'move-tab-right': { name: 'Move tab right', keys: ['ctrl+shift+PageDown'] },

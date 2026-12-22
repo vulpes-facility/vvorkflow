@@ -36,8 +36,15 @@ async function openScratch(page: Page) {
   return editor
 }
 
-const tab = (page: Page) =>
-  page.getByRole('tab', { name: 'scratch.md', exact: true })
+/**
+ * The tab of a file. A click or Enter in the Explorer opens a preview tab,
+ * whose name ends with `, preview` until it keeps open (preview-tabs.spec.ts).
+ */
+const fileTab = (page: Page, name: string) =>
+  page.getByRole('tab', {
+    name: new RegExp(`^${name.replaceAll('.', '\\.')}(, preview)?$`),
+  })
+const tab = (page: Page) => fileTab(page, 'scratch.md')
 const disk = (page: Page) =>
   page.evaluate(
     async (worktree) =>
@@ -140,7 +147,7 @@ test('a file opens from the Explorer, and mod+S saves its edits', async ({
   page,
 }) => {
   const editor = await openScratch(page)
-  await expect(tab(page)).toHaveAccessibleName('scratch.md')
+  await expect(tab(page)).toHaveAccessibleName('scratch.md, preview')
 
   await expect(editor).toBeFocused()
   await page.keyboard.press('Control+Home')
@@ -476,8 +483,8 @@ test('the menu of a file tab opens its diff with the text of HEAD', async ({
   await expect(
     page.getByRole('textbox', { name: /editor-area\.tsx$/ }),
   ).toBeFocused()
-  const fileTab = page.getByRole('tab', { name: /^editor-area\.tsx$/ })
-  await fileTab.focus()
+  const editorTab = fileTab(page, 'editor-area.tsx')
+  await editorTab.focus()
   await page.keyboard.press('Shift+F10')
   await page.getByRole('menuitem', { name: 'Open changes' }).click()
 
@@ -500,7 +507,7 @@ test('the menu of a media tab has no Open changes, which only a text file has', 
   await page.getByRole('treeitem', { name: /^photo\.jpg/ }).focus()
   await page.keyboard.press('Enter')
   await expect(page.getByRole('img', { name: 'photo.jpg' })).toBeVisible()
-  await page.getByRole('tab', { name: 'photo.jpg', exact: true }).focus()
+  await fileTab(page, 'photo.jpg').focus()
   await page.keyboard.press('Shift+F10')
   const menu = page.getByRole('menu')
   await expect(
@@ -520,7 +527,7 @@ test('Find of the window searches the editable side of a wide diff', async ({
   await expect(
     page.getByRole('textbox', { name: /editor-area\.tsx$/ }),
   ).toBeFocused()
-  await page.getByRole('tab', { name: /^editor-area\.tsx$/ }).focus()
+  await fileTab(page, 'editor-area.tsx').focus()
   await page.keyboard.press('Shift+F10')
   await page.getByRole('menuitem', { name: 'Open changes' }).click()
   const diffTab = page.getByRole('tab', { name: 'editor-area.tsx (changes)' })
@@ -1022,7 +1029,8 @@ test('Office conversion requires an explicit request and keeps the view across t
   page,
 }) => {
   await page.goto(story)
-  await page.getByRole('treeitem', { name: /^slides\.pptx/ }).press('Enter')
+  // A double-click keeps the tab open, so that the next file has its own tab.
+  await page.getByRole('treeitem', { name: /^slides\.pptx/ }).dblclick()
   const request = page.getByRole('button', { name: 'Preview with LibreOffice' })
   await expect(request).toBeVisible()
   await expect(page.locator('canvas')).toHaveCount(0)

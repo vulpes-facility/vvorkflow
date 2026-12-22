@@ -7,6 +7,7 @@ import { useCallback, useEffect, useState } from 'react'
 import type { WorkspaceJournal } from '../model/workspace-journal'
 import { WorkspaceSwitch } from '../model/workspace-switch'
 import { parseTabs, type WorkspaceTabs } from '../model/workspace-tabs'
+import { errorText } from '@/shared/lib'
 import type { WelcomeWorkspace } from '../ui/welcome/welcome'
 import {
   isTauri,
@@ -144,6 +145,8 @@ export function useEngineWorkspace(
   }>()
   const [starting, setStarting] = useState(tauri)
   const [openError, setOpenError] = useState<OpenError>()
+  /** The failure of the reopen of the last workspace at start. */
+  const [reopenError, setReopenError] = useState<string>()
   const recent = useQuery({
     queryKey: ['engine', 'workspaces', 'recent'],
     queryFn: listRecentWorkspaces,
@@ -244,15 +247,42 @@ export function useEngineWorkspace(
     [switcher],
   )
 
+  /** Reopens the last workspace of the engine, while `wanted` holds. */
+  const reopenLast = useCallback(
+    (wanted: () => boolean) => {
+      setReopenError(undefined)
+      return listRecentWorkspaces().then(
+        ([last]) => {
+          const path = last?.file ?? last?.key
+          if (path && wanted()) return openPath(path)
+        },
+        (thrown: unknown) => {
+          if (wanted())
+            setReopenError(
+              `The last workspace did not reopen. ${errorText(thrown)}`,
+            )
+        },
+      )
+    },
+    [openPath],
+  )
+
   useEffect(() => {
     if (!tauri) return
     const unchanged = switcher.hold()
     let cancelled = false
-    void Promise.all([startupFolders(), listRecentWorkspaces()])
-      .then(([folders, last]) => {
+    // A folder of the command line opens at once, with no other request of
+    // the engine before it, and a failure of its open shows with the folder
+    // (`openPath`). Only a window with no such folder reopens the last
+    // workspace, and a failure of that reopen shows in the status bar.
+    void startupFolders()
+      .then((folders) => {
         if (folders === null) return
-        const path = folders[0] ?? last[0]?.file ?? last[0]?.key
-        if (path && !cancelled && unchanged()) return openPath(path)
+        if (folders[0]) {
+          if (!cancelled && unchanged()) return openPath(folders[0])
+          return
+        }
+        return reopenLast(() => !cancelled && unchanged())
       })
       .catch(() => {})
       .finally(() => {
@@ -261,7 +291,7 @@ export function useEngineWorkspace(
     return () => {
       cancelled = true
     }
-  }, [tauri, openPath, switcher])
+  }, [tauri, openPath, switcher, reopenLast])
 
   async function openFromDialog(directory: boolean) {
     const path = await open(
@@ -390,6 +420,14 @@ export function useEngineWorkspace(
         tone: 'info' as const,
         dismiss: () =>
           setCurrent((last) => last && { ...last, notice: undefined }),
+      }
+    if (!current && reopenError)
+      return {
+        message: reopenError,
+        // A late answer never replaces a workspace that the user opened
+        // since, and a second Retry before the answer opens nothing more.
+        retry: () => void reopenLast(switcher.hold()),
+        dismiss: () => setReopenError(undefined),
       }
   }
 

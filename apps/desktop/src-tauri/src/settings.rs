@@ -43,7 +43,7 @@ pub enum AgentArguments {
 
 /// The settings of the app. A setting that a file does not have takes its
 /// default.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     pub worktree_root: Option<String>,
@@ -54,6 +54,9 @@ pub struct Settings {
     pub color_theme: ColorTheme,
     /// Skip the local idle delay after the last client and session leave.
     pub stop_engine_when_idle: bool,
+    /// Whether a file that a single click, a match of the search or Quick
+    /// Open opens shows in the preview tab of its group.
+    pub preview_tabs: bool,
     /// Whether the terminals keep a text for screen readers.
     pub terminal_screen_reader: bool,
     /// The name of the profile of a new terminal, or none for the default
@@ -62,6 +65,24 @@ pub struct Settings {
     /// The id of the terminal app that opens a folder outside the app, or
     /// none for the default app of the operating system.
     pub external_terminal: Option<String>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            worktree_root: None,
+            approved_worktrees: Vec::new(),
+            associations: Default::default(),
+            agent_commands: Default::default(),
+            hotkeys: Default::default(),
+            color_theme: ColorTheme::default(),
+            stop_engine_when_idle: false,
+            preview_tabs: true,
+            terminal_screen_reader: false,
+            terminal_profile: None,
+            external_terminal: None,
+        }
+    }
 }
 
 impl Settings {
@@ -256,6 +277,7 @@ mod tests {
             hotkeys: [("markdown-preview".to_owned(), "ctrl+shift+k".to_owned())].into(),
             color_theme: ColorTheme::Light,
             stop_engine_when_idle: true,
+            preview_tabs: false,
             terminal_screen_reader: true,
             terminal_profile: Some("bash".to_owned()),
             external_terminal: Some("com.googlecode.iterm2".to_owned()),
@@ -280,6 +302,7 @@ mod tests {
         let partial = SettingsFile::load(file.clone()).read();
         assert_eq!(partial.color_theme, ColorTheme::Dark);
         assert!(!partial.stop_engine_when_idle);
+        assert!(partial.preview_tabs);
         assert!(!partial.terminal_screen_reader);
         assert_eq!(partial.terminal_profile, None);
         std::fs::write(&file, "not json").unwrap();

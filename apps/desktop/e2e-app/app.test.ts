@@ -23,7 +23,13 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { engineIds, running, runEnvironment, stopRun } from './profile.ts'
+import {
+  engineIds,
+  engineLogs,
+  running,
+  runEnvironment,
+  stopRun,
+} from './profile.ts'
 import { activePanel, activeTitle, screen, typeInTerminal } from './terminal.ts'
 import {
   Key,
@@ -127,10 +133,11 @@ const ready = (session: Session) => session.wait('.dv-tab')
  * Waits until the folder of a project shows in the Explorer: its workspace
  * is then current, and its change no longer closes the tabs that open after.
  */
-const opened = (session: Session, name: string) =>
+const opened = (session: Session, name: string, timeout?: number) =>
   until(
     () => session.findText('[role="treeitem"]', name),
     `the folder ${name} shows in the Explorer`,
+    timeout,
   )
 
 /**
@@ -549,9 +556,15 @@ test(
     writeFileSync(join(folder, 'notes.md'), '# later run\n')
     session = await Session.start(driver, app!, [folder], runEnvironment(later))
     try {
-      await opened(session, 'later-run').catch(async (thrown: unknown) => {
-        throw new Error(`${String(thrown)}: ${await describe(session)}`)
-      })
+      // The first start of a new profile makes its WebView2 data and starts
+      // its engine, which has 10 s to listen and 10 s to answer.
+      await opened(session, 'later-run', 60_000).catch(
+        async (thrown: unknown) => {
+          throw new Error(
+            `${String(thrown)}: ${await describe(session)}\n${engineLogs(later)}`,
+          )
+        },
+      )
     } finally {
       await session.close()
     }

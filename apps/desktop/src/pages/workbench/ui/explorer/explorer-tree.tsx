@@ -38,8 +38,11 @@ interface ExplorerTreeProps {
   expanded: ReadonlySet<string>
   /** Gives the ids of the open nodes after the user opens or closes one. */
   onExpandedChange: (expanded: ReadonlySet<string>) => void
-  /** Opens a file, on a click or on Enter. */
-  onOpenFile?: (id: string) => void
+  /**
+   * Opens a file: in preview on a click or on Enter, and as a normal tab on
+   * a double-click (docs/architecture/workbench.md, "Tabs").
+   */
+  onOpenFile?: (id: string, preview: boolean) => void
   /** Tells the id of each row that the user selects. */
   onSelect?: (id: string) => void
   /**
@@ -189,7 +192,7 @@ export function ExplorerTree({
   }
 
   function activate(node: TreeNode) {
-    if (node.kind === 'file') onOpenFile?.(node.id)
+    if (node.kind === 'file') onOpenFile?.(node.id, true)
     else if (node.expandable) toggle(node.id)
   }
 
@@ -443,6 +446,9 @@ export function ExplorerTree({
                 focus(node.id)
                 activate(node)
               }}
+              onDoubleClick={() => {
+                if (node.kind === 'file') onOpenFile?.(node.id, false)
+              }}
             />
           </li>
         )
@@ -573,15 +579,24 @@ interface RowProps {
   isOpen: boolean
   hasChildren: boolean
   onClick: () => void
+  onDoubleClick: () => void
 }
 
-function Row({ node, level, isOpen, hasChildren, onClick }: RowProps) {
+function Row({
+  node,
+  level,
+  isOpen,
+  hasChildren,
+  onClick,
+  onDoubleClick,
+}: RowProps) {
   const Icon =
     node.kind === 'folder' && isOpen ? FolderOpen : kindIcons[node.kind]
   const tint = node.status ? statusText[node.status] : undefined
   return (
     <div
       onClick={onClick}
+      onDoubleClick={onDoubleClick}
       style={{ '--level': level } as React.CSSProperties}
       className={cn(
         'flex h-row items-center gap-1.5 pr-2 text-ui',

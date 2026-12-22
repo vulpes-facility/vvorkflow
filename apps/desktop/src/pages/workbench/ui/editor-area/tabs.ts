@@ -8,6 +8,7 @@ import type {
 import type { IdeOpen, TerminalSession } from '@/shared/api'
 import { hostOf } from '../../model/browser'
 import type { CloseGuard } from '../../model/close-guard'
+import { replaceTarget } from '../../model/preview-tab'
 import {
   captureTabs,
   tabOf,
@@ -19,21 +20,81 @@ import { adjacentTab, movedIndex } from '../../model/tab-order'
 import { focusContent, focusTab } from './focus-tab'
 import type { EditorTabParams } from './editor-tab'
 
+/** How `openFile` opens a file. */
+export type OpenFileOptions = {
+  /** The file, its diff with its text in `HEAD`, or its Markdown preview. */
+  kind?: 'file' | 'diff' | 'preview'
+  /** A place to select in the file, such as a match of the search. */
+  reveal?: Reveal
+} & (
+  | { preview?: false }
+  | {
+      /**
+       * Opens the file tab as the preview tab of the active group, in the
+       * place of its preview tab (`replaceTarget`), which the guard closes.
+       */
+      preview: true
+      guard: CloseGuard
+    }
+)
+
 /**
- * Opens a file, its diff with its text in `HEAD`, or its preview, in a tab
- * of the editor area, or shows its tab when it is open.
+ * Opens a file in a tab of the editor area, or shows its tab when it is
+ * open. An open that is not a preview makes an open preview tab a normal
+ * tab, and a preview open never makes a normal tab a preview.
  * A user instruction has no worktree and stays out of workspace state.
  */
 export function openFile(
   api: DockviewApi,
   worktree: string | undefined,
   path: string,
-  kind: 'file' | 'diff' | 'preview' = 'file',
-  reveal?: Reveal,
+  options: OpenFileOptions = {},
 ) {
-  const open = api.getPanel(filePanelId(kind, worktree, path))
-  if (open && reveal) open.api.updateParameters({ reveal })
-  showTab(open ?? addFile(api, kind, worktree, path, { reveal }))
+  const { kind = 'file', reveal } = options
+  const id = filePanelId(kind, worktree, path)
+  const open = api.getPanel(id)
+  if (open) {
+    if (reveal) open.api.updateParameters({ reveal })
+    if (!options.preview) keepTab(open)
+    return showTab(open)
+  }
+  const group = api.activeGroup
+  if (!options.preview || kind !== 'file' || !group)
+    return showTab(addFile(api, kind, worktree, path, { reveal }))
+  const { guard } = options
+  const replaced = replaceTarget(
+    group.panels.map((panel) => ({
+      panel,
+      id: panel.id,
+      preview: panel.params?.preview === true,
+      dirty: guard.has(panel.id),
+    })),
+    id,
+  )?.panel
+  // The new tab goes in first, at the place of the tab that it replaces, so
+  // that a group with only that tab stays.
+  const added = addFile(api, kind, worktree, path, {
+    reveal,
+    preview: true,
+    position: replaced
+      ? {
+          referenceGroup: group,
+          direction: 'within',
+          index: group.panels.indexOf(replaced),
+        }
+      : undefined,
+  })
+  guard.release(replaced, 'preview-replaced')
+  showTab(added)
+}
+
+/**
+ * Keep open: makes the preview tab of `panel` a normal tab, which the next
+ * preview does not replace. Dockview tells the change of the parameters as a
+ * change of the layout, which the journal of the workspace keeps.
+ */
+export function keepTab(panel: IDockviewPanel) {
+  if (panel.params?.preview) panel.api.updateParameters({ preview: undefined })
 }
 
 /**
@@ -166,7 +227,7 @@ export function showPreview(
 /** How a file tab opens, and what it restores. */
 interface FileTabOptions extends Pick<
   EditorTabParams,
-  'reveal' | 'editor' | 'language' | 'viewer'
+  'reveal' | 'editor' | 'language' | 'viewer' | 'preview'
 > {
   position?: AddPanelPositionOptions
   /** Opens the tab behind the active tab of its group. */
@@ -178,7 +239,15 @@ function addFile(
   kind: 'file' | 'diff' | 'preview',
   worktree: string | undefined,
   path: string,
-  { position, inactive, reveal, editor, language, viewer }: FileTabOptions = {},
+  {
+    position,
+    inactive,
+    reveal,
+    editor,
+    language,
+    viewer,
+    preview,
+  }: FileTabOptions = {},
 ): IDockviewPanel {
   const name = path.split(worktree === undefined ? /[/\\]/ : '/').at(-1) ?? path
   const params: EditorTabParams = {
@@ -189,6 +258,7 @@ function addFile(
     editor,
     language,
     viewer,
+    ...(preview && { preview }),
   }
   return api.addPanel({
     id: filePanelId(kind, worktree, path),
@@ -395,6 +465,7 @@ function addTab(
     editor: kept.editor,
     language: kept.language,
     viewer: kept.viewer,
+    preview: kept.preview,
   })
 }
 
@@ -467,6 +538,7 @@ export async function moveEntry(
       addFile(api, kind, tree, path, {
         position: { referencePanel: panel.id },
         language: panel.params?.language,
+        preview: panel.params?.preview,
       })
     guard.close([panel])
     if (panel === active) replacement.api.setActive()

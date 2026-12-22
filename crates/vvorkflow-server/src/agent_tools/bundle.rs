@@ -438,7 +438,7 @@ pub fn mail_plugin(args: Vec<OsString>) -> Result<()> {
         );
         if agent == "codex" {
             println!(
-                "Restart Codex. In /hooks, review and approve the six vpager hooks for mail notifications."
+                "Restart Codex. In /hooks, review and approve the seven vpager hooks for mail notifications."
             );
         } else if agent == "claude" {
             println!("Restart Claude Code and review any plugin or hook prompts.");
