@@ -252,10 +252,11 @@ fn parse(args: &[&str]) -> Result<Command, String> {
 /// "Agent registration"): it prints the fixed notice for each new batch of
 /// mail, and nothing else, until Claude Code stops it with the session. It
 /// never ends by itself: when the engine is away or the connection ends, it
-/// connects again after a pause, and without the variables of a workspace
-/// terminal it waits silently.
+/// connects again after a pause and asks for the conversation that it
+/// followed last, and without the variables of a workspace terminal it
+/// waits silently.
 async fn monitor() -> ! {
-    let monitor = ClaudeMonitor {
+    let mut monitor = ClaudeMonitor {
         conversation: env_id("CLAUDE_CODE_SESSION_ID").ok(),
         terminal: env_id("VVORKFLOW_MAILBOX_KEY").ok(),
     };
@@ -270,15 +271,28 @@ async fn monitor() -> ! {
     let mut pause = Duration::from_millis(250);
     loop {
         if let Ok(mut ws) = request(&endpoint, Request::Monitor(monitor)).await {
-            while let Ok(Response::Notice) = read(&mut ws).await {
-                pause = Duration::from_millis(250);
-                let mut out = std::io::stdout();
-                if writeln!(out, "{NOTICE}")
-                    .and_then(|()| out.flush())
-                    .is_err()
-                {
-                    // Claude Code stopped reading: the session ended.
-                    std::process::exit(0);
+            loop {
+                match read(&mut ws).await {
+                    Ok(Response::Notice) => {
+                        pause = Duration::from_millis(250);
+                        let mut out = std::io::stdout();
+                        if writeln!(out, "{NOTICE}")
+                            .and_then(|()| out.flush())
+                            .is_err()
+                        {
+                            // Claude Code stopped reading: the session ended.
+                            std::process::exit(0);
+                        }
+                    }
+                    Ok(Response::Data(followed)) => {
+                        if let Some(id) = followed["conversation"]
+                            .as_str()
+                            .and_then(|id| id.parse().ok())
+                        {
+                            monitor.conversation = Some(id);
+                        }
+                    }
+                    _ => break,
                 }
             }
         }

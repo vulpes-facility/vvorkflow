@@ -145,9 +145,13 @@ See the [README](../../README.md#install-the-pager-plugin) for installation and 
    It MUST stay silent and keep running through a resume or `/clear` into another conversation, a compaction, a registration before or after its start, a repeated registration, the end of a run, an engine restart or handover, an app update and a short engine outage.\
    The only output of the monitor is the fixed notice, once for each new batch.\
    The monitor can start before registration, and the engine keeps its request until a run matches.\
-   It follows the run of its conversation: the native session ID at its start, or the conversation of the last run that it followed on the same connection.\
-   Without that run, it follows the only Claude Code run with the validated key of its terminal, and never chooses between two runs.\
-   When that run ends, the engine keeps the request for the next run of the session, and a batch gets its notice only once.\
+   It follows the run of its conversation: the native session ID at its start, and then the conversation of the last run that it followed.\
+   The engine sends that conversation to the monitor, which asks for it when it connects again.\
+   When the run that it followed ends, as at a `/clear` or a `/resume`, the engine keeps the request for the next run of the session.\
+   That run is the run of its conversation, or else the only Claude Code run with the validated key of its terminal that registered after the run that it followed.\
+   So the monitor never takes the run of another conversation that registered before, and never chooses between two runs: it waits.\
+   A monitor without a native session ID follows the only Claude Code run with the key of its terminal.\
+   A batch gets its notice only once.\
    When the engine is not available or the connection ends, the monitor connects again without output, after a pause that grows from 250 ms to at most five seconds.\
    Outside a workspace terminal, or without a usable `vv`, the command of the plugin monitor waits silently with `sleep` instead of ending.\
    The Codex plugin starts one asynchronous wait on `UserPromptSubmit`.\

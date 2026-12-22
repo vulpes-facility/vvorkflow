@@ -754,19 +754,19 @@ async fn hooks_and_cli_exchange_mail_and_release_registrations() {
     .unwrap();
     // The session marks a workspace shell. Only the conversation ID
     // can identify the monitor when the private key is unavailable.
-    let by_conversation = process("sh")
-        .env_remove("VVORKFLOW_CLI")
-        .env_remove("VVORKFLOW_MAILBOX_KEY")
-        .env("CLAUDE_CODE_SESSION_ID", &claude)
-        .args(["-c", command])
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let monitor = process("sh")
-        .args(["-c", command])
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
+    let mut by_conversation = {
+        let mut sh = process("sh");
+        sh.env_remove("VVORKFLOW_CLI")
+            .env_remove("VVORKFLOW_MAILBOX_KEY")
+            .env("CLAUDE_CODE_SESSION_ID", &claude)
+            .args(["-c", command]);
+        Monitor::start(sh)
+    };
+    let mut monitor = {
+        let mut sh = process("sh");
+        sh.args(["-c", command]);
+        Monitor::start(sh)
+    };
     let start = hook("claude", &claude, "SessionStart");
     assert_eq!(start, hook("claude", &claude, "SessionStart"));
     hook("codex", &codex, "SessionStart");
@@ -811,12 +811,12 @@ async fn hooks_and_cli_exchange_mail_and_release_registrations() {
     );
     assert_eq!(inbox[0]["body"], "hello");
     hook("claude", &claude, "SessionEnd");
-    for listener in [monitor, by_conversation] {
-        let result = listener.wait_with_output().unwrap();
-        assert!(result.status.success());
-        let notice = String::from_utf8(result.stdout).unwrap();
-        assert_eq!(notice.lines().collect::<Vec<_>>(), ["vvorkflow: new mail."]);
+    // A monitor runs until Claude Code stops it with the session, also after
+    // the run ends (docs/architecture/mail.md, "Agent registration").
+    for listener in [&mut monitor, &mut by_conversation] {
+        listener.runs(1, "SessionEnd").await;
     }
+    drop((monitor, by_conversation));
     let remaining = execute(
         terminal.cli(),
         &["--session", "agy", &agy, "agent", "list"],
@@ -1910,7 +1910,6 @@ async fn mail_hooks_are_silent_outside_a_workspace_even_in_the_same_folder() {
         for line in [
             &plugin["hooks"]["SessionStart"][0]["hooks"][0]["command"],
             &plugin["hooks"]["SessionEnd"][0]["hooks"][0]["command"],
-            &monitors[0]["command"],
         ] {
             let output = outside(t.command("/bin/sh"))
                 .args(["-c", line.as_str().unwrap()])
@@ -1922,6 +1921,12 @@ async fn mail_hooks_are_silent_outside_a_workspace_even_in_the_same_folder() {
                 "{output:?}"
             );
         }
+        // The monitor stays silent until Claude Code stops it.
+        let mut sh = outside(t.command("/bin/sh"));
+        sh.args(["-c", monitors[0]["command"].as_str().unwrap()]);
+        Monitor::start(sh)
+            .runs(0, "a start outside a workspace")
+            .await;
     }
     for agent in ["claude", "codex", "agy"] {
         let event = json!({"hook_event_name":"SessionStart","session_id":native,"hookEventName":"SessionStart","conversationId":native,"cwd":t._base.path()});
@@ -2277,7 +2282,10 @@ async fn the_mail_monitor_follows_a_resumed_conversation_without_output() {
         Uuid::new_v4().to_string(),
     );
     terminal.hook(&sender, "SessionStart");
+    // The monitor waits for its own conversation, and never takes the run of
+    // the sender, which registered before in the same terminal.
     let mut monitor = Monitor::of(&terminal, &first);
+    monitor.runs(0, "a start before the registration").await;
     terminal.hook(&first, "SessionStart");
     monitor.runs(0, "SessionStart").await;
     terminal.hook(&first, "SessionEnd");
@@ -2302,6 +2310,7 @@ async fn the_mail_monitor_follows_a_cleared_conversation_without_output() {
     );
     terminal.hook(&sender, "SessionStart");
     let mut monitor = Monitor::of(&terminal, &first);
+    monitor.runs(0, "a start before the registration").await;
     terminal.hook(&first, "SessionStart");
     terminal.hook_input(json!({
         "hook_event_name":"SessionEnd","session_id":first,"reason":"clear"
@@ -2320,7 +2329,11 @@ async fn the_mail_monitor_follows_a_cleared_conversation_without_output() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_mail_monitor_waits_for_a_late_and_repeated_registration() {
     let terminal = Terminal::new("late", None).await;
-    let (native, sender) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
+    let (native, sender, other) = (
+        Uuid::new_v4().to_string(),
+        Uuid::new_v4().to_string(),
+        Uuid::new_v4().to_string(),
+    );
     terminal.hook(&sender, "SessionStart");
     let mut monitor = Monitor::of(&terminal, &native);
     // The engine once gave up on a monitor after 30 seconds without a run.
@@ -2328,6 +2341,11 @@ async fn the_mail_monitor_waits_for_a_late_and_repeated_registration() {
     monitor
         .runs(0, "a start long before the registration")
         .await;
+    // Until its conversation registers, the monitor takes no other run of
+    // its terminal, also when that run gets mail.
+    terminal.hook(&other, "SessionStart");
+    mail(&terminal, &sender, &other);
+    monitor.runs(0, "mail for another conversation").await;
     terminal.hook(&native, "SessionStart");
     terminal.hook_input(json!({
         "hook_event_name":"SessionStart","session_id":native,"source":"compact"

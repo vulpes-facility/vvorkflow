@@ -212,6 +212,9 @@ struct Member {
     _credential: Option<registration::Credential>,
     origin: Option<registration::Workspace>,
     monitor_key: Option<Uuid>,
+    // The order of the last registration of a Claude Code run, new or
+    // repeated, among all of them.
+    registration: u64,
     pending: VecDeque<Letter>,
     marker: Option<resume::Marker>,
     unavailable: Option<Uuid>,
@@ -227,7 +230,9 @@ pub(crate) struct Mail {
     runs: Mutex<HashMap<Uuid, Member>>,
     // Always take the live registry lock before this one.
     resumes: Mutex<resume::Resumes>,
-    registered: Notify,
+    // Wakes the monitors when a Claude Code run registers or ends.
+    claude_runs: Notify,
+    registrations: std::sync::atomic::AtomicU64,
     peers: peers::Peers,
     activity: activity::Activity,
     history: history::History,
@@ -339,6 +344,10 @@ impl Mail {
             if let (Some(origin), Some((_, target, _))) = (&mut member.origin, &local) {
                 origin.narrow(target)?;
             }
+            if agent == Agent::Claude {
+                member.registration = self.next_registration();
+                self.claude_runs.notify_waiters();
+            }
             return Ok((id, None, local.map(|_| self.credentials.after(Ok(())))));
         }
         let (credential, written) = local
@@ -366,6 +375,7 @@ impl Mail {
                 _credential: credential,
                 origin: local.map(|(_, origin, _)| origin),
                 monitor_key,
+                registration: self.next_registration(),
                 pending: VecDeque::new(),
                 marker,
                 unavailable: None,
@@ -380,36 +390,58 @@ impl Mail {
         self.peers.changed();
         self.activity.changed();
         if agent == Agent::Claude {
-            self.registered.notify_waiters();
+            self.claude_runs.notify_waiters();
         }
         Ok((id, Some(rx), written))
     }
 
-    // Claude can start its monitor before SessionStart, and a session keeps
-    // its monitor when it resumes or clears into another conversation. The
-    // monitor takes the run of its conversation, or else the only Claude run
-    // of its terminal, and waits for one otherwise. It never chooses between
-    // two runs. It returns the signal of the run and its conversation.
-    async fn monitor(&self, monitor: ClaudeMonitor) -> (watch::Receiver<Signal>, Uuid) {
+    fn next_registration(&self) -> u64 {
+        self.registrations
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            + 1
+    }
+
+    /// The next run of the session of a Claude Code monitor, with its
+    /// conversation and the order of its registration
+    /// (docs/architecture/mail.md, "Agent registration"). Claude Code starts
+    /// the monitor once for the session, also before the SessionStart hook,
+    /// and keeps it through a /clear or a /resume into another conversation.
+    /// The next run is the run of the conversation of the monitor. Without
+    /// it, after the run `after` that the monitor followed, it is the only
+    /// Claude Code run with the key of the terminal of the monitor that
+    /// registered later, as at the SessionStart after a /clear. A monitor
+    /// without a conversation takes the only Claude Code run of its terminal.
+    /// It never takes a run of another conversation that registered before,
+    /// and never chooses between two runs: it waits.
+    async fn monitor(
+        &self,
+        monitor: ClaudeMonitor,
+        after: Option<u64>,
+    ) -> (watch::Receiver<Signal>, Uuid, u64) {
         loop {
-            let registered = self.registered.notified();
+            let changed = self.claude_runs.notified();
             {
                 let members = self.members();
                 let claude = || members.values().filter(|m| m.agent == Agent::Claude);
-                let of_conversation = monitor
+                let own = monitor
                     .conversation
                     .and_then(|id| claude().find(|m| m.binding.1 == id));
-                let of_terminal = || {
+                let next = || {
+                    if after.is_none() && monitor.conversation.is_some() {
+                        return None;
+                    }
                     let mut runs = claude().filter(|m| {
-                        monitor.terminal.is_some() && m.monitor_key == monitor.terminal
+                        monitor.terminal.is_some()
+                            && m.monitor_key == monitor.terminal
+                            && after.is_none_or(|after| m.registration > after)
                     });
                     runs.next().filter(|_| runs.next().is_none())
                 };
-                if let Some(run) = of_conversation.or_else(of_terminal) {
-                    return (run.signal.subscribe(), run.binding.1);
+                if let Some(run) = own.or_else(next) {
+                    return (run.signal.subscribe(), run.binding.1, run.registration);
                 }
             }
-            registered.await;
+            changed.await;
         }
     }
 
@@ -419,6 +451,9 @@ impl Mail {
 
     fn end(&self, members: &mut HashMap<Uuid, Member>, id: Uuid, offer: Option<resume::Handoff>) {
         if let Some(member) = members.remove(&id) {
+            if member.agent == Agent::Claude {
+                self.claude_runs.notify_waiters();
+            }
             self.resumes.lock().unwrap().keep(member, offer);
             self.refresh_subscriptions(members, None);
             self.peers.changed();
@@ -785,13 +820,20 @@ async fn follow<S: AsyncRead + AsyncWrite + Unpin>(
     shared: &Shared,
     mut monitor: ClaudeMonitor,
 ) {
-    let mut delivered = None;
+    let (mut delivered, mut after) = (None, None);
     loop {
-        let (rx, conversation) = tokio::select! {
+        let (rx, conversation, registration) = tokio::select! {
             _ = ws.next() => return,
-            run = shared.mail.monitor(monitor) => run,
+            run = shared.mail.monitor(monitor, after) => run,
         };
-        monitor.conversation = Some(conversation);
+        if monitor.conversation != Some(conversation) {
+            monitor.conversation = Some(conversation);
+            // The monitor asks for this conversation when it connects again.
+            if !write(ws, Response::Data(json!({ "conversation": conversation }))).await {
+                return;
+            }
+        }
+        after = Some(registration);
         // A listening agent can receive the mail of the other machines.
         shared.mail.peers.listening();
         if !events(ws, rx, false, &mut delivered).await {
