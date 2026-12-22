@@ -109,6 +109,9 @@ async fn request(
     settings: State<'_, SettingsFile>,
     mut request: Request,
 ) -> Result<serde_json::Value, EngineError> {
+    if let Request::WriteSession(write) = &request {
+        vvorkflow_engine::input_trace::mark_base64("app", &write.data);
+    }
     let (router, current) = views.route(window.label())?;
     views
         .check_workspace_write(window.label(), current.as_deref(), &request)

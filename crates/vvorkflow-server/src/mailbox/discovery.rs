@@ -60,7 +60,7 @@ fn read(path: &Path) -> io::Result<Option<Pointer>> {
     }
 }
 
-fn resolve(ep: Endpoint, selected: Option<String>) -> io::Result<Target> {
+pub(super) fn resolve(ep: Endpoint, selected: Option<String>) -> io::Result<Target> {
     let fallback = || Target {
         endpoint: ep.clone(),
         profile: None,
