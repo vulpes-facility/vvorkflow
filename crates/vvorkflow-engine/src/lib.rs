@@ -1222,17 +1222,9 @@ impl Engine {
                     let path = files::file_path(shown).ok()?;
                     let file = {
                         let _reads = self.reads();
-                        let searchable = times
-                            .time(search_trace::Part::Check, || checks.searchable(path, shown));
-                        if !searchable {
-                            times.count(false);
-                            return None;
-                        }
-                        times.time(search_trace::Part::Open, || {
-                            files::open_file(dir, path, shown, false)
-                        })
+                        times.time(search_trace::Part::Open, || checks.open(path, shown))
                     };
-                    let text = file.ok().and_then(|file| {
+                    let text = file.and_then(|file| {
                         times.time(search_trace::Part::Read, || search::text_of(file))
                     });
                     times.count(text.is_some());

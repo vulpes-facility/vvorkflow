@@ -8,6 +8,7 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
+use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, File, OpenOptions};
 use sha2::{Digest, Sha256};
 use vvorkflow_protocol::{EngineError, ErrorCode};
@@ -86,7 +87,7 @@ pub(crate) fn refuse_git(dir: &Dir, path: &Path, shown: &str) -> Result<(), Engi
 
 /// The checks of [`refuse_git`] for many files of one folder handle, as a
 /// search makes them: each folder is resolved and checked once, so a file
-/// costs the check of its own entry, not one for each folder above it.
+/// costs one open, which also gives the check of its own entry.
 pub(crate) struct GitChecks<'a> {
     dir: &'a Dir,
     /// The real path of each folder, as a request names it.
@@ -107,23 +108,53 @@ impl<'a> GitChecks<'a> {
         }
     }
 
-    /// Whether a search reads `path`: a regular file, not a link, that
-    /// [`refuse_git`] does not refuse. The file takes the real path of its
-    /// folder, which each later file of that folder takes too.
-    pub(crate) fn searchable(&mut self, path: &Path, shown: &str) -> bool {
-        refuse_git_name(path, shown).is_ok()
-            && self.is_regular(path)
-            && self.refuse_file(path, shown).is_ok()
+    /// Opens `path` to read, when a search reads it: a regular file, not a
+    /// link, that [`refuse_git`] does not refuse. One handle gives the kind
+    /// and the identity of the file and then its text, so the file is
+    /// opened once. The file takes the real path of its folder, which each
+    /// later file of that folder takes too.
+    pub(crate) fn open(&mut self, path: &Path, shown: &str) -> Option<File> {
+        refuse_git_name(path, shown).ok()?;
+        let mut options = options(false);
+        options.follow(FollowSymlinks::No);
+        let file = self.dir.open_with(path, &options).ok()?;
+        let metadata = file.metadata().ok()?;
+        if !metadata.is_file() || self.refuse_file(path, &file, shown).is_err() {
+            return None;
+        }
+        #[cfg(windows)]
+        let file = self.through_reparse_point(path, shown, file, &metadata)?;
+        Some(file)
     }
 
-    fn is_regular(&self, path: &Path) -> bool {
-        self.dir
-            .symlink_metadata(path)
-            .is_ok_and(|metadata| metadata.file_type().is_file())
+    /// Windows opens a file with a reparse point that is not a link, such as
+    /// a file of a cloud folder, as its reparse point, which may not give the
+    /// text of the file. Such a file opens again through its reparse point,
+    /// only as the same entry.
+    #[cfg(windows)]
+    fn through_reparse_point(
+        &self,
+        path: &Path,
+        shown: &str,
+        file: File,
+        metadata: &cap_std::fs::Metadata,
+    ) -> Option<File> {
+        use cap_fs_ext::OsMetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0 {
+            return Some(file);
+        }
+        let again = open_file(self.dir, path, shown, false).ok()?;
+        let entry = |file: &File| {
+            file.try_clone()
+                .and_then(|file| same_file::Handle::from_file(file.into_std()))
+                .ok()
+        };
+        (entry(&file)? == entry(&again)?).then_some(again)
     }
 
-    /// The checks of a regular file that is not a link.
-    fn refuse_file(&mut self, path: &Path, shown: &str) -> Result<(), EngineError> {
+    /// The checks of `file`, the regular file at `path`, which is not a link.
+    fn refuse_file(&mut self, path: &Path, file: &File, shown: &str) -> Result<(), EngineError> {
         let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
             return refuse_git(self.dir, path, shown);
         };
@@ -147,10 +178,15 @@ impl<'a> GitChecks<'a> {
         if !self.clean(&folder).map_err(failed)? {
             return Err(in_git_data(shown));
         }
-        if let Some(git) = self.git(&folder).map_err(failed)?
-            && identity(self.dir, &real).is_ok_and(|found| found == *git)
-        {
-            return Err(in_git_data(shown));
+        // Only a folder with a `.git` entry has a file that can be that
+        // entry under another name; a copy of the handle opens nothing.
+        if let Some(git) = self.git(&folder).map_err(failed)? {
+            let found = file
+                .try_clone()
+                .and_then(|file| same_file::Handle::from_file(file.into_std()));
+            if found.is_ok_and(|found| found == *git) {
+                return Err(in_git_data(shown));
+            }
         }
         Ok(())
     }
@@ -609,12 +645,25 @@ mod tests {
             ("src/a.txt", true),
         ] {
             let one = refuse_git(&dir, Path::new(path), path).is_ok();
-            let many = checks.searchable(Path::new(path), path);
+            let many = checks.open(Path::new(path), path).is_some();
             assert_eq!((one, many), (allowed, allowed), "{path}");
         }
         // A search reads no link and no folder.
-        assert!(!checks.searchable(Path::new("src/into-git"), "src/into-git"));
-        assert!(!checks.searchable(Path::new("deep/x"), "deep/x"));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("a.txt", root.join("src/link.txt")).unwrap();
+            assert!(
+                checks
+                    .open(Path::new("src/link.txt"), "src/link.txt")
+                    .is_none()
+            );
+        }
+        assert!(
+            checks
+                .open(Path::new("src/into-git"), "src/into-git")
+                .is_none()
+        );
+        assert!(checks.open(Path::new("deep/x"), "deep/x").is_none());
     }
 
     #[test]
@@ -630,21 +679,22 @@ mod tests {
         let dir = Dir::open_ambient_dir(&root, ambient_authority()).unwrap();
         let mut checks = GitChecks::new(&dir);
         let path = Path::new("src/a.txt");
-        let read = || {
-            let mut text = String::new();
-            open_file(&dir, path, "src/a.txt", false)
-                .map(|mut file| file.read_to_string(&mut text).map(|_| text))
+        let mut read = || {
+            checks.open(path, "src/a.txt").map(|mut file| {
+                let mut text = String::new();
+                file.read_to_string(&mut text).unwrap();
+                text
+            })
         };
-        assert!(checks.searchable(path, "src/a.txt"));
-        assert_eq!(read().unwrap().unwrap(), "inside");
-        // Another process swaps the folder for a link out of the root between
-        // the check and the open: the path now leads out of the root, and the
-        // open through the handle of the root refuses it, whatever the checks
-        // keep.
+        assert_eq!(read().as_deref(), Some("inside"));
+        // Another process swaps the folder for a link out of the root after
+        // the checks of the folder: the path now leads out of the root, and
+        // the open through the handle of the root refuses it, whatever the
+        // checks keep.
         std::fs::remove_dir_all(root.join("src")).unwrap();
         link_folder(&outside, &root.join("src"));
         let swapped = std::fs::read_to_string(root.join("src").join("a.txt"));
         assert_eq!(swapped.unwrap(), "outside");
-        assert!(read().is_err(), "the search read a file outside the root");
+        assert_eq!(read(), None, "the search read a file outside the root");
     }
 }

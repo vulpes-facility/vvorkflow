@@ -7,6 +7,7 @@ edition = "2024"
 uuid = { version = "1", features = ["v4", "serde"] }
 base64 = "0.23.1"
 cap-std = "4.0.3"
+cap-fs-ext = { version = "4.0.3", default-features = false }
 portable-pty = "0.9.0"
 notify = "9.0.0"
 same-file = "1.0.6"

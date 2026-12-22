@@ -2,7 +2,7 @@
 //! (`docs/conventions/performance.md`, "Search parts"). With
 //! `VVORKFLOW_SEARCH_TRACE` naming a file, each search appends one line to
 //! it: the count of the listed and of the read files, the readers, and the
-//! time of each part in milliseconds. The line has no path and no text.
+//! time of each part in milliseconds, each with a name that ends in `_ms`. The line has no path and no text.
 //! Without the variable, a search takes no time and writes nothing.
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -30,9 +30,8 @@ fn trace() -> Option<&'static Mutex<File>> {
 pub(crate) enum Part {
     /// The list of the files, before the first read.
     List,
-    /// The check of the folders of a path for git data.
-    Check,
-    /// The open of a file through the handle of the root.
+    /// The open of a file through the handle of the root, with its checks
+    /// for git data.
     Open,
     /// The read of a file and the check of its text.
     Read,
@@ -40,7 +39,7 @@ pub(crate) enum Part {
     Match,
 }
 
-const PARTS: usize = 5;
+const PARTS: usize = 4;
 
 /// The times of the parts of one search, summed over its threads, and its
 /// counts. A part of the readers takes the time of each reader, so it can be
@@ -92,11 +91,10 @@ impl SearchTimes {
     fn line(&self, readers: usize, total: Duration) -> String {
         let ms = |part: Part| self.nanos[part as usize].load(Ordering::Relaxed) as f64 / 1e6;
         format!(
-            "search files={} read={} readers={readers} list={:.1} check={:.1} open={:.1} read_ms={:.1} match={:.1} total={:.1}",
+            "search files={} read={} readers={readers} list_ms={:.1} open_ms={:.1} read_ms={:.1} match_ms={:.1} total_ms={:.1}",
             self.listed.load(Ordering::Relaxed),
             self.read.load(Ordering::Relaxed),
             ms(Part::List),
-            ms(Part::Check),
             ms(Part::Open),
             ms(Part::Read),
             ms(Part::Match),
@@ -128,10 +126,10 @@ mod tests {
         times.count(false);
         let line = times.line(2, Duration::from_millis(12));
         assert!(
-            line.starts_with("search files=2 read=1 readers=2 list=0.0 check=0.0 open="),
+            line.starts_with("search files=2 read=1 readers=2 list_ms=0.0 open_ms="),
             "{line}"
         );
-        assert!(line.ends_with(" total=12.0"), "{line}");
+        assert!(line.ends_with(" total_ms=12.0"), "{line}");
         let read: f64 = line
             .split(' ')
             .find_map(|field| field.strip_prefix("read_ms="))
@@ -151,6 +149,6 @@ mod tests {
                 .line(1, Duration::ZERO)
                 .starts_with("search files=0 read=0")
         );
-        assert!(times.line(1, Duration::ZERO).contains(" open=0.0 "));
+        assert!(times.line(1, Duration::ZERO).contains(" open_ms=0.0 "));
     }
 }
