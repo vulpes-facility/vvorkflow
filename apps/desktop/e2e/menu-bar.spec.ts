@@ -1,5 +1,5 @@
-import AxeBuilder from '@axe-core/playwright'
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
+import { audit } from './screen-checks.js'
 
 declare global {
   interface Window {
@@ -48,12 +48,9 @@ test('F10 gives the focus to the menu bar, whose menus show their shortcuts and 
     ),
   )
   const violations = async (selector: string) =>
-    (
-      await new AxeBuilder({ page })
-        .include(selector)
-        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
-        .analyze()
-    ).violations.map(({ id }) => id)
+    (await audit(page).include(selector).analyze()).violations.map(
+      ({ id }) => id,
+    )
   expect(await violations('[role="menu"]')).toEqual([])
   await page.screenshot({
     path: `screens/${testInfo.project.name}/menu-bar.png`,
@@ -236,4 +233,122 @@ test('Help ends with About vvorkflow, whose dialog takes the focus, copies its f
   await page.keyboard.press('Escape')
   await expect(dialog).toBeHidden()
   await expect(welcome).toBeFocused()
+})
+
+async function openAbout(page: Page) {
+  await page
+    .getByRole('main', { name: 'Editor' })
+    .getByRole('tab', { name: 'Welcome' })
+    .focus()
+  await page.keyboard.press('F1')
+  await page.getByRole('combobox').fill('About')
+  await page.keyboard.press('Enter')
+}
+
+test('a Copy of About that the clipboard refuses after a copy shows its error, and no longer the copy before it', async ({
+  page,
+}) => {
+  // A clipboard that takes the text until the test makes it refuse.
+  await page.addInitScript(() => {
+    const clipboard = {
+      refuse: false,
+      copied: [] as string[],
+      writeText: async (text: string) => {
+        if (clipboard.refuse) throw new Error('The clipboard is busy.')
+        clipboard.copied.push(text)
+      },
+    }
+    Object.defineProperty(navigator, 'clipboard', { value: clipboard })
+  })
+  await page.goto(
+    '/iframe.html?id=screens-workbench--about&viewMode=story&globals=a11y.manual:!true',
+  )
+  await openAbout(page)
+  const dialog = page.getByRole('dialog', { name: 'About vvorkflow' })
+  const copy = dialog.getByRole('button', { name: 'Copy', exact: true })
+  const status = dialog.getByRole('status')
+  await copy.click()
+  await expect(status).toHaveText('Copied to the clipboard')
+  await page.evaluate(() => {
+    ;(navigator.clipboard as unknown as { refuse: boolean }).refuse = true
+  })
+  await copy.click()
+  await expect(dialog.getByRole('button', { name: 'Copy error' })).toBeVisible()
+  await expect(status).toHaveText('')
+  // A copy that works again clears the error.
+  await page.evaluate(() => {
+    ;(navigator.clipboard as unknown as { refuse: boolean }).refuse = false
+  })
+  await copy.click()
+  await expect(status).toHaveText('Copied to the clipboard')
+  await expect(dialog.getByRole('button', { name: 'Copy error' })).toHaveCount(
+    0,
+  )
+})
+
+test('About starts a clipboard write in the click and shows a synchronous refusal', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText() {
+          document.documentElement.dataset.write = 'started'
+          throw new Error('Clipboard unavailable')
+        },
+      },
+    })
+  })
+  await page.goto(
+    '/iframe.html?id=screens-workbench--about&viewMode=story&globals=a11y.manual:!true',
+  )
+  await openAbout(page)
+  const dialog = page.getByRole('dialog', { name: 'About vvorkflow' })
+  const copy = dialog.getByRole('button', { name: 'Copy', exact: true })
+  const started = await copy.evaluate((button: HTMLButtonElement) => {
+    button.click()
+    return document.documentElement.dataset.write
+  })
+  expect(started).toBe('started')
+  await expect(dialog.getByRole('button', { name: 'Copy error' })).toBeVisible()
+  await expect(dialog.getByRole('status')).toHaveText('')
+})
+
+test('reopening About ignores a pending clipboard write from the previous dialog', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: () =>
+          new Promise<void>((resolve) => {
+            window.addEventListener('finish-copy', () => resolve(), {
+              once: true,
+            })
+            document.documentElement.dataset.write = 'pending'
+          }),
+      },
+    })
+  })
+  await page.goto(
+    '/iframe.html?id=screens-workbench--about&viewMode=story&globals=a11y.manual:!true',
+  )
+  await openAbout(page)
+  const dialog = page.getByRole('dialog', { name: 'About vvorkflow' })
+  await dialog.getByRole('button', { name: 'Copy', exact: true }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-write', 'pending')
+  await dialog.getByRole('button', { name: 'OK' }).click()
+  await expect(dialog).toBeHidden()
+  await openAbout(page)
+  await expect(dialog).toBeVisible()
+  await page.evaluate(async () => {
+    window.dispatchEvent(new Event('finish-copy'))
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    )
+  })
+  await expect(dialog.getByRole('status')).toHaveText('')
+  await expect(dialog.getByRole('button', { name: 'Copy error' })).toHaveCount(
+    0,
+  )
 })

@@ -40,10 +40,13 @@ The workbench model MUST check that the command is available for the current tar
 A delayed palette selection MUST expire if the workspace or the target tab changes.
 A modal dialog MUST keep the commands of the window from changing the workbench behind it.
 
-One table in `apps/desktop/src/pages/workbench/model/shortcuts.ts` has the name and the key of each command of the workbench and of the editor, with the keys that the system and text fields keep.\
+One table in `apps/desktop/src/pages/workbench/model/shortcuts.ts` has the name and the keys of each command of the workbench and of the editor, with the keys that the system and text fields keep.\
 Two commands MUST NOT have the same key on a platform, and a test checks each platform.\
+A command MAY have more than one key, and each key runs it.\
+Its first key MUST be a key of each platform, because the menus, the palette and the tooltips show only the first key.\
+A key with `cmd` is a key of macOS only.\
 In a terminal, a key that the terminal gives to a program still goes to the program ([Terminal](../conventions/design.md#terminal)).\
-The menus, the palette, the tooltips, the editor, and Hotkeys read their keys from this table.\
+The menus, the palette, the tooltips, the editor, and Hotkeys read their keys from this table, and a key of the window runs the command of the table that has the key.\
 A command has one name: the menus, the palette, the buttons, and Hotkeys read it from this table, and no other list keeps a copy.\
 Only a command of a terminal profile or of a terminal session has a name of its own, from its profile or its title.
 
@@ -90,12 +93,59 @@ The position is only the fallback.
    Thus a layout that is not Latin keeps the shortcuts in their places.
 6. Each other key is its name, such as `F1`, `Enter` or `Insert`.
 
+A shortcut is Ctrl or Command with a letter, a digit, the comma, or a key with a name that the table uses, such as `Tab`.\
+When `key` is `Unidentified`, the rule also accepts `code` for the named keys `Tab`, `PageUp` and `PageDown`.\
+Another name, such as `Shift`, `Dead` or `Process`, makes no shortcut.\
+Another ASCII character, such as `]`, makes a shortcut only when `key` has the character and Alt is not down, because Alt with a character makes text: AltGr on Windows, and Option on macOS.\
+Thus the position of a dead key makes no shortcut.\
+The character is the value of `key` as the webview of the system gives it, and the rule has no case for a webview.\
+In the app on macOS, WKWebView gives Command+Shift+] as `key` `]` with `shiftKey` and `metaKey` (`code` `BracketRight`), and Command+Shift+[ as `[`, so their shortcuts are `cmd+shift+]` and `cmd+shift+[`.\
+It gives Control+Tab as `key` `Tab` with `ctrlKey`.\
+Chromium gives `}` and `{` for the same keys with Shift.\
+On Linux, GTK gives Ctrl+Shift+Tab as `ISO_Left_Tab`.\
+With a text area in focus, WebKitGTK 2.54.3 gives the page `key` `Unidentified`, `code` `Tab`, `ctrlKey` and `shiftKey`.\
+For Ctrl+Tab, Ctrl+PageUp and Ctrl+PageDown, both `key` and `code` are `Tab`, `PageUp` and `PageDown`, respectively.
+
 `apps/desktop/tests/keyboard-layouts.test.ts` checks the rule with one layout for each class: Korean (not Latin, with an IME), English (US), English (US, international) with dead keys, German (AltGr text), French AZERTY (moved Latin letters) and Russian (not Latin, with no Latin letters).
 
 A key goes to the window, that is, to its shortcuts, to `F6` and to the keys of the menu bar, only when no control and no IME has it, no modal dialog is open, and the focus is not in a key recorder, a menu or an inert part.\
 An open menu keeps its keys, and on Windows and Linux, `F10` and `Alt` close it (see "Menus").\
 A terminal keeps each key that `terminalKeyTarget` does not give to the workbench.\
 `keyOwner` in `apps/desktop/src/pages/workbench/model/command-input.ts` has this rule.
+
+### Tabs
+
+1. **Next tab** and **Previous tab** move to the next and the previous tab of the active group, in the order of its tab strip.\
+   After the last tab, the next tab is the first tab, and before the first tab, the previous tab is the last tab, as in Windows Terminal.\
+   The order is the order of the strip, not the order of the last use.
+2. Their keys are the keys of the tabs of the terminals of each system:
+
+   | Command      | Windows and Linux               | macOS                                                |
+   | ------------ | ------------------------------- | ---------------------------------------------------- |
+   | Next tab     | `Ctrl+Tab`, `Ctrl+PageDown`     | `Control+Tab`, `Control+PageDown`, `Cmd+Shift+]`     |
+   | Previous tab | `Ctrl+Shift+Tab`, `Ctrl+PageUp` | `Control+Shift+Tab`, `Control+PageUp`, `Cmd+Shift+[` |
+
+   On macOS, the key of Command+Shift+] and Command+Shift+[ is the character that WKWebView gives with Command and Shift, `]` and `[` on a US layout, by the [keyboard rule](#keyboard).\
+   The user can change the keys in Hotkeys ([Settings](#settings), item 8).
+
+3. The keys MUST work from each tab, also from a terminal tab: the terminal gives them to the workbench ([Terminal](../conventions/design.md#terminal)).\
+   The page of a browser tab is a separate webview, which keeps its keys.
+4. The content of the new tab MUST get the keyboard focus in the event of the key, as at a press on a tab: the input of a terminal or of an editor, or else the first control of the content.\
+   Thus the keys after the key go to the new tab.\
+   From the command palette, the content gets the focus when the palette closes.
+5. **Move tab left** and **Move tab right** move the active tab one place in the tab strip of its group, with `Ctrl+Shift+PageUp` and `Ctrl+Shift+PageDown` on each system, as in VS Code and the browsers.\
+   They stop at the ends of the strip and do not wrap.\
+   The tab stays active, and its content keeps the keyboard focus.\
+   A terminal gives these keys to the workbench too.
+6. A drag of a tab with the mouse MUST move the tab in its strip and to another group, on each system.\
+   The tab drags use the pointer events of dockview (`dndStrategy: 'pointer'`), not HTML5 drag and drop.\
+   A press on a tab gives the focus to its content in the event of the press, and a webview starts no HTML5 drag after a focus that moves in that event, in Chromium and in WebKit.\
+   A drag of pointer events needs no drop handler of the system, so the drop handler of Tauri stays for the files that the user drags from the system into the window, until a feature takes their paths from its `DragDropEvent`.
+7. The order after a move or a drag goes to the state of the workspace, as each other change of the tabs ([Workspaces](workspaces.md#workspaces)).
+
+`adjacentTab` and `movedIndex` in `apps/desktop/src/pages/workbench/model/tab-order.ts` have the order.\
+`apps/desktop/e2e/tab-switch.spec.ts` and `apps/desktop/e2e/tab-move.spec.ts` check the keys from a terminal tab and from an editor tab, the drags, and the state of the workspace.\
+`apps/desktop/e2e-app/system-input.test.ts` checks a real drag of the mouse and real keys of the keyboard in the app on Windows, only on a runner of CI.
 
 ## Command palette
 
@@ -145,6 +195,9 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
 6. **About vvorkflow** opens a modal dialog with the version of the app, and `debug build` for a build without optimizations, the release and the protocol of the engine of the window, or **Not connected**, the name, the version and the architecture of the system, the web view and its version (WebView2 on Windows, WebKitGTK on Linux), and the license with its copyright line.\
    The app core reads these facts on the computer, with no network.\
    **Copy** copies them as plain text for a bug report, and **OK** or Escape closes the dialog.\
+   **Copy** MUST start the clipboard write in the handler for the press because WebKit can refuse a later write.\
+   When the dialog closes, it MUST discard the result of each pending copy, even if the copy ends after the dialog opens again.\
+   A copy that the clipboard refuses shows its error, and never the mark of an earlier copy.\
    The dialog opens with its facts, so that it never changes its size, and gives the focus back to the element that had it before the menu or the command palette.\
    On macOS, the app menu keeps the About panel of the system, and **About vvorkflow** in the command palette opens this dialog, which adds the engine and **Copy**.
 
@@ -301,6 +354,7 @@ A peer engine and a remote client never reach them.
    The quotes are those of the harness command of the web UI; a control character, or for `cmd.exe` a `"`, `%` or `!` in the program path, refuses the launch.\
    A program can refuse a flag twice, as Codex refuses a second `-m`, so the launch never sets a model or an effort that the arguments of the owner set: `--model`, `-m`, `--effort`, their `--flag=value` forms, and the Codex settings `model` and `model_reasoning_effort` after `-c` or `--config`.\
    Such a launch fails before any start, with a reason that names the flag and **Settings > Agents**.\
+   For the same reason, the engine refuses a policy that is on and approves such a profile with models or efforts ([Protocol](protocol.md#ide-actions-of-agents), rule 1).\
    The launch never types into a terminal, and the terminal closes when the agent exits, which frees its place.
 7. A launched agent gets the private `vv` and `VVORKFLOW_CLI` as each workspace terminal does, so its startup hook registers it, and `MailRun.launchedBy` names the agent that launched it.\
    It never gets the session variables of an agent that started the engine or `CLAUDE_CODE_EFFORT_LEVEL`, and Codex gets `KITTY_WINDOW_ID=0`.\
@@ -335,6 +389,8 @@ A peer engine and a remote client never reach them.
    Selecting an agent shows its ledger. With a selected room, the view filters the room log by the agent.\
    When the selected ledger or room log has changes that the engine could not save, **Messages** starts with their count, such as "2 records were not saved".\
    Selecting a room or an agent again clears the selection. Without a selection, **Messages** shows a hint.\
+   The row of an agent in a terminal that an agent launched names that agent, and the profile, the model and the effort of the launch (`MailRun.launch`).\
+   In the ledger of the agent that launched it, the `launch` record opens the profile, the model, the effort, the folder, the terminal and the new agent in a popover.\
    **Show older** reads the next page, only on an action of the user.\
    A message opens a modal dialog with its full body and the delivery and the acknowledgment of each recipient.\
    **Clear history** asks for a confirmation in a modal dialog, which names the scope and the engine, and then calls `mail.clear` for the room, the agent or the whole history that it named.\
@@ -398,7 +454,26 @@ A peer engine and a remote client never reach them.
 8. **Hotkeys** lists each command that accepts a user shortcut.\
    The search above the table filters the rows by command name or key combination.\
    The user can change or reset a hotkey in its row.\
+   The user can give a command Ctrl or Command with a letter, a digit or the comma.\
+   The key that the user gives a command takes the place of each key of the command in the table.\
    The app MUST check for conflicts with all commands, including those that the search hides.
+9. **Agent launches** in **Settings > Agents** shows the launch policy of the engine of the window ([Limits](limits.md#agent-launches)), which only the engine keeps: the switch of the policy, off by default, and the launched terminals at once, 1 to 4, 2 by default.\
+   Each profile has a switch that approves it: Claude Code, Codex, Antigravity and Shell.\
+   An agent profile also has its models and its efforts, each with a default, which is **CLI default** when the profile sets none; Shell has none of them.\
+   **Add model** picks from the catalog of the program (`agent.catalog`): each model with its label and its ID, the default model of the program marked, and without the models that the profile has.\
+   **Add effort** picks from the efforts of the program and of its models.\
+   A field also takes a model ID or an effort by hand.\
+   **Refresh models** reads the programs again, and shows the time of the last good read.\
+   When the last read of a program failed, its profile shows a warning icon with the error in a tooltip, and its last good choices stay.\
+   A model or an effort of a profile that the last read of its program did not list has the mark **Not listed by CLI**: an icon with a tooltip and the text for assistive technology.\
+   The mark of a model needs a read that the program answered with its models (`source` `cli`) and that is not stale, so the model aliases of Claude Code never have it.\
+   The mark of an effort needs a read that is not stale and that listed efforts: those of the program, and for Codex those of its models, which the program gives also when the models are aliases.\
+   Removing the model or the effort that is the default of its list also sets the default back to **CLI default**, in the same save.\
+   Each change goes to the engine at once with `agent.setLaunchPolicy`, and the controls show the policy of its answer.\
+   A remote engine can answer an older change after a newer one, so only the answer of the last change MUST show.\
+   The changes, the refusals and the failures of one engine MUST NOT show for another engine after the window moves to it.\
+   The engine is the only check: the app shows each problem of the answer as an error icon at its field, and keeps a refused entry in its field; a problem never moves the layout.\
+   A change of the policy or of the catalog on another connection shows at once (`agent.launchPolicyChanged`, `agent.catalogChanged`).
 
 Status: the app settings are done (M7), and the workspace and the project layers (M9), in `apps/desktop/src/pages/workbench/api/settings-layers.ts`.\
 The workspace layer has a control only for a workspace file; a workspace of one project has no workspace settings.\

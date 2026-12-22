@@ -7,6 +7,8 @@ import {
   assignable,
   chord,
   conflict,
+  keysOf,
+  recordable,
   type Bindings,
 } from '../../model/shortcuts'
 import { SettingsSearch } from './settings-search'
@@ -14,9 +16,13 @@ import { SettingsSearch } from './settings-search'
 // The commands that take a key from the user, with the names of the one
 // table of the commands.
 const commands = Object.entries(assignable)
-  .map(([id, item]): [string, { name: string; key?: string }] => [id, item])
-  .sort(([, a], [, b]) => a.name.localeCompare(b.name))
+  .map(([id, { name }]): [string, string] => [id, name])
+  .sort(([, a], [, b]) => a.localeCompare(b))
 const names = Object.fromEntries(commands)
+
+/** The keys of a command as the platform shows them, one after another. */
+const shown = (keys: readonly string[], platform: Platform) =>
+  keys.map((key) => formatShortcut(key, platform)).join(', ')
 
 interface HotkeyProps {
   platform: Platform
@@ -35,13 +41,13 @@ export function HotkeySettings({ platform, changes, save }: HotkeyProps) {
     .replace(/\bcommand(?=\+)/g, 'cmd')
     .split(/\s+/)
   const modifier = platform === 'macos' ? 'cmd' : 'ctrl'
-  const rows = commands.filter(([id, item]) => {
+  const rows = commands.filter(([id, name]) => {
     if (id === edited) return true
-    const key = changes[id] ?? item.key
+    const keys = keysOf(id, platform, changes)
     const text = [
-      item.name,
-      key ? formatShortcut(key, platform) : 'Unassigned',
-      key?.replace('mod', modifier),
+      name,
+      keys.length ? shown(keys, platform) : 'Unassigned',
+      ...keys.map((key) => key.replace(/^(mod|cmd)/, modifier)),
     ]
       .join(' ')
       .toLowerCase()
@@ -116,8 +122,17 @@ function HotkeyRow({
   const field = useRef<HTMLInputElement>(null)
   const fieldId = useId()
   const [problem, report] = useState('')
-  const { name, key: defaultKey } = names[id]
-  const key = changes[id] ?? defaultKey
+  const name = names[id]
+  // The field shows the first key, and the other keys of the command show
+  // under it.
+  const [key, ...more] = keysOf(id, platform, changes)
+  const defaults = shown(keysOf(id, platform), platform)
+  const described = [
+    problem && fieldId + '-error',
+    more.length && fieldId + '-more',
+  ]
+    .filter(Boolean)
+    .join(' ')
   return (
     <tr className="focus-within:bg-hover hover:bg-hover">
       <th
@@ -135,7 +150,7 @@ function HotkeyRow({
             id={fieldId}
             aria-label={'Hotkey for ' + name}
             aria-invalid={!!problem}
-            aria-describedby={problem ? fieldId + '-error' : undefined}
+            aria-describedby={described || undefined}
             readOnly
             data-record-key
             value={key ? formatShortcut(key, platform) : ''}
@@ -152,7 +167,7 @@ function HotkeyRow({
               )
                 return
               const next = chord(event.nativeEvent, platform)
-              if (!next) {
+              if (!next || !recordable(next)) {
                 report(
                   platform === 'macos'
                     ? 'Use Ctrl or Command with a letter, number or comma.'
@@ -180,9 +195,7 @@ function HotkeyRow({
             <IconButton
               icon={RotateCcw}
               label={'Reset hotkey for ' + name}
-              keys={
-                defaultKey ? formatShortcut(defaultKey, platform) : undefined
-              }
+              keys={defaults || undefined}
               onClick={() => {
                 field.current?.focus()
                 const next = { ...changes }
@@ -191,6 +204,14 @@ function HotkeyRow({
                 save(next)
               }}
             />
+          )}
+          {more.length > 0 && (
+            <span
+              id={fieldId + '-more'}
+              className="basis-full px-1 text-xs text-muted-foreground @xs/content:px-2"
+            >
+              {'Also ' + shown(more, platform)}
+            </span>
           )}
         </div>
       </td>

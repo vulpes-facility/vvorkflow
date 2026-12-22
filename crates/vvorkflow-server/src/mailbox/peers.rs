@@ -178,6 +178,7 @@ impl Route {
             // The terminal and the launch of a run stay on its engine.
             launched_by: None,
             terminal: None,
+            launch: None,
         }
     }
 }

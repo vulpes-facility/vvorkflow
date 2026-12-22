@@ -205,9 +205,15 @@ export function EditorTab({
       },
       options,
     )
-    tab.addEventListener('dragstart', () => setHint(false), options)
-    return () => bindings.abort()
-  }, [])
+    // A drag of the tab, of pointer events (`EditorArea`).
+    const drag = containerApi.onWillDragPanel(({ panel }) => {
+      if (panel.id === api.id) setHint(false)
+    })
+    return () => {
+      bindings.abort()
+      drag.dispose()
+    }
+  }, [api, containerApi])
   // The selected tab of a group shows in its row. Dockview scrolls to it when
   // it selects it, before the tab has its width, so scroll again when the tab
   // changes its width. A width change of the row does not scroll, so that a

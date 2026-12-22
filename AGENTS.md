@@ -31,6 +31,7 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `docs/conventions/engineering.md` - The engineering rules for designs and reviews cover dependency inversion, starting programs without a shell, and normalized path types at each boundary.
 - `docs/conventions/tooling.md` - How to reuse libraries across platforms and apply the project rules for oxlint, shadcn, Node.js, Rust, Turborepo and the `crates/` folder.
 - `docs/conventions/release.md` - The release decisions of the owner: the systems, the packages, the signatures, release-please, and the updates through GitHub Releases with their key.
+- `docs/conventions/performance.md` - Where the performance baseline of the app runs, its fixed scenarios, and the form of its result.
 - `apps/desktop/` - The desktop app: the React web UI in `src/`, and the Tauri 2 shell in `src-tauri/`.
 - `apps/desktop/src/app/android.tsx` - The Android entry point, theme and query cache.
 - `apps/desktop/src/pages/android/` - PC pairing, workspace navigation, text editing and terminal controls on Android.
@@ -48,7 +49,7 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `apps/desktop/src/pages/workbench/api/` - The connection of the workbench page to the engine and the app core: the projects, the workspaces, the Explorer, the files, the terminals, the settings layers, and the commands of the app core, which `ui/workbench.tsx` gives to the page.
 - `apps/desktop/stories/` - The Storybook stories of the screens and the tokens, which the screen capture uses.
 - `apps/desktop/fixtures/` - The sample data of the stories, which the code in `src/` never imports.
-- `apps/desktop/e2e-app/` - The tests of the real app on Linux and Windows with a small WebDriver client on `fetch`, the check of the Windows update, and the check of the app core with WKWebView on macOS.
+- `apps/desktop/e2e-app/` - The tests of the real app on Linux and Windows with a small WebDriver client on `fetch`, the check of the Windows update, the checks with real input of the system on a Windows runner of CI, and the check of the app core with WKWebView on macOS.
 - `apps/desktop/src/shared/api/engine.ts` - The client of the engine: each request through the Tauri IPC, with its answer parsed by the generated protocol, and the stream of the events and the frames of the terminal sessions.
 - `apps/desktop/src/shared/api/sessions.ts` - The client side of the terminal sessions: the routing of the stream to the terminals, the acknowledgments, the order of the requests, and the contract between a session and a terminal tab.
 - `apps/desktop/src/shared/api/worktrees.ts` - The watches of the worktrees on the connection of the app core, which watch each worktree before its first read and again when the engine answers after the connection ends.

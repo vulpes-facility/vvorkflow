@@ -18,6 +18,7 @@ import {
 } from '../../fixtures/engines'
 import { sampleAgentActions } from '../../fixtures/agent-actions'
 import { sampleUsage } from '../../fixtures/agent-usage'
+import { launchesOn, sampleLaunches } from '../../fixtures/agent-launches'
 import { sampleAbout } from '../../fixtures/about'
 import { sampleMail } from '../../fixtures/mail'
 import { sampleGit } from '../../fixtures/git'
@@ -557,6 +558,7 @@ export const Agents: Story = {
       read: async (label) => '# User instructions for ' + label,
     },
     agentUsage: sampleUsage(),
+    agentLaunches: sampleLaunches(),
     listAgents: async () => [
       { command: 'claude', path: '/usr/local/bin/claude' },
       {
@@ -577,6 +579,28 @@ export const SettingsPluginsReflow320: Story = { ...AgentsLight }
 export const SettingsHarnesses: Story = { ...Agents }
 export const SettingsHarnessesLight: Story = { ...AgentsLight }
 export const SettingsHarnessesReflow320: Story = { ...AgentsLight }
+/**
+ * Agent launches on, with a Codex model that its program no longer lists.
+ * The screen test approves Claude Code, which the engine refuses because
+ * the arguments of Claude Code set the model.
+ */
+export const SettingsLaunches: Story = {
+  ...Agents,
+  args: { ...Agents.args, agentLaunches: sampleLaunches(launchesOn) },
+}
+/**
+ * Agent launches on an engine list, where a test moves the window to another
+ * engine while the launch settings show.
+ */
+export const SettingsLaunchesEngines: Story = {
+  ...SettingsLaunches,
+  args: { ...SettingsLaunches.args, engines: sampleEngines() },
+}
+export const SettingsLaunchesLight: Story = {
+  ...SettingsLaunches,
+  globals: { colorScheme: 'light' },
+}
+export const SettingsLaunchesReflow320: Story = { ...SettingsLaunchesLight }
 export const AgentsUsage: Story = {
   ...Agents,
   args: {

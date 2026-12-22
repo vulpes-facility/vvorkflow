@@ -141,12 +141,22 @@ pub enum Request {
     /// The connection no longer watches a worktree. Answers [`Done`].
     #[serde(rename = "worktree.unwatch")]
     UnwatchWorktree(WorktreeRef),
-    /// Finds a text in the files of a worktree. Answers a [`SearchResult`].
+    /// Finds a text in the files of a worktree. Answers the first page of
+    /// its [`SearchResult`], and stops the last search of the connection.
     #[serde(rename = "search.text")]
     SearchText(SearchText),
-    /// Lists the files for Quick Open.
+    /// Answers the next page of the search of the connection, a
+    /// [`SearchResult`]. Since protocol 15.
+    #[serde(rename = "search.more")]
+    SearchMore(SearchRef),
+    /// Stops the search of the connection. Answers [`Done`]. Since protocol
+    /// 15.
+    #[serde(rename = "search.cancel")]
+    CancelSearch(SearchRef),
+    /// Answers the best files of the worktrees for the text of Quick Open, a
+    /// [`FileMatches`], and stops the list before it on the connection.
     #[serde(rename = "search.files")]
-    SearchFiles(WorktreeRef),
+    SearchFiles(SearchFiles),
     #[serde(rename = "search.replace")]
     ReplaceMatches(ReplaceMatches),
     /// Opens a workspace: a workspace file or a folder. Answers its
@@ -169,8 +179,8 @@ pub enum Request {
     /// 15.
     #[serde(rename = "agent.launchPolicy")]
     ReadLaunchPolicy(ReadLaunchPolicy),
-    /// Replaces the [`AgentLaunchPolicy`] of the engine. Answers the policy
-    /// that the engine keeps. Since protocol 15.
+    /// Replaces the [`AgentLaunchPolicy`] of the engine, or refuses it at its
+    /// fields. Answers a [`LaunchPolicySaved`]. Since protocol 15.
     #[serde(rename = "agent.setLaunchPolicy")]
     SetLaunchPolicy(AgentLaunchPolicy),
     /// Answers each [`AgentCatalog`], and sends `agent.catalogChanged` once
@@ -241,8 +251,11 @@ pub enum Response {
     Range(FileRange),
     Search(SearchResult),
     Files(FileList),
+    FileMatches(FileMatches),
     Workspace(Workspace),
     RecentWorkspaces(Vec<RecentWorkspace>),
+    // Before `LaunchPolicy`, whose fields each have a default.
+    LaunchPolicySaved(LaunchPolicySaved),
     LaunchPolicy(AgentLaunchPolicy),
     AgentCatalogs(Vec<AgentCatalog>),
     Done(Done),
@@ -543,6 +556,22 @@ pub struct MailRun {
     /// it, never a peer. Since protocol 15.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal: Option<String>,
+    /// The profile, the model and the effort of the launch of the terminal
+    /// of this run, which an agent launched. Only `mail.read` of the owner
+    /// has it, never a peer. Since protocol 15.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch: Option<MailRunLaunch>,
+}
+
+/// How an agent launched the terminal of a run.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MailRunLaunch {
+    pub profile: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -1115,6 +1144,49 @@ pub struct AgentLaunchProfile {
     pub default_effort: Option<String>,
 }
 
+/// The answer of `agent.setLaunchPolicy`. Since protocol 15.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LaunchPolicySaved {
+    /// The policy that the engine keeps: the new one, or, when it refused
+    /// the new one, the one before.
+    pub policy: AgentLaunchPolicy,
+    /// Each reason why the engine refused the new policy, at its field. None
+    /// when the engine keeps the new policy.
+    pub problems: Vec<LaunchPolicyProblem>,
+}
+
+/// A reason why the engine refused a launch policy.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LaunchPolicyProblem {
+    /// The profile of the field, or none for a field of the whole policy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<LaunchProfileName>,
+    pub field: LaunchPolicyField,
+    /// A sentence for the owner.
+    pub message: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum LaunchProfileName {
+    Claude,
+    Codex,
+    Agy,
+    Shell,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum LaunchPolicyField {
+    MaxConcurrent,
+    Models,
+    DefaultModel,
+    Efforts,
+    DefaultEffort,
+}
+
 /// A shell has no model and no effort.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
@@ -1531,13 +1603,63 @@ pub struct ReplaceMatches {
     pub count: u32,
 }
 
-/// The matches of a search, in the order of the paths and the lines.
+/// A page of the matches of a search, in the order of the paths and the
+/// lines. The matches of a file are on one page.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchResult {
+    /// The search, for `search.more` and `search.cancel`. Since protocol 15.
+    pub search: u32,
     pub matches: Vec<SearchMatch>,
-    /// Whether the engine stopped at its limit of matches or of files.
+    /// Whether the search ended: no page follows. Since protocol 15.
+    pub done: bool,
+    /// Whether the search stopped before the end: at its limit of matches,
+    /// or because it was stopped.
     pub truncated: bool,
+}
+
+/// The text of Quick Open in the open worktrees of a workspace.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchFiles {
+    /// The absolute path of each worktree, as `folder.open` answered it.
+    /// Since protocol 15.
+    pub worktrees: Vec<String>,
+    /// At most 1,000 characters. An empty text lists the shortest paths.
+    /// Since protocol 15.
+    #[serde(default)]
+    pub query: String,
+}
+
+/// The best files of the worktrees for the text of Quick Open, at most 100,
+/// the best first. Since protocol 15.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FileMatches {
+    pub files: Vec<FileMatch>,
+}
+
+/// A file of [`FileMatches`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FileMatch {
+    /// The worktree of the file, as the request named it.
+    pub worktree: String,
+    /// The file, relative to the worktree, with `/` between the names.
+    pub path: String,
+    /// The rank of the match, the lowest first: 0 for the name, 1 for the
+    /// start of the name, 2 for a part of the name, 3 for a part of the
+    /// path, and 4 and more for the letters of the text in order in the
+    /// path. Between equal ranks, the shorter path comes first, then the
+    /// worktree that the request named first, then the earlier path.
+    pub score: u32,
+}
+
+/// Names the search of the connection. Since protocol 15.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchRef {
+    pub search: u32,
 }
 
 /// One match of a search. Each column, start, and length counts UTF-16 code
@@ -1679,6 +1801,9 @@ pub fn schema() -> schemars::Schema {
         search_text: SearchText,
         replace_matches: ReplaceMatches,
         search_result: SearchResult,
+        search_ref: SearchRef,
+        search_files: SearchFiles,
+        file_matches: FileMatches,
         open_workspace: OpenWorkspace,
         write_workspace: WriteWorkspace,
         workspace_settings: WorkspaceSettings,
@@ -1688,6 +1813,7 @@ pub fn schema() -> schemars::Schema {
         save_workspace_state: SaveWorkspaceState,
         read_launch_policy: ReadLaunchPolicy,
         agent_launch_policy: AgentLaunchPolicy,
+        launch_policy_saved: LaunchPolicySaved,
         read_agent_catalog: ReadAgentCatalog,
         agent_catalog: AgentCatalog,
         watch_ide: WatchIde,
@@ -1977,6 +2103,7 @@ mod tests {
             remote: None,
             launched_by: None,
             terminal: None,
+            launch: None,
         };
         assert_eq!(
             serde_json::to_value(&run).unwrap(),

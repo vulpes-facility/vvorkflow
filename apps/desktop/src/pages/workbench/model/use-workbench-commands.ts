@@ -9,16 +9,19 @@ import type { Platform } from '@/shared/lib'
 import type { CommandEntry } from './menus'
 import { dispatchCommand, type Command } from './commands'
 import { hasModal, windowKey } from './command-input'
-import { chord, normalize } from './shortcuts'
+import { chord, commandOf, type Bindings } from './shortcuts'
 
 /** All window inputs resolve the id against the last committed command table.
- * Discard delayed requests when their workspace or active panel changes. */
+ * Discard delayed requests when their workspace or active panel changes. A
+ * key runs the command whose key it is in the one table of the keys, or
+ * whose key the user set in `hotkeys`. */
 export function useWorkbenchCommands(
   platform: Platform,
   table: CommandEntry[],
   blocked: boolean,
   panel: unknown,
   workspace: unknown,
+  hotkeys?: Bindings,
 ) {
   const current = useRef<{
     table: CommandEntry[]
@@ -61,11 +64,12 @@ export function useWorkbenchCommands(
       !event.ctrlKey &&
       !event.shiftKey &&
       !event.altKey
-    const entry = table.find((item) => {
-      if (palette) return item.id === 'command-palette'
-      if (!mac && key === 'mod+shift+w') return item.id === 'close-tab'
-      return item.shortcut && normalize(item.shortcut, platform) === key
-    })
+    const id = palette
+      ? 'command-palette'
+      : !mac && key === 'mod+shift+w'
+        ? 'close-tab'
+        : key && commandOf(key, platform, hotkeys)
+    const entry = id ? table.find((item) => item.id === id) : undefined
     if (!entry?.run) return
     // An input owns its text processing. CodeMirror has its own Save and Find.
     if (

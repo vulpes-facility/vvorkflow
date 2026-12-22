@@ -28,7 +28,7 @@ const groups = [
     id: 'harnesses',
     name: 'Agents',
     icon: Bot,
-    items: ['claude', 'codex', 'agy'],
+    items: ['claude', 'codex', 'agy', 'launches'],
   },
   { id: 'plugins', name: 'Plugins', icon: Plug, items: ['mail', 'statusLine'] },
   { id: 'git', name: 'Source Control', icon: GitBranch, items: ['worktrees'] },

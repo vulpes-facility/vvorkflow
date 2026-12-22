@@ -15,7 +15,8 @@ import {
   type WorkspaceTabs,
 } from '../../model/workspace-tabs'
 import type { Reveal } from '../editor/reveal'
-import { focusTab } from './focus-tab'
+import { adjacentTab, movedIndex } from '../../model/tab-order'
+import { focusContent, focusTab } from './focus-tab'
 import type { EditorTabParams } from './editor-tab'
 
 /**
@@ -64,6 +65,36 @@ export function openForAgent(api: DockviewApi, open: IdeOpen) {
 export function showTab(panel: IDockviewPanel) {
   panel.api.setActive()
   focusTab(panel)
+}
+
+/**
+ * Next tab (`1`) and Previous tab (`-1`): shows the tab `step` places from
+ * the active tab of the group of `panel`, in the order of its tab strip
+ * (`adjacentTab`). The content of the tab takes the keyboard focus in the
+ * event of the key, as at a press on a tab (`focusContentOnPress`), so that
+ * the next keys reach it. From the palette, the content takes the focus when
+ * the palette closes.
+ */
+export function stepTab(panel: IDockviewPanel, step: 1 | -1) {
+  const { group } = panel
+  const next = adjacentTab(group.panels, group.activePanel, step)
+  if (!next) return
+  showTab(next)
+  focusContent(next)
+}
+
+/**
+ * Move tab left (`-1`) and Move tab right (`1`): moves `panel` one place in
+ * the tab strip of its group, and not past an end (`movedIndex`). The tab
+ * stays active, and its content keeps the keyboard focus. The new order goes
+ * to the state of the workspace as the order after a drag does.
+ */
+export function moveTab(panel: IDockviewPanel, step: 1 | -1) {
+  const { group } = panel
+  const index = movedIndex(group.panels, panel, step)
+  if (index === undefined) return
+  panel.api.moveTo({ group, position: 'center', index })
+  focusContent(panel)
 }
 
 export function openReview(

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import AxeBuilder from '@axe-core/playwright'
+import { audit } from './screen-checks.js'
 
 declare global {
   interface Window {
@@ -65,11 +65,8 @@ test('the view has three sections that fold as a whole and open again after a re
   ])
     await expect(content).not.toContainText(text)
   await expect(
-    (
-      await new AxeBuilder({ page })
-        .include('[data-region="side-bar"]')
-        .analyze()
-    ).violations,
+    (await audit(page).include('[data-region="side-bar"]').analyze())
+      .violations,
   ).toEqual([])
 
   await header('Allowance').click()

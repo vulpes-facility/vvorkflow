@@ -15,6 +15,8 @@ import type { Platform } from '@/shared/lib'
 import { LanguageSettings } from './languages'
 import { HotkeySettings } from './hotkey-settings'
 import { HarnessSettings } from './harness-settings'
+import { LaunchSettings } from './launch-settings'
+import type { LaunchSource } from '../../model/agent-launches'
 import {
   harnessKey,
   harnessNames,
@@ -100,6 +102,7 @@ export function SettingsView({
   home,
   notices,
   usage,
+  launches,
   startTerminal,
   engines,
   engineVersion,
@@ -115,6 +118,8 @@ export function SettingsView({
   home?: Home
   notices?: PluginNotices
   usage?: UsageSource
+  /** The launch policy of the engine. Settings reads it only while it shows. */
+  launches?: LaunchSource
   startTerminal?: (start: TerminalStart) => void
   engines?: EngineSource
   engineVersion?: string
@@ -374,6 +379,25 @@ export function SettingsView({
         claude: harness('claude'),
         codex: harness('codex'),
         agy: harness('agy'),
+        launches:
+          launches && harnesses
+            ? {
+                label: 'Agent launches',
+                hint: 'Let agents start terminals with vv ide launch.',
+                terms:
+                  'vv ide launch policy approve profiles models efforts default refresh shell at once',
+                section: true,
+                control: (
+                  // The changes, refusals and failures of one engine never
+                  // show for another.
+                  <LaunchSettings
+                    key={harnesses.engine}
+                    source={launches}
+                    engine={harnesses.engine}
+                  />
+                ),
+              }
+            : undefined,
         hotkeys: {
           label: 'Hotkeys',
           section: true,

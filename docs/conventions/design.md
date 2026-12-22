@@ -87,7 +87,8 @@ The app MUST conform to WCAG 2.2 Level AA.
 10. `pnpm screens` checks each screen story with axe-core, for the rules of WCAG 2.0, 2.1, and 2.2 at Level A and AA.\
     It also measures each pointer target, and finds horizontal scroll in the page and in each scroll area.\
     A screen MUST pass all of these checks.\
-    The checks leave out the focus guards of Base UI (`[data-base-ui-focus-guard]`), visually hidden spans of 1 by 1 CSS pixels that keep the focus order of a popup, because they are not controls: in WebKit on macOS, Base UI gives them `role="button"` only so that its focus trap catches the cursor of VoiceOver (`e2e/screen-checks.ts`).
+    The checks leave out the focus guards of Base UI (`[data-base-ui-focus-guard]`), visually hidden spans of 1 by 1 CSS pixels that keep the focus order of a popup, because they are not controls: in WebKit on macOS, Base UI gives them `role="button"` only so that its focus trap catches the cursor of VoiceOver (`e2e/screen-checks.ts`).\
+    Each axe-core check of a spec MUST use the same audit, `audit` in `e2e/screen-checks.ts`: the same rules, the open popups in their portals, and no focus guard.
 
 ## Shell
 
@@ -241,7 +242,8 @@ These rules apply to each kind of tab in each group of the editor area: a file, 
    The editor tabs, settings search and category controls MUST stay in place when the user scrolls the results.
 5. **Hotkeys** MUST show a search field above a table with **Command** and **Hotkey** columns.\
    Include commands with no assigned key.\
-   Show the reset action in each row that has a user shortcut.
+   Show the reset action in each row that has a user shortcut.\
+   The field of a command shows its first key, and the other keys of the command show under the field, as the description of the field.
 
 ## Agents
 
@@ -385,6 +387,8 @@ An agent runs its real TUI in it (value 3).
      The menu belongs to the terminal for pending reads. Cancel the queue when focus leaves both.
    - On macOS and Linux, a program that requests mouse reports gets the middle button unless Shift is down.\
      Keep the order of reads and later input, and use the same limits and cancellation rules as on Windows.
+   - On each system, Ctrl+Tab, Ctrl+PageUp and Ctrl+PageDown, also with Shift, go to the workbench, because the terminals of the systems keep them for their tabs: Windows Terminal Ctrl+Tab, GNOME Terminal Ctrl+PageUp and Ctrl+PageDown, and Terminal.app Ctrl+Tab.\
+     Only such a key of a command runs the command, and the program gets each other such key ([Tabs](../architecture/workbench.md#tabs)).
    - The shortcut of the Explorer (`mod+Shift+E`) is one of those keys, and it moves the focus out of the terminal (SC 2.1.2).
 4. The Explorer tooltip and the **Show Explorer** command in the palette show the shortcut.\
    The accessible description of the terminal input explains how to move focus to the Explorer.\

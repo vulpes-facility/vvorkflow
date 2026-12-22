@@ -3,9 +3,10 @@
 
 use std::path::Path;
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use vvorkflow_engine::Engine;
-use vvorkflow_protocol::{OpenFolder, SearchResult, SearchText};
+use vvorkflow_protocol::{OpenFolder, SearchFiles, SearchMatch, SearchText};
 
 fn git(directory: &Path, arguments: &[&str]) {
     let status = Command::new("git")
@@ -49,20 +50,47 @@ fn folder(base: &Path, repository: bool) -> String {
     root.canonicalize().unwrap().to_string_lossy().into_owned()
 }
 
-fn search(engine: &Engine, worktree: &str, query: &str) -> SearchResult {
-    engine
-        .search_text(SearchText {
-            worktree: worktree.to_owned(),
-            query: query.to_owned(),
-            match_case: false,
-            whole_word: false,
-            regex: false,
-            ..SearchText::default()
-        })
-        .unwrap()
+/// Each match of a search, and whether it stopped before the end.
+struct Found {
+    matches: Vec<SearchMatch>,
+    truncated: bool,
 }
 
-fn paths(result: &SearchResult) -> Vec<(String, u32)> {
+/// The matches of a search, which come one file at a time.
+fn collect(engine: &Engine, request: &SearchText) -> Found {
+    let mut matches: Vec<SearchMatch> = Vec::new();
+    let truncated = engine
+        .search_text(request, &AtomicBool::new(false), |found| {
+            assert!(found.iter().all(|one| one.path == found[0].path));
+            assert!(matches.iter().all(|one| one.path != found[0].path));
+            matches.extend(found);
+        })
+        .unwrap();
+    Found { matches, truncated }
+}
+
+fn search(engine: &Engine, worktree: &str, query: &str) -> Found {
+    let request = SearchText {
+        worktree: worktree.to_owned(),
+        query: query.to_owned(),
+        ..SearchText::default()
+    };
+    collect(engine, &request)
+}
+
+/// The paths that Quick Open lists for `query`, the best first.
+fn quick_open(engine: &Engine, worktree: &str, query: &str) -> Vec<String> {
+    let request = SearchFiles {
+        worktrees: vec![worktree.to_owned()],
+        query: query.to_owned(),
+    };
+    let found = engine
+        .search_files(&request, &AtomicBool::new(false))
+        .unwrap();
+    found.files.into_iter().map(|file| file.path).collect()
+}
+
+fn paths(result: &Found) -> Vec<(String, u32)> {
     result
         .matches
         .iter()
@@ -83,11 +111,10 @@ fn a_repository_leaves_out_the_ignored_binary_large_and_linked_files() {
         .unwrap();
     let result = search(&engine, &worktree, "job");
     assert!(!result.truncated);
-    let listed = engine.search_files(&worktree).unwrap();
-    assert!(listed.paths.iter().any(|p| p == "src/queue.ts"));
+    let listed = quick_open(&engine, &worktree, "");
+    assert!(listed.iter().any(|p| p == "src/queue.ts"));
     assert!(
         !listed
-            .paths
             .iter()
             .any(|p| p.starts_with("node_modules/") || p == "secret.txt")
     );
@@ -165,15 +192,15 @@ fn filters_and_confirmed_multiline_replacement_keep_other_bytes_and_refuse_stale
         include_ignored: true,
         ..Default::default()
     };
-    let result = engine.search_text(search.clone()).unwrap();
+    let result = collect(&engine, &search);
     assert_eq!(result.matches.len(), 3);
     search.folder = "src".into();
-    assert_eq!(engine.search_text(search.clone()).unwrap().matches.len(), 2);
+    assert_eq!(collect(&engine, &search).matches.len(), 2);
     search.query = r"(job)\nnext".into();
     search.regex = true;
     let file = Path::new(&worktree).join("src/queue.ts");
     std::fs::write(&file, "😀 job\r\nnext\nrest\r\njob\nnext\n").unwrap();
-    let result = engine.search_text(search.clone()).unwrap();
+    let result = collect(&engine, &search);
     assert_eq!(result.matches.len(), 2);
     assert_eq!(
         (
@@ -199,4 +226,191 @@ fn filters_and_confirmed_multiline_replacement_keep_other_bytes_and_refuse_stale
         engine.replace_matches(edit).unwrap_err().code,
         vvorkflow_protocol::ErrorCode::Conflict
     );
+}
+
+#[test]
+fn a_search_gives_the_matches_of_each_file_as_it_reads_it_and_stops_when_asked() {
+    let base = tempfile::tempdir().unwrap();
+    let root = base.path().join("files");
+    std::fs::create_dir(&root).unwrap();
+    for n in 0..50 {
+        std::fs::write(root.join(format!("f{n:02}.txt")), "job\n").unwrap();
+    }
+    let worktree = root.canonicalize().unwrap().to_string_lossy().into_owned();
+    let engine = Engine::new(&std::env::temp_dir().canonicalize().unwrap()).unwrap();
+    engine
+        .open_folder(OpenFolder {
+            path: worktree.clone(),
+            ..Default::default()
+        })
+        .unwrap();
+    let request = SearchText {
+        worktree,
+        query: "job".into(),
+        ..SearchText::default()
+    };
+    let stop = AtomicBool::new(false);
+    let mut files = Vec::new();
+    let truncated = engine
+        .search_text(&request, &stop, |found| {
+            files.push(found[0].path.clone());
+            stop.store(files.len() == 3, Ordering::SeqCst);
+        })
+        .unwrap();
+    assert!(truncated);
+    assert_eq!(files, ["f00.txt", "f01.txt", "f02.txt"]);
+}
+
+#[test]
+fn quick_open_ranks_in_the_engine_and_a_listed_file_that_is_gone_gives_its_place() {
+    let base = tempfile::tempdir().unwrap();
+    let root = base.path().join("ranked");
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    for file in ["main.rs", "src/main.rs", "src/domain.rs", "notes.md"] {
+        std::fs::write(root.join(file), "fn main() {}\n").unwrap();
+    }
+    git(&root, &["init", "-q"]);
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-q", "-m", "first"]);
+    // Git still lists a file of its index that is gone.
+    std::fs::remove_file(root.join("main.rs")).unwrap();
+    let worktree = root.canonicalize().unwrap().to_string_lossy().into_owned();
+    let engine = Engine::new(&std::env::temp_dir().canonicalize().unwrap()).unwrap();
+    engine
+        .open_folder(OpenFolder {
+            path: worktree.clone(),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(
+        quick_open(&engine, &worktree, "main"),
+        ["src/main.rs", "src/domain.rs"]
+    );
+    assert_eq!(quick_open(&engine, &worktree, "zzz"), Vec::<String>::new());
+    // A newer text stops the list.
+    let request = SearchFiles {
+        worktrees: vec![worktree.clone()],
+        query: "main".into(),
+    };
+    let stopped = engine.search_files(&request, &AtomicBool::new(true));
+    assert_eq!(
+        stopped.unwrap_err().code,
+        vvorkflow_protocol::ErrorCode::FailedPrecondition
+    );
+    // A stopped list looks at no worktree: a worktree that is not open
+    // gives no refusal of its own.
+    let closed = base.path().join("closed").to_string_lossy().into_owned();
+    let request = SearchFiles {
+        worktrees: vec![worktree.clone(), closed.clone()],
+        query: "main".into(),
+    };
+    let stopped = engine.search_files(&request, &AtomicBool::new(true));
+    assert_eq!(
+        stopped.unwrap_err().code,
+        vvorkflow_protocol::ErrorCode::FailedPrecondition
+    );
+    let request = SearchFiles {
+        worktrees: vec![worktree.clone(), closed],
+        query: "main".into(),
+    };
+    let refused = engine.search_files(&request, &AtomicBool::new(false));
+    assert_eq!(
+        refused.unwrap_err().code,
+        vvorkflow_protocol::ErrorCode::PermissionDenied
+    );
+    let long = SearchFiles {
+        worktrees: vec![worktree],
+        query: "a".repeat(1_001),
+    };
+    let refused = engine.search_files(&long, &AtomicBool::new(false));
+    assert_eq!(
+        refused.unwrap_err().code,
+        vvorkflow_protocol::ErrorCode::InvalidArgument
+    );
+}
+
+#[test]
+fn quick_open_ranks_the_files_of_each_worktree_in_one_list() {
+    let base = tempfile::tempdir().unwrap();
+    let engine = Engine::new(&std::env::temp_dir().canonicalize().unwrap()).unwrap();
+    let mut worktrees = Vec::new();
+    for (name, filler) in [("a", 1_000), ("b", 0)] {
+        let root = base.path().join(name);
+        std::fs::create_dir_all(root.join("fill")).unwrap();
+        std::fs::write(root.join("needle.txt"), "").unwrap();
+        for n in 0..filler {
+            std::fs::write(root.join(format!("fill/{n}.txt")), "").unwrap();
+        }
+        let worktree = root.canonicalize().unwrap().to_string_lossy().into_owned();
+        engine
+            .open_folder(OpenFolder {
+                path: worktree.clone(),
+                ..Default::default()
+            })
+            .unwrap();
+        worktrees.push(worktree);
+    }
+    let request = SearchFiles {
+        worktrees: worktrees.clone(),
+        query: "needle".into(),
+    };
+    let found = engine
+        .search_files(&request, &AtomicBool::new(false))
+        .unwrap();
+    let found: Vec<(&str, &str)> = found
+        .files
+        .iter()
+        .map(|file| (file.worktree.as_str(), file.path.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (worktrees[0].as_str(), "needle.txt"),
+            (worktrees[1].as_str(), "needle.txt")
+        ]
+    );
+}
+
+#[test]
+fn a_watched_worktree_keeps_its_list_until_a_change_and_an_unwatched_one_lists_each_time() {
+    let base = tempfile::tempdir().unwrap();
+    let worktree = folder(base.path(), true);
+    let root = Path::new(&worktree).to_path_buf();
+    let engine = Engine::new(&std::env::temp_dir().canonicalize().unwrap()).unwrap();
+    engine
+        .open_folder(OpenFolder {
+            path: worktree.clone(),
+            ..Default::default()
+        })
+        .unwrap();
+    let (wake, woken) = std::sync::mpsc::channel();
+    let wake = std::sync::Mutex::new(wake);
+    engine
+        .watch_worktree(
+            &worktree,
+            1,
+            std::sync::Arc::new(move || {
+                let _ = wake.lock().unwrap().send(());
+            }),
+        )
+        .unwrap();
+    assert_eq!(
+        quick_open(&engine, &worktree, "later"),
+        Vec::<String>::new()
+    );
+    // A new untracked file is a change of the watch, which makes the list
+    // stale: the next use lists it, and the search reads it.
+    std::fs::write(root.join("later.md"), "a later job\n").unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while engine.take_changes(1).is_empty() {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        assert!(woken.recv_timeout(left).is_ok(), "no change of the watch");
+    }
+    assert_eq!(quick_open(&engine, &worktree, "later"), ["later.md"]);
+    assert!(paths(&search(&engine, &worktree, "later job")).contains(&("later.md".into(), 1)));
+    // With no watch, each use lists the files again, with no change to wait
+    // for.
+    engine.unwatch_worktree(&worktree, 1);
+    std::fs::write(root.join("fresh.md"), "a fresh job\n").unwrap();
+    assert_eq!(quick_open(&engine, &worktree, "fresh"), ["fresh.md"]);
 }

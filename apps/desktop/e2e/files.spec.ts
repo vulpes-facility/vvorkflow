@@ -1,6 +1,6 @@
-import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { tabToControl } from './keyboard.js'
+import { audit } from './screen-checks.js'
 
 // A text file of the Explorer in a tab of the editor area: the edits, the
 // saves, the conflicts, and the close with unsaved edits
@@ -198,10 +198,7 @@ test('a close with unsaved edits asks first, and keeps or drops them', async ({
       document.getAnimations().map((animation) => animation.finished),
     ),
   )
-  const results = await new AxeBuilder({ page })
-    .include('[role="dialog"]')
-    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
-    .analyze()
+  const results = await audit(page).include('[role="dialog"]').analyze()
   expect(results.violations.map(({ id }) => id)).toEqual([])
   await page.screenshot({
     path: `screens/${testInfo.project.name}/unsaved-dialog.png`,
@@ -1084,6 +1081,23 @@ for (const [platform, mod] of [
       ).toBeFocused()
     },
   )
+
+// The engine ranks the files of all the worktrees in one answer, so each
+// worktree has its files in the list (docs/architecture/tools.md, "Search").
+test('Quick Open lists the files of each worktree of the workspace', async ({
+  page,
+}) => {
+  await page.goto(story + '&args=platform:linux')
+  await page.getByRole('treeitem', { name: /^scratch\.md/ }).focus()
+  await page.keyboard.press('Control+p')
+  await page.getByRole('combobox', { name: 'File name or path' }).fill('readme')
+  const readmes = page.getByRole('option', { name: /^README\.md/ })
+  await expect(readmes).toHaveCount(2)
+  await expect(
+    readmes.filter({ hasText: 'vvorkflow.terminal-tabs' }),
+  ).toHaveCount(1)
+  await expect(readmes.filter({ hasText: /code\/vvorkflow$/ })).toHaveCount(1)
+})
 
 test('Go to line and Go back restore the editor cursor', async ({ page }) => {
   const editor = await openScratch(page)

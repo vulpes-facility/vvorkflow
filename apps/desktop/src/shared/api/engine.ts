@@ -75,7 +75,7 @@ export const methods = {
   },
   'agent.setLaunchPolicy': {
     params: types.agent_launch_policy,
-    result: types.agent_launch_policy,
+    result: types.launch_policy_saved,
   },
   'agent.catalog': {
     params: types.read_agent_catalog,
@@ -109,12 +109,14 @@ export const methods = {
   },
   'worktree.watch': { params: types.worktree_ref, result: types.done },
   'worktree.unwatch': { params: types.worktree_ref, result: types.done },
-  'search.files': { params: types.worktree_ref, result: types.file_list },
+  'search.files': { params: types.search_files, result: types.file_matches },
   'search.replace': {
     params: types.replace_matches,
     result: types.file_version,
   },
   'search.text': { params: types.search_text, result: types.search_result },
+  'search.more': { params: types.search_ref, result: types.search_result },
+  'search.cancel': { params: types.search_ref, result: types.done },
   'workspace.open': { params: types.open_workspace, result: types.workspace },
   'workspace.write': { params: types.write_workspace, result: types.workspace },
   'workspace.recent': {
@@ -631,30 +633,51 @@ export async function deleteEntry(
  *
  * @returns Each changed path; an ignored or untracked folder ends with `/`.
  */
-/** The matches of a search, and whether the engine stopped at its limit. */
+/** A page of the matches of a search. */
 export type SearchResult = z.infer<typeof types.search_result>
 
 export function replaceMatches(edit: z.input<typeof types.replace_matches>) {
   return request('search.replace', edit)
 }
 
-export function searchFiles(worktree: string) {
-  return request('search.files', { worktree })
+/**
+ * The best files of the open worktrees for the text of Quick Open, at most
+ * 100, the best first, each with its worktree, and stops the list before it
+ * on the connection.
+ *
+ * @throws {EngineRequestError} `failedPrecondition` when a newer text
+ *   replaced this one.
+ */
+export function searchFiles(worktrees: string[], query: string) {
+  return request('search.files', { worktrees, query })
 }
 
 /**
- * Finds a text in the files of an open worktree that git does not ignore.
+ * Finds a text in the files of an open worktree that git does not ignore,
+ * and stops the search before it on the connection.
  *
- * @returns At most 2,000 matches of at most 20,000 files. Throws
- *   `invalidArgument` for a query that is empty, longer than 1,000
- *   characters, or not a valid expression, with the reason.
+ * @returns Each page of at most 2,000 matches in all, as the engine finds
+ *   them, until the last page. A caller that leaves before the last page
+ *   stops the search. Throws `invalidArgument` for a query that is empty,
+ *   longer than 1,000 characters, or not a valid expression, with the
+ *   reason.
  */
-export function searchText(
+export async function* searchText(
   worktree: string,
   query: string,
   options: Omit<z.input<typeof types.search_text>, 'worktree' | 'query'>,
-): Promise<SearchResult> {
-  return request('search.text', { worktree, query, ...options })
+): AsyncGenerator<SearchResult, void, undefined> {
+  let page = await request('search.text', { worktree, query, ...options })
+  try {
+    yield page
+    while (!page.done) {
+      page = await request('search.more', { search: page.search })
+      yield page
+    }
+  } finally {
+    if (!page.done)
+      await request('search.cancel', { search: page.search }).catch(() => {})
+  }
 }
 
 /**
@@ -966,6 +989,28 @@ export async function clearMailHistory(target?: MailHistoryTarget) {
 /** Locate installed programs on the connected engine without running them. */
 export function listAgents() {
   return request('agent.list', {})
+}
+
+export type AgentLaunchPolicy = z.infer<typeof types.agent_launch_policy>
+export type LaunchPolicySaved = z.infer<typeof types.launch_policy_saved>
+export type AgentCatalog = z.infer<typeof types.agent_catalog>
+
+/** The launch policy of the engine (`docs/architecture/limits.md`). */
+export function readLaunchPolicy() {
+  return request('agent.launchPolicy', {})
+}
+
+/**
+ * Sends a launch policy to the engine, which keeps it or answers why not at
+ * its fields.
+ */
+export function saveLaunchPolicy(policy: AgentLaunchPolicy) {
+  return request('agent.setLaunchPolicy', policy)
+}
+
+/** The models and the efforts of the agent programs, read again with `refresh`. */
+export function readAgentCatalog(refresh?: boolean) {
+  return request('agent.catalog', refresh ? { refresh } : {})
 }
 
 export function readAgentUsage(

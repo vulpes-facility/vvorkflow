@@ -219,6 +219,20 @@ export function sampleRepositories(
  * The id stays the same for new samples, so the queries keep their answers
  * until they read again.
  */
+/**
+ * Whether a sample file has the letters of the text of Quick Open in order.
+ * The engine ranks the files for the app.
+ */
+function hasLetters(path: string, query: string) {
+  let at = 0
+  for (const letter of query.trim().toLowerCase()) {
+    at = path.toLowerCase().indexOf(letter, at)
+    if (at < 0) return false
+    at += letter.length
+  }
+  return true
+}
+
 export function sampleSource(
   original: SampleRepository[],
   read?: FileSource['read'],
@@ -272,12 +286,15 @@ export function sampleSource(
         ? [prefix + entry.name]
         : filesOf(entry.children, `${prefix}${entry.name}/`),
     )
-  /** The search of the engine, on the texts of `read`, with no limit. */
-  const searchText: ExplorerSource['searchText'] = async (
+  /**
+   * The search of the engine, on the texts of `read`, with no limit: one
+   * page for each file with matches.
+   */
+  const searchText: ExplorerSource['searchText'] = async function* (
     path,
     query,
     { matchCase, wholeWord, regex, folder, include, exclude },
-  ) => {
+  ) {
     let pattern = regex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     if (wholeWord) pattern = `\\b(?:${pattern})\\b`
     let matcher: RegExp
@@ -286,7 +303,6 @@ export function sampleSource(
     } catch (error) {
       throw new Error(`The query is not a valid expression: ${String(error)}`)
     }
-    const matches: SearchMatch[] = []
     for (const file of filesOf(worktree(path)?.children ?? [])) {
       const fits = (glob: string) =>
         glob.split(',').some((part) => {
@@ -306,6 +322,7 @@ export function sampleSource(
       const snapshot = await read!(path, file).catch(() => undefined)
       if (!snapshot) continue
       const { text, version } = snapshot
+      const matches: SearchMatch[] = []
       for (const found of text.matchAll(matcher)) {
         if (!found[0]) continue
         const before = text.slice(0, found.index).split('\n')
@@ -320,16 +337,25 @@ export function sampleSource(
           length: found[0].length,
         })
       }
+      if (matches.length) yield { matches, truncated: false }
     }
-    return { matches, truncated: false }
   }
   return {
     id: 'sample',
     searchFiles:
       read &&
-      (async (path) => ({
-        paths: filesOf(worktree(path)?.children ?? []),
-        truncated: false,
+      (async (paths, query) => ({
+        files: paths
+          .flatMap((path) =>
+            filesOf(worktree(path)?.children ?? []).map((file) => ({
+              worktree: path,
+              path: file,
+            })),
+          )
+          .filter(({ path }) => hasLetters(path, query))
+          // The shorter paths first, as most of the best ones are.
+          .sort((a, b) => a.path.length - b.path.length)
+          .slice(0, 100),
       })),
     replaceMatches:
       read &&

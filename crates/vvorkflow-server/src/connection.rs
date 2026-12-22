@@ -527,6 +527,7 @@ async fn read<S>(
     let mut watching_catalog = false;
     // The IDE events stay on until the connection ends or watches again.
     let mut ide = None;
+    let mut searches = crate::search::Searches::default();
     let workspace = Arc::new(Mutex::new(vvorkflow_engine::WorkspaceWatch::default()));
     let changed = Arc::new(Notify::new());
     let mut watching_workspace = false;
@@ -805,7 +806,10 @@ async fn read<S>(
                             format!("The data is not Base64: {error}."),
                         )
                     })
-                    .and_then(|data| shared.engine.sessions().get(&write.session)?.write(&data))
+                    .and_then(|data| {
+                        vvorkflow_engine::input_trace::mark("engine", &data);
+                        shared.engine.sessions().get(&write.session)?.write(&data)
+                    })
                     .map(|()| Response::Done(Done {}));
                 answer(send, id, value).await;
             }
@@ -840,6 +844,60 @@ async fn read<S>(
                     close(send, CloseCode::Policy, "Too many open requests.").await;
                     return;
                 }
+                if let Request::SearchFiles(files) = request {
+                    let stop = searches.list();
+                    let engine = Arc::clone(&shared.engine);
+                    let workers = Arc::clone(&shared.workers);
+                    let (send, remote) = (send.clone(), attached.remote.is_some());
+                    requests.spawn(async move {
+                        let Ok(worker) = workers.acquire_owned().await else {
+                            return;
+                        };
+                        let value = tokio::task::spawn_blocking(move || {
+                            let _worker = worker;
+                            if remote {
+                                let request = Request::SearchFiles(files.clone());
+                                engine.refuse_outside_projects(&request)?;
+                            }
+                            engine.search_files(&files, &stop)
+                        })
+                        .await
+                        .unwrap_or_else(|error| {
+                            let message = format!("The request stopped: {error}");
+                            Err(refusal(ErrorCode::FailedPrecondition, message))
+                        });
+                        answer(&send, id, value.map(Response::FileMatches)).await;
+                    });
+                    continue;
+                }
+                if let Request::SearchText(_) | Request::SearchMore(_) | Request::CancelSearch(_) =
+                    &request
+                {
+                    let search = match request {
+                        Request::SearchText(text) => {
+                            let search = searches.start();
+                            run_search(&shared.engine, &shared.workers, attached, text, &search);
+                            Some(search)
+                        }
+                        Request::SearchMore(more) => searches.get(more.search),
+                        Request::CancelSearch(cancel) => {
+                            searches.stop(cancel.search);
+                            answer(send, id, Ok(Response::Done(Done {}))).await;
+                            continue;
+                        }
+                        _ => unreachable!(),
+                    };
+                    let Some(search) = search else {
+                        let message = "The search ended.".to_owned();
+                        answer(send, id, Err(refusal(ErrorCode::NotFound, message))).await;
+                        continue;
+                    };
+                    let send = send.clone();
+                    requests.spawn(async move {
+                        answer(&send, id, search.page().await.map(Response::Search)).await;
+                    });
+                    continue;
+                }
                 if let Request::ReadMailHistory(_) | Request::ClearMailHistory(_) = &request {
                     // A read arms the same `mail.changed` as `mail.read`.
                     if let Request::ReadMailHistory(_) = &request {
@@ -873,11 +931,20 @@ async fn read<S>(
                     // agent programs, waits on a blocking thread.
                     let (launch, catalog) =
                         (Arc::clone(&shared.launch), Arc::clone(&shared.catalog));
+                    let settings = shared.settings.clone();
                     let send = send.clone();
                     requests.spawn(async move {
                         let value = tokio::task::spawn_blocking(move || match request {
                             Request::SetLaunchPolicy(policy) => {
-                                launch.set(policy).map(Response::LaunchPolicy)
+                                // The arguments that the owner set for each
+                                // agent program in the settings of the app.
+                                let owner = |agent: &str| {
+                                    let settings = settings.as_deref();
+                                    let (_, args) =
+                                        crate::ide::commands::owner_command(settings, agent);
+                                    crate::ide::spawn::owner_choices(&args)
+                                };
+                                launch.set(policy, &owner).map(Response::LaunchPolicySaved)
                             }
                             Request::ReadAgentCatalog(read) if read.refresh == Some(true) => {
                                 Ok(Response::AgentCatalogs(catalog.refresh()))
@@ -989,6 +1056,46 @@ async fn read<S>(
             }
         }
     }
+}
+
+/// Runs a search on a worker, out of the requests of the connection, so
+/// that the search does not take the place of a request while the client
+/// reads its pages.
+fn run_search(
+    engine: &Arc<vvorkflow_engine::Engine>,
+    workers: &Arc<Semaphore>,
+    attached: &Attached,
+    text: vvorkflow_protocol::SearchText,
+    search: &Arc<crate::search::TextSearch>,
+) {
+    let (engine, workers) = (Arc::clone(engine), Arc::clone(workers));
+    let remote = attached.remote.is_some();
+    let search = Arc::clone(search);
+    tokio::spawn(crate::search::TextSearch::stop_when_idle(Arc::downgrade(
+        &search,
+    )));
+    tokio::spawn(async move {
+        let Ok(worker) = workers.acquire_owned().await else {
+            let message = "The engine stops.".to_owned();
+            search.end(Err(refusal(ErrorCode::FailedPrecondition, message)));
+            return;
+        };
+        let searching = Arc::clone(&search);
+        let end = tokio::task::spawn_blocking(move || {
+            let _worker = worker;
+            if remote {
+                let request = Request::SearchText(text.clone());
+                engine.refuse_outside_projects(&request)?;
+            }
+            engine.search_text(&text, &searching.stop, |found| searching.found(found))
+        })
+        .await
+        .unwrap_or_else(|error| {
+            let message = format!("The request stopped: {error}");
+            Err(refusal(ErrorCode::FailedPrecondition, message))
+        });
+        search.end(end);
+    });
 }
 
 /// What the reader does with a message of the client.

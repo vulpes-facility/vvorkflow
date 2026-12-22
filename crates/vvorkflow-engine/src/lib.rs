@@ -6,13 +6,17 @@
 //! or an [`EngineError`].
 
 mod entries;
+mod file_lists;
 mod files;
 mod git;
+pub mod input_trace;
 mod locale;
 pub mod process;
 mod profiles;
 pub use profiles::agents as agent_programs;
+mod quick_open;
 mod search;
+mod search_trace;
 pub mod session;
 mod source_control;
 pub mod terminal;
@@ -22,7 +26,9 @@ mod workspaces;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::Instant;
 
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
@@ -31,7 +37,7 @@ use vvorkflow_protocol::{
     EngineError, EntryKind, ErrorCode, FileRange, FileText, FileVersion, Hello, ListDirectory,
     ListProfiles, ListProjects, ListSessions, MAX_OFFSET, MAX_RANGE, OpenFolder, PROTOCOL_VERSION,
     Project, ReadFile, ReadRange, ReadStatus, RenameEntry, Repository, Request, ResolveEntry,
-    ResolvedEntry, Response, SearchResult, SearchText, SessionInfo, SessionRef, ShowFile,
+    ResolvedEntry, Response, SearchMatch, SearchText, SessionInfo, SessionRef, ShowFile,
     TerminalProfile, Welcome, Worktree, WorktreeRef, WriteFile,
 };
 
@@ -191,6 +197,13 @@ impl Root {
 
     /// Whether a path that git names belongs to this worktree: no `.git`
     /// name, and not in the private folder or in a nested worktree.
+    /// Whether a path that git lists is a file of the worktree for Quick
+    /// Open and the search: not in a nested worktree, not git data, and not
+    /// the private data of the projects root.
+    fn lists_git_path(&self, path: &str) -> bool {
+        self.shows_git_path(path) && !self.private_path(Path::new(path))
+    }
+
     fn shows_git_path(&self, path: &str) -> bool {
         let path = Path::new(path);
         !self.in_nested_tree(path) && files::refuse_git_name(path, "").is_ok()
@@ -226,11 +239,14 @@ pub struct Engine {
     sessions: Arc<Sessions>,
     /// The watches of the worktrees.
     watches: watch::Watches,
+    /// The lists of the files of the worktrees of git, which Quick Open and
+    /// the search share.
+    file_lists: Arc<file_lists::FileLists>,
     /// Held for each write of a file, and for the check and the open of each
     /// path of a file: so two writes cannot both pass the check of one file,
     /// and no request of a client changes an entry between the check of a
-    /// path and its open.
-    changes: Mutex<()>,
+    /// path and its open. The readers of a search share it.
+    changes: RwLock<()>,
 }
 
 /// The projects root, opened as a handle when the engine starts.
@@ -271,7 +287,8 @@ impl Engine {
             roots: Mutex::default(),
             sessions: Arc::default(),
             watches: watch::Watches::default(),
-            changes: Mutex::default(),
+            file_lists: file_lists::FileLists::new(file_lists::IDLE),
+            changes: RwLock::default(),
         })
     }
 
@@ -289,6 +306,13 @@ impl Engine {
                 ));
             }
             Request::OpenFolder(open) => return self.check_remote_workspace(&open.path),
+            Request::SearchFiles(files) => {
+                for worktree in &files.worktrees {
+                    let root = self.root(worktree)?;
+                    self.remote_project(&root.path, worktree)?;
+                }
+                return Ok(());
+            }
             Request::ListDirectory(ListDirectory { worktree, .. })
             | Request::GitState(WorktreeRef { worktree })
             | Request::GitHistory(vvorkflow_protocol::GitHistory { worktree, .. })
@@ -310,7 +334,6 @@ impl Engine {
                 search: SearchText { worktree, .. },
                 ..
             })
-            | Request::SearchFiles(WorktreeRef { worktree })
             | Request::SearchText(SearchText { worktree, .. })
             | Request::WatchWorktree(WorktreeRef { worktree })
             | Request::UnwatchWorktree(WorktreeRef { worktree })
@@ -352,6 +375,9 @@ impl Engine {
             | Request::ReadLaunchPolicy(_)
             | Request::SetLaunchPolicy(_)
             | Request::ReadAgentCatalog(_)
+            // The connection checked the worktree when the search started.
+            | Request::SearchMore(_)
+            | Request::CancelSearch(_)
             | Request::Shutdown(_) => return Ok(()),
             // The events of a workspace carry the paths of its worktrees.
             Request::WatchIde(watch) => {
@@ -496,8 +522,6 @@ impl Engine {
             Request::ShowFile(show) => Response::Text(self.show_file(show)?),
             Request::ReadRange(read) => Response::Range(self.read_range(read)?),
             Request::ReplaceMatches(edit) => Response::Version(self.replace_matches(edit)?),
-            Request::SearchFiles(tree) => Response::Files(self.search_files(&tree.worktree)?),
-            Request::SearchText(search) => Response::Search(self.search_text(search)?),
             Request::CreateDirectory(create) => {
                 self.create_directory(create)?;
                 Response::Done(Done {})
@@ -538,7 +562,11 @@ impl Engine {
             | Request::ReadLaunchPolicy(_)
             | Request::SetLaunchPolicy(_)
             | Request::ReadAgentCatalog(_)
-            | Request::WatchIde(_) => {
+            | Request::WatchIde(_)
+            | Request::SearchFiles(_)
+            | Request::SearchText(_)
+            | Request::SearchMore(_)
+            | Request::CancelSearch(_) => {
                 return Err(error(
                     ErrorCode::FailedPrecondition,
                     "Only the engine process does this request.".to_owned(),
@@ -1019,94 +1047,206 @@ impl Engine {
         Ok(changed)
     }
 
-    /// List regular files only. Git can also list deleted files and submodules.
+    /// The best files of the opened worktrees for the text of Quick Open,
+    /// at most 100, the best first ([`quick_open::best`], then
+    /// [`quick_open::merge`]), from the files of the search, with no limit of
+    /// files. Refuses a text of more than 1,000 characters
+    /// (`invalidArgument`), and a worktree that is not open
+    /// (`permissionDenied`); stops when `stop` is set (`failedPrecondition`).
     pub fn search_files(
         &self,
-        worktree: &str,
-    ) -> Result<vvorkflow_protocol::FileList, EngineError> {
-        self.selected_files(worktree, &SearchText::default())
+        request: &vvorkflow_protocol::SearchFiles,
+        stop: &AtomicBool,
+    ) -> Result<vvorkflow_protocol::FileMatches, EngineError> {
+        if request.query.chars().count() > 1_000 {
+            return Err(error(
+                ErrorCode::InvalidArgument,
+                "The text of Quick Open has at most 1,000 characters.".to_owned(),
+            ));
+        }
+        let needle = quick_open::needle(&request.query);
+        let mut lists = Vec::with_capacity(request.worktrees.len());
+        for worktree in &request.worktrees {
+            // A newer text lists no more worktrees.
+            if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                break;
+            }
+            lists.push(self.best_files(worktree, &needle, stop)?);
+        }
+        if stop.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(error(
+                ErrorCode::FailedPrecondition,
+                "A newer text of Quick Open replaced this one.".to_owned(),
+            ));
+        }
+        Ok(vvorkflow_protocol::FileMatches {
+            files: quick_open::merge(lists),
+        })
     }
 
-    fn selected_files(
+    /// The best files of one worktree for Quick Open. Git also lists files
+    /// that are gone, links and submodules: the engine checks only the best
+    /// files, through the handle of the root, and a file that is not a
+    /// regular file gives its place to the next one.
+    fn best_files(
         &self,
         worktree: &str,
-        options: &SearchText,
-    ) -> Result<vvorkflow_protocol::FileList, EngineError> {
-        let filter = search::Filter::new(options)?;
+        needle: &str,
+        stop: &AtomicBool,
+    ) -> Result<Vec<vvorkflow_protocol::FileMatch>, EngineError> {
         let root = self.root(worktree)?;
-        let (mut paths, truncated) = match &root.git_dir {
-            Some(git_dir) => {
-                // Git takes a path, not the handle: check that the path is
-                // still the opened folder just before git runs.
-                if !same_folder(&root.dir, &root.path) {
-                    return Err(error(
-                        ErrorCode::PermissionDenied,
-                        format!("{} is no longer the open folder.", root.path.display()),
-                    ));
-                }
-                let mut files = git::files(git_dir, &root.path, options.include_ignored)?;
-                files.retain(|name| root.shows_git_path(name) && filter.accepts(name));
-                let more = files.len() > search::FILES_LIMIT;
-                files.truncate(search::FILES_LIMIT);
-                (files, more)
-            }
-            None => search::plain_files(&root.dir, &filter),
+        let shown = quick_open::SHOWN;
+        let Some(git_dir) = &root.git_dir else {
+            // A plain folder gives only regular files.
+            let paths = self.candidates(&root, &SearchText::default(), stop)?;
+            return Ok(quick_open::best(needle, worktree, paths, shown, stop));
         };
-        if root.projects_root {
-            paths.retain(|shown| !root.private_path(Path::new(shown)));
-        }
-        if root.git_dir.is_some() {
-            paths.retain(|shown| {
-                files::file_path(shown).is_ok_and(|path| {
+        let Some(list) = self.git_files(&root, git_dir, false, stop)? else {
+            return Ok(Vec::new());
+        };
+        let mut left_out = std::collections::HashSet::<String>::new();
+        loop {
+            let rest = list
+                .iter()
+                .filter(|path| root.lists_git_path(path) && !left_out.contains(*path));
+            let found = quick_open::best(needle, worktree, rest, shown, stop);
+            let before = left_out.len();
+            for file in &found {
+                let regular = files::file_path(&file.path).is_ok_and(|path| {
                     root.dir
                         .symlink_metadata(path)
                         .is_ok_and(|metadata| metadata.is_file())
-                })
-            });
+                });
+                if !regular {
+                    left_out.insert(file.path.clone());
+                }
+            }
+            if left_out.len() == before {
+                return Ok(found);
+            }
         }
-        Ok(vvorkflow_protocol::FileList { paths, truncated })
+    }
+
+    /// The files of a worktree for the search, in a fixed order: those that
+    /// git lists, or the files of a plain folder as it walks them, without
+    /// the private data of the projects root. A listed file of git can be
+    /// gone or a link; each user checks the file. The list ends when `stop`
+    /// is set.
+    fn candidates<'a>(
+        &self,
+        root: &'a Root,
+        options: &SearchText,
+        stop: &'a AtomicBool,
+    ) -> Result<Box<dyn Iterator<Item = String> + Send + 'a>, EngineError> {
+        let filter = search::Filter::new(options)?;
+        let Some(git_dir) = &root.git_dir else {
+            let paths = search::PlainFiles::new(&root.dir, filter, stop);
+            return Ok(Box::new(
+                paths.filter(|shown| !root.private_path(Path::new(shown))),
+            ));
+        };
+        let Some(list) = self.git_files(root, git_dir, options.include_ignored, stop)? else {
+            return Ok(Box::new(std::iter::empty()));
+        };
+        Ok(Box::new(file_lists::ListPaths::new(list).filter(
+            move |name| root.lists_git_path(name) && filter.accepts(name),
+        )))
+    }
+
+    /// The files that git lists for a worktree, from the list that the
+    /// engine keeps while it watches the worktree ([`file_lists`]), or none
+    /// when `stop` is set before the list is there.
+    fn git_files(
+        &self,
+        root: &Root,
+        git_dir: &Path,
+        include_ignored: bool,
+        stop: &AtomicBool,
+    ) -> Result<Option<Arc<file_lists::FileList>>, EngineError> {
+        // Git takes a path, not the handle: check that the path is still the
+        // opened folder just before git runs.
+        if !same_folder(&root.dir, &root.path) {
+            return Err(error(
+                ErrorCode::PermissionDenied,
+                format!("{} is no longer the open folder.", root.path.display()),
+            ));
+        }
+        // The watch leaves out the ignored files, so only a list without
+        // them stays current with it.
+        let name = display(&root.path);
+        let (key, generation) = if include_ignored {
+            (format!("{name}\0ignored"), None)
+        } else {
+            (name.clone(), self.watches.generation(&name))
+        };
+        let (git_dir, worktree) = (git_dir.to_path_buf(), root.path.clone());
+        self.file_lists.get(&key, generation, stop, move |process| {
+            git::file_list(&git_dir, &worktree, include_ignored, process)
+        })
     }
 
     /// Finds a text in the files of an opened worktree (`docs/architecture.md`,
     /// "Tools", "Search"): for a worktree of git, the files that git does not
     /// ignore; for a plain folder, each file but the `.git` entry. It reads
-    /// each file through the handle of the root, follows no symbolic link,
-    /// and leaves out a binary file and a file of more than 1 MiB.
+    /// the files on a few threads, each file through the handle of the root,
+    /// follows no symbolic link, and leaves out a binary file and a file of
+    /// more than 1 MiB.
     ///
-    /// Returns at most 2,000 matches of at most 20,000 files, and whether it
-    /// stopped there. Refuses a query that is empty, longer than 1,000
-    /// characters, or not a valid expression (`invalidArgument`), and a
+    /// Gives the matches of each file to `found`, in the order of the files,
+    /// and returns whether it stopped before the end: after 2,000 matches,
+    /// or when `stop` is set. Refuses a query that is empty, longer than
+    /// 1,000 characters, or not a valid expression (`invalidArgument`), and a
     /// worktree that is not open (`permissionDenied`).
-    pub fn search_text(&self, request: SearchText) -> Result<SearchResult, EngineError> {
+    pub fn search_text(
+        &self,
+        request: &SearchText,
+        stop: &AtomicBool,
+        mut found: impl FnMut(Vec<SearchMatch>),
+    ) -> Result<bool, EngineError> {
         let root = self.root(&request.worktree)?;
-        let matcher = search::matcher(&request)?;
-        let vvorkflow_protocol::FileList {
+        let matcher = search::matcher(request)?;
+        // The times of its parts, only for the performance baseline.
+        let (times, started) = (search_trace::SearchTimes::new(), Instant::now());
+        let paths = times.time(search_trace::Part::List, || {
+            self.candidates(&root, request, stop)
+        })?;
+        let dir = &root.dir;
+        let (mut room, mut full) = (search::MATCH_LIMIT, false);
+        search::in_order(
             paths,
-            mut truncated,
-        } = self.selected_files(&request.worktree, &request)?;
-        let mut matches = Vec::new();
-        for shown in &paths {
-            let Ok(path) = files::file_path(shown) else {
-                continue;
-            };
-            let file = {
-                let _changes = self.changes();
-                if files::refuse_git(&root.dir, path, shown).is_err()
-                    || search::is_link(&root.dir, path)
-                {
-                    continue;
+            stop,
+            || {
+                // Each reader checks each folder once for the whole search.
+                let mut checks = files::GitChecks::new(dir);
+                let times = &times;
+                move |shown: &str| {
+                    let path = files::file_path(shown).ok()?;
+                    let file = {
+                        let _reads = self.reads();
+                        times.time(search_trace::Part::Open, || checks.open(path, shown))
+                    };
+                    let text = file.and_then(|file| {
+                        times.time(search_trace::Part::Read, || search::text_of(file))
+                    });
+                    times.count(text.is_some());
+                    text
                 }
-                files::open_file(&root.dir, path, shown, false)
-            };
-            let Some(text) = file.ok().and_then(search::text_of) else {
-                continue;
-            };
-            if search::find(&matcher, shown, &text, &mut matches) {
-                truncated = true;
-                break;
-            }
-        }
-        Ok(SearchResult { matches, truncated })
+            },
+            |shown, text| {
+                let mut matches = Vec::new();
+                full = times.time(search_trace::Part::Match, || {
+                    search::find(&matcher, &shown, &text, &mut matches, room)
+                });
+                room -= matches.len();
+                if !matches.is_empty() {
+                    found(matches);
+                }
+                !full
+            },
+        );
+        let stopped = stop.load(std::sync::atomic::Ordering::Relaxed);
+        times.finish(search::reader_count(), started.elapsed(), stopped);
+        Ok(full || stopped)
     }
 
     pub fn replace_matches(
@@ -1400,9 +1540,17 @@ impl Engine {
         self.watches.take(client)
     }
 
-    fn changes(&self) -> std::sync::MutexGuard<'_, ()> {
+    fn changes(&self) -> std::sync::RwLockWriteGuard<'_, ()> {
         self.changes
-            .lock()
+            .write()
+            .expect("the changes lock is never poisoned")
+    }
+
+    /// The lock of [`Engine::changes`] for the check and the open of a file
+    /// that a search reads, which the readers of a search share.
+    fn reads(&self) -> std::sync::RwLockReadGuard<'_, ()> {
+        self.changes
+            .read()
             .expect("the changes lock is never poisoned")
     }
 
@@ -1622,5 +1770,46 @@ pub(crate) fn io_error(error: std::io::Error, path: &str) -> EngineError {
             format!("The engine cannot read {path} from the open folder."),
         ),
         _ => self::error(ErrorCode::FailedPrecondition, format!("{path}: {error}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A stop that comes while git lists the files ends the list when git
+    /// returns, before the filter, the rank or the reads of the files.
+    #[test]
+    fn a_stopped_request_gets_no_list_of_git() {
+        let base = tempfile::tempdir().unwrap();
+        let folder = base.path().join("app");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("a.txt"), "a\n").unwrap();
+        let status = std::process::Command::new("git")
+            .current_dir(&folder)
+            .args(["init", "-q"])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let worktree = folder
+            .canonicalize()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let engine = Engine::new(&std::env::temp_dir().canonicalize().unwrap()).unwrap();
+        engine
+            .open_folder(OpenFolder {
+                path: worktree.clone(),
+                ..Default::default()
+            })
+            .unwrap();
+        let root = engine.root(&worktree).unwrap();
+        let listed = |stop: bool| {
+            let stop = AtomicBool::new(stop);
+            let paths = engine.candidates(&root, &SearchText::default(), &stop);
+            paths.unwrap().collect::<Vec<_>>()
+        };
+        assert_eq!(listed(false), ["a.txt"]);
+        assert!(listed(true).is_empty());
     }
 }

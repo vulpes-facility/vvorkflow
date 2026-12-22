@@ -27,6 +27,8 @@ mod remote;
 #[cfg(feature = "host")]
 mod router;
 #[cfg(feature = "host")]
+mod search;
+#[cfg(feature = "host")]
 pub use direct::{DirectListener, Permission, Permissions, access};
 #[cfg(all(windows, feature = "host"))]
 pub use endpoint::server_process;
