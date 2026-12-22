@@ -87,6 +87,9 @@ const screens = [
   'screens-workbench--file-notice-light',
   'screens-workbench--file-notice-reflow-320',
   'screens-workbench--settings-harnesses-reflow-320',
+  'screens-workbench--about',
+  'screens-workbench--about-light',
+  'screens-workbench--about-reflow-320',
   'screens-workbench--settings-hotkeys',
   'screens-workbench--settings-hotkeys-reflow-320',
   'screens-workbench--command-palette',
@@ -210,6 +213,7 @@ const viewports: Record<string, { width: number; height: number }> = {
     height: 640,
   },
   'screens-workbench--settings-hotkeys-reflow-320': { width: 320, height: 640 },
+  'screens-workbench--about-reflow-320': { width: 320, height: 640 },
   'screens-workbench--engines-remove-reflow-320': { width: 320, height: 560 },
   'screens-workbench--engines-permissions-reflow-320': {
     width: 320,
@@ -541,6 +545,17 @@ for (const id of screens) {
           .click()
         await page.getByText('Workspace and project profiles').click()
       }
+    }
+    if (id.startsWith('screens-workbench--about')) {
+      await page.locator('body').press('F1')
+      await page.getByRole('combobox', { name: 'Command' }).fill('About')
+      await page.keyboard.press('Enter')
+      await page.getByRole('dialog', { name: 'About vvorkflow' }).waitFor()
+      await page.evaluate(() =>
+        Promise.allSettled(
+          document.getAnimations().map((animation) => animation.finished),
+        ),
+      )
     }
     if (id.startsWith('screens-workbench--command-palette')) {
       await page.locator('body').press('F1')

@@ -21,6 +21,7 @@ export function useEngineProjects(): {
   projects: WelcomeProject[]
   engineError?: string
   engineVersion?: string
+  engineProtocol?: number
   createProject?: (name: string) => Promise<Project>
 } {
   const queryClient = useQueryClient()
@@ -44,6 +45,7 @@ export function useEngineProjects(): {
     })),
     engineError: error?.message,
     engineVersion: welcome.data?.engineVersion ?? undefined,
+    engineProtocol: welcome.data?.protocol,
     createProject: welcome.isSuccess
       ? async (name) => {
           const project = await createProject(name)

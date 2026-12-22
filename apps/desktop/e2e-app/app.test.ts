@@ -1088,6 +1088,58 @@ test(
   },
 )
 
+test(
+  'Help > About vvorkflow shows the version of the build',
+  { skip: !app, timeout },
+  async () => {
+    const config = join(
+      dirname(fileURLToPath(import.meta.url)),
+      '../src-tauri/tauri.conf.json',
+    )
+    const { version } = JSON.parse(readFileSync(config, 'utf8')) as {
+      version: string
+    }
+    const session = await Session.start(
+      driver,
+      app!,
+      [project('about')],
+      environment(),
+    )
+    try {
+      await opened(session, 'about')
+      const help = await until(
+        () => session.findText('[role="menubar"] [role="menuitem"]', 'Help'),
+        'the menu bar shows',
+      )
+      await help.click()
+      const item = await until(
+        () =>
+          session.findText(
+            '[role="menu"] [role="menuitem"]',
+            'About vvorkflow',
+          ),
+        'the Help menu opens',
+      )
+      await item.click()
+      await session.wait('[role="dialog"][data-open] dl')
+      const text = await session.run<string>(
+        `return document.querySelector('[role="dialog"][data-open]').innerText`,
+      )
+      assert.match(
+        text,
+        new RegExp(`Version\\s+${version.replaceAll('.', '\\.')}\\b`),
+      )
+      assert.match(text, /Engine\s+\S+, protocol \d+/)
+      assert.match(
+        text,
+        process.platform === 'win32' ? /WebView2 \d/ : /WebKitGTK/,
+      )
+    } finally {
+      await session.close()
+    }
+  },
+)
+
 /** A free port of `127.0.0.1`. */
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {

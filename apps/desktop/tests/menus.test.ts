@@ -51,6 +51,31 @@ describe('the menus of the window', () => {
     ])
   })
 
+  it('end Help with About vvorkflow after a separator on Windows and Linux, and keep the About panel of macOS', () => {
+    const withHelp: CommandEntry[] = [
+      ...entries,
+      { id: 'check-for-updates', name: 'Check for updates', run: () => {} },
+      { id: 'about', name: 'About vvorkflow', run: () => {} },
+    ]
+    for (const platform of ['windows', 'linux'] as const) {
+      const help = menusFor(platform, withHelp).find(
+        ({ label }) => label === 'Help',
+      )
+      expect(
+        help?.items.map((item) =>
+          item.kind === 'command' ? item.name : item.kind,
+        ),
+      ).toEqual(['Check for updates', 'separator', 'About vvorkflow'])
+    }
+    const mac = menusFor('macos', withHelp)
+    expect(mac[0].items[0]).toEqual({ kind: 'system', item: 'about' })
+    expect(
+      mac.flatMap(({ items }) =>
+        items.filter((item) => item.kind === 'command' && item.id === 'about'),
+      ),
+    ).toEqual([])
+  })
+
   it('disable a command that the window cannot do now, and keep its place', () => {
     const file = menusFor('windows', entries).find(
       ({ label }) => label === 'File',

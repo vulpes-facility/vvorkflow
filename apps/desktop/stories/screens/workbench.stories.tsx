@@ -18,6 +18,7 @@ import {
 } from '../../fixtures/engines'
 import { sampleAgentActions } from '../../fixtures/agent-actions'
 import { sampleUsage } from '../../fixtures/agent-usage'
+import { sampleAbout } from '../../fixtures/about'
 import { sampleMail } from '../../fixtures/mail'
 import { sampleGit } from '../../fixtures/git'
 import { sampleSettings } from '../../fixtures/settings'
@@ -141,6 +142,22 @@ export const WindowsDark: Story = {
 
 /** Linux has no native decorations: the title bar holds round GNOME buttons. */
 export const LinuxDark: Story = { args: { platform: 'linux', windowControls } }
+
+/** About vvorkflow, which the Help menu and the palette open on Windows. */
+export const About: Story = {
+  args: {
+    platform: 'windows',
+    windowControls,
+    about: sampleAbout,
+    engineVersion: '0.16.0',
+    engineProtocol: 15,
+  },
+}
+export const AboutLight: Story = {
+  ...About,
+  globals: { colorScheme: 'light' },
+}
+export const AboutReflow320: Story = { ...AboutLight }
 
 /** The first start: an empty projects root, and no status. */
 export const FirstRun: Story = {

@@ -43,6 +43,7 @@ import {
   DialogHeader,
   EmptyState,
   ErrorMark,
+  focusBeforePopups,
   ResizableHandle,
   ResizablePanel,
   ResizablePanelGroup,
@@ -81,6 +82,8 @@ import { PageActions, PageProps, type WorkbenchPageProps } from './page-props'
 import { ExplorerView } from './explorer/explorer-view'
 import { SideBar } from './side-bar/side-bar'
 import { NameDialog } from './name-dialog/name-dialog'
+import { AboutDialog } from './about/about-dialog'
+import { aboutQuery } from '../model/about'
 import type { SettingsRequest } from '../model/settings'
 import { Agents, AgentsRefresh } from './agents/agents'
 import { MailView } from './mail/mail-view'
@@ -224,8 +227,27 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     props.onOpenSettings ??
     (props.settings ? () => setSettingsAsked({}) : undefined)
   const [newProjectOpen, setNewProjectOpen] = useState(false)
+  // The About dialog, and the element that gets the focus back after it
+  // closes, which it keeps until its next opening.
+  const [aboutOpen, setAboutOpen] = useState<{
+    open: boolean
+    origin?: HTMLElement
+  }>({ open: false })
   const { engines } = props
   const queryCache = useQueryClient()
+  // The facts come before the dialog opens, so that it opens whole. A menu
+  // item or the palette opens it, so the focus goes back to the element
+  // before them.
+  const { about } = props
+  const openAbout =
+    about &&
+    (() => {
+      const origin = focusBeforePopups()
+      void queryCache
+        .fetchQuery(aboutQuery(about))
+        .catch(() => undefined)
+        .finally(() => setAboutOpen({ open: true, origin }))
+    })
   useEffect(
     () =>
       engines?.access?.subscribe?.(() => {
@@ -507,6 +529,9 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     ),
     ...command('settings', onOpenSettings),
     ...command('check-for-updates', updates && (() => void update.refetch())),
+    // On macOS the app menu keeps the About panel of the system; the
+    // command adds the engine and Copy.
+    ...command('about', openAbout),
     ...command(
       'save',
       activeUnsaved && activeId !== undefined
@@ -1440,6 +1465,24 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                       </ResizablePanelGroup>
                     </div>
                   </div>
+                  {about && (
+                    <AboutDialog
+                      open={aboutOpen.open}
+                      origin={aboutOpen.origin}
+                      onClose={() =>
+                        setAboutOpen({ ...aboutOpen, open: false })
+                      }
+                      read={about}
+                      engine={
+                        props.engineProtocol === undefined
+                          ? undefined
+                          : {
+                              version: props.engineVersion,
+                              protocol: props.engineProtocol,
+                            }
+                      }
+                    />
+                  )}
                   {onCreateProject && (
                     <NameDialog
                       open={newProjectOpen}
