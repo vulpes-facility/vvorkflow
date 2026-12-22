@@ -2696,3 +2696,70 @@ fn the_monitor_command_stays_silent_without_a_workspace_terminal() {
     );
     assert_eq!(output, "");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_claude_question_and_permission_defer_the_monitor_together() {
+    let t = Terminal::new("claude-holds", None).await;
+    let (native, sender) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
+    t.hook(&native, "SessionStart");
+    register_sender(&t, &sender);
+    let mut monitor = Monitor::of(&t, &native);
+    let hook = |event: &str, name: &str| {
+        t.hook_input(json!({
+            "session_id":native, "hook_event_name":event,"tool_name":name,
+            "tool_use_id":"call", "tool_input":{}, "prompt":"vvorkflow: new mail."
+        }))
+    };
+    hook("PreToolUse", "AskUserQuestion");
+    hook("PermissionRequest", "Bash");
+    mail(&t, &sender, &native);
+    hook("UserPromptSubmit", "");
+    hook("PostToolUseFailure", "AskUserQuestion");
+    monitor.runs(0, "permission still open").await;
+    hook("PostToolUse", "Bash");
+    monitor.notified(1).await;
+    hook("Stop", "");
+    monitor.runs(1, "repeated clear").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_antigravity_question_defers_event_listen_until_its_own_end() {
+    let t = Terminal::new("agy-holds", None).await;
+    let (native, from) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
+    agy_hook(
+        &t,
+        json!({"hookEventName":"SessionStart","conversationId":native}),
+    );
+    register_sender(&t, &from);
+    let cli = || {
+        let mut c = t.cli();
+        c.args(["--session", "agy", &native]);
+        c
+    };
+    let address = execute(cli(), &["agent", "whoami"], None)["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let mut command = cli();
+    command.args(["event", "listen"]);
+    let mut listener = Monitor::start(command);
+    let hook = |event: &str, id: &str| {
+        agy_hook(
+            &t,
+            json!({
+                "hookEventName":event, "conversationId":native,
+                "toolCall":{"id":id,"name":"ask_question"}
+            }),
+        )
+    };
+    hook("PreToolUse", "first");
+    execute(
+        sender(&t, &from, "dm"),
+        &["send", &address, "waiting"],
+        None,
+    );
+    hook("PostToolUse", "other");
+    listener.runs(0, "another tool ended").await;
+    hook("PostToolUse", "first");
+    listener.notified(1).await;
+}
