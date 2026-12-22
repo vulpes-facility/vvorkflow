@@ -254,12 +254,13 @@ test('Linux routes the two selections once and leaves an unbound Ctrl+Shift key 
   await page.keyboard.press('Control+c')
   await page.keyboard.press('Control+v')
   await page.keyboard.press('Control+Shift+j')
+  await page.keyboard.press('Control+Shift+v')
   await page.keyboard.press('Control+Shift+Insert')
   await page.keyboard.press('Shift+Insert')
   const screen = page.locator('.xterm-screen')
   await screen.click({ button: 'middle' })
   await page.keyboard.press('Enter')
-  const before = '\x03\x16\nclipboardprimaryprimary\r'
+  const before = '\x03\x16\nclipboardclipboardprimaryprimary\r'
   await expect.poll(sent).toBe(before)
   await page.evaluate(() =>
     window.terminalOutput!('\x1b[?2004h\x1b[?1000h\x1b[?1006h'),
@@ -273,6 +274,36 @@ test('Linux routes the two selections once and leaves an unbound Ctrl+Shift key 
   const mouse = await sent()
   await screen.click({ button: 'middle', modifiers: ['Shift'] })
   await expect.poll(sent).toBe(mouse + '\x1b[200~primary\x1b[201~')
+})
+
+test('a window switch cancels a pending Linux Ctrl+Shift+V paste and queued input', async ({
+  page,
+}) => {
+  await interactiveTerminal(page, 'linux')
+  await page.evaluate(() => {
+    Object.defineProperty(window, '__TAURI_INTERNALS__', {
+      value: {
+        invoke: (command: string, { primary }: { primary: boolean }) => {
+          if (command !== 'read_terminal_selection' || primary)
+            throw Error(command)
+          return new Promise<string>((resolve) => {
+            window.finishRead = resolve
+          })
+        },
+      },
+    })
+  })
+  const sent = async () => (await inputOf(page)).join('')
+  await page.keyboard.press('Control+Shift+v')
+  await page.keyboard.press('q')
+  await page.keyboard.press('Enter')
+  expect(await sent()).toBe('')
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('blur'))
+    window.finishRead('late')
+  })
+  await page.keyboard.press('r')
+  await expect.poll(sent).toBe('r')
 })
 
 test('a pending Linux selection paste waits for a new composition or its cancellation', async ({
