@@ -34,6 +34,7 @@ Changing the target branch selects the checks again.
   The browser tests run only the Playwright tests that the change touches: `--only-changed` from the base of the change, with the dependency graph of Playwright, in Chromium and WebKit, and `--pass-with-no-tests`.
   A pull request that changes only the engine, server, native shell or app tests skips the browser tests.
   A screen test that reaches a changed file only through a Storybook page is not in that graph, so the full run of the release finds its failures.
+  `--only-changed` follows the imports of modules only, so a change to only `pnpm-lock.yaml`, `package.json`, CSS, or the configuration of Playwright or Vite can select no screen test, and the full run of the release pull request covers it.
 - Pull requests into `main`, from `release/<version>` or `hotfix/<version>`, MUST run the full suite and MUST NOT reuse another run.
 - A release-please change to only the version in the Tauri configuration, the release manifest and the changelog MUST have one matching version newer than the previous version.
   Other configuration changes require the full suite.
