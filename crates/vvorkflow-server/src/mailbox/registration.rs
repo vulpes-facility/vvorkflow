@@ -284,14 +284,20 @@ impl Workspace {
         }
     }
 
-    pub(super) fn terminals(&self) -> Vec<&str> {
-        self.sessions.iter().map(|s| s.id()).collect()
+    pub(super) fn terminals(&self) -> Vec<(&str, &str)> {
+        self.sessions
+            .iter()
+            .map(|s| (s.engine.as_str(), s.id()))
+            .collect()
     }
 
     /// The terminal that the caller's own processes identified. A selected
     /// terminal or a folder match is not proof.
-    pub(super) fn verified(&self) -> Option<&str> {
-        self.terminal().filter(|_| self.captured)
+    pub(super) fn verified(&self) -> Option<(&str, &str)> {
+        match self.sessions.as_slice() {
+            [only] if self.captured => Some((&only.engine, only.id())),
+            _ => None,
+        }
     }
 
     /// The session of the [`Workspace::verified`] terminal.
@@ -431,7 +437,7 @@ pub(super) async fn join<S: AsyncRead + AsyncWrite + Unpin>(
             .find(|m| m.agent == agent && m.binding.1 == native)
             .map(|m| m.workspace.clone());
     }
-    let hosts = Hosts::collect(shared, &scope.processes, monitor, Some(client)).await;
+    let hosts = Hosts::collect(shared, &scope.processes, monitor, Some((client, &scope))).await;
     let endpoint = shared.endpoint.clone();
     let (workspace, address) = tokio::task::spawn_blocking(move || {
         let workspace = resolve(hosts, scope)?;

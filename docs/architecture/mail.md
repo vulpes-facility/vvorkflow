@@ -49,7 +49,13 @@ See the [README](../../README.md#install-the-pager-plugin) for installation and 
    Other harnesses use only their Unix session or Windows console, because a shared Codex daemon can be the child of the shell of a different terminal.\
    The engine matches that information to a live terminal's shell process.\
    The primary asks each earlier engine of the same profile to match the processes and the monitor key.\
-   Only the local mailbox accepts `session.matchProcesses`. It returns the matching session IDs and, for a registration, the workspace sessions and their `session.ended` events.\
+   A handover request proves access to the private profile key with an HMAC over the two versions.\
+   The previous owner issues a random 256-bit token for its session host and forwards the tokens of earlier hosts to the successor.\
+   The tokens stay in memory. A rollback revokes the new token. A legacy Boolean reply grants no access.\
+   Only the local mailbox of a secondary accepts `session.matchProcesses`. It MUST check the profile and that host's token before it looks up any process.\
+   A local shell match or a local usage key needs no remote request. Other short requests wait at most 350 ms for all earlier hosts together.\
+   A registration receives only the sessions of the matching shell or monitor and their `session.ended` events.\
+   A detached registration with neither proof can match only candidates in the requested folder, workspace and terminal scope.\
    The primary keeps the engine name with each session ID.\
    If a session host stops, only the sessions of that host end.\
    If it matches more than one shell, the engine refuses the request.\

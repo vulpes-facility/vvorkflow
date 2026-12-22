@@ -1,13 +1,34 @@
 //! Transfer only the desktop-managed listener. A private file lock gives
 //! one process the right to start sessions and accept new connections.
 use super::*;
+use ring::{
+    hmac,
+    rand::{SecureRandom, SystemRandom},
+};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub(super) const DEADLINE: Duration = Duration::from_secs(4);
 pub(crate) const SECONDARY: &str =
     "A newer engine handles new connections. Reconnect to that engine.";
 
+pub(super) type Grants = std::collections::HashMap<String, [u8; 32]>;
+
+struct Previous {
+    ws: WebSocketStream<ClientStream>,
+    grants: Grants,
+}
+
+fn random_token() -> std::io::Result<[u8; 32]> {
+    let mut bytes = [0; 32];
+    SystemRandom::new()
+        .fill(&mut bytes)
+        .map_err(|_| std::io::Error::other("Cannot issue a session host token."))?;
+    Ok(bytes)
+}
+
 pub(crate) struct Profile {
+    handover_key: Option<hmac::Key>,
+    grants: std::sync::Mutex<Grants>,
     pub(crate) key: String,
     endpoint: Endpoint,
     active: AtomicBool,
@@ -21,12 +42,52 @@ impl Profile {
         hash.update([0]);
         hash.update(settings.as_os_str().as_encoded_bytes());
         hash.update([u8::from(cfg!(debug_assertions))]);
+        let key = format!("{:x}", hash.finalize());
+        // The profile name is public. Authenticate requests for new
+        // privileges with a separate user-private key. Never send this key.
+        let handover_key = endpoint
+            .check()
+            .and_then(|folder| {
+                crate::secret::file(&folder.join(format!("handover-{key}.key")), || {
+                    Ok(random_token()?.to_vec())
+                })
+            })
+            .ok()
+            .filter(|data| data.len() == 32)
+            .map(|data| hmac::Key::new(hmac::HMAC_SHA256, &data));
         Self {
-            key: format!("{:x}", hash.finalize()),
+            key,
+            handover_key,
+            grants: Default::default(),
             endpoint: endpoint.clone(),
             active: AtomicBool::new(false),
             files: Default::default(),
         }
+    }
+
+    fn proof(&self, earlier: &Endpoint, release: &str) -> Option<Vec<u8>> {
+        let input = format!("session-host:{}:{release}", earlier.name());
+        Some(
+            hmac::sign(self.handover_key.as_ref()?, input.as_bytes())
+                .as_ref()
+                .to_vec(),
+        )
+    }
+
+    fn authenticates(&self, claim: &Handover) -> bool {
+        let (Some(key), Some(proof)) = (&self.handover_key, &claim.host_proof) else {
+            return false;
+        };
+        let input = format!("session-host:{}:{}", self.endpoint.name(), claim.release);
+        hmac::verify(key, input.as_bytes(), proof).is_ok()
+    }
+
+    pub(crate) fn grants(&self) -> Grants {
+        self.grants.lock().unwrap().clone()
+    }
+
+    pub(crate) fn permits(&self, token: &[u8; 32]) -> bool {
+        !self.active() && self.grants.lock().unwrap().get(self.endpoint.name()) == Some(token)
     }
 
     pub(crate) fn active(&self) -> bool {
@@ -50,14 +111,17 @@ impl Profile {
     // release or a different root must leave that owner alone. Ask every
     // earlier engine at once, so that one that does not answer never uses up
     // the deadline of the owner.
-    async fn request(&self) -> Option<WebSocketStream<ClientStream>> {
+    async fn request(&self) -> Option<Previous> {
+        self.handover_key.as_ref()?;
         let release = self.endpoint.version()?.to_string();
         let mut others = self.endpoint.others().ok()?;
         others.retain(|ep| ep.earlier_than(&self.endpoint));
         let mut asked = others
             .into_iter()
             .map(|ep| {
+                let proof = self.proof(&ep, &release);
                 let request = Local::Handover(Handover {
+                    host_proof: proof,
                     profile: self.key.clone(),
                     release: release.clone(),
                     first: vvorkflow_protocol::FIRST_SESSION_PROTOCOL,
@@ -65,8 +129,15 @@ impl Profile {
                 });
                 async move {
                     let mut ws = connect(&ep, request).await.ok()?;
-                    read::<_, bool>(&mut ws).await.ok()?;
-                    Some(ws)
+                    let Message::Text(text) = ws.next().await?.ok()? else {
+                        return None;
+                    };
+                    let grants = if matches!(text.as_str(), "true" | "false") {
+                        Grants::new()
+                    } else {
+                        serde_json::from_str(&text).ok()?
+                    };
+                    Some(Previous { ws, grants })
                 }
             })
             .collect::<futures_util::stream::FuturesUnordered<_>>();
@@ -149,7 +220,8 @@ impl Manager {
         // and a busy address opens at a retry, also while the previous owner
         // still frees the port as it drains.
         self.restore(direct).await;
-        if let Some(mut ws) = previous {
+        if let Some(Previous { mut ws, grants }) = previous {
+            *profile.grants.lock().unwrap() = grants;
             let _ = timeout(DEADLINE, send(&mut ws, &true)).await;
         }
         profile.active.store(true, Ordering::Release);
@@ -171,6 +243,14 @@ impl Manager {
         {
             return Err(SECONDARY.into());
         }
+        let token = if claim.host_proof.is_some() {
+            if !profile.authenticates(&claim) {
+                return Err(SECONDARY.into());
+            }
+            Some(random_token().map_err(error)?)
+        } else {
+            None
+        };
         profile.active.store(false, Ordering::Release);
         let writer = profile.clone();
         let drained = tokio::task::spawn_blocking(move || {
@@ -182,6 +262,10 @@ impl Manager {
         };
         if result.is_err() {
             profile.active.store(true, Ordering::Release);
+        } else if let Some(token) = token {
+            let mut grants = profile.grants.lock().unwrap();
+            grants.insert(profile.endpoint.name().into(), token);
+            return Ok(Reply::Hosts(grants.clone()));
         }
         result
     }
@@ -233,6 +317,11 @@ impl Manager {
             let profile = self.profile.clone().ok_or(SECONDARY)?;
             self.primary = profile.claim()?;
             if self.primary.is_some() {
+                profile
+                    .grants
+                    .lock()
+                    .unwrap()
+                    .remove(profile.endpoint.name());
                 self.restore(direct).await;
                 profile.active.store(true, Ordering::Release);
             }
@@ -396,8 +485,45 @@ mod tests {
         pairing
     }
 
+    #[tokio::test]
+    async fn only_a_proven_successor_gets_a_token_and_a_rollback_revokes_it() {
+        let dir = folder();
+        let (mut manager, mut direct, _) = primary(dir.path()).await;
+        let profile = manager.profile.clone().unwrap();
+        let release = "999.0.0";
+        let request = |host_proof| {
+            Change::Handover(Handover {
+                profile: profile.key.clone(),
+                host_proof,
+                release: release.into(),
+                first: vvorkflow_protocol::FIRST_SESSION_PROTOCOL,
+                protocol: vvorkflow_protocol::PROTOCOL_VERSION,
+            })
+        };
+        assert!(
+            manager
+                .change(request(Some(vec![0; 32])), &mut direct)
+                .await
+                .is_err()
+        );
+        assert!(profile.active());
+        let proof = profile.proof(&profile.endpoint, release);
+        let Ok(Reply::Hosts(grants)) = manager.change(request(proof), &mut direct).await else {
+            panic!()
+        };
+        let token = grants[profile.endpoint.name()];
+        assert!(profile.permits(&token));
+        manager
+            .change(Change::Finish(false), &mut direct)
+            .await
+            .unwrap();
+        assert!(!profile.permits(&token));
+        assert!(profile.grants().is_empty());
+    }
+
     async fn hand_over(manager: &mut Manager, direct: &mut Option<DirectListener>) {
         let claim = Handover {
+            host_proof: None,
             profile: manager.profile.as_ref().unwrap().key.clone(),
             release: "999.0.0".into(),
             first: vvorkflow_protocol::FIRST_SESSION_PROTOCOL,
