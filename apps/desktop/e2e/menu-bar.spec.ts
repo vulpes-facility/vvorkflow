@@ -237,3 +237,50 @@ test('Help ends with About vvorkflow, whose dialog takes the focus, copies its f
   await expect(dialog).toBeHidden()
   await expect(welcome).toBeFocused()
 })
+
+test('a Copy of About that the clipboard refuses after a copy shows its error, and no longer the copy before it', async ({
+  page,
+}) => {
+  // A clipboard that takes the text until the test makes it refuse.
+  await page.addInitScript(() => {
+    const clipboard = {
+      refuse: false,
+      copied: [] as string[],
+      writeText: async (text: string) => {
+        if (clipboard.refuse) throw new Error('The clipboard is busy.')
+        clipboard.copied.push(text)
+      },
+    }
+    Object.defineProperty(navigator, 'clipboard', { value: clipboard })
+  })
+  await page.goto(
+    '/iframe.html?id=screens-workbench--about&viewMode=story&globals=a11y.manual:!true',
+  )
+  await page
+    .getByRole('main', { name: 'Editor' })
+    .getByRole('tab', { name: 'Welcome' })
+    .focus()
+  await page.keyboard.press('F1')
+  await page.getByRole('combobox').fill('About')
+  await page.keyboard.press('Enter')
+  const dialog = page.getByRole('dialog', { name: 'About vvorkflow' })
+  const copy = dialog.getByRole('button', { name: 'Copy', exact: true })
+  const status = dialog.getByRole('status')
+  await copy.click()
+  await expect(status).toHaveText('Copied to the clipboard')
+  await page.evaluate(() => {
+    ;(navigator.clipboard as unknown as { refuse: boolean }).refuse = true
+  })
+  await copy.click()
+  await expect(dialog.getByRole('button', { name: 'Copy error' })).toBeVisible()
+  await expect(status).toHaveText('')
+  // A copy that works again clears the error.
+  await page.evaluate(() => {
+    ;(navigator.clipboard as unknown as { refuse: boolean }).refuse = false
+  })
+  await copy.click()
+  await expect(status).toHaveText('Copied to the clipboard')
+  await expect(dialog.getByRole('button', { name: 'Copy error' })).toHaveCount(
+    0,
+  )
+})

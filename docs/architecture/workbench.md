@@ -145,6 +145,7 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
 6. **About vvorkflow** opens a modal dialog with the version of the app, and `debug build` for a build without optimizations, the release and the protocol of the engine of the window, or **Not connected**, the name, the version and the architecture of the system, the web view and its version (WebView2 on Windows, WebKitGTK on Linux), and the license with its copyright line.\
    The app core reads these facts on the computer, with no network.\
    **Copy** copies them as plain text for a bug report, and **OK** or Escape closes the dialog.\
+   A copy that the clipboard refuses shows its error, and never the mark of an earlier copy.\
    The dialog opens with its facts, so that it never changes its size, and gives the focus back to the element that had it before the menu or the command palette.\
    On macOS, the app menu keeps the About panel of the system, and **About vvorkflow** in the command palette opens this dialog, which adds the engine and **Copy**.
 

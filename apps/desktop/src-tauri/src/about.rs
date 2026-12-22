@@ -101,18 +101,26 @@ fn linux_system(release: &str, kernel: &str) -> String {
     }
 }
 
-/// The version of macOS from the property list of the system.
+/// The version of macOS, as the system gives it to the app
+/// (`NSProcessInfo`), with no file to parse.
 #[cfg(target_os = "macos")]
 fn system() -> String {
-    let list = std::fs::read_to_string("/System/Library/CoreServices/SystemVersion.plist")
-        .unwrap_or_default();
-    let version = list
-        .split("<key>ProductVersion</key>")
-        .nth(1)
-        .and_then(|rest| rest.split("<string>").nth(1))
-        .and_then(|rest| rest.split("</string>").next())
-        .unwrap_or_default();
-    format!("macOS {version}").trim_end().to_owned()
+    let version = objc2_foundation::NSProcessInfo::processInfo().operatingSystemVersion();
+    mac_system(
+        version.majorVersion,
+        version.minorVersion,
+        version.patchVersion,
+    )
+}
+
+/// A version of macOS as the system names it, such as `macOS 15.2` or
+/// `macOS 14.6.1`: the patch only when it is not 0.
+#[cfg(any(target_os = "macos", test))]
+fn mac_system(major: isize, minor: isize, patch: isize) -> String {
+    match patch {
+        0 => format!("macOS {major}.{minor}"),
+        _ => format!("macOS {major}.{minor}.{patch}"),
+    }
 }
 
 #[cfg(test)]
@@ -124,6 +132,13 @@ mod tests {
         let (name, copyright) = license_lines(LICENSE);
         assert_eq!(name, "MIT License");
         assert!(copyright.starts_with("Copyright (c) "), "{copyright}");
+    }
+
+    #[test]
+    fn macos_names_its_version_as_the_system_does() {
+        assert_eq!(mac_system(15, 2, 0), "macOS 15.2");
+        assert_eq!(mac_system(14, 6, 1), "macOS 14.6.1");
+        assert_eq!(mac_system(26, 0, 0), "macOS 26.0");
     }
 
     #[test]

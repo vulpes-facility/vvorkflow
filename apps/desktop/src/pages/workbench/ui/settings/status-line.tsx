@@ -3,7 +3,7 @@ import { Check, Copy } from 'lucide-react'
 import { usageFreshFor, type UsageSource } from '../../model/agent-usage'
 import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, DialogDescription, ErrorMark } from '@/shared/ui'
-import { errorText } from '@/shared/lib'
+import { useClipboardCopy } from '@/shared/lib'
 import type { Home } from '../../model/plugin-notices'
 import { statusLinePrompt } from '../../model/status-line'
 import { EngineDialog } from '../engines/engine-dialog'
@@ -117,8 +117,7 @@ export function StatusLine({
  * a button that copies it.
  */
 function KeepPrompt({ prompt }: { prompt: string }) {
-  const [copied, setCopied] = useState(false)
-  const [failed, setFailed] = useState<string>()
+  const { copied, failed, copy } = useClipboardCopy()
   return (
     <>
       <p>
@@ -133,16 +132,7 @@ function KeepPrompt({ prompt }: { prompt: string }) {
           type="button"
           variant="outline"
           size="sm"
-          onClick={() => {
-            setFailed(undefined)
-            navigator.clipboard.writeText(prompt).then(
-              () => setCopied(true),
-              (error: unknown) => {
-                setCopied(false)
-                setFailed(errorText(error))
-              },
-            )
-          }}
+          onClick={() => copy(prompt)}
         >
           {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
           Copy prompt

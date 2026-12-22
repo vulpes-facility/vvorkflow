@@ -5570,6 +5570,7 @@ dependencies = [
  "gtk",
  "keyring",
  "log",
+ "objc2-foundation",
  "reqwest",
  "rustls",
  "security-framework",
