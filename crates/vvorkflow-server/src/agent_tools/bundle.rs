@@ -8,6 +8,7 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
 };
+use vvorkflow_engine::RealPath;
 
 pub const MAIL_VERSION: &str = env!("VVORKFLOW_MAIL_VERSION");
 pub(super) const NAME: &str = "vpager";
@@ -147,11 +148,11 @@ pub(super) fn location(dirs: &Locations) -> PathBuf {
 // Agents record a folder in their own spelling, such as `\\?\C:\...` from
 // Codex on Windows. Compare the folders, not the strings.
 pub(super) fn is_location(recorded: Option<&str>, root: &Path) -> bool {
+    // The agent wrote the path in its own form: both resolve, once.
     recorded.map(Path::new).is_some_and(|path| {
         path.is_absolute()
-            && (path == root
-                || fs::canonicalize(path)
-                    .is_ok_and(|path| fs::canonicalize(root).is_ok_and(|root| path == root)))
+            && RealPath::resolve(path)
+                .is_ok_and(|path| RealPath::resolve(root).is_ok_and(|root| path == root))
     })
 }
 

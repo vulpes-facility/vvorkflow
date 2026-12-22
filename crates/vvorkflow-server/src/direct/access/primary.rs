@@ -413,7 +413,7 @@ mod tests {
             delay: 1,
             generation: Uuid::new_v4(),
             problem: None,
-            root: folder.to_owned(),
+            root: RealPath::resolve(folder).unwrap(),
             unconfirmed: Vec::new(),
         }
     }

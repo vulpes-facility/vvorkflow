@@ -315,12 +315,9 @@ impl DirectListener {
         initialize: bool,
     ) -> Result<Self, String> {
         let path = Device::trust_path()?;
-        let folder = path
-            .parent()
-            .unwrap()
-            .canonicalize()
+        let folder = vvorkflow_engine::RealPath::resolve(path.parent().unwrap())
             .map_err(|e| e.to_string())?;
-        let root = projects.canonicalize().map_err(|e| e.to_string())?;
+        let root = vvorkflow_engine::RealPath::resolve(projects).map_err(|e| e.to_string())?;
         if folder.starts_with(&root) || root.starts_with(&folder) {
             return Err("Keep the device configuration outside the projects root.".into());
         }

@@ -484,7 +484,10 @@ impl EngineClient {
     /// Check the projects root of the desktop listener of a previous
     /// release. Reuse that connection for an idle check.
     #[cfg(feature = "host")]
-    pub(crate) async fn legacy(endpoint: Endpoint, root: &std::path::Path) -> Option<Self> {
+    pub(crate) async fn legacy(
+        endpoint: Endpoint,
+        root: &vvorkflow_engine::RealPath,
+    ) -> Option<Self> {
         let client = Self::other(
             endpoint,
             Arc::default(),
@@ -492,8 +495,13 @@ impl EngineClient {
             crate::router::Scope::default(),
         );
         let (socket, welcome) = client.say_hello().await.ok()?;
-        let folder = std::fs::canonicalize(welcome["root"].as_str()?).ok()?;
-        if folder != root {
+        // The root of a previous release is text of that release.
+        let text = welcome["root"].as_str()?.to_owned();
+        let folder = tokio::task::spawn_blocking(move || vvorkflow_engine::RealPath::resolve(text))
+            .await
+            .ok()?
+            .ok()?;
+        if &folder != root {
             return None;
         }
         client.connection.lock().await.current =
