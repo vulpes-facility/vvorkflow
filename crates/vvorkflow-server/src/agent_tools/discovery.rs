@@ -344,19 +344,24 @@ impl Source for Discovery {
 mod tests {
     use super::*;
 
-    /// The options of `claude --help` of Claude Code 2.1.355 around
-    /// `--effort`, whose choices are on the next line.
-    const CLAUDE_2_1_355: &str = "Usage: claude [options] [command] [prompt]
+    /// The options around `--effort` in `claude --help` of Claude Code
+    /// 2.1.355, as it prints them: the choices are on the next line, and the
+    /// options before and after have parentheses of their own.
+    const CLAUDE_2_1_355: &str = r#"  --disallowedTools, --disallowed-tools <tools...>
+      Comma or space-separated list of tool names to deny (e.g. "Bash(git *)
+      Edit")
+  --effort <level>                      Effort level for the current session
+                                        (low, medium, high, xhigh, max)
+  --environment <environment_id>        Create a new cloud session that runs on
+                                        the given self-hosted environment
+                                        (ccpool_...).
+"#;
 
-Options:
-  --disallowedTools, --disallowed-tools <tools...>  Comma or space-separated list of tool names to deny (e.g. \"Bash(git:*) Edit\")
-  --effort <level>                                  Effort level for the current session
-                                                    (low, medium, high, xhigh, max)
-  --fallback-model <model>                          Enable automatic fallback to specified model when default model is overloaded (only works with --print)
-  -h, --help                                        Display help for command
-
-Commands:
-  doctor                                            Check the health of your Claude Code auto-updater
+    /// The options around `--effort` in `agy --help` of Antigravity 1.6.1,
+    /// whose `--effort` has no placeholder.
+    const AGY_1_6_1: &str = "  --disable-slash-commands        Disable slash command and skill expansion in print mode
+  --effort                        Reasoning effort for the current CLI session (none|low|medium|high|xhigh|max)
+  --hub                           Serve the Web UI on a local port instead of the terminal UI
 ";
 
     #[test]
@@ -364,6 +369,18 @@ Commands:
         assert_eq!(
             effort_choices(CLAUDE_2_1_355),
             ["low", "medium", "high", "xhigh", "max"]
+        );
+        assert_eq!(
+            effort_choices(AGY_1_6_1),
+            ["none", "low", "medium", "high", "xhigh", "max"]
+        );
+        // Only `--effort` gives choices: not `(ccpool_...)` of the option
+        // after it, or the text in parentheses of the option before it.
+        let others = CLAUDE_2_1_355.replace("--effort <level>  ", "--effortless     ");
+        assert!(effort_choices(&others).is_empty());
+        assert!(
+            option_block(CLAUDE_2_1_355, "--effort")
+                .is_some_and(|block| { !block.contains("ccpool") && !block.contains("Bash") })
         );
         // A long help of clap puts its values a few lines lower.
         let clap = "Options:
