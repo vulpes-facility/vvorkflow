@@ -15,7 +15,7 @@ import {
   type WorkspaceTabs,
 } from '../../model/workspace-tabs'
 import type { Reveal } from '../editor/reveal'
-import { adjacentTab } from '../../model/tab-order'
+import { adjacentTab, movedIndex } from '../../model/tab-order'
 import { focusContent, focusTab } from './focus-tab'
 import type { EditorTabParams } from './editor-tab'
 
@@ -81,6 +81,20 @@ export function stepTab(panel: IDockviewPanel, step: 1 | -1) {
   if (!next) return
   showTab(next)
   focusContent(next)
+}
+
+/**
+ * Move tab left (`-1`) and Move tab right (`1`): moves `panel` one place in
+ * the tab strip of its group, and not past an end (`movedIndex`). The tab
+ * stays active, and its content keeps the keyboard focus. The new order goes
+ * to the state of the workspace as the order after a drag does.
+ */
+export function moveTab(panel: IDockviewPanel, step: 1 | -1) {
+  const { group } = panel
+  const index = movedIndex(group.panels, panel, step)
+  if (index === undefined) return
+  panel.api.moveTo({ group, position: 'center', index })
+  focusContent(panel)
 }
 
 export function openReview(

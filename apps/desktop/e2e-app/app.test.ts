@@ -25,7 +25,14 @@ import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { engineIds, running, runEnvironment, stopRun } from './profile.ts'
 import { activeTitle, screen, typeInTerminal } from './terminal.ts'
-import { Key, listens, Session, until } from './webdriver.ts'
+import {
+  Key,
+  listens,
+  Session,
+  startDriver,
+  stopDriver,
+  until,
+} from './webdriver.ts'
 
 /** The app of this commit, built without a bundle. */
 const app = process.env.VVORKFLOW_APP
@@ -92,34 +99,12 @@ before(async () => {
     writeFileSync(join(shapes, 'agy.cmd'), fakeAgy.replaceAll('\n', '\r\n'))
   }
   // The apps and their engines get these folders from the driver.
-  // The driver, WebKitWebDriver, and the apps are one process group, which
-  // the end of the tests stops: a process that stays would hold the output
-  // of the CI step open.
-  const native = process.env.VVORKFLOW_NATIVE_DRIVER
-  // On Windows, the WebDriver of Edge listens itself.
-  tauriDriver = spawn(native ?? 'tauri-driver', native ? ['--port=4444'] : [], {
-    detached: process.platform !== 'win32',
-    stdio: ['ignore', 'inherit', 'inherit'],
-    env: environment(),
-  })
-  await until(
-    async () => (await fetch(`${driver}/status`)).ok,
-    'tauri-driver listens',
-  )
+  tauriDriver = await startDriver(driver, environment())
 })
 
 after(() => {
   if (!app) return
-  const pid = tauriDriver?.pid
-  if (pid !== undefined && process.platform === 'win32') {
-    spawnSync('taskkill', ['/T', '/F', '/PID', String(pid)])
-  } else if (pid !== undefined) {
-    try {
-      process.kill(-pid, 'SIGKILL')
-    } catch {
-      // The group ended.
-    }
-  }
+  stopDriver(tauriDriver)
   stopRun([], base, app)
 })
 
@@ -873,6 +858,28 @@ test(
             )
         }
       }
+      // Move tab left and Move tab right, from the terminal, which keeps the
+      // keyboard.
+      const step = at > 0 ? -1 : 1
+      const name = step < 0 ? 'Ctrl+Shift+PageUp' : 'Ctrl+Shift+PageDown'
+      const moved = [...tabs]
+      moved.splice(at, 1)
+      moved.splice(at + step, 0, terminal)
+      await session.keys([
+        Key.control,
+        Key.shift,
+        step < 0 ? Key.pageUp : Key.pageDown,
+      ])
+      await until(
+        async () => (await strip(session)).join('\n') === moved.join('\n'),
+        `${name} gives ${moved.join(', ')}`,
+      ).catch(async (thrown: unknown) => {
+        throw new Error(`${String(thrown)}: ${await describe(session)}`)
+      })
+      await until(
+        () => inTerminal(session),
+        `the input of ${terminal} keeps the focus after ${name}`,
+      )
     } finally {
       await session.close()
     }

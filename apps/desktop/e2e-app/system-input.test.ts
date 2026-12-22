@@ -1,0 +1,155 @@
+// Real input of the system in the app on Windows: a drag of a tab with the
+// mouse, and the keys of the tabs from the keyboard of the system
+// (docs/architecture/workbench.md, "Tabs"). The tests through WebDriver give
+// their keys to WebView2 through its automation input, not through the
+// messages of the window. It runs with `VVORKFLOW_APP` only on a runner of
+// CI (`CI`), because it moves the mouse, presses keys and takes the
+// foreground. It runs after the foreground test, which needs a computer with
+// no input in the last minutes.
+import assert from 'node:assert/strict'
+import { spawnSync, type ChildProcess } from 'node:child_process'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { after, before, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { runEnvironment, stopRun } from './profile.ts'
+import { activeTitle, screen } from './terminal.ts'
+import { Key, Session, startDriver, stopDriver, until } from './webdriver.ts'
+
+const app = process.env.VVORKFLOW_APP
+const runs = !!app && process.platform === 'win32' && !!process.env.CI
+const driver = 'http://127.0.0.1:4444'
+const script = join(dirname(fileURLToPath(import.meta.url)), 'system-input.ps1')
+const base = runs ? mkdtempSync(join(tmpdir(), 'vv-input-')) : ''
+const environment = runs ? runEnvironment(base) : {}
+let started: ChildProcess | undefined
+
+before(async () => {
+  if (runs) started = await startDriver(driver, environment)
+})
+
+after(() => {
+  if (!runs) return
+  stopDriver(started)
+  stopRun([], base, app!)
+})
+
+/** A step of `system-input.ps1`, with points in CSS pixels of the page. */
+type Step =
+  | { click: [number, number] }
+  | { drag: [number, number, number, number] }
+  | { keys: string[] }
+
+/** Sends real input of the system to the window of the app. */
+async function input(session: Session, steps: Step[]) {
+  const scale = await session.run<number>('return devicePixelRatio')
+  const sent = spawnSync(
+    'pwsh',
+    [
+      '-NoProfile',
+      '-File',
+      script,
+      '-App',
+      String(session.app!.pid),
+      '-Scale',
+      String(scale),
+    ],
+    {
+      encoding: 'utf8',
+      env: { ...process.env, VVORKFLOW_INPUT_STEPS: JSON.stringify(steps) },
+    },
+  )
+  assert.equal(sent.status, 0, sent.stderr || sent.stdout)
+}
+
+/** The tabs of the active group in the order of the strip, with their middle. */
+const strip = (session: Session) =>
+  session.run<{ title: string; x: number; y: number; left: number }[]>(
+    `return [...document.querySelectorAll('.dv-active-group [role="tab"]')].map((tab) => {
+       const box = tab.getBoundingClientRect()
+       return { title: tab.textContent, x: box.left + box.width / 2, y: box.top + box.height / 2, left: box.left }
+     })`,
+  )
+const titles = async (session: Session) =>
+  (await strip(session)).map(({ title }) => title)
+
+test(
+  'a drag of the mouse and the keys of the keyboard of the system move and switch the tabs',
+  { skip: !runs, timeout: 180_000 },
+  async () => {
+    const folder = join(environment.VVORKFLOW_ROOT!, 'tab-input')
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(join(folder, 'notes.md'), '# tab-input\n')
+    const session = await Session.start(driver, app!, [folder], environment)
+    try {
+      // A file tab, and a terminal tab with the keyboard.
+      const row = await until(
+        () => session.findText('[role="treeitem"]', 'notes.md'),
+        'notes.md shows in the Explorer',
+      )
+      await row.click()
+      await session.keys([Key.enter])
+      await until(
+        async () => (await activeTitle(session)) === 'notes.md',
+        'the tab of notes.md is active',
+      )
+      await session.keys([Key.control, Key.shift, 't'])
+      await until(
+        async () => (await screen(session)).trim().length > 0,
+        'the prompt shows',
+      )
+      const terminal = await activeTitle(session)
+      const tabs = await strip(session)
+      const order = tabs.map(({ title }) => title)
+      assert.ok(order.length >= 2 && order.includes(terminal), String(order))
+
+      // A press on the terminal tab gives the window the foreground and the
+      // terminal the keyboard. Ctrl+Tab then goes to the next tab.
+      const at = order.indexOf(terminal)
+      const tab = tabs[at]!
+      const next = order[(at + 1) % order.length]
+      await input(session, [
+        { click: [tab.x, tab.y] },
+        { keys: ['Control', 'Tab'] },
+      ])
+      await until(
+        async () => (await activeTitle(session)) === next,
+        `Ctrl+Tab moves from ${terminal} to ${next}`,
+      )
+
+      // Ctrl+Shift+PageUp moves the active tab one place to the left, or
+      // Ctrl+Shift+PageDown to the right from the first place.
+      const from = order.indexOf(next!)
+      const step = from > 0 ? -1 : 1
+      const moved = [...order]
+      moved.splice(from, 1)
+      moved.splice(from + step, 0, next!)
+      await input(session, [
+        { keys: ['Control', 'Shift', step < 0 ? 'PageUp' : 'PageDown'] },
+      ])
+      await until(
+        async () => (await titles(session)).join('\n') === moved.join('\n'),
+        `the move of ${next} gives ${moved.join(', ')}`,
+      )
+
+      // A drag of the last tab onto the left part of the first tab.
+      const now = await strip(session)
+      const last = now.at(-1)!
+      const first = now[0]!
+      await input(session, [
+        { drag: [last.x, last.y, first.left + 6, first.y] },
+      ])
+      const dragged = [
+        last.title,
+        ...now.slice(0, -1).map(({ title }) => title),
+      ]
+      await until(
+        async () => (await titles(session)).join('\n') === dragged.join('\n'),
+        `the drag of ${last.title} gives ${dragged.join(', ')}`,
+      )
+    } finally {
+      await session.close()
+    }
+  },
+)

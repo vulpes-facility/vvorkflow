@@ -8,6 +8,7 @@ import { createRoot } from 'react-dom/client'
 import './styles/index.css'
 import { applyColorScheme, systemColorScheme } from '@/shared/lib'
 import { App } from './App'
+import { refuseFileDrops } from './file-drops'
 import { windowFocusListener } from './window-focus'
 
 const root = document.getElementById('root')
@@ -23,6 +24,7 @@ const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false } },
 })
 focusManager.setEventListener(windowFocusListener(window))
+refuseFileDrops(window)
 
 createRoot(root).render(
   <StrictMode>
