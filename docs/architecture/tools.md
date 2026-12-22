@@ -21,7 +21,12 @@
    The matcher uses LF for a line break, including CRLF in a file.
    A match MAY span lines.
 3. The files of a worktree of git are those that `git ls-files --cached --others --exclude-standard` lists, so the folders that git ignores are left out.\
-   **Include Git-ignored files** removes `--exclude-standard`.
+   **Include Git-ignored files** removes `--exclude-standard`.\
+   That command walks the whole worktree for the untracked files, about a second for 100,000 files, so the engine keeps the list of each worktree that a client watches, which Quick Open and the search share (`crates/vvorkflow-engine/src/file_lists.rs`).\
+   Each change of the watch makes the list stale, and the next use lists the files again, whole, so a new untracked file and an edit of `.gitignore` show at once.\
+   The requests that need a list at the same time share its listing; a request that stops leaves it, and when the last one leaves, the engine kills its git process.\
+   A list that no request used for 5 minutes goes, and so does a list of more than 64 MiB after its requests ([Limits](limits.md)).\
+   A worktree that no client watches, and the list with the ignored files, which the watch does not follow, keep no list: each use lists the files again.
    The folder is a relative path.
    The include and exclude fields take comma-separated globs, such as `**/*.{ts,tsx}`.
    A name without a slash matches at any depth.
@@ -53,6 +58,7 @@
    Between equal scores, the shorter path comes first, then the worktree that the request names first, then the earlier path.\
    The engine keeps only the best files of each worktree, in a bounded heap, and checks only those through the handle of the root: a listed file that is gone or is not a regular file gives its place to the next one.\
    A new `search.files` on the connection stops the list before it, which the engine then refuses (`failedPrecondition`).\
+   For a watched worktree, each text after the first ranks the list that the engine keeps (rule 3), with no new listing.\
    The web UI asks again for each text after a pause of 50 ms in the typing, so fast typing does not list the worktrees for each key.\
    It keeps the list of the text before until the new one comes, and Enter then waits for the list of the text and opens its first file.
 

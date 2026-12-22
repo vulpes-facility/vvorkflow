@@ -60,33 +60,39 @@ struct Ranked {
 /// The best `count` of `paths` of `worktree` for `needle`, the best first:
 /// a lower score, then a shorter path, then the earlier path. Stops when
 /// `stop` is set.
-pub fn best(
+pub fn best<P: AsRef<str>>(
     needle: &str,
     worktree: &str,
-    paths: impl Iterator<Item = String>,
+    paths: impl Iterator<Item = P>,
     count: usize,
     stop: &AtomicBool,
 ) -> Vec<FileMatch> {
-    let mut heap = BinaryHeap::with_capacity(count + 1);
+    let mut heap = BinaryHeap::<Ranked>::with_capacity(count + 1);
     for (index, path) in paths.enumerate() {
         if index % 1024 == 0 && stop.load(Ordering::Relaxed) {
             break;
         }
-        let Some(score) = score(needle, &path) else {
+        let path = path.as_ref();
+        let Some(score) = score(needle, path) else {
             continue;
         };
-        let ranked = Ranked {
-            score,
-            length: units(&path),
-            index,
-            path,
-        };
-        if heap.len() < count {
-            heap.push(ranked);
-        } else if heap.peek().is_some_and(|worst| ranked < *worst) {
+        // The index of a path is its own, so the path never decides the
+        // order, and only a path that goes into the heap is copied.
+        let length = units(path);
+        let better =
+            |worst: &Ranked| (score, length, index) < (worst.score, worst.length, worst.index);
+        if heap.len() >= count {
+            if !heap.peek().is_some_and(better) {
+                continue;
+            }
             heap.pop();
-            heap.push(ranked);
         }
+        heap.push(Ranked {
+            score,
+            length,
+            index,
+            path: path.to_owned(),
+        });
     }
     heap.into_sorted_vec()
         .into_iter()

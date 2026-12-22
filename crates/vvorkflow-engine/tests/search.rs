@@ -370,3 +370,47 @@ fn quick_open_ranks_the_files_of_each_worktree_in_one_list() {
         ]
     );
 }
+
+#[test]
+fn a_watched_worktree_keeps_its_list_until_a_change_and_an_unwatched_one_lists_each_time() {
+    let base = tempfile::tempdir().unwrap();
+    let worktree = folder(base.path(), true);
+    let root = Path::new(&worktree).to_path_buf();
+    let engine = Engine::new(&std::env::temp_dir().canonicalize().unwrap()).unwrap();
+    engine
+        .open_folder(OpenFolder {
+            path: worktree.clone(),
+            ..Default::default()
+        })
+        .unwrap();
+    let (wake, woken) = std::sync::mpsc::channel();
+    let wake = std::sync::Mutex::new(wake);
+    engine
+        .watch_worktree(
+            &worktree,
+            1,
+            std::sync::Arc::new(move || {
+                let _ = wake.lock().unwrap().send(());
+            }),
+        )
+        .unwrap();
+    assert_eq!(
+        quick_open(&engine, &worktree, "later"),
+        Vec::<String>::new()
+    );
+    // A new untracked file is a change of the watch, which makes the list
+    // stale: the next use lists it, and the search reads it.
+    std::fs::write(root.join("later.md"), "a later job\n").unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while engine.take_changes(1).is_empty() {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        assert!(woken.recv_timeout(left).is_ok(), "no change of the watch");
+    }
+    assert_eq!(quick_open(&engine, &worktree, "later"), ["later.md"]);
+    assert!(paths(&search(&engine, &worktree, "later job")).contains(&("later.md".into(), 1)));
+    // With no watch, each use lists the files again, with no change to wait
+    // for.
+    engine.unwatch_worktree(&worktree, 1);
+    std::fs::write(root.join("fresh.md"), "a fresh job\n").unwrap();
+    assert_eq!(quick_open(&engine, &worktree, "fresh"), ["fresh.md"]);
+}

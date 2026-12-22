@@ -6,6 +6,7 @@
 //! or an [`EngineError`].
 
 mod entries;
+mod file_lists;
 mod files;
 mod git;
 mod locale;
@@ -193,6 +194,13 @@ impl Root {
 
     /// Whether a path that git names belongs to this worktree: no `.git`
     /// name, and not in the private folder or in a nested worktree.
+    /// Whether a path that git lists is a file of the worktree for Quick
+    /// Open and the search: not in a nested worktree, not git data, and not
+    /// the private data of the projects root.
+    fn lists_git_path(&self, path: &str) -> bool {
+        self.shows_git_path(path) && !self.private_path(Path::new(path))
+    }
+
     fn shows_git_path(&self, path: &str) -> bool {
         let path = Path::new(path);
         !self.in_nested_tree(path) && files::refuse_git_name(path, "").is_ok()
@@ -228,6 +236,9 @@ pub struct Engine {
     sessions: Arc<Sessions>,
     /// The watches of the worktrees.
     watches: watch::Watches,
+    /// The lists of the files of the worktrees of git, which Quick Open and
+    /// the search share.
+    file_lists: Arc<file_lists::FileLists>,
     /// Held for each write of a file, and for the check and the open of each
     /// path of a file: so two writes cannot both pass the check of one file,
     /// and no request of a client changes an entry between the check of a
@@ -273,6 +284,7 @@ impl Engine {
             roots: Mutex::default(),
             sessions: Arc::default(),
             watches: watch::Watches::default(),
+            file_lists: file_lists::FileLists::new(file_lists::IDLE),
             changes: RwLock::default(),
         })
     }
@@ -1080,18 +1092,21 @@ impl Engine {
         stop: &AtomicBool,
     ) -> Result<Vec<vvorkflow_protocol::FileMatch>, EngineError> {
         let root = self.root(worktree)?;
-        let options = SearchText::default();
         let shown = quick_open::SHOWN;
-        let paths = self.candidates(&root, &options, stop)?;
-        if root.git_dir.is_none() {
+        let Some(git_dir) = &root.git_dir else {
             // A plain folder gives only regular files.
+            let paths = self.candidates(&root, &SearchText::default(), stop)?;
             return Ok(quick_open::best(needle, worktree, paths, shown, stop));
-        }
-        let paths: Vec<String> = paths.collect();
-        let mut left_out = std::collections::HashSet::new();
+        };
+        let Some(list) = self.git_files(&root, git_dir, false, stop)? else {
+            return Ok(Vec::new());
+        };
+        let mut left_out = std::collections::HashSet::<String>::new();
         loop {
-            let rest = paths.iter().filter(|path| !left_out.contains(*path));
-            let found = quick_open::best(needle, worktree, rest.cloned(), shown, stop);
+            let rest = list
+                .iter()
+                .filter(|path| root.lists_git_path(path) && !left_out.contains(*path));
+            let found = quick_open::best(needle, worktree, rest, shown, stop);
             let before = left_out.len();
             for file in &found {
                 let regular = files::file_path(&file.path).is_ok_and(|path| {
@@ -1112,8 +1127,8 @@ impl Engine {
     /// The files of a worktree for the search, in a fixed order: those that
     /// git lists, or the files of a plain folder as it walks them, without
     /// the private data of the projects root. A listed file of git can be
-    /// gone or a link; each user checks the file. A plain folder stops its
-    /// walk when `stop` is set.
+    /// gone or a link; each user checks the file. The list ends when `stop`
+    /// is set.
     fn candidates<'a>(
         &self,
         root: &'a Root,
@@ -1121,30 +1136,49 @@ impl Engine {
         stop: &'a AtomicBool,
     ) -> Result<Box<dyn Iterator<Item = String> + Send + 'a>, EngineError> {
         let filter = search::Filter::new(options)?;
-        let paths: Box<dyn Iterator<Item = String> + Send + 'a> = match &root.git_dir {
-            Some(git_dir) => {
-                // Git takes a path, not the handle: check that the path is
-                // still the opened folder just before git runs.
-                if !same_folder(&root.dir, &root.path) {
-                    return Err(error(
-                        ErrorCode::PermissionDenied,
-                        format!("{} is no longer the open folder.", root.path.display()),
-                    ));
-                }
-                let mut files = git::files(git_dir, &root.path, options.include_ignored)?;
-                // A stop during the listing ends the list before the rest.
-                if stop.load(std::sync::atomic::Ordering::Relaxed) {
-                    return Ok(Box::new(std::iter::empty()));
-                }
-                files.retain(|name| root.shows_git_path(name) && filter.accepts(name));
-                Box::new(files.into_iter())
-            }
-            None => Box::new(search::PlainFiles::new(&root.dir, filter, stop)),
+        let Some(git_dir) = &root.git_dir else {
+            let paths = search::PlainFiles::new(&root.dir, filter, stop);
+            return Ok(Box::new(
+                paths.filter(|shown| !root.private_path(Path::new(shown))),
+            ));
         };
-        Ok(if root.projects_root {
-            Box::new(paths.filter(|shown| !root.private_path(Path::new(shown))))
+        let Some(list) = self.git_files(root, git_dir, options.include_ignored, stop)? else {
+            return Ok(Box::new(std::iter::empty()));
+        };
+        Ok(Box::new(file_lists::ListPaths::new(list).filter(
+            move |name| root.lists_git_path(name) && filter.accepts(name),
+        )))
+    }
+
+    /// The files that git lists for a worktree, from the list that the
+    /// engine keeps while it watches the worktree ([`file_lists`]), or none
+    /// when `stop` is set before the list is there.
+    fn git_files(
+        &self,
+        root: &Root,
+        git_dir: &Path,
+        include_ignored: bool,
+        stop: &AtomicBool,
+    ) -> Result<Option<Arc<file_lists::FileList>>, EngineError> {
+        // Git takes a path, not the handle: check that the path is still the
+        // opened folder just before git runs.
+        if !same_folder(&root.dir, &root.path) {
+            return Err(error(
+                ErrorCode::PermissionDenied,
+                format!("{} is no longer the open folder.", root.path.display()),
+            ));
+        }
+        // The watch leaves out the ignored files, so only a list without
+        // them stays current with it.
+        let name = display(&root.path);
+        let (key, generation) = if include_ignored {
+            (format!("{name}\0ignored"), None)
         } else {
-            paths
+            (name.clone(), self.watches.generation(&name))
+        };
+        let (git_dir, worktree) = (git_dir.to_path_buf(), root.path.clone());
+        self.file_lists.get(&key, generation, stop, move |process| {
+            git::file_list(&git_dir, &worktree, include_ignored, process)
         })
     }
 
@@ -1733,7 +1767,7 @@ mod tests {
     /// A stop that comes while git lists the files ends the list when git
     /// returns, before the filter, the rank or the reads of the files.
     #[test]
-    fn a_stop_during_the_git_listing_ends_the_list_when_git_returns() {
+    fn a_stopped_request_gets_no_list_of_git() {
         let base = tempfile::tempdir().unwrap();
         let folder = base.path().join("app");
         std::fs::create_dir(&folder).unwrap();
