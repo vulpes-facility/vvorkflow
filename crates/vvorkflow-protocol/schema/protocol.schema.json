@@ -885,6 +885,19 @@
               "description": "A file or a diff that an agent asks the workbench to open.",
               "type": "object",
               "properties": {
+                "agent": {
+                  "description": "The program of the agent that asks.",
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "enum": [
+                    "claude",
+                    "codex",
+                    "agy",
+                    null
+                  ]
+                },
                 "column": {
                   "description": "The column, from 1.",
                   "type": [
@@ -1008,6 +1021,19 @@
                       "description": "The terminal session of the agent that launched it.",
                       "type": "string"
                     },
+                    "parentProgram": {
+                      "description": "The program of the agent that launched it.",
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "claude",
+                        "codex",
+                        "agy",
+                        null
+                      ]
+                    },
                     "profile": {
                       "description": "The launch profile: `claude`, `codex`, `agy` or `shell`.",
                       "type": "string"
@@ -1028,7 +1054,7 @@
                   "minimum": 0
                 },
                 "title": {
-                  "description": "The last title that the program set, or the name of the shell program.",
+                  "description": "The last title that the program set, or the name of the shell program,\nor the launch profile of a session that an agent launched.",
                   "type": "string"
                 },
                 "workspace": {
@@ -4569,6 +4595,19 @@
               "description": "The terminal session of the agent that launched it.",
               "type": "string"
             },
+            "parentProgram": {
+              "description": "The program of the agent that launched it.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "enum": [
+                "claude",
+                "codex",
+                "agy",
+                null
+              ]
+            },
             "profile": {
               "description": "The launch profile: `claude`, `codex`, `agy` or `shell`.",
               "type": "string"
@@ -4589,7 +4628,7 @@
           "minimum": 0
         },
         "title": {
-          "description": "The last title that the program set, or the name of the shell program.",
+          "description": "The last title that the program set, or the name of the shell program,\nor the launch profile of a session that an agent launched.",
           "type": "string"
         },
         "workspace": {

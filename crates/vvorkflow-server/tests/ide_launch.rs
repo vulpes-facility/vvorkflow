@@ -258,6 +258,13 @@ async fn a_launched_agent_registers_wakes_by_pager_and_frees_its_place() {
     assert_eq!(launch["launched"], true, "{launch}");
     assert_eq!(launch["model"], "sonnet[1m]");
     let child_session = launch["session"].as_str().unwrap().to_owned();
+    // The session names the program of the agent that launched it, for the
+    // notice of the workbench.
+    let origin = engine.sessions().get(&child_session).unwrap();
+    assert_eq!(
+        origin.launched().and_then(|launch| launch.parent_program),
+        Some(vvorkflow_protocol::MailAgent::Claude)
+    );
 
     // The child registers in its own terminal, and names its parent.
     until(&root, "the registration of the child", || {

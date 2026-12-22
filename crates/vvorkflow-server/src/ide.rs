@@ -168,6 +168,7 @@ mod tests {
             kind: IdeOpenKind::File,
             line: Some(1),
             column: None,
+            agent: None,
         })
     }
 

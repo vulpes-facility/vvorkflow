@@ -532,6 +532,15 @@ export const protocol = z.object({
             event: z.literal('ide.open'),
             params: z
               .object({
+                agent: z
+                  .union([
+                    z.literal('claude'),
+                    z.literal('codex'),
+                    z.literal('agy'),
+                    z.literal(null),
+                  ])
+                  .describe('The program of the agent that asks.')
+                  .optional(),
                 column: z
                   .union([
                     z.number().int().gte(0).describe('The column, from 1.'),
@@ -620,6 +629,17 @@ export const protocol = z.object({
                           .describe(
                             'The terminal session of the agent that launched it.',
                           ),
+                        parentProgram: z
+                          .union([
+                            z.literal('claude'),
+                            z.literal('codex'),
+                            z.literal('agy'),
+                            z.literal(null),
+                          ])
+                          .describe(
+                            'The program of the agent that launched it.',
+                          )
+                          .optional(),
                         profile: z
                           .string()
                           .describe(
@@ -643,7 +663,7 @@ export const protocol = z.object({
                 title: z
                   .string()
                   .describe(
-                    'The last title that the program set, or the name of the shell program.',
+                    'The last title that the program set, or the name of the shell program,\nor the launch profile of a session that an agent launched.',
                   ),
                 workspace: z
                   .union([
@@ -2884,6 +2904,15 @@ export const protocol = z.object({
                 .describe(
                   'The terminal session of the agent that launched it.',
                 ),
+              parentProgram: z
+                .union([
+                  z.literal('claude'),
+                  z.literal('codex'),
+                  z.literal('agy'),
+                  z.literal(null),
+                ])
+                .describe('The program of the agent that launched it.')
+                .optional(),
               profile: z
                 .string()
                 .describe(
@@ -2907,7 +2936,7 @@ export const protocol = z.object({
       title: z
         .string()
         .describe(
-          'The last title that the program set, or the name of the shell program.',
+          'The last title that the program set, or the name of the shell program,\nor the launch profile of a session that an agent launched.',
         ),
       workspace: z
         .union([

@@ -325,6 +325,7 @@ async fn open(
         },
         line,
         column,
+        agent: Some(caller.agent),
     }));
     Ok(answer(Some(&worktree), Some(&relative), None))
 }
@@ -480,6 +481,7 @@ async fn launch(
         id: uuid::Uuid::new_v4().to_string(),
         parent: caller.session.id().to_owned(),
         parent_agent: Some(caller.address.to_string()),
+        parent_program: Some(caller.agent),
         profile: request.profile.clone(),
         model: model.clone(),
         effort: effort.clone(),

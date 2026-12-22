@@ -103,11 +103,12 @@ Each new field is optional, so the primary reads the sessions of an earlier engi
    The engine sends the event once after the next change, with no data, and sends no other one until the client reads again.
 4. `ide.watch` is a lasting subscription: it sends the IDE events of one workspace, or of each workspace without `workspace`, to the connection until it ends.\
    A later `ide.watch` on the same connection replaces the scope.\
-   `ide.open` asks the workbench to open a file or a diff of an open worktree of the workspace, at a line, in a background tab.\
+   `ide.open` asks the workbench to open a file or a diff of an open worktree of the workspace, at a line, in a background tab, and names the program of the agent that asks in `agent`.\
    `session.created` gives each new terminal session of the workspace, with `launched` when an agent launched it; only a connection that also runs terminals gets it ([Engine connections](peers.md#how-the-engine-checks-permissions)).\
    These events carry data, so the engine sends each one, not one notice for many.\
    A connection that falls 256 events behind misses the oldest ones.
-5. `SessionInfo.launched` names the launch of a session: its ID, the session and the mail ID of the agent that launched it, the profile, the model and the effort, the depth, and the time.\
+5. `SessionInfo.launched` names the launch of a session: its ID, the session, the mail ID and the program of the agent that launched it, the profile, the model and the effort, the depth, and the time.\
+   The title of a launched session is its profile until its program sets one.\
    `MailRun.launchedBy` and `MailRun.terminal` are only in `mail.read` of the owner, never in the runs of a peer, and the mail history has a `launch` record for each launch.
 
 Status: the methods, the version check, `shutdown`, and the envelope with the `id` are done (M3).\

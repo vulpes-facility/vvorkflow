@@ -826,7 +826,8 @@ pub struct TerminalPixels {
 #[serde(rename_all = "camelCase")]
 pub struct SessionInfo {
     pub id: String,
-    /// The last title that the program set, or the name of the shell program.
+    /// The last title that the program set, or the name of the shell program,
+    /// or the launch profile of a session that an agent launched.
     pub title: String,
     /// The absolute path of the folder where the shell started.
     pub folder: String,
@@ -853,6 +854,9 @@ pub struct SessionLaunch {
     /// The public mail ID of the agent that launched it, if it had one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_agent: Option<String>,
+    /// The program of the agent that launched it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_program: Option<MailAgent>,
     /// The launch profile: `claude`, `codex`, `agy` or `shell`.
     pub profile: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1050,6 +1054,9 @@ pub struct IdeOpen {
     /// The column, from 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub column: Option<u32>,
+    /// The program of the agent that asks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<MailAgent>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -1898,9 +1905,10 @@ mod tests {
                     kind: IdeOpenKind::Diff,
                     line: Some(3),
                     column: None,
+                    agent: Some(MailAgent::Codex),
                 }),
                 json!({"event": "ide.open", "params": {"workspace": "w", "worktree": "/r",
-                    "path": "src/a.rs", "kind": "diff", "line": 3}}),
+                    "path": "src/a.rs", "kind": "diff", "line": 3, "agent": "codex"}}),
             ),
             (
                 Event::LaunchPolicyChanged(LaunchPolicyChanged {}),
@@ -1947,6 +1955,7 @@ mod tests {
                 id: "l".into(),
                 parent_id: "p".into(),
                 parent_agent: Some("a1".into()),
+                parent_program: Some(MailAgent::Claude),
                 profile: "codex".into(),
                 model: Some("gpt-5".into()),
                 effort: None,
@@ -1957,8 +1966,8 @@ mod tests {
         };
         assert_eq!(
             serde_json::to_value(&launched).unwrap()["launched"],
-            json!({"id": "l", "parentId": "p", "parentAgent": "a1", "profile": "codex",
-                "model": "gpt-5", "depth": 1, "launchedMs": 7})
+            json!({"id": "l", "parentId": "p", "parentAgent": "a1", "parentProgram": "claude",
+                "profile": "codex", "model": "gpt-5", "depth": 1, "launchedMs": 7})
         );
         let run = MailRun {
             workspace: None,
