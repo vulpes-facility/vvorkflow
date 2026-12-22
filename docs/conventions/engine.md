@@ -20,7 +20,9 @@ These rules keep each request of the protocol inside the folders that the user o
    Each path that git names or takes MUST pass the rule of a file request: no `.git` name, no path in a nested checkout, and no path in `.vvorkflow` when the root is the projects root.\
    `Root::check_entry` keeps this rule for the entries, and `Root::check_git_path` and `Root::shows_git_path` keep it for git.\
    The check of an entry beside a `.git` entry compares the two entries of the file system, and MUST fail closed: an entry whose identity the engine cannot read is refused with a message that says so, and only an entry that does not exist yet passes.\
-   On Windows, the read of an identity asks only to read the attributes, which no sharing mode of another program blocks, so a file that another program holds still passes.
+   The identity of an entry MUST NOT need a permission for the content of the entry: it is the device and the inode from a stat through the handle of the root, and on Windows the volume and the file index from an open with no access to the content, which no sharing mode of another program blocks.\
+   So the check never refuses an entry that the user cannot read, such as a file with no permissions or a file that another program holds, and a delete or a rename needs only the permissions of its folder.\
+   The stat follows the links in the root, as git follows a `.git` link, so the folder that a `.git` link leads to is git data too.
 5. Known limit: between that check and the git process, another process could replace the folder.\
    Git could then read or change another folder that the user can access.\
    A process that runs as the user already has the same access to that folder.\
