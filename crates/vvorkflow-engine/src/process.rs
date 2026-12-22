@@ -1,7 +1,6 @@
-//! The one rule for each program that the app and the engine start
-//! (docs/architecture/engine.md, "Child processes"): a helper program never
-//! shows a window. Only this module starts a process, and the test at its
-//! end fails when other code starts one in another way.
+//! The app and engine build commands here so that children cannot keep
+//! sockets open on macOS or show unwanted windows on Windows. See
+//! docs/architecture/engine.md, "Child processes".
 //!
 //! On Windows, a console program gets a console window of its own when its
 //! parent has no console, as the app and the engine have none. A helper
@@ -24,12 +23,53 @@ const NEW_CONSOLE: u32 = 0x0000_0010;
 #[cfg(windows)]
 const NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 
+fn command(program: impl AsRef<OsStr>) -> Command {
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+    let mut command = Command::new(program);
+    #[cfg(target_os = "macos")]
+    only_standard_streams(&mut command);
+    command
+}
+
+// Darwin sets FD_CLOEXEC after socket or accept. Another thread can spawn
+// a child between the calls, before the parent has even bound the socket.
+#[cfg(target_os = "macos")]
+fn only_standard_streams(command: &mut Command) {
+    use rustix::process::{Resource, getrlimit};
+    use std::os::unix::process::CommandExt;
+
+    // OPEN_MAX from Darwin sys/syslimits.h bounds the cost even when the
+    // parent has an unlimited or unusually large descriptor limit.
+    const OPEN_MAX: u64 = 10_240;
+    let limit = getrlimit(Resource::Nofile)
+        .current
+        .unwrap_or(OPEN_MAX)
+        .min(OPEN_MAX) as libc::c_int;
+
+    // SAFETY: Between fork and exec, use only async-signal-safe fcntl and
+    // read errno without allocation. Marking instead of closing leaves
+    // Rust's pipe available to report a failed exec to the parent.
+    unsafe {
+        command.pre_exec(move || {
+            for fd in 3..limit {
+                if libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) == -1 {
+                    let error = std::io::Error::last_os_error();
+                    if error.raw_os_error() != Some(libc::EBADF) {
+                        return Err(error);
+                    }
+                }
+            }
+            Ok(())
+        });
+    }
+}
+
 /// A helper program, such as git, an agent CLI, or a converter of
 /// documents: the caller reads or discards its output, and it shows no
 /// window.
 pub fn helper(program: impl AsRef<OsStr>) -> Command {
     #[cfg_attr(not(windows), allow(unused_mut))]
-    let mut command = Command::new(program);
+    let mut command = command(program);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -51,7 +91,7 @@ pub fn in_terminal(program: impl AsRef<OsStr>) -> Command {
             return helper(program);
         }
     }
-    Command::new(program)
+    command(program)
 }
 
 /// Makes `command` a process that keeps running when its starter, or the
@@ -75,7 +115,7 @@ pub fn detach(command: &mut Command) {
 /// program with windows shows them.
 pub fn visible(program: impl AsRef<OsStr>) -> Command {
     #[cfg_attr(not(windows), allow(unused_mut))]
-    let mut command = Command::new(program);
+    let mut command = command(program);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -183,6 +223,18 @@ pub fn helper_with_only(
 mod tests {
     use std::path::{Path, PathBuf};
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_child_can_report_errors_on_stderr_and_exec_can_fail() {
+        let folder = tempfile::tempdir().unwrap();
+        let missing = folder.path().join("absent-file");
+        let output = super::helper("/bin/cat").arg(&missing).output().unwrap();
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("absent-file"));
+        let error = super::helper(missing).spawn().unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+    }
+
     /// The source files of the app and of the engine, without their tests.
     fn sources() -> Vec<(PathBuf, String)> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -224,6 +276,7 @@ mod tests {
         }
         let mut found: Vec<&'static str> = [
             "Command::new(",
+            ".pre_exec(",
             ".creation_flags(",
             ".process_group(",
             "CreateProcess",
@@ -263,6 +316,7 @@ mod tests {
         for code in [
             "let child = std::process::Command::new(\"git\");",
             "tokio::process::Command::new(path)",
+            "command.pre_exec(callback);",
             "command.creation_flags(0x0800_0000);",
             "command.process_group(0);",
             "unsafe { CreateProcessW(exe, line, null(), null(), 1, 0, null(), null(), &info, &mut child) }",
