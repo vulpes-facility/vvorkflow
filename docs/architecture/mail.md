@@ -48,6 +48,16 @@ See the [README](../../README.md#install-the-pager-plugin) for installation and 
    It MUST NOT capture ancestors if it cannot read its console processes.\
    Other harnesses use only their Unix session or Windows console, because a shared Codex daemon can be the child of the shell of a different terminal.\
    The engine matches that information to a live terminal's shell process.\
+   The primary asks each earlier engine of the same profile to match the processes and the monitor key.\
+   A handover request proves access to the private profile key with an HMAC over the two versions.\
+   The previous owner issues a random 256-bit token for its session host and forwards the tokens of earlier hosts to the successor.\
+   The tokens stay in memory. A rollback revokes the new token. A legacy Boolean reply grants no access.\
+   Only the local mailbox of a secondary accepts `session.matchProcesses`. It MUST check the profile and that host's token before it looks up any process.\
+   A local shell match or a local usage key needs no remote request. Other short requests wait at most 350 ms for all earlier hosts together.\
+   A registration receives only the sessions of the matching shell or monitor and their `session.ended` events.\
+   A detached registration with neither proof can match only candidates in the requested folder, workspace and terminal scope.\
+   The primary keeps the engine name with each session ID.\
+   If a session host stops, only the sessions of that host end.\
    If it matches more than one shell, the engine refuses the request.\
    Several agents can share a terminal, and terminals in the same folder have independent lifetimes.\
    When no captured process matches a shell, the engine matches the canonical working directory to the deepest enclosing start folder of a live workspace terminal.\
@@ -104,7 +114,15 @@ See the [README](../../README.md#install-the-pager-plugin) for installation and 
    The primary removes stale credentials only on a cold start, after it takes the lock.\
    A standalone engine or an explicit listener uses its own versioned files under its endpoint lock.\
    Switching workspaces or closing the window leaves a live terminal registered.\
-   Restarting the engine invalidates all registrations and clears the saved mailboxes in memory.\
+   During a [managed handover](engine.md#engine-versions), the previous engine stops peer links and freezes changes before it exports the mailboxes.\
+   The local snapshot keeps the run IDs, addresses, credentials, original terminal IDs, rooms and revisions, subscriptions, pending mail, retry receipts, unconfirmed deliveries and saved mailboxes.\
+   The snapshot MUST stay on the local access connection. It MUST NOT exceed 32 MiB.\
+   If the export is too large, the previous owner keeps the mailboxes and resumes delivery.\
+   The new owner takes the credential files, locks the pending mail markers when available and watches the original terminals.\
+   It requests only the session IDs in the snapshot from each original host, with that host's token.\
+   A second handover keeps these tokens even if the intermediate engine has no sessions and exits.\
+   It opens peer links with a new engine ID and the same run IDs. A sender can retry an interrupted delivery with the same key.\
+   A cold restart invalidates registrations and clears the saved mailboxes in memory.\
    A new registration for the same public address, harness and full workspace key then gets its rooms and unacknowledged letters from the history.\
    It MUST NOT get them while another live engine holds the file of rule 3.\
    Before it accepts the first pending letter, the engine MUST create or own a locked, empty file in the private profile, or find that another live engine holds it.\

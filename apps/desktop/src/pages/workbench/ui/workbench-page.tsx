@@ -68,6 +68,7 @@ import {
   openReview,
   showPreview,
   showTab,
+  stepTab,
   openSettings,
   openTerminals,
   openWelcome,
@@ -539,6 +540,8 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         : undefined,
     ),
     ...command('close-tab', activePanel && (() => guard.close([activePanel]))),
+    ...command('next-tab', activePanel && (() => stepTab(activePanel, 1))),
+    ...command('previous-tab', activePanel && (() => stepTab(activePanel, -1))),
     ...(platform === 'macos'
       ? command('close-window', closeWindow)
       : command('exit', closeWindow)),
@@ -558,6 +561,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     removing || installing,
     activePanel,
     props.workspace?.key,
+    hotkeys,
   )
   // macOS processes menu accelerators before the web view gets the key.
   const menus = menusFor(

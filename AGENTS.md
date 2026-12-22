@@ -31,6 +31,7 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `docs/conventions/engineering.md` - The engineering rules for designs and reviews cover dependency inversion, starting programs without a shell, and normalized path types at each boundary.
 - `docs/conventions/tooling.md` - How to reuse libraries across platforms and apply the project rules for oxlint, shadcn, Node.js, Rust, Turborepo and the `crates/` folder.
 - `docs/conventions/release.md` - The release decisions of the owner: the systems, the packages, the signatures, release-please, and the updates through GitHub Releases with their key.
+- `docs/conventions/performance.md` - Where the performance baseline of the app runs, its fixed scenarios, and the form of its result.
 - `apps/desktop/` - The desktop app: the React web UI in `src/`, and the Tauri 2 shell in `src-tauri/`.
 - `apps/desktop/src/app/android.tsx` - The Android entry point, theme and query cache.
 - `apps/desktop/src/pages/android/` - PC pairing, workspace navigation, text editing and terminal controls on Android.

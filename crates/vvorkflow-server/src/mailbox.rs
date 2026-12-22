@@ -5,6 +5,7 @@ mod activity;
 mod cli;
 mod codex;
 pub(crate) mod discovery;
+pub(crate) mod handover;
 mod history;
 mod ide;
 mod identity;
@@ -13,6 +14,7 @@ pub(crate) mod peers;
 mod registration;
 mod resume;
 mod rooms;
+mod session_host;
 mod subscriptions;
 pub(crate) use activity::now_ms;
 pub use cli::{cli, status_line};
@@ -45,6 +47,8 @@ const QUEUE_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Serialize, Deserialize)]
 enum Request {
+    #[serde(rename = "session.matchProcesses")]
+    MatchProcesses(Box<session_host::MatchProcesses>),
     Configure(Vec<peers::Destination>),
     ClaudeUsage {
         session: String,
@@ -180,6 +184,7 @@ struct Letter {
     group: Option<Uuid>,
 }
 
+#[derive(Serialize, Deserialize)]
 struct Receipt {
     room: Option<String>,
     // A lost response reserves the same message and destination across reconnects.
@@ -191,13 +196,14 @@ struct Receipt {
 
 // The latest arrival identifies a wake, independently of earlier pending mail.
 // A slow listener can coalesce consecutive changes in the watch channel.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 struct Signal {
     batch: Option<Uuid>,
     via_hook: bool,
     thread: Option<Uuid>,
     // A slow owner can skip a whole batch. Only the latest drain needs
     // confirmation. Replacing the sender also releases a superseded wait.
+    #[serde(skip)]
     settled: Option<watch::Sender<()>>,
 }
 
@@ -213,6 +219,7 @@ impl Signal {
     }
 }
 
+#[derive(Serialize, Deserialize)]
 struct Member {
     address: Uuid,
     rooms: rooms::Rooms,
@@ -222,7 +229,9 @@ struct Member {
     agent: Agent,
     workspace: String,
     binding: (Uuid, Uuid),
+    #[serde(skip)]
     _credential: Option<registration::Credential>,
+    #[serde(skip)]
     origin: Option<registration::Workspace>,
     monitor_key: Option<Uuid>,
     // The order of the registration of a Claude Code run among all of them,
@@ -233,11 +242,14 @@ struct Member {
     // changes nothing.
     registration: u64,
     continues: Option<Uuid>,
+    #[serde(with = "handover::letters")]
     pending: VecDeque<Letter>,
+    #[serde(skip)]
     marker: Option<resume::Marker>,
     unavailable: Option<Uuid>,
     sent: HashMap<String, Receipt>,
     unconfirmed: std::collections::HashSet<(Uuid, Uuid)>,
+    #[serde(with = "handover::signal")]
     signal: watch::Sender<Signal>,
     turn: codex::Turn,
 }
@@ -246,6 +258,7 @@ struct Member {
 pub(crate) struct Mail {
     pub(crate) device: Option<Arc<crate::Device>>,
     runs: Mutex<HashMap<Uuid, Member>>,
+    transfer: handover::Transfer,
     // Always take the live registry lock before this one.
     resumes: Mutex<resume::Resumes>,
     // Wakes the monitors when a Claude Code run registers or ends.
@@ -367,6 +380,9 @@ impl Mail {
             .map(|(ep, _, address)| resume::Marker::new(ep, *address, &workspace))
             .transpose()?;
         let mut members = self.members();
+        if self.frozen() {
+            return Err(handover::BUSY);
+        }
         if let Some((&id, member)) = members
             .iter_mut()
             .find(|(_, m)| m.agent == agent && m.binding.1 == binding.1)
@@ -501,6 +517,10 @@ impl Mail {
     }
 
     fn unregister(&self, members: &mut HashMap<Uuid, Member>, id: Uuid) {
+        if self.frozen() {
+            self.transfer.ended.lock().unwrap().insert(id);
+            return;
+        }
         self.end(members, id, None);
     }
 
@@ -529,9 +549,12 @@ impl Mail {
         key: Uuid,
         native: Uuid,
         command: Option<Command>,
-        caller: Option<&str>,
+        caller: Option<(&str, &str)>,
     ) -> Result<Answer, &'static str> {
         let mut members = self.members();
+        if self.frozen() {
+            return Err(handover::BUSY);
+        }
         let Some((&id, member)) = members
             .iter_mut()
             .find(|(_, m)| m.agent == agent && m.binding == (key, native))
@@ -1026,14 +1049,19 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
         shared.mail.peers.discover().await;
     }
     let answer = match request {
+        Request::MatchProcesses(request) => {
+            session_host::serve(&mut ws, shared, client, *request).await;
+            return;
+        }
         Request::ClaudeUsage {
             session,
             key,
             report,
         } => {
-            if shared.engine.sessions().get(&session).is_ok_and(|s| {
-                s.admits_mailbox(key) && s.info().workspace.is_some_and(|name| !name.is_empty())
-            }) {
+            if session_host::Hosts::collect(shared, &[], Some(key), None)
+                .await
+                .admits(&session)
+            {
                 shared.usage.report(report);
                 Ok(Answer::Once(Value::Null))
             } else {
@@ -1074,12 +1102,10 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             native,
             command,
         } => {
-            let caller = registration::calling_terminal(shared.engine.sessions(), &processes)
-                .and_then(|terminal| {
-                    shared
-                        .mail
-                        .ide_caller(agent, key, native, terminal.as_deref())
-                });
+            let caller = session_host::Hosts::collect(shared, &processes, None, None)
+                .await
+                .caller()
+                .and_then(|terminal| shared.mail.ide_caller(agent, key, native, terminal));
             let response = match caller {
                 Ok(caller) => match crate::ide::commands::run(shared, caller, command).await {
                     Ok(value) => Response::Data(value),
@@ -1096,13 +1122,10 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             key,
             native,
             command,
-        } => registration::calling_terminal(shared.engine.sessions(), &processes).and_then(
-            |caller| {
-                shared
-                    .mail
-                    .plugin(agent, key, native, command, caller.as_deref())
-            },
-        ),
+        } => session_host::Hosts::collect(shared, &processes, None, None)
+            .await
+            .caller()
+            .and_then(|caller| shared.mail.plugin(agent, key, native, command, caller)),
     };
     match answer {
         Ok(Answer::Drained(mut rx, result)) => {

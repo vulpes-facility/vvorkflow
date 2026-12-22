@@ -817,6 +817,68 @@ test(
   },
 )
 
+/** The titles of the tabs of the active group, in the order of the strip. */
+const strip = (session: Session) =>
+  session.run<string[]>(
+    `return [...document.querySelectorAll('.dv-active-group [role="tab"]')].map((tab) => tab.textContent)`,
+  )
+
+/** Whether the input of the terminal of the active tab has the keyboard focus. */
+const inTerminal = (session: Session) =>
+  session.run<boolean>(
+    `return document.activeElement?.matches('.dv-active-group textarea[aria-label="Terminal input"]') ?? false`,
+  )
+
+// The keys of Next tab and Previous tab (docs/architecture/workbench.md,
+// "Tabs") in the webview of the app, which the screen stories do not use:
+// WebView2 and WebKitGTK give them to the page, also from a terminal.
+test(
+  'the keys of the tabs move along the strip in the webview of the app, also from a terminal',
+  { skip: !app, timeout },
+  async () => {
+    const folder = project('tab-keys')
+    const session = await Session.start(driver, app!, [folder], environment())
+    try {
+      await openFile(session, 'notes.md')
+      const terminal = await runInNewTerminal(
+        session,
+        printLine('-tabs'),
+        '42-tabs',
+      )
+      const tabs = await strip(session)
+      assert.ok(tabs.includes(terminal) && tabs.length >= 2, String(tabs))
+      let at = tabs.indexOf(terminal)
+      for (const [name, keys, step] of [
+        ['Ctrl+Tab', [Key.control, Key.tab], 1],
+        ['Ctrl+PageDown', [Key.control, Key.pageDown], 1],
+        ['Ctrl+Shift+Tab', [Key.control, Key.shift, Key.tab], -1],
+        ['Ctrl+PageUp', [Key.control, Key.pageUp], -1],
+      ] as const) {
+        // Once around the strip: each key starts from each tab, also from
+        // the terminal, whose input has the focus.
+        for (const _ of tabs) {
+          const from = tabs[at]
+          at = (at + step + tabs.length) % tabs.length
+          await session.keys([...keys])
+          await until(
+            async () => (await activeTitle(session)) === tabs[at],
+            `${name} moves from ${from} to ${tabs[at]}`,
+          ).catch(async (thrown: unknown) => {
+            throw new Error(`${String(thrown)}: ${await describe(session)}`)
+          })
+          if (tabs[at] === terminal)
+            await until(
+              () => inTerminal(session),
+              `the input of ${terminal} has the focus after ${name}`,
+            )
+        }
+      }
+    } finally {
+      await session.close()
+    }
+  },
+)
+
 test(
   'a terminal that closes during large output leaves the stream of the window going',
   { skip: !app, timeout },

@@ -16,6 +16,9 @@ export const Key = {
   control: '',
   shift: '',
   escape: '',
+  tab: '\uE004',
+  pageUp: '\uE00E',
+  pageDown: '\uE00F',
 } as const
 
 interface Answer<T> {
@@ -96,7 +99,7 @@ function exited(app: ChildProcess) {
  * waits until it ends; an app that stays after 20 seconds ends by force.
  * Only the app ends: its engine is another process, and keeps its sessions.
  */
-async function closeApp(app: ChildProcess): Promise<void> {
+export async function closeApp(app: ChildProcess): Promise<void> {
   if (app.pid === undefined || exited(app)) return
   const ended = new Promise<void>((resolve) =>
     app.once('exit', () => resolve()),

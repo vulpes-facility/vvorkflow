@@ -806,7 +806,10 @@ async fn read<S>(
                             format!("The data is not Base64: {error}."),
                         )
                     })
-                    .and_then(|data| shared.engine.sessions().get(&write.session)?.write(&data))
+                    .and_then(|data| {
+                        vvorkflow_engine::input_trace::mark("engine", &data);
+                        shared.engine.sessions().get(&write.session)?.write(&data)
+                    })
                     .map(|()| Response::Done(Done {}));
                 answer(send, id, value).await;
             }

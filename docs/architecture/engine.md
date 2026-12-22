@@ -79,6 +79,14 @@ local workbench ─────► primary engine ◄───── paired work
    The connection manager shows the problem, and the new owner retries a busy or unavailable address as [Desktop access and pairing](peers.md#desktop-access-and-pairing) describes, also while the previous owner still frees the port as it drains.\
    If the connection closes before confirmation, the previous owner tries to take the lock and restore the listener.\
    The previous owner waits at most four seconds for confirmation.\
+   An engine that can take live mail includes `mail_handover: 1` in its local request.\
+   The previous owner MUST verify the handover proof before it freezes mail or sends a snapshot.\
+   It sends `mailbox.handover.v1` and the session host tokens in two frames in place of the legacy Boolean reply.\
+   The new owner accepts either reply within the same four seconds.\
+   After confirmation it waits at most one second for the old owner to release its mail markers.\
+   If the new owner cannot take the lock, it refuses the transfer.\
+   The previous owner resumes mail only if it has the lock again.\
+   See [Workspace messages](mail.md#workspace-messages) for the state that moves.
    A handover MUST NOT write the connection preference.\
    A standalone engine or an explicit listener under operator control does not participate.
 2. The version in the names of an engine is the version of its release, which release-please writes to the configuration of Tauri; the build script of `vvorkflow-server` reads it, so the engine and the app core of one release have the same version.\

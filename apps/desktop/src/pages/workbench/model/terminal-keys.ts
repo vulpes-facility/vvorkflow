@@ -10,6 +10,11 @@ export function terminalKeyTarget(event: KeyPress, platform: Platform) {
   const { ctrlKey, shiftKey, metaKey, altKey } = event
   // The text of AltGr has no key here, so it reaches the program as text.
   const key = shortcutKey(event, platform)?.toLowerCase() ?? ''
+  // The terminals of the systems keep these keys for their tabs: Windows
+  // Terminal Ctrl+Tab, GNOME Terminal Ctrl+PageUp and Ctrl+PageDown, and
+  // Terminal.app Ctrl+Tab.
+  if (ctrlKey && !metaKey && !altKey && /^(tab|pageup|pagedown)$/.test(key))
+    return 'workbench'
   if (platform === 'macos') {
     if (!metaKey) return 'terminal'
     if (!ctrlKey && !altKey) {

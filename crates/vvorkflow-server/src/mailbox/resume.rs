@@ -6,15 +6,18 @@ const LIMIT: usize = 64;
 /// Claude Code starts the next conversation right after a `/clear` end.
 const HANDOFF: Duration = Duration::from_secs(30);
 
-#[derive(Default)]
+#[derive(Default, Serialize, Deserialize)]
 pub(super) struct Saved {
     rooms: rooms::Rooms,
+    #[serde(with = "handover::letters")]
     pending: VecDeque<Letter>,
+    #[serde(skip)]
     marker: Option<Marker>,
     unavailable: Option<Uuid>,
     changes: VecDeque<subscriptions::Change>,
 }
 
+#[derive(Serialize, Deserialize)]
 struct Entry {
     address: Uuid,
     workspace: String,
@@ -25,22 +28,28 @@ struct Entry {
 
 /// After `/clear` the harness starts a conversation with a new address in
 /// the same terminal. Offer it the saved mailbox once, for a short time.
+#[derive(Serialize, Deserialize)]
 pub(super) struct Handoff {
-    terminals: Vec<String>,
+    terminals: Vec<(String, String)>,
     verified: bool,
+    #[serde(with = "handover::deadline")]
     deadline: Instant,
 }
 
 impl Handoff {
     pub(super) fn new(
         origin: Option<&registration::Workspace>,
-        caller: Option<&str>,
+        caller: Option<(&str, &str)>,
     ) -> Option<Self> {
         let origin = origin?;
         Some(Self {
-            terminals: origin.terminals().into_iter().map(str::to_owned).collect(),
+            terminals: origin
+                .terminals()
+                .into_iter()
+                .map(|(e, t)| (e.to_owned(), t.to_owned()))
+                .collect(),
             // One terminal, and the processes of the end belong to it.
-            verified: origin.terminal().is_some_and(|t| caller == Some(t)),
+            verified: origin.terminal().is_some() && caller.is_some_and(|t| origin.includes(t)),
             deadline: Instant::now() + HANDOFF,
         })
     }
@@ -51,10 +60,16 @@ pub(super) enum Offer {
     Refused,
 }
 
-#[derive(Default)]
+#[derive(Default, Serialize, Deserialize)]
 pub(super) struct Resumes(VecDeque<Entry>);
 
 impl Resumes {
+    pub(super) fn adopt(&mut self, endpoint: &crate::Endpoint) {
+        for entry in &mut self.0 {
+            entry.saved.marker = Marker::reopen(endpoint, entry.address, &entry.workspace);
+        }
+    }
+
     pub(super) fn keep(&mut self, member: Member, handoff: Option<Handoff>) {
         if member.rooms.is_empty() && member.remaining() == 0 {
             return;
@@ -90,8 +105,8 @@ impl Resumes {
         &mut self,
         agent: Agent,
         workspace: &str,
-        terminals: &[&str],
-        verified: Option<&str>,
+        terminals: &[(&str, &str)],
+        verified: Option<(&str, &str)>,
     ) -> Option<Offer> {
         let index = self.0.iter().rposition(|item| {
             item.agent == agent
@@ -100,13 +115,17 @@ impl Resumes {
                     offer
                         .terminals
                         .iter()
-                        .any(|t| terminals.contains(&t.as_str()))
+                        .any(|(e, t)| terminals.contains(&(e.as_str(), t.as_str())))
                 })
         })?;
         let offer = self.0[index].handoff.take()?;
         if offer.verified
             && Instant::now() <= offer.deadline
-            && verified == offer.terminals.first().map(String::as_str)
+            && verified
+                == offer
+                    .terminals
+                    .first()
+                    .map(|(e, t)| (e.as_str(), t.as_str()))
         {
             return self.0.remove(index).map(|item| Offer::Taken(item.saved));
         }
@@ -228,6 +247,16 @@ pub(super) struct Marker {
 const RECORD_ERROR: &str = "Cannot record pending mail. Check the local mail profile.";
 
 impl Marker {
+    pub(super) fn reopen(
+        endpoint: &crate::Endpoint,
+        address: Uuid,
+        workspace: &str,
+    ) -> Option<Self> {
+        let mut marker = Self::new(endpoint, address, workspace).ok()?;
+        marker.adopt();
+        Some(marker)
+    }
+
     pub(super) fn new(
         endpoint: &crate::Endpoint,
         address: Uuid,
@@ -328,7 +357,10 @@ mod tests {
             agent: Claude,
             saved: Saved::default(),
             handoff: Some(Handoff {
-                terminals: terminals.iter().map(|t| (*t).to_owned()).collect(),
+                terminals: terminals
+                    .iter()
+                    .map(|t| ("host".into(), (*t).to_owned()))
+                    .collect(),
                 verified,
                 deadline,
             }),
@@ -341,12 +373,32 @@ mod tests {
         workspace: &str,
         verified: Option<&str>,
     ) -> &'static str {
-        let terminals: Vec<_> = verified.into_iter().chain(["t1"]).collect();
-        match resumes.claim(agent, workspace, &terminals, verified) {
+        let terminals: Vec<_> = verified
+            .into_iter()
+            .chain(["t1"])
+            .map(|id| ("host", id))
+            .collect();
+        match resumes.claim(
+            agent,
+            workspace,
+            &terminals,
+            verified.map(|id| ("host", id)),
+        ) {
             None => "none",
             Some(Offer::Taken(_)) => "taken",
             Some(Offer::Refused) => "refused",
         }
+    }
+
+    #[test]
+    fn a_clear_offer_cannot_cross_hosts_with_the_same_session_id() {
+        let mut resumes = offer(&["t1"], true, Instant::now() + HANDOFF);
+        assert!(
+            resumes
+                .claim(Claude, "alpha", &[("other", "t1")], Some(("other", "t1")))
+                .is_none()
+        );
+        assert_eq!(claim(&mut resumes, Claude, "alpha", Some("t1")), "taken");
     }
 
     // The offer works once. A refused mailbox stays for its own address.
@@ -361,6 +413,16 @@ mod tests {
         if first != "none" {
             assert_eq!(again, "none", "{case}");
             assert_eq!(resumes.0.len(), usize::from(first == "refused"), "{case}");
+        }
+    }
+
+    #[test]
+    fn a_snapshot_keeps_a_clear_offer_and_does_not_extend_its_deadline() {
+        for (offset, want) in [(0, "refused"), (15, "taken")] {
+            let start = offer(&["t1"], true, Instant::now() + Duration::from_secs(offset));
+            let bytes = serde_json::to_vec(&start).unwrap();
+            let restored: Resumes = serde_json::from_slice(&bytes).unwrap();
+            check("handover", restored, (Claude, "alpha", Some("t1")), want);
         }
     }
 

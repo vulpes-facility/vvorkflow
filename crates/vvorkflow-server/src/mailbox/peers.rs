@@ -501,7 +501,7 @@ impl Mail {
                 .routes()
                 .values()
                 .any(|r| r.address == Some(dest.address));
-            if !connected && !self.members().is_empty() {
+            if !connected && !self.frozen() && !self.members().is_empty() {
                 let open = async {
                     let (socket, key) = wire::connect(&dest, self.device.clone()).await?;
                     Link::open(
@@ -533,7 +533,8 @@ impl Mail {
             }
             // No timer on a live route, including a connection initiated
             // by the other engine. Only failed connections need backoff.
-            let retry = !self.members().is_empty()
+            let retry = !self.frozen()
+                && !self.members().is_empty()
                 && !self
                     .peers
                     .routes()
@@ -712,6 +713,10 @@ impl<'a> Link<'a> {
         mut channel: wire::Channel<S>,
         mut ready: Option<&watch::Sender<bool>>,
     ) -> Result<(), ()> {
+        let mut freeze = self.mail.transfer.frozen.subscribe();
+        if *freeze.borrow() {
+            return Err(());
+        }
         let mut roster = self.mail.peers.roster.subscribe();
         let mut parts = HashMap::new();
         channel.send_roster(self.mail.roster()).await?;
@@ -721,6 +726,7 @@ impl<'a> Link<'a> {
         loop {
             let expiry = pending.values().map(|out| out.expires).min();
             tokio::select! {
+                _ = freeze.changed()=>return Err(()),
                 _ = &mut changed => return Err(()),
                 _ = tokio::time::sleep_until(expiry.unwrap_or_else(Instant::now)), if expiry.is_some() => return Err(()),
                 _ = roster.changed() => channel.send_roster(self.mail.roster()).await?,
@@ -786,7 +792,9 @@ impl<'a> Link<'a> {
                         channel.send(&confirm).await?;
                     }
                     Packet::Confirm { to, from, id } => {
-                        if let Some(recipient) = self.mail.members().get_mut(&to) {
+                        let mut members=self.mail.members();
+                        if self.mail.frozen(){return Err(())}
+                        if let Some(recipient) = members.get_mut(&to) {
                             recipient.unconfirmed.remove(&(from, id));
                         }
                     }
@@ -798,6 +806,9 @@ impl<'a> Link<'a> {
 
     fn deliver(&self, to: Uuid, letter: Letter) -> Result<Delivery, ()> {
         let mut members = self.mail.members();
+        if self.mail.frozen() {
+            return Err(());
+        }
         let routes = self.mail.peers.routes();
         let route = routes.get(&self.id).ok_or(())?;
         if letter.body.len() > 4096
@@ -873,6 +884,9 @@ impl<'a> Link<'a> {
 
     fn finish(&self, out: Outgoing, result: Delivery) {
         let mut members = self.mail.members();
+        if self.mail.frozen() {
+            return;
+        }
         let Some(sender) = members.get_mut(&out.letter.from) else {
             return;
         };

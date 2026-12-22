@@ -9,12 +9,14 @@ mod entries;
 mod file_lists;
 mod files;
 mod git;
+pub mod input_trace;
 mod locale;
 pub mod process;
 mod profiles;
 pub use profiles::agents as agent_programs;
 mod quick_open;
 mod search;
+mod search_trace;
 pub mod session;
 mod source_control;
 pub mod terminal;
@@ -26,6 +28,7 @@ use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, RwLock};
+use std::time::Instant;
 
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
@@ -1202,7 +1205,11 @@ impl Engine {
     ) -> Result<bool, EngineError> {
         let root = self.root(&request.worktree)?;
         let matcher = search::matcher(request)?;
-        let paths = self.candidates(&root, request, stop)?;
+        // The times of its parts, only for the performance baseline.
+        let (times, started) = (search_trace::SearchTimes::new(), Instant::now());
+        let paths = times.time(search_trace::Part::List, || {
+            self.candidates(&root, request, stop)
+        })?;
         let dir = &root.dir;
         let (mut room, mut full) = (search::MATCH_LIMIT, false);
         search::in_order(
@@ -1211,21 +1218,25 @@ impl Engine {
             || {
                 // Each reader checks each folder once for the whole search.
                 let mut checks = files::GitChecks::new(dir);
+                let times = &times;
                 move |shown: &str| {
                     let path = files::file_path(shown).ok()?;
                     let file = {
                         let _reads = self.reads();
-                        if !checks.searchable(path, shown) {
-                            return None;
-                        }
-                        files::open_file(dir, path, shown, false)
+                        times.time(search_trace::Part::Open, || checks.open(path, shown))
                     };
-                    file.ok().and_then(search::text_of)
+                    let text = file.and_then(|file| {
+                        times.time(search_trace::Part::Read, || search::text_of(file))
+                    });
+                    times.count(text.is_some());
+                    text
                 }
             },
             |shown, text| {
                 let mut matches = Vec::new();
-                full = search::find(&matcher, &shown, &text, &mut matches, room);
+                full = times.time(search_trace::Part::Match, || {
+                    search::find(&matcher, &shown, &text, &mut matches, room)
+                });
                 room -= matches.len();
                 if !matches.is_empty() {
                     found(matches);
@@ -1233,7 +1244,9 @@ impl Engine {
                 !full
             },
         );
-        Ok(full || stop.load(std::sync::atomic::Ordering::Relaxed))
+        let stopped = stop.load(std::sync::atomic::Ordering::Relaxed);
+        times.finish(search::reader_count(), started.elapsed(), stopped);
+        Ok(full || stopped)
     }
 
     pub fn replace_matches(

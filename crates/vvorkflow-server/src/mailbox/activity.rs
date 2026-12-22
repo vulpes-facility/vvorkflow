@@ -42,14 +42,14 @@ pub(super) fn local(member: &Member) -> MailRun {
         .origin
         .as_ref()
         .and_then(|origin| origin.verified_session());
-    let launched = session.and_then(|session| session.launched());
+    let launched = session.and_then(|session| session.launched.as_ref());
     MailRun {
         id: member.address.to_string(),
         agent: member.agent,
         workspace: Some(label(&member.workspace)),
         remote: None,
         launched_by: launched.and_then(|launch| launch.parent_agent.clone()),
-        terminal: session.map(|session| session.id().to_owned()),
+        terminal: session.map(|session| session.id.clone()),
         launch: launched.map(|launch| vvorkflow_protocol::MailRunLaunch {
             profile: launch.profile.clone(),
             model: launch.model.clone(),
