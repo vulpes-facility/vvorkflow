@@ -343,7 +343,7 @@ pub async fn cli(group: &str, args: Vec<OsString>) -> Result<(), String> {
             ["register", "--terminal", id] => (None, Some(*id)),
             _ => return Err(AGENT_HELP.into()),
         };
-        let id = hooks::register(binding, None, workspace, terminal, 0, false)?;
+        let id = hooks::register(binding, None, workspace, terminal, 0, None)?;
         println!("{}", json!({"id":id}));
         return Ok(());
     }
