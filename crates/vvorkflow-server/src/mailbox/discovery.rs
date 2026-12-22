@@ -69,7 +69,7 @@ fn resolve(ep: Endpoint, selected: Option<String>) -> io::Result<Target> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(fallback()),
         other => other?,
     };
-    let key = match selected {
+    let key = match selected.filter(|s| !s.is_empty()) {
         Some(key) => key,
         None => match read(&folder.join(alias(&ep)))? {
             Some(alias) if alias.debug == cfg!(debug_assertions) => alias.profile,
@@ -124,7 +124,7 @@ mod tests {
         );
         publish(&old, Some(&key)).unwrap();
         publish(&new, Some(&key)).unwrap();
-        for selected in [None, Some(key.clone())] {
+        for selected in [None, Some(String::new()), Some(key.clone())] {
             let found = resolve(old.clone(), selected).unwrap();
             assert_eq!(found.endpoint.name(), new.name());
             assert_eq!(found.profile.as_ref(), Some(&key));

@@ -421,7 +421,7 @@ impl Manager {
     ) -> Result<Reply, String> {
         let managed = self.file.is_some();
         match change {
-            Change::Handover(claim) => return self.release(claim, direct),
+            Change::Handover(claim) => return self.release(claim, direct).await,
             Change::Finish(success) => return self.finish(success, direct).await,
             Change::Settle { pairing, saved } => {
                 return self.settle(pairing, saved, direct.as_ref());
