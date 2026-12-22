@@ -132,6 +132,8 @@ export interface WorkbenchPageProps {
   listAgents?: typeof import('@/shared/api').listAgents
   agentHome?: typeof import('@/shared/api').agentHome
   agentUsage?: import('../model/agent-usage').UsageSource
+  /** The launch policy and the catalog of the models of the engine. */
+  agentLaunches?: import('../model/agent-launches').LaunchSource
   /**
    * The settings of the app. With it, `mod+,` and the Settings button open
    * the Settings tab, and the terminals follow their screen reader mode.
@@ -227,6 +229,7 @@ type PanelProps = Pick<
   | 'recentWorkspaces'
   | 'agentHome'
   | 'agentUsage'
+  | 'agentLaunches'
   | 'terminalProfiles'
   | 'defaultTerminalProfile'
   | 'externalTerminals'

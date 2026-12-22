@@ -1,5 +1,5 @@
-import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
+import { audit } from './screen-checks.js'
 
 // The Search view (docs/architecture.md, "Tools", "Search").
 const story =
@@ -25,10 +25,7 @@ test('the Search view finds a text, and a match opens its file with the match se
   await expect(items.first()).toHaveAttribute('aria-level', '1')
 
   const panel = page.getByRole('tabpanel', { name: 'Search' })
-  const axe = await new AxeBuilder({ page })
-    .include('[data-region="side-bar"]')
-    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
-    .analyze()
+  const axe = await audit(page).include('[data-region="side-bar"]').analyze()
   expect(axe.violations.map(({ id }) => id)).toEqual([])
   await expect(panel).toBeVisible()
 

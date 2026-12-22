@@ -260,6 +260,7 @@ export function SettingsPanel({ api }: IDockviewPanelProps) {
       home={props.agentHome}
       notices={actions.pluginNotices}
       usage={props.agentUsage}
+      launches={visible ? props.agentLaunches : undefined}
       startTerminal={props.workspace ? actions.onNewTerminalWith : undefined}
       engines={visible ? props.engines : undefined}
       engineVersion={props.engineVersion}

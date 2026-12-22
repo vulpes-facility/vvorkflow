@@ -25,7 +25,14 @@ import {
   type PagerRoom,
 } from '../../model/mail'
 import { SideBarSection } from '../side-bar/side-bar-section'
-import { identity, nameOf, place, row, runPlace } from './mail-labels'
+import {
+  identity,
+  launchLine,
+  nameOf,
+  place,
+  row,
+  runPlace,
+} from './mail-labels'
 import { ClearHistory, MessagesSection } from './mail-records'
 import { useMailHistory } from './use-mail-history'
 
@@ -200,6 +207,13 @@ export function MailView({
             key={item.id}
             agent={item}
             place={placeOf(item)}
+            launch={
+              item.run &&
+              launchLine(
+                item.run,
+                agents.find((other) => other.id === item.run?.launchedBy),
+              )
+            }
             selected={agent?.id === item.id}
             onSelect={() =>
               chooseAgent(agent?.id === item.id ? undefined : item.id)
@@ -260,11 +274,14 @@ export function MailView({
 function AgentRow({
   agent,
   place,
+  launch,
   selected,
   onSelect,
 }: {
   agent: PagerAgent
   place: string
+  /** Who launched the terminal of the agent, and how. */
+  launch?: string
   selected: boolean
   onSelect: () => void
 }) {
@@ -279,7 +296,7 @@ function AgentRow({
       >
         <Icon
           aria-hidden
-          className="row-span-2 size-icon text-muted-foreground"
+          className={`${launch ? 'row-span-3' : 'row-span-2'} size-icon text-muted-foreground`}
         />
         <span className="truncate">{nameOf(agent.agent)}</span>
         <span className="font-mono text-xs text-muted-foreground">
@@ -288,6 +305,11 @@ function AgentRow({
         <span className="col-span-2 truncate text-xs text-muted-foreground">
           {agent.run ? place : `${place} · Ended`}
         </span>
+        {launch && (
+          <span className="col-span-2 col-start-2 truncate text-xs text-muted-foreground">
+            {launch}
+          </span>
+        )}
       </TooltipTrigger>
       <TooltipContent
         role="tooltip"
@@ -296,6 +318,7 @@ function AgentRow({
       >
         <span className="font-mono">{agent.id}</span>
         <span>{place}</span>
+        {launch && <span>{launch}</span>}
       </TooltipContent>
     </Tooltip>
   )

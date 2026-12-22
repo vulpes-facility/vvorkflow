@@ -12,10 +12,17 @@ const codex: MailRun = {
   id: '843de0c5-5138-4785-affd-fcb12ce5b757',
   agent: 'codex',
 }
+/** An agent that ended and keeps its ledger. */
+const ended = 'b8a1f0e2-6c3d-4e9a-9f21-0d7c5b4a3e18'
+/** The terminal that the ended agent launched, in which Claude Code runs. */
+const launched = 'c0d1e2f3-a4b5-4c6d-8e7f-9a0b1c2d3e4f'
 const claude: MailRun = {
   id: 'cf4bac21-f537-4fe1-a85d-82427ad771ab',
   agent: 'claude',
   workspace: 'design.vvorkflow-workspace',
+  launchedBy: ended,
+  terminal: launched,
+  launch: { profile: 'claude', model: 'opus', effort: 'high' },
 }
 const windows: MailRun = {
   agent: 'agy',
@@ -27,8 +34,6 @@ const windows: MailRun = {
     workspace: 'desktop-tests.vvorkflow-workspace',
   },
 }
-/** An agent that ended and keeps its ledger. */
-const ended = 'b8a1f0e2-6c3d-4e9a-9f21-0d7c5b4a3e18'
 
 const party = (run: MailRun): Party => ({
   id: run.id,
@@ -171,7 +176,29 @@ function sampleRecords(): Record<string, MailRecord[]> {
       notes,
     ],
     [`agent:${claude.id}`]: [broadcast],
-    [`agent:${ended}`]: [notes],
+    [`agent:${ended}`]: [
+      {
+        kind: 'launch',
+        id: '6a7b8c9d-0e1f-4a2b-9c3d-5e6f708192a3',
+        timeMs: minutes(15),
+        from: parties.ended,
+        to: [],
+        room: null,
+        broadcast: false,
+        replyTo: null,
+        body: null,
+        description: null,
+        launch: {
+          profile: 'claude',
+          session: launched,
+          folder: '/Users/dev/code/vvorkflow',
+          model: 'opus',
+          effort: 'high',
+          child: claude.id,
+        },
+      },
+      notes,
+    ],
     'room:win-tests': [
       reply,
       question,

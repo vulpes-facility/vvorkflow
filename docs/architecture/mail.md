@@ -121,7 +121,18 @@ See the [README](../../README.md#install-the-pager-plugin) for installation and 
    The new owner takes the credential files, locks the pending mail markers when available and watches the original terminals.\
    It requests only the session IDs in the snapshot from each original host, with that host's token.\
    A second handover keeps these tokens even if the intermediate engine has no sessions and exits.\
-   It opens peer links with a new engine ID and the same run IDs. A sender can retry an interrupted delivery with the same key.\
+   Each registration owner has ten seconds to reconnect with the same agent, conversation and credential.\
+   The new engine MUST accept only one owner of each transferred run.\
+   It ends an unclaimed run at the deadline or when the last original terminal exits, whichever comes first.\
+   The previous engine waits up to four seconds for the profile pointer to name a newer version.\
+   The CLI MUST verify the redirect against that pointer in the private endpoint folder.\
+   It MAY repeat a short command once when the previous engine explicitly refused it before execution.\
+   A lost reply alone MUST NOT cause the CLI to repeat a send.\
+   A session start retries an unavailable engine for up to four seconds and reports the failure in a workspace terminal.\
+   A listener, a Claude Code monitor and a Codex owner carry the last batch ID through the redirect.\
+   A pending Codex hook MAY resume only the same active turn. It MUST NOT replace a later turn.\
+   The owner keeps its queue entry so it can withdraw the same notice if the agent acknowledged the batch during the move.\
+   The new engine opens peer links with a new engine ID and the same run IDs. A sender can retry an interrupted delivery with the same key.\
    A cold restart invalidates registrations and clears the saved mailboxes in memory.\
    A new registration for the same public address, harness and full workspace key then gets its rooms and unacknowledged letters from the history.\
    It MUST NOT get them while another live engine holds the file of rule 3.\

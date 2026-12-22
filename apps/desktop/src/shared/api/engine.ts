@@ -75,7 +75,7 @@ export const methods = {
   },
   'agent.setLaunchPolicy': {
     params: types.agent_launch_policy,
-    result: types.agent_launch_policy,
+    result: types.launch_policy_saved,
   },
   'agent.catalog': {
     params: types.read_agent_catalog,
@@ -989,6 +989,28 @@ export async function clearMailHistory(target?: MailHistoryTarget) {
 /** Locate installed programs on the connected engine without running them. */
 export function listAgents() {
   return request('agent.list', {})
+}
+
+export type AgentLaunchPolicy = z.infer<typeof types.agent_launch_policy>
+export type LaunchPolicySaved = z.infer<typeof types.launch_policy_saved>
+export type AgentCatalog = z.infer<typeof types.agent_catalog>
+
+/** The launch policy of the engine (`docs/architecture/limits.md`). */
+export function readLaunchPolicy() {
+  return request('agent.launchPolicy', {})
+}
+
+/**
+ * Sends a launch policy to the engine, which keeps it or answers why not at
+ * its fields.
+ */
+export function saveLaunchPolicy(policy: AgentLaunchPolicy) {
+  return request('agent.setLaunchPolicy', policy)
+}
+
+/** The models and the efforts of the agent programs, read again with `refresh`. */
+export function readAgentCatalog(refresh?: boolean) {
+  return request('agent.catalog', refresh ? { refresh } : {})
 }
 
 export function readAgentUsage(

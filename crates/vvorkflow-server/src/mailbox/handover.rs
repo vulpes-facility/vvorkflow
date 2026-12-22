@@ -11,7 +11,9 @@ pub(super) const BUSY: &str = "Mail is moving to the new engine. Retry with the 
 #[derive(Default)]
 pub(super) struct Transfer {
     pub frozen: watch::Sender<bool>,
+    pub committed: watch::Sender<bool>,
     pub ended: Mutex<HashSet<Uuid>>,
+    pub waiting: Mutex<HashSet<Uuid>>,
 }
 
 // Keep the skipped fields of an inbox letter private on the normal wire.
@@ -89,6 +91,11 @@ pub(crate) struct MailboxSnapshot {
 
 const KIND: &str = "mailbox.handover.v1";
 impl MailboxSnapshot {
+    #[cfg(test)]
+    pub(super) fn restore_test_runs(self, mail: &Mail) {
+        *mail.members() = self.runs;
+    }
+
     pub(crate) fn parse(text: &str) -> Option<Self> {
         if text.len() > LIMIT {
             return None;
@@ -188,6 +195,7 @@ impl Mail {
         if commit {
             // The profile stopped its writers before it released the lock.
             // Dropping a credential here cannot remove the adopted file.
+            self.transfer.committed.send_replace(true);
             members.clear();
             *self.resumes.lock().unwrap() = Default::default();
         } else {
@@ -225,6 +233,7 @@ impl Mail {
                 snapshot.resumes.keep(run, None);
                 continue;
             }
+            self.transfer.waiting.lock().unwrap().insert(id);
             watches.push((id, run.signal.subscribe()));
             self.members().insert(id, run);
         }
@@ -233,6 +242,9 @@ impl Mail {
             let weak = Arc::downgrade(self);
             let end = hosts.end.clone();
             tokio::spawn(async move {
+                let grace = tokio::time::sleep(Duration::from_secs(10));
+                tokio::pin!(grace);
+                let mut waiting = true;
                 loop {
                     // Arm every watcher before checking the terminal. A single
                     // exit can end several registrations on this shared host.
@@ -251,6 +263,15 @@ impl Mail {
                     tokio::select! {
                         ()=changed=>{},
                         result=signal.changed()=>if result.is_err(){return},
+                        ()=&mut grace,if waiting=>{
+                            waiting=false;
+                            let Some(mail)=weak.upgrade() else{return};
+                            let mut members=mail.members();
+                            if mail.transfer.waiting.lock().unwrap().remove(&id) {
+                                mail.unregister(&mut members,id);
+                                return;
+                            }
+                        }
                     }
                 }
             });

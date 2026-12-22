@@ -90,6 +90,9 @@ const screens = [
   'screens-workbench--file-notice-light',
   'screens-workbench--file-notice-reflow-320',
   'screens-workbench--settings-harnesses-reflow-320',
+  'screens-workbench--settings-launches',
+  'screens-workbench--settings-launches-light',
+  'screens-workbench--settings-launches-reflow-320',
   'screens-workbench--about',
   'screens-workbench--about-light',
   'screens-workbench--about-reflow-320',
@@ -220,6 +223,10 @@ const viewports: Record<string, { width: number; height: number }> = {
     height: 640,
   },
   'screens-workbench--settings-hotkeys-reflow-320': { width: 320, height: 640 },
+  'screens-workbench--settings-launches-reflow-320': {
+    width: 320,
+    height: 640,
+  },
   'screens-workbench--about-reflow-320': { width: 320, height: 640 },
   'screens-workbench--engines-remove-reflow-320': { width: 320, height: 560 },
   'screens-workbench--engines-permissions-reflow-320': {
@@ -533,6 +540,28 @@ for (const id of screens) {
             .click()
         }
         await page.getByPlaceholder('/Users/dev/.local/bin/codex').waitFor()
+      }
+      if (id.includes('settings-launches')) {
+        if (viewport) {
+          await page.getByRole('button', { name: /Settings category/ }).click()
+          await page.getByRole('option', { name: 'Agents' }).click()
+        } else {
+          await page
+            .getByRole('button', { name: 'Agents', exact: true })
+            .click()
+        }
+        // The engine refuses Claude Code with models, and the refusal shows
+        // at the models of Claude Code, with its message on keyboard focus.
+        const claude = page.getByRole('region', { name: 'Claude Code' })
+        await claude.getByRole('button', { name: 'Add model…' }).click()
+        await page.getByRole('option', { name: /^Opus \(opus\)/ }).click()
+        await claude.getByRole('switch', { name: 'Claude Code' }).click()
+        const problem = claude.getByRole('button', { name: 'Models error' })
+        await problem.scrollIntoViewIfNeeded()
+        await problem.focus()
+        await tabToControl(page, true)
+        await tabToControl(page)
+        await tooltipShown(page)
       }
       if (id.includes('settings-hotkeys')) {
         if (viewport) {

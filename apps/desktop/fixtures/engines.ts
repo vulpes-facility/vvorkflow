@@ -15,6 +15,13 @@ declare global {
     /** A test can hold or refuse a change while the dialog is open. */
     beforeEngineChange?: () => Promise<void>
   }
+  interface WindowEventMap {
+    /**
+     * A test moves the window to another engine, by its id, while the view
+     * of the test stays open.
+     */
+    'sample-engine': CustomEvent<string | null>
+  }
 }
 
 /** One remote engine, through a local port on a build machine. */
@@ -37,16 +44,31 @@ export function sampleEngines(
 ): EngineSource {
   const list = structuredClone(start)
   const kept = { ...drafts }
+  const access = sampleAccess(
+    enabled,
+    (target) =>
+      list.engines.push({ ...target, id: 'peer-' + sampleFingerprint }),
+    (id) => {
+      list.engines = list.engines.filter((e) => e.id !== id)
+    },
+    devices,
+  )
   return {
-    access: sampleAccess(
-      enabled,
-      (target) =>
-        list.engines.push({ ...target, id: 'peer-' + sampleFingerprint }),
-      (id) => {
-        list.engines = list.engines.filter((e) => e.id !== id)
+    access: {
+      ...access,
+      subscribe: (changed) => {
+        const move = ({ detail }: CustomEvent<string | null>) => {
+          list.current = detail
+          changed()
+        }
+        window.addEventListener('sample-engine', move)
+        const end = access.subscribe?.(changed)
+        return () => {
+          window.removeEventListener('sample-engine', move)
+          end?.()
+        }
       },
-      devices,
-    ),
+    },
     certificate: () => Promise.resolve('sample-public-certificate'),
     list: () => Promise.resolve(structuredClone(list)),
     add: (name, address, token) => {

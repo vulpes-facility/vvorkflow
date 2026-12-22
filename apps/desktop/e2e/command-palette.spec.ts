@@ -1,5 +1,5 @@
-import AxeBuilder from '@axe-core/playwright'
 import { expect, test } from '@playwright/test'
+import { audit } from './screen-checks.js'
 
 declare global {
   interface Window {
@@ -31,9 +31,8 @@ test('F1 opens the palette, the words filter the commands, and Enter runs one', 
       document.getAnimations().map((animation) => animation.finished),
     ),
   )
-  const results = await new AxeBuilder({ page })
+  const results = await audit(page)
     .include('[data-slot="dialog-content"]')
-    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
     .analyze()
   expect(results.violations.map(({ id }) => id)).toEqual([])
 

@@ -86,7 +86,8 @@ local workbench ─────► primary engine ◄───── paired work
    After confirmation it waits at most one second for the old owner to release its mail markers.\
    If the new owner cannot take the lock, it refuses the transfer.\
    The previous owner resumes mail only if it has the lock again.\
-   See [Workspace messages](mail.md#workspace-messages) for the state that moves.
+   The new engine publishes the profile pointer and restores the mailboxes before it serves the waiting clients.\
+   See [Workspace messages](mail.md#workspace-messages) for the state that moves and how each registration owner reconnects.\
    A handover MUST NOT write the connection preference.\
    A standalone engine or an explicit listener under operator control does not participate.
 2. The version in the names of an engine is the version of its release, which release-please writes to the configuration of Tauri; the build script of `vvorkflow-server` reads it, so the engine and the app core of one release have the same version.\
