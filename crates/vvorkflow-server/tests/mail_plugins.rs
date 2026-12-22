@@ -471,10 +471,8 @@ impl Terminal {
         execute(command, args, None)
     }
 
-    /// Runs the hook of Claude Code for `event`. The hook of SessionStart is
-    /// silent when it cannot reach the engine, as a host expects, so a
-    /// SessionStart that registers no agent fails the test here, with the
-    /// output of the hook.
+    /// A successful SessionStart in this workspace must also return an ID.
+    /// Report the hook output if the harness received none.
     fn hook(&self, native: &str, event: &str) {
         let run = finish(
             self.agents(),
@@ -2002,9 +2000,8 @@ async fn antigravity_qualifies_only_its_own_vv_commands() {
     assert!(start.to_string().contains(me["id"].as_str().unwrap()));
 }
 
-// The hook of SessionStart is silent when it cannot reach the engine, as a
-// host expects, so the fixture itself checks that the hook registered the
-// agent, and fails the test with the output of the hook.
+// In a workspace the hook must report an outage after the retry deadline.
+// A detached hook outside a workspace still exits silently.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_workspace_start_reports_a_missing_engine_after_the_retry_deadline() {
     let mut terminal = Terminal::new("no-engine", None).await;
