@@ -220,6 +220,9 @@ pub async fn serve_configured(
         hello: limits.hello,
         stop: Arc::clone(&stop),
     });
+    if let Some(snapshot) = manager.snapshot.take() {
+        shared.mail.adopt(&shared, snapshot).await;
+    }
     manager.sync(&direct, &shared.mail);
     let (clients, mut count) = watch::channel(0_usize);
     let clients = Clients {

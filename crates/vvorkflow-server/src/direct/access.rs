@@ -92,6 +92,8 @@ impl Review {
 }
 #[derive(Serialize, Deserialize)]
 struct Handover {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mail_handover: Option<u8>,
     profile: String,
     release: String,
     first: u32,
@@ -143,6 +145,7 @@ struct Waiting {
 enum Reply {
     View(State),
     Released(bool),
+    Transfer(String),
     Ready(Waiting),
     Done,
 }
@@ -284,6 +287,7 @@ pub(crate) struct Manager {
     pub(crate) profile: Option<Arc<Profile>>,
     primary: Option<std::fs::File>,
     pub(crate) cold: bool,
+    pub(crate) snapshot: Option<crate::mailbox::handover::MailboxSnapshot>,
     transferring: bool,
     retired: Option<(RecommendedWatcher, RecommendedWatcher)>,
     file: Option<PathBuf>,
@@ -313,6 +317,7 @@ impl Manager {
                 .map(|(ep, path)| Arc::new(Profile::new(ep, root, path))),
             primary: None,
             cold: true,
+            snapshot: None,
             transferring: false,
             retired: None,
             file,
@@ -406,7 +411,27 @@ impl Manager {
                 cmd.change,
                 Change::Settings(Action::Read) | Change::Begin { .. } | Change::Check { .. }
             );
-            let result = self.change(cmd.change, direct).await;
+            let transfer = matches!(&cmd.change, Change::Handover(h) if h.mail_handover==Some(1)
+                && self.owner_for(h).is_ok());
+            let finishing = matches!(cmd.change, Change::Finish(_));
+            let result = if transfer {
+                match mail.freeze().await {
+                    Ok(snapshot) => match self.change(cmd.change, direct).await {
+                        Ok(Reply::Released(_)) => Ok(Reply::Transfer(snapshot)),
+                        other => {
+                            mail.finish_transfer(false);
+                            other
+                        }
+                    },
+                    Err(e) => Err(e),
+                }
+            } else {
+                self.change(cmd.change, direct).await
+            };
+            if finishing {
+                // A failed confirmation can still leave the new engine holding the lock.
+                mail.finish_transfer(self.secondary());
+            }
             if changed && result.is_ok() {
                 self.sync(direct, mail);
             }
@@ -822,13 +847,25 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
 ) {
     match timeout(Duration::from_secs(5), read(&mut ws)).await {
         Ok(Ok(Local::Handover(claim))) => {
-            if let Ok(Reply::Released(listening)) = dispatch(tx, Change::Handover(claim)).await {
-                let success = timeout(primary::DEADLINE, async {
-                    send(&mut ws, &listening).await?;
-                    read::<_, bool>(&mut ws).await
-                })
-                .await;
-                let _ = dispatch(tx, Change::Finish(matches!(success, Ok(Ok(true))))).await;
+            let deadline = tokio::time::Instant::now() + primary::DEADLINE;
+            let Ok(reply) = dispatch(tx, Change::Handover(claim)).await else {
+                return;
+            };
+            let transfer = matches!(reply, Reply::Transfer(_));
+            let result = tokio::time::timeout_at(deadline, async {
+                match reply {
+                    Reply::Released(listening) => send(&mut ws, &listening).await?,
+                    Reply::Transfer(snapshot) => {
+                        ws.send(Message::text(snapshot)).await.map_err(error)?
+                    }
+                    _ => return Err("Invalid handover.".into()),
+                }
+                read::<_, bool>(&mut ws).await
+            })
+            .await;
+            let accepted = matches!(result, Ok(Ok(true)));
+            if dispatch(tx, Change::Finish(accepted)).await.is_ok() && transfer && accepted {
+                let _ = send(&mut ws, &true).await;
             }
         }
         Ok(Ok(Local::Settings(action))) => {
@@ -862,9 +899,16 @@ async fn connect(
     action: Local,
 ) -> Result<WebSocketStream<ClientStream>, String> {
     let stream = endpoint.connect().await.map_err(|_| STOPPED)?;
-    let (mut ws, _) = tokio_tungstenite::client_async(format!("ws://localhost{PATH}"), stream)
-        .await
-        .map_err(error)?;
+    let config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
+        .max_message_size(Some(crate::MAX_MESSAGE))
+        .max_frame_size(Some(crate::MAX_MESSAGE));
+    let (mut ws, _) = tokio_tungstenite::client_async_with_config(
+        format!("ws://localhost{PATH}"),
+        stream,
+        Some(config),
+    )
+    .await
+    .map_err(error)?;
     send(&mut ws, &action).await?;
     Ok(ws)
 }

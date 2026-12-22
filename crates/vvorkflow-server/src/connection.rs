@@ -59,6 +59,10 @@ const CLOSE_TIME: Duration = Duration::from_secs(1);
 /// The id of the next connection, as a client of the sessions.
 static NEXT_CLIENT: AtomicU64 = AtomicU64::new(1);
 
+pub(crate) fn watch_client() -> u64 {
+    NEXT_CLIENT.fetch_add(1, Ordering::Relaxed)
+}
+
 /// Local clients and loopback token holders have owner access. Direct
 /// connections have a revocable grant tied to their client certificate.
 pub(crate) enum Origin {

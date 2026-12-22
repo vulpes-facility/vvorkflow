@@ -1,6 +1,12 @@
 //! Transfer only the desktop-managed listener. A private file lock gives
 //! one process the right to start sessions and accept new connections.
 use super::*;
+use crate::mailbox::handover::MailboxSnapshot;
+
+struct Previous {
+    ws: WebSocketStream<ClientStream>,
+    snapshot: Option<MailboxSnapshot>,
+}
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub(super) const DEADLINE: Duration = Duration::from_secs(4);
@@ -50,7 +56,7 @@ impl Profile {
     // release or a different root must leave that owner alone. Ask every
     // earlier engine at once, so that one that does not answer never uses up
     // the deadline of the owner.
-    async fn request(&self) -> Option<WebSocketStream<ClientStream>> {
+    async fn request(&self) -> Option<Previous> {
         let release = self.endpoint.version()?.to_string();
         let mut others = self.endpoint.others().ok()?;
         others.retain(|ep| ep.earlier_than(&self.endpoint));
@@ -58,6 +64,7 @@ impl Profile {
             .into_iter()
             .map(|ep| {
                 let request = Local::Handover(Handover {
+                    mail_handover: Some(1),
                     profile: self.key.clone(),
                     release: release.clone(),
                     first: vvorkflow_protocol::FIRST_SESSION_PROTOCOL,
@@ -65,8 +72,15 @@ impl Profile {
                 });
                 async move {
                     let mut ws = connect(&ep, request).await.ok()?;
-                    read::<_, bool>(&mut ws).await.ok()?;
-                    Some(ws)
+                    let Message::Text(text) = ws.next().await?.ok()? else {
+                        return None;
+                    };
+                    let snapshot = if matches!(text.as_str(), "true" | "false") {
+                        None
+                    } else {
+                        Some(MailboxSnapshot::parse(&text)?)
+                    };
+                    Some(Previous { ws, snapshot })
                 }
             })
             .collect::<futures_util::stream::FuturesUnordered<_>>();
@@ -136,6 +150,9 @@ impl Manager {
             self.primary = profile.claim()?;
         }
         if self.primary.is_none() {
+            if let Some(mut old) = previous {
+                let _ = timeout(Duration::from_secs(1), send(&mut old.ws, &false)).await;
+            }
             // A newer release already runs, or the owner is unavailable.
             if let Some(file) = &self.file {
                 (self.enabled, self.preferred) = Preference::read(file)?;
@@ -149,18 +166,22 @@ impl Manager {
         // and a busy address opens at a retry, also while the previous owner
         // still frees the port as it drains.
         self.restore(direct).await;
-        if let Some(mut ws) = previous {
-            let _ = timeout(DEADLINE, send(&mut ws, &true)).await;
+        if let Some(Previous { mut ws, snapshot }) = previous {
+            self.snapshot = snapshot;
+            let _ = timeout(Duration::from_secs(1), async {
+                send(&mut ws, &true).await?;
+                if self.snapshot.is_some() {
+                    read::<_, bool>(&mut ws).await?;
+                }
+                Ok::<(), String>(())
+            })
+            .await;
         }
         profile.active.store(true, Ordering::Release);
         Ok(())
     }
 
-    pub(super) async fn release(
-        &mut self,
-        claim: Handover,
-        direct: &mut Option<DirectListener>,
-    ) -> Result<Reply, String> {
+    pub(super) fn owner_for(&self, claim: &Handover) -> Result<Arc<Profile>, String> {
         let profile = self.profile.clone().ok_or(SECONDARY)?;
         if !profile.active()
             || claim.profile != profile.key
@@ -171,6 +192,15 @@ impl Manager {
         {
             return Err(SECONDARY.into());
         }
+        Ok(profile)
+    }
+
+    pub(super) async fn release(
+        &mut self,
+        claim: Handover,
+        direct: &mut Option<DirectListener>,
+    ) -> Result<Reply, String> {
+        let profile = self.owner_for(&claim)?;
         profile.active.store(false, Ordering::Release);
         let writer = profile.clone();
         let drained = tokio::task::spawn_blocking(move || {
@@ -254,6 +284,7 @@ mod tests {
         Manager {
             primary: None,
             cold: true,
+            snapshot: None,
             profile: Some(Arc::new(Profile::new(
                 &endpoint,
                 folder,
@@ -322,6 +353,67 @@ mod tests {
             send(&mut ws, &true).await.unwrap();
             read(&mut ws).await.unwrap()
         })
+    }
+
+    #[tokio::test]
+    async fn a_hung_or_crashed_previous_owner_cannot_hold_the_new_owner_after_commit() {
+        for hang in [false, true] {
+            let dir = folder();
+            let mut manager = engine(dir.path());
+            let profile = manager.profile.clone().unwrap();
+            let lock = profile.claim().unwrap().unwrap();
+            let mut listener = profile.endpoint.of_version("0.0.1").bind().unwrap();
+            let previous = tokio::spawn(async move {
+                let (mut ws, local) = request(&mut listener).await;
+                assert!(matches!(
+                    local,
+                    Local::Handover(Handover {
+                        mail_handover: Some(1),
+                        ..
+                    })
+                ));
+                drop(lock);
+                if hang {
+                    let snapshot = crate::mailbox::Mail::default().freeze().await.unwrap();
+                    ws.send(Message::text(snapshot)).await.unwrap();
+                    assert!(read::<_, bool>(&mut ws).await.unwrap());
+                    std::future::pending::<()>().await;
+                }
+            });
+            timeout(Duration::from_secs(3), manager.start_primary(&mut None))
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(!manager.secondary());
+            assert_eq!(manager.snapshot.is_some(), hang);
+            assert_eq!(manager.cold, !hang);
+            previous.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refused_mail_transfer_restores_the_previous_owner() {
+        let dir = folder();
+        let (mut manager, mut direct, _) = primary(dir.path()).await;
+        let mail = Arc::new(crate::mailbox::Mail::default());
+        let claim = Handover {
+            profile: manager.profile.as_ref().unwrap().key.clone(),
+            release: "999.0.0".into(),
+            first: vvorkflow_protocol::FIRST_SESSION_PROTOCOL,
+            protocol: vvorkflow_protocol::PROTOCOL_VERSION,
+            mail_handover: Some(1),
+        };
+        for change in [Change::Handover(claim), Change::Finish(false)] {
+            let (reply, rx) = oneshot::channel();
+            manager
+                .apply(Command { reply, change }, &mut direct, &mail)
+                .await;
+            rx.await.unwrap().unwrap();
+        }
+        assert!(!manager.secondary());
+        assert!(manager.profile.as_ref().unwrap().active());
+        assert!(mail.freeze().await.is_ok());
+        mail.finish_transfer(false);
     }
 
     // The previous owner can still hold the port for a moment as it
@@ -398,6 +490,7 @@ mod tests {
 
     async fn hand_over(manager: &mut Manager, direct: &mut Option<DirectListener>) {
         let claim = Handover {
+            mail_handover: None,
             profile: manager.profile.as_ref().unwrap().key.clone(),
             release: "999.0.0".into(),
             first: vvorkflow_protocol::FIRST_SESSION_PROTOCOL,

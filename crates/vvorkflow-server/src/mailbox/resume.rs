@@ -6,15 +6,18 @@ const LIMIT: usize = 64;
 /// Claude Code starts the next conversation right after a `/clear` end.
 const HANDOFF: Duration = Duration::from_secs(30);
 
-#[derive(Default)]
+#[derive(Default, Serialize, Deserialize)]
 pub(super) struct Saved {
     rooms: rooms::Rooms,
+    #[serde(with = "handover::letters")]
     pending: VecDeque<Letter>,
+    #[serde(skip)]
     marker: Option<Marker>,
     unavailable: Option<Uuid>,
     changes: VecDeque<subscriptions::Change>,
 }
 
+#[derive(Serialize, Deserialize)]
 struct Entry {
     address: Uuid,
     workspace: String,
@@ -25,9 +28,11 @@ struct Entry {
 
 /// After `/clear` the harness starts a conversation with a new address in
 /// the same terminal. Offer it the saved mailbox once, for a short time.
+#[derive(Serialize, Deserialize)]
 pub(super) struct Handoff {
     terminals: Vec<String>,
     verified: bool,
+    #[serde(with = "handover::deadline")]
     deadline: Instant,
 }
 
@@ -51,10 +56,16 @@ pub(super) enum Offer {
     Refused,
 }
 
-#[derive(Default)]
+#[derive(Default, Serialize, Deserialize)]
 pub(super) struct Resumes(VecDeque<Entry>);
 
 impl Resumes {
+    pub(super) fn adopt(&mut self, endpoint: &crate::Endpoint) {
+        for entry in &mut self.0 {
+            entry.saved.marker = Marker::reopen(endpoint, entry.address, &entry.workspace);
+        }
+    }
+
     pub(super) fn keep(&mut self, member: Member, handoff: Option<Handoff>) {
         if member.rooms.is_empty() && member.remaining() == 0 {
             return;
@@ -228,6 +239,16 @@ pub(super) struct Marker {
 const RECORD_ERROR: &str = "Cannot record pending mail. Check the local mail profile.";
 
 impl Marker {
+    pub(super) fn reopen(
+        endpoint: &crate::Endpoint,
+        address: Uuid,
+        workspace: &str,
+    ) -> Option<Self> {
+        let mut marker = Self::new(endpoint, address, workspace).ok()?;
+        marker.adopt();
+        Some(marker)
+    }
+
     pub(super) fn new(
         endpoint: &crate::Endpoint,
         address: Uuid,
@@ -361,6 +382,16 @@ mod tests {
         if first != "none" {
             assert_eq!(again, "none", "{case}");
             assert_eq!(resumes.0.len(), usize::from(first == "refused"), "{case}");
+        }
+    }
+
+    #[test]
+    fn a_snapshot_keeps_a_clear_offer_and_does_not_extend_its_deadline() {
+        for (offset, want) in [(0, "refused"), (15, "taken")] {
+            let start = offer(&["t1"], true, Instant::now() + Duration::from_secs(offset));
+            let bytes = serde_json::to_vec(&start).unwrap();
+            let restored: Resumes = serde_json::from_slice(&bytes).unwrap();
+            check("handover", restored, (Claude, "alpha", Some("t1")), want);
         }
     }
 

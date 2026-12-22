@@ -111,14 +111,16 @@ impl Drop for RemoteWatch {
     }
 }
 
+#[derive(Clone)]
 enum Life {
-    Here(LocalWatch),
+    Here(Arc<LocalWatch>),
     Earlier {
         ended: Arc<AtomicBool>,
         _watch: Arc<RemoteWatch>,
     },
 }
 
+#[derive(Clone)]
 pub(super) struct Terminal {
     pub engine: String,
     pub info: SessionInfo,
@@ -193,7 +195,7 @@ impl Hosts {
                         engine: engine.to_owned(),
                         admitted: here.admitted.contains(&info.id),
                         info,
-                        life: Life::Here(w),
+                        life: Life::Here(Arc::new(w)),
                     });
                 }
             }
@@ -248,12 +250,14 @@ impl Hosts {
                     };
                     if let Some(flag) = signals.get(&event.session) {
                         flag.store(true, Ordering::Release);
+                        end.notify_waiters();
                         end.notify_one();
                     }
                 }
                 for flag in signals.values() {
                     flag.store(true, Ordering::Release);
                 }
+                end.notify_waiters();
                 end.notify_one();
             });
             let watcher = Arc::new(RemoteWatch(task.abort_handle()));
@@ -427,6 +431,150 @@ mod tests {
                 .unwrap()
                 .is_err()
         );
+        primary.abort();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+    async fn the_primary_adopts_the_same_live_mailboxes_and_credentials() {
+        #[cfg(unix)]
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        #[cfg(windows)]
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let settings = root.join("config/settings.json");
+        std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+        let old = Endpoint::in_folder(root.join("run")).of_version("0.10.0");
+        let new = old.of_version("0.11.0");
+        let first = Arc::new(Engine::new(&root).unwrap());
+        let second = Arc::new(Engine::new(&root).unwrap());
+        let earlier = start(&old, &first, &settings).await;
+        let session = first
+            .create_session(vvorkflow_protocol::CreateSession {
+                columns: 80,
+                rows: 24,
+                profile: None,
+                worktree: None,
+                workspace: Some("alpha".into()),
+            })
+            .unwrap();
+        let mut owners = Vec::new();
+        let mut agents = Vec::new();
+        for _ in 0..2 {
+            let native = Uuid::new_v4();
+            let mut ws = cli::request(
+                &old,
+                Request::Register {
+                    scope: registration::Scope {
+                        cwd: root.clone(),
+                        workspace: None,
+                        terminal: None,
+                        processes: vec![],
+                        cleared: false,
+                        resumed: false,
+                    },
+                    agent: Agent::Claude,
+                    native,
+                    monitor: None,
+                },
+            )
+            .await
+            .unwrap();
+            let Ok(Response::Data(data)) = cli::read(&mut ws).await else {
+                panic!("registration failed")
+            };
+            let profile = discovery::resolve(old.clone(), None)
+                .unwrap()
+                .profile
+                .unwrap();
+            let file = registration::path(&old, Some(&profile), Agent::Claude, native).unwrap();
+            let key = Uuid::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+            agents.push((native, key, data["id"].as_str().unwrap().to_owned(), file));
+            owners.push(ws);
+        }
+        let call = |ep: Endpoint, i: usize, command| {
+            let (native, key, _, _) = agents[i];
+            async move {
+                let mut ws = cli::request(
+                    &ep,
+                    Request::Plugin {
+                        processes: vec![],
+                        agent: Agent::Claude,
+                        native,
+                        key,
+                        command: Some(command),
+                    },
+                )
+                .await
+                .unwrap();
+                let Ok(Response::Data(data)) = cli::read(&mut ws).await else {
+                    panic!("mail command failed")
+                };
+                data
+            }
+        };
+        let send = || Command::Send {
+            target: Target::Agent(agents[1].2.clone()),
+            key: "once".into(),
+            body: "before the switch".into(),
+        };
+        let sent = call(old.clone(), 0, send()).await;
+        call(
+            old.clone(),
+            1,
+            Command::Join {
+                room: "shared".into(),
+                description: None,
+            },
+        )
+        .await;
+        call(
+            old.clone(),
+            1,
+            Command::Subscribe {
+                topic: "room.describe".into(),
+                enabled: true,
+            },
+        )
+        .await;
+        let primary = start(&new, &second, &settings).await;
+        assert_eq!(
+            discovery::resolve(old.clone(), None)
+                .unwrap()
+                .endpoint
+                .name(),
+            new.name()
+        );
+        assert_eq!(
+            call(new.clone(), 1, Command::Whoami).await["id"],
+            agents[1].2
+        );
+        assert_eq!(
+            call(new.clone(), 1, Command::Rooms(None)).await["joined"],
+            json!(["shared"])
+        );
+        assert!(
+            call(new.clone(), 1, Command::Subscriptions).await["subscriptions"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("room.describe"))
+        );
+        assert_eq!(call(new.clone(), 0, send()).await["duplicate"], true);
+        let pending = call(new.clone(), 1, Command::Inbox).await;
+        assert_eq!(pending.as_array().unwrap().len(), 1);
+        assert_eq!(pending[0]["id"], sent["id"]);
+        assert_eq!(std::fs::read(&agents[1].3).unwrap(), agents[1].1.as_bytes());
+        first.sessions().get(&session.id).unwrap().kill();
+        timeout(Duration::from_secs(6), earlier)
+            .await
+            .unwrap()
+            .unwrap();
+        timeout(Duration::from_secs(3), async {
+            while agents.iter().any(|a| a.3.exists()) {
+                tokio::time::sleep(Duration::from_millis(10)).await
+            }
+        })
+        .await
+        .unwrap();
         primary.abort();
     }
 }
