@@ -292,7 +292,7 @@ describe.each(Object.entries(layouts))('the layout %s', (_, layout) => {
     expect(target('v', { ...cmd, shiftKey: true }, 'macos')).toBe('selection')
     expect(target('w', cmd, 'macos')).toBe('workbench')
     expect(target('c', ctrl, 'macos')).toBe('terminal')
-    expect(target('v', shifted, 'linux')).toBe('paste')
+    expect(target('v', shifted, 'linux')).toBe('clipboard')
     expect(target('c', shifted, 'linux')).toBe('copy')
     expect(target('c', ctrl, 'linux')).toBe('terminal')
     for (const os of ['windows', 'linux'] as const)

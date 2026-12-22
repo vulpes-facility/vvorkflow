@@ -152,7 +152,7 @@ The `app` job of CI checks it in the real apps on Linux: a terminal of the app o
 ## Child processes
 
 1. The app and the engine start each program through one module, `vvorkflow_engine::process` (`crates/vvorkflow-engine/src/process.rs`).\
-   A test of that module fails when other code starts a process in another way: `Command::new`, creation flags, a process group, `CreateProcess`, `ShellExecute`, or a pseudo console.\
+   A test of that module fails when other code starts a process in another way: `Command::new`, `pre_exec`, creation flags, a process group, `CreateProcess`, `ShellExecute`, or a pseudo console.\
    The terminal sessions are the exception: each one starts its shell in a pseudo console, which has no window ([Terminals](terminals.md)).
 2. A helper program MUST NOT show a window on Windows.\
    Helpers are git, the agent CLIs of the Agents view and of Settings, such as the usage and the Pager check, the version checks, the converter of documents for a preview, and the owner of a mail registration.\
@@ -174,5 +174,12 @@ The `app` job of CI checks it in the real apps on Linux: a terminal of the app o
    No setting of the spawn of the helper stops it, which a run of CI showed for such a program (run 50924316146 of the pull request #242).\
    Neither a hidden show state, a job with each restriction of the user interface, nor a pseudo console stopped it; a desktop or a window station of its own stopped it only with the console host as the default terminal, and Windows Terminal still showed the console on the desktop of the user.\
    Such a window comes from the agent program itself, and the fix belongs to that program.
+8. On macOS, another thread can start a child between the creation of a socket and the call that sets its close-on-exec flag.\
+   A child that keeps the socket can prevent the new primary engine from binding the direct listener or delay the end of a connection.\
+   The command factory reads the soft `RLIMIT_NOFILE` in the parent.\
+   Before exec, the child MUST set `FD_CLOEXEC` on open descriptors from 3 up to that limit, exclusive.\
+   The scan stops before Darwin `OPEN_MAX` (10,240), even for a higher or unlimited setting.\
+   Descriptors at or above this bound are outside the scan.\
+   The child keeps its standard streams and can still report an exec failure through the pipe of the Rust standard library.
 
 Status: done, in `crates/vvorkflow-engine/src/process.rs`.

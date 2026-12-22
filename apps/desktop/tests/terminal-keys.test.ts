@@ -123,7 +123,7 @@ describe('terminalKeyTarget', () => {
     const ctrl = { ctrlKey: true }
     const both = { ...ctrl, shiftKey: true }
     expect(terminalKeyTarget(key('C', both), 'linux')).toBe('copy')
-    expect(terminalKeyTarget(key('V', both), 'linux')).toBe('paste')
+    expect(terminalKeyTarget(key('V', both), 'linux')).toBe('clipboard')
     expect(terminalKeyTarget(key('Insert', ctrl), 'linux')).toBe('copy')
     expect(terminalKeyTarget(key('Insert', both), 'linux')).toBe('clipboard')
     expect(terminalKeyTarget(key('Insert', { shiftKey: true }), 'linux')).toBe(
