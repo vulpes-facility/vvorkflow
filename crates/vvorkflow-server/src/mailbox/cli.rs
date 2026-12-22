@@ -153,6 +153,8 @@ pub(super) async fn request(endpoint: &Endpoint, request: Request) -> Result<Soc
     })
 }
 
+const STALE_PRIMARY: &str = "The mail profile has no such primary.";
+
 fn redirected(old: &Endpoint, name: &str) -> Result<Endpoint, String> {
     // Never connect to a path supplied by the wire. The checked local
     // pointer, the build and the profile must agree.
@@ -161,7 +163,7 @@ fn redirected(old: &Endpoint, name: &str) -> Result<Endpoint, String> {
         || !old.earlier_than(&target.endpoint)
         || target.endpoint.name() != name
     {
-        return Err("The mail profile has no such primary.".into());
+        return Err(STALE_PRIMARY.into());
     }
     Ok(target.endpoint)
 }
