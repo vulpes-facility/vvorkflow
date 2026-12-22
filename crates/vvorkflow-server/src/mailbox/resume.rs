@@ -26,7 +26,7 @@ struct Entry {
 /// After `/clear` the harness starts a conversation with a new address in
 /// the same terminal. Offer it the saved mailbox once, for a short time.
 pub(super) struct Handoff {
-    terminals: Vec<String>,
+    terminals: Vec<(String, String)>,
     verified: bool,
     deadline: Instant,
 }
@@ -34,13 +34,17 @@ pub(super) struct Handoff {
 impl Handoff {
     pub(super) fn new(
         origin: Option<&registration::Workspace>,
-        caller: Option<&str>,
+        caller: Option<(&str, &str)>,
     ) -> Option<Self> {
         let origin = origin?;
         Some(Self {
-            terminals: origin.terminals().into_iter().map(str::to_owned).collect(),
+            terminals: origin
+                .terminals()
+                .into_iter()
+                .map(|(e, t)| (e.to_owned(), t.to_owned()))
+                .collect(),
             // One terminal, and the processes of the end belong to it.
-            verified: origin.terminal().is_some_and(|t| caller == Some(t)),
+            verified: origin.terminal().is_some() && caller.is_some_and(|t| origin.includes(t)),
             deadline: Instant::now() + HANDOFF,
         })
     }
@@ -90,8 +94,8 @@ impl Resumes {
         &mut self,
         agent: Agent,
         workspace: &str,
-        terminals: &[&str],
-        verified: Option<&str>,
+        terminals: &[(&str, &str)],
+        verified: Option<(&str, &str)>,
     ) -> Option<Offer> {
         let index = self.0.iter().rposition(|item| {
             item.agent == agent
@@ -100,13 +104,17 @@ impl Resumes {
                     offer
                         .terminals
                         .iter()
-                        .any(|t| terminals.contains(&t.as_str()))
+                        .any(|(e, t)| terminals.contains(&(e.as_str(), t.as_str())))
                 })
         })?;
         let offer = self.0[index].handoff.take()?;
         if offer.verified
             && Instant::now() <= offer.deadline
-            && verified == offer.terminals.first().map(String::as_str)
+            && verified
+                == offer
+                    .terminals
+                    .first()
+                    .map(|(e, t)| (e.as_str(), t.as_str()))
         {
             return self.0.remove(index).map(|item| Offer::Taken(item.saved));
         }
@@ -328,7 +336,10 @@ mod tests {
             agent: Claude,
             saved: Saved::default(),
             handoff: Some(Handoff {
-                terminals: terminals.iter().map(|t| (*t).to_owned()).collect(),
+                terminals: terminals
+                    .iter()
+                    .map(|t| ("host".into(), (*t).to_owned()))
+                    .collect(),
                 verified,
                 deadline,
             }),
@@ -341,12 +352,32 @@ mod tests {
         workspace: &str,
         verified: Option<&str>,
     ) -> &'static str {
-        let terminals: Vec<_> = verified.into_iter().chain(["t1"]).collect();
-        match resumes.claim(agent, workspace, &terminals, verified) {
+        let terminals: Vec<_> = verified
+            .into_iter()
+            .chain(["t1"])
+            .map(|id| ("host", id))
+            .collect();
+        match resumes.claim(
+            agent,
+            workspace,
+            &terminals,
+            verified.map(|id| ("host", id)),
+        ) {
             None => "none",
             Some(Offer::Taken(_)) => "taken",
             Some(Offer::Refused) => "refused",
         }
+    }
+
+    #[test]
+    fn a_clear_offer_cannot_cross_hosts_with_the_same_session_id() {
+        let mut resumes = offer(&["t1"], true, Instant::now() + HANDOFF);
+        assert!(
+            resumes
+                .claim(Claude, "alpha", &[("other", "t1")], Some(("other", "t1")))
+                .is_none()
+        );
+        assert_eq!(claim(&mut resumes, Claude, "alpha", Some("t1")), "taken");
     }
 
     // The offer works once. A refused mailbox stays for its own address.
