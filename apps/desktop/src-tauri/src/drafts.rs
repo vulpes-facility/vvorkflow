@@ -2,17 +2,34 @@
 //! offline or with read-only access without writing to the PC's workspace.
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::{io::Write, path::PathBuf};
 use vvorkflow_protocol::{EngineError, ErrorCode, Request, SaveWorkspaceState};
 
+#[derive(Clone)]
 pub struct Drafts {
     folder: PathBuf,
     device: String,
+    counts: Arc<DraftCounts>,
+}
+
+/// The number of the unsaved drafts of each local backup, by device and
+/// workspace key. A save keeps it, so that a list of the recent workspaces
+/// reads each backup at most once while the app runs.
+#[derive(Default)]
+pub struct DraftCounts(Mutex<HashMap<(String, String), usize>>);
+
+impl DraftCounts {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<(String, String), usize>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 /// The unsaved drafts of one backup: the file tabs with edited text of a
-/// workbench, or the drafts of Android.
-fn unsaved(state: &Value) -> usize {
+/// workbench, or the drafts of Android. The count that a workbench sends to
+/// its engine with each backup follows the same rule.
+pub fn unsaved(state: &Value) -> usize {
     fn items(value: &Value) -> impl Iterator<Item = &Value> {
         value.as_array().into_iter().flatten()
     }
@@ -35,7 +52,35 @@ fn failed(error: impl std::fmt::Display) -> EngineError {
 
 impl Drafts {
     pub fn new(folder: PathBuf, device: String) -> Self {
-        Self { folder, device }
+        Self {
+            folder,
+            device,
+            counts: Arc::default(),
+        }
+    }
+
+    /// The same backups with the counts that the app keeps for each device.
+    #[must_use]
+    pub fn sharing(mut self, counts: Arc<DraftCounts>) -> Self {
+        self.counts = counts;
+        self
+    }
+
+    /// The unsaved drafts of the backup of `key`: the count of its last save
+    /// in this run of the app, or else the count of its file, which a
+    /// missing or unreadable backup makes zero.
+    fn drafts_in(&self, key: &str) -> usize {
+        let id = (self.device.clone(), key.to_owned());
+        if let Some(count) = self.counts.lock().get(&id) {
+            return *count;
+        }
+        let count = std::fs::read(self.path(key))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<SaveWorkspaceState>(&bytes).ok())
+            .filter(|saved| saved.key == key)
+            .map_or(0, |saved| unsaved(&saved.state));
+        self.counts.lock().insert(id, count);
+        count
     }
 
     fn path(&self, key: &str) -> PathBuf {
@@ -60,6 +105,9 @@ impl Drafts {
         temp.write_all(&bytes).map_err(failed)?;
         temp.as_file().sync_all().map_err(failed)?;
         temp.persist(self.path(&backup.key)).map_err(failed)?;
+        self.counts
+            .lock()
+            .insert((self.device.clone(), backup.key), unsaved(&backup.state));
         Ok(serde_json::json!({}))
     }
 
@@ -128,6 +176,8 @@ impl Drafts {
         self,
         remove: impl FnOnce() -> F,
     ) -> Result<T, String> {
+        let counts = Arc::clone(&self.counts);
+        let device = self.device.clone();
         tokio::task::spawn_blocking(move || {
             let backups = self.backups()?;
             let total = backups.len();
@@ -141,6 +191,7 @@ impl Drafts {
                     problem.get_or_insert(e);
                 }
             }
+            counts.lock().retain(|(owner, _), _| *owner != device);
             match problem {
                 None => Ok(()),
                 Some(e) => Err(format!(
@@ -170,6 +221,33 @@ impl Drafts {
                 tokio::task::spawn_blocking(move || self.restore(workspace))
                     .await
                     .map_err(failed)?
+            }
+            // The drafts of this device stay in its own backups, which the
+            // remote engine never reads.
+            Request::ListRecentWorkspaces(_) => {
+                let mut listed = send(request).await?;
+                tokio::task::spawn_blocking(move || {
+                    for entry in listed.as_array_mut().into_iter().flatten() {
+                        let drafts = entry["key"].as_str().map(|key| self.drafts_in(key));
+                        entry["drafts"] = drafts.into();
+                    }
+                    listed
+                })
+                .await
+                .map_err(failed)
+            }
+            Request::ForgetWorkspace(ref forget) => {
+                let (this, key) = (self.clone(), forget.key.clone());
+                let drafts = tokio::task::spawn_blocking(move || this.drafts_in(&key))
+                    .await
+                    .map_err(failed)?;
+                if drafts > 0 {
+                    return Err(EngineError {
+                        code: ErrorCode::FailedPrecondition,
+                        message: "This workspace has unsaved edits.".into(),
+                    });
+                }
+                send(request).await
             }
             _ => send(request).await,
         }
@@ -223,6 +301,64 @@ mod tests {
 
     fn draft() -> Value {
         json!({"kind":"file","worktree":"/w","path":"a.md","editor":{"anchor":0,"head":0,"top":0,"left":0,"draft":{"text":"edit","expected":"1"}}})
+    }
+
+    /// The recent list of a remote engine gets the drafts of the local
+    /// backups of this device, also of a backup that this run of the app did
+    /// not write, and forget waits until a workspace has no draft, before it
+    /// reaches the engine (`workspaces.md`, rules 10 and 11).
+    #[tokio::test]
+    async fn the_drafts_of_a_remote_workspace_come_from_its_local_backup() {
+        use vvorkflow_protocol::{ForgetWorkspace, ListRecentWorkspaces};
+        let temp = tempfile::tempdir().unwrap();
+        let store = || Drafts::new(temp.path().to_owned(), "a".into());
+        keep(&store(), "edited", json!({"groups": [{"tabs": [draft()]}]}));
+        let list = |store: Drafts| async move {
+            store
+                .request(
+                    Request::ListRecentWorkspaces(ListRecentWorkspaces {}),
+                    |_| async {
+                        Ok(json!([{"key": "edited", "name": "e"}, {"key": "clean", "name": "c"}]))
+                    },
+                )
+                .await
+                .unwrap()
+        };
+        let counts = |listed: Value| {
+            listed
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|entry| entry["drafts"].clone())
+                .collect::<Vec<_>>()
+        };
+        let shared = store();
+        assert_eq!(counts(list(shared.clone()).await), [json!(1), json!(0)]);
+        // A save of this run counts at once, with no read of the file.
+        keep(
+            &shared,
+            "clean",
+            json!({"groups": [{"tabs": [draft(), draft()]}]}),
+        );
+        assert_eq!(counts(list(shared.clone()).await), [json!(1), json!(2)]);
+
+        let forget = |key: &str| Request::ForgetWorkspace(ForgetWorkspace { key: key.into() });
+        let refused = store()
+            .request(forget("edited"), |_| async {
+                panic!("forget sent with a draft")
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code, ErrorCode::FailedPrecondition);
+        keep(&shared, "clean", json!({"groups": []}));
+        let sent = shared
+            .request(forget("clean"), |request| async move {
+                assert!(matches!(request, Request::ForgetWorkspace(_)));
+                Ok(json!({}))
+            })
+            .await
+            .unwrap();
+        assert_eq!(sent, json!({}));
     }
 
     #[tokio::test]

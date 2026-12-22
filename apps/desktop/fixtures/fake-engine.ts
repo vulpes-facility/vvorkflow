@@ -264,6 +264,41 @@ export class FakeEngine {
           args.key as string | null,
           args.continues as string[],
         )
+      case 'list_workspaces':
+        return [
+          {
+            engine: null,
+            current: true,
+            error: null,
+            workspaces: this.recent.map((key) => {
+              const owned = [...this.owners].find(([, keys]) =>
+                keys.includes(key),
+              )
+              // A workspace that the window only continues names no window.
+              const owner =
+                owned?.[0] === label && owned[1][0] !== key
+                  ? undefined
+                  : owned?.[0]
+              return {
+                key,
+                name: name(key),
+                file: this.files.has(key) ? key : null,
+                drafts: null,
+                terminals: this.sessions.filter(
+                  (session) => session.workspace === key,
+                ).length,
+                window: owner ? (owner === label ? 'this' : 'other') : null,
+              }
+            }),
+          },
+        ]
+      case 'focus_workspace': {
+        const owner = [...this.owners].find(
+          ([other, keys]) => other !== label && keys.includes(String(args.key)),
+        )?.[0]
+        if (owner) this.focused.push(owner)
+        return owner !== undefined
+      }
       case 'plugin:window|set_title':
         this.titles.set(label, String(args.value))
         return null

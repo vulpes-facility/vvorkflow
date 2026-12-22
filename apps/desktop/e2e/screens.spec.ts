@@ -46,6 +46,11 @@ const screens = [
   'screens-workbench--explorer-light',
   'screens-workbench--recent-workspaces',
   'screens-workbench--recent-workspaces-light',
+  'screens-workbench--workspace-switch',
+  'screens-workbench--workspace-switch-light',
+  'screens-workbench--workspace-switch-menu',
+  'screens-workbench--workspace-switch-reflow-320',
+  'screens-workbench--workspace-switch-palette',
   'screens-workbench--terminal',
   'screens-workbench--agent-actions',
   'screens-workbench--agent-actions-light',
@@ -252,6 +257,10 @@ const viewports: Record<string, { width: number; height: number }> = {
   },
   'screens-workbench--pdf-reader-reflow-320': { width: 320, height: 640 },
   'screens-workbench--drawer-reflow-320': { width: 320, height: 640 },
+  'screens-workbench--workspace-switch-reflow-320': {
+    width: 320,
+    height: 640,
+  },
 }
 
 for (const id of screens) {
@@ -650,6 +659,32 @@ for (const id of screens) {
           ),
         )
       }
+    }
+    if (id.startsWith('screens-workbench--workspace-switch')) {
+      if (id.endsWith('-palette')) {
+        await page
+          .locator('footer[aria-label="Status"]')
+          .getByRole('button', { name: /^vvorkflow/ })
+          .click()
+        await page.getByRole('option', { name: /^atlas-api/ }).waitFor()
+      } else {
+        await page.getByRole('tab', { name: 'Workspaces' }).click()
+        const row = page
+          .getByRole('listbox', { name: 'Local engine' })
+          .getByRole('option', { name: /^atlas-api/ })
+        await row.waitFor()
+        if (id.endsWith('-menu')) {
+          await row.click({ button: 'right' })
+          await page
+            .getByRole('menuitem', { name: /^Remove from recent/ })
+            .waitFor()
+        }
+      }
+      await page.evaluate(() =>
+        Promise.allSettled(
+          document.getAnimations().map((animation) => animation.finished),
+        ),
+      )
     }
     if (id === 'screens-workbench--source-control') {
       await page.getByRole('treeitem', { name: /^scratch\.md/ }).press('Enter')

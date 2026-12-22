@@ -26,6 +26,9 @@ export const assignable = {
   'new-project': { name: 'New project…', keys: ['mod+n'] },
   'open-folder': { name: 'Open folder…', keys: ['mod+o'] },
   'open-workspace': { name: 'Open workspace…' },
+  // No default key of Windows Terminal, GNOME Terminal or Terminal.app, and
+  // no key of the webviews: Ctrl+Shift+R and Command+Shift+R reload them.
+  'switch-workspace': { name: 'Switch workspace…', keys: ['mod+shift+o'] },
   'add-project': { name: 'Add project to workspace…' },
   'new-terminal': { name: 'New terminal', keys: ['mod+shift+t'] },
   'new-browser-tab': { name: 'New browser tab' },
@@ -51,6 +54,7 @@ export const assignable = {
     name: 'Show Source Control',
     keys: ['ctrl+shift+g'],
   },
+  'show-workspaces': { name: 'Show Workspaces' },
   'show-agents': { name: 'Show Agents' },
   'show-mail': { name: 'Show Pager' },
   'quick-open': { name: 'Quick Open', keys: ['mod+p'] },

@@ -15,6 +15,7 @@ mod media_listener;
 mod menu;
 mod settings;
 mod workbenches;
+mod workspace_list;
 use std::sync::Arc;
 use tauri::{Webview, Window};
 use workbenches::{Workbench, Workbenches};
@@ -119,6 +120,11 @@ async fn request(
     if let Request::OpenFolder(open) = &mut request {
         settings.read().scope_folder(open, current.as_deref());
     }
+    // The engine keeps the count of the drafts of the last backup, so that a
+    // list of the workspaces reads no backup (`workspaces.md`, rule 10).
+    if let Request::SaveWorkspaceState(save) = &mut request {
+        save.drafts = Some(u32::try_from(drafts::unsaved(&save.state)).unwrap_or(u32::MAX));
+    }
     let refresh = matches!(request, Request::Hello(_) | Request::CreateSession(_));
     let result = if let Some(id) = current {
         drafts_of(&views, id)
@@ -158,17 +164,21 @@ fn ack(window: Window, views: State<'_, Workbenches>, bytes: u64) {
 }
 
 /// The folders to open at start: each argument of the command line, as an
-/// absolute path, for example `vvorkflow-desktop ~/workspaces/app`. Another
-/// window opens the folders that a later start of the app handed to it, or
-/// none.
+/// absolute path, for example `vvorkflow-desktop ~/workspaces/app`. A window
+/// opens the folders that a later start of the app or a switch to a
+/// workspace of another engine handed to it, or else, for another window
+/// than the first, none.
 #[tauri::command]
 fn startup_folders(
     window: Window,
     folders: State<'_, StartupFolders>,
     views: State<'_, Workbenches>,
 ) -> Option<Vec<String>> {
+    if let Some(handed) = views.startup(window.label()) {
+        return Some(handed);
+    }
     if window.label() != MAIN_WEBVIEW {
-        return views.startup(window.label());
+        return None;
     }
     Some(if views.current(window.label()).is_none() {
         folders.0.clone()
@@ -299,6 +309,7 @@ async fn add_engine(
 /// The local backups of the workspaces of a remote engine.
 pub(crate) fn drafts_of(views: &Workbenches, id: String) -> drafts::Drafts {
     drafts::Drafts::new(views.settings.with_file_name("peer-workspaces"), id)
+        .sharing(std::sync::Arc::clone(&views.drafts))
 }
 
 /// The unsaved drafts that removing an engine deletes, for the question
@@ -380,13 +391,115 @@ async fn use_engine(
     engines: State<'_, Engines>,
     id: Option<String>,
 ) -> Result<(), EngineError> {
-    let _change = engines.change.lock().await;
-    let target = if let Some(id) = id.as_deref() {
-        access::require_enabled(&app).await?;
-        Some(engines.target(&engines.find(id)?, engines::Prompt::Allow)?)
-    } else {
-        None
+    change_engine(&app, &window, &views, &engines, id, None).await
+}
+
+/// Gives the focus to the window, other than `except`, that owns the
+/// workspace `key` of the engine `engine`, the local engine for none.
+///
+/// Returns whether a window got the focus.
+fn focus_owner(
+    app: &AppHandle,
+    views: &Workbenches,
+    engine: Option<&str>,
+    key: &str,
+    except: Option<&str>,
+) -> Result<bool, EngineError> {
+    match views
+        .owner(engine, key)
+        .filter(|owner| Some(owner.as_str()) != except)
+    {
+        Some(owner) => workbenches::focus(app, &owner).map(|()| true),
+        None => Ok(false),
+    }
+}
+
+/// Gives the focus to the other window that owns the workspace `key` of the
+/// engine `engine`, with no change of this window and no backup before.
+///
+/// Returns whether a window got the focus.
+#[tauri::command]
+fn focus_workspace(
+    app: AppHandle,
+    window: Window,
+    views: State<'_, Workbenches>,
+    engine: Option<String>,
+    key: String,
+) -> Result<bool, EngineError> {
+    focus_owner(&app, &views, engine.as_deref(), &key, Some(window.label()))
+}
+
+/// Shows the workspace `key` of the engine `engine`, the local engine for
+/// none, in this window: the window that owns it gets the focus, and this
+/// window stays as it is; else this window moves to that engine and opens
+/// `path` there (`docs/architecture/workbench.md`, "Workspaces view"). The
+/// web UI writes its backup before.
+///
+/// Returns whether this window moved, so that the web UI loads again.
+#[tauri::command]
+async fn switch_workspace(
+    app: AppHandle,
+    window: Window,
+    views: State<'_, Workbenches>,
+    engines: State<'_, Engines>,
+    engine: Option<String>,
+    key: String,
+    path: String,
+) -> Result<bool, EngineError> {
+    if focus_owner(&app, &views, engine.as_deref(), &key, Some(window.label()))? {
+        return Ok(false);
+    }
+    change_engine(&app, &window, &views, &engines, engine, Some(vec![path])).await?;
+    Ok(true)
+}
+
+/// Opens the workspace `key` of the engine `engine` in a new window, with
+/// `path`, or gives the focus to the window that owns it.
+#[tauri::command]
+async fn open_workspace_window(
+    app: AppHandle,
+    views: State<'_, Workbenches>,
+    engines: State<'_, Engines>,
+    engine: Option<String>,
+    key: String,
+    path: String,
+) -> Result<(), EngineError> {
+    if focus_owner(&app, &views, engine.as_deref(), &key, None)? {
+        return Ok(());
+    }
+    let target = engine_target(&app, &engines, engine.as_deref()).await?;
+    let router = engine_client(target, views.settings.clone());
+    workbenches::open_on(&app, router, engine, Some(vec![path])).map(drop)
+}
+
+/// The address and the credential of a remote engine, or none for the local
+/// engine.
+async fn engine_target(
+    app: &AppHandle,
+    engines: &Engines,
+    id: Option<&str>,
+) -> Result<Option<(String, vvorkflow_server::Credential)>, EngineError> {
+    let Some(id) = id else {
+        return Ok(None);
     };
+    access::require_enabled(app).await?;
+    Ok(Some(
+        engines.target(&engines.find(id)?, engines::Prompt::Allow)?,
+    ))
+}
+
+/// Moves the window to the engine `id`, the local engine for none, with the
+/// folders that it opens when it loads again.
+async fn change_engine(
+    app: &AppHandle,
+    window: &Window,
+    views: &Workbenches,
+    engines: &Engines,
+    id: Option<String>,
+    startup: Option<Vec<String>>,
+) -> Result<(), EngineError> {
+    let _change = engines.change.lock().await;
+    let target = engine_target(app, engines, id.as_deref()).await?;
     let router = engine_client(target, views.settings.clone())?;
     if id.is_some() {
         use vvorkflow_protocol::{Hello, PROTOCOL_VERSION};
@@ -399,11 +512,14 @@ async fn use_engine(
         .await
         .map_err(|_| browser_error("The peer did not respond.".into()))??;
     }
-    let next = Workbench::new(Ok(router), id.clone())?;
+    let mut next = Workbench::new(Ok(router), id.clone())?;
+    next.startup = startup;
     if window.label() == MAIN_WEBVIEW {
         engines.select(id.as_deref())?;
     }
+    // The new view owns no workspace, so the claims of the window end here.
     views.replace(window.label(), next)?;
+    workbenches::claims_changed(app);
     for page in window
         .webviews()
         .into_iter()
@@ -689,6 +805,11 @@ pub fn run() {
             add_engine,
             authorize_engine,
             engine_drafts,
+            switch_workspace,
+            focus_workspace,
+            open_workspace_window,
+            workspace_list::list_workspaces,
+            workspace_list::forget_workspace,
             remove_engine,
             use_engine,
             read_settings,

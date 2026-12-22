@@ -37,6 +37,8 @@ import { terminalWorktree } from '../model/terminal-owner'
 import { WorkspaceJournal } from '../model/workspace-journal'
 import { useEngineTerminals, useSessionList } from '../api/engine-terminals'
 import { useEngineWorkspace } from '../api/engine-workspace'
+import { useEngineWorkspaces } from '../api/engine-workspaces'
+import { displayPath } from '../model/display-path'
 import { useExternalTerminals } from '../api/external-terminals'
 import { systemMenuBar } from '../api/menu-bar'
 import { useSettingsLayers } from '../api/settings-layers'
@@ -59,6 +61,29 @@ export function Workbench({ platform, windowControls }: WorkbenchProps) {
     recovery.reconnecting,
   )
   const workspaces = useEngineWorkspace(journal, list.refresh)
+  const workspaceList = useEngineWorkspaces(workspaces.openPath, list.sessions)
+  // The Welcome tab shows the recent workspaces of this window's engine.
+  const recent = workspaceList?.groups.find((group) => group.current)
+  const recentWorkspaces = useMemo(
+    () =>
+      (recent?.entries ?? []).map((entry) => ({
+        id: entry.key,
+        name: entry.name,
+        detail: displayPath(entry.path),
+        file: entry.file,
+        path: entry.path,
+      })),
+    [recent],
+  )
+  const { openPath: openWorkspacePath } = workspaces
+  const openRecent = useCallback(
+    (workspace: { id: string }) =>
+      openWorkspacePath(
+        recentWorkspaces.find(({ id }) => id === workspace.id)?.path ??
+          workspace.id,
+      ),
+    [recentWorkspaces, openWorkspacePath],
+  )
   const current = workspaces.workspace
   // The window gets the actions of agents in the workspace that it shows.
   const key = current?.key
@@ -179,8 +204,9 @@ export function Workbench({ platform, windowControls }: WorkbenchProps) {
       repositories={repositories}
       projectErrors={projectErrors}
       workspace={workspace}
-      recentWorkspaces={workspaces.recentWorkspaces}
-      onOpenRecentWorkspace={workspaces.openRecent}
+      recentWorkspaces={recentWorkspaces}
+      onOpenRecentWorkspace={workspaceList && openRecent}
+      workspaceList={workspaceList}
       onOpenWorkspace={workspaces.openWorkspace}
       onAddProject={workspaces.addProject}
       onRemoveProject={

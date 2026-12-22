@@ -747,6 +747,92 @@ export async function claimWorkspace(
   return kept ?? undefined
 }
 
+const workspaceSection = z.object({
+  engine: z.string().nullable(),
+  /** Whether this window uses the engine. */
+  current: z.boolean(),
+  error: z.string().nullable(),
+  workspaces: z
+    .object({
+      key: z.string(),
+      name: z.string(),
+      file: z.string().nullable(),
+      drafts: z.number().int().nonnegative().nullable(),
+      terminals: z.number().int().nonnegative(),
+      window: z.enum(['this', 'other']).nullable(),
+    })
+    .array(),
+})
+/**
+ * The recent workspaces of one engine that a window of the app uses, with
+ * the running terminals, the unsaved drafts and the window of each
+ * (`docs/architecture/workbench.md`, "Workspaces view").
+ */
+export type WorkspaceSection = z.infer<typeof workspaceSection>
+
+/** The workspaces of each engine that a window uses, the local engine first. */
+export function listWorkspaces(): Promise<WorkspaceSection[]> {
+  return command('list_workspaces', {}, workspaceSection.array())
+}
+
+/**
+ * Shows the workspace `key` of another engine (`null` for the local one) in
+ * this window: the window that owns it gets the focus, or this window loads
+ * again on that engine and opens `path`. Write the backup before.
+ */
+export async function switchWorkspace(
+  engine: string | null,
+  key: string,
+  path: string,
+): Promise<void> {
+  const moved = await command(
+    'switch_workspace',
+    { engine, key, path },
+    z.boolean(),
+  )
+  if (moved) window.location.reload()
+}
+
+/**
+ * Gives the focus to the other window that owns the workspace `key` of an
+ * engine (`null` for the local one), with no backup before.
+ *
+ * @returns Whether a window got the focus.
+ */
+export function focusWorkspace(
+  engine: string | null,
+  key: string,
+): Promise<boolean> {
+  return command('focus_workspace', { engine, key }, z.boolean())
+}
+
+/**
+ * Opens the workspace `key` of an engine (`null` for the local one) in a new
+ * window at `path`, or gives the focus to the window that owns it.
+ */
+export function openWorkspaceWindow(
+  engine: string | null,
+  key: string,
+  path: string,
+): Promise<null> {
+  return command('open_workspace_window', { engine, key, path }, z.null())
+}
+
+/**
+ * Takes the workspace `key` out of the recent workspaces of an engine
+ * (`null` for the local one). The engine keeps its state.
+ *
+ * @throws {EngineRequestError} `failedPrecondition` while a terminal of the
+ *   workspace runs, while it has unsaved drafts, or while a workbench shows
+ *   it.
+ */
+export function forgetWorkspace(
+  engine: string | null,
+  key: string,
+): Promise<null> {
+  return command('forget_workspace', { engine, key }, z.null())
+}
+
 /** A binary frame of a terminal session (docs/architecture.md, "Attach, output, and input"). */
 export type SessionFrame =
   | { kind: 'output'; session: string; bytes: Uint8Array; passive?: boolean }

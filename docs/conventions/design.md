@@ -305,6 +305,19 @@ These rules apply to each kind of tab in each group of the editor area: a file, 
 6. **Clear history** opens a modal dialog, which names the scope and the engine and says that unacknowledged messages stay.\
    The scope is the selected room, the selected agent, or the whole history when the dialog opens (item 2 of [Side bar views](#side-bar-views)).
 
+## Workspaces
+
+1. The view has one section for each engine that a window uses, named as the connection manager names the engine, with the local engine first (item 1 of [Side bar views](#side-bar-views)).\
+   Each header shows the count of its workspaces.\
+   An engine that gives no list shows its error as the text of its section, and has no count.
+2. A row shows the icon of a workspace file or a folder, the name, and the path, which loses its start first when the row is too narrow.\
+   Under the name, the row tells its facts in words: its running terminals, its unsaved edits, and its window.\
+   A row with no fact has one line.\
+   The workspace of the window has a heavier font and `aria-current`.
+3. A disabled item of the menu of a row shows its reason under its name, in the same item.\
+   The palette list shows the engine and the window of each choice after its name, and marks the workspace of the window.
+4. The status bar shows the name of the workspace of the window after the engine, with the icon of a workspace file.
+
 ## Explorer
 
 The Explorer follows value 4 of the [core values](../core-values.md).
