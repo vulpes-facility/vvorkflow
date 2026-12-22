@@ -776,8 +776,6 @@ async fn settled<S: AsyncRead + AsyncWrite + Unpin>(ws: &mut WebSocketStream<S>)
     )
 }
 
-// The owner socket relays Codex notices to the plugin. A monitor
-// instead gets a fixed signal without the thread id or any sender text.
 /// The notices of a Claude Code monitor while its session lives
 /// (docs/architecture/mail.md, "Agent registration"): it follows each run of
 /// its session in turn, and ends only with its connection. A run that ends
@@ -804,7 +802,9 @@ async fn follow<S: AsyncRead + AsyncWrite + Unpin>(
 
 /// Sends the notices of the signal `rx` until its run ends, and returns
 /// whether the client is still connected then. `delivered` is the batch of
-/// the last notice.
+/// the last notice. The owner socket relays Codex notices to the plugin. A
+/// monitor instead gets a fixed signal without the thread id or any sender
+/// text.
 async fn events<S: AsyncRead + AsyncWrite + Unpin>(
     ws: &mut WebSocketStream<S>,
     mut rx: watch::Receiver<Signal>,

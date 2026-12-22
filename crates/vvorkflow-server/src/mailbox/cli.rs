@@ -310,7 +310,7 @@ pub async fn cli(group: &str, args: Vec<OsString>) -> Result<(), String> {
         ["--help" | "-h" | "help"] => return help(&[group]),
         [name, "--help" | "-h"] | ["help", name] if group != "ack" => return help(&[group, name]),
         _ if group != "agent" => {}
-        ["monitor"] if binding.is_none() => monitor().await,
+        ["monitor"] => monitor().await,
         ["hook", name] => return hooks::hook(name, None).await,
         ["hook", "agy", parent] => return hooks::hook("agy", Some(parent)).await,
         ["owner", name, id, parent, scope] => {
@@ -343,7 +343,6 @@ pub async fn cli(group: &str, args: Vec<OsString>) -> Result<(), String> {
     let command = match group {
         "agent" if args == ["whoami"] => Command::Whoami,
         "agent" if args == ["list"] => Command::List,
-        "agent" if args == ["monitor"] => Command::Listen,
         "agent" => return Err(AGENT_HELP.into()),
         "inbox" if args.is_empty() => Command::Inbox,
         "ack" if args.len() == 1 => Command::Ack(args[0].to_string()),
