@@ -117,6 +117,10 @@ It has no rule for one program, such as Claude Code or Codex.
 9. A click on a file link of an open worktree opens the file in an editor tab, at its line and column, and a click on a folder shows it in the Explorer, selected and with the focus.\
    A click on a `file:` hyperlink that the workbench cannot open tells the reason in the status bar: a file outside the open worktrees, a file that is not there, or a relative path without a known folder.
 10. Links do not change the mouse reports that a program asks for, or the terminal menu.
+11. The engine MUST NOT set `FORCE_HYPERLINK` in the environment of a session, as the standard terminals do not.\
+    Each child process gets the variable, and the `supports-hyperlinks` package then writes OSC 8 also when its output is not a terminal.\
+    So the commands that an agent runs with captured output, and the output that goes into a file, would get escape sequences.\
+    The paths in plain text (rule 3) and the `file:` hyperlinks cover Claude Code and Codex without it.
 
 ### Keyboard focus and the IME
 
