@@ -1122,6 +1122,177 @@ async fn a_watched_worktree_sends_its_changes() {
     server.await.unwrap().unwrap();
 }
 
+/// The answer of the request `id`, after the answers of other requests.
+async fn answer_of(socket: &mut Socket, id: u64, others: &mut Vec<Value>) -> Value {
+    loop {
+        let value = receive(socket).await.expect("the engine answers");
+        if value["id"] == id {
+            return value;
+        }
+        others.push(value);
+    }
+}
+
+#[tokio::test]
+async fn a_search_answers_in_pages_and_a_new_search_stops_the_one_before() {
+    let place = place();
+    let folder = place.root.join("app");
+    std::fs::create_dir(&folder).unwrap();
+    for n in 0..300 {
+        std::fs::write(folder.join(format!("f{n:03}.txt")), "job\n").unwrap();
+    }
+    let worktree = folder.to_string_lossy().into_owned();
+    let server = start(&place, limits());
+    let mut socket = connect(&place.endpoint).await;
+    hello(&mut socket, PROTOCOL_VERSION).await;
+    send(
+        &mut socket,
+        json!({"id": 2, "method": "folder.open", "params": {"path": worktree}}),
+    )
+    .await;
+    assert_eq!(receive(&mut socket).await.unwrap()["id"], 2);
+    let search = |id: u64, query: &str| {
+        json!({"id": id, "method": "search.text", "params": {
+            "worktree": worktree, "query": query,
+            "matchCase": false, "wholeWord": false, "regex": false,
+        }})
+    };
+
+    // The second search stops the first one, whose page ends it.
+    send(&mut socket, search(3, "job")).await;
+    send(&mut socket, search(4, "f2")).await;
+    let mut others = Vec::new();
+    let first = answer_of(&mut socket, 3, &mut others).await;
+    assert_eq!(first["result"]["search"], 1);
+    assert_eq!(first["result"]["done"], true);
+    assert_eq!(first["result"]["truncated"], true);
+
+    // The pages of the second search hold each match once, in the order of
+    // the files, until the page that ends it.
+    let mut page = answer_of(&mut socket, 4, &mut others).await["result"].clone();
+    let mut paths = Vec::new();
+    let mut id = 5;
+    loop {
+        assert_eq!(page["search"], 2);
+        for found in page["matches"].as_array().unwrap() {
+            paths.push(found["path"].as_str().unwrap().to_owned());
+        }
+        if page["done"] == true {
+            break;
+        }
+        let more = json!({"id": id, "method": "search.more", "params": {"search": 2}});
+        send(&mut socket, more).await;
+        page = answer_of(&mut socket, id, &mut others).await["result"].clone();
+        id += 1;
+    }
+    assert_eq!(page["truncated"], false);
+    assert!(others.is_empty(), "{others:?}");
+    // No file holds "f2"; the search reads the text, not the names.
+    assert!(paths.is_empty(), "{paths:?}");
+
+    send(&mut socket, search(20, "job")).await;
+    let mut paths = Vec::new();
+    let mut page = answer_of(&mut socket, 20, &mut others).await["result"].clone();
+    let mut id = 21;
+    loop {
+        for found in page["matches"].as_array().unwrap() {
+            paths.push(found["path"].as_str().unwrap().to_owned());
+        }
+        if page["done"] == true {
+            break;
+        }
+        let more = json!({"id": id, "method": "search.more", "params": {"search": 3}});
+        send(&mut socket, more).await;
+        page = answer_of(&mut socket, id, &mut others).await["result"].clone();
+        id += 1;
+    }
+    let expected: Vec<String> = (0..300).map(|n| format!("f{n:03}.txt")).collect();
+    assert_eq!(paths, expected);
+
+    // Quick Open ranks the files in the engine: the name first, then the
+    // shorter path.
+    let list = json!({"id": 80, "method": "search.files", "params": {"worktrees": [worktree], "query": "F29"}});
+    send(&mut socket, list).await;
+    let listed = answer_of(&mut socket, 80, &mut others).await;
+    let files = listed["result"]["files"].as_array().unwrap();
+    let starts: Vec<String> = (290..300).map(|n| format!("f{n}.txt")).collect();
+    assert_eq!(
+        files[..10]
+            .iter()
+            .map(|f| f["path"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        starts
+    );
+    assert!(files[..10].iter().all(|f| f["score"] == 1));
+    // Then the files with the letters in order, such as f029.txt.
+    assert!(
+        files[10..]
+            .iter()
+            .all(|f| f["score"].as_u64().unwrap() >= 4)
+    );
+
+    // A search that is not the search of the connection has no page, and a
+    // cancel of it changes nothing.
+    let more = json!({"id": 90, "method": "search.more", "params": {"search": 1}});
+    send(&mut socket, more).await;
+    let refused = answer_of(&mut socket, 90, &mut others).await;
+    assert_eq!(refused["error"]["code"], "notFound");
+    let cancel = json!({"id": 91, "method": "search.cancel", "params": {"search": 1}});
+    send(&mut socket, cancel).await;
+    assert_eq!(
+        answer_of(&mut socket, 91, &mut others).await,
+        json!({"id": 91, "result": {}})
+    );
+
+    send(
+        &mut socket,
+        json!({"id": 99, "method": "shutdown", "params": {}}),
+    )
+    .await;
+    assert_eq!(answer_of(&mut socket, 99, &mut others).await["id"], 99);
+    server.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn quick_open_lists_the_files_of_each_worktree_in_one_answer() {
+    let place = place();
+    let server = start(&place, limits());
+    let mut socket = connect(&place.endpoint).await;
+    hello(&mut socket, PROTOCOL_VERSION).await;
+    let mut worktrees = Vec::new();
+    for (id, name, filler) in [(2, "a", 1_000), (3, "b", 0)] {
+        let folder = place.root.join(name);
+        std::fs::create_dir_all(folder.join("fill")).unwrap();
+        std::fs::write(folder.join("needle.txt"), "").unwrap();
+        for n in 0..filler {
+            std::fs::write(folder.join(format!("fill/{n}.txt")), "").unwrap();
+        }
+        let worktree = folder.to_string_lossy().into_owned();
+        let open = json!({"id": id, "method": "folder.open", "params": {"path": worktree}});
+        send(&mut socket, open).await;
+        assert_eq!(receive(&mut socket).await.unwrap()["id"], id);
+        worktrees.push(worktree);
+    }
+    let list = json!({"id": 4, "method": "search.files", "params": {"worktrees": worktrees, "query": "needle"}});
+    send(&mut socket, list).await;
+    let listed = receive(&mut socket).await.unwrap();
+    assert_eq!(
+        listed["result"]["files"],
+        json!([
+            {"worktree": worktrees[0], "path": "needle.txt", "score": 1},
+            {"worktree": worktrees[1], "path": "needle.txt", "score": 1},
+        ]),
+        "{listed}"
+    );
+    send(
+        &mut socket,
+        json!({"id": 99, "method": "shutdown", "params": {}}),
+    )
+    .await;
+    assert_eq!(receive(&mut socket).await.unwrap()["id"], 99);
+    server.await.unwrap().unwrap();
+}
+
 const TOKEN: &str = "0123456789abcdefghijklmnopqrstuvwxyz-_ABCDEF";
 
 /// A free port on 127.0.0.1 for the remote listener.

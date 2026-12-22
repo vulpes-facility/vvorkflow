@@ -1,0 +1,158 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Result of the vvorkflow performance baseline",
+  "description": "One run of the baseline on one system (docs/conventions/performance.md). Windows, macOS and Linux write the same form, and a run with a remote engine names it in engine.",
+  "type": "object",
+  "required": ["schema", "run", "environment", "engine", "series", "failures"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": 1 },
+    "run": {
+      "type": "object",
+      "required": ["commit", "build", "finishedAt"],
+      "properties": {
+        "commit": { "type": "string" },
+        "ref": { "type": ["string", "null"] },
+        "build": { "enum": ["release", "debug"] },
+        "workflowRun": {
+          "type": ["string", "null"],
+          "description": "The URL of the CI run."
+        },
+        "finishedAt": { "type": "string", "format": "date-time" },
+        "fixture": {
+          "type": "object",
+          "properties": {
+            "files": { "type": "integer" },
+            "madeInMs": { "type": "number" }
+          }
+        }
+      }
+    },
+    "environment": {
+      "type": "object",
+      "description": "The computer of the app.",
+      "required": [
+        "os",
+        "osVersion",
+        "arch",
+        "cpu",
+        "cores",
+        "memoryBytes",
+        "webview"
+      ],
+      "properties": {
+        "os": { "enum": ["windows", "macos", "linux"] },
+        "osVersion": { "type": "string" },
+        "arch": { "type": "string" },
+        "cpu": { "type": "string" },
+        "cores": { "type": "integer" },
+        "memoryBytes": { "type": "integer" },
+        "runner": {
+          "type": ["object", "null"],
+          "description": "The image of a CI runner, or null on another computer.",
+          "properties": {
+            "image": { "type": "string" },
+            "version": { "type": ["string", "null"] }
+          }
+        },
+        "webview": {
+          "type": "object",
+          "required": ["name", "version"],
+          "properties": {
+            "name": { "enum": ["WebView2", "WKWebView", "WebKitGTK"] },
+            "version": { "type": "string" }
+          }
+        },
+        "sampleIntervalMs": {
+          "type": "number",
+          "description": "The interval of the samples of the processes."
+        }
+      }
+    },
+    "engine": {
+      "type": "object",
+      "description": "Where the engine of the run is.",
+      "required": ["location", "transport"],
+      "properties": {
+        "location": { "enum": ["local", "remote"] },
+        "transport": {
+          "enum": ["pipe", "socket", "network"],
+          "description": "A named pipe on Windows, a Unix socket, or the network connection of a remote engine."
+        },
+        "host": {
+          "type": ["object", "null"],
+          "description": "The computer of a remote engine, or null for a local one.",
+          "properties": {
+            "os": { "enum": ["windows", "macos", "linux"] },
+            "osVersion": { "type": "string" },
+            "cpu": { "type": "string" },
+            "cores": { "type": "integer" },
+            "memoryBytes": { "type": "integer" },
+            "roundTripMs": {
+              "type": "number",
+              "description": "The median round trip of a request to the engine."
+            }
+          }
+        }
+      }
+    },
+    "series": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/series" }
+    },
+    "failures": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["scenario", "message"],
+        "properties": {
+          "scenario": { "type": "string" },
+          "message": { "type": "string" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "series": {
+      "type": "object",
+      "description": "The samples of one metric of a scenario, such as S1 startup.usable warm.",
+      "required": ["scenario", "metric", "unit", "samples"],
+      "properties": {
+        "scenario": { "type": "string", "pattern": "^S\\d+[a-z]?$" },
+        "metric": { "type": "string" },
+        "variant": { "type": "string" },
+        "group": {
+          "enum": ["app", "webview", "engine", "sessions", "total"],
+          "description": "The processes of a memory or processor metric: the app, its web view, the engine, or the processes of the terminal sessions."
+        },
+        "unit": { "enum": ["ms", "bytes", "MB/s", "count"] },
+        "samples": { "type": "array", "items": { "type": "number" } },
+        "discarded": {
+          "type": "array",
+          "items": { "type": "number" },
+          "description": "The samples of a warm-up run, which the statistics leave out."
+        },
+        "stats": { "$ref": "#/$defs/stats" },
+        "notes": { "type": "string" },
+        "diagnostic": {
+          "type": "boolean",
+          "description": "A part of a total that takes its start and its end from the clocks of two processes. The summary leaves it out."
+        }
+      }
+    },
+    "stats": {
+      "type": "object",
+      "required": ["n", "median", "min", "max", "p90", "mean", "stdev", "cv"],
+      "properties": {
+        "n": { "type": "integer" },
+        "median": { "type": "number" },
+        "min": { "type": "number" },
+        "max": { "type": "number" },
+        "p90": { "type": "number" },
+        "mean": { "type": "number" },
+        "stdev": { "type": "number" },
+        "cv": { "type": "number" }
+      }
+    }
+  }
+}

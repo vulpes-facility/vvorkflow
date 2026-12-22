@@ -966,6 +966,7 @@ pub type Created = Arc<dyn Fn(Info) + Send + Sync>;
 #[derive(Default)]
 pub struct Sessions {
     cli_dir: std::sync::OnceLock<std::path::PathBuf>,
+    mail_profile: std::sync::OnceLock<String>,
     list: Mutex<Vec<Arc<Session>>>,
     changed: Condvar,
     on_empty: Mutex<Option<Waker>>,
@@ -997,6 +998,11 @@ impl Sessions {
             .filter(|s| s.has_shell_in(processes) && !s.has_ended())
             .map(|s| s.id.clone())
             .collect()
+    }
+
+    /// The opaque mail profile of new workspace terminals.
+    pub fn set_mail_profile(&self, profile: String) {
+        let _ = self.mail_profile.set(profile);
     }
 
     /// Only workspace shells see the running server's private CLI directory.
@@ -1173,6 +1179,9 @@ impl Sessions {
                     command.env("PATH", path);
                 }
             }
+            if let Some(profile) = self.mail_profile.get() {
+                command.env("VVORKFLOW_PROFILE", profile);
+            }
             command.env("VVORKFLOW_CLI", cli);
             command.env("VVORKFLOW_SESSION", &id);
             command.env("VVORKFLOW_MAILBOX_KEY", mailbox_key.to_string());
@@ -1268,6 +1277,7 @@ impl Sessions {
                 if !writer.write(&bytes) {
                     return;
                 }
+                crate::input_trace::mark("pty", &bytes);
             }
         });
 

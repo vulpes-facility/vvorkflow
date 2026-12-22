@@ -91,12 +91,23 @@ struct State {
     /// The watched worktrees: their clients, and their watch, if the system
     /// took it.
     worktrees: HashMap<String, Watched>,
+    /// The last generation of a watch (`Watches::generation`).
+    generations: u64,
+}
+
+impl State {
+    fn next_generation(&mut self) -> u64 {
+        self.generations += 1;
+        self.generations
+    }
 }
 
 struct Watched {
     clients: BTreeSet<ClientId>,
     /// The watch of the system. Its drop ends the watch and its thread.
     _watch: Option<Arc<Mutex<RecommendedWatcher>>>,
+    /// A number that changes with each change of the worktree.
+    generation: u64,
 }
 
 /// The watches of one engine.
@@ -158,15 +169,27 @@ impl Watches {
         }
         // Another client can start the same watch in the meantime: then this
         // one ends.
+        let generation = state.next_generation();
         state
             .worktrees
             .entry(worktree)
             .or_insert(Watched {
                 clients: BTreeSet::new(),
                 _watch: watch,
+                generation,
             })
             .clients
             .insert(client);
+    }
+
+    /// A number that changes with each change of a worktree that the system
+    /// watches, and never comes again: a list of its files that the engine
+    /// made with this number is current (`crate::file_lists`). None when the
+    /// system does not watch the worktree, as no change would tell.
+    pub(crate) fn generation(&self, worktree: &str) -> Option<u64> {
+        let state = lock(&self.state);
+        let watched = state.worktrees.get(worktree)?;
+        watched._watch.as_ref().map(|_| watched.generation)
     }
 
     /// Removes a client from the watch of a worktree, and ends the watch of
@@ -215,10 +238,14 @@ impl Watches {
 /// wait for a client.
 fn deliver(state: &Mutex<State>, worktree: &str, paths: &Paths) {
     let mut state = lock(state);
-    let State { clients, worktrees } = &mut *state;
-    let Some(watched) = worktrees.get(worktree) else {
+    let generation = state.next_generation();
+    let State {
+        clients, worktrees, ..
+    } = &mut *state;
+    let Some(watched) = worktrees.get_mut(worktree) else {
         return;
     };
+    watched.generation = generation;
     for id in &watched.clients {
         if let Some(client) = clients.get_mut(id) {
             client

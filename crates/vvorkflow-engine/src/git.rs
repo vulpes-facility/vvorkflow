@@ -5,6 +5,8 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use crate::file_lists::{FileList, Process};
+
 use vvorkflow_protocol::{ChangedPath, EngineError, ErrorCode, GitStatus};
 
 // Git is a helper (crate::process): it opens no window, which would also
@@ -238,29 +240,52 @@ pub fn show(
 }
 
 /// The files of a worktree that git does not ignore: the tracked files and
-/// the untracked ones, sorted, each once.
-pub fn files(
+/// the untracked ones, sorted, each once. Git runs as the process of
+/// `process`, which a request that stops can kill: the list then fails.
+pub(crate) fn file_list(
     git_dir: &Path,
     worktree: &Path,
     include_ignored: bool,
-) -> Result<Vec<String>, EngineError> {
+    process: &Process,
+) -> Result<FileList, EngineError> {
     let mut arguments = vec!["ls-files", "-z", "--cached", "--others"];
     if !include_ignored {
         arguments.push("--exclude-standard");
     }
-    let output = run(
-        in_worktree(git_dir, worktree).args(arguments.as_slice()),
-        &arguments,
-    )?;
-    let mut files: Vec<String> = output
-        .split(|byte| *byte == 0)
-        .filter(|path| !path.is_empty())
-        .filter_map(|path| String::from_utf8(path.to_vec()).ok())
-        .collect();
-    // A file with a conflict is in the index once for each side.
-    files.sort();
-    files.dedup();
-    Ok(files)
+    let mut child = in_worktree(git_dir, worktree)
+        .args(arguments.as_slice())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| failed(format!("The engine cannot run git: {error}")))?;
+    let (output, errors) = (child.stdout.take(), child.stderr.take());
+    process.hold(child);
+    // The errors have a thread of their own, so that git never waits for
+    // the engine to read them.
+    let errors = std::thread::spawn(move || {
+        let mut text = Vec::new();
+        if let Some(mut errors) = errors {
+            let _ = errors.read_to_end(&mut text);
+        }
+        text
+    });
+    let mut bytes = Vec::new();
+    let read = output.map(|mut output| output.read_to_end(&mut bytes));
+    let errors = errors.join().unwrap_or_default();
+    let status = process
+        .release()
+        .ok_or_else(|| failed("The list of the files stopped.".to_owned()))?
+        .wait()
+        .map_err(|error| failed(format!("git {} failed: {error}", arguments.join(" "))))?;
+    if !status.success() || !matches!(read, Some(Ok(_))) {
+        return Err(failed(format!(
+            "git {} failed: {}",
+            arguments.join(" "),
+            String::from_utf8_lossy(&errors).trim()
+        )));
+    }
+    Ok(FileList::from_git(&bytes))
 }
 
 /// The changed, untracked, conflicted, and ignored paths of a worktree. Git

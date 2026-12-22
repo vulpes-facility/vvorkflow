@@ -14,6 +14,17 @@ use vvorkflow_protocol::{
     Request, SaveWorkspaceState, WorkspaceSettings, WriteWorkspace,
 };
 
+/// The paths that Quick Open lists with no text, or its error.
+fn listed(engine: &Engine, worktree: &str) -> Result<Vec<String>, vvorkflow_protocol::EngineError> {
+    let request = vvorkflow_protocol::SearchFiles {
+        worktrees: vec![worktree.to_owned()],
+        query: String::new(),
+    };
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let found = engine.search_files(&request, &stop)?;
+    Ok(found.files.into_iter().map(|file| file.path).collect())
+}
+
 /// A projects root with the projects `api` and `web`, and a folder outside
 /// it, in a temporary folder that the test keeps until it ends.
 struct Place {
@@ -461,10 +472,8 @@ fn a_remote_workspace_shares_only_its_project_paths_and_never_the_owners_drafts(
         .unwrap();
     assert!(!listing.iter().any(|e| e.name == ".vvorkflow"));
     assert!(
-        engine
-            .search_files(&root)
+        listed(engine, &root)
             .unwrap()
-            .paths
             .iter()
             .all(|p| !p.starts_with(".vvorkflow/"))
     );
