@@ -1194,3 +1194,71 @@ fn recovery_requires_the_original_address_harness_and_workspace() {
         mail.members().remove(&new);
     }
 }
+
+#[tokio::test]
+async fn a_transferred_codex_wait_cannot_displace_a_newer_turn() {
+    use codex::Event::*;
+    let old = Mail::default();
+    let (_, sender, _) = old.join("w".into(), Agent::Claude);
+    let (id, (_, key, native), _) = old.join("w".into(), Agent::Codex);
+    let turn = Uuid::new_v4();
+    let Answer::Turn(wait) = old.codex(key, native, turn, Start) else {
+        panic!()
+    };
+    let snapshot = handover::MailboxSnapshot::parse(&old.freeze().await.unwrap()).unwrap();
+    old.finish_transfer(true);
+    assert!(wait.await.is_err());
+    let new = Mail::default();
+    snapshot.restore_test_runs(&new);
+    let Answer::Turn(resumed) = new.codex(key, native, turn, Resume) else {
+        panic!()
+    };
+    data(&new, sender, send(id, "after transfer"));
+    resumed.await.unwrap();
+    assert!(new.members()[&id].signal.borrow().via_hook);
+    let next = Uuid::new_v4();
+    let Answer::Turn(wait) = new.codex(key, native, next, Start) else {
+        panic!()
+    };
+    assert!(matches!(
+        new.codex(key, native, turn, Resume),
+        Answer::Once(Value::Null)
+    ));
+    data(&new, sender, send(id, "new turn"));
+    wait.await.unwrap();
+}
+
+#[tokio::test]
+async fn a_reattached_owner_withdraws_a_notice_drained_during_the_move() {
+    use tokio_tungstenite::tungstenite::protocol::Role;
+    let mail = Mail::default();
+    let (_, sender, _) = mail.join("w".into(), Agent::Claude);
+    let (id, access, rx) = mail.join("w".into(), Agent::Codex);
+    data(&mail, sender, send(id, "before transfer"));
+    let seen = rx.borrow().batch.unwrap();
+    let Answer::Drained(mut completion, _) =
+        mail.call(access, Command::Ack(seen.to_string())).unwrap()
+    else {
+        panic!()
+    };
+    let (writer, reader) = tokio::io::duplex(1024);
+    let mut reader = WebSocketStream::from_raw_socket(reader, Role::Client, None).await;
+    let mut writer = WebSocketStream::from_raw_socket(writer, Role::Server, None).await;
+    let task = tokio::spawn(async move { stream_events(&mut writer, rx, true, Some(seen)).await });
+    let event = timeout(Duration::from_secs(2), reader.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        event,
+        Message::text(serde_json::to_string(&Response::Withdraw(access.2)).unwrap())
+    );
+    assert!(write(&mut reader, Response::Settled).await);
+    timeout(Duration::from_secs(2), completion.changed())
+        .await
+        .unwrap()
+        .unwrap();
+    mail.members().remove(&id);
+    assert_eq!(task.await.unwrap(), None);
+}

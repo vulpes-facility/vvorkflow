@@ -256,7 +256,7 @@ fn execute(command: Command, args: &[&str], input: Option<Value>) -> Value {
 }
 
 /// Waits until the engine `server` listens on `endpoint`. A hook that cannot
-/// reach the engine is silent, so a terminal is ready only then.
+/// reach the engine can time out, so a terminal is ready only then.
 async fn listening(endpoint: &Endpoint, server: &mut tokio::task::JoinHandle<Result<(), String>>) {
     let listens = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
@@ -2006,20 +2006,46 @@ async fn antigravity_qualifies_only_its_own_vv_commands() {
 // host expects, so the fixture itself checks that the hook registered the
 // agent, and fails the test with the output of the hook.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_fixture_fails_a_session_start_that_registers_no_agent() {
+async fn a_workspace_start_reports_a_missing_engine_after_the_retry_deadline() {
     let mut terminal = Terminal::new("no-engine", None).await;
     terminal.server.task.abort();
     let _ = (&mut terminal.server.task).await;
     let native = Uuid::new_v4().to_string();
-    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        terminal.hook(&native, "SessionStart");
-    }))
-    .expect_err("A SessionStart without an engine passed");
-    let message = failed.downcast_ref::<String>().map_or("", String::as_str);
+    let result = run(
+        terminal.agents(),
+        &["hook", "claude"],
+        Some(json!({"hook_event_name":"SessionStart","session_id":native})),
+    )
+    .await;
     assert!(
-        message.contains("registered no agent") && message.contains("stdout:"),
-        "{message}"
+        result.closed && result.status.is_some_and(|s| !s.success()),
+        "{result}"
     );
+    assert!(result.stdout.is_empty(), "{result}");
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("The vvorkflow engine is not available."),
+        "{result}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_workspace_start_retries_an_engine_that_is_restarting() {
+    let mut terminal = Terminal::restartable("starting").await;
+    let native = Uuid::new_v4().to_string();
+    let start = run(
+        terminal.agents(),
+        &["hook", "claude"],
+        Some(json!({"hook_event_name":"SessionStart","session_id":native})),
+    );
+    let ((), result) = tokio::join!(biased; terminal.restart(Duration::from_millis(600)), start);
+    let value = result.value();
+    assert!(
+        value["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap()
+            .starts_with("Workspace mail ID ")
+    );
+    assert!(terminal.list("CLAUDE_CODE_SESSION_ID", &native)["self"].is_string());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

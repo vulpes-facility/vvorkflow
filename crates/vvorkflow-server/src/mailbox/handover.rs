@@ -11,6 +11,7 @@ pub(super) const BUSY: &str = "Mail is moving to the new engine. Retry with the 
 #[derive(Default)]
 pub(super) struct Transfer {
     pub frozen: watch::Sender<bool>,
+    pub committed: watch::Sender<bool>,
     pub ended: Mutex<HashSet<Uuid>>,
     pub waiting: Mutex<HashSet<Uuid>>,
 }
@@ -90,6 +91,11 @@ pub(crate) struct MailboxSnapshot {
 
 const KIND: &str = "mailbox.handover.v1";
 impl MailboxSnapshot {
+    #[cfg(test)]
+    pub(super) fn restore_test_runs(self, mail: &Mail) {
+        *mail.members() = self.runs;
+    }
+
     pub(crate) fn parse(text: &str) -> Option<Self> {
         if text.len() > LIMIT {
             return None;
@@ -165,6 +171,7 @@ impl Mail {
         if commit {
             // The profile stopped its writers before it released the lock.
             // Dropping a credential here cannot remove the adopted file.
+            self.transfer.committed.send_replace(true);
             members.clear();
             *self.resumes.lock().unwrap() = Default::default();
         } else {
