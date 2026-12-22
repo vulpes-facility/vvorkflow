@@ -1,7 +1,6 @@
 import { displayPath, childPath } from '../../model/display-path'
 import { Check, ChevronDown } from 'lucide-react'
-import { keepPreviousData, useQueries } from '@tanstack/react-query'
-import { bestFiles } from '../../model/quick-open'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import type { ExplorerSource } from '../../model/explorer'
 import { localKey } from '../../model/command-input'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
@@ -186,46 +185,40 @@ function Palette({
   )
   const list = useId()
   const optionId = (index: number) => `${list}-${index}`
-  // The engine ranks the files for each text, which waits for a pause in
-  // the typing, so that fast typing does not list the worktree for each key.
-  // The list of the text before stays until the new one comes.
+  // The engine ranks the files of all the worktrees for each text, in one
+  // request, which waits for a pause in the typing, so that fast typing does
+  // not list the worktrees for each key. The list of the text before stays
+  // until the new one comes.
   const [asked, setAsked] = useState(text)
   useEffect(() => {
     if (!files) return
     const timer = setTimeout(() => setAsked(text), QUICK_OPEN_PAUSE)
     return () => clearTimeout(timer)
   }, [files, text])
-  const lists = useQueries({
-    queries: (files?.worktrees ?? []).map((worktree) => ({
-      queryKey: ['quick-open', files?.source, worktree, asked],
-      queryFn: async () => ({
-        worktree,
-        ...(await files!.list(worktree, asked)),
-      }),
-      gcTime: 0,
-      retry: false,
-      refetchOnWindowFocus: false,
-      placeholderData: keepPreviousData,
-    })),
+  const listed = useQuery({
+    queryKey: ['quick-open', files?.source, files?.worktrees, asked],
+    queryFn: () => files!.list(files!.worktrees, asked),
+    enabled: !!files,
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+    placeholderData: keepPreviousData,
   })
-  const notice = lists.some((item) => item.isPending)
-    ? 'Finding files…'
-    : (lists.find((item) => item.error)?.error?.message ?? '')
+  const notice =
+    files && listed.isPending ? 'Finding files…' : (listed.error?.message ?? '')
   const shown: (Command & { detail?: string })[] =
     'files' in source
-      ? bestFiles(lists.flatMap((item) => (item.data ? [item.data] : []))).map(
-          ({ worktree, path }) => ({
-            id: worktree + '\0' + path,
-            name: path.split('/').at(-1)!,
-            detail: displayPath(
-              childPath(
-                source.files.worktrees.length > 1 ? worktree : '',
-                path.split('/').slice(0, -1).join('/'),
-              ),
+      ? (listed.data?.files ?? []).map(({ worktree, path }) => ({
+          id: worktree + '\0' + path,
+          name: path.split('/').at(-1)!,
+          detail: displayPath(
+            childPath(
+              source.files.worktrees.length > 1 ? worktree : '',
+              path.split('/').slice(0, -1).join('/'),
             ),
-            run: () => source.files.open(worktree, path),
-          }),
-        )
+          ),
+          run: () => source.files.open(worktree, path),
+        }))
       : 'choices' in source
         ? matchChoices(source.choices.options, text).map(({ id, name }) => ({
             id,
@@ -239,9 +232,7 @@ function Palette({
   // The files of the text before can still show: Enter then waits for the
   // files of the text, and runs the first of them.
   const stale =
-    !!files &&
-    (asked !== text ||
-      lists.some((item) => item.isPending || item.isPlaceholderData))
+    !!files && (asked !== text || listed.isPending || listed.isPlaceholderData)
   const chosen = useRef(false)
   useEffect(() => {
     const command = shown[current]

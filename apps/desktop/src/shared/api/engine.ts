@@ -623,14 +623,15 @@ export function replaceMatches(edit: z.input<typeof types.replace_matches>) {
 }
 
 /**
- * The best files of an open worktree for the text of Quick Open, at most
- * 100, the best first, and stops the list before it on the connection.
+ * The best files of the open worktrees for the text of Quick Open, at most
+ * 100, the best first, each with its worktree, and stops the list before it
+ * on the connection.
  *
  * @throws {EngineRequestError} `failedPrecondition` when a newer text
  *   replaced this one.
  */
-export function searchFiles(worktree: string, query: string) {
-  return request('search.files', { worktree, query })
+export function searchFiles(worktrees: string[], query: string) {
+  return request('search.files', { worktrees, query })
 }
 
 /**

@@ -72,13 +72,13 @@ export interface ExplorerSource {
   listDirectory: (worktree: string, path: string) => Promise<DirectoryItem[]>
   replaceMatches?: import('./search').ReplaceMatches
   /**
-   * The best files of a worktree for the text of Quick Open, with the rank
-   * of each, the best first.
+   * The best files of the worktrees for the text of Quick Open, the best
+   * first, each with its worktree.
    */
   searchFiles?: (
-    worktree: string,
+    worktrees: string[],
     query: string,
-  ) => Promise<{ files: { path: string; score: number }[] }>
+  ) => Promise<{ files: { worktree: string; path: string }[] }>
   readStatus: (worktree: string) => Promise<ChangedItem[]>
   /**
    * Finds a text in the files of a worktree that git does not ignore, and

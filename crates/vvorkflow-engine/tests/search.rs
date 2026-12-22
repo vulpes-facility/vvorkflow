@@ -81,7 +81,7 @@ fn search(engine: &Engine, worktree: &str, query: &str) -> Found {
 /// The paths that Quick Open lists for `query`, the best first.
 fn quick_open(engine: &Engine, worktree: &str, query: &str) -> Vec<String> {
     let request = SearchFiles {
-        worktree: worktree.to_owned(),
+        worktrees: vec![worktree.to_owned()],
         query: query.to_owned(),
     };
     let found = engine
@@ -289,7 +289,7 @@ fn quick_open_ranks_in_the_engine_and_a_listed_file_that_is_gone_gives_its_place
     assert_eq!(quick_open(&engine, &worktree, "zzz"), Vec::<String>::new());
     // A newer text stops the list.
     let request = SearchFiles {
-        worktree: worktree.clone(),
+        worktrees: vec![worktree.clone()],
         query: "main".into(),
     };
     let stopped = engine.search_files(&request, &AtomicBool::new(true));
@@ -298,12 +298,54 @@ fn quick_open_ranks_in_the_engine_and_a_listed_file_that_is_gone_gives_its_place
         vvorkflow_protocol::ErrorCode::FailedPrecondition
     );
     let long = SearchFiles {
-        worktree,
+        worktrees: vec![worktree],
         query: "a".repeat(1_001),
     };
     let refused = engine.search_files(&long, &AtomicBool::new(false));
     assert_eq!(
         refused.unwrap_err().code,
         vvorkflow_protocol::ErrorCode::InvalidArgument
+    );
+}
+
+#[test]
+fn quick_open_ranks_the_files_of_each_worktree_in_one_list() {
+    let base = tempfile::tempdir().unwrap();
+    let engine = Engine::new(&std::env::temp_dir().canonicalize().unwrap()).unwrap();
+    let mut worktrees = Vec::new();
+    for (name, filler) in [("a", 1_000), ("b", 0)] {
+        let root = base.path().join(name);
+        std::fs::create_dir_all(root.join("fill")).unwrap();
+        std::fs::write(root.join("needle.txt"), "").unwrap();
+        for n in 0..filler {
+            std::fs::write(root.join(format!("fill/{n}.txt")), "").unwrap();
+        }
+        let worktree = root.canonicalize().unwrap().to_string_lossy().into_owned();
+        engine
+            .open_folder(OpenFolder {
+                path: worktree.clone(),
+                ..Default::default()
+            })
+            .unwrap();
+        worktrees.push(worktree);
+    }
+    let request = SearchFiles {
+        worktrees: worktrees.clone(),
+        query: "needle".into(),
+    };
+    let found = engine
+        .search_files(&request, &AtomicBool::new(false))
+        .unwrap();
+    let found: Vec<(&str, &str)> = found
+        .files
+        .iter()
+        .map(|file| (file.worktree.as_str(), file.path.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (worktrees[0].as_str(), "needle.txt"),
+            (worktrees[1].as_str(), "needle.txt")
+        ]
     );
 }

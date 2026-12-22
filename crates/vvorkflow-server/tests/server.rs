@@ -1211,7 +1211,7 @@ async fn a_search_answers_in_pages_and_a_new_search_stops_the_one_before() {
 
     // Quick Open ranks the files in the engine: the name first, then the
     // shorter path.
-    let list = json!({"id": 80, "method": "search.files", "params": {"worktree": worktree, "query": "F29"}});
+    let list = json!({"id": 80, "method": "search.files", "params": {"worktrees": [worktree], "query": "F29"}});
     send(&mut socket, list).await;
     let listed = answer_of(&mut socket, 80, &mut others).await;
     let files = listed["result"]["files"].as_array().unwrap();
@@ -1250,6 +1250,46 @@ async fn a_search_answers_in_pages_and_a_new_search_stops_the_one_before() {
     )
     .await;
     assert_eq!(answer_of(&mut socket, 99, &mut others).await["id"], 99);
+    server.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn quick_open_lists_the_files_of_each_worktree_in_one_answer() {
+    let place = place();
+    let server = start(&place, limits());
+    let mut socket = connect(&place.endpoint).await;
+    hello(&mut socket, PROTOCOL_VERSION).await;
+    let mut worktrees = Vec::new();
+    for (id, name, filler) in [(2, "a", 1_000), (3, "b", 0)] {
+        let folder = place.root.join(name);
+        std::fs::create_dir_all(folder.join("fill")).unwrap();
+        std::fs::write(folder.join("needle.txt"), "").unwrap();
+        for n in 0..filler {
+            std::fs::write(folder.join(format!("fill/{n}.txt")), "").unwrap();
+        }
+        let worktree = folder.to_string_lossy().into_owned();
+        let open = json!({"id": id, "method": "folder.open", "params": {"path": worktree}});
+        send(&mut socket, open).await;
+        assert_eq!(receive(&mut socket).await.unwrap()["id"], id);
+        worktrees.push(worktree);
+    }
+    let list = json!({"id": 4, "method": "search.files", "params": {"worktrees": worktrees, "query": "needle"}});
+    send(&mut socket, list).await;
+    let listed = receive(&mut socket).await.unwrap();
+    assert_eq!(
+        listed["result"]["files"],
+        json!([
+            {"worktree": worktrees[0], "path": "needle.txt", "score": 1},
+            {"worktree": worktrees[1], "path": "needle.txt", "score": 1},
+        ]),
+        "{listed}"
+    );
+    send(
+        &mut socket,
+        json!({"id": 99, "method": "shutdown", "params": {}}),
+    )
+    .await;
+    assert_eq!(receive(&mut socket).await.unwrap()["id"], 99);
     server.await.unwrap().unwrap();
 }
 

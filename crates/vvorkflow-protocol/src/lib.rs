@@ -153,7 +153,7 @@ pub enum Request {
     /// 15.
     #[serde(rename = "search.cancel")]
     CancelSearch(SearchRef),
-    /// Answers the best files of a worktree for the text of Quick Open, a
+    /// Answers the best files of the worktrees for the text of Quick Open, a
     /// [`FileMatches`], and stops the list before it on the connection.
     #[serde(rename = "search.files")]
     SearchFiles(SearchFiles),
@@ -1557,19 +1557,20 @@ pub struct SearchResult {
     pub truncated: bool,
 }
 
-/// The text of Quick Open in one open worktree.
+/// The text of Quick Open in the open worktrees of a workspace.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchFiles {
-    /// The absolute path of the worktree, as `folder.open` answered it.
-    pub worktree: String,
+    /// The absolute path of each worktree, as `folder.open` answered it.
+    /// Since protocol 15.
+    pub worktrees: Vec<String>,
     /// At most 1,000 characters. An empty text lists the shortest paths.
     /// Since protocol 15.
     #[serde(default)]
     pub query: String,
 }
 
-/// The best files of a worktree for the text of Quick Open, at most 100,
+/// The best files of the worktrees for the text of Quick Open, at most 100,
 /// the best first. Since protocol 15.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -1581,12 +1582,15 @@ pub struct FileMatches {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FileMatch {
+    /// The worktree of the file, as the request named it.
+    pub worktree: String,
     /// The file, relative to the worktree, with `/` between the names.
     pub path: String,
     /// The rank of the match, the lowest first: 0 for the name, 1 for the
     /// start of the name, 2 for a part of the name, 3 for a part of the
     /// path, and 4 and more for the letters of the text in order in the
-    /// path. Between equal ranks, the shorter path comes first.
+    /// path. Between equal ranks, the shorter path comes first, then the
+    /// worktree that the request named first, then the earlier path.
     pub score: u32,
 }
 

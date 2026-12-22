@@ -17,7 +17,7 @@ use vvorkflow_protocol::{
 /// The paths that Quick Open lists with no text, or its error.
 fn listed(engine: &Engine, worktree: &str) -> Result<Vec<String>, vvorkflow_protocol::EngineError> {
     let request = vvorkflow_protocol::SearchFiles {
-        worktree: worktree.to_owned(),
+        worktrees: vec![worktree.to_owned()],
         query: String::new(),
     };
     let stop = std::sync::atomic::AtomicBool::new(false);

@@ -220,23 +220,17 @@ export function sampleRepositories(
  * until they read again.
  */
 /**
- * The sample files for Quick Open: those that have the letters of the text
- * in order, in the order of the tree. The engine ranks them for the app.
+ * Whether a sample file has the letters of the text of Quick Open in order.
+ * The engine ranks the files for the app.
  */
-function filterFiles(paths: string[], query: string) {
-  const letters = query.trim().toLowerCase()
-  return paths
-    .filter((path) => {
-      let at = 0
-      for (const letter of letters) {
-        at = path.toLowerCase().indexOf(letter, at)
-        if (at < 0) return false
-        at += letter.length
-      }
-      return true
-    })
-    .slice(0, 100)
-    .map((path) => ({ path, score: 0 }))
+function hasLetters(path: string, query: string) {
+  let at = 0
+  for (const letter of query.trim().toLowerCase()) {
+    at = path.toLowerCase().indexOf(letter, at)
+    if (at < 0) return false
+    at += letter.length
+  }
+  return true
 }
 
 export function sampleSource(
@@ -350,8 +344,18 @@ export function sampleSource(
     id: 'sample',
     searchFiles:
       read &&
-      (async (path, query) => ({
-        files: filterFiles(filesOf(worktree(path)?.children ?? []), query),
+      (async (paths, query) => ({
+        files: paths
+          .flatMap((path) =>
+            filesOf(worktree(path)?.children ?? []).map((file) => ({
+              worktree: path,
+              path: file,
+            })),
+          )
+          .filter(({ path }) => hasLetters(path, query))
+          // The shorter paths first, as most of the best ones are.
+          .sort((a, b) => a.path.length - b.path.length)
+          .slice(0, 100),
       })),
     replaceMatches:
       read &&

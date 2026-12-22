@@ -291,6 +291,13 @@ impl Engine {
                 ));
             }
             Request::OpenFolder(open) => return self.check_remote_workspace(&open.path),
+            Request::SearchFiles(files) => {
+                for worktree in &files.worktrees {
+                    let root = self.root(worktree)?;
+                    self.remote_project(&root.path, worktree)?;
+                }
+                return Ok(());
+            }
             Request::ListDirectory(ListDirectory { worktree, .. })
             | Request::GitState(WorktreeRef { worktree })
             | Request::GitHistory(vvorkflow_protocol::GitHistory { worktree, .. })
@@ -312,7 +319,6 @@ impl Engine {
                 search: SearchText { worktree, .. },
                 ..
             })
-            | Request::SearchFiles(vvorkflow_protocol::SearchFiles { worktree, .. })
             | Request::SearchText(SearchText { worktree, .. })
             | Request::WatchWorktree(WorktreeRef { worktree })
             | Request::UnwatchWorktree(WorktreeRef { worktree })
@@ -1026,13 +1032,11 @@ impl Engine {
         Ok(changed)
     }
 
-    /// The best files of an opened worktree for the text of Quick Open, at
-    /// most 100, the best first ([`quick_open::best`]), from the files of the
-    /// search, with no limit of files. Git also lists files that are gone,
-    /// links and submodules: the engine checks only the best files, through
-    /// the handle of the root, and a file that is not a regular file gives
-    /// its place to the next one. Refuses a text of more than 1,000
-    /// characters (`invalidArgument`), and a worktree that is not open
+    /// The best files of the opened worktrees for the text of Quick Open,
+    /// at most 100, the best first ([`quick_open::best`], then
+    /// [`quick_open::merge`]), from the files of the search, with no limit of
+    /// files. Refuses a text of more than 1,000 characters
+    /// (`invalidArgument`), and a worktree that is not open
     /// (`permissionDenied`); stops when `stop` is set (`failedPrecondition`).
     pub fn search_files(
         &self,
@@ -1045,47 +1049,60 @@ impl Engine {
                 "The text of Quick Open has at most 1,000 characters.".to_owned(),
             ));
         }
-        let root = self.root(&request.worktree)?;
         let needle = quick_open::needle(&request.query);
-        let options = SearchText::default();
-        let files = match root.git_dir {
-            Some(_) => {
-                let paths: Vec<String> = self.candidates(&root, &options, stop)?.collect();
-                let mut left_out = std::collections::HashSet::new();
-                loop {
-                    let rest = paths.iter().filter(|path| !left_out.contains(*path));
-                    let best = quick_open::best(&needle, rest.cloned(), quick_open::SHOWN, stop);
-                    let before = left_out.len();
-                    for found in &best {
-                        let regular = files::file_path(&found.path).is_ok_and(|path| {
-                            root.dir
-                                .symlink_metadata(path)
-                                .is_ok_and(|metadata| metadata.is_file())
-                        });
-                        if !regular {
-                            left_out.insert(found.path.clone());
-                        }
-                    }
-                    if left_out.len() == before {
-                        break best;
-                    }
-                }
-            }
-            // A plain folder gives only regular files.
-            None => quick_open::best(
-                &needle,
-                self.candidates(&root, &options, stop)?,
-                quick_open::SHOWN,
-                stop,
-            ),
-        };
+        let mut lists = Vec::with_capacity(request.worktrees.len());
+        for worktree in &request.worktrees {
+            lists.push(self.best_files(worktree, &needle, stop)?);
+        }
         if stop.load(std::sync::atomic::Ordering::Relaxed) {
             return Err(error(
                 ErrorCode::FailedPrecondition,
                 "A newer text of Quick Open replaced this one.".to_owned(),
             ));
         }
-        Ok(vvorkflow_protocol::FileMatches { files })
+        Ok(vvorkflow_protocol::FileMatches {
+            files: quick_open::merge(lists),
+        })
+    }
+
+    /// The best files of one worktree for Quick Open. Git also lists files
+    /// that are gone, links and submodules: the engine checks only the best
+    /// files, through the handle of the root, and a file that is not a
+    /// regular file gives its place to the next one.
+    fn best_files(
+        &self,
+        worktree: &str,
+        needle: &str,
+        stop: &AtomicBool,
+    ) -> Result<Vec<vvorkflow_protocol::FileMatch>, EngineError> {
+        let root = self.root(worktree)?;
+        let options = SearchText::default();
+        let shown = quick_open::SHOWN;
+        let paths = self.candidates(&root, &options, stop)?;
+        if root.git_dir.is_none() {
+            // A plain folder gives only regular files.
+            return Ok(quick_open::best(needle, worktree, paths, shown, stop));
+        }
+        let paths: Vec<String> = paths.collect();
+        let mut left_out = std::collections::HashSet::new();
+        loop {
+            let rest = paths.iter().filter(|path| !left_out.contains(*path));
+            let found = quick_open::best(needle, worktree, rest.cloned(), shown, stop);
+            let before = left_out.len();
+            for file in &found {
+                let regular = files::file_path(&file.path).is_ok_and(|path| {
+                    root.dir
+                        .symlink_metadata(path)
+                        .is_ok_and(|metadata| metadata.is_file())
+                });
+                if !regular {
+                    left_out.insert(file.path.clone());
+                }
+            }
+            if left_out.len() == before {
+                return Ok(found);
+            }
+        }
     }
 
     /// The files of a worktree for the search, in a fixed order: those that
@@ -1111,6 +1128,10 @@ impl Engine {
                     ));
                 }
                 let mut files = git::files(git_dir, &root.path, options.include_ignored)?;
+                // A stop during the listing ends the list before the rest.
+                if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    return Ok(Box::new(std::iter::empty()));
+                }
                 files.retain(|name| root.shows_git_path(name) && filter.accepts(name));
                 Box::new(files.into_iter())
             }
@@ -1698,5 +1719,46 @@ pub(crate) fn io_error(error: std::io::Error, path: &str) -> EngineError {
             format!("The engine cannot read {path} from the open folder."),
         ),
         _ => self::error(ErrorCode::FailedPrecondition, format!("{path}: {error}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A stop that comes while git lists the files ends the list when git
+    /// returns, before the filter, the rank or the reads of the files.
+    #[test]
+    fn a_stop_during_the_git_listing_ends_the_list_when_git_returns() {
+        let base = tempfile::tempdir().unwrap();
+        let folder = base.path().join("app");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("a.txt"), "a\n").unwrap();
+        let status = std::process::Command::new("git")
+            .current_dir(&folder)
+            .args(["init", "-q"])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let worktree = folder
+            .canonicalize()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let engine = Engine::new(&std::env::temp_dir().canonicalize().unwrap()).unwrap();
+        engine
+            .open_folder(OpenFolder {
+                path: worktree.clone(),
+                ..Default::default()
+            })
+            .unwrap();
+        let root = engine.root(&worktree).unwrap();
+        let listed = |stop: bool| {
+            let stop = AtomicBool::new(stop);
+            let paths = engine.candidates(&root, &SearchText::default(), &stop);
+            paths.unwrap().collect::<Vec<_>>()
+        };
+        assert_eq!(listed(false), ["a.txt"]);
+        assert!(listed(true).is_empty());
     }
 }

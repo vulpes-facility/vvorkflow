@@ -45,17 +45,16 @@
    Regex replacements accept capture references such as `$1`.
    Each file is a separate write.
    A failure leaves successful writes in place and the app reports the skipped files.
-7. Quick Open lists the best files of each open worktree for its text, with the request `search.files {worktree, query}`.\
-   Its answer is `{files}`: at most 100 files, the best first, each with `{path, score}`.\
-   The engine ranks each file of the search, as rule 3 gives them, with no limit of files.\
+7. Quick Open lists the best files of the open worktrees of the workspace for its text, with one request, `search.files {worktrees, query}`.\
+   Its answer is `{files}`: at most 100 files of all the worktrees, the best first, each with `{worktree, path, score}`.\
+   The engine ranks each file of the search of each worktree, as rule 3 gives them, with no limit of files.\
    The score is 0 for the name, 1 for the start of the name, 2 for a part of the name, 3 for a part of the path, and 4 and the place after the last letter, in UTF-16 code units, for the letters of the text in order in the path.\
    The engine compares in lower case, with `/` for `\`, and with no space at the ends of the text, and leaves out a path that does not have the letters of the text in order.\
-   Between equal scores, the shorter path comes first, then the earlier path.\
-   The engine keeps only the best files, in a bounded heap, and checks only those through the handle of the root: a listed file that is gone or is not a regular file gives its place to the next one.\
+   Between equal scores, the shorter path comes first, then the worktree that the request names first, then the earlier path.\
+   The engine keeps only the best files of each worktree, in a bounded heap, and checks only those through the handle of the root: a listed file that is gone or is not a regular file gives its place to the next one.\
    A new `search.files` on the connection stops the list before it, which the engine then refuses (`failedPrecondition`).\
-   The web UI asks again for each text after a pause of 50 ms in the typing, so fast typing does not list the worktree for each key.\
-   It keeps the list of the text before until the new one comes, and Enter then waits for the list of the text and opens its first file.\
-   It merges the lists of the worktrees by score, then by the shorter path.
+   The web UI asks again for each text after a pause of 50 ms in the typing, so fast typing does not list the worktrees for each key.\
+   It keeps the list of the text before until the new one comes, and Enter then waits for the list of the text and opens its first file.
 
 ## Source Control
 

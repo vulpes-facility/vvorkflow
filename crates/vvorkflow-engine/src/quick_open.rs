@@ -57,10 +57,12 @@ struct Ranked {
     path: String,
 }
 
-/// The best `count` of `paths` for `needle`, the best first: a lower score,
-/// then a shorter path, then the earlier path. Stops when `stop` is set.
+/// The best `count` of `paths` of `worktree` for `needle`, the best first:
+/// a lower score, then a shorter path, then the earlier path. Stops when
+/// `stop` is set.
 pub fn best(
     needle: &str,
+    worktree: &str,
     paths: impl Iterator<Item = String>,
     count: usize,
     stop: &AtomicBool,
@@ -89,10 +91,22 @@ pub fn best(
     heap.into_sorted_vec()
         .into_iter()
         .map(|ranked| FileMatch {
+            worktree: worktree.to_owned(),
             path: ranked.path,
             score: ranked.score,
         })
         .collect()
+}
+
+/// The best [`SHOWN`] files of the lists of the worktrees, each list the best
+/// first: a lower score, then a shorter path, then the earlier worktree, then
+/// the earlier path.
+pub fn merge(lists: Vec<Vec<FileMatch>>) -> Vec<FileMatch> {
+    let mut files: Vec<FileMatch> = lists.into_iter().flatten().collect();
+    // A stable sort keeps the order of the worktrees and of their paths.
+    files.sort_by_key(|file| (file.score, units(&file.path)));
+    files.truncate(SHOWN);
+    files
 }
 
 #[cfg(test)]
@@ -118,13 +132,14 @@ mod tests {
     fn the_best_paths_keep_a_bounded_heap_and_find_a_path_past_any_count() {
         let stop = AtomicBool::new(false);
         let paths = (0..30_000).map(|n| format!("tree/file-{n:05}.txt"));
-        let found = best(&needle("file-25000"), paths, SHOWN, &stop);
+        let found = best(&needle("file-25000"), "/w", paths, SHOWN, &stop);
         assert_eq!(found[0].path, "tree/file-25000.txt");
         assert_eq!(found[0].score, 1);
         // A tie goes to the shorter path, then to the earlier one.
         let paths = ["b/long-name.md", "a/name.md", "c/name.md", "name.md.bak"];
         let found = best(
             &needle("name.md"),
+            "/w",
             paths.map(String::from).into_iter(),
             3,
             &stop,
@@ -136,6 +151,38 @@ mod tests {
         );
         stop.store(true, Ordering::Relaxed);
         let paths = (0..10).map(|n| format!("{n}"));
-        assert!(best("", paths, SHOWN, &stop).is_empty());
+        assert!(best("", "/w", paths, SHOWN, &stop).is_empty());
+    }
+
+    #[test]
+    fn the_worktrees_merge_by_score_then_length_then_their_order() {
+        let stop = AtomicBool::new(false);
+        let list = |worktree: &str, paths: &[&str]| {
+            let paths = paths.iter().map(|path| path.to_string());
+            best(&needle("main.rs"), worktree, paths, SHOWN, &stop)
+        };
+        let merged = merge(vec![
+            list("/a", &["src/main.rs", "main.rs.bak"]),
+            list("/b", &["main.rs", "lib/main.rs"]),
+        ]);
+        let merged: Vec<_> = merged
+            .iter()
+            .map(|file| format!("{}:{}", file.worktree, file.path))
+            .collect();
+        assert_eq!(
+            merged,
+            [
+                "/b:main.rs",
+                "/a:src/main.rs",
+                "/b:lib/main.rs",
+                "/a:main.rs.bak"
+            ]
+        );
+        let many: Vec<String> = (0..150).map(|n| format!("main.rs/{n}")).collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        assert_eq!(
+            merge(vec![list("/a", &many), list("/b", &many)]).len(),
+            SHOWN
+        );
     }
 }
