@@ -386,10 +386,14 @@ await scenario('S5 large folder', 25, async () => {
   const add = (metric: string, value: number) =>
     (metrics[metric] ??= []).push(value)
   const notes: string[] = []
+  const searches: Span[] = []
   for (let rep = 0; rep < 6; rep++) {
     const values: Record<string, number> = {}
-    await withApp(profile(), async ({ cdp }) => {
+    const own = profile()
+    await withApp(own, async (started) => {
+      const { cdp } = started
       values['explorer.open'] = await openProject(cdp, LARGE, WIDE)
+      track(started, own.base)
       let at = now()
       // The row in the tree item takes the click, as under a pointer.
       await click(cdp, `(${withText(TREE_ITEM, WIDE)}).firstElementChild`)
@@ -451,6 +455,8 @@ await scenario('S5 large folder', 25, async () => {
           cdp,
           `[...document.querySelectorAll('p[role="status"]')].some((p) => /results? in [\\d,]+ files?/.test(p.textContent))`,
         )) - at
+      // The processor time of the search, after the warm-up.
+      if (rep > 0) searches.push(processes.span(at, now()))
       if (rep === 0)
         notes.push(
           `search: ${await cdp.evaluate<string>(`[...document.querySelectorAll('p[role="status"]')].map((p) => p.textContent).join(' ')`)}`,
@@ -482,6 +488,7 @@ await scenario('S5 large folder', 25, async () => {
       notes: notes.join(' ') || undefined,
     })
   }
+  recordSpan('S5', 'search', searches, true)
 })
 
 // S3: the memory with the large folder and five terminals, and after.
@@ -887,15 +894,16 @@ await scenario('S4 terminal output', 30, async () => {
   await withApp(own, async (started) => {
     await openProject(started.cdp, SMALL, 'notes.md')
     track(started, own.base)
-    // The yielding generator and the keys straight to the engine tell
-    // whether the generator or the path of the page holds the keys.
+    // The keys go to a generator that yields, as a TUI does, so that S4b
+    // measures the terminal. The blocking generator, which holds the keys
+    // itself, and the keys straight to the engine are for comparison.
     for (const [variant, keys, mode] of [
       ['ascii', 'none', 'block'],
       ['ansi', 'none', 'block'],
-      ['ascii with keys', 'ascii', 'block'],
-      ['ascii with Korean IME', 'ime', 'block'],
-      ['ascii with keys, yielding generator', 'ascii', 'yield'],
-      ['ascii with keys to the engine', 'direct', 'block'],
+      ['ascii with keys', 'ascii', 'yield'],
+      ['ascii with Korean IME', 'ime', 'yield'],
+      ['ascii with keys, blocking generator', 'ascii', 'block'],
+      ['ascii with keys to the engine', 'direct', 'yield'],
     ] as const) {
       const throughput: number[] = []
       const spanList: Span[] = []
