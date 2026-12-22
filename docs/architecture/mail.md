@@ -34,7 +34,10 @@ See the [README](../../README.md#install-the-pager-plugin) for installation and 
    The CLI MUST keep debug and release profiles separate.\
    A standalone engine or an explicit listener uses `standalone-<engine>` as its own profile.
    The CLI connects through `/mailbox/v1` on the same user's local endpoint on the engine host.
-   A connection through the remote TCP listener cannot use it.
+   A connection through the remote TCP listener cannot use it.\
+   Each version MUST keep the existing requests and replies of `/mailbox/v1` compatible with earlier versions.\
+   If the primary closes the connection for an unknown request, the CLI reports the closed mailbox.\
+   It MUST NOT send a different command or try an earlier engine.
 2. The CLI captures its Unix session leader or Windows console processes before it starts the registration owner.\
    On macOS and Linux, Claude Code starts a new session for each hook and tool shell.\
    For Claude Code on these systems, the CLI also reads the session ID of the parent of its session leader.\

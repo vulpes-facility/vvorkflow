@@ -35,7 +35,7 @@ impl Profile {
 
     // No file operation can cross the release of the primary lock.
     pub(crate) fn writing(&self) -> std::io::Result<std::sync::RwLockReadGuard<'_, ()>> {
-        let writer = self.files.read().unwrap();
+        let writer = self.files.read().unwrap_or_else(|p| p.into_inner());
         self.active()
             .then_some(writer)
             .ok_or(std::io::ErrorKind::PermissionDenied.into())
@@ -171,10 +171,13 @@ impl Manager {
         {
             return Err(SECONDARY.into());
         }
-        let _files = profile
-            .files
-            .try_write()
-            .map_err(|_| "A mail credential is still in use.")?;
+        let _files = match profile.files.try_write() {
+            Ok(guard) => guard,
+            Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                return Err("A mail credential is still in use.".into());
+            }
+        };
         // Remove the unconfirmed grants while this engine holds the lock, so
         // the next owner never loads them.
         self.revoke_unconfirmed(direct.as_ref())?;
