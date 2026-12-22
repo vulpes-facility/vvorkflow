@@ -424,7 +424,9 @@ export function useEngineWorkspace(
     if (!current && reopenError)
       return {
         message: reopenError,
-        retry: () => void reopenLast(() => true),
+        // A late answer never replaces a workspace that the user opened
+        // since, and a second Retry before the answer opens nothing more.
+        retry: () => void reopenLast(switcher.hold()),
         dismiss: () => setReopenError(undefined),
       }
   }

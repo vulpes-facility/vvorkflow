@@ -67,10 +67,12 @@ export class FakeEngine {
   readonly focused: string[] = []
   /** The paths that the next dialogs of the app pick, in order. */
   readonly picks: string[] = []
-  /** Each `session.create` waits for it, when the test sets it. */
-  hold?: Promise<void>
+  /** The promise that the answer of each method waits for, when the test sets one. */
+  readonly holds = new Map<string, Promise<void>>()
   /** The refusal of each method of the engine that the test sets. */
   readonly refusals = new Map<string, FakeRefusal>()
+  /** The methods of the engine in the order of their answers. */
+  readonly answered: string[] = []
   /** The number of sessions that `session.create` started. */
   created = 0
   /** The folders of the projects root. */
@@ -198,7 +200,6 @@ export class FakeEngine {
           { name: 'zsh', program: '/bin/zsh', arguments: [], default: true },
         ]
       case 'session.create': {
-        await this.hold
         const info: FakeSession = {
           id: `session-${this.next}`,
           title: `T${this.next++}`,
@@ -240,7 +241,16 @@ export class FakeEngine {
           method: string
           params: Record<string, unknown>
         }
-        return this.request(method, params)
+        // The engine acts at once, and a hold makes only its answer late.
+        const answer = this.request(method, params)
+        // A refusal waits for the hold too, with no unhandled rejection.
+        answer.catch(() => {})
+        await this.holds.get(method)
+        try {
+          return await answer
+        } finally {
+          this.answered.push(method)
+        }
       }
       case 'stream':
       case 'ack':
