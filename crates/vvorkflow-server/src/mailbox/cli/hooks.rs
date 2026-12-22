@@ -1,6 +1,7 @@
 //! The owner holds the registration socket until the run, terminal or engine
 //! ends. A Codex turn hook can also hold a single background wait.
 use super::*;
+mod prompts;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use std::io::{BufRead, BufReader, Read};
 
@@ -425,7 +426,7 @@ pub(super) async fn hook(name: &str, parent: Option<&str>) -> Result<(), String>
     if event.as_str() != Some("SessionStart") && registration::key(agent, native).is_err() {
         return Ok(());
     }
-    if agent == Agent::Agy && event == "PreToolUse" {
+    if agent == Agent::Agy && event == "PreToolUse" && input["toolCall"]["name"] == "run_command" {
         if let Some(output) = agy_command(&input, native) {
             println!("{output}");
         }
@@ -455,6 +456,7 @@ pub(super) async fn hook(name: &str, parent: Option<&str>) -> Result<(), String>
                 }
                 Err(reason) => return Err(reason),
             };
+            prompts::update(agent, native, "SessionStart", &input).await;
             if agent == Agent::Agy {
                 let notice = format!(
                     "Workspace mail ID {id}. {WAIT} Use one direct vv command per run_command."
@@ -490,6 +492,7 @@ pub(super) async fn hook(name: &str, parent: Option<&str>) -> Result<(), String>
                 }
             }
         }
+        Some(name) if agent != Agent::Codex => prompts::update(agent, native, name, &input).await,
         _ => return Err("Unsupported mailbox hook.".into()),
     }
     Ok(())

@@ -2696,3 +2696,141 @@ fn the_monitor_command_stays_silent_without_a_workspace_terminal() {
     );
     assert_eq!(output, "");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_claude_question_and_permission_defer_the_monitor_together() {
+    let t = Terminal::new("claude-holds", None).await;
+    let (native, sender) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
+    t.hook(&native, "SessionStart");
+    register_sender(&t, &sender);
+    let mut monitor = Monitor::of(&t, &native);
+    let hook = |event: &str, name: &str| {
+        t.hook_input(json!({
+            "session_id":native, "hook_event_name":event,"tool_name":name,
+            "tool_use_id":"call", "tool_input":{}, "prompt":"vvorkflow: new mail."
+        }))
+    };
+    hook("PreToolUse", "AskUserQuestion");
+    hook("PermissionRequest", "Bash");
+    mail(&t, &sender, &native);
+    hook("UserPromptSubmit", "");
+    hook("PostToolUseFailure", "AskUserQuestion");
+    monitor.runs(0, "permission still open").await;
+    hook("PostToolUse", "Bash");
+    monitor.notified(1).await;
+    hook("Stop", "");
+    monitor.runs(1, "repeated clear").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_antigravity_question_defers_event_listen_until_its_own_end() {
+    let t = Terminal::new("agy-holds", None).await;
+    let (native, from) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
+    agy_hook(
+        &t,
+        json!({"hookEventName":"SessionStart","conversationId":native}),
+    );
+    register_sender(&t, &from);
+    let cli = || {
+        let mut c = t.cli();
+        c.args(["--session", "agy", &native]);
+        c
+    };
+    let address = execute(cli(), &["agent", "whoami"], None)["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let mut command = cli();
+    command.args(["event", "listen"]);
+    let mut listener = Monitor::start(command);
+    let hook = |event: &str, id: &str| {
+        agy_hook(
+            &t,
+            json!({
+                "hookEventName":event, "conversationId":native,
+                "toolCall":{"id":id,"name":"ask_question"}
+            }),
+        )
+    };
+    hook("PreToolUse", "first");
+    execute(
+        sender(&t, &from, "dm"),
+        &["send", &address, "waiting"],
+        None,
+    );
+    hook("PostToolUse", "other");
+    listener.runs(0, "another tool ended").await;
+    hook("PostToolUse", "first");
+    listener.notified(1).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn optional_prompt_hooks_succeed_with_a_stale_registration_or_no_engine() {
+    let mut t = Terminal::restartable("prompt-outage").await;
+    let native = Uuid::new_v4().to_string();
+    t.hook(&native, "SessionStart");
+    let file = std::fs::read_dir(t.endpoint.folder())
+        .unwrap()
+        .flatten()
+        .find(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .contains("-mail-Claude-")
+        })
+        .unwrap()
+        .path();
+    // Model a credential left behind by a previous engine.
+    t.restart(Duration::from_millis(100)).await;
+    for offline in [false, true] {
+        if offline {
+            t.server.stop();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        std::fs::write(&file, Uuid::new_v4().as_bytes()).unwrap();
+        for event in [
+            "PreToolUse",
+            "PermissionRequest",
+            "PostToolUse",
+            "UserPromptSubmit",
+            "Stop",
+        ] {
+            assert!(t.hook_input(json!({"session_id":native, "hook_event_name":event, "tool_name":"AskUserQuestion", "tool_use_id":"call"})).is_null());
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn optional_hooks_are_silent_when_an_older_cli_rejects_the_event() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let cli = dir.path().join("old cli");
+    std::fs::write(
+        &cli,
+        "#!/bin/sh\ntouch called\necho 'Unsupported mailbox hook.' >&2\nexit 1\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let claude: Value = serde_json::from_str(include_str!("../mail/claude.json")).unwrap();
+    let agy: Value = serde_json::from_str(include_str!("../mail/hooks.json")).unwrap();
+    assert!(claude["hooks"].get("Notification").is_none());
+    for handler in [
+        &claude["hooks"]["PermissionRequest"][0]["hooks"][0],
+        &agy["vpager"]["PostToolUse"][0]["hooks"][0],
+        &agy["vpager"]["Stop"][0],
+    ] {
+        let output = Command::new("/bin/sh")
+            .current_dir(dir.path())
+            .env("VVORKFLOW_SESSION", "terminal")
+            .env("VVORKFLOW_CLI", &cli)
+            .args(["-c", handler["command"].as_str().unwrap()])
+            .output()
+            .unwrap();
+        std::fs::remove_file(dir.path().join("called")).unwrap();
+        assert!(
+            output.status.success() && output.stdout.is_empty() && output.stderr.is_empty(),
+            "{output:?}"
+        );
+    }
+}
