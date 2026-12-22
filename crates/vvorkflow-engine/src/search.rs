@@ -29,6 +29,11 @@ fn readers(cores: usize) -> usize {
     (cores / 2).clamp(1, READERS)
 }
 
+/// The readers of a search on this computer.
+pub(crate) fn reader_count() -> usize {
+    readers(std::thread::available_parallelism().map_or(1, |cores| cores.get()))
+}
+
 /// The files that the readers of a search read ahead of the file that the
 /// matcher takes next, so that at most that many texts wait in memory.
 const AHEAD: usize = 16;
@@ -261,8 +266,7 @@ pub fn in_order<R, F>(
                 }
             }
         });
-        let cores = std::thread::available_parallelism().map_or(1, |cores| cores.get());
-        for _ in 0..readers(cores) {
+        for _ in 0..reader_count() {
             let (done, queue, reader) = (done.clone(), &queue, &reader);
             scope.spawn(move || {
                 let mut read = reader();
