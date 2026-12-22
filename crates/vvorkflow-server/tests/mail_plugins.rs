@@ -2403,6 +2403,41 @@ async fn a_resume_takes_over_the_mail_monitor_without_a_session_end_and_back() {
         .await;
 }
 
+// A run that ends while the monitor follows another one forgets its notice:
+// when its conversation resumes, the new run announces its mail, also the
+// mail that came while the monitor followed the other run.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_resumed_run_announces_the_mail_of_its_conversation_after_an_end_elsewhere() {
+    let terminal = Terminal::new("resume-new-run", None).await;
+    let (first, other, sender) = (
+        Uuid::new_v4().to_string(),
+        Uuid::new_v4().to_string(),
+        Uuid::new_v4().to_string(),
+    );
+    register_sender(&terminal, &sender);
+    terminal.hook(&first, "SessionStart");
+    let mut monitor = Monitor::of(&terminal, &first);
+    monitor.runs(0, "SessionStart").await;
+    mail(&terminal, &sender, &first);
+    monitor.notified(1).await;
+    terminal.hook_input(session_start(&other, "resume"));
+    mail(&terminal, &sender, &first);
+    monitor
+        .runs(
+            1,
+            "mail for a conversation that the monitor does not follow",
+        )
+        .await;
+    terminal.hook_input(json!({
+        "hook_event_name":"SessionEnd","session_id":first,"reason":"resume"
+    }));
+    monitor
+        .runs(1, "the delayed SessionEnd of that conversation")
+        .await;
+    terminal.hook_input(session_start(&first, "resume"));
+    monitor.notified(2).await;
+}
+
 /// Runs the hook of Claude Code with `input` without the key of the
 /// terminal, as a run that does not inherit the variables of the terminal.
 fn hook_without_key(terminal: &Terminal, input: Value) -> Value {
