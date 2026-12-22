@@ -156,6 +156,7 @@ See the [README](../../README.md#install-the-pager-plugin) for installation and 
    Without a continuation, the monitor takes the run of its conversation and never the run of another conversation: it waits.\
    A monitor without a native session ID that followed no run takes the only Claude Code run with the key of its terminal, and never chooses between two runs.\
    A batch gets its notice only once: the monitor keeps the last batch of each live run that it followed, so a return to a run with no new mail gives no notice.\
+   A conversation that resumes after its run ended is a new run, and its mail gets a notice again, also when the run ended while the monitor followed another run.\
    When the engine is not available or the connection ends, the monitor connects again without output, after a pause that grows from 250 ms to at most five seconds.\
    Outside a workspace terminal, or without a usable `vv`, the command of the plugin monitor waits silently with `sleep` instead of ending.\
    The Codex plugin starts one asynchronous wait on `UserPromptSubmit`.\

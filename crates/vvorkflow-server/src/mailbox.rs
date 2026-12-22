@@ -307,6 +307,16 @@ impl Member {
     }
 }
 
+/// A Claude Code run that a monitor follows: its id among the members, which
+/// a resume of its conversation does not reuse, its signal, its conversation,
+/// and the order of its registration.
+struct FollowedRun {
+    id: Uuid,
+    signal: watch::Receiver<Signal>,
+    conversation: Uuid,
+    registration: u64,
+}
+
 /// The run of a registration, the signal of a new run, and the answer of its
 /// credential file, which the caller awaits after the lock of the mailbox.
 type Registered = (
@@ -421,23 +431,19 @@ impl Mail {
     /// terminal. A run that started anew, such as a nested `claude -p`, never
     /// continues the session, and the monitor never chooses between two runs
     /// of other sessions: it waits.
-    async fn monitor(
-        &self,
-        monitor: ClaudeMonitor,
-        after: Option<u64>,
-    ) -> (watch::Receiver<Signal>, Uuid, u64) {
+    async fn monitor(&self, monitor: ClaudeMonitor, after: Option<u64>) -> FollowedRun {
         loop {
             let changed = self.claude_runs.notified();
             {
                 let members = self.members();
-                let claude = || members.values().filter(|m| m.agent == Agent::Claude);
+                let claude = || members.iter().filter(|(_, m)| m.agent == Agent::Claude);
                 let own = || {
                     monitor
                         .conversation
-                        .and_then(|id| claude().find(|m| m.binding.1 == id))
+                        .and_then(|id| claude().find(|(_, m)| m.binding.1 == id))
                 };
                 let only = || {
-                    let mut runs = claude().filter(|m| in_terminal(m, monitor));
+                    let mut runs = claude().filter(|(_, m)| in_terminal(m, monitor));
                     runs.next().filter(|_| runs.next().is_none())
                 };
                 let next = match after {
@@ -445,19 +451,23 @@ impl Mail {
                     None if monitor.conversation.is_some() => own(),
                     None => only(),
                 };
-                if let Some(run) = next {
-                    return (run.signal.subscribe(), run.binding.1, run.registration);
+                if let Some((&id, run)) = next {
+                    return FollowedRun {
+                        id,
+                        signal: run.signal.subscribe(),
+                        conversation: run.binding.1,
+                        registration: run.registration,
+                    };
                 }
             }
             changed.await;
         }
     }
 
-    /// Whether a Claude Code run of the conversation `native` is registered.
-    fn claude_run(&self, native: Uuid) -> bool {
-        self.members()
-            .values()
-            .any(|m| m.agent == Agent::Claude && m.binding.1 == native)
+    /// Keeps the entries of the runs that are still registered.
+    fn keep_live<T>(&self, runs: &mut HashMap<Uuid, T>) {
+        let members = self.members();
+        runs.retain(|id, _| members.contains_key(id));
     }
 
     /// Returns when a continuation of the session of `monitor` registered
@@ -849,24 +859,25 @@ fn continuation(
     members: &HashMap<Uuid, Member>,
     monitor: ClaudeMonitor,
     after: u64,
-) -> Option<&Member> {
+) -> Option<(&Uuid, &Member)> {
     members
-        .values()
-        .filter(|m| {
+        .iter()
+        .filter(|(_, m)| {
             m.agent == Agent::Claude
                 && m.continues.is_some()
                 && m.continues == monitor.terminal
                 && m.registration > after
         })
-        .max_by_key(|m| m.registration)
+        .max_by_key(|(_, m)| m.registration)
 }
 
 /// The notices of a Claude Code monitor while its session lives
 /// (docs/architecture/mail.md, "Agent registration"): it follows each run of
 /// its session in turn, and ends only with its connection. A run that ends
 /// ends no monitor, and a batch gets its notice once: the monitor keeps the
-/// last batch of each live run that it followed, so a return to a run gives
-/// no second notice.
+/// last batch of each live run that it followed, by the id of the run, so a
+/// return to a run gives no second notice, and a resumed conversation, a new
+/// run, announces its mail.
 async fn follow<S: AsyncRead + AsyncWrite + Unpin>(
     ws: &mut WebSocketStream<S>,
     shared: &Shared,
@@ -875,7 +886,12 @@ async fn follow<S: AsyncRead + AsyncWrite + Unpin>(
     let mut delivered = HashMap::<Uuid, Option<Uuid>>::new();
     let mut after = None;
     loop {
-        let (mut rx, conversation, registration) = tokio::select! {
+        let FollowedRun {
+            id: run,
+            signal: mut rx,
+            conversation,
+            registration,
+        } = tokio::select! {
             _ = ws.next() => return,
             run = shared.mail.monitor(monitor, after) => run,
         };
@@ -887,15 +903,16 @@ async fn follow<S: AsyncRead + AsyncWrite + Unpin>(
             }
         }
         after = Some(registration);
-        // The runs that ended forget their batches.
-        delivered.retain(|run, _| shared.mail.claude_run(*run));
+        // The runs that ended forget their batches. A resumed conversation
+        // is a new run with a new id.
+        shared.mail.keep_live(&mut delivered);
         // A listening agent can receive the mail of the other machines.
         shared.mail.peers.listening();
         // The notices of this run, until it ends or a continuation of the
         // session takes over. A batch gets its notice only once.
         let ended = loop {
             let batch = rx.borrow_and_update().batch;
-            let seen = delivered.entry(conversation).or_default();
+            let seen = delivered.entry(run).or_default();
             if batch != *seen {
                 if batch.is_some() && !write(ws, Response::Notice).await {
                     return;
@@ -910,7 +927,7 @@ async fn follow<S: AsyncRead + AsyncWrite + Unpin>(
         };
         // A run that ends forgets its batch; a later resume is a new run.
         if ended {
-            delivered.remove(&conversation);
+            delivered.remove(&run);
         }
     }
 }
