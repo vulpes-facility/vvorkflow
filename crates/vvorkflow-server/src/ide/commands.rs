@@ -121,7 +121,7 @@ async fn terminals(shared: &Shared, caller: &IdeCaller) -> Result<Value, String>
             json!({
                 "id": info.id,
                 "title": info.title,
-                "folder": info.folder,
+                "folder": shown(&info.folder),
                 "launchedBy": launched.and_then(|l| l.parent_agent.clone()),
                 "profile": launched.map(|l| l.profile.clone()),
                 "model": launched.and_then(|l| l.model.clone()),
@@ -170,6 +170,12 @@ fn agents(shared: &Shared, caller: &IdeCaller) -> Value {
         },
         "caller": launch_fields(Some(caller.session.as_ref())),
     })
+}
+
+/// A folder as an agent reads it: on Windows, without the `\\?\` that the
+/// engine keeps.
+fn shown(folder: &str) -> String {
+    dunce::simplified(Path::new(folder)).display().to_string()
 }
 
 /// `path` without `.` and `..`, which never leave its root.
@@ -236,7 +242,7 @@ async fn open(
     let answer = |worktree: Option<&str>, relative: Option<&str>, reason: Option<String>| {
         json!({
             "opened": reason.is_none(),
-            "worktree": worktree,
+            "worktree": worktree.map(shown),
             "path": relative,
             "diff": diff,
             "line": line,
@@ -519,7 +525,7 @@ async fn launch(
         MailLaunch {
             profile: request.profile.clone(),
             session: info.id.clone(),
-            folder: info.folder.clone(),
+            folder: shown(&info.folder),
             model: model.clone(),
             effort: effort.clone(),
             child: None,
@@ -528,7 +534,7 @@ async fn launch(
     Ok(json!({
         "launched": true,
         "session": info.id,
-        "folder": info.folder,
+        "folder": shown(&info.folder),
         "profile": request.profile,
         "model": model,
         "effort": effort,
@@ -568,7 +574,10 @@ mod tests {
                 place(&worktrees, Path::new(r"\\?\C:\code\app\main.rs")),
                 Some((worktrees[1].clone(), "main.rs".into()))
             );
+            // An agent reads each folder without the prefix.
+            assert_eq!(shown(&verbatim[0]), r"C:\code\app");
         }
+        assert_eq!(shown(&worktrees[0]), worktrees[0]);
         assert_eq!(normal(&join("app/../README.md")), Some(join("README.md")));
         assert_eq!(normal(&Path::new(root).join("../../x")), None);
         assert_eq!(private_part("a/.GIT/config"), Some("Git data"));
