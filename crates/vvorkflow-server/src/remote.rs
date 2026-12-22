@@ -92,12 +92,20 @@ impl RemoteListener {
         let address = listener
             .local_addr()
             .map_err(|error| format!("The engine cannot read its remote address: {error}."))?;
-        if !address.ip().is_loopback() {
-            return Err(format!(
-                "The remote access listens only on this computer, not on {address}."
-            ));
-        }
+        local_only(address)?;
         Ok(RemoteListener { listener, token })
+    }
+}
+
+/// Refuses an address that is not on a loopback interface, where the remote
+/// access would give its token to the network.
+fn local_only(address: SocketAddr) -> Result<(), String> {
+    if address.ip().is_loopback() {
+        Ok(())
+    } else {
+        Err(format!(
+            "The remote access listens only on this computer, not on {address}."
+        ))
     }
 }
 
@@ -162,26 +170,21 @@ impl fmt::Debug for Token {
 
 #[cfg(test)]
 mod tests {
-    use super::{Remote, RemoteListener, Token};
+    use super::{Remote, Token, local_only};
 
     const TEXT: &str = "abcdefghijklmnopqrstuvwxyz0123456789-_";
 
-    /// A listener on all addresses would send the token to the network. The
-    /// socket is bound but does not listen, so it reaches no network.
-    #[tokio::test]
-    async fn the_remote_access_refuses_a_listener_that_is_not_on_loopback() {
-        use socket2::{Domain, Socket, Type};
-        let token = || Token::new(TEXT).unwrap();
-        let socket = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
-        socket
-            .bind(&std::net::SocketAddr::from(([0, 0, 0, 0], 0)).into())
-            .unwrap();
-        socket.set_nonblocking(true).unwrap();
-        let all = tokio::net::TcpListener::from_std(socket.into()).unwrap();
-        let refused = RemoteListener::new(all, token()).err().unwrap();
-        assert!(refused.contains("only on this computer"), "{refused}");
-        let loopback = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        assert!(RemoteListener::new(loopback, token()).is_ok());
+    /// A listener on all addresses would give the token to the network. The
+    /// check takes the address alone, so the test binds no socket.
+    #[test]
+    fn the_remote_access_refuses_an_address_that_is_not_on_loopback() {
+        for refused in ["0.0.0.0:0", "[::]:0", "192.168.1.2:7878"] {
+            let error = local_only(refused.parse().unwrap()).unwrap_err();
+            assert!(error.contains("only on this computer"), "{error}");
+        }
+        for accepted in ["127.0.0.1:0", "[::1]:0", "127.0.0.1:7878"] {
+            assert!(local_only(accepted.parse().unwrap()).is_ok(), "{accepted}");
+        }
     }
 
     #[test]

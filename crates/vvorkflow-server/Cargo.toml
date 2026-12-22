@@ -52,6 +52,7 @@ serde_json = "1"
 [dev-dependencies]
 # A test moves the clock to a timeout instead of waiting for it.
 tokio = { version = "1.54.1", features = ["test-util"] }
-# A test binds a port without SO_REUSEADDR to prove it free, and a test binds
-# a socket on all addresses without listening on it.
+
+[target."cfg(unix)".dev-dependencies]
+# A test binds a port without SO_REUSEADDR to prove it free.
 socket2 = "0.6"
