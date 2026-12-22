@@ -3,6 +3,7 @@
 // /clear. Claude Code runs in a pseudo-terminal and talks to a fake Messages
 // API on this computer, so no account takes part. Each request body that
 // the fake API gets is what the model sees.
+/* oxlint-disable no-control-regex -- the probe strips the escapes of a terminal. */
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
@@ -69,7 +70,7 @@ fs.writeFileSync(
     {
       name: 'ends-at-session-end',
       description: 'PROBE-ENDS-AT-SESSIONEND',
-      command: `${line('A start sid=${CLAUDE_CODE_SESSION_ID:-none}')}; while [ ! -f "$PROBE_MARKS/ended" ]; do sleep 0.2; done; ${line('A exits 0')}; exit 0`,
+      command: `${line('A start sid=$CLAUDE_CODE_SESSION_ID')}; while [ ! -f "$PROBE_MARKS/ended" ]; do sleep 0.2; done; ${line('A exits 0')}; exit 0`,
     },
     {
       name: 'exits-at-once',
@@ -79,7 +80,12 @@ fs.writeFileSync(
     {
       name: 'never-ends',
       description: 'PROBE-NEVER-ENDS',
-      command: `{ echo "${stamp} C start sid=\${CLAUDE_CODE_SESSION_ID:-none} shell=$0 bash=\${BASH_VERSION:-none} os=$(uname -s) winpid=$(cat /proc/$$/winpid 2>/dev/null)"; env | grep -E '^(CLAUDE|PROBE|VVORKFLOW)' | cut -d= -f1 | sed 's/^/  env /'; } >> "$PROBE_MARKS/log"; exec sleep 2147483646`,
+      command: `{ echo "${stamp} C start sid=$CLAUDE_CODE_SESSION_ID braced=\${CLAUDE_CODE_SESSION_ID:-unset} shell=$0 bash=$BASH_VERSION braced=\${BASH_VERSION:-unset} os=$(uname -s) winpid=$(cat /proc/$$/winpid 2>/dev/null)"; env | grep -E '^(CLAUDE|PROBE|VVORKFLOW)' | cut -d= -f1 | sed 's/^/  env /'; } >> "$PROBE_MARKS/log"; exec sleep 2147483646`,
+    },
+    {
+      name: 'signals',
+      description: 'PROBE-SIGNALS',
+      command: `${['TERM', 'INT', 'HUP'].map((signal) => `trap '${line(`E got ${signal}`)}; exit 0' ${signal}`).join('; ')}; ${line('E start')}; while true; do sleep 0.2; done`,
     },
     {
       name: 'native-never-ends',
@@ -410,4 +416,6 @@ try {
 } finally {
   leftovers()
   server.close()
+  // The pseudo-terminal can keep the event loop of Node.js alive.
+  process.exit(0)
 }
