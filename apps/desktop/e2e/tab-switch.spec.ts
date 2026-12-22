@@ -1,86 +1,11 @@
 import { expect, test, type Page } from '@playwright/test'
+import { content, open, state } from './tab-strip.js'
 
 // Next tab and Previous tab (docs/architecture/workbench.md, "Tabs"): the
 // keys move in the order of the tab strip and wrap at both ends, from a
 // terminal tab and from an editor tab, and the content of the new tab takes
 // the keyboard focus. A terminal gives the keys to the workbench, and its
 // program gets none of them.
-declare global {
-  interface Window {
-    /** The sample actions of an agent (`fixtures/agent-actions.ts`). */
-    agentActions?: { open: () => void; launch: () => void }
-    terminalInput?: string[]
-  }
-}
-
-const story = (platform: 'macos' | 'windows') =>
-  `/iframe.html?id=screens-workbench--agent-actions&viewMode=story&globals=a11y.manual:!true&args=platform:${platform}`
-
-/**
- * The tabs of the active group in the order of the strip, the selected tab,
- * and where the keyboard focus is: the input of a terminal or of an editor,
- * or another control of the content of the tab, that shows in the active
- * group.
- */
-const state = (page: Page) =>
-  page.evaluate(() => {
-    const group = document.querySelector('.dv-active-group')
-    const tabs = [...(group?.querySelectorAll('[role="tab"]') ?? [])]
-    const name = (tab?: Element) =>
-      (tab?.getAttribute('aria-label') ?? tab?.textContent ?? '').trim()
-    const focus = document.activeElement
-    const shown =
-      !!focus &&
-      !!group?.contains(focus) &&
-      !focus.closest('.dv-tabs-container') &&
-      focus.getClientRects().length > 0
-    return {
-      strip: tabs.map((tab) => name(tab)),
-      selected: name(
-        tabs.find((tab) => tab.getAttribute('aria-selected') === 'true'),
-      ),
-      focus: !shown
-        ? 'elsewhere'
-        : focus.classList.contains('xterm-helper-textarea')
-          ? 'terminal'
-          : focus.closest('.cm-content')
-            ? 'editor'
-            : 'content',
-    }
-  })
-
-/** The tab strip of the sample, with the content that takes the focus. */
-const content: Record<string, string> = {
-  Welcome: 'content',
-  'codex feat/explorer': 'terminal',
-  'status-bar.tsx': 'editor',
-  claude: 'terminal',
-}
-
-/**
- * A terminal of an agent with the keyboard, and behind it a file and another
- * terminal that the agent opened, after the Welcome tab.
- */
-async function open(page: Page, platform: 'macos' | 'windows') {
-  await page.goto(story(platform))
-  const screen = page.locator('.xterm-screen').locator('visible=true')
-  await screen.waitFor()
-  await screen.click()
-  await page.evaluate(() => {
-    window.agentActions!.open()
-    window.agentActions!.launch()
-  })
-  await expect
-    .poll(() => state(page))
-    .toEqual({
-      strip: Object.keys(content),
-      selected: 'codex feat/explorer',
-      focus: 'terminal',
-    })
-  await page.evaluate(() => {
-    window.terminalInput = []
-  })
-}
 
 /**
  * Command+Shift+] and Command+Shift+[ as WKWebView gives them: the key

@@ -174,9 +174,24 @@ describe('the table of the keys', () => {
       'ctrl+PageUp',
       'mod+shift+[',
     ])
+    // Move tab left and Move tab right have the keys of VS Code and the
+    // browsers on each system.
+    for (const platform of platforms) {
+      expect(keys('move-tab-left', platform), platform).toEqual([
+        normalize('ctrl+shift+PageUp', platform),
+      ])
+      expect(keys('move-tab-right', platform), platform).toEqual([
+        normalize('ctrl+shift+PageDown', platform),
+      ])
+    }
     // A terminal gives these keys to the workbench.
     for (const platform of platforms)
-      for (const id of ['next-tab', 'previous-tab'])
+      for (const id of [
+        'next-tab',
+        'previous-tab',
+        'move-tab-left',
+        'move-tab-right',
+      ])
         for (const key of keysOf(id, platform))
           expect(
             terminalKeyTarget(press(key, platform), platform),

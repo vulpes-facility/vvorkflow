@@ -301,6 +301,50 @@ export class Session {
 }
 
 /**
+ * Starts the driver that listens at `driver`, such as `http://127.0.0.1:4444`:
+ * the WebDriver of Edge on Windows, at `VVORKFLOW_NATIVE_DRIVER`, and
+ * `tauri-driver` elsewhere. The apps and their engines get `environment`
+ * from the driver. The driver, WebKitWebDriver, and the apps are one process
+ * group, which `stopDriver` stops: a process that stays would hold the
+ * output of the CI step open.
+ */
+export async function startDriver(
+  driver: string,
+  environment: NodeJS.ProcessEnv,
+): Promise<ChildProcess> {
+  const native = process.env.VVORKFLOW_NATIVE_DRIVER
+  // On Windows, the WebDriver of Edge listens itself.
+  const started = spawn(
+    native ?? 'tauri-driver',
+    native ? [`--port=${new URL(driver).port}`] : [],
+    {
+      detached: process.platform !== 'win32',
+      stdio: ['ignore', 'inherit', 'inherit'],
+      env: environment,
+    },
+  )
+  await until(
+    async () => (await fetch(`${driver}/status`)).ok,
+    'the driver listens',
+  )
+  return started
+}
+
+/** Stops the driver of `startDriver` and the processes of its group. */
+export function stopDriver(started: ChildProcess | undefined) {
+  const pid = started?.pid
+  if (pid !== undefined && process.platform === 'win32') {
+    spawnSync('taskkill', ['/T', '/F', '/PID', String(pid)])
+  } else if (pid !== undefined) {
+    try {
+      process.kill(-pid, 'SIGKILL')
+    } catch {
+      // The group ended.
+    }
+  }
+}
+
+/**
  * Calls `check` until it gives a value, within `timeout` ms.
  *
  * @throws {Error} With `what` when the time ends first.

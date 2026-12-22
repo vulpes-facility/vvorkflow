@@ -40,6 +40,9 @@ export const assignable = {
     name: 'Previous tab',
     keys: ['ctrl+shift+Tab', 'ctrl+PageUp', 'cmd+shift+['],
   },
+  // The keys of VS Code and the browsers.
+  'move-tab-left': { name: 'Move tab left', keys: ['ctrl+shift+PageUp'] },
+  'move-tab-right': { name: 'Move tab right', keys: ['ctrl+shift+PageDown'] },
   engines: { name: 'Engine settings' },
   settings: { name: 'Settings', keys: ['mod+,'] },
   'show-source-control': {
