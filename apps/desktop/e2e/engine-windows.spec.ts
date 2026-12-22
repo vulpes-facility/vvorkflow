@@ -95,6 +95,50 @@ test('a project that became a workspace keeps its terminals in its window', asyn
   })
 })
 
+// A workspace that the window only continues names no window in the
+// Workspaces view, so a click switches back to it; another window sees it
+// in another window (docs/architecture/workbench.md, "Workspaces view").
+test('the Workspaces view switches back to a workspace that the window continues', async ({
+  context,
+}) => {
+  const engine = new FakeEngine([api, web], [api])
+  engine.startup.set('main', [])
+  const first = await openWindow(context, engine, 'main')
+  await expect(project(first, 'atlas-api')).toBeVisible()
+  await runCommand(first, 'New terminal')
+  await expect(terminalTab(first, 'T1')).toBeVisible()
+  engine.picks.push(web, file)
+  await first.getByRole('menuitem', { name: 'File' }).click()
+  await first
+    .getByRole('menuitem', { name: /^Add project to workspace/ })
+    .click()
+  await expect(project(first, 'atlas-web')).toBeVisible()
+  expect(engine.owners.get('main')).toEqual([file, api])
+
+  const row = (page: Page, name: string) =>
+    page
+      .getByRole('listbox', { name: 'Local engine' })
+      .getByRole('option', { name: new RegExp(`^${name}`) })
+  await first.getByRole('tab', { name: 'Workspaces' }).click()
+  await expect(row(first, 'atlas ')).toContainText('open in this window')
+  await expect(row(first, 'atlas ')).toHaveAttribute('aria-current', 'true')
+  await expect(row(first, 'atlas-api')).toContainText('1 terminal')
+  await expect(row(first, 'atlas-api')).not.toContainText('window')
+  await expect(row(first, 'atlas-api')).not.toHaveAttribute('aria-current')
+
+  const second = await openWindow(context, engine, 'workbench-1')
+  await second.getByRole('tab', { name: 'Workspaces' }).click()
+  await expect(row(second, 'atlas-api')).toContainText('open in another window')
+  await row(second, 'atlas-api').click()
+  await expect.poll(() => engine.focused).toEqual(['main'])
+
+  await row(first, 'atlas-api').click()
+  await expect(first.getByRole('navigation', { name: 'Location' })).toHaveText(
+    'atlas-api',
+  )
+  await expect(row(first, 'atlas-api')).toContainText('open in this window')
+})
+
 test('a workspace file keeps the terminals of its saved tabs in its window', async ({
   context,
 }) => {

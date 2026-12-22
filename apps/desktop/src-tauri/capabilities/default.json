@@ -45,6 +45,7 @@
     "allow-authorize-engine",
     "allow-engine-drafts",
     "allow-switch-workspace",
+    "allow-focus-workspace",
     "allow-open-workspace-window",
     "allow-list-workspaces",
     "allow-forget-workspace",

@@ -271,9 +271,14 @@ export class FakeEngine {
             current: true,
             error: null,
             workspaces: this.recent.map((key) => {
-              const owner = [...this.owners].find(([, keys]) =>
+              const owned = [...this.owners].find(([, keys]) =>
                 keys.includes(key),
-              )?.[0]
+              )
+              // A workspace that the window only continues names no window.
+              const owner =
+                owned?.[0] === label && owned[1][0] !== key
+                  ? undefined
+                  : owned?.[0]
               return {
                 key,
                 name: name(key),
@@ -287,6 +292,13 @@ export class FakeEngine {
             }),
           },
         ]
+      case 'focus_workspace': {
+        const owner = [...this.owners].find(
+          ([other, keys]) => other !== label && keys.includes(String(args.key)),
+        )?.[0]
+        if (owner) this.focused.push(owner)
+        return owner !== undefined
+      }
       case 'plugin:window|set_title':
         this.titles.set(label, String(args.value))
         return null

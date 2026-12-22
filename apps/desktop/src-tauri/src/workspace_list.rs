@@ -14,7 +14,12 @@ use vvorkflow_protocol::{
     Request, SessionInfo,
 };
 
-use super::{EngineState, drafts::Drafts, drafts_of, workbenches::Workbenches};
+use super::{
+    EngineState,
+    drafts::Drafts,
+    drafts_of,
+    workbenches::{Owner, Workbenches},
+};
 
 /// The longest wait for one engine, so that an engine that does not answer
 /// keeps no other section of the list.
@@ -47,7 +52,9 @@ pub struct WorkspaceRow {
     /// The running terminals of the workspace.
     terminals: usize,
     /// `this` when the window that asks shows it, `other` when another
-    /// window of the app does.
+    /// window of the app shows it or continues it. A workspace that the
+    /// window that asks only continues has none, so that the user can
+    /// switch back to it.
     window: Option<&'static str>,
 }
 
@@ -171,7 +178,7 @@ fn parse<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> Result<T, 
 fn rows(
     recent: Vec<RecentWorkspace>,
     sessions: &[SessionInfo],
-    owners: &HashMap<String, String>,
+    owners: &HashMap<String, Owner>,
     asking: &str,
 ) -> Vec<WorkspaceRow> {
     recent
@@ -181,9 +188,13 @@ fn rows(
                 .iter()
                 .filter(|session| session.workspace.as_deref() == Some(workspace.key.as_str()))
                 .count(),
-            window: owners
-                .get(&workspace.key)
-                .map(|owner| if owner == asking { "this" } else { "other" }),
+            window: owners.get(&workspace.key).and_then(|owner| {
+                if owner.label != asking {
+                    Some("other")
+                } else {
+                    owner.shows.then_some("this")
+                }
+            }),
             key: workspace.key,
             name: workspace.name,
             file: workspace.file,
@@ -225,14 +236,24 @@ mod tests {
             session("c", Some("/web")),
             session("d", None),
         ];
+        let owner = |label: &str, shows| Owner {
+            label: label.into(),
+            shows,
+        };
+        // The first window shows /app and continues /old; the second shows
+        // /web and continues /older.
         let owners = HashMap::from([
-            ("/app".to_owned(), "workbench-1".to_owned()),
-            ("/web".to_owned(), "workbench-2".to_owned()),
+            ("/app".to_owned(), owner("workbench-1", true)),
+            ("/old".to_owned(), owner("workbench-1", false)),
+            ("/web".to_owned(), owner("workbench-2", true)),
+            ("/older".to_owned(), owner("workbench-2", false)),
         ]);
         let listed = rows(
             vec![
                 recent("/app", Some(1)),
+                recent("/old", None),
                 recent("/web", None),
+                recent("/older", None),
                 recent("/api", Some(0)),
             ],
             &sessions,
@@ -247,7 +268,9 @@ mod tests {
             facts,
             [
                 ("/app", 2, Some(1), Some("this")),
+                ("/old", 0, None, None),
                 ("/web", 1, None, Some("other")),
+                ("/older", 0, None, Some("other")),
                 ("/api", 0, Some(0), None),
             ]
         );

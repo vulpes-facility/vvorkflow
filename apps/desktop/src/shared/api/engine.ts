@@ -794,6 +794,19 @@ export async function switchWorkspace(
 }
 
 /**
+ * Gives the focus to the other window that owns the workspace `key` of an
+ * engine (`null` for the local one), with no backup before.
+ *
+ * @returns Whether a window got the focus.
+ */
+export function focusWorkspace(
+  engine: string | null,
+  key: string,
+): Promise<boolean> {
+  return command('focus_workspace', { engine, key }, z.boolean())
+}
+
+/**
  * Opens the workspace `key` of an engine (`null` for the local one) in a new
  * window at `path`, or gives the focus to the window that owns it.
  */

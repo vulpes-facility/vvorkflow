@@ -47,11 +47,11 @@ export interface WorkspaceList {
   /** Reads the list again, as the view and the list do when they open. */
   refresh: () => void
   /**
-   * Shows the workspace in this window, or gives the focus to the window
-   * that shows it, with no question: the workspace before keeps its
-   * terminals, and its backup keeps its edits. A workspace of another
-   * engine loads the window again on that engine, so the caller writes the
-   * backup before.
+   * Shows the workspace in this window, with no question: the workspace
+   * before keeps its terminals, and its backup keeps its edits. A workspace
+   * of another engine loads the window again on that engine, so the caller
+   * writes the backup before. A workspace of another window gives the focus
+   * to that window, with no backup.
    */
   switchTo: WorkspaceAction
   /** Opens the workspace in a new window, or focuses the window that shows it. */

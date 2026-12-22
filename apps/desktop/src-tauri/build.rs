@@ -148,6 +148,7 @@ fn main() {
             "remove_engine",
             "use_engine",
             "switch_workspace",
+            "focus_workspace",
             "open_workspace_window",
             "list_workspaces",
             "forget_workspace",

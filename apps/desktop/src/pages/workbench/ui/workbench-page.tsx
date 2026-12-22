@@ -308,14 +308,17 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     : []
   // A switch to another workspace writes the backup of this one first, or
   // asks about the edits of a window with no workspace, as the Welcome tab
-  // does before it opens a workspace.
+  // does before it opens a workspace. The focus of another window changes
+  // nothing here, so no backup error keeps it.
   const shownList = props.workspaceList
   const workspaceList: WorkspaceList | undefined = useMemo(
     () =>
       shownList && {
         ...shownList,
         switchTo: async (group, entry) => {
-          if (await guard.confirmAll()) await shownList.switchTo(group, entry)
+          if (entry.window === 'this') return
+          if (entry.window === 'other' || (await guard.confirmAll()))
+            await shownList.switchTo(group, entry)
         },
       },
     [shownList, guard],

@@ -394,6 +394,41 @@ async fn use_engine(
     change_engine(&app, &window, &views, &engines, id, None).await
 }
 
+/// Gives the focus to the window, other than `except`, that owns the
+/// workspace `key` of the engine `engine`, the local engine for none.
+///
+/// Returns whether a window got the focus.
+fn focus_owner(
+    app: &AppHandle,
+    views: &Workbenches,
+    engine: Option<&str>,
+    key: &str,
+    except: Option<&str>,
+) -> Result<bool, EngineError> {
+    match views
+        .owner(engine, key)
+        .filter(|owner| Some(owner.as_str()) != except)
+    {
+        Some(owner) => workbenches::focus(app, &owner).map(|()| true),
+        None => Ok(false),
+    }
+}
+
+/// Gives the focus to the other window that owns the workspace `key` of the
+/// engine `engine`, with no change of this window and no backup before.
+///
+/// Returns whether a window got the focus.
+#[tauri::command]
+fn focus_workspace(
+    app: AppHandle,
+    window: Window,
+    views: State<'_, Workbenches>,
+    engine: Option<String>,
+    key: String,
+) -> Result<bool, EngineError> {
+    focus_owner(&app, &views, engine.as_deref(), &key, Some(window.label()))
+}
+
 /// Shows the workspace `key` of the engine `engine`, the local engine for
 /// none, in this window: the window that owns it gets the focus, and this
 /// window stays as it is; else this window moves to that engine and opens
@@ -411,11 +446,7 @@ async fn switch_workspace(
     key: String,
     path: String,
 ) -> Result<bool, EngineError> {
-    if let Some(owner) = views
-        .owner(engine.as_deref(), &key)
-        .filter(|owner| owner != window.label())
-    {
-        workbenches::focus(&app, &owner)?;
+    if focus_owner(&app, &views, engine.as_deref(), &key, Some(window.label()))? {
         return Ok(false);
     }
     change_engine(&app, &window, &views, &engines, engine, Some(vec![path])).await?;
@@ -433,8 +464,8 @@ async fn open_workspace_window(
     key: String,
     path: String,
 ) -> Result<(), EngineError> {
-    if let Some(owner) = views.owner(engine.as_deref(), &key) {
-        return workbenches::focus(&app, &owner);
+    if focus_owner(&app, &views, engine.as_deref(), &key, None)? {
+        return Ok(());
     }
     let target = engine_target(&app, &engines, engine.as_deref()).await?;
     let router = engine_client(target, views.settings.clone());
@@ -775,6 +806,7 @@ pub fn run() {
             authorize_engine,
             engine_drafts,
             switch_workspace,
+            focus_workspace,
             open_workspace_window,
             workspace_list::list_workspaces,
             workspace_list::forget_workspace,

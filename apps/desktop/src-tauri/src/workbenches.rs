@@ -58,6 +58,14 @@ impl Workbench {
     }
 }
 
+/// The window that owns a workspace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Owner {
+    pub label: String,
+    /// Whether the window shows the workspace, and does not only continue it.
+    pub shows: bool,
+}
+
 pub struct Workbenches {
     views: Mutex<HashMap<String, Workbench>>,
     next: AtomicU64,
@@ -165,22 +173,27 @@ impl Workbenches {
         engines
     }
 
-    /// The window that owns the workspace `key` on the engine `engine`.
+    /// The window that owns the workspace `key` on the engine `engine`: the
+    /// window that shows it or continues it.
     pub fn owner(&self, engine: Option<&str>, key: &str) -> Option<String> {
-        self.owners(engine).remove(key)
+        self.owners(engine).remove(key).map(|owner| owner.label)
     }
 
     /// The window that owns each workspace on the engine `engine`.
-    pub fn owners(&self, engine: Option<&str>) -> HashMap<String, String> {
+    pub fn owners(&self, engine: Option<&str>) -> HashMap<String, Owner> {
         self.views
             .lock()
             .unwrap()
             .iter()
             .filter(|(_, view)| view.current.as_deref() == engine)
             .flat_map(|(label, view)| {
-                view.workspaces
-                    .iter()
-                    .map(move |key| (key.clone(), label.clone()))
+                view.workspaces.iter().enumerate().map(move |(index, key)| {
+                    let owner = Owner {
+                        label: label.clone(),
+                        shows: index == 0,
+                    };
+                    (key.clone(), owner)
+                })
             })
             .collect()
     }
@@ -522,6 +535,9 @@ mod tests {
         claim(&views, "workbench-2", "work", &[]);
         assert_eq!(views.owner(None, "work").as_deref(), Some("workbench-1"));
         assert_eq!(views.owner(None, "older").as_deref(), Some("workbench-1"));
+        let owners = views.owners(None);
+        assert!(owners["work"].shows);
+        assert!(!owners["older"].shows);
         assert_eq!(
             views.owner(Some("peer"), "work").as_deref(),
             Some("workbench-2")

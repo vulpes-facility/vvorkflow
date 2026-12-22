@@ -52,6 +52,7 @@ export {
   listRecentWorkspaces,
   listWorkspaces,
   switchWorkspace,
+  focusWorkspace,
   openWorkspaceWindow,
   forgetWorkspace,
   type WorkspaceSection,

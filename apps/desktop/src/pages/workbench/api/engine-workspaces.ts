@@ -1,6 +1,7 @@
 import { queryOptions, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo } from 'react'
 import {
+  focusWorkspace,
   forgetWorkspace,
   isTauri,
   listWorkspaces,
@@ -76,6 +77,11 @@ export function useEngineWorkspaces(
             refresh,
             switchTo: async (group, entry) => {
               if (entry.window === 'this') return
+              // The list is late when that window closed since.
+              if (entry.window === 'other') {
+                if (!(await focusWorkspace(group.engine, entry.key))) refresh()
+                return
+              }
               if (group.current) return openPath(entry.path)
               await switchWorkspace(group.engine, entry.key, entry.path)
             },

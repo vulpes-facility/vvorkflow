@@ -41,10 +41,12 @@ The notice follows the rule of the notices ([Design](../conventions/design.md), 
    An engine that does not answer in 3 seconds shows its error in its section, and the other sections stay.
 2. A row shows the name and the path of a workspace.\
    Under them, the row tells in words the running terminals of the workspace, the unsaved edits of its last backup, and the window that shows it: this window or another window of the app.\
+   A workspace that another window shows or continues ([Terminals of a workspace](workspaces.md#terminals-of-a-workspace)) is in another window.\
+   A workspace that this window only continues names no window, so that the user can switch back to it.\
    The unsaved edits are the drafts of the backups of this app ([Workspace](workspaces.md#workspace), rule 10).\
    A remote engine that does not list its terminals to this device gives no terminal counts.
 3. A click on a row or Enter shows the workspace, with no question.\
-   When another window shows the workspace, that window gets the focus, and this window stays as it is.\
+   When another window shows the workspace, that window gets the focus, and this window stays as it is, with no backup before.\
    Else this window writes its backup and opens the workspace; the workspace before keeps its running terminals, and its backup keeps its tabs and its edits.\
    For a workspace of another engine, the app core releases the claims of this window, moves the window to that engine, and loads the window again, which then opens the workspace.\
    When the app core cannot reach that engine, the window stays on its engine with its workspace.

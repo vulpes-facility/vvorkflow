@@ -9,6 +9,7 @@ import {
   EmptyState,
 } from '@/shared/ui'
 import { localKey } from '../../model/command-input'
+import { displayPath } from '../../model/display-path'
 import {
   forgetBlocked,
   workspaceFacts,
@@ -210,7 +211,7 @@ function WorkspaceRows({
                     dir="rtl"
                     className="min-w-0 truncate text-xs text-muted-foreground"
                   >
-                    <bdi>{entry.path}</bdi>
+                    <bdi>{displayPath(entry.path)}</bdi>
                   </span>
                 </span>
                 {facts.length > 0 && (
