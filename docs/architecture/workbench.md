@@ -293,6 +293,8 @@ A peer engine and a remote client never reach them.
    An agent runs as one command of that shell, and the shell ends with it: a login shell with `-l -c 'exec …'` on macOS, `-c 'exec …'` on Linux, and on Windows `cmd /d /s /c` with the command in a variable that `cmd.exe` expands once, or `pwsh -NoLogo -Command`.\
    The command is the program and the arguments that the owner set for the local engine in **Settings > Agents**, or the program that the engine finds, and then the model and the effort, always in quotes: Claude Code and Antigravity `--model` and `--effort`, and Codex `-m` and `-c model_reasoning_effort=<level>`.\
    The quotes are those of the harness command of the web UI; a control character, or for `cmd.exe` a `"`, `%` or `!` in the program path, refuses the launch.\
+   A program can refuse a flag twice, as Codex refuses a second `-m`, so the launch never sets a model or an effort that the arguments of the owner set: `--model`, `-m`, `--effort`, their `--flag=value` forms, and the Codex settings `model` and `model_reasoning_effort` after `-c` or `--config`.\
+   Such a launch fails before any start, with a reason that names the flag and **Settings > Agents**.\
    The launch never types into a terminal, and the terminal closes when the agent exits, which frees its place.
 7. A launched agent gets the private `vv` and `VVORKFLOW_CLI` as each workspace terminal does, so its startup hook registers it, and `MailRun.launchedBy` names the agent that launched it.\
    It never gets the session variables of an agent that started the engine or `CLAUDE_CODE_EFFORT_LEVEL`, and Codex gets `KITTY_WINDOW_ID=0`.\
@@ -301,6 +303,7 @@ A peer engine and a remote client never reach them.
    Codex answers `model/list` of its app server with its plugins off, at most 10 pages and 256 models, without the hidden ones.\
    Antigravity answers `agy models` and the choices of `--effort` in `agy --help`.\
    Claude Code answers the choices of `--effort` in `claude --help`, and the catalog adds the model aliases of its documentation with the source `aliases`.\
+   The choices are in the line of the option or in the more indented lines after it, up to the next option: `(a, b)`, `(a|b)`, `{a,b}`, and `possible values:`, `choices:` or `one of:` before them.\
    Only a refresh reads a program first; later, a read of the catalog reads a program again when its `--version` changed, which it checks at most once a minute.
 9. Each workbench window sends `ide.watch` for the workspace that it shows on its own connection, and again after a reconnection or an engine handover ([Protocol](protocol.md#ide-actions-of-agents)).\
    A window that shows no workspace, such as the Welcome tab alone, sends none, and drops the events of the last workspace.\

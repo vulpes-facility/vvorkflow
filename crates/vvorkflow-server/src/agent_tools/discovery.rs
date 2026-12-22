@@ -78,16 +78,60 @@ fn block_on<F: std::future::Future>(future: F) -> F::Output {
     }
 }
 
-/// The choices of `--effort` in the help of a program: after `possible
-/// values:`, `choices:` or `one of:`, in braces, or in brackets with `|`
-/// between them, each a valid effort.
+/// Whether a line of a help text starts an option, such as `--effort`,
+/// `-e, --effort` or `-h`.
+fn is_option(line: &str) -> bool {
+    let word = line.trim_start().as_bytes();
+    match word {
+        [b'-', b'-', ..] => true,
+        [b'-', letter] => letter.is_ascii_alphanumeric(),
+        [b'-', letter, next, ..] => {
+            letter.is_ascii_alphanumeric() && matches!(next, b',' | b' ' | b'=' | b'\t')
+        }
+        _ => false,
+    }
+}
+
+/// The text of the option `name` in a help text: its own line, and the
+/// lines of its description after it, which are more indented, up to the
+/// next option.
+fn option_block(help: &str, name: &str) -> Option<String> {
+    let indent = |line: &str| line.len() - line.trim_start().len();
+    let mut lines = help.lines();
+    let first = lines.find(|line| {
+        is_option(line)
+            && line
+                .split([' ', ',', '=', '\t'])
+                .any(|word| word.trim() == name)
+    })?;
+    let mut block = first.trim().to_owned();
+    for line in lines {
+        if line.trim().is_empty() {
+            continue;
+        }
+        if indent(line) <= indent(first) || is_option(line) {
+            break;
+        }
+        block.push('\n');
+        block.push_str(line.trim());
+    }
+    Some(block)
+}
+
+/// The words of a list of choices, without their quotes.
+fn choice_words(list: &str) -> impl Iterator<Item = &str> {
+    list.split([',', '|'])
+        .map(|choice| choice.trim().trim_matches(['"', '\'', '`', '.']))
+}
+
+/// The choices of `--effort` in the help of a program, in the option and
+/// the lines of its description: after `possible values:`, `choices:` or
+/// `one of:`, in braces, or in parentheses, brackets or angle brackets with
+/// `,` or `|` between them, when each one is a valid effort.
 pub(crate) fn effort_choices(help: &str) -> Vec<String> {
-    let Some(at) = help.find("--effort") else {
+    let Some(text) = option_block(help, "--effort") else {
         return Vec::new();
     };
-    // The option and its description, up to the next option.
-    let rest = &help[at + "--effort".len()..];
-    let text = &rest[..rest.find("\n  -").unwrap_or(rest.len())];
     let lower = text.to_ascii_lowercase();
     let until = |list: &'_ str, ends: &[char]| -> String {
         list[..list.find(ends).unwrap_or(list.len())].to_owned()
@@ -99,21 +143,35 @@ pub(crate) fn effort_choices(help: &str) -> Vec<String> {
                 .find(key)
                 .map(|i| until(&text[i + key.len()..], &[']', ')', '\n']))
         });
-    let braces = || text.find('{').map(|i| until(&text[i + 1..], &['}']));
-    let bars = || {
-        ['<', '(', '['].iter().find_map(|open| {
-            let i = text.find(*open)?;
-            let list = until(&text[i + 1..], &['>', ')', ']']);
-            list.contains('|').then_some(list)
-        })
+    let mut choices: Vec<String> = if let Some(list) = keyword {
+        list.split([',', '|', ' '])
+            .map(|choice| choice.trim().trim_matches(['"', '\'', '`', '.']))
+            .filter(|choice| is_effort(choice))
+            .map(str::to_owned)
+            .collect()
+    } else if let Some(i) = text.find('{') {
+        // Braces only hold choices, as argparse and clap print them.
+        choice_words(&until(&text[i + 1..], &['}']))
+            .filter(|choice| is_effort(choice))
+            .map(str::to_owned)
+            .collect()
+    } else {
+        // The first group in which each word is an effort, such as
+        // `(low, high)` or `<low|max>`, and not `<level>` or `(default: x)`.
+        text.match_indices(['(', '[', '<'])
+            .find_map(|(i, open)| {
+                let close = match open {
+                    "(" => ')',
+                    "[" => ']',
+                    _ => '>',
+                };
+                let list = until(&text[i + 1..], &[close]);
+                let words: Vec<&str> = choice_words(&list).collect();
+                (words.len() > 1 && words.iter().all(|word| is_effort(word)))
+                    .then(|| words.into_iter().map(str::to_owned).collect())
+            })
+            .unwrap_or_default()
     };
-    let list = keyword.or_else(braces).or_else(bars).unwrap_or_default();
-    let mut choices: Vec<String> = list
-        .split([',', '|', ' '])
-        .map(|choice| choice.trim().trim_matches(['"', '\'', '`', '.']))
-        .filter(|choice| is_effort(choice))
-        .map(str::to_owned)
-        .collect();
     choices.dedup();
     choices
 }
@@ -285,6 +343,55 @@ impl Source for Discovery {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The options of `claude --help` of Claude Code 2.1.355 around
+    /// `--effort`, whose choices are on the next line.
+    const CLAUDE_2_1_355: &str = "Usage: claude [options] [command] [prompt]
+
+Options:
+  --disallowedTools, --disallowed-tools <tools...>  Comma or space-separated list of tool names to deny (e.g. \"Bash(git:*) Edit\")
+  --effort <level>                                  Effort level for the current session
+                                                    (low, medium, high, xhigh, max)
+  --fallback-model <model>                          Enable automatic fallback to specified model when default model is overloaded (only works with --print)
+  -h, --help                                        Display help for command
+
+Commands:
+  doctor                                            Check the health of your Claude Code auto-updater
+";
+
+    #[test]
+    fn the_choices_of_an_option_can_be_on_the_lines_after_it() {
+        assert_eq!(
+            effort_choices(CLAUDE_2_1_355),
+            ["low", "medium", "high", "xhigh", "max"]
+        );
+        // A long help of clap puts its values a few lines lower.
+        let clap = "Options:
+      --effort <EFFORT>
+          The reasoning effort
+
+          [default: high]
+          [possible values: low, high]
+
+  -h, --help
+          Print help
+";
+        assert_eq!(effort_choices(clap), ["low", "high"]);
+        // The block ends at the next option, and a word in another option or
+        // in the usage line is not the option.
+        let other = "Usage: x [--effort <level>]
+  --effort <level>  The effort, see --models
+  --models          (low, high)
+";
+        assert!(effort_choices(other).is_empty());
+        // An example or a default in parentheses is not a list of choices.
+        let example = "  --effort <level>  The effort (default: \"high\") (e.g. \"low, max!\")\n";
+        assert!(effort_choices(example).is_empty());
+        assert_eq!(
+            effort_choices("  -e, --effort <level>  The effort\n        (low|max)\n"),
+            ["low", "max"]
+        );
+    }
 
     #[test]
     fn the_effort_choices_come_from_each_form_of_a_help() {
