@@ -169,8 +169,8 @@ pub enum Request {
     /// 15.
     #[serde(rename = "agent.launchPolicy")]
     ReadLaunchPolicy(ReadLaunchPolicy),
-    /// Replaces the [`AgentLaunchPolicy`] of the engine. Answers the policy
-    /// that the engine keeps. Since protocol 15.
+    /// Replaces the [`AgentLaunchPolicy`] of the engine, or refuses it at its
+    /// fields. Answers a [`LaunchPolicySaved`]. Since protocol 15.
     #[serde(rename = "agent.setLaunchPolicy")]
     SetLaunchPolicy(AgentLaunchPolicy),
     /// Answers each [`AgentCatalog`], and sends `agent.catalogChanged` once
@@ -243,6 +243,8 @@ pub enum Response {
     Files(FileList),
     Workspace(Workspace),
     RecentWorkspaces(Vec<RecentWorkspace>),
+    // Before `LaunchPolicy`, whose fields each have a default.
+    LaunchPolicySaved(LaunchPolicySaved),
     LaunchPolicy(AgentLaunchPolicy),
     AgentCatalogs(Vec<AgentCatalog>),
     Done(Done),
@@ -543,6 +545,22 @@ pub struct MailRun {
     /// it, never a peer. Since protocol 15.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal: Option<String>,
+    /// The profile, the model and the effort of the launch of the terminal
+    /// of this run, which an agent launched. Only `mail.read` of the owner
+    /// has it, never a peer. Since protocol 15.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch: Option<MailRunLaunch>,
+}
+
+/// How an agent launched the terminal of a run.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MailRunLaunch {
+    pub profile: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -1113,6 +1131,49 @@ pub struct AgentLaunchProfile {
     pub efforts: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_effort: Option<String>,
+}
+
+/// The answer of `agent.setLaunchPolicy`. Since protocol 15.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LaunchPolicySaved {
+    /// The policy that the engine keeps: the new one, or, when it refused
+    /// the new one, the one before.
+    pub policy: AgentLaunchPolicy,
+    /// Each reason why the engine refused the new policy, at its field. None
+    /// when the engine keeps the new policy.
+    pub problems: Vec<LaunchPolicyProblem>,
+}
+
+/// A reason why the engine refused a launch policy.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LaunchPolicyProblem {
+    /// The profile of the field, or none for a field of the whole policy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<LaunchProfileName>,
+    pub field: LaunchPolicyField,
+    /// A sentence for the owner.
+    pub message: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum LaunchProfileName {
+    Claude,
+    Codex,
+    Agy,
+    Shell,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum LaunchPolicyField {
+    MaxConcurrent,
+    Models,
+    DefaultModel,
+    Efforts,
+    DefaultEffort,
 }
 
 /// A shell has no model and no effort.
@@ -1688,6 +1749,7 @@ pub fn schema() -> schemars::Schema {
         save_workspace_state: SaveWorkspaceState,
         read_launch_policy: ReadLaunchPolicy,
         agent_launch_policy: AgentLaunchPolicy,
+        launch_policy_saved: LaunchPolicySaved,
         read_agent_catalog: ReadAgentCatalog,
         agent_catalog: AgentCatalog,
         watch_ide: WatchIde,
@@ -1977,6 +2039,7 @@ mod tests {
             remote: None,
             launched_by: None,
             terminal: None,
+            launch: None,
         };
         assert_eq!(
             serde_json::to_value(&run).unwrap(),

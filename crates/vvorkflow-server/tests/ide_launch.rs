@@ -284,7 +284,9 @@ async fn a_launched_agent_registers_wakes_by_pager_and_frees_its_place() {
         let parent = runs
             .iter()
             .find(|run| run["terminal"] == parent.id.as_str())?;
-        (child["launchedBy"] == parent["id"]).then(|| {
+        // The owner reads how the agent launched the terminal of the child.
+        let launch = json!({"profile": "claude", "model": "sonnet[1m]", "effort": "high"});
+        (child["launchedBy"] == parent["id"] && child["launch"] == launch).then(|| {
             (
                 parent["id"].as_str().unwrap().to_owned(),
                 child["id"].as_str().unwrap().to_owned(),
