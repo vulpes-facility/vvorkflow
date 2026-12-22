@@ -18,7 +18,9 @@ These rules keep each request of the protocol inside the folders that the user o
    So the engine runs git with the git directory and the worktree that git named when the folder opened, and git never looks for a repository above the root.\
    Just before git runs, the engine checks that the path of the root still leads to its handle.\
    Each path that git names or takes MUST pass the rule of a file request: no `.git` name, no path in a nested checkout, and no path in `.vvorkflow` when the root is the projects root.\
-   `Root::check_entry` keeps this rule for the entries, and `Root::check_git_path` and `Root::shows_git_path` keep it for git.
+   `Root::check_entry` keeps this rule for the entries, and `Root::check_git_path` and `Root::shows_git_path` keep it for git.\
+   The check of an entry beside a `.git` entry compares the two entries of the file system, and MUST fail closed: an entry whose identity the engine cannot read is refused with a message that says so, and only an entry that does not exist yet passes.\
+   On Windows, the read of an identity asks only to read the attributes, which no sharing mode of another program blocks, so a file that another program holds still passes.
 5. Known limit: between that check and the git process, another process could replace the folder.\
    Git could then read or change another folder that the user can access.\
    A process that runs as the user already has the same access to that folder.\
