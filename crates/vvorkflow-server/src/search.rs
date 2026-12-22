@@ -2,9 +2,9 @@
 //! (`docs/architecture/tools.md`, "Search"). A search runs on a worker, and
 //! keeps the matches that it finds until the client asks for the next page,
 //! so the client sees the first matches before the search ends. A
-//! connection has one search: a new one, `search.cancel` and the end of the
-//! connection stop it. A new Quick Open list, and the end of the connection,
-//! stop the list before it.
+//! connection has one search: a new one, `search.cancel`, the end of the
+//! connection, and [`IDLE`] with no request for a page stop it. A new Quick
+//! Open list, and the end of the connection, stop the list before it.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -17,6 +17,10 @@ use vvorkflow_protocol::{EngineError, SearchMatch, SearchResult};
 /// A page with matches waits this long after the page before it, so that
 /// the matches of many small files come in a few pages.
 pub(crate) const PAGE: Duration = Duration::from_millis(100);
+
+/// A search that no client asks a page of for this long stops, so that a
+/// view that left it leaves no work.
+pub(crate) const IDLE: Duration = Duration::from_secs(30);
 
 /// One search of a connection.
 pub(crate) struct TextSearch {
@@ -36,6 +40,19 @@ struct State {
     end: Option<Result<bool, EngineError>>,
     /// The answer of the page before, or the start of the search.
     last: Instant,
+    /// The requests for a page that wait.
+    pulling: usize,
+}
+
+/// A request for a page while it waits.
+struct Pulling<'a>(&'a TextSearch);
+
+impl Drop for Pulling<'_> {
+    fn drop(&mut self) {
+        let mut state = self.0.state();
+        state.pulling -= 1;
+        state.last = Instant::now();
+    }
 }
 
 impl TextSearch {
@@ -47,6 +64,7 @@ impl TextSearch {
                 matches: Vec::new(),
                 end: None,
                 last: Instant::now(),
+                pulling: 0,
             }),
             changed: Notify::new(),
         }
@@ -73,6 +91,8 @@ impl TextSearch {
     /// The next page: the matches since the page before, when the search
     /// ended, or when it has matches and [`PAGE`] passed since that page.
     pub(crate) async fn page(&self) -> Result<SearchResult, EngineError> {
+        self.state().pulling += 1;
+        let _pulling = Pulling(self);
         loop {
             let changed = self.changed.notified();
             tokio::pin!(changed);
@@ -102,6 +122,28 @@ impl TextSearch {
                 }
                 None => changed.await,
             }
+        }
+    }
+
+    /// Stops the search after [`IDLE`] with no request for a page. Returns
+    /// when the search ends or stops.
+    pub(crate) async fn stop_when_idle(&self) {
+        loop {
+            let wake = {
+                let state = self.state();
+                if state.end.is_some() {
+                    return;
+                }
+                if state.pulling > 0 {
+                    Instant::now() + IDLE
+                } else if state.last.elapsed() >= IDLE {
+                    self.stop.store(true, Ordering::Relaxed);
+                    return;
+                } else {
+                    state.last + IDLE
+                }
+            };
+            tokio::time::sleep_until(wake).await;
         }
     }
 }
@@ -197,6 +239,30 @@ mod tests {
         assert_eq!(start.elapsed(), Duration::ZERO);
         assert_eq!(page.matches, [found("b")]);
         assert_eq!((page.done, page.truncated), (true, false));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_search_that_no_client_pulls_stops_and_a_waiting_page_keeps_it() {
+        let search = Arc::new(TextSearch::new(1));
+        let idle = tokio::spawn({
+            let search = Arc::clone(&search);
+            async move { search.stop_when_idle().await }
+        });
+        // A page waits for 40 seconds, with no match.
+        let waiting = tokio::spawn({
+            let search = Arc::clone(&search);
+            async move { search.page().await }
+        });
+        tokio::time::sleep(Duration::from_secs(40)).await;
+        assert!(!search.stop.load(Ordering::Relaxed));
+        search.found(vec![found("a")]);
+        assert_eq!(waiting.await.unwrap().unwrap().matches.len(), 1);
+        // Then no client asks for 30 seconds.
+        tokio::time::sleep(IDLE - Duration::from_secs(1)).await;
+        assert!(!search.stop.load(Ordering::Relaxed));
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert!(search.stop.load(Ordering::Relaxed));
+        idle.await.unwrap();
     }
 
     #[tokio::test]

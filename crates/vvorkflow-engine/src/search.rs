@@ -19,8 +19,15 @@ pub const FILE_LIMIT: usize = 1024 * 1024;
 /// The most matches of a search.
 pub const MATCH_LIMIT: usize = 2_000;
 
-/// The threads that read the files of a search.
+/// The most threads that read the files of a search.
 const READERS: usize = 4;
+
+/// The threads that read the files of a search: at most [`READERS`], and at
+/// most half of the cores, so that a search never takes the whole machine.
+fn readers() -> usize {
+    let cores = std::thread::available_parallelism().map_or(1, |cores| cores.get());
+    (cores / 2).clamp(1, READERS)
+}
 
 /// The files that the readers of a search read ahead of the file that the
 /// matcher takes next, so that at most that many texts wait in memory.
@@ -222,7 +229,7 @@ impl Iterator for PlainFiles<'_> {
     }
 }
 
-/// Reads each of `paths` on [`READERS`] threads, each with the reader that
+/// Reads each of `paths` on [`readers`] threads, each with the reader that
 /// `reader` makes for it, and gives each text to `take`, in the order of
 /// the paths, while `take` returns true. At most [`AHEAD`] paths are read
 /// ahead of the one that `take` waits for. Stops when `stop` is set.
@@ -254,7 +261,7 @@ pub fn in_order<R, F>(
                 }
             }
         });
-        for _ in 0..READERS {
+        for _ in 0..readers() {
             let (done, queue, reader) = (done.clone(), &queue, &reader);
             scope.spawn(move || {
                 let mut read = reader();

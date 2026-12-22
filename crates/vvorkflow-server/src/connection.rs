@@ -1059,6 +1059,10 @@ fn run_search(
     let (engine, workers) = (Arc::clone(engine), Arc::clone(workers));
     let remote = attached.remote.is_some();
     let search = Arc::clone(search);
+    tokio::spawn({
+        let search = Arc::clone(&search);
+        async move { search.stop_when_idle().await }
+    });
     tokio::spawn(async move {
         let Ok(worker) = workers.acquire_owned().await else {
             let message = "The engine stops.".to_owned();

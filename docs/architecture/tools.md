@@ -9,7 +9,7 @@
    The search goes on after the first page, and `search.more {search}` answers the next page, until the page with `done`.\
    A page answers when the search ends, or when it has matches and 100 ms passed since the page before it, so the first matches show before the search ends.\
    The matches of a file are on one page.\
-   A connection has one search: a new `search.text`, `search.cancel {search}`, and the end of the connection stop it, and its last page then has `done` and `truncated`.\
+   A connection has one search: a new `search.text`, `search.cancel {search}`, the end of the connection, and 30 seconds with no request for a page stop it, and its last page then has `done` and `truncated`.\
    `search.more` for a search that is not the search of the connection is refused (`notFound`).\
    Each match has `{path, version, line, column, preview, start, length}`: the line from 1, the column of the match in the line from 0, and the match in `preview`, a part of the line of at most 200 characters on each side of the match.\
    Each column, start, and length counts UTF-16 code units, as the web UI does.
@@ -28,7 +28,7 @@
    The files of a plain folder are each file of the folder, with no `.git` entry in each letter case.\
    The engine reads each file through the handle of the root, follows no symbolic link, and reads only a regular file of at most 1 MiB.\
    A plain folder gives its files as the engine walks it, one folder at a time in the order of the names, so the search starts before the walk ends.\
-   A few threads read the files ahead of the matcher, which takes each file in the order of the paths.\
+   At most 4 threads, and at most half of the cores, read the files ahead of the matcher, which takes each file in the order of the paths.\
    It leaves out a file that has a NUL byte in its first 8 KiB, and it decodes the rest as UTF-8, with a replacement for each byte that is not.
 4. The engine stops at 2,000 matches, and then sets `truncated`.
    A search has no limit of files: the limit of the matches, the limit of the size of a file, and the stop of a search bound its work.
