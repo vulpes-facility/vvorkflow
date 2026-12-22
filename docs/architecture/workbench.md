@@ -287,7 +287,7 @@ A peer engine and a remote client never reach them.
 4. `vv ide agents` lists the agents of the workspace, and the profiles, models, efforts and defaults that the launch policy allows the caller.
 5. `vv ide open <path> [--line N] [--col N] [--diff]` reads the path forms of terminal links ([Links](terminals.md)): absolute and relative paths, file URLs, and a line and a column after the path.\
    It refuses a path outside the open worktrees, Git data, the private folder `.vvorkflow`, a link out of a worktree, a folder, a file that is not UTF-8 text, and `--diff` outside Git.\
-   It sends `ide.open` to the workbenches that watch the workspace, which open the file or its diff in a background tab, and returns `opened`, `worktree`, `path`, `diff`, `line`, `column` and `reason`.
+   It sends `ide.open` to the workbenches that watch the workspace, which open the file or its diff in a background tab (rule 9), and returns `opened`, `worktree`, `path`, `diff`, `line`, `column` and `reason`.
 6. `vv ide launch <claude|codex|agy|shell> [--worktree <path>] [--profile <shell>] [--model <id>] [--effort <level>]` starts a terminal as the launch policy allows ([Limits](limits.md#agent-launches)).\
    `shell` starts the shell profile, the named one or the default one.\
    An agent runs as one command of that shell, and the shell ends with it: a login shell with `-l -c 'exec …'` on macOS, `-c 'exec …'` on Linux, and on Windows `cmd /d /s /c` with the command in a variable that `cmd.exe` expands once, or `pwsh -NoLogo -Command`.\
@@ -305,6 +305,17 @@ A peer engine and a remote client never reach them.
    Claude Code answers the choices of `--effort` in `claude --help`, and the catalog adds the model aliases of its documentation with the source `aliases`.\
    The choices are in the line of the option or in the more indented lines after it, up to the next option: `(a, b)`, `(a|b)`, `{a,b}`, and `possible values:`, `choices:` or `one of:` before them.\
    Only a refresh reads a program first; later, a read of the catalog reads a program again when its `--version` changed, which it checks at most once a minute.
+9. Each workbench window sends `ide.watch` for the workspace that it shows on its own connection, and again after a reconnection or an engine handover ([Protocol](protocol.md#ide-actions-of-agents)).\
+   A window that shows no workspace, such as the Welcome tab alone, watches none: when it leaves a workspace, it sends `ide.watch` without a workspace, so that `vv ide open` answers that no workbench shows it.\
+   An engine that refuses the watch leaves the window with no IDE events and no error.
+10. `ide.open` opens the file, or its diff, in a new tab behind the active tab of the active group, at the line and the column.\
+    It never changes the active tab, never moves the keyboard focus, and never raises or focuses the window.\
+    An open tab of the file keeps its place, and its editor shows the line and the column when the tab shows next.
+11. `session.created` with `launched` adds the session to the terminals of the window, which open its tab behind the active tab, with the profile as its title until the program sets one ([Terminals of a workspace](workspaces.md#terminals-of-a-workspace)).\
+    The tab of a launched session comes to the front only when the user shows it.
+12. Each of rules 10 and 11 shows an information notice in the status bar, such as `codex opened src/main.rs` or `claude started a terminal`, with Show, which brings the tab to the front with the keyboard focus.\
+    The notice goes when its tab becomes the active tab or closes, or when the workspace changes; it never moves the layout ([Shell](../conventions/design.md#shell), rule 8).\
+    `apps/desktop/e2e/agent-actions.spec.ts` checks these rules on the workbench, and the `app` jobs of CI check them with a real agent terminal.
 
 ## Pager view
 

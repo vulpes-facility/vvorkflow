@@ -5,7 +5,7 @@ import type {
   DockviewReadyEvent,
   IDockviewPanel,
 } from 'dockview-react'
-import type { TerminalSession } from '@/shared/api'
+import type { IdeOpen, TerminalSession } from '@/shared/api'
 import { hostOf } from '../../model/browser'
 import type { CloseGuard } from '../../model/close-guard'
 import {
@@ -32,14 +32,36 @@ export function openFile(
 ) {
   const open = api.getPanel(filePanelId(kind, worktree, path))
   if (open && reveal) open.api.updateParameters({ reveal })
-  show(open ?? addFile(api, kind, worktree, path, reveal))
+  showTab(open ?? addFile(api, kind, worktree, path, { reveal }))
+}
+
+/**
+ * Opens the file or the diff of an agent in a background tab, at its line
+ * and column: the active tab and the keyboard focus stay
+ * (`docs/architecture/workbench.md`, "IDE actions of agents"). An open tab
+ * keeps its place, and shows the line when it shows next.
+ */
+export function openForAgent(api: DockviewApi, open: IdeOpen) {
+  const { worktree, path, kind, line, column } = open
+  const reveal: Reveal | undefined =
+    line === undefined
+      ? undefined
+      : {
+          line,
+          column: Math.max((column ?? 1) - 1, 0),
+          length: 0,
+          at: Date.now(),
+        }
+  const panel = api.getPanel(filePanelId(kind, worktree, path))
+  if (panel && reveal) panel.api.updateParameters({ reveal })
+  return panel ?? addFile(api, kind, worktree, path, { reveal, inactive: true })
 }
 
 /**
  * Shows a tab that an open asked for, new or open, and gives its content the
  * focus.
  */
-function show(panel: IDockviewPanel) {
+export function showTab(panel: IDockviewPanel) {
   panel.api.setActive()
   focusTab(panel)
 }
@@ -50,7 +72,7 @@ export function openReview(
   path: string,
   comparison: string,
 ) {
-  show(addReview(api, worktree, path, comparison))
+  showTab(addReview(api, worktree, path, comparison))
 }
 
 function addReview(
@@ -100,19 +122,24 @@ export function showPreview(
   const preview = api.getPanel(filePanelId('preview', worktree, path))
   if (preview && split && source && source.group === preview.group)
     preview.api.moveTo({ group: source.group, position: 'right' })
-  show(
+  showTab(
     preview ??
-      addFile(
-        api,
-        'preview',
-        worktree,
-        path,
-        undefined,
-        source
+      addFile(api, 'preview', worktree, path, {
+        position: source
           ? { referencePanel: source, direction: split ? 'right' : 'within' }
           : undefined,
-      ),
+      }),
   )
+}
+
+/** How a file tab opens, and what it restores. */
+interface FileTabOptions extends Pick<
+  EditorTabParams,
+  'reveal' | 'editor' | 'language' | 'viewer'
+> {
+  position?: AddPanelPositionOptions
+  /** Opens the tab behind the active tab of its group. */
+  inactive?: boolean
 }
 
 function addFile(
@@ -120,11 +147,7 @@ function addFile(
   kind: 'file' | 'diff' | 'preview',
   worktree: string | undefined,
   path: string,
-  reveal?: Reveal,
-  position?: AddPanelPositionOptions,
-  editor?: EditorTabParams['editor'],
-  language?: string,
-  viewer?: EditorTabParams['viewer'],
+  { position, inactive, reveal, editor, language, viewer }: FileTabOptions = {},
 ): IDockviewPanel {
   const name = path.split(worktree === undefined ? /[/\\]/ : '/').at(-1) ?? path
   const params: EditorTabParams = {
@@ -149,6 +172,7 @@ function addFile(
             : name,
     params,
     position,
+    inactive,
   })
 }
 
@@ -160,6 +184,7 @@ function addTerminal(
   api: DockviewApi,
   session: TerminalSession,
   position?: AddPanelPositionOptions,
+  inactive?: boolean,
 ): IDockviewPanel {
   const params: EditorTabParams = { kind: 'terminal', sessionId: session.id }
   return api.addPanel({
@@ -168,15 +193,25 @@ function addTerminal(
     title: session.title,
     params,
     position,
+    inactive,
   })
 }
 
-/** Opens a tab for each session with none; the last one is the active tab. */
-export function openTerminals(api: DockviewApi, sessions: TerminalSession[]) {
+/**
+ * Opens a tab for each session with none; the last one is the active tab.
+ * The tab of a session that an agent launched opens and stays in the
+ * background, unless the user asked to show it (`shown`).
+ */
+export function openTerminals(
+  api: DockviewApi,
+  sessions: TerminalSession[],
+  { shown = false } = {},
+) {
   for (const session of sessions) {
+    const behind = Boolean(session.fromAgent) && !shown
     const open = api.getPanel(terminalPanelId(session.id))
-    if (open) open.api.setActive()
-    else addTerminal(api, session)
+    if (!open) addTerminal(api, session, undefined, behind)
+    else if (!behind) open.api.setActive()
   }
 }
 
@@ -324,23 +359,18 @@ function addTab(
     })
   }
   if (api.getPanel(filePanelId(kept.kind, kept.worktree, kept.path))) return
-  return addFile(
-    api,
-    kept.kind,
-    kept.worktree,
-    kept.path,
-    undefined,
+  return addFile(api, kept.kind, kept.worktree, kept.path, {
     position,
-    kept.editor,
-    kept.language,
-    kept.viewer,
-  )
+    editor: kept.editor,
+    language: kept.language,
+    viewer: kept.viewer,
+  })
 }
 
 /** Opens the Settings tab, or shows the one that is open. */
 export function openSettings(api: DockviewApi) {
   const params: EditorTabParams = { kind: 'settings' }
-  show(
+  showTab(
     api.getPanel('settings') ??
       api.addPanel({
         id: 'settings',
@@ -355,7 +385,7 @@ export function openSettings(api: DockviewApi) {
 export function openBrowser(api: DockviewApi) {
   const browserId = `b-${crypto.randomUUID().slice(0, 8)}`
   const params: EditorTabParams = { kind: 'browser', browserId }
-  show(
+  showTab(
     api.addPanel({
       id: `browser\0${browserId}`,
       component: 'browser',
@@ -403,16 +433,10 @@ export async function moveEntry(
     if (api.getPanel(panel.id) !== panel || guard.has(panel.id)) continue
     const replacement =
       api.getPanel(filePanelId(kind, tree, path)) ??
-      addFile(
-        api,
-        kind,
-        tree,
-        path,
-        undefined,
-        { referencePanel: panel.id },
-        undefined,
-        panel.params?.language,
-      )
+      addFile(api, kind, tree, path, {
+        position: { referencePanel: panel.id },
+        language: panel.params?.language,
+      })
     guard.close([panel])
     if (panel === active) replacement.api.setActive()
   }

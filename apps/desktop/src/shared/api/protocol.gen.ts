@@ -532,6 +532,15 @@ export const protocol = z.object({
             event: z.literal('ide.open'),
             params: z
               .object({
+                agent: z
+                  .union([
+                    z.literal('claude'),
+                    z.literal('codex'),
+                    z.literal('agy'),
+                    z.literal(null),
+                  ])
+                  .describe('The program of the agent that asks.')
+                  .optional(),
                 column: z
                   .union([
                     z.number().int().gte(0).describe('The column, from 1.'),
@@ -620,6 +629,17 @@ export const protocol = z.object({
                           .describe(
                             'The terminal session of the agent that launched it.',
                           ),
+                        parentProgram: z
+                          .union([
+                            z.literal('claude'),
+                            z.literal('codex'),
+                            z.literal('agy'),
+                            z.literal(null),
+                          ])
+                          .describe(
+                            'The program of the agent that launched it.',
+                          )
+                          .optional(),
                         profile: z
                           .string()
                           .describe(
@@ -643,7 +663,7 @@ export const protocol = z.object({
                 title: z
                   .string()
                   .describe(
-                    'The last title that the program set, or the name of the shell program.',
+                    'The last title that the program set, or the name of the shell program,\nor the launch profile of a session that an agent launched.',
                   ),
                 workspace: z
                   .union([
@@ -2676,11 +2696,11 @@ export const protocol = z.object({
             params: z
               .object({ workspace: z.union([z.string(), z.null()]).optional() })
               .describe(
-                'Sends the IDE events of one workspace, or of each workspace, to this\nconnection.',
+                'Sends the IDE events of one workspace to this connection, or with no\nworkspace ends the watch.',
               ),
           })
           .describe(
-            'Sends the IDE events of a workspace to this connection: `ide.open`,\nand `session.created` to a connection that also runs terminals.\nAnswers [`Done`]. Since protocol 15.',
+            'Sends the IDE events of a workspace to this connection, in place of\nthose of the last watch: `ide.open`, and `session.created` to a\nconnection that also runs terminals. With no workspace, the\nconnection gets none. Answers [`Done`]. Since protocol 15.',
           ),
         z
           .object({
@@ -2884,6 +2904,15 @@ export const protocol = z.object({
                 .describe(
                   'The terminal session of the agent that launched it.',
                 ),
+              parentProgram: z
+                .union([
+                  z.literal('claude'),
+                  z.literal('codex'),
+                  z.literal('agy'),
+                  z.literal(null),
+                ])
+                .describe('The program of the agent that launched it.')
+                .optional(),
               profile: z
                 .string()
                 .describe(
@@ -2907,7 +2936,7 @@ export const protocol = z.object({
       title: z
         .string()
         .describe(
-          'The last title that the program set, or the name of the shell program.',
+          'The last title that the program set, or the name of the shell program,\nor the launch profile of a session that an agent launched.',
         ),
       workspace: z
         .union([
@@ -2975,7 +3004,7 @@ export const protocol = z.object({
   watch_ide: z
     .object({ workspace: z.union([z.string(), z.null()]).optional() })
     .describe(
-      'Sends the IDE events of one workspace, or of each workspace, to this\nconnection.',
+      'Sends the IDE events of one workspace to this connection, or with no\nworkspace ends the watch.',
     ),
   welcome: z
     .object({

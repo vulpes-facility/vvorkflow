@@ -1476,6 +1476,7 @@ pub fn session_info(info: session::Info) -> SessionInfo {
                 id: origin.id,
                 parent_id: origin.parent,
                 parent_agent: origin.parent_agent,
+                parent_program: origin.parent_program,
                 profile: origin.profile,
                 model: origin.model,
                 effort: origin.effort,

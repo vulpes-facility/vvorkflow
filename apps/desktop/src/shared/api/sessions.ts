@@ -50,6 +50,11 @@ export interface TerminalSession {
   /** The title of the tab, for example the agent and the branch. */
   title: string
   /**
+   * An agent launched the session, so its tab opens in the background
+   * (`docs/architecture/workbench.md`, "IDE actions of agents").
+   */
+  fromAgent?: boolean
+  /**
    * Sends the screen and the output of the session to `sink`, until the
    * returned function stops it.
    */
@@ -162,6 +167,7 @@ export class SessionHub implements RecoveryPart {
         id,
         title: info.title,
         folder: info.folder,
+        fromAgent: Boolean(info.launched),
         subscribe: (sink) => {
           if (!entry.sinks.has(sink)) entry.sinks.set(sink, new Set())
           if (entry.inputError) sink.inputError?.(entry.inputError)

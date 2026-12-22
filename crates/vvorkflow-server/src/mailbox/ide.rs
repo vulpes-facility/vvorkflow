@@ -12,6 +12,7 @@ pub(crate) const NOT_VERIFIED: &str = "Run vv ide in the one workspace terminal 
 /// and the one terminal that its registration verified, which the processes
 /// of the caller also name.
 pub(crate) struct IdeCaller {
+    pub(crate) agent: Agent,
     pub(crate) address: Uuid,
     pub(crate) workspace: String,
     pub(crate) session: Arc<Session>,
@@ -62,6 +63,7 @@ impl Mail {
             .filter(|session| terminal == Some(session.id()))
             .ok_or(NOT_VERIFIED)?;
         Ok(IdeCaller {
+            agent,
             address: member.address,
             workspace: member.workspace.clone(),
             session: Arc::clone(session),

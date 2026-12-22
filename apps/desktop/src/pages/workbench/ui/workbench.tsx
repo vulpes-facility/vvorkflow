@@ -27,6 +27,7 @@ import { useEngineProjects } from '../api/engine-projects'
 import {
   engineMail,
   engineUsage,
+  ideWatch,
   recovery,
   worktreeWatch,
 } from '../api/engine-stream'
@@ -57,6 +58,11 @@ export function Workbench({ platform, windowControls }: WorkbenchProps) {
   )
   const workspaces = useEngineWorkspace(journal, list.refresh)
   const current = workspaces.workspace
+  // The window gets the actions of agents in the workspace that it shows.
+  const key = current?.key
+  useEffect(() => {
+    if (isTauri()) ideWatch.watch(key)
+  }, [key])
   const { repositories, errors, explorer } = useEngineExplorer(
     current?.projects ?? [],
   )
@@ -179,6 +185,7 @@ export function Workbench({ platform, windowControls }: WorkbenchProps) {
       explorer={explorer}
       files={isTauri() ? engineFiles : undefined}
       changes={isTauri() ? worktreeWatch : undefined}
+      agentActions={isTauri() ? ideWatch : undefined}
       engines={isTauri() ? engineConnections : undefined}
       mail={isTauri() ? engineMail : undefined}
       listAgents={isTauri() ? listAgents : undefined}

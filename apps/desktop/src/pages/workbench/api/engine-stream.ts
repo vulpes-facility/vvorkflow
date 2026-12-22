@@ -1,5 +1,6 @@
 import {
   clearMailHistory,
+  IdeWatch,
   listSessions,
   openStream,
   readMail,
@@ -10,6 +11,7 @@ import {
   SessionHub,
   SessionList,
   unwatchWorktree,
+  watchIde,
   watchWorktree,
   WorktreeWatch,
   WorkspaceWatch,
@@ -83,6 +85,20 @@ export const sessionList = new SessionList(async () => {
 sessionHub.onEnd((id) => sessionList.change(id, null))
 
 /**
+ * The actions of agents in the workspace of the window. A watch starts after
+ * the stream, so that no event is lost. A terminal that an agent launched
+ * joins the session list at once, as one that the user starts.
+ */
+export const ideWatch = new IdeWatch(async (workspace) => {
+  await openEngineStream()
+  await watchIde(workspace)
+})
+ideWatch.subscribe((event) => {
+  if (event.event === 'session.created' && event.params.launched)
+    sessionList.change(event.params.id, event.params)
+})
+
+/**
  * The restore after the end of the connection
  * (`docs/architecture/protocol.md`, rule 14): the session list is the probe,
  * so that it shows the sessions of the engine again; then the watches, the
@@ -90,6 +106,7 @@ sessionHub.onEnd((id) => sessionList.change(id, null))
  */
 export const recovery = new Recovery(sessionList.refresh, [
   worktreeWatch,
+  ideWatch,
   {
     closed: () => sessionHub.closed(),
     restored: () => sessionHub.restored(sessionList.get()),
@@ -111,6 +128,7 @@ export function openEngineStream(): Promise<void> {
       hub: sessionHub,
       watch: worktreeWatch,
       recovery,
+      ide: ideWatch,
       mailChanged,
       usageChanged,
       workspaceChanged: workspaceWatch.changed,

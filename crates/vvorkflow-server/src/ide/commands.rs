@@ -192,9 +192,12 @@ fn normal(path: &Path) -> Option<PathBuf> {
 /// The open worktree of the caller that has `path`, the longest one, and
 /// the path in it with `/` between the names.
 fn place(worktrees: &[String], path: &Path) -> Option<(String, String)> {
+    // Windows names a folder with or without `\\?\`: the engine keeps a
+    // worktree with it, and a shell has its folder without it.
+    let path = dunce::simplified(path);
     let mut best: Option<(&String, PathBuf)> = None;
     for worktree in worktrees {
-        let Ok(rest) = path.strip_prefix(worktree) else {
+        let Ok(rest) = path.strip_prefix(dunce::simplified(Path::new(worktree))) else {
             continue;
         };
         if best
@@ -325,6 +328,7 @@ async fn open(
         },
         line,
         column,
+        agent: Some(caller.agent),
     }));
     Ok(answer(Some(&worktree), Some(&relative), None))
 }
@@ -433,7 +437,9 @@ async fn launch(
     let folder = match worktree {
         Some(worktree) => worktrees
             .into_iter()
-            .find(|known| *known == worktree)
+            .find(|known| {
+                dunce::simplified(Path::new(known)) == dunce::simplified(Path::new(&worktree))
+            })
             .ok_or_else(|| format!("{worktree} is not an open worktree of this workspace."))?,
         None => {
             let own = PathBuf::from(caller.session.info().folder);
@@ -480,6 +486,7 @@ async fn launch(
         id: uuid::Uuid::new_v4().to_string(),
         parent: caller.session.id().to_owned(),
         parent_agent: Some(caller.address.to_string()),
+        parent_program: Some(caller.agent),
         profile: request.profile.clone(),
         model: model.clone(),
         effort: effort.clone(),
@@ -548,6 +555,20 @@ mod tests {
         );
         let other = if cfg!(windows) { r"D:\x.rs" } else { "/x.rs" };
         assert_eq!(place(&worktrees, Path::new(other)), None);
+        #[cfg(windows)]
+        {
+            // The engine keeps a worktree as `\\?\C:\...`; a shell names it
+            // `C:\...`. The answer keeps the name of the engine.
+            let verbatim = vec![r"\\?\C:\code\app".to_owned()];
+            assert_eq!(
+                place(&verbatim, Path::new(r"C:\code\app\src\main.rs")),
+                Some((verbatim[0].clone(), "src/main.rs".into()))
+            );
+            assert_eq!(
+                place(&worktrees, Path::new(r"\\?\C:\code\app\main.rs")),
+                Some((worktrees[1].clone(), "main.rs".into()))
+            );
+        }
         assert_eq!(normal(&join("app/../README.md")), Some(join("README.md")));
         assert_eq!(normal(&Path::new(root).join("../../x")), None);
         assert_eq!(private_part("a/.GIT/config"), Some("Git data"));

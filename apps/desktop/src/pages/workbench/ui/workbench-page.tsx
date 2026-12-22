@@ -63,8 +63,10 @@ import {
   closeWorkspaceTabs,
   openBrowser,
   openFile,
+  openForAgent,
   openReview,
   showPreview,
+  showTab,
   openSettings,
   openTerminals,
   openWelcome,
@@ -120,6 +122,7 @@ import {
 } from '../model/explorer'
 import type { TerminalFileHost } from '../model/terminal-files'
 import { endTerminals, worktreeOf } from '../model/terminal-owner'
+import { agentActionMessage } from '../model/ide-actions'
 import { ChangesContext, useReadAfterChanges } from '../model/changes'
 import { useWorkbenchCommands } from '../model/use-workbench-commands'
 import { useFocusRescue } from '../model/use-focus-rescue'
@@ -168,6 +171,12 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   const journal = props.journal ?? ownJournal
   const [backupError, setBackupError] = useState<string>()
   const [actionError, setActionError] = useState<string>()
+  // The last action of an agent, until the user shows or dismisses its tab.
+  const [agentNotice, setAgentNotice] = useState<{
+    message: string
+    panel: string
+  }>()
+  const [tabAsked, setTabAsked] = useState<{ panel: string }>()
   const [panelNotices] = useState(() => new PanelNotices())
   useLayoutEffect(() => {
     journal.onFailure(setBackupError)
@@ -358,6 +367,16 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
           level: 'action',
           dismiss: () => setActionError(undefined),
         },
+    agentNotice && {
+      message: agentNotice.message,
+      tone: 'info',
+      level: 'action',
+      action: {
+        label: 'Show',
+        run: () => setTabAsked({ panel: agentNotice.panel }),
+      },
+      dismiss: () => setAgentNotice(undefined),
+    },
     props.reconnecting
       ? { message: 'Reconnecting…', tone: 'info', level: 'state' }
       : undefined,
@@ -580,12 +599,35 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   }, [browserAsked])
   useEffect(() => {
     if (!terminalAsked || !editor.current) return
-    openTerminals(editor.current, [terminalAsked.session])
+    openTerminals(editor.current, [terminalAsked.session], { shown: true })
     const panel = editor.current.getPanel(
       terminalPanelId(terminalAsked.session.id),
     )
     if (panel) focusTab(panel)
   }, [terminalAsked])
+  // Show brings the tab of the last action of an agent to the front.
+  useEffect(() => {
+    const panel = tabAsked && editor.current?.getPanel(tabAsked.panel)
+    if (panel) showTab(panel)
+  }, [tabAsked])
+  // An agent opens a file or a terminal in a tab behind the active one, with
+  // a notice in the status bar: the active tab, the keyboard focus and the
+  // window stay (docs/architecture/workbench.md, "IDE actions of agents").
+  const agentActions = props.agentActions
+  useEffect(
+    () =>
+      agentActions?.subscribe((event) => {
+        const api = editor.current
+        const message = agentActionMessage(event)
+        if (!api || !message) return
+        const panel =
+          event.event === 'ide.open'
+            ? openForAgent(api, event.params).id
+            : terminalPanelId(event.params.id)
+        setAgentNotice({ message, panel })
+      }),
+    [agentActions],
+  )
   useEffect(() => {
     if (!props.requestedTerminal) return
     const panel = editor.current?.getPanel(
@@ -691,6 +733,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         state,
       )
       shownKey.current = next?.key
+      setAgentNotice(undefined)
       if (next?.continues) {
         journal.changed()
       } else {
@@ -721,6 +764,10 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       const activate = () => {
         const panel = api.activePanel
         setPalette((current) => (current === 'language' ? undefined : current))
+        // The user sees the tab of the last action of an agent.
+        setAgentNotice((notice) =>
+          notice && notice.panel === panel?.id ? undefined : notice,
+        )
         if (panel && tabOf(panel.params)) {
           lastTabs.set(panel.group, panel.id)
           journal.changed()
@@ -743,6 +790,9 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       api.onDidActivePanelChange(activate)
       api.onDidAddPanel(panels)
       api.onDidRemovePanel(panels)
+      api.onDidRemovePanel(({ id }) =>
+        setAgentNotice((notice) => (notice?.panel === id ? undefined : notice)),
+      )
       api.onDidLayoutChange(journal.changed)
       api.onDidRemovePanel(journal.changed)
     },

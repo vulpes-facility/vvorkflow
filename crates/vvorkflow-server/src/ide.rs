@@ -1,9 +1,9 @@
 //! The IDE events of the workbench (`ide.watch`,
 //! `docs/architecture/protocol.md`): a file or a diff that an agent asks to
 //! open (`ide.open`), and each new terminal session (`session.created`). A
-//! connection that watches gets each event of its workspace, or of each
-//! workspace, until it ends or watches again; `session.created` goes only to
-//! a connection that also runs terminals.
+//! connection that watches gets each event of its workspace until it ends,
+//! watches another workspace, or watches none; `session.created` goes only
+//! to a connection that also runs terminals.
 pub(crate) mod commands;
 pub(crate) mod spawn;
 
@@ -44,18 +44,18 @@ impl IdeEvent {
     }
 }
 
-/// What one connection watches: one workspace or each one, and whether it
-/// may see terminals.
+/// What one connection watches: one workspace, and whether it may see
+/// terminals.
 #[derive(Clone, Debug)]
 pub(crate) struct IdeScope {
-    pub workspace: Option<String>,
+    pub workspace: String,
     pub terminal: bool,
 }
 
 impl IdeScope {
     /// The event for this connection, if it may get it.
     pub(crate) fn admit(&self, event: &IdeEvent) -> Option<Event> {
-        let workspace = self.workspace.is_none() || self.workspace == event.workspace;
+        let workspace = event.workspace.as_deref() == Some(self.workspace.as_str());
         (workspace && (self.terminal || !event.terminal)).then(|| event.event.clone())
     }
 }
@@ -118,9 +118,7 @@ impl Ide {
     /// Whether a connection watches the files that agents open in the
     /// workspace `key`.
     pub(crate) fn watched(&self, key: &str) -> bool {
-        self.scopes()
-            .values()
-            .any(|scope| scope.workspace.as_deref().is_none_or(|w| w == key))
+        self.scopes().values().any(|scope| scope.workspace == key)
     }
 }
 
@@ -168,30 +166,26 @@ mod tests {
             kind: IdeOpenKind::File,
             line: Some(1),
             column: None,
+            agent: None,
         })
     }
 
     #[test]
     fn a_watch_gets_the_events_of_its_workspace_and_terminals_only_with_the_grant() {
         let reader = IdeScope {
-            workspace: Some("w".into()),
+            workspace: "w".into(),
             terminal: false,
         };
         assert!(reader.admit(&open("w")).is_some());
         assert!(reader.admit(&open("x")).is_none());
         assert!(reader.admit(&session(Some("w"))).is_none());
         let workbench = IdeScope {
-            workspace: Some("w".into()),
+            workspace: "w".into(),
             terminal: true,
         };
         assert!(workbench.admit(&session(Some("w"))).is_some());
         assert!(workbench.admit(&session(None)).is_none());
-        let each = IdeScope {
-            workspace: None,
-            terminal: true,
-        };
-        assert!(each.admit(&session(None)).is_some());
-        assert!(each.admit(&open("x")).is_some());
+        assert!(workbench.admit(&open("x")).is_none());
     }
 
     #[tokio::test]
@@ -199,7 +193,7 @@ mod tests {
         let ide = Arc::new(Ide::default());
         assert!(!ide.watched("w"));
         let mut watch = Some(ide.watch(IdeScope {
-            workspace: Some("w".into()),
+            workspace: "w".into(),
             terminal: true,
         }));
         assert!(ide.watched("w") && !ide.watched("x"));
