@@ -48,7 +48,8 @@ interface ExplorerViewProps {
    * repository and its current worktree open when they appear.
    */
   defaultExpanded?: string[]
-  onOpenFile?: (id: string) => void
+  /** Opens a file, in preview or as a normal tab (`ExplorerTree`). */
+  onOpenFile?: (id: string, preview: boolean) => void
   /** Tells the id of each row that the user selects. */
   onSelect?: (id: string) => void
   /** Opens a folder in the external terminal, from the menu of its row. */
@@ -300,7 +301,7 @@ export function ExplorerView({
     if (asked.kind !== 'rename') open(worktree, folder)
     await readAgain()
     target.current = entryNodeId(worktree, path)
-    if (asked.kind === 'new-file') onOpenFile?.(target.current)
+    if (asked.kind === 'new-file') onOpenFile?.(target.current, false)
   }
 
   const pending = repositories.flatMap(({ pending, project }) =>

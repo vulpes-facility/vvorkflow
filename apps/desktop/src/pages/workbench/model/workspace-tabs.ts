@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { normalizeGroupPreviews } from './preview-tab'
 
 const editorState = z.object({
   anchor: z.number().int().nonnegative(),
@@ -25,6 +26,8 @@ const tab = z.union([
     language: z.string().optional(),
     viewer: viewerState.optional(),
     editor: editorState.optional(),
+    /** The preview tab of its group: a file tab, with no draft. */
+    preview: z.boolean().optional(),
   }),
   z.object({
     kind: z.literal('review'),
@@ -116,6 +119,8 @@ export interface TabParams {
   language?: string
   viewer?: ViewerSnapshot
   editor?: EditorSnapshot
+  /** Whether the file tab is the preview tab of its group. */
+  preview?: boolean
   sessionId?: string
   browserId?: string
   url?: string
@@ -129,11 +134,19 @@ export interface TabGroup {
 
 /**
  * @returns The state, or none when it is not a state that this app wrote,
- *   such as a state of another version.
+ *   such as a state of another version. Each group keeps at most one preview
+ *   tab (`normalizeGroupPreviews`).
  */
 export function parseTabs(state: unknown): WorkspaceTabs | undefined {
   const parsed = tabs.safeParse(state)
-  return parsed.success ? parsed.data : undefined
+  if (!parsed.success) return undefined
+  return {
+    ...parsed.data,
+    groups: parsed.data.groups.map((group) => ({
+      ...group,
+      tabs: normalizeGroupPreviews(group.tabs),
+    })),
+  }
 }
 
 /**
@@ -154,6 +167,10 @@ export function tabOf(params: TabParams | undefined): WorkspaceTab | undefined {
       ...(params?.viewer && { viewer: params.viewer }),
       ...(params?.language && { language: params.language }),
       ...(params?.editor && { editor: params.editor }),
+      // A preview tab with a draft has edits, so it is a normal tab.
+      ...(kind === 'file' &&
+        params?.preview &&
+        !params.editor?.draft && { preview: true }),
     }
   if (kind === 'review' && worktree && path && params?.comparison)
     return { kind, worktree, path, comparison: params.comparison }

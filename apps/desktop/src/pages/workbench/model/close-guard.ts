@@ -151,12 +151,15 @@ export class CloseGuard {
       | 'session-ended'
       | 'workspace-saved'
       | 'project-removed'
-      | 'preview-hidden',
+      | 'preview-hidden'
+      | 'preview-replaced',
   ) {
     if (!panel || this.released.has(panel)) return
     const kind = panel.params?.kind
     if (reason === 'session-ended' && kind !== 'terminal') return
     if (reason === 'preview-hidden' && kind !== 'preview') return
+    // A tab that the next preview replaces never drops edits.
+    if (reason === 'preview-replaced' && this.unsaved.has(panel.id)) return
     if (kind === 'settings' || kind === 'welcome') return
     this.remove(panel)
   }

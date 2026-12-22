@@ -1,42 +1,16 @@
-import { expect, test, type Locator, type Page } from '@playwright/test'
-import { content, open, state } from './tab-strip.js'
+import { expect, test, type Page } from '@playwright/test'
+import { content, drag, groups, open, state } from './tab-strip.js'
 
 // Move tab left, Move tab right, and a drag of a tab
 // (docs/architecture/workbench.md, "Tabs"): the keys move the active tab one
 // place in its strip and stop at the ends, and its content keeps the focus.
 // A drag moves a tab in its strip and to another group.
 
-/** The names of the tabs of each group, in the order of the groups. */
-const groups = (page: Page) =>
-  page.evaluate(() =>
-    [...document.querySelectorAll('.dv-groupview')].map((group) =>
-      [...group.querySelectorAll('[role="tab"]')].map((tab) =>
-        (tab.getAttribute('aria-label') ?? tab.textContent ?? '').trim(),
-      ),
-    ),
-  )
-
 /** The tab of the active group with a name. */
 const tab = (page: Page, name: string) =>
   page
     .locator('.dv-active-group [role="tab"]')
     .filter({ hasText: new RegExp(`^${name}`) })
-
-/**
- * Drags `from` onto the left part of `to` with the mouse. The drag of the tabs
- * is of pointer events, which starts after a move of a few pixels and finds
- * its target with the next moves.
- */
-async function drag(page: Page, from: Locator, to: Locator) {
-  const start = (await from.boundingBox())!
-  const end = (await to.boundingBox())!
-  const y = (box: typeof start) => box.y + box.height / 2
-  await page.mouse.move(start.x + start.width / 2, y(start))
-  await page.mouse.down()
-  await page.mouse.move(start.x + start.width / 2 - 16, y(start), { steps: 4 })
-  await page.mouse.move(end.x + 6, y(end), { steps: 12 })
-  await page.mouse.up()
-}
 
 /**
  * Presses each key, and checks after each one the strip, the selected tab,

@@ -142,8 +142,27 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
    A press on a tab gives the focus to its content in the event of the press, and a webview starts no HTML5 drag after a focus that moves in that event, in Chromium and in WebKit.\
    A drag of pointer events needs no drop handler of the system, so the drop handler of Tauri stays for the files that the user drags from the system into the window, until a feature takes their paths from its `DragDropEvent`.
 7. The order after a move or a drag goes to the state of the workspace, as each other change of the tabs ([Workspaces](workspaces.md#workspaces)).
+8. A file that the user opens with a single click in the Explorer, with a click on a match of the Search, or with Enter in the Explorer, in the Search or in Quick Open, opens in the preview tab of the active group, as in VS Code.\
+   Enter is the click of the keyboard, so it opens a preview tab too.\
+   A preview tab has an italic title, its name ends with `, preview` for assistive technology, and its tooltip says **Preview**.\
+   A group has at most one preview tab.
+9. The next file that opens in preview takes the place of the preview tab of its group, at the same place in the tab strip.\
+   The new tab opens before the old tab closes, so that a split group with only the preview tab stays.\
+   A file that is open already shows in its tab, and an open in preview never makes a normal tab a preview tab.\
+   A switch to another tab keeps the preview tab.
+10. A preview tab becomes a normal tab, which the next preview does not replace, when:
+    - the user edits its file in the IDE: the first unsaved edit makes it a normal tab, and a change of the file on the disk does not,
+    - the user double-clicks the tab, the row of the file in the Explorer, or a match of the Search,
+    - the user drags the tab or moves it, with the keys or with the menu of the tab,
+    - the user selects **Keep open** in the menu of the tab, or **Keep tab open** in the command palette,
+    - an open that is not a preview, such as a file link of a terminal, opens the same file.
+11. The state of the workspace keeps the preview tab of each group, only for a file tab with no draft ([Workspaces](workspaces.md#workspaces)).\
+    A state with more than one preview tab in a group keeps the first one as a preview tab, and the other ones as normal tabs.
+12. With the setting **Preview tabs** off ([Settings](#settings)), each open gives a normal tab, and each preview tab becomes a normal tab.
 
 `adjacentTab` and `movedIndex` in `apps/desktop/src/pages/workbench/model/tab-order.ts` have the order.\
+`replaceTarget` and `normalizeGroupPreviews` in `apps/desktop/src/pages/workbench/model/preview-tab.ts` have the rules of the preview tabs, and `openFile` and `keepTab` in `apps/desktop/src/pages/workbench/ui/editor-area/tabs.ts` apply them to dockview.\
+`apps/desktop/e2e/preview-tabs.spec.ts` checks the preview tabs.\
 `apps/desktop/e2e/tab-switch.spec.ts` and `apps/desktop/e2e/tab-move.spec.ts` check the keys from a terminal tab and from an editor tab, the drags, and the state of the workspace.\
 `apps/desktop/e2e-app/system-input.test.ts` checks a real drag of the mouse and real keys of the keyboard in the app on Windows, only on a runner of CI.
 
@@ -439,6 +458,7 @@ A peer engine and a remote client never reach them.
    | Setting                             | Layers                  | Default                                                                           |
    | ----------------------------------- | ----------------------- | --------------------------------------------------------------------------------- |
    | Color theme: System, Light, or Dark | App                     | System                                                                            |
+   | Preview tabs ([Tabs](#tabs))        | App                     | On                                                                                |
    | File associations                   | App                     | Built-in language detection                                                       |
    | Stop the local engine when idle     | App                     | Off                                                                               |
    | Screen reader mode of the terminals | App                     | Off                                                                               |

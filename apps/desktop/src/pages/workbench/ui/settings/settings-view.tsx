@@ -133,7 +133,7 @@ export function SettingsView({
   // The controls show a change at once: the cache tells its readers a moment
   // later, and a control would show the old value in between.
   const [changed, setChanged] = useState<Settings>()
-  const settings = changed ?? read ?? DEFAULT_SETTINGS
+  const settings: Settings = changed ?? read ?? DEFAULT_SETTINGS
   const programs = useQuery({
     queryKey: ['agent-programs', harnesses?.engine],
     queryFn: harnesses?.list ?? skipToken,
@@ -184,6 +184,7 @@ export function SettingsView({
   const profileId = useId()
   const appId = useId()
   const readerId = useId()
+  const previewId = useId()
   const idleId = useId()
   const app = settings.externalTerminal
   const defaultApp = terminalApps?.find((candidate) => candidate.default)
@@ -256,12 +257,12 @@ export function SettingsView({
 
   function toggle(
     id: string,
-    key: 'terminalScreenReader' | 'stopEngineWhenIdle',
+    key: 'terminalScreenReader' | 'stopEngineWhenIdle' | 'previewTabs',
   ) {
     return (
       <SettingsSwitch
         id={id}
-        checked={settings[key] ?? false}
+        checked={settings[key] ?? DEFAULT_SETTINGS[key]}
         onCheckedChange={(checked) =>
           void change({ ...settings, [key]: checked })
         }
@@ -327,6 +328,15 @@ export function SettingsView({
               ))}
             </div>
           ),
+        },
+        previews: {
+          label: 'Preview tabs',
+          hint: 'A single click, a search match or Quick Open reuses one italic tab. Edit or double-click to keep it.',
+          showHint: true,
+          compact: true,
+          inputId: previewId,
+          terms: 'preview italic single click keep open',
+          control: toggle(previewId, 'previewTabs'),
         },
         languages: {
           label: 'File associations',
