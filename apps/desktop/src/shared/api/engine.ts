@@ -8,7 +8,7 @@ import { errorText } from '../lib/error-text'
 const types = protocol.shape
 
 /** The protocol version of this client, which `hello` sends to the engine. */
-export const PROTOCOL_VERSION = 14
+export const PROTOCOL_VERSION = 15
 
 /**
  * The params and the value of each method of the engine. The generator types
@@ -69,6 +69,19 @@ export const methods = {
     params: types.list_agents,
     result: types.agent_program.array(),
   },
+  'agent.launchPolicy': {
+    params: types.read_launch_policy,
+    result: types.agent_launch_policy,
+  },
+  'agent.setLaunchPolicy': {
+    params: types.agent_launch_policy,
+    result: types.agent_launch_policy,
+  },
+  'agent.catalog': {
+    params: types.read_agent_catalog,
+    result: types.agent_catalog.array(),
+  },
+  'ide.watch': { params: types.watch_ide, result: types.done },
   'session.profiles': {
     params: types.list_profiles,
     result: types.terminal_profile.array(),
