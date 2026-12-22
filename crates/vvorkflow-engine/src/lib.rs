@@ -9,6 +9,7 @@ mod entries;
 mod file_lists;
 mod files;
 mod git;
+pub mod input_trace;
 mod locale;
 pub mod process;
 mod profiles;
