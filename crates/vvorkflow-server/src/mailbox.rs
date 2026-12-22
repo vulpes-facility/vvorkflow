@@ -213,11 +213,13 @@ struct Member {
     origin: Option<registration::Workspace>,
     monitor_key: Option<Uuid>,
     // The order of the registration of a Claude Code run among all of them,
-    // and whether it continues a session in another conversation: a /clear
-    // or a resume. A repeated registration that continues a session counts
-    // again; a compaction changes nothing.
+    // and the key of the terminal whose session it continues in another
+    // conversation: the key that a registration from a /clear or a resume
+    // validated, or none without a key. A repeated registration that
+    // continues a session counts again with its own key; a compaction
+    // changes nothing.
     registration: u64,
-    continues: bool,
+    continues: Option<Uuid>,
     pending: VecDeque<Letter>,
     marker: Option<resume::Marker>,
     unavailable: Option<Uuid>,
@@ -349,7 +351,7 @@ impl Mail {
             }
             if agent == Agent::Claude && local.as_ref().is_some_and(|(_, w, _)| w.continues()) {
                 member.registration = self.next_registration();
-                member.continues = true;
+                member.continues = monitor_key;
                 self.claude_runs.notify_waiters();
             }
             return Ok((id, None, local.map(|_| self.credentials.after(Ok(())))));
@@ -360,7 +362,8 @@ impl Mail {
             .unzip();
         let id = Uuid::new_v4();
         let address = local.as_ref().map_or(id, |(_, _, address)| *address);
-        let continues = local.as_ref().is_some_and(|(_, w, _)| w.continues());
+        let continues =
+            monitor_key.filter(|_| local.as_ref().is_some_and(|(_, w, _)| w.continues()));
         let thread = (agent == Agent::Codex).then_some(binding.1);
         let (signal, rx) = watch::channel(Signal {
             thread,
@@ -448,6 +451,13 @@ impl Mail {
             }
             changed.await;
         }
+    }
+
+    /// Whether a Claude Code run of the conversation `native` is registered.
+    fn claude_run(&self, native: Uuid) -> bool {
+        self.members()
+            .values()
+            .any(|m| m.agent == Agent::Claude && m.binding.1 == native)
     }
 
     /// Returns when a continuation of the session of `monitor` registered
@@ -833,8 +843,8 @@ fn in_terminal(member: &Member, monitor: ClaudeMonitor) -> bool {
 }
 
 /// The latest continuation of the session of `monitor`: a Claude Code run
-/// with the key of its terminal whose SessionStart came from a /clear or a
-/// resume after the order `after`.
+/// whose SessionStart came from a /clear or a resume after the order
+/// `after`, with the key of the terminal of the monitor in that registration.
 fn continuation(
     members: &HashMap<Uuid, Member>,
     monitor: ClaudeMonitor,
@@ -844,9 +854,9 @@ fn continuation(
         .values()
         .filter(|m| {
             m.agent == Agent::Claude
-                && m.continues
+                && m.continues.is_some()
+                && m.continues == monitor.terminal
                 && m.registration > after
-                && in_terminal(m, monitor)
         })
         .max_by_key(|m| m.registration)
 }
@@ -854,13 +864,16 @@ fn continuation(
 /// The notices of a Claude Code monitor while its session lives
 /// (docs/architecture/mail.md, "Agent registration"): it follows each run of
 /// its session in turn, and ends only with its connection. A run that ends
-/// ends no monitor, and a batch gets its notice once.
+/// ends no monitor, and a batch gets its notice once: the monitor keeps the
+/// last batch of each live run that it followed, so a return to a run gives
+/// no second notice.
 async fn follow<S: AsyncRead + AsyncWrite + Unpin>(
     ws: &mut WebSocketStream<S>,
     shared: &Shared,
     mut monitor: ClaudeMonitor,
 ) {
-    let (mut delivered, mut after) = (None, None);
+    let mut delivered = HashMap::<Uuid, Option<Uuid>>::new();
+    let mut after = None;
     loop {
         let (mut rx, conversation, registration) = tokio::select! {
             _ = ws.next() => return,
@@ -874,23 +887,30 @@ async fn follow<S: AsyncRead + AsyncWrite + Unpin>(
             }
         }
         after = Some(registration);
+        // The runs that ended forget their batches.
+        delivered.retain(|run, _| shared.mail.claude_run(*run));
         // A listening agent can receive the mail of the other machines.
         shared.mail.peers.listening();
         // The notices of this run, until it ends or a continuation of the
         // session takes over. A batch gets its notice only once.
-        loop {
+        let ended = loop {
             let batch = rx.borrow_and_update().batch;
-            if batch != delivered {
+            let seen = delivered.entry(conversation).or_default();
+            if batch != *seen {
                 if batch.is_some() && !write(ws, Response::Notice).await {
                     return;
                 }
-                delivered = batch;
+                *seen = batch;
             }
             tokio::select! {
                 _ = ws.next() => return,
-                changed = rx.changed() => if changed.is_err() { break },
-                () = shared.mail.continued(monitor, registration) => break,
+                changed = rx.changed() => if changed.is_err() { break true },
+                () = shared.mail.continued(monitor, registration) => break false,
             }
+        };
+        // A run that ends forgets its batch; a later resume is a new run.
+        if ended {
+            delivered.remove(&conversation);
         }
     }
 }
