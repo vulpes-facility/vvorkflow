@@ -83,25 +83,34 @@ export function findFileLinks(text: string): FileLink[] {
 }
 
 /**
- * Reads the file of a file URL, as a hyperlink of a program names it
- * (OSC 8): `file:///C:/dir/file` on Windows and `file://host/dir/file` on
- * Unix. The program runs on the engine computer, so the host does not change
- * the path. A line and a column can follow the path (`:12:4`) or be the
- * fragment (`#L12`, `#L12C4`).
+ * The decoded path of a file URL and its fragment: `file:///C:/dir` on
+ * Windows and `file://host/dir` on Unix. The program runs on the engine
+ * computer, so the host does not change the path.
  */
-export function fileUrlTarget(uri: string): FileTarget | undefined {
-  let path: string
-  let hash: string
+function fileUrl(uri: string): { path: string; hash: string } | undefined {
   try {
     const url = new URL(uri)
     if (url.protocol !== 'file:') return undefined
-    path = decodeURIComponent(url.pathname)
-    hash = url.hash
+    const path = decodeURIComponent(url.pathname)
+    return {
+      path: /^\/[A-Za-z]:[\\/]/.test(path) ? path.slice(1) : path,
+      hash: url.hash,
+    }
   } catch {
     return undefined
   }
-  if (/^\/[A-Za-z]:[\\/]/.test(path)) path = path.slice(1)
-  let place = /^#L?(\d+)(?:[C:,](\d+))?$/i.exec(hash)
+}
+
+/**
+ * Reads the file of a file URL, as a hyperlink of a program names it
+ * (OSC 8). A line and a column can follow the path (`:12:4`) or be the
+ * fragment (`#L12`, `#L12C4`).
+ */
+export function fileUrlTarget(uri: string): FileTarget | undefined {
+  const url = fileUrl(uri)
+  if (!url) return undefined
+  let { path } = url
+  let place = /^#L?(\d+)(?:[C:,](\d+))?$/i.exec(url.hash)
   if (!place) {
     place = /:(\d+)(?::(\d+))?$/.exec(path)
     if (place) path = path.slice(0, place.index)
@@ -161,10 +170,10 @@ function lineAt(terminal: Terminal, y: number) {
 /**
  * The current folder that the shell reports: OSC 7 (`file://host/path`), as
  * in Terminal.app and GNOME Terminal, or OSC 9;9 (`path`), as in Windows
- * Terminal.
+ * Terminal. A folder has no line, so its whole path counts, also the root.
  */
 export function reportedFolder(code: 7 | 9, data: string): string | undefined {
-  if (code === 7) return fileUrlTarget(data)?.path
+  if (code === 7) return fileUrl(data)?.path || undefined
   const path = /^9;(.+)$/.exec(data)?.[1]
   return path?.replace(/^"(.*)"$/, '$1')
 }

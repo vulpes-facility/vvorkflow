@@ -108,6 +108,7 @@ It has no rule for one program, such as Claude Code or Codex.
 5. The host of a `file:` URL does not change the path, because the program that writes it runs on the computer of the engine.
 6. The current folder starts as the folder of the session.\
    The shell can report a new folder with OSC 7 (`file://host/path`), as for Terminal.app and GNOME Terminal, or with OSC 9;9 (`path`), as for Windows Terminal.\
+   The whole decoded path is the folder, also the root `/` and a name that ends with `:12`, because a folder has no line.\
    Known limit: a shell that does not report its folder keeps the folder of the session, so a relative path after a `cd` can name no file.\
    A terminal that opens again, such as after a reload, starts again from the folder of the session.
 7. On Windows, the paths of the engine compare without case, and the path takes the name of the entry on the disk.
