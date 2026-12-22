@@ -526,7 +526,6 @@ impl Mail {
 
     fn end(&self, members: &mut HashMap<Uuid, Member>, id: Uuid, offer: Option<resume::Handoff>) {
         if let Some(member) = members.remove(&id) {
-            self.transfer.waiting.lock().unwrap().remove(&id);
             if member.agent == Agent::Claude {
                 self.claude_runs.notify_waiters();
             }
