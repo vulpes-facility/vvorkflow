@@ -357,29 +357,3 @@ jobs:
           # The test of the credential store writes to the store of the
           # system, which on a runner belongs to no user.
           VVORKFLOW_SYSTEM_SECRETS: "1"
-
-  # Temporary probe: how the Claude Code CLI starts, reports and stops the
-  # monitors of a plugin, with a fake Messages API on the runner.
-  claude-probe:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-2025, ubuntu-24.04, macos-15]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Install the Claude Code CLI
-        working-directory: ${{ runner.temp }}
-        run: npm install --global @anthropic-ai/claude-code@2.1.354
-
-      - name: Install a pseudo-terminal for Node.js
-        working-directory: ${{ runner.temp }}
-        shell: bash
-        run: mkdir pty && cd pty && npm init -y >/dev/null && npm install @lydell/node-pty@1.2.0-beta.19
-
-      - name: Run the probe
-        env:
-          PROBE_PTY_DIR: ${{ runner.temp }}/pty
-        run: node apps/desktop/e2e-app/claude-probe/run.mjs

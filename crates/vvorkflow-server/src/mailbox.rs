@@ -186,6 +186,9 @@ struct Signal {
     // A slow owner can skip a whole batch. Only the latest drain needs
     // confirmation. Replacing the sender also releases a superseded wait.
     settled: Option<watch::Sender<()>>,
+    // The order of the end of a Claude Code run among the registrations, so
+    // that a monitor knows which runs registered after it.
+    ended: Option<u64>,
 }
 
 impl Signal {
@@ -402,22 +405,22 @@ impl Mail {
     }
 
     /// The next run of the session of a Claude Code monitor, with its
-    /// conversation and the order of its registration
-    /// (docs/architecture/mail.md, "Agent registration"). Claude Code starts
-    /// the monitor once for the session, also before the SessionStart hook,
-    /// and keeps it through a /clear or a /resume into another conversation.
-    /// The next run is the run of the conversation of the monitor. Without
-    /// it, after the run `after` that the monitor followed, it is the only
-    /// Claude Code run with the key of the terminal of the monitor that
-    /// registered later, as at the SessionStart after a /clear. A monitor
-    /// without a conversation takes the only Claude Code run of its terminal.
-    /// It never takes a run of another conversation that registered before,
-    /// and never chooses between two runs: it waits.
+    /// conversation (docs/architecture/mail.md, "Agent registration").
+    /// Claude Code starts the monitor once for the session and keeps it
+    /// through a /clear or a /resume into another conversation. The next run
+    /// is the run of the conversation of the monitor, whenever it exists.
+    /// Without it, after a followed run that ended at the order `after`, it
+    /// is the only Claude Code run with the key of the terminal of the
+    /// monitor that registered later, as at the SessionStart after a /clear.
+    /// A monitor without a conversation takes the only Claude Code run of its
+    /// terminal. So a monitor never takes the run of another conversation
+    /// that registered before, and never chooses between two runs: it waits,
+    /// and looks again at each registration and end of a Claude Code run.
     async fn monitor(
         &self,
         monitor: ClaudeMonitor,
         after: Option<u64>,
-    ) -> (watch::Receiver<Signal>, Uuid, u64) {
+    ) -> (watch::Receiver<Signal>, Uuid) {
         loop {
             let changed = self.claude_runs.notified();
             {
@@ -438,7 +441,7 @@ impl Mail {
                     runs.next().filter(|_| runs.next().is_none())
                 };
                 if let Some(run) = own.or_else(next) {
-                    return (run.signal.subscribe(), run.binding.1, run.registration);
+                    return (run.signal.subscribe(), run.binding.1);
                 }
             }
             changed.await;
@@ -452,6 +455,10 @@ impl Mail {
     fn end(&self, members: &mut HashMap<Uuid, Member>, id: Uuid, offer: Option<resume::Handoff>) {
         if let Some(member) = members.remove(&id) {
             if member.agent == Agent::Claude {
+                let ended = self.next_registration();
+                member
+                    .signal
+                    .send_modify(|signal| signal.ended = Some(ended));
                 self.claude_runs.notify_waiters();
             }
             self.resumes.lock().unwrap().keep(member, offer);
@@ -822,7 +829,7 @@ async fn follow<S: AsyncRead + AsyncWrite + Unpin>(
 ) {
     let (mut delivered, mut after) = (None, None);
     loop {
-        let (rx, conversation, registration) = tokio::select! {
+        let (rx, conversation) = tokio::select! {
             _ = ws.next() => return,
             run = shared.mail.monitor(monitor, after) => run,
         };
@@ -833,12 +840,15 @@ async fn follow<S: AsyncRead + AsyncWrite + Unpin>(
                 return;
             }
         }
-        after = Some(registration);
         // A listening agent can receive the mail of the other machines.
         shared.mail.peers.listening();
+        let run = rx.clone();
         if !events(ws, rx, false, &mut delivered).await {
             return;
         }
+        // The end of the run gives its order: only a run that registered
+        // later continues the session.
+        after = run.borrow().ended.or(after);
     }
 }
 

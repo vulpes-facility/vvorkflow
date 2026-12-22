@@ -2262,11 +2262,29 @@ fn mail(terminal: &Terminal, from: &str, to: &str) {
         .to_owned();
     let key = Uuid::new_v4().to_string();
     let sent = execute(
-        terminal.agent(from),
-        &["dm", "send", &address, "hello", "--key", &key],
+        sender(terminal, from, "dm"),
+        &["send", &address, "hello", "--key", &key],
         None,
     );
     assert!(sent["id"].is_string(), "{sent}");
+}
+
+/// A command of the Codex run `native`, without the variables of the
+/// terminal, so that the run never has the key of a Claude Code monitor.
+fn sender(terminal: &Terminal, native: &str, group: &str) -> Command {
+    let mut command = terminal.command(env!("CARGO_BIN_EXE_vvorkflow-server"));
+    command
+        .env_remove("VVORKFLOW_CLI")
+        .env_remove("VVORKFLOW_MAILBOX_KEY")
+        .env_remove("VVORKFLOW_SESSION")
+        .args(["--session", "codex", native, group]);
+    command
+}
+
+/// Registers the Codex run `native`, which sends the mail of a test.
+fn register_sender(terminal: &Terminal, native: &str) {
+    let registered = execute(sender(terminal, native, "agent"), &["register"], None);
+    assert!(registered["id"].is_string(), "{registered}");
 }
 
 // Claude Code keeps the plugin monitor of a session when the user resumes
@@ -2281,9 +2299,7 @@ async fn the_mail_monitor_follows_a_resumed_conversation_without_output() {
         Uuid::new_v4().to_string(),
         Uuid::new_v4().to_string(),
     );
-    terminal.hook(&sender, "SessionStart");
-    // The monitor waits for its own conversation, and never takes the run of
-    // the sender, which registered before in the same terminal.
+    register_sender(&terminal, &sender);
     let mut monitor = Monitor::of(&terminal, &first);
     monitor.runs(0, "a start before the registration").await;
     terminal.hook(&first, "SessionStart");
@@ -2308,7 +2324,7 @@ async fn the_mail_monitor_follows_a_cleared_conversation_without_output() {
         Uuid::new_v4().to_string(),
         Uuid::new_v4().to_string(),
     );
-    terminal.hook(&sender, "SessionStart");
+    register_sender(&terminal, &sender);
     let mut monitor = Monitor::of(&terminal, &first);
     monitor.runs(0, "a start before the registration").await;
     terminal.hook(&first, "SessionStart");
@@ -2329,23 +2345,14 @@ async fn the_mail_monitor_follows_a_cleared_conversation_without_output() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_mail_monitor_waits_for_a_late_and_repeated_registration() {
     let terminal = Terminal::new("late", None).await;
-    let (native, sender, other) = (
-        Uuid::new_v4().to_string(),
-        Uuid::new_v4().to_string(),
-        Uuid::new_v4().to_string(),
-    );
-    terminal.hook(&sender, "SessionStart");
+    let (native, sender) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
+    register_sender(&terminal, &sender);
     let mut monitor = Monitor::of(&terminal, &native);
     // The engine once gave up on a monitor after 30 seconds without a run.
     tokio::time::sleep(Duration::from_secs(32)).await;
     monitor
         .runs(0, "a start long before the registration")
         .await;
-    // Until its conversation registers, the monitor takes no other run of
-    // its terminal, also when that run gets mail.
-    terminal.hook(&other, "SessionStart");
-    mail(&terminal, &sender, &other);
-    monitor.runs(0, "mail for another conversation").await;
     terminal.hook(&native, "SessionStart");
     terminal.hook_input(json!({
         "hook_event_name":"SessionStart","session_id":native,"source":"compact"
@@ -2353,6 +2360,54 @@ async fn the_mail_monitor_waits_for_a_late_and_repeated_registration() {
     terminal.hook(&native, "SessionStart");
     monitor.runs(0, "repeated registrations").await;
     mail(&terminal, &sender, &native);
+    monitor.notified(1).await;
+}
+
+// Another Claude Code run in the same terminal, such as a parent session,
+// never gives notices to a monitor whose conversation registers later. The
+// run of its own conversation wins as soon as it exists.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_mail_monitor_takes_its_own_conversation_and_never_another_run_of_its_terminal() {
+    let terminal = Terminal::new("own", None).await;
+    let (other, own, sender) = (
+        Uuid::new_v4().to_string(),
+        Uuid::new_v4().to_string(),
+        Uuid::new_v4().to_string(),
+    );
+    register_sender(&terminal, &sender);
+    terminal.hook(&other, "SessionStart");
+    let mut monitor = Monitor::of(&terminal, &own);
+    monitor.runs(0, "a start before the registration").await;
+    mail(&terminal, &sender, &other);
+    monitor.runs(0, "mail for another conversation").await;
+    terminal.hook(&own, "SessionStart");
+    mail(&terminal, &sender, &own);
+    monitor.notified(1).await;
+    mail(&terminal, &sender, &other);
+    monitor.runs(1, "more mail for another conversation").await;
+}
+
+// A monitor without a conversation waits while two Claude Code runs have the
+// key of its terminal, and takes the one that is left when the other ends.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_mail_monitor_takes_the_only_run_left_in_its_terminal() {
+    let terminal = Terminal::new("left", None).await;
+    let (first, second, sender) = (
+        Uuid::new_v4().to_string(),
+        Uuid::new_v4().to_string(),
+        Uuid::new_v4().to_string(),
+    );
+    register_sender(&terminal, &sender);
+    terminal.hook(&first, "SessionStart");
+    terminal.hook(&second, "SessionStart");
+    let mut monitor = Monitor::start({
+        let mut command = terminal.cli();
+        command.args(["agent", "monitor"]);
+        command
+    });
+    mail(&terminal, &sender, &second);
+    monitor.runs(0, "mail while two runs have the key").await;
+    terminal.hook(&first, "SessionEnd");
     monitor.notified(1).await;
 }
 
@@ -2368,7 +2423,7 @@ async fn the_mail_monitor_outlives_a_short_outage_of_the_engine() {
     monitor.runs(0, "SessionStart").await;
     terminal.restart(Duration::from_secs(2)).await;
     monitor.runs(0, "an outage of the engine").await;
-    terminal.hook(&sender, "SessionStart");
+    register_sender(&terminal, &sender);
     terminal.hook(&native, "SessionStart");
     mail(&terminal, &sender, &native);
     monitor.notified(1).await;
