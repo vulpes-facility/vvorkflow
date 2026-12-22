@@ -98,7 +98,13 @@ impl Drop for LocalWatch {
 
 fn watch(session: Arc<Session>, client: u64, end: Arc<Notify>) -> Option<LocalWatch> {
     session
-        .watch_end(client, Arc::new(move || end.notify_one()))
+        .watch_end(
+            client,
+            Arc::new(move || {
+                end.notify_waiters();
+                end.notify_one();
+            }),
+        )
         .then_some(LocalWatch { session, client })
 }
 
