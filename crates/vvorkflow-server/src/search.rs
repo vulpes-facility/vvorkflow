@@ -7,7 +7,7 @@
 //! Open list, and the end of the connection, stop the list before it.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
 use tokio::sync::Notify;
@@ -126,18 +126,23 @@ impl TextSearch {
     }
 
     /// Stops the search after [`IDLE`] with no request for a page. Returns
-    /// when the search ends or stops.
-    pub(crate) async fn stop_when_idle(&self) {
+    /// when the search ends, stops, or is gone. It holds the search only
+    /// while it looks at it, so that the matches of a search that ended or
+    /// that a connection dropped go at once.
+    pub(crate) async fn stop_when_idle(search: Weak<TextSearch>) {
         loop {
             let wake = {
-                let state = self.state();
+                let Some(search) = search.upgrade() else {
+                    return;
+                };
+                let state = search.state();
                 if state.end.is_some() {
                     return;
                 }
                 if state.pulling > 0 {
                     Instant::now() + IDLE
                 } else if state.last.elapsed() >= IDLE {
-                    self.stop.store(true, Ordering::Relaxed);
+                    search.stop.store(true, Ordering::Relaxed);
                     return;
                 } else {
                     state.last + IDLE
@@ -244,10 +249,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_search_that_no_client_pulls_stops_and_a_waiting_page_keeps_it() {
         let search = Arc::new(TextSearch::new(1));
-        let idle = tokio::spawn({
-            let search = Arc::clone(&search);
-            async move { search.stop_when_idle().await }
-        });
+        let idle = tokio::spawn(TextSearch::stop_when_idle(Arc::downgrade(&search)));
         // A page waits for 40 seconds, with no match.
         let waiting = tokio::spawn({
             let search = Arc::clone(&search);
@@ -262,6 +264,21 @@ mod tests {
         assert!(!search.stop.load(Ordering::Relaxed));
         tokio::time::sleep(Duration::from_secs(2)).await;
         assert!(search.stop.load(Ordering::Relaxed));
+        idle.await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_idle_timer_keeps_no_search_that_ended_or_that_its_owner_dropped() {
+        let search = Arc::new(TextSearch::new(1));
+        let gone = Arc::downgrade(&search);
+        let idle = tokio::spawn(TextSearch::stop_when_idle(Arc::downgrade(&search)));
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        search.found(vec![found("a")]);
+        search.end(Ok(false));
+        drop(search);
+        // The matches go at once, while the timer still sleeps.
+        assert!(gone.upgrade().is_none());
+        tokio::time::sleep(IDLE).await;
         idle.await.unwrap();
     }
 
