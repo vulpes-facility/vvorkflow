@@ -47,7 +47,8 @@ An agent launches a terminal only through `vv ide`, on the local mail endpoint o
    An agent profile lists its models and its efforts, with a default of each in its list; `shell` has no model and no effort.
 3. A model ID has 1 to 128 bytes, matches `^[A-Za-z0-9][A-Za-z0-9._:/@+\[\]-]*$`, and so never begins with `-`; a profile has at most 32 models.\
    An effort has 1 to 32 bytes and matches `^[a-z][a-z0-9_-]*$`, but is never `true`, `false`, `inf` or `nan`.
-4. A failed read of the catalog never replaces the last good read in the file; its error and the stale mark are in memory only.
+4. A failed read of the catalog never replaces the last good read in the file; its error and the stale mark are in memory only.\
+   A read of an agent program keeps at most 1 MiB of its output and 64 KiB of its errors, and drops the rest as it reads it, so a program that prints more takes no more memory; the program dies after 10 seconds.
 5. The engine refuses a launch when the policy is off, when the profile is not approved, when the model or the effort is not in its list, and when the caller is not one verified terminal at depth 0.\
    A launched session has depth 1, which the session keeps, not its environment, so `/clear`, `/resume` and a nested agent in it launch nothing.
 6. The engine counts the live launched sessions of all its engines, also those of an earlier engine during a handover, and checks the count and the gap under the one lock of the session starts, so two launches never pass the check together.\

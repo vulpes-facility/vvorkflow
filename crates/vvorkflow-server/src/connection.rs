@@ -103,6 +103,9 @@ pub(crate) struct Shared {
     pub(crate) launch: Arc<crate::agent_tools::launch::LaunchPolicy>,
     pub(crate) catalog: Arc<crate::agent_tools::catalog::Catalog>,
     pub(crate) ide: Arc<crate::ide::Ide>,
+    /// The settings file of the app (`--app-settings`), with the commands of
+    /// the agent programs that the owner set, or none.
+    pub(crate) settings: Option<std::path::PathBuf>,
     pub(crate) engine: Arc<Engine>,
     /// The blocking threads of all clients.
     pub(crate) workers: Arc<Semaphore>,
@@ -708,7 +711,7 @@ async fn read<S>(
                         workspace: watch.workspace,
                         terminal,
                     };
-                    ide = Some((shared.ide.watch(), scope));
+                    ide = Some(shared.ide.watch(scope));
                     Response::Done(Done {})
                 });
                 answer(send, id, value).await;
@@ -874,8 +877,9 @@ async fn read<S>(
                             Request::ReadAgentCatalog(read) if read.refresh == Some(true) => {
                                 Ok(Response::AgentCatalogs(catalog.refresh()))
                             }
+                            // A read reads a program again after its update.
                             Request::ReadAgentCatalog(_) => {
-                                Ok(Response::AgentCatalogs(catalog.read()))
+                                Ok(Response::AgentCatalogs(catalog.read_current()))
                             }
                             _ => unreachable!(),
                         })

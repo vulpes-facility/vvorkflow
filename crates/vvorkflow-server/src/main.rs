@@ -48,7 +48,7 @@ fn run() -> Result<(), String> {
             .block_on(vvorkflow_server::status_line(args.collect()));
     }
     if let Some(
-        group @ ("agent" | "dm" | "room" | "event" | "--session" | "inbox" | "ack" | "help"
+        group @ ("agent" | "dm" | "room" | "event" | "ide" | "--session" | "inbox" | "ack" | "help"
         | "--help" | "-h"),
     ) = command.as_deref().and_then(|arg| arg.to_str())
     {

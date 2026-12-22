@@ -137,6 +137,9 @@ pub struct Launch {
     pub max_concurrent: usize,
     pub earlier: usize,
     pub now: Instant,
+    /// The variables that the launch sets, or removes with none, after those
+    /// of each session.
+    pub env: Vec<(String, Option<String>)>,
 }
 
 /// Admits a launch when fewer than `max` launched sessions, at most
@@ -1175,6 +1178,12 @@ impl Sessions {
         if let Some((name, value)) = crate::locale::shell_locale() {
             command.env(name, value);
         }
+        for (name, value) in launch.iter().flat_map(|launch| &launch.env) {
+            match value {
+                Some(value) => command.env(name, value),
+                None => command.env_remove(name),
+            }
+        }
         let mut child = pair
             .slave
             .spawn_command(command)
@@ -1383,6 +1392,7 @@ fn a_launched_session_has_its_origin_and_counts_apart_from_the_others() {
         max_concurrent: 1,
         earlier: 0,
         now: start + Duration::from_secs(seconds),
+        env: Vec::new(),
     };
     let first = sessions
         .create_launched(root.path(), 80, 24, &profile, None, Some(launch("a", 0)))

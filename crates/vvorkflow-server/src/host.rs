@@ -194,9 +194,12 @@ pub async fn serve_configured(
         ))),
         catalog: Arc::new(crate::agent_tools::catalog::Catalog::load(
             beside(crate::agent_tools::catalog::FILE),
-            None,
+            Some(Box::new(crate::agent_tools::discovery::Discovery::new(
+                settings.clone(),
+            ))),
         )),
         ide,
+        settings: settings.clone(),
         mail: Arc::new(
             mailbox::Mail::new(direct.as_ref().map(|d| d.device.clone())).with_history(endpoint),
         ),

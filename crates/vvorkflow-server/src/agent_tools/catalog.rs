@@ -51,13 +51,23 @@ pub(crate) trait Source: Send + Sync {
     /// The models of `agent` now, or why they cannot be read. `updated_at`
     /// of the entry is set by the catalog.
     fn read(&self, agent: MailAgent) -> Result<Entry, String>;
+
+    /// The version of the program of `agent`, or none when it does not run.
+    fn version(&self, _agent: MailAgent) -> Option<String> {
+        None
+    }
 }
+
+/// The least time between two checks of the version of one program.
+const CHECK: std::time::Duration = std::time::Duration::from_secs(60);
 
 #[derive(Default)]
 struct State {
     stored: Stored,
     /// The error of the last read of each program, in memory only.
     errors: [Option<String>; 3],
+    /// The last check of the version of each program.
+    checked: [Option<std::time::Instant>; 3],
 }
 
 fn index(agent: MailAgent) -> usize {
@@ -99,7 +109,7 @@ impl Catalog {
             source,
             state: Mutex::new(State {
                 stored,
-                errors: Default::default(),
+                ..State::default()
             }),
             refreshing: Mutex::new(()),
             changes: watch::channel(()).0,
@@ -140,6 +150,66 @@ impl Catalog {
     /// keeps the last good one and gives its error. Blocks while the source
     /// runs the programs.
     pub(crate) fn refresh(&self) -> Vec<AgentCatalog> {
+        self.refresh_agents(&AGENTS)
+    }
+
+    /// The catalog, after a read again of each program whose version is not
+    /// the one of its last good read, such as after an update. The version
+    /// of each program is checked at most once in [`CHECK`], and only for a
+    /// program with a good read: only a refresh runs a program first.
+    pub(crate) fn read_current(&self) -> Vec<AgentCatalog> {
+        let Some(source) = &self.source else {
+            return self.read();
+        };
+        let due: Vec<MailAgent> = {
+            let mut state = self.state();
+            let now = std::time::Instant::now();
+            AGENTS
+                .into_iter()
+                .filter(|agent| {
+                    if state.stored.slot(*agent).is_none() {
+                        return false;
+                    }
+                    let checked = &mut state.checked[index(*agent)];
+                    let due = checked.is_none_or(|at| now >= at + CHECK);
+                    if due {
+                        *checked = Some(now);
+                    }
+                    due
+                })
+                .collect()
+        };
+        let versions: Vec<(MailAgent, Option<String>)> = std::thread::scope(|scope| {
+            let probes: Vec<_> = due
+                .iter()
+                .map(|agent| scope.spawn(move || (*agent, source.version(*agent))))
+                .collect();
+            probes
+                .into_iter()
+                .filter_map(|probe| probe.join().ok())
+                .collect()
+        });
+        let changed: Vec<MailAgent> = {
+            let mut state = self.state();
+            versions
+                .into_iter()
+                .filter(|(agent, version)| {
+                    version.is_some()
+                        && state.stored.slot(*agent).as_ref().map(|e| &e.cli_version)
+                            != Some(version)
+                })
+                .map(|(agent, _)| agent)
+                .collect()
+        };
+        if changed.is_empty() {
+            self.read()
+        } else {
+            self.refresh_agents(&changed)
+        }
+    }
+
+    /// Reads the programs of `agents` again at once, each on its own thread.
+    fn refresh_agents(&self, agents: &[MailAgent]) -> Vec<AgentCatalog> {
         let Some(source) = &self.source else {
             return self.read();
         };
@@ -147,10 +217,31 @@ impl Catalog {
             .refreshing
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let reads: Vec<_> = AGENTS.map(|agent| (agent, source.read(agent))).into();
+        let reads: Vec<(MailAgent, Result<Entry, String>)> = std::thread::scope(|scope| {
+            let reads: Vec<_> = agents
+                .iter()
+                .map(|agent| scope.spawn(move || source.read(*agent)))
+                .collect();
+            agents
+                .iter()
+                .zip(reads)
+                .map(|(agent, read)| {
+                    let read = read
+                        .join()
+                        .unwrap_or_else(|_| Err("The read stopped.".into()));
+                    (*agent, read)
+                })
+                .collect()
+        });
         let mut state = self.state();
         let mut next = state.stored.clone();
-        let mut errors: [Option<String>; 3] = Default::default();
+        let mut errors = state.errors.clone();
+        let now = std::time::Instant::now();
+        for agent in agents {
+            errors[index(*agent)] = None;
+            // A read is a check of the version too.
+            state.checked[index(*agent)] = Some(now);
+        }
         for (agent, read) in reads {
             match read {
                 Ok(entry) => {
@@ -205,6 +296,73 @@ mod tests {
     /// Reads one model for each program, or fails for Codex while `fail`.
     struct Fake {
         fail: AtomicBool,
+    }
+
+    /// A program of each agent at `version`, which counts its reads.
+    struct Versioned {
+        version: Mutex<&'static str>,
+        reads: std::sync::atomic::AtomicUsize,
+    }
+
+    impl Source for Versioned {
+        fn read(&self, agent: MailAgent) -> Result<Entry, String> {
+            self.reads.fetch_add(1, Ordering::Relaxed);
+            let mut entry = Fake {
+                fail: AtomicBool::new(false),
+            }
+            .read(agent)?;
+            entry.cli_version = self.version(agent);
+            Ok(entry)
+        }
+
+        fn version(&self, _agent: MailAgent) -> Option<String> {
+            Some((*self.version.lock().unwrap()).to_owned())
+        }
+    }
+
+    #[test]
+    fn a_new_version_of_a_program_reads_its_models_again() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join(FILE);
+        let source = std::sync::Arc::new(Versioned {
+            version: Mutex::new("1.0"),
+            reads: Default::default(),
+        });
+        struct Shared(std::sync::Arc<Versioned>);
+        impl Source for Shared {
+            fn read(&self, agent: MailAgent) -> Result<Entry, String> {
+                self.0.read(agent)
+            }
+            fn version(&self, agent: MailAgent) -> Option<String> {
+                self.0.version(agent)
+            }
+        }
+        let catalog = Catalog::load(Some(file), Some(Box::new(Shared(source.clone()))));
+        // Only a refresh runs a program first.
+        assert!(catalog.read_current().iter().all(|a| a.source.is_none()));
+        assert_eq!(source.reads.load(Ordering::Relaxed), 0);
+        let first = catalog.refresh();
+        assert!(
+            first
+                .iter()
+                .all(|agent| agent.cli_version.as_deref() == Some("1.0"))
+        );
+        assert_eq!(source.reads.load(Ordering::Relaxed), 3);
+        *source.version.lock().unwrap() = "2.0";
+        // The versions are checked once a minute.
+        catalog.read_current();
+        assert_eq!(source.reads.load(Ordering::Relaxed), 3);
+        catalog.state().checked = Default::default();
+        let second = catalog.read_current();
+        assert!(
+            second
+                .iter()
+                .all(|agent| agent.cli_version.as_deref() == Some("2.0"))
+        );
+        assert_eq!(source.reads.load(Ordering::Relaxed), 6);
+        catalog.state().checked = Default::default();
+        catalog.read_current();
+        assert_eq!(source.reads.load(Ordering::Relaxed), 6);
     }
 
     impl Source for Fake {

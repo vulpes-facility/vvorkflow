@@ -11,6 +11,7 @@ mod git;
 mod locale;
 pub mod process;
 mod profiles;
+pub use profiles::agents as agent_programs;
 mod search;
 pub mod session;
 mod source_control;
@@ -1406,6 +1407,48 @@ impl Engine {
     }
 
     /// The opened root with this path.
+    /// The open worktrees of the workspace with the key `key`: each open
+    /// folder that is one of its projects or in one, and each open worktree
+    /// of the repository of an open project. An agent of the workspace
+    /// reaches only these (`docs/architecture/limits.md`, "Agent launches").
+    pub fn workspace_worktrees(&self, key: &str) -> Result<Vec<String>, EngineError> {
+        let workspace = self.open_workspace(vvorkflow_protocol::OpenWorkspace {
+            watch: None,
+            path: key.to_owned(),
+        })?;
+        let projects: Vec<PathBuf> = workspace
+            .projects
+            .iter()
+            .filter_map(|project| Path::new(project).canonicalize().ok())
+            .collect();
+        let roots: Vec<Arc<Root>> = self
+            .roots
+            .lock()
+            .expect("the roots lock is never poisoned")
+            .values()
+            .cloned()
+            .collect();
+        let common = |root: &Root| {
+            let git_dir = root.git_dir.as_ref()?;
+            git::common_dir(git_dir, &root.path).ok()
+        };
+        let shared: Vec<PathBuf> = roots
+            .iter()
+            .filter(|root| projects.contains(&root.path))
+            .filter_map(|root| common(root))
+            .collect();
+        Ok(roots
+            .iter()
+            .filter(|root| {
+                projects
+                    .iter()
+                    .any(|project| root.path.starts_with(project))
+                    || (!shared.is_empty() && common(root).is_some_and(|c| shared.contains(&c)))
+            })
+            .map(|root| display(&root.path))
+            .collect())
+    }
+
     fn root(&self, path: &str) -> Result<Arc<Root>, EngineError> {
         let path = absolute(path)?;
         let roots = self.roots.lock().expect("the roots lock is never poisoned");

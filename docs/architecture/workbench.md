@@ -276,6 +276,36 @@ The app MUST NOT approve hooks or accept an installation source from a project.\
 While the view is open it checks for a change for up to 30 seconds.\
 Closing the terminal or selecting **Refresh** also updates the inventory.
 
+### IDE actions of agents
+
+An agent uses a few IDE actions through `vv ide`, on the local mail endpoint of its engine only (`crates/vvorkflow-server/src/ide/commands.rs`).\
+A peer engine and a remote client never reach them.
+
+1. The caller MUST be one verified terminal: the terminal that its registration captured, which the processes of the command also name.
+2. A command reaches only the workspace of the caller and its open worktrees: the open folders that are its projects or in them, and the open worktrees of the repository of an open project.
+3. `vv ide terminals` lists the terminals of the workspace, also those of an earlier engine during a handover, with `launchedBy`, `profile`, `model`, `effort` and `depth`.
+4. `vv ide agents` lists the agents of the workspace, and the profiles, models, efforts and defaults that the launch policy allows the caller.
+5. `vv ide open <path> [--line N] [--col N] [--diff]` reads the path forms of terminal links ([Links](terminals.md)): absolute and relative paths, file URLs, and a line and a column after the path.\
+   It refuses a path outside the open worktrees, Git data, the private folder `.vvorkflow`, a link out of a worktree, a folder, a file that is not UTF-8 text, and `--diff` outside Git.\
+   It sends `ide.open` to the workbenches that watch the workspace, which open the file or its diff in a background tab, and returns `opened`, `worktree`, `path`, `diff`, `line`, `column` and `reason`.
+6. `vv ide launch <claude|codex|agy|shell> [--worktree <path>] [--profile <shell>] [--model <id>] [--effort <level>]` starts a terminal as the launch policy allows ([Limits](limits.md#agent-launches)).\
+   `shell` starts the shell profile, the named one or the default one.\
+   An agent runs as one command of that shell, and the shell ends with it: a login shell with `-l -c 'exec …'` on macOS, `-c 'exec …'` on Linux, and on Windows `cmd /d /s /c` with the command in a variable that `cmd.exe` expands once, or `pwsh -NoLogo -Command`.\
+   The command is the program and the arguments that the owner set for the local engine in **Settings > Agents**, or the program that the engine finds, and then the model and the effort, always in quotes: Claude Code and Antigravity `--model` and `--effort`, and Codex `-m` and `-c model_reasoning_effort=<level>`.\
+   The quotes are those of the harness command of the web UI; a control character, or for `cmd.exe` a `"`, `%` or `!` in the program path, refuses the launch.\
+   A program can refuse a flag twice, as Codex refuses a second `-m`, so the launch never sets a model or an effort that the arguments of the owner set: `--model`, `-m`, `--effort`, their `--flag=value` forms, and the Codex settings `model` and `model_reasoning_effort` after `-c` or `--config`.\
+   Such a launch fails before any start, with a reason that names the flag and **Settings > Agents**.\
+   The launch never types into a terminal, and the terminal closes when the agent exits, which frees its place.
+7. A launched agent gets the private `vv` and `VVORKFLOW_CLI` as each workspace terminal does, so its startup hook registers it, and `MailRun.launchedBy` names the agent that launched it.\
+   It never gets the session variables of an agent that started the engine or `CLAUDE_CODE_EFFORT_LEVEL`, and Codex gets `KITTY_WINDOW_ID=0`.\
+   The ledger of the agent that launched it keeps a `launch` record.
+8. `agent.catalog` reads the models and the efforts of the programs in the background with no window, each at most 10 seconds, the three at once ([Protocol](protocol.md#ide-actions-of-agents)).\
+   Codex answers `model/list` of its app server with its plugins off, at most 10 pages and 256 models, without the hidden ones.\
+   Antigravity answers `agy models` and the choices of `--effort` in `agy --help`, which prints its help on its errors: a help takes its errors, at most 64 KiB, when only they have the option.\
+   Claude Code answers the choices of `--effort` in `claude --help`, and the catalog adds the model aliases of its documentation with the source `aliases`.\
+   The choices are in the line of the option or in the more indented lines after it, up to the next option: `(a, b)`, `(a|b)`, `{a,b}`, and `possible values:`, `choices:` or `one of:` before them.\
+   Only a refresh reads a program first; later, a read of the catalog reads a program again when its `--version` changed, which it checks at most once a minute.
+
 ## Pager view
 
 1. **Pager** in the activity bar and **Show Pager** in the command palette open a read-only view.\
