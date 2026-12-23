@@ -27,7 +27,9 @@ Keep the `vvorkflow-mail` marketplace entry and source folder at the version in 
    It writes the version in `apps/desktop/src-tauri/tauri.conf.json`, which is the version of the app and of its updates.\
    The crates keep their own versions, because they are not published.
 2. When release-please makes a release, `.github/workflows/release.yml` builds the packages on a runner of each system, and puts them, their updater signatures, and `latest.json` in that release.\
-   It builds in the same workflow, because a release that the token of a workflow makes starts no other workflow.
+   It builds in the same workflow, because a release that the token of a workflow makes starts no other workflow.\
+   A Linux runner of the same workflow builds the signed Android APK by steps 4 and 5 of the [Android signing key](#android-signing-key), and adds it to the release as `vvorkflow_<version>_arm64.apk`.\
+   Then it adds `android.json`, the manifest that the Android app reads.
 3. The updater key has two parts, which the owner made on 2026-12-09.\
    The private key and its password are the secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` of the repository.\
    The owner keeps a backup of the private key file and of its password in two different places outside GitHub, and no computer keeps a copy: when the key is lost, the installed apps cannot get updates.\
@@ -71,3 +73,9 @@ The v3 signature alone cannot replace a lost key.
    Both the v2 and v3 checks MUST return `true`.\
    Check the certificate fingerprint against the one from step 2.\
    Delete the temporary keystore and clear the signing variables after the build, including on failure.
+6. The Android job of the release workflow does steps 4 and 5.\
+   It writes the keystore to `$RUNNER_TEMP`, gives the signing variables only to the build step, and deletes the keystore in a step that also runs after a failure.\
+   The order of its uploads is the APK, after the check of its signatures, and then `android.json` with the version.\
+   So the Android app tells about a release only when the release has its APK.\
+   Its log shows the certificate digests of the APK.\
+   Compare the SHA-256 digest with the fingerprint from step 2.

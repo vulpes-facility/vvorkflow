@@ -63,6 +63,7 @@ env KITTY_WINDOW_ID=0 codex
 ## Android preview
 
 Use the [Android client](docs/architecture/android.md) with the desktop app from the same release.\
+Each release includes the signed APK `vvorkflow_<version>_arm64.apk`, and the app shows a notice when a newer release or the protocol of the PC asks for an update.\
 Both MUST use the same protocol version: a PC of another version refuses the connection with an error that names both versions, such as `client 17, engine 18`.\
 Version 0.11.0 predates the new pairing handshake.\
 The preview targets ARM64 Android devices and uses the installed Android System WebView.
@@ -100,6 +101,7 @@ The preview leaves the installed desktop app in place and does not check for rel
 
 For the automated check, use a dedicated ARM64 emulator with the debug APK installed and a macOS or Linux host.\
 Run `VVORKFLOW_ANDROID_SERIAL=emulator-5554 pnpm --filter @vvorkflow/desktop android:check` with its actual serial.\
+Also set `VVORKFLOW_ANDROID_RELEASE_CHECK=1` to check the request of the app for the latest release on the network.\
 The check restarts the debug app, grants local network access on Android 17 and pairs it with a temporary loopback PC engine.\
 To test the packaged engine, also set `VVORKFLOW_ANDROID_PC_BUNDLE` to the absolute path of your `vvorkflow Preview.app`.\
 The engine runs with a temporary home, projects root and device identity.\

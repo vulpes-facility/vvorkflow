@@ -149,11 +149,13 @@ class AndroidTests(unittest.TestCase):
                      "apps/desktop/tsconfig.app.json", "apps/desktop/src-tauri/icons/icon.png",
                      "apps/desktop/src-tauri/src/release_page.rs",
                      "apps/desktop/src-tauri/src/pc_requests.rs",
+                     "apps/desktop/src-tauri/src/release_check.rs",
                      "crates/vvorkflow-engine/src/session.rs",
                      "crates/vvorkflow-protocol/src/lib.rs", "crates/vvorkflow-server/src/lib.rs",
                      "Cargo.toml", "package.json", "pnpm-workspace.yaml",
                      "pnpm-lock.yaml", "Cargo.lock", "rust-toolchain.toml",
-                     ".github/workflows/ci.yml", ".github/scripts/ci_plan.py"):
+                     ".github/workflows/ci.yml", ".github/actions/android/action.yml",
+                     ".github/scripts/ci_plan.py"):
             for mode in ("changed", "native"):
                 self.assertTrue(ci.android(mode, {"README.md", path}), (mode, path))
 

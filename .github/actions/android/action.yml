@@ -1,0 +1,61 @@
+name: Android toolchain
+description: >-
+  Installs the JDK, the Android SDK packages, the NDK and the Rust targets of
+  the Android app, with the same versions for the CI check and the release.
+
+inputs:
+  packages:
+    description: More SDK packages, separated by spaces, such as the emulator.
+    default: ""
+  targets:
+    description: The Rust targets, separated by spaces.
+    default: aarch64-linux-android
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      with:
+        distribution: temurin
+        java-version: "21"
+        cache: gradle
+        cache-dependency-path: |
+          apps/desktop/src-tauri/gen/android/**/*.gradle*
+          apps/desktop/src-tauri/gen/android/gradle/wrapper/gradle-wrapper.properties
+
+    # The runner has the SDK with platform 37.2 and build tools 37.0.0, but
+    # not this NDK.
+    - name: Install the Android SDK packages
+      shell: bash
+      env:
+        BUILD_TOOLS: "37.0.0"
+        NDK: "28.2.13676358"
+        PACKAGES: ${{ inputs.packages }}
+      # The shell splits the package list at its spaces.
+      run: |
+        sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+        # `yes` ends with SIGPIPE when sdkmanager stops reading.
+        { yes || true; } | "$sdkmanager" --licenses > /dev/null
+        "$sdkmanager" --install "platforms;android-37.2" "build-tools;$BUILD_TOOLS" \
+          platform-tools "ndk;$NDK" $PACKAGES > /dev/null
+        # sdkmanager only warns about a package that it cannot find.
+        for package in "ndk;$NDK" $PACKAGES; do
+          test -d "$ANDROID_HOME/$(echo "$package" | tr ';' /)"
+        done
+        {
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK"
+        } >> "$GITHUB_ENV"
+        {
+          echo "$ANDROID_HOME/platform-tools"
+          echo "$ANDROID_HOME/build-tools/$BUILD_TOOLS"
+        } >> "$GITHUB_PATH"
+
+    - name: Install the Rust toolchain of rust-toolchain.toml and the Android targets
+      shell: bash
+      env:
+        TARGETS: ${{ inputs.targets }}
+      # The shell splits the target list at its spaces.
+      run: |
+        rustup show active-toolchain || rustup toolchain install
+        rustup target add $TARGETS

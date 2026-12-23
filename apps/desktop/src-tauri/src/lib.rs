@@ -18,4 +18,6 @@ mod pc;
 mod pc_requests;
 
 #[cfg(any(target_os = "android", test))]
+mod release_check;
+#[cfg(any(target_os = "android", test))]
 mod release_page;

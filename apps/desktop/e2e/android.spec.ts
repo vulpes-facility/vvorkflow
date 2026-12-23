@@ -15,6 +15,9 @@ declare global {
       hold: boolean
       answer: () => void
       back: () => void
+      publish: (answer: string | null) => void
+      opened: (string | null)[]
+      refusal?: string
     }
   }
 }
@@ -49,6 +52,88 @@ test('forgetting a PC says how many unsaved drafts go with it, and Cancel keeps 
   ).toBeVisible()
   await expect(page.getByText(/unsaved draft/)).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Forget PC' })).toBeEnabled()
+})
+
+// The update notice (docs/architecture/android.md, "Update notice").
+test('the update notice takes its row below the PCs, opens its release and stays dismissed for its version', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 })
+  await page.goto(story)
+  const studio = page.getByRole('button', { name: /^Studio Mac / })
+  const top = async () => (await studio.boundingBox())?.y
+  await expect(studio).toBeVisible()
+  const before = await top()
+  const notice = page.getByRole('button', {
+    name: 'Update available vvorkflow 0.17.0',
+  })
+  await page.evaluate(() => window.phoneLink!.publish('v0.17.0'))
+  await expect(notice).toBeVisible()
+  expect(await top()).toBe(before)
+  await notice.click()
+  expect(await page.evaluate(() => window.phoneLink!.opened)).toEqual([
+    'v0.17.0',
+  ])
+
+  await page.getByRole('button', { name: 'Dismiss notice' }).click()
+  await expect(notice).toHaveCount(0)
+  expect(await top()).toBe(before)
+  expect(
+    await page.evaluate(() =>
+      localStorage.getItem('vvorkflow.update-notice.dismissed'),
+    ),
+  ).toBe('release v0.17.0')
+  // The next release shows again after a start of the app.
+  await page.reload()
+  await expect(studio).toBeVisible()
+  await page.evaluate(() => window.phoneLink!.publish('v0.18.0'))
+  await expect(
+    page.getByRole('button', { name: 'Update available vvorkflow 0.18.0' }),
+  ).toBeVisible()
+  expect(await top()).toBe(before)
+
+  // The row keeps its height without a notice, so the centered pairing form
+  // stays in place too.
+  await page.goto(story.replace('--computers', '--pair'))
+  const heading = page.getByRole('heading', { name: 'Connect to a PC' })
+  await expect(heading).toBeVisible()
+  const form = (await heading.boundingBox())?.y
+  await page.evaluate(() => window.phoneLink!.publish('v0.19.0'))
+  await expect(
+    page.getByRole('button', { name: 'Update available vvorkflow 0.19.0' }),
+  ).toBeVisible()
+  expect((await heading.boundingBox())?.y).toBe(form)
+})
+
+test('a PC of another protocol tells which side to update, and the notice opens the releases', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(story)
+  const studio = page.getByRole('button', { name: /^Studio Mac / })
+  await expect(studio).toBeVisible()
+  await page.evaluate(() => {
+    window.phoneLink!.publish(null)
+    window.phoneLink!.refusal =
+      'The protocols differ: client 18, engine 19. Update the older one.'
+  })
+  await studio.click()
+  await expect(page.getByRole('alert')).toContainText('client 18, engine 19')
+  const phone = page.getByRole('button', {
+    name: 'Update this app The PC is newer.',
+  })
+  await phone.click()
+  expect(await page.evaluate(() => window.phoneLink!.opened)).toEqual([null])
+
+  await page.evaluate(() => {
+    window.phoneLink!.refusal =
+      'The protocols differ: client 18, engine 17. Update the older one.'
+  })
+  await page.getByRole('button', { name: /^Windows desktop / }).click()
+  await expect(
+    page.getByRole('button', { name: 'Update the PC This app is newer.' }),
+  ).toBeVisible()
+  await expect(phone).toHaveCount(0)
 })
 
 // After the end of the connection, one recovery probes the PC until it
