@@ -36,6 +36,11 @@ export const phoneSession: TerminalSession = {
   subscribe(sink) {
     const stop = terminals[1].subscribe(sink)
     sink.output('\x1b]0;pnpm test\x07\x1b[?1004h', () => {})
+    // A web address in the output, which a tap opens after the app asks.
+    sink.output(
+      'Coverage report: https://ci.example.org/atlas-api/coverage\r\n',
+      () => {},
+    )
     return stop
   },
 }

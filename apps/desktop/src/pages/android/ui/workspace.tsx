@@ -182,6 +182,7 @@ export function Workspace({
             info={session}
             back={() => void back()}
             offline={offline}
+            confirmLink={setLink}
           />
         ) : (
           <Terminals

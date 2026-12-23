@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  Eraser,
   Plus,
   RefreshCw,
   SquareTerminal,
@@ -162,11 +163,14 @@ export function Shell({
   info,
   back,
   offline,
+  confirmLink,
 }: {
   session: TerminalSession
   info: SessionInfo
   back: () => void
   offline: boolean
+  /** Asks before a web address of the output opens outside the app. */
+  confirmLink: (url: string) => void
 }) {
   const [confirm, setConfirm] = useState(false)
   const [ending, setEnding] = useState(false)
@@ -191,6 +195,14 @@ export function Shell({
   return (
     <>
       <TopBar title={title || 'Terminal'} detail={info.folder} back={back}>
+        {/* The hub keeps the rule of the desktop: only an engine that does
+            not know the request clears the view alone. */}
+        <IconAction
+          label="Clear terminal"
+          icon={Eraser}
+          action={() => session.clear?.()}
+          disabled={offline || confirm || !session.clear}
+        />
         <IconAction
           label="End terminal"
           icon={Trash2}
@@ -235,6 +247,8 @@ export function Shell({
           description="Press Back to leave this terminal running on the PC."
           onTitleChange={setTitle}
           onInput={setInput}
+          onOpenLink={confirmLink}
+          tapLinks
         />
       </div>
       <div

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 
 declare global {
   interface Window {
@@ -308,6 +308,118 @@ test('the top bar of a terminal shows the title that its program sets', async ({
     '/iframe.html?id=screens-android--terminal&viewMode=story&globals=a11y.manual:!true',
   )
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('pnpm test')
+})
+
+// A tap on a web address of a terminal, and Clear terminal
+// (docs/architecture/android.md, "Terminals and recovery").
+const terminalStory =
+  '/iframe.html?id=screens-android--terminal&viewMode=story&globals=a11y.manual:!true'
+const coverage = 'https://ci.example.org/atlas-api/coverage'
+
+/** The middle of the first cell of `text` in the rows of the terminal. */
+const cellOf = (page: Page, text: string) =>
+  page.evaluate((text) => {
+    const rows = document.querySelector('.xterm-rows')!
+    const walker = document.createTreeWalker(rows, NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const at = node.textContent!.indexOf(text)
+      if (at < 0) continue
+      const range = document.createRange()
+      range.setStart(node, at)
+      range.setEnd(node, at + 1)
+      const box = range.getBoundingClientRect()
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+    }
+    throw new Error(text + ' is not in the terminal.')
+  }, text)
+
+test.describe('a terminal on a touch screen', () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } })
+
+  test('a tap on a web address asks before it opens, and other touches open nothing', async ({
+    page,
+  }) => {
+    await page.goto(terminalStory)
+    await page
+      .locator('.xterm-rows')
+      .getByText(/Coverage/)
+      .waitFor()
+    // Each press, whether the terminal keeps it from the mouse events, and
+    // each focus of the input of the terminal.
+    await page.evaluate(() => {
+      const record = window as unknown as { presses: boolean[]; focus: number }
+      record.presses = []
+      record.focus = 0
+      document.addEventListener('pointerdown', (event) =>
+        record.presses.push(event.defaultPrevented),
+      )
+      document
+        .querySelector('.xterm-helper-textarea')!
+        .addEventListener('focus', () => record.focus++)
+    })
+    const record = () =>
+      page.evaluate(() => {
+        const { presses, focus } = window as unknown as {
+          presses: boolean[]
+          focus: number
+        }
+        return { presses, focus }
+      })
+    const sheet = page.getByRole('dialog')
+    const link = await cellOf(page, 'https://ci')
+    await page.touchscreen.tap(link.x, link.y)
+    await expect(sheet.getByText(coverage, { exact: true })).toBeVisible()
+    expect(await record()).toMatchObject({ presses: [true], focus: 0 })
+    await sheet.getByRole('button', { name: 'Cancel' }).click()
+    await expect(sheet).toHaveCount(0)
+
+    // A tap on other text stays as it is.
+    const word = await cellOf(page, 'Coverage')
+    await page.touchscreen.tap(word.x, word.y)
+    // A finger that moves from the address is a scroll, and one that stays
+    // is a long press.
+    const touch = (type: string, x: number, y: number) =>
+      page.locator('.xterm-screen').dispatchEvent(type, {
+        pointerType: 'touch',
+        pointerId: 7,
+        isPrimary: true,
+        clientX: x,
+        clientY: y,
+        bubbles: true,
+        cancelable: true,
+      })
+    await touch('pointerdown', link.x, link.y)
+    await touch('pointermove', link.x, link.y + 40)
+    await touch('pointerup', link.x, link.y + 40)
+    await touch('pointerdown', link.x, link.y)
+    await page.waitForTimeout(800)
+    await touch('pointerup', link.x, link.y)
+    await page.waitForTimeout(300)
+    await expect(sheet).toHaveCount(0)
+    expect((await record()).presses.slice(0, 2)).toEqual([true, false])
+
+    await page.touchscreen.tap(link.x, link.y)
+    await sheet.getByRole('button', { name: 'Open link' }).click()
+    await expect(sheet).toHaveCount(0)
+    expect(await page.evaluate(() => window.phoneLink!.openedLinks)).toEqual([
+      coverage,
+    ])
+  })
+})
+
+test('Clear terminal clears the screen of the session, but not while End terminal asks', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(terminalStory)
+  const rows = page.locator('.xterm-rows')
+  await expect(rows).toContainText('Coverage report')
+  const clear = page.getByRole('button', { name: 'Clear terminal' })
+  await page.getByRole('button', { name: 'End terminal' }).click()
+  await expect(clear).toBeDisabled()
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  await clear.click()
+  await expect(rows).not.toContainText('Coverage report')
 })
 const markdown =
   '/iframe.html?id=screens-android--markdown&viewMode=story&globals=a11y.manual:!true'
