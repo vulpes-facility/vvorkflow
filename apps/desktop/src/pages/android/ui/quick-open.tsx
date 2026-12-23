@@ -33,9 +33,13 @@ export function QuickOpen({
   // syllable counts once it is whole, and never as its jamo.
   const [query, setQuery] = useState('')
   const [scope, setScope] = useState<string>()
+  // A worktree that leaves the workspace leaves the list of all of them.
+  const chosen = trees.some((tree) => tree.worktree === scope)
+    ? scope
+    : undefined
   const worktrees = trees
     .map((tree) => tree.worktree)
-    .filter((worktree) => !scope || worktree === scope)
+    .filter((worktree) => !chosen || worktree === chosen)
   const found = useQuickOpen({
     source,
     worktrees,
@@ -78,7 +82,7 @@ export function QuickOpen({
         <label className="flex shrink-0 items-center gap-3 border-b border-hairline px-3 py-2 text-sm font-medium">
           Worktree
           <select
-            value={scope ?? ''}
+            value={chosen ?? ''}
             onChange={(event) => setScope(event.target.value || undefined)}
             className="h-12 min-w-0 flex-1 rounded-md border border-input bg-background px-3 text-base text-foreground"
           >

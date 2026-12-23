@@ -88,6 +88,7 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
 - **Quick Open** in the top bar of the files finds a file of the workspace by its name or path, with the request and the order of the desktop ([Tools](tools.md), rule 9).\
   A press on a file opens it in the editor, and Back from the editor goes to the folder of the file.\
   The query takes the text of the input only after the IME commits it, so a Korean syllable counts only when it is whole.\
+  A keyboard that keeps a whole word in one composition, such as the Korean layout of Gboard, runs the query when it commits the word: at a space, at Search, or when the focus leaves the input.\
   With more than one worktree, one control limits the list to one worktree, and the list of all the worktrees shows the worktree of each file.\
   A new text replaces the list of the text before, which the PC stops.\
   Back closes Quick Open, and a list that comes after Back opens nothing.\
