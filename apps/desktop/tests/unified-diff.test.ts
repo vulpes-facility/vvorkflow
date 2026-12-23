@@ -1,5 +1,5 @@
-import { unifiedMergeView } from '@codemirror/merge'
-import { EditorState } from '@codemirror/state'
+import { Chunk, unifiedMergeView } from '@codemirror/merge'
+import { EditorState, Text } from '@codemirror/state'
 import { expect, it } from 'vitest'
 import { removedLines, unifiedDiffOptions } from '../src/shared/editor'
 
@@ -20,14 +20,34 @@ it('counts the lines of the original in the deleted chunks', () => {
   expect(removed('a\nb\nc\nd\ne\nf\n', 'a\nB\nc\nd\nE\nf\n')).toBe(2)
 })
 
-it('counts a chunk that the diff makes of a large range with sparse changes', () => {
+// 9,900 numbered lines of 97 characters; `changed` picks the lines with a
+// new text.
+const numbered = (changed: (line: number) => boolean) =>
+  Text.of([
+    ...Array.from(
+      { length: 9_900 },
+      (_, line) =>
+        String(line).padStart(5, '0') +
+        ' ' +
+        (changed(line) ? 'B' : 'A').repeat(91),
+    ),
+    '',
+  ])
+
+it('makes one precise chunk of a large range with sparse changes', () => {
   // With its scan limit of 500, the diff of @codemirror/merge gives up on a
-  // range with more than 16,000 characters between the first and the last
-  // change, so one change in 70 lines makes one chunk of nearly all of them.
-  const line = '{"event":"tick","retries":3,"source":"scheduler-main"}'
-  const text = (changed: boolean) =>
-    Array.from({ length: 1_000 }, (_, index) =>
-      changed && index % 70 === 35 ? line.replace('3', '5') : line,
-    ).join('\n')
-  expect(removed(text(false), text(true))).toBe(911)
+  // range that it cannot split when the shorter side has more than 16,000
+  // characters, and changes the whole range. So one change in 70 lines makes
+  // one chunk of nearly all of them, and the chunk says it is precise.
+  const before = numbered(() => false)
+  const after = numbered((line) => line % 70 === 40)
+  const chunks = Chunk.build(before, after, { scanLimit: 500 })
+  expect(chunks).toHaveLength(1)
+  expect(chunks[0]!.precise).toBe(true)
+  expect(before.lineAt(chunks[0]!.fromA).number).toBe(41)
+  expect(before.lineAt(chunks[0]!.endA).number).toBe(9_841)
+  expect(removed(before.toString(), after.toString())).toBe(9_801)
+  // One change alone makes a chunk of its line.
+  const one = numbered((line) => line === 4_950)
+  expect(removed(before.toString(), one.toString())).toBe(1)
 })
