@@ -284,49 +284,7 @@ impl Computers {
     }
 
     pub async fn request(&self, mut request: Request) -> Result<Value, EngineError> {
-        use Request::*;
-        if let ListSessions(list) = &mut request {
-            list.watch_ends = Some(true);
-        }
-        if let CreateSession(session) = &request
-            && session
-                .profile
-                .as_deref()
-                .is_some_and(|name| name.starts_with("vvorkflow/"))
-        {
-            return Err(EngineError {
-                code: ErrorCode::PermissionDenied,
-                message: "Choose a shell profile on the PC.".into(),
-            });
-        }
-        if !matches!(
-            request,
-            Hello(_)
-                | ListProjects(_)
-                | OpenFolder(_)
-                | ListDirectory(_)
-                | ReadFile(_)
-                | WriteFile(_)
-                | WatchWorktree(_)
-                | UnwatchWorktree(_)
-                | OpenWorkspace(_)
-                | ListRecentWorkspaces(_)
-                | SaveWorkspaceState(_)
-                | ListProfiles(_)
-                | ListSessions(_)
-                | CreateSession(_)
-                | AttachSession(_)
-                | DetachSession(_)
-                | HideSession(_)
-                | WriteSession(_)
-                | ResizeSession(_)
-                | KillSession(_)
-        ) {
-            return Err(EngineError {
-                code: ErrorCode::PermissionDenied,
-                message: "This action is unavailable on Android.".into(),
-            });
-        }
+        crate::pc_requests::admit(&mut request)?;
         let (id, client) = self.current.lock().unwrap().clone().ok_or_else(offline)?;
         self.drafts(&id)
             .request(request, |r| client.request(r))

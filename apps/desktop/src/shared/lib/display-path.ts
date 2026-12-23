@@ -9,6 +9,18 @@ export function displayPath(path: string): string {
     : path
 }
 
+/** Join an engine root and a slash-separated relative path without changing the root's namespace. */
+export function childPath(root: string, relative: string): string {
+  if (!relative) return root
+  if (!root) return relative
+  const separator = /^(?:[a-z]:\\|\\\\)/i.test(root) ? '\\' : '/'
+  return (
+    root +
+    (root.endsWith(separator) ? '' : separator) +
+    relative.replaceAll('/', separator)
+  )
+}
+
 /**
  * Whether an absolute path of an engine is a path of Windows: a drive, a UNC
  * name, or a device namespace. A path of macOS or Linux starts with one `/`.
