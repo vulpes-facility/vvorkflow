@@ -429,19 +429,15 @@ jobs:
             --name check --package "$AVD"
           # The debug APK does not fit the default data partition.
           echo "disk.dataPartition.size=8G" >> "$ANDROID_AVD_HOME/check.avd/config.ini"
+          # With the renderer of the host (swiftshader_indirect), SurfaceFlinger
+          # of this image aborts on `!rcEnc->featureInfo()->hasReadColorBufferDma`
+          # and the system restarts. The guest renders on its own CPU instead.
           nohup "$ANDROID_HOME/emulator/emulator" -avd check -port 5554 -no-window \
-            -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 \
+            -no-audio -no-boot-anim -no-snapshot -gpu guest -memory 4096 \
             > "$RUNNER_TEMP/emulator.log" 2>&1 &
           emulator=$!
-          # After the boot, the system still unlocks the user. Until then it can
-          # refuse an install, and it finds no activity that is not direct boot
-          # aware (START_CLASS_NOT_FOUND).
-          property() {
-            adb -s "$SERIAL" shell getprop "$1" 2> /dev/null | tr -d '\r'
-          }
           booted() {
-            [ "$(property sys.boot_completed)" = 1 ] &&
-              [ "$(property sys.user.0.ce_available)" = true ]
+            [ "$(adb -s "$SERIAL" shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')" = 1 ]
           }
           for _ in $(seq 100); do
             booted && break
@@ -452,7 +448,7 @@ jobs:
             sleep 5
           done
           if ! booted; then
-            adb -s "$SERIAL" shell getprop | grep -E 'boot|ce_available'
+            adb -s "$SERIAL" shell getprop | grep boot
             exit 1
           fi
           adb -s "$SERIAL" shell getprop ro.build.version.release_or_codename
