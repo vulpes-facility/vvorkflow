@@ -135,11 +135,14 @@ The line note belongs to the editor view and never enters the document.
 **Go back** returns to a previous editor position in the same workspace.
 From a tab that does not show the editor of the current position, such as a media file, a diff or a terminal, it returns to the current position, which the user left.
 From the editor of the current position, it returns to the position before it.
-The app keeps up to 100 locations in memory and skips worktrees that have closed.
-Changing workspaces resets the list.
-Both commands appear in the command palette and support custom shortcuts.
-Go to line, Show the line history and Find act on the main editor of the active tab, as their keys in that editor do.
-In a diff, Find acts on the editable side.
+**Go forward** (`Ctrl+Alt+F`) returns to the position that the last Go back left.
+Only a new position clears the positions to go forward to.
+The position that Go back or Go forward shows is not a new position, and neither is the cursor that the tab of its file shows before it.
+The app keeps up to 100 locations in each list in memory and skips worktrees that have closed.
+Changing workspaces resets the lists.
+The commands appear in the command palette and support custom shortcuts, and Go back and Go forward also in the View menu.
+Go to line, Show the line history, Find, Replace and Toggle word wrap act on the main editor of the active tab, as their keys in that editor do.
+In a diff, Find and Replace act on the editable side.
 
 ## File navigation, search and source control
 

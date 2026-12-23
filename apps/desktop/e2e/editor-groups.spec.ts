@@ -87,6 +87,24 @@ test('a split of a file with edits past the end of the disk text starts at the c
   await expect(editors(page).first()).toContainText('And one mo|re')
 })
 
+test('a split keeps the word wrap of the tab, and each pane toggles its own', async ({
+  page,
+}) => {
+  await page.goto(files)
+  await page
+    .getByRole('treeitem', { name: /^scratch\.md/ })
+    .press('Meta+ArrowDown')
+  await expect(editors(page)).toContainText('# Job queue')
+  const wrapped = page.locator('.cm-content.cm-lineWrapping')
+  await page.keyboard.press('Alt+z')
+  await expect(wrapped).toHaveCount(1)
+  await page.keyboard.press('Meta+Shift+D')
+  await expect(editors(page)).toHaveCount(2)
+  await expect(wrapped).toHaveCount(2)
+  await page.keyboard.press('Alt+z')
+  await expect(wrapped).toHaveCount(1)
+})
+
 test('the panes of a restored split keep their own cursors, and the group keys move the focus between them', async ({
   page,
 }) => {

@@ -269,7 +269,8 @@ export function splitTab(
 ) {
   if (!canSplit(panel)) return
   const params = (panel.params ?? {}) as EditorTabParams
-  const { kind, worktree, path, comparison, language, viewer } = params
+  const { kind, worktree, path, comparison, language, viewer, wordWrap } =
+    params
   const position: AddPanelPositionOptions = {
     referenceGroup: panel.group,
     direction: sides[side].add,
@@ -280,6 +281,7 @@ export function splitTab(
         position,
         language,
         viewer,
+        wordWrap,
         // The new pane takes the text from the open pane, not from a backup.
         editor: editor && {
           anchor: editor.anchor,
@@ -479,7 +481,13 @@ export function showPreview(
 /** How a file tab opens, and what it restores. */
 interface FileTabOptions extends Pick<
   EditorTabParams,
-  'reveal' | 'editor' | 'language' | 'viewer' | 'preview' | 'pinned'
+  | 'reveal'
+  | 'editor'
+  | 'language'
+  | 'viewer'
+  | 'preview'
+  | 'pinned'
+  | 'wordWrap'
 > {
   position?: AddPanelPositionOptions
   /** Opens the tab behind the active tab of its group. */
@@ -500,6 +508,7 @@ function addFile(
     viewer,
     preview,
     pinned,
+    wordWrap,
   }: FileTabOptions = {},
 ): IDockviewPanel {
   const name = path.split(worktree === undefined ? /[/\\]/ : '/').at(-1) ?? path
@@ -513,6 +522,7 @@ function addFile(
     viewer,
     ...(preview && !pinned && { preview }),
     ...(pinned && { pinned }),
+    ...(wordWrap !== undefined && { wordWrap }),
   }
   return api.addPanel({
     id: paneId(api, filePanelId(kind, worktree, path)),
@@ -815,6 +825,7 @@ export async function moveEntry(
         language: panel.params?.language,
         preview: panel.params?.preview,
         pinned: panel.params?.pinned,
+        wordWrap: panel.params?.wordWrap,
       })
     guard.release(panel, 'entry-moved')
     if (panel === active) replacement.api.setActive()

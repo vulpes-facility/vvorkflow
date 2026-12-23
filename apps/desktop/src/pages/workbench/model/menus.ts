@@ -35,6 +35,7 @@ const editItems: ItemSource[] = [
   { edit: 'selectAll' },
   'separator',
   { command: 'find' },
+  { command: 'replace' },
 ]
 
 const fileItems: ItemSource[] = [
@@ -70,6 +71,10 @@ const viewItems: ItemSource[] = [
   { command: 'markdown-preview' },
   { command: 'markdown-split' },
   { command: 'language-mode' },
+  { command: 'toggle-word-wrap' },
+  'separator',
+  { command: 'go-back' },
+  { command: 'go-forward' },
   'separator',
   { command: 'split-editor-right' },
   { command: 'split-editor-down' },
