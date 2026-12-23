@@ -66,7 +66,8 @@ The app MUST conform to WCAG 2.2 Level AA.
 5. Do not show a meaning with color alone.\
    For example, a git status has a color and a shape.
 6. Each action that uses a drag MUST also have a way that does not use a drag, for example a context menu item or a command.\
-   A tab moves with the items of its menu: split right, and move to the next or the previous group.\
+   A tab moves with the items of its menu: move to the next or the previous group, and split right.\
+   Split right moves a terminal, a browser page, Welcome or Settings to a new group, and opens a file in a new pane there, after which **Close** takes the old tab away.\
    Shift+F10 or the Menu key opens the menu of the focused tab (`useTabMenuKeys`).\
    The side bar width changes with the menu of its header row, or with the arrow keys on the separator.
 7. A control that is inside a tab or a row, such as the close icon of a tab, is a pointer target only.\

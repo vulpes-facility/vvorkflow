@@ -66,6 +66,8 @@ const screens = [
   'screens-workbench--pinned-tabs-light',
   'screens-workbench--pinned-tabs-menu',
   'screens-workbench--pinned-tabs-reflow-320',
+  'screens-workbench--split-file',
+  'screens-workbench--split-file-light',
   'screens-workbench--macos-dark',
   'screens-workbench--macos-light',
   'screens-workbench--macos-full-screen',
@@ -678,6 +680,15 @@ for (const id of screens) {
           document.getAnimations().map((animation) => animation.finished),
         ),
       )
+    }
+    if (id.startsWith('screens-workbench--split-file')) {
+      await expect(
+        page.getByRole('textbox', { name: 'scratch.md' }),
+      ).toHaveCount(2)
+      for (const editor of await page
+        .getByRole('textbox', { name: 'scratch.md' })
+        .all())
+        await expect(editor).toContainText('# Job queue')
     }
     if (id.startsWith('screens-workbench--workspace-switch')) {
       if (id.endsWith('-palette')) {

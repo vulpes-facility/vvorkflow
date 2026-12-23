@@ -1,4 +1,5 @@
 import type { EditorSnapshot } from '../../model/workspace-tabs'
+import type { DocumentSnapshot } from '../../model/editor-documents'
 import { isolateHistory } from '@codemirror/commands'
 import { Text, Transaction, type EditorState } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
@@ -29,6 +30,14 @@ export interface SaveText {
 /** A change that comes from the disk, and not from the user, is not in the undo history. */
 const external = Transaction.addToHistory.of(false)
 
+/** The other editors of the same file, as a session sees them. */
+export interface SessionPeers {
+  /** Whether one of them composes text with an input method. */
+  composing(): boolean
+  /** Tells them the text of a save of this session. */
+  handed(text: string): void
+}
+
 /**
  * The text that an editor was given, and how the content differs from it.
  *
@@ -55,6 +64,13 @@ export class TextSession {
    * because the history belongs to the extensions of the editor.
    */
   resetHistory: (view: EditorView) => void = () => {}
+  /**
+   * The other editors of the same file. The owner of the session sets them,
+   * because each editor reads the disk text itself: no editor replaces its
+   * content while another one composes, and the answer to a save of one is
+   * the answer to the save for each.
+   */
+  peers: SessionPeers = { composing: () => false, handed: () => {} }
   private dirty = false
   private conflict = false
   /** The text that the last save gave the owner, until it comes back from the disk. */
@@ -96,7 +112,12 @@ export class TextSession {
           insert: Text.of(documentForm(draft.text, separator).split('\n')),
         },
         effects: changeSeparator.of(separator),
-        annotations: [isolateHistory.of('full'), fromDisk.of(true)],
+        // Each editor of the file restores its own backup: no edit to relay.
+        annotations: [
+          isolateHistory.of('full'),
+          fromDisk.of(true),
+          Transaction.remote.of(true),
+        ],
       })
       this.check(view)
     } else if (draft) {
@@ -108,6 +129,35 @@ export class TextSession {
       selection: { anchor: Math.min(anchor, end), head: Math.min(head, end) },
       annotations: external,
     })
+  }
+
+  /** What a new editor of the same file takes from this one. */
+  snapshot(view: EditorView): DocumentSnapshot {
+    return { draft: this.draft(view), handed: this.handed }
+  }
+
+  /**
+   * Takes the text of an open editor of the same file, as a new editor of
+   * the file: its content, the version that the content started from, and a
+   * save that has not come back. The change is not in the undo history, and
+   * no edit of this editor.
+   */
+  follow(view: EditorView, { draft, handed }: DocumentSnapshot) {
+    this.handed = handed
+    if (draft) {
+      this.base = draft.expected
+      this.conflict = draft.expected !== this.diskVersion
+    }
+    replaceEditorText(view, draft?.text ?? this.disk)
+    this.check(view)
+  }
+
+  /**
+   * Takes the text of a save that another editor of the same file gave, so
+   * that its answer from the disk is no change of another program here.
+   */
+  noteHanded(text: string) {
+    this.handed = text
   }
 
   /** The document of the first text, for a new state. */
@@ -170,8 +220,10 @@ export class TextSession {
    */
   take(view: EditorView): SaveText | undefined {
     if (view.compositionStarted) return undefined
-    this.handed = view.state.sliceDoc()
-    return { text: this.handed, expected: this.base }
+    const text = view.state.sliceDoc()
+    this.handed = text
+    this.peers.handed(text)
+    return { text, expected: this.base }
   }
 
   /**
@@ -197,7 +249,9 @@ export class TextSession {
       return
     }
     const hadEdits =
-      view.state.sliceDoc() !== this.disk || view.compositionStarted
+      view.state.sliceDoc() !== this.disk ||
+      view.compositionStarted ||
+      this.peers.composing()
     const equal = view.state.sliceDoc() === text
     this.disk = text
     this.diskVersion = version

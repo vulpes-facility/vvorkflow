@@ -1,5 +1,16 @@
 import type { Platform } from '@/shared/lib'
 
+/**
+ * Focus editor group `number`, with the key of VS Code on macOS. Elsewhere
+ * Ctrl+1 to Ctrl+9 stay with the programs of the terminals and the pages of
+ * the browser tabs, so the key adds Shift, which a terminal gives to the
+ * workbench.
+ */
+const focusGroup = (number: number) => ({
+  name: `Focus editor group ${number}`,
+  platformKeys: { macos: [`cmd+${number}`], other: [`ctrl+shift+${number}`] },
+})
+
 /** A command of the workbench or of the editor. */
 export interface CommandSpec {
   /** The name, as the menus, the palette, the buttons and Hotkeys show it. */
@@ -75,6 +86,22 @@ export const assignable = {
   // The keys of VS Code and the browsers.
   'move-tab-left': { name: 'Move tab left', keys: ['ctrl+shift+PageUp'] },
   'move-tab-right': { name: 'Move tab right', keys: ['ctrl+shift+PageDown'] },
+  // Not Ctrl+\, which a terminal program reads as SIGQUIT.
+  'split-editor-right': { name: 'Split editor right', keys: ['mod+shift+d'] },
+  'split-editor-down': { name: 'Split editor down' },
+  'split-editor-left': { name: 'Split editor left' },
+  'split-editor-up': { name: 'Split editor up' },
+  'focus-group-1': focusGroup(1),
+  'focus-group-2': focusGroup(2),
+  'focus-group-3': focusGroup(3),
+  'focus-group-4': focusGroup(4),
+  'focus-group-5': focusGroup(5),
+  'focus-group-6': focusGroup(6),
+  'focus-group-7': focusGroup(7),
+  'focus-group-8': focusGroup(8),
+  'focus-group-9': focusGroup(9),
+  'focus-next-group': { name: 'Focus next editor group' },
+  'focus-previous-group': { name: 'Focus previous editor group' },
   engines: { name: 'Engine settings' },
   settings: { name: 'Settings', keys: ['mod+,'] },
   'show-source-control': {

@@ -82,14 +82,17 @@ const kept: AnnotationType<unknown>[] = [
  * command moves or copies keeps its bytes, and an escaped `\r\n` in a
  * replacement gives the bytes that the user wrote.\
  * It also leaves alone the text of the disk (`fromDisk`), which can have a `\r`
- * in a line while the old state is still CRLF, and the text that an undo or a
- * redo puts back, which is a text that the document had.
+ * in a line while the old state is still CRLF, the text that an undo or a
+ * redo puts back, which is a text that the document had, and an edit of
+ * another editor of the same document (`Transaction.remote`), which the guard
+ * of that editor checked.
  */
 function separatorGuard(): Extension {
   return EditorState.transactionFilter.of((transaction) => {
     if (
       !transaction.docChanged ||
       transaction.annotation(fromDisk) ||
+      transaction.annotation(Transaction.remote) ||
       transaction.isUserEvent('undo') ||
       transaction.isUserEvent('redo') ||
       transaction.startState.lineBreak !== '\r\n'
@@ -151,7 +154,9 @@ export function separatorHistory(separator: Compartment): Extension {
 }
 
 /** Apply the smallest disk change in the right line separator. An explicit
- * revert is undoable. An external refresh stays outside the undo history. */
+ * revert is undoable. An external refresh stays outside the undo history, and
+ * is no edit of the editor (`Transaction.remote`): each editor of a file takes
+ * the disk text itself. */
 export function replaceEditorText(
   view: EditorView,
   text: string,
@@ -177,7 +182,11 @@ export function replaceEditorText(
     effects,
     annotations: history
       ? [isolateHistory.of('full'), fromDisk.of(true)]
-      : [Transaction.addToHistory.of(false), fromDisk.of(true)],
+      : [
+          Transaction.addToHistory.of(false),
+          fromDisk.of(true),
+          Transaction.remote.of(true),
+        ],
   })
   return true
 }

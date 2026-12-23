@@ -83,10 +83,14 @@ test('a split group with only its preview tab stays when the next preview replac
 }) => {
   await page.goto(story('files'))
   await row(page, 'scratch\\.md').click()
-  // A move to a new group makes the preview a normal tab.
+  // Split right opens the file in a new group, as a normal tab.
   await tab(page, 'scratch.md, preview').click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Split right' }).click()
   await expect(tab(page, 'scratch.md')).toBeVisible()
+  await tab(page, 'scratch.md, preview').click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Close', exact: true }).click()
+  await expect(tab(page, 'scratch.md, preview')).toHaveCount(0)
+  await tab(page, 'scratch.md').click()
   await row(page, 'README\\.md').click()
   await expect(tab(page, 'README.md, preview')).toBeVisible()
   await tab(page, 'scratch.md').click({ button: 'right' })

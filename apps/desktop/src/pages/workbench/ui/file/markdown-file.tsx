@@ -2,7 +2,7 @@ import { useQueries, useQuery } from '@tanstack/react-query'
 import { FileX } from 'lucide-react'
 import { ChangesContext } from '../../model/changes'
 import { TabActions } from '../../model/tab-actions'
-import { filePanelId } from '../editor-area/tabs'
+import { documentKey } from '../../model/editor-documents'
 import {
   useCallback,
   useContext,
@@ -67,7 +67,7 @@ export function MarkdownFile({
   // stayed the same for a pause, as the preview of VS Code does.
   const live = useSettledValue(
     useSyncExternalStore(documents?.subscribe ?? idle, () =>
-      documents?.read(filePanelId('file', worktree, path)),
+      documents?.read(documentKey(worktree, path)),
     ),
     previewPause,
   )

@@ -78,7 +78,6 @@ import {
   openWelcome,
   restoreTabs,
   moveEntry,
-  filePanelId,
   terminalPanelId,
   workspaceState,
   closeTabs,
@@ -86,8 +85,14 @@ import {
   placeTab,
   reopenTab,
   togglePin,
+  canSplit,
+  splitTab,
+  focusGroupAt,
+  stepGroup,
 } from './editor-area/tabs'
 import { ClosedTabHistory, closedTab } from '../model/closed-tabs'
+import { documentKey, EditorDocumentHub } from '../model/editor-documents'
+import { EditorDocuments, type DocumentEdit } from './editor/shared-document'
 import { PageActions, PageProps, type WorkbenchPageProps } from './page-props'
 
 import { ExplorerView } from './explorer/explorer-view'
@@ -100,7 +105,7 @@ import { Agents, AgentsRefresh } from './agents/agents'
 import { MailView } from './mail/mail-view'
 import { SourceControl } from './source-control/source-control'
 import { SearchView } from './search/search-view'
-import { focusTab } from './editor-area/focus-tab'
+import { focusContent, focusTab } from './editor-area/focus-tab'
 import {
   CommandPalette,
   type PaletteSource,
@@ -374,6 +379,10 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   const [updateProblem, setUpdateProblem] = useState<string>()
   const editor = useRef<DockviewApi | undefined>(undefined)
   const [documents] = useState(() => new LiveDocuments())
+  // The editors of each file, whose panes show one text.
+  const [editorDocuments] = useState(
+    () => new EditorDocumentHub<DocumentEdit>(),
+  )
   const [palette, setPalette] = useState<
     'commands' | 'files' | 'language' | 'workspaces'
   >()
@@ -421,6 +430,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   const command = (id: CommandId, run: (() => void) | undefined) =>
     entry(id, commandName(id), run)
   const activePanel = active?.panel
+  const dock = active?.dock
   const activeFile = tabFile(active?.params)
   // The tabs that the user closed in the workspace of the window, for Reopen
   // closed tab; a switch to another workspace starts a new list.
@@ -764,6 +774,27 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       'move-tab-right',
       activePanel && (() => moveTab(activePanel, 1)),
     ),
+    ...(['right', 'down', 'left', 'up'] as const).flatMap((side) =>
+      command(
+        `split-editor-${side}`,
+        dock && activePanel && canSplit(activePanel)
+          ? () => {
+              splitTab(dock, activePanel, side, journal.editor(activePanel.id))
+              // A moved tab gives its content the focus in the event of the
+              // key, as Move tab does; a new pane has it already.
+              focusContent(activePanel)
+            }
+          : undefined,
+      ),
+    ),
+    ...([1, 2, 3, 4, 5, 6, 7, 8, 9] as const).flatMap((number) =>
+      command(
+        `focus-group-${number}`,
+        dock && (() => focusGroupAt(dock, number)),
+      ),
+    ),
+    ...command('focus-next-group', dock && (() => stepGroup(dock, 1))),
+    ...command('focus-previous-group', dock && (() => stepGroup(dock, -1))),
     ...(platform === 'macos'
       ? command('close-window', closeWindow)
       : command('exit', closeWindow)),
@@ -1377,8 +1408,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                 search={searchText}
                 replace={explorer?.replaceMatches}
                 dirty={(tree, path) =>
-                  guard.has(filePanelId('file', tree, path)) ||
-                  guard.has(filePanelId('diff', tree, path))
+                  guard.hasDocument(documentKey(tree, path))
                 }
                 onOpenMatch={(
                   worktree,
@@ -1588,244 +1618,248 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
           <CloseGuardContext.Provider value={guard}>
             <PanelNoticesContext.Provider value={panelNotices}>
               <TabActions.Provider value={tabActions}>
-                <TooltipProvider delay={600}>
-                  <EditMenu platform={platform} />
-                  <div
-                    inert={removing || installing}
-                    onKeyDownCapture={(event) => {
-                      // Holding Enter must not submit a second form or accept a
-                      // dialog that has just opened. Editors own their Enter.
-                      if (
-                        event.repeat &&
-                        event.key === 'Enter' &&
-                        event.target instanceof Element &&
-                        event.target.closest(
-                          'button,form input,[role=menuitem]',
+                <EditorDocuments.Provider value={editorDocuments}>
+                  <TooltipProvider delay={600}>
+                    <EditMenu platform={platform} />
+                    <div
+                      inert={removing || installing}
+                      onKeyDownCapture={(event) => {
+                        // Holding Enter must not submit a second form or accept a
+                        // dialog that has just opened. Editors own their Enter.
+                        if (
+                          event.repeat &&
+                          event.key === 'Enter' &&
+                          event.target instanceof Element &&
+                          event.target.closest(
+                            'button,form input,[role=menuitem]',
+                          )
+                        ) {
+                          event.preventDefault()
+                          event.stopPropagation()
+                        }
+                      }}
+                      ref={root}
+                      className="relative flex h-full bg-chrome text-foreground"
+                      data-platform={platform}
+                      onFocus={(event) => {
+                        setRecording(
+                          !!event.target.closest('[data-record-key]'),
                         )
-                      ) {
-                        event.preventDefault()
-                        event.stopPropagation()
-                      }
-                    }}
-                    ref={root}
-                    className="relative flex h-full bg-chrome text-foreground"
-                    data-platform={platform}
-                    onFocus={(event) => {
-                      setRecording(!!event.target.closest('[data-record-key]'))
-                      setTerminalFocused(
-                        event.target.closest('[data-terminal]') !== null,
-                      )
-                    }}
-                    onBlur={(event) => {
-                      setRecording(false)
-                      if (!event.currentTarget.contains(event.relatedTarget))
-                        setTerminalFocused(false)
+                        setTerminalFocused(
+                          event.target.closest('[data-terminal]') !== null,
+                        )
+                      }}
+                      onBlur={(event) => {
+                        setRecording(false)
+                        if (!event.currentTarget.contains(event.relatedTarget))
+                          setTerminalFocused(false)
+                      }}
+                    >
+                      <ActivityBar
+                        platform={platform}
+                        showLogo={!windowButtons}
+                        activities={views.map((activity) => ({
+                          ...activity,
+                          shortcut: shortcutOf(
+                            'show-' + activity.id,
+                            platform,
+                            hotkeys,
+                          ),
+                        }))}
+                        activeId={view}
+                        open={sideBarOpen}
+                        onSelect={(id) => selectView(id as typeof view)}
+                        onNavigate={(id) => showView(id as typeof view)}
+                        panelId={sideBarId}
+                        footer={
+                          onOpenSettings && (
+                            <ActivityAction
+                              platform={platform}
+                              label="Settings"
+                              notice={pluginStatus.summary}
+                              icon={Settings}
+                              shortcut={hotkeys?.settings ?? 'mod+,'}
+                              onClick={action('settings')}
+                            />
+                          )
+                        }
+                      />
+                      {drawer && (
+                        // The drawer starts under the header row, so that the window buttons stay usable.
+                        <div
+                          data-drawer
+                          className="absolute top-titlebar bottom-0 left-(--vv-activitybar-w) z-30 w-[min(var(--vv-sidebar-w),calc(100%-var(--vv-activitybar-w)))] border-r border-hairline shadow-overlay"
+                        >
+                          {sideBarDrawer}
+                        </div>
+                      )}
+                      <div className="flex min-w-0 flex-1">
+                        <ResizablePanelGroup
+                          orientation="horizontal"
+                          className="min-w-0 flex-1"
+                        >
+                          <ResizablePanel
+                            panelRef={sideBarPanel}
+                            disabled={narrow}
+                            collapsible
+                            collapsedSize={0}
+                            onResize={(size) => {
+                              // In a narrow window the panel stays collapsed under the drawer.
+                              if (!narrow) setSideBarOpen(size.inPixels > 0)
+                            }}
+                            defaultSize={readPixelToken('--vv-sidebar-w', 300)}
+                            minSize={readPixelToken('--vv-sidebar-min-w', 240)}
+                            maxSize={readPixelToken('--vv-sidebar-max-w', 560)}
+                          >
+                            {!narrow && sideBar}
+                          </ResizablePanel>
+                          {/* The line starts at the border of the header row, so that the header row looks like one row. */}
+                          <ResizableHandle
+                            // In a narrow window the side bar is a drawer, so the separator does nothing.
+                            disabled={narrow}
+                            withHandle={!narrow}
+                            className="w-px bg-transparent before:absolute before:inset-x-0 before:top-[calc(var(--vv-titlebar-h)-var(--vv-hairline-w))] before:bottom-0 before:bg-hairline before:transition-colors before:delay-(--vv-delay-sash) before:duration-(--vv-duration-fast) after:w-2 data-[separator=active]:before:bg-indicator data-[separator=hover]:before:bg-indicator"
+                          />
+                          <ResizablePanel
+                            className="flex min-w-0 flex-col"
+                            // The side bar cannot squeeze the editor area below a usable width.
+                            minSize={
+                              narrow
+                                ? undefined
+                                : readPixelToken('--vv-editor-min-w', 320)
+                            }
+                          >
+                            <TitleBar
+                              platform={platform}
+                              context={context}
+                              windowControls={windowControls}
+                              besideWindowButtons={windowButtons && !docked}
+                              menuBar={docked ? undefined : menuBar}
+                            />
+                            {/* Under the drawer, the editor area and the status bar are inert. */}
+                            <div
+                              inert={drawer}
+                              className="flex min-h-0 flex-1 flex-col"
+                            >
+                              <div className="min-h-0 flex-1">
+                                <PageActions.Provider value={pageActions}>
+                                  <EditorArea
+                                    components={panelComponents}
+                                    onReady={onEditorReady}
+                                  />
+                                </PageActions.Provider>
+                              </div>
+                              <StatusBar
+                                notice={notice}
+                                start={[
+                                  ...engineItem,
+                                  ...workspaceItem,
+                                  ...(status?.start ?? []),
+                                ]}
+                                end={[
+                                  ...(code
+                                    ? [
+                                        {
+                                          id: 'language',
+                                          label: languageOf(
+                                            code.path,
+                                            associations,
+                                            code.language,
+                                          ),
+                                          description:
+                                            commandName('language-mode'),
+                                          onClick: action('language-mode'),
+                                        },
+                                      ]
+                                    : []),
+                                  ...(status?.end ?? []),
+                                  ...updateItem,
+                                ]}
+                              />
+                            </div>
+                          </ResizablePanel>
+                        </ResizablePanelGroup>
+                      </div>
+                    </div>
+                    {about && (
+                      <AboutDialog
+                        open={aboutOpen.open}
+                        origin={aboutOpen.origin}
+                        onClose={() =>
+                          setAboutOpen({ ...aboutOpen, open: false })
+                        }
+                        read={about}
+                        engine={
+                          props.engineProtocol === undefined
+                            ? undefined
+                            : {
+                                version: props.engineVersion,
+                                protocol: props.engineProtocol,
+                              }
+                        }
+                      />
+                    )}
+                    {onCreateProject && (
+                      <NameDialog
+                        open={newProjectOpen}
+                        onOpenChange={setNewProjectOpen}
+                        title="New project"
+                        action="Create"
+                        onSubmit={onCreateProject}
+                      />
+                    )}
+                    <CommandPalette
+                      key={workspace?.key}
+                      source={paletteSource}
+                      onClose={() => setPalette(undefined)}
+                    />
+                  </TooltipProvider>
+                  <Dialog
+                    open={removal !== undefined}
+                    onOpenChange={(open) => {
+                      if (!open) setRemoval(undefined)
                     }}
                   >
-                    <ActivityBar
-                      platform={platform}
-                      showLogo={!windowButtons}
-                      activities={views.map((activity) => ({
-                        ...activity,
-                        shortcut: shortcutOf(
-                          'show-' + activity.id,
-                          platform,
-                          hotkeys,
-                        ),
-                      }))}
-                      activeId={view}
-                      open={sideBarOpen}
-                      onSelect={(id) => selectView(id as typeof view)}
-                      onNavigate={(id) => showView(id as typeof view)}
-                      panelId={sideBarId}
-                      footer={
-                        onOpenSettings && (
-                          <ActivityAction
-                            platform={platform}
-                            label="Settings"
-                            notice={pluginStatus.summary}
-                            icon={Settings}
-                            shortcut={hotkeys?.settings ?? 'mod+,'}
-                            onClick={action('settings')}
-                          />
-                        )
-                      }
-                    />
-                    {drawer && (
-                      // The drawer starts under the header row, so that the window buttons stay usable.
-                      <div
-                        data-drawer
-                        className="absolute top-titlebar bottom-0 left-(--vv-activitybar-w) z-30 w-[min(var(--vv-sidebar-w),calc(100%-var(--vv-activitybar-w)))] border-r border-hairline shadow-overlay"
-                      >
-                        {sideBarDrawer}
-                      </div>
-                    )}
-                    <div className="flex min-w-0 flex-1">
-                      <ResizablePanelGroup
-                        orientation="horizontal"
-                        className="min-w-0 flex-1"
-                      >
-                        <ResizablePanel
-                          panelRef={sideBarPanel}
-                          disabled={narrow}
-                          collapsible
-                          collapsedSize={0}
-                          onResize={(size) => {
-                            // In a narrow window the panel stays collapsed under the drawer.
-                            if (!narrow) setSideBarOpen(size.inPixels > 0)
+                    <DialogContent showCloseButton={false}>
+                      <DialogHeader>
+                        <DialogTitle>
+                          Remove {removal?.name} from the workspace?
+                        </DialogTitle>
+                        <DialogDescription>
+                          Keep its terminals running on the Welcome tab or end
+                          them. Removing the project leaves the folder on disk.
+                        </DialogDescription>
+                      </DialogHeader>
+                      <DialogFooter>
+                        <Button
+                          variant="ghost"
+                          onClick={() => setRemoval(undefined)}
+                        >
+                          Cancel
+                        </Button>
+                        <Button
+                          variant="destructive"
+                          onClick={() => {
+                            if (removal) void remove(removal, 'end')
                           }}
-                          defaultSize={readPixelToken('--vv-sidebar-w', 300)}
-                          minSize={readPixelToken('--vv-sidebar-min-w', 240)}
-                          maxSize={readPixelToken('--vv-sidebar-max-w', 560)}
                         >
-                          {!narrow && sideBar}
-                        </ResizablePanel>
-                        {/* The line starts at the border of the header row, so that the header row looks like one row. */}
-                        <ResizableHandle
-                          // In a narrow window the side bar is a drawer, so the separator does nothing.
-                          disabled={narrow}
-                          withHandle={!narrow}
-                          className="w-px bg-transparent before:absolute before:inset-x-0 before:top-[calc(var(--vv-titlebar-h)-var(--vv-hairline-w))] before:bottom-0 before:bg-hairline before:transition-colors before:delay-(--vv-delay-sash) before:duration-(--vv-duration-fast) after:w-2 data-[separator=active]:before:bg-indicator data-[separator=hover]:before:bg-indicator"
-                        />
-                        <ResizablePanel
-                          className="flex min-w-0 flex-col"
-                          // The side bar cannot squeeze the editor area below a usable width.
-                          minSize={
-                            narrow
-                              ? undefined
-                              : readPixelToken('--vv-editor-min-w', 320)
-                          }
+                          End terminals
+                        </Button>
+                        <Button
+                          onClick={() => {
+                            if (removal) void remove(removal, 'keep')
+                          }}
                         >
-                          <TitleBar
-                            platform={platform}
-                            context={context}
-                            windowControls={windowControls}
-                            besideWindowButtons={windowButtons && !docked}
-                            menuBar={docked ? undefined : menuBar}
-                          />
-                          {/* Under the drawer, the editor area and the status bar are inert. */}
-                          <div
-                            inert={drawer}
-                            className="flex min-h-0 flex-1 flex-col"
-                          >
-                            <div className="min-h-0 flex-1">
-                              <PageActions.Provider value={pageActions}>
-                                <EditorArea
-                                  components={panelComponents}
-                                  onReady={onEditorReady}
-                                />
-                              </PageActions.Provider>
-                            </div>
-                            <StatusBar
-                              notice={notice}
-                              start={[
-                                ...engineItem,
-                                ...workspaceItem,
-                                ...(status?.start ?? []),
-                              ]}
-                              end={[
-                                ...(code
-                                  ? [
-                                      {
-                                        id: 'language',
-                                        label: languageOf(
-                                          code.path,
-                                          associations,
-                                          code.language,
-                                        ),
-                                        description:
-                                          commandName('language-mode'),
-                                        onClick: action('language-mode'),
-                                      },
-                                    ]
-                                  : []),
-                                ...(status?.end ?? []),
-                                ...updateItem,
-                              ]}
-                            />
-                          </div>
-                        </ResizablePanel>
-                      </ResizablePanelGroup>
-                    </div>
-                  </div>
-                  {about && (
-                    <AboutDialog
-                      open={aboutOpen.open}
-                      origin={aboutOpen.origin}
-                      onClose={() =>
-                        setAboutOpen({ ...aboutOpen, open: false })
-                      }
-                      read={about}
-                      engine={
-                        props.engineProtocol === undefined
-                          ? undefined
-                          : {
-                              version: props.engineVersion,
-                              protocol: props.engineProtocol,
-                            }
-                      }
-                    />
-                  )}
-                  {onCreateProject && (
-                    <NameDialog
-                      open={newProjectOpen}
-                      onOpenChange={setNewProjectOpen}
-                      title="New project"
-                      action="Create"
-                      onSubmit={onCreateProject}
-                    />
-                  )}
-                  <CommandPalette
-                    key={workspace?.key}
-                    source={paletteSource}
-                    onClose={() => setPalette(undefined)}
+                          Keep running
+                        </Button>
+                      </DialogFooter>
+                    </DialogContent>
+                  </Dialog>
+                  <CloseDialog
+                    request={closeRequest}
+                    onDone={() => setCloseRequest(undefined)}
                   />
-                </TooltipProvider>
-                <Dialog
-                  open={removal !== undefined}
-                  onOpenChange={(open) => {
-                    if (!open) setRemoval(undefined)
-                  }}
-                >
-                  <DialogContent showCloseButton={false}>
-                    <DialogHeader>
-                      <DialogTitle>
-                        Remove {removal?.name} from the workspace?
-                      </DialogTitle>
-                      <DialogDescription>
-                        Keep its terminals running on the Welcome tab or end
-                        them. Removing the project leaves the folder on disk.
-                      </DialogDescription>
-                    </DialogHeader>
-                    <DialogFooter>
-                      <Button
-                        variant="ghost"
-                        onClick={() => setRemoval(undefined)}
-                      >
-                        Cancel
-                      </Button>
-                      <Button
-                        variant="destructive"
-                        onClick={() => {
-                          if (removal) void remove(removal, 'end')
-                        }}
-                      >
-                        End terminals
-                      </Button>
-                      <Button
-                        onClick={() => {
-                          if (removal) void remove(removal, 'keep')
-                        }}
-                      >
-                        Keep running
-                      </Button>
-                    </DialogFooter>
-                  </DialogContent>
-                </Dialog>
-                <CloseDialog
-                  request={closeRequest}
-                  onDone={() => setCloseRequest(undefined)}
-                />
+                </EditorDocuments.Provider>
               </TabActions.Provider>
             </PanelNoticesContext.Provider>
           </CloseGuardContext.Provider>

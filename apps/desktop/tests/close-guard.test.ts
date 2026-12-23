@@ -131,6 +131,61 @@ describe('the close guard', () => {
   })
 })
 
+describe('the panes of one file', () => {
+  /** An unsaved pane of the file `key`, which counts its saves. */
+  const pane = (key: string, saves: string[], ok = true) => ({
+    title: key,
+    documentKey: key,
+    save: () => {
+      saves.push(key)
+      return Promise.resolve(ok)
+    },
+  })
+
+  it('close a pane with no question while another pane keeps its edits', () => {
+    const { guard: closing, asked } = guard()
+    const closed: string[] = []
+    const saves: string[] = []
+    closing.mark('left', pane('a.ts', saves))
+    closing.mark('right', pane('a.ts', saves))
+    expect(closing.hasDocument('a.ts')).toBe(true)
+    closing.close([panel('left', closed)])
+    expect(asked).toEqual([])
+    expect(closed).toEqual(['left'])
+    expect(closing.hasDocument('a.ts')).toBe(true)
+  })
+
+  it('ask once and save once for the panes of a file that close together', async () => {
+    const { guard: closing, asked } = guard()
+    const closed: string[] = []
+    const saves: string[] = []
+    closing.mark('left', pane('a.ts', saves))
+    closing.mark('right', pane('a.ts', saves))
+    closing.mark('other', pane('b.ts', saves, false))
+    closing.close([
+      panel('left', closed),
+      panel('right', closed),
+      panel('other', closed),
+    ])
+    expect(asked[0]?.titles).toEqual(['a.ts', 'b.ts'])
+    await asked[0]?.save()
+    expect(saves).toEqual(['a.ts', 'b.ts'])
+    expect(closed).toEqual(['left', 'right'])
+  })
+
+  it('ask once for a file with two panes before the window closes', async () => {
+    const { guard: closing, asked } = guard()
+    const saves: string[] = []
+    closing.mark('left', pane('a.ts', saves))
+    closing.mark('right', pane('a.ts', saves))
+    const quit = closing.confirmAll()
+    expect(asked[0]?.titles).toEqual(['a.ts'])
+    await asked[0]?.save()
+    await expect(quit).resolves.toBe(true)
+    expect(saves).toEqual(['a.ts'])
+  })
+})
+
 /** The value of a promise, or `pending` when it did not settle yet. */
 function settled<T>(promise: Promise<T>) {
   return Promise.race([

@@ -135,6 +135,7 @@ open another one ──► its tabs take the place of the last tabs; the termina
    A workspace file still has a 1 MiB limit.\
    The engine reads only a regular workspace file, and its open does not wait for a pipe or a device (`invalidArgument`).
 5. When a workspace becomes current, the window restores its groups, tab order, active tabs and split sizes.\
+   A file comes back with a pane in each group that had one ([Tabs](workbench.md#tabs), rule 18).\
    It waits for the list of live sessions before it restores terminal tabs.\
    A tab with no live session or a missing file without a draft does not come back.
 6. Closing a file tab with edits MUST ask whether to save, discard or cancel.\
