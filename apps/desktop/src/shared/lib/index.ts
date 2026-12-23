@@ -1,3 +1,4 @@
+export { commandKey, localKey } from './command-key'
 export { childPath, displayPath, isWindowsPath } from './display-path'
 export { errorText } from './error-text'
 export { cn } from './utils'

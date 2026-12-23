@@ -97,6 +97,18 @@ export const QuickOpenWorktrees: Story = {
     await context.canvas.findByRole('combobox', { name: 'Worktree' })
   },
 }
+export const Markdown: Story = {
+  play: async (context) => {
+    await Files.play!(context)
+    const { canvas, userEvent } = context
+    await userEvent.click(await canvas.findByText('README.md'))
+    await canvas.findByRole('textbox', { name: 'README.md' })
+    await userEvent.click(
+      await canvas.findByRole('button', { name: 'Preview' }),
+    )
+    await canvas.findByRole('heading', { name: 'Atlas API' })
+  },
+}
 export const Editor: Story = {
   play: async (context) => {
     await Files.play!(context)
@@ -143,6 +155,7 @@ export const ComputersUpdateLandscape: Story = { ...ComputersUpdate }
 export const WorkspacesLandscape: Story = { ...Workspaces }
 export const FilesLandscape: Story = { ...Files }
 export const QuickOpenLandscape: Story = { ...QuickOpen }
+export const MarkdownLandscape: Story = { ...Markdown }
 export const EditorLandscape: Story = { ...Editor }
 export const ReadOnlyLandscape: Story = { ...ReadOnly }
 export const TerminalLandscape: Story = { ...Terminal }

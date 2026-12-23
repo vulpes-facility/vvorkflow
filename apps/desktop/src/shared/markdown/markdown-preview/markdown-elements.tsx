@@ -1,6 +1,6 @@
-import { localKey } from '../../model/command-input'
+import GithubSlugger from 'github-slugger'
 import { Copy, Square, SquareCheck } from 'lucide-react'
-import { cn } from '@/shared/lib'
+import { cn, localKey } from '@/shared/lib'
 import {
   ContextMenu,
   ContextMenuContent,
@@ -10,7 +10,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/shared/ui'
-import { classifyLinkTarget } from '../../model/markdown-urls'
+import { classifyLinkTarget } from '../markdown-urls'
 import { usePreview } from './preview-context'
 
 type Props<T extends keyof React.JSX.IntrinsicElements> = Omit<
@@ -19,9 +19,22 @@ type Props<T extends keyof React.JSX.IntrinsicElements> = Omit<
 > & { node?: unknown }
 
 /** Moves to an element inside the preview: it scrolls the region, and moves the focus. */
-function goTo(region: HTMLElement | null, id: string) {
-  const target = region?.querySelector<HTMLElement>(`#${CSS.escape(id)}`)
-  if (!region || !target) return
+function goTo(region: HTMLElement | null, id: string, touch: boolean) {
+  if (!region || !id) return
+  let target = region.querySelector<HTMLElement>(`#${CSS.escape(id)}`)
+  // Resolve ordinary headings in this preview only. Keep the generated
+  // footnote IDs and never put an untrusted fragment in the page's IDs.
+  if (!target && touch) {
+    const slugger = new GithubSlugger()
+    const headings = region.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6')
+    for (const heading of headings) {
+      if (!heading.id && slugger.slug(heading.textContent ?? '') === id) {
+        target = heading
+        break
+      }
+    }
+  }
+  if (!target) return
   const offset =
     target.getBoundingClientRect().top - region.getBoundingClientRect().top
   region.scrollTop += offset - 16
@@ -45,8 +58,8 @@ export function Link({
   className: _className,
   ...props
 }: Props<'a'>) {
-  const { region, prefix, onOpenLink } = usePreview()
-  const target = classifyLinkTarget(href ?? '')
+  const { region, touch, prefix, onOpenLink } = usePreview()
+  const target = classifyLinkTarget(href ?? '', !touch)
   // A link that the preview does not follow is plain text.
   if (target.kind === 'blocked' || !href) return <span>{children}</span>
   // The label of the footnotes has an id that the preview makes its own.
@@ -54,7 +67,7 @@ export function Link({
   // A link that stands alone in its block gets a target of 24 by 24 pixels.
   const inline = (props as Record<string, unknown>)['data-inline-link']
   const activate = () => {
-    if (target.kind === 'anchor') goTo(region.current, target.id)
+    if (target.kind === 'anchor') goTo(region.current, target.id, touch)
     else onOpenLink?.(target.url)
   }
   const link = (
@@ -99,12 +112,13 @@ export function Link({
         // A linked image shrinks to the width of the preview.
         'max-w-full cursor-pointer rounded-sm text-link underline underline-offset-2 outline-none hover:decoration-2 focus-visible:ring-1 focus-visible:ring-ring [&_img]:min-w-0',
         !inline && 'inline-flex min-h-6 min-w-6 items-center justify-center',
+        !inline && touch && 'min-h-12 min-w-12',
       )}
     >
       {children}
     </a>
   )
-  if (target.kind === 'anchor') return link
+  if (touch || target.kind === 'anchor') return link
   // The menu gives what the missing `href` takes from the browser.
   return (
     <ContextMenu>

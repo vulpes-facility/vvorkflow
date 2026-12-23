@@ -31,6 +31,7 @@ const screens = [
   'screens-android--files',
   'screens-android--quick-open',
   'screens-android--quick-open-worktrees',
+  'screens-android--markdown',
   'screens-android--editor',
   'screens-android--read-only',
   'screens-android--terminal',
@@ -41,6 +42,7 @@ const screens = [
   'screens-android--workspaces-landscape',
   'screens-android--files-landscape',
   'screens-android--quick-open-landscape',
+  'screens-android--markdown-landscape',
   'screens-android--editor-landscape',
   'screens-android--read-only-landscape',
   'screens-android--terminal-landscape',
@@ -216,6 +218,7 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-android--files': { width: 390, height: 844 },
   'screens-android--quick-open': { width: 390, height: 844 },
   'screens-android--quick-open-worktrees': { width: 390, height: 844 },
+  'screens-android--markdown': { width: 390, height: 844 },
   'screens-android--editor': { width: 320, height: 640 },
   'screens-android--read-only': { width: 320, height: 640 },
   'screens-android--terminal': { width: 390, height: 844 },
@@ -227,6 +230,7 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-android--workspaces-landscape': { width: 844, height: 390 },
   'screens-android--files-landscape': { width: 844, height: 390 },
   'screens-android--quick-open-landscape': { width: 844, height: 390 },
+  'screens-android--markdown-landscape': { width: 640, height: 320 },
   'screens-android--editor-landscape': { width: 640, height: 320 },
   'screens-android--read-only-landscape': { width: 640, height: 320 },
   'screens-android--terminal-landscape': { width: 844, height: 390 },
@@ -314,6 +318,7 @@ for (const id of screens) {
         files: 'README.md',
         'quick-open': '한국어-안내.md',
         'quick-open-worktrees': '한국어-안내.md',
+        markdown: 'Atlas API',
         editor: 'job-queue.ts',
         'read-only': 'job-queue.ts',
         terminal: 'Ctrl+C',
@@ -323,6 +328,7 @@ for (const id of screens) {
         .getByText(ready[screen as keyof typeof ready], {
           exact: true,
         })
+        .filter({ visible: true })
         .first()
         .waitFor()
       if (screen === 'editor' || screen === 'read-only') {
