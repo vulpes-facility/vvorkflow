@@ -14,6 +14,7 @@ import {
 } from '../../model/terminal-paste'
 import { pastePathsEvent } from '../../model/os-drop'
 import { wheelStep, zoomEvent, type ZoomStep } from '../../model/zoom'
+import { terminalFindEvent } from '../../model/terminal-find'
 
 function copy(terminal: Terminal, clear: boolean) {
   const text = terminal.getSelection()
@@ -32,6 +33,7 @@ export interface TerminalMenuRequest extends Point {
   copy?: () => void
   paste?: () => void
   selectAll: () => void
+  find?: () => void
 }
 
 type Point = Pick<MouseEvent, 'clientX' | 'clientY'>
@@ -97,6 +99,7 @@ export function terminalBindings(
   show: (request: TerminalMenuRequest) => void,
   ask: (request: PasteWarningRequest, signal: AbortSignal) => Promise<boolean>,
   zoom: (step: ZoomStep) => void,
+  find?: () => void,
 ) {
   return (
     terminal: Terminal,
@@ -168,6 +171,9 @@ export function terminalBindings(
       (event) => zoom((event as CustomEvent<ZoomStep>).detail),
       { signal },
     )
+    // Find, by its key, its menu item or the palette, opens the find of the
+    // terminal of the active tab (docs/architecture/terminals.md, "Find").
+    if (find) root?.addEventListener(terminalFindEvent, find, { signal })
     // Windows Terminal zooms with Ctrl and the wheel the terminal under the
     // pointer, a step for each notch. A program that reads the mouse gets the
     // wheel with Ctrl, and Shift makes no zoom, as in
@@ -231,6 +237,7 @@ export function terminalBindings(
                 paste(read, clipboard)
               }),
         selectAll: run(() => terminal.selectAll()),
+        find: find && run(find),
       })
     }
     bindMouse(platform, terminal, signal, pasteSelection, menu)
@@ -263,6 +270,11 @@ export function terminalBindings(
       if (target === 'selectAll') {
         event.preventDefault()
         terminal.selectAll()
+        return false
+      }
+      if (target === 'find') {
+        event.preventDefault()
+        if (!event.repeat) find?.()
         return false
       }
       if (target === 'clear' && terminal.hasSelection()) {

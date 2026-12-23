@@ -60,11 +60,10 @@ test('on Linux, the Ctrl keys, Tab, and F6 go to the program, and Ctrl+Shift+E l
   await expect(page.getByRole('tabpanel', { name: 'Explorer' })).toBeVisible()
 
   // A Ctrl+Shift letter goes to the workbench, as in other terminal emulators.
-  await page.keyboard.press('Control+Shift+F')
-  await expect(page.getByRole('tab', { name: 'Search' })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  )
+  await page.keyboard.press('Control+Shift+G')
+  await expect(
+    page.getByRole('tab', { name: 'Source Control' }),
+  ).toHaveAttribute('aria-selected', 'true')
 
   // The function keys go to the program, as Midnight Commander uses them.
   await input.focus()
@@ -215,6 +214,8 @@ for (const platform of ['macos', 'linux', 'windows'] as const) {
     await expect(
       menu.getByRole('menuitem', { name: 'Clear terminal' }),
     ).toBeFocused()
+    await page.keyboard.press('ArrowUp')
+    await expect(menu.getByRole('menuitem', { name: 'Find' })).toBeFocused()
     await page.keyboard.press('ArrowUp')
     await expect(
       menu.getByRole('menuitem', { name: 'Select all' }),
