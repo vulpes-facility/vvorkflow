@@ -348,7 +348,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
-      AVD: system-images;android-37.2;google_apis;x86_64
+      # In the image with the Google APIs, the mapper aborts in the region
+      # sampling of SurfaceFlinger (see the start of the emulator). The image
+      # of the automated test device has no such sampling client.
+      AVD: system-images;android-37.2;aosp_atd;x86_64
       NDK: "28.2.13676358"
       SERIAL: emulator-5554
     steps:
@@ -429,14 +432,12 @@ jobs:
             --name check --package "$AVD"
           # The debug APK does not fit the default data partition.
           echo "disk.dataPartition.size=8G" >> "$ANDROID_AVD_HOME/check.avd/config.ini"
-          # The mapper of the images of API 37 aborts in the region sampling of
-          # SurfaceFlinger on `!rcEnc->featureInfo()->hasReadColorBufferDma`, and
-          # the system restarts again and again. gfxstream offers that read when
-          # GLDirectMem and HasSharedSlotsHostMemoryAllocator are on
-          # (render_control.cpp).
+          # In the images of API 37 with the Google APIs, the mapper aborts in the
+          # region sampling of SurfaceFlinger on
+          # `!rcEnc->featureInfo()->hasReadColorBufferDma`, and the system restarts
+          # again and again, with or without GLDirectMem and the shared slots.
           nohup "$ANDROID_HOME/emulator/emulator" -avd check -port 5554 -no-window \
-            -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect \
-            -feature -GLDirectMem,-HasSharedSlotsHostMemoryAllocator -memory 4096 \
+            -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 \
             > "$RUNNER_TEMP/emulator.log" 2>&1 &
           emulator=$!
           booted() {
