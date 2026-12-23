@@ -409,6 +409,8 @@ fn build(
         // The page takes the zoom of the settings before it loads, so it
         // does not show at another zoom first.
         Ok(window) => {
+            #[cfg(target_os = "linux")]
+            prevent_pinch_zoom(&window);
             let _ = window.set_zoom(app.state::<SettingsFile>().zoom_factor());
             Ok(label)
         }
@@ -417,6 +419,18 @@ fn build(
             Err(browser_error(error.to_string()))
         }
     }
+}
+
+// WebKitGTK scales the visual viewport on a native pinch without sending
+// a wheel event. Stop only that gesture in the workbench. Browser tabs
+// have their own webviews and keep their own zoom.
+#[cfg(target_os = "linux")]
+fn prevent_pinch_zoom(window: &tauri::WebviewWindow) {
+    use gtk::{gdk::EventType, prelude::WidgetExt};
+    let _ = window.with_webview(|view| {
+        view.inner()
+            .connect_event(|_, event| (event.event_type() == EventType::TouchpadPinch).into());
+    });
 }
 
 /// Gives the focus to the window of a later start of the app: the window

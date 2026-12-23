@@ -1,7 +1,10 @@
+import { Terminal } from '@xterm/headless'
 import { describe, expect, it } from 'vitest'
 import {
   fileUrlTarget,
   findFileLinks,
+  findWebLinks,
+  lineAt,
   reportedFolder,
 } from '../src/shared/ui/terminal-links'
 
@@ -91,8 +94,195 @@ describe('file links in terminal output', () => {
     'a version 1.2.3',
     'C:',
     'and//or',
+    // A path in a web address is a part of the address.
+    'https://example.com/?p=src/app.ts:12',
+    'see https://example.com/view?file=C:/repo/a.rs:3 now',
+    'https://example.com/?u=file:///etc/hosts',
   ])('finds no file in %j', (text) => {
     expect(found(text)).toEqual([])
+  })
+
+  it('finds a file after a web address on the same line', () => {
+    expect(found('https://example.com/docs and src/app.ts:3')).toEqual([
+      ['src/app.ts:3', { path: 'src/app.ts', line: 3 }],
+    ])
+  })
+})
+
+// The web addresses in plain text, as Windows Terminal, GNOME Terminal and
+// Terminal.app find them (docs/architecture/terminals.md, "Links").
+const web = (text: string) =>
+  findWebLinks(text).map(({ text: link, url }) => [link, url])
+
+describe('web links in terminal output', () => {
+  it.each([
+    ['https://vitest.dev/', 'https://vitest.dev/', 'https://vitest.dev/'],
+    // A host without a path opens its root.
+    [
+      'open http://localhost:3000',
+      'http://localhost:3000',
+      'http://localhost:3000/',
+    ],
+    ['HTTPS://Example.COM/A', 'HTTPS://Example.COM/A', 'https://example.com/A'],
+    // A sentence ends after the address.
+    [
+      'See https://example.com/docs.',
+      'https://example.com/docs',
+      'https://example.com/docs',
+    ],
+    [
+      'at https://example.com/a?b=1, then',
+      'https://example.com/a?b=1',
+      'https://example.com/a?b=1',
+    ],
+    [
+      'Really https://example.com/!?',
+      'https://example.com/',
+      'https://example.com/',
+    ],
+    // Quotes, brackets and Markdown enclose it.
+    [
+      '(https://example.com/x).',
+      'https://example.com/x',
+      'https://example.com/x',
+    ],
+    [
+      '[https://example.com/x]',
+      'https://example.com/x',
+      'https://example.com/x',
+    ],
+    [
+      '{https://example.com/x}',
+      'https://example.com/x',
+      'https://example.com/x',
+    ],
+    [
+      "'https://example.com/x'",
+      'https://example.com/x',
+      'https://example.com/x',
+    ],
+    [
+      '"https://example.com/x"',
+      'https://example.com/x',
+      'https://example.com/x',
+    ],
+    [
+      '<https://example.com/x>',
+      'https://example.com/x',
+      'https://example.com/x',
+    ],
+    [
+      '`https://example.com/x`',
+      'https://example.com/x',
+      'https://example.com/x',
+    ],
+    [
+      '[docs](https://example.com/x)',
+      'https://example.com/x',
+      'https://example.com/x',
+    ],
+    [
+      'url=https://example.com/x',
+      'https://example.com/x',
+      'https://example.com/x',
+    ],
+    // A bracket of the address stays.
+    [
+      'https://en.wikipedia.org/wiki/Rust_(programming_language)',
+      'https://en.wikipedia.org/wiki/Rust_(programming_language)',
+      'https://en.wikipedia.org/wiki/Rust_(programming_language)',
+    ],
+    [
+      '(see https://en.wikipedia.org/wiki/Rust_(programming_language)).',
+      'https://en.wikipedia.org/wiki/Rust_(programming_language)',
+      'https://en.wikipedia.org/wiki/Rust_(programming_language)',
+    ],
+    [
+      'http://[::1]:8080/path',
+      'http://[::1]:8080/path',
+      'http://[::1]:8080/path',
+    ],
+    [
+      "https://example.com/it's",
+      "https://example.com/it's",
+      "https://example.com/it's",
+    ],
+    // The URL encodes the characters that a URL cannot hold.
+    [
+      'https://ko.wikipedia.org/wiki/한국어',
+      'https://ko.wikipedia.org/wiki/한국어',
+      'https://ko.wikipedia.org/wiki/%ED%95%9C%EA%B5%AD%EC%96%B4',
+    ],
+  ])('finds %j', (text, link, url) => {
+    expect(web(text)).toEqual([[link, url]])
+  })
+
+  it('finds each address of a line at its place', () => {
+    const line = 'a https://a.example/x and (http://b.example/y).'
+    expect(
+      findWebLinks(line).map(({ start, end }) => line.slice(start, end)),
+    ).toEqual(['https://a.example/x', 'http://b.example/y'])
+  })
+
+  it.each([
+    'myhttp://example.com/',
+    'xhttps://example.com/',
+    'ftp://example.com/file',
+    'file:///etc/hosts',
+    'mailto:me@example.com',
+    'javascript:alert(1)',
+    'www.example.com',
+    'https://',
+    'https://:80/',
+    'https://.',
+  ])('finds no web address in %j', (text) => {
+    expect(web(text)).toEqual([])
+  })
+
+  it('takes linear time on a long line of brackets', () => {
+    const line = `https://example.com/${')'.repeat(200_000)}`
+    expect(web(line)).toEqual([
+      ['https://example.com/', 'https://example.com/'],
+    ])
+  })
+})
+
+describe('the text of a line of the terminal', () => {
+  const write = (terminal: Terminal, data: string) =>
+    new Promise<void>((resolve) => terminal.write(data, resolve))
+
+  it('joins the rows of a wrapped line, without the empty cell that a wide character leaves', async () => {
+    const terminal = new Terminal({ cols: 10, rows: 4, allowProposedApi: true })
+    // The wide character does not fit in the last column, so it goes to the
+    // next row and leaves that column empty.
+    await write(terminal, 'http://a/한국')
+    const { text, cells } = lineAt(terminal, 2)
+    expect(text.trimEnd()).toBe('http://a/한국')
+    expect(cells[9]).toEqual({ x: 1, y: 2, width: 2 })
+    expect(findWebLinks(text)[0]?.url).toBe('http://a/%ED%95%9C%EA%B5%AD')
+    terminal.dispose()
+  })
+
+  it('joins the rows of a line that a wider terminal does not reflow', async () => {
+    const terminal = new Terminal({ cols: 20, rows: 6, allowProposedApi: true })
+    const address = `https://example.com/${'a'.repeat(30)}`
+    // xterm.js does not reflow the line of the cursor, so its rows keep their
+    // width, and empty cells fill the rest of each row.
+    await write(terminal, address)
+    terminal.resize(32, 6)
+    expect(terminal.buffer.active.getLine(1)?.isWrapped).toBe(true)
+    const { text, cells } = lineAt(terminal, 3)
+    expect(text.trimEnd()).toBe(address)
+    expect(cells[20]).toEqual({ x: 1, y: 2, width: 1 })
+    expect(findWebLinks(text).map(({ url }) => url)).toEqual([address])
+    terminal.dispose()
+  })
+
+  it('keeps a space that the program writes at the end of a wrapped row', async () => {
+    const terminal = new Terminal({ cols: 4, rows: 4, allowProposedApi: true })
+    await write(terminal, 'abc de')
+    expect(lineAt(terminal, 1).text.trimEnd()).toBe('abc de')
+    terminal.dispose()
   })
 })
 
