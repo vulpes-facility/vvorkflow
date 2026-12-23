@@ -5,11 +5,13 @@ export type Send = (data: string, binary: boolean) => void
 /**
  * The check of a pasted text when its turn comes: the text to send, or a
  * promise of it, which is undefined when the user cancels the paste.
- * `bracketed` is the bracketed paste mode of the program at the request.
+ * `bracketed` is the bracketed paste mode of the program at that time. The
+ * queue aborts `signal` when it drops the paste before the answer.
  */
 export type PasteCheck = (
   text: string,
   bracketed: boolean,
+  signal: AbortSignal,
 ) => string | Promise<string | undefined>
 
 // A clipboard read starts during the user gesture. Only its delivery waits
@@ -20,17 +22,12 @@ export function orderedPaste(
   send: Send,
   commit: () => void,
 ) {
-  type Read = {
-    text?: string
-    bytes: number
-    check?: PasteCheck
-    bracketed: boolean
-  }
+  type Read = { text?: string; bytes: number; check?: PasteCheck }
   type Input = { data: string; binary: boolean; bytes: number }
   const queue: (Read | Input)[] = []
   let pasting = false
   // The check of the first paste asks the user, whose answer has the focus.
-  let asking = false
+  let asking: AbortController | undefined
   let waitingBytes = 0
   const encoder = new TextEncoder()
   // The terminal and its own menu share pending clipboard reads.
@@ -44,6 +41,8 @@ export function orderedPaste(
   const inMenu = (target: EventTarget | null) =>
     target instanceof Node && menu?.contains(target)
   function cancel() {
+    asking?.abort()
+    asking = undefined
     waitingBytes = 0
     queue.length = 0
     document.removeEventListener('focusin', followFocus)
@@ -96,9 +95,13 @@ export function orderedPaste(
         if (item.text === undefined || !checked(item, item.text)) break
         // terminal.paste emits onData synchronously, with bracketed paste
         // and newline conversion according to the program's current mode.
+        // An empty text sends nothing with no bracketed paste. With it, the
+        // program gets the markers, as in Windows Terminal and GNOME
+        // Terminal, and can read an image of the clipboard.
         pasting = true
         try {
-          terminal.paste(item.text)
+          if (item.text || terminal.modes.bracketedPasteMode)
+            terminal.paste(item.text)
         } finally {
           pasting = false
         }
@@ -120,14 +123,18 @@ export function orderedPaste(
     const { check } = item
     if (!check) return true
     item.check = undefined
-    const result = check(text, item.bracketed)
+    const ask = new AbortController()
+    const result = check(text, terminal.modes.bracketedPasteMode, ask.signal)
     if (typeof result === 'string') {
       item.text = result
       return true
     }
-    asking = true
+    asking = ask
+    // A cancel of the queue aborts the question, and its late answer stays
+    // unused.
     const answer = (answered: string | undefined) => {
-      asking = false
+      if (asking !== ask) return
+      asking = undefined
       if (!queue.includes(item)) return
       if (answered === undefined) return cancel()
       item.text = answered
@@ -158,11 +165,7 @@ export function orderedPaste(
     if (terminal.options.disableStdin) return
     terminal.focus()
     commit()
-    const item: Read = {
-      bytes: 0,
-      check,
-      bracketed: terminal.modes.bracketedPasteMode,
-    }
+    const item: Read = { bytes: 0, check }
     if (!queue.length) document.addEventListener('focusin', followFocus)
     queue.push(item)
     void read()

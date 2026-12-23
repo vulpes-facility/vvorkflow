@@ -102,11 +102,16 @@ The keyboard shortcuts and the middle button follow the [rules of each system](.
 2. The rule of Windows comes from the source of Windows Terminal 1.25:\
    `_PasteFromClipboardHandler` in `src/cascadia/TerminalApp/TerminalPage.cpp`, `Utils::TrimPaste` in `src/types/utils.cpp`, the defaults in `src/cascadia/TerminalSettingsModel/MTSMSettings.h` (`warning.multiLinePaste` is `automatic`, `warning.largePaste` and `trimPaste` are on), and the dialogs in `TerminalPage.xaml`.\
    The app has no settings for these rules.
-3. On Windows, a paste of the clipboard MUST do these steps, with the bracketed paste mode of the program at the paste request:
+3. On Windows, a paste of the clipboard MUST do these steps, with the bracketed paste mode of the program when the turn of the paste comes, the mode that the paste then uses:
    - When the program has no bracketed paste, remove the white space at the end of a text of one line, so that it does not run at once, and send nothing for a text of only white space.
      A text of more than one line stays as it is (`TrimPaste`).
    - Ask first when the program has no bracketed paste and the text has CR or LF.
    - Else ask first when the text has more than 5,120 UTF-16 code units.
+
+   On each system, an empty paste, such as a paste of an image, sends nothing when the program has no bracketed paste.\
+   With bracketed paste, it sends the two markers with nothing between them, as Windows Terminal does on purpose, so that the program learns of the paste.\
+   Codex CLI then reads the image of the clipboard.
+
 4. The question is a modal dialog in the style of the other dialogs, and it does not move the layout.\
    Its title names the reason: **Paste more than one line?** or **Paste a large text?**.\
    The question about lines shows the start of the text, as Windows Terminal does: a text of more than 1,024 code units shows the code points of its first 511 code units and an ellipsis.\
@@ -116,7 +121,8 @@ The keyboard shortcuts and the middle button follow the [rules of each system](.
 5. The question comes when the turn of the paste comes in the queue of the [terminal menu](#desktop-terminal-menu):\
    the earlier pastes and input go first, and the input after the paste waits for the answer, so only one question shows at a time.\
    A cancel sends nothing and drops the input after the paste, as a read error does.\
-   While the question shows, the focus in the dialog and a window blur do not cancel the queue.
+   While the question shows, the focus in the dialog and a window blur do not cancel the queue.\
+   A cancel of the queue for another reason, such as more than 1 MiB behind the question or a new binding of the terminal, closes the question, and its answer is not used.
 6. The rules apply to each paste of the clipboard: Ctrl+V, Ctrl+Shift+V and Shift+Insert, which go through the paste event of the WebView, **Paste** in the terminal menu, and **Paste** in the Edit menu, which gives the text to the terminal as a paste event.\
    A drop of files sends their paths with no question, as a drop in Windows Terminal does.\
    The middle button does not paste on Windows.

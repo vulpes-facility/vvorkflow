@@ -43,6 +43,24 @@ const paste = (page: Page, text: string) =>
     )
   }, text)
 
+/** A paste of the WebView with only an image in its clipboard data. */
+const pasteImage = (page: Page) =>
+  page.evaluate(() => {
+    const data = new DataTransfer()
+    data.items.add(new File(['png'], 'image.png', { type: 'image/png' }))
+    document.querySelector('.xterm-helper-textarea:focus')!.dispatchEvent(
+      new ClipboardEvent('paste', {
+        clipboardData: data,
+        bubbles: true,
+        cancelable: true,
+      }),
+    )
+  })
+
+/** Each write of the terminal to its session. */
+const writes = (page: Page) =>
+  page.evaluate(() => [...(window.terminalInput ?? [])])
+
 const sent = (page: Page) =>
   page.evaluate(() => (window.terminalInput ?? []).join(''))
 
@@ -183,4 +201,82 @@ test('the Edit menu Paste asks about lines on Windows', async ({ page }) => {
   await expect(input).toBeFocused()
   await page.keyboard.type('a')
   await expect.poll(() => sent(page)).toBe('a')
+})
+
+test('an empty paste on Windows writes nothing with no bracketed paste, and only the markers with it', async ({
+  page,
+}) => {
+  await openTerminal(page, 'windows')
+  // The session of the story writes its first screen before its late size.
+  await expect(page.locator('.xterm-accessibility-tree')).toContainText('A')
+  await page.evaluate(() => {
+    const copies: string[] = []
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: async (text: string) => void copies.push(text) },
+    })
+    Object.assign(window, { copies })
+    return window.terminalOutput!('\x1b[2J\x1b[Hsample text')
+  })
+  const screen = (await page.locator('.xterm-screen').boundingBox())!
+  await page.mouse.move(screen.x + 1, screen.y + 5)
+  await page.mouse.down()
+  await page.mouse.move(screen.x + 80, screen.y + 5, { steps: 6 })
+  await page.mouse.up()
+  // Only white space is empty after the trim, and an image has no text. A
+  // paste of nothing is no input, so the selection stays, and Enter copies
+  // it instead of going to the program.
+  await paste(page, ' \r\n\t ')
+  await pasteImage(page)
+  await page.keyboard.press('Enter')
+  await expect
+    .poll(() =>
+      page.evaluate(() => (window as unknown as { copies: string[] }).copies),
+    )
+    .toEqual([expect.stringMatching(/^sample/)])
+  await page.keyboard.type('a')
+  await expect.poll(() => writes(page)).toEqual(['a'])
+  // With bracketed paste, the program learns of the paste and can read the
+  // image of the clipboard, as Codex CLI does.
+  await page.evaluate(() => window.terminalOutput!('\x1b[?2004h'))
+  await pasteImage(page)
+  await expect.poll(() => writes(page)).toEqual(['a', '\x1b[200~\x1b[201~'])
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+})
+
+test('a dropped queue on Windows closes its question and sends nothing', async ({
+  page,
+}) => {
+  const input = await openTerminal(page, 'windows')
+  await page.evaluate(() => {
+    const reads: ((text: string) => void)[] = []
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        readText: () => new Promise<string>((resolve) => reads.push(resolve)),
+      },
+    })
+    Object.assign(window, { reads })
+  })
+  const finish = (index: number, text: string) =>
+    page.evaluate(
+      ({ index, text }) =>
+        (window as unknown as { reads: ((text: string) => void)[] }).reads[
+          index
+        ]!(text),
+      { index, text },
+    )
+  for (let count = 0; count < 2; count++) {
+    await page.locator('.xterm-screen').click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Paste' }).click()
+    await expect(input).toBeFocused()
+  }
+  await finish(0, 'one\ntwo')
+  const dialog = page.getByRole('dialog', { name: 'Paste more than one line?' })
+  await expect(dialog).toBeVisible()
+  // The second paste waits behind the question with more than 1 MiB, so
+  // the queue drops both pastes.
+  await finish(1, 'x'.repeat(1024 * 1024 + 1))
+  await expect(dialog).toHaveCount(0)
+  await expect(input).toBeFocused()
+  await page.keyboard.type('a')
+  await expect.poll(() => writes(page)).toEqual(['a'])
 })

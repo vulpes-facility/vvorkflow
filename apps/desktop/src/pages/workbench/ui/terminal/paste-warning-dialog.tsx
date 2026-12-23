@@ -1,4 +1,4 @@
-import { useId, useRef } from 'react'
+import { useId, useMemo, useRef } from 'react'
 import {
   Button,
   Dialog,
@@ -26,29 +26,41 @@ const questions = {
  * (docs/architecture/terminals.md, "Paste warnings"): its reason, the start
  * of a text of more than one line, and Paste, which has the focus as the
  * default button of Windows Terminal does, and Cancel. Escape cancels, and
- * the focus goes back to the terminal.
+ * the focus goes back to the terminal when the dialog closes.
  */
 export function PasteWarningDialog({
   request,
+  open,
   onAnswer,
+  onClosed,
 }: {
   request: PasteWarningRequest
+  open: boolean
   onAnswer: (paste: boolean) => void
+  /** The close of the dialog completes. */
+  onClosed: () => void
 }) {
   const paste = useRef<HTMLButtonElement>(null)
+  // The queue can close the question with no press in it, so give the
+  // focus back to the terminal in each case, with a ref and not a function
+  // of the last press. A press outside a modal dialog is on its backdrop.
+  const terminal = useMemo(() => ({ current: request.target }), [request])
   const previewLabel = useId()
   const { title, description } = questions[request.warning]
   return (
     <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open) onAnswer(false)
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onAnswer(false)
+      }}
+      onOpenChangeComplete={(next) => {
+        if (!next) onClosed()
       }}
     >
       <DialogContent
         showCloseButton={false}
         initialFocus={paste}
-        finalFocus={() => request.target}
+        finalFocus={terminal}
       >
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>

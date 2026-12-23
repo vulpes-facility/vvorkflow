@@ -93,7 +93,7 @@ function bindMouse(
 export function terminalBindings(
   platform: Platform,
   show: (request: TerminalMenuRequest) => void,
-  ask: (request: PasteWarningRequest) => Promise<boolean>,
+  ask: (request: PasteWarningRequest, signal: AbortSignal) => Promise<boolean>,
 ) {
   return (
     terminal: Terminal,
@@ -113,15 +113,18 @@ export function terminalBindings(
     // warnings"). A drop of paths is no paste of the clipboard.
     const clipboard: PasteCheck | undefined =
       platform === 'windows'
-        ? (text, bracketed) => {
+        ? (text, bracketed, asked) => {
             const pasted = trimPaste(text, bracketed)
             const warning = pasteWarning(pasted, bracketed)
             if (!warning) return pasted
-            return ask({
-              warning,
-              preview: pastePreview(pasted),
-              target: terminal.textarea!,
-            }).then((yes) => (yes ? pasted : undefined))
+            return ask(
+              {
+                warning,
+                preview: pastePreview(pasted),
+                target: terminal.textarea!,
+              },
+              asked,
+            ).then((yes) => (yes ? pasted : undefined))
           }
         : undefined
     // The paste of the WebView, from Ctrl+V, Ctrl+Shift+V and Shift+Insert,
