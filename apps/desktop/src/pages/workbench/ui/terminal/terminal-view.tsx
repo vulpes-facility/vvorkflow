@@ -10,7 +10,17 @@ import {
   type TerminalSurfaceProps,
 } from '@/shared/ui'
 import { shortcutOf } from '../../model/shortcuts'
-import { terminalBindings, type TerminalMenuRequest } from './terminal-bindings'
+import {
+  terminalBindings,
+  type PasteWarningRequest,
+  type TerminalMenuRequest,
+} from './terminal-bindings'
+import { PasteWarningDialog } from './paste-warning-dialog'
+
+type PasteQuestion = PasteWarningRequest & {
+  answer: (yes: boolean) => void
+  open: boolean
+}
 
 export function TerminalView({
   platform,
@@ -25,10 +35,37 @@ export function TerminalView({
     (element: HTMLDivElement | null) => menu?.focusMenu(element),
     [menu],
   )
+  const [asked, setAsked] = useState<PasteQuestion>()
+  // The dialog closes through its own close path, which gives the focus
+  // back to the terminal, and leaves after its close completes.
+  const close = useCallback(
+    (answer: PasteQuestion['answer']) =>
+      setAsked((shown) =>
+        shown?.answer === answer ? { ...shown, open: false } : shown,
+      ),
+    [],
+  )
   // TerminalSurface keeps the live buffer while this binding stays the same.
   const bindInput = useMemo(
-    () => terminalBindings(platform, setMenu),
-    [platform],
+    () =>
+      terminalBindings(
+        platform,
+        setMenu,
+        // The queue aborts the question when it drops the paste.
+        (request, signal) =>
+          new Promise<boolean>((answer) => {
+            setAsked({ ...request, answer, open: true })
+            signal.addEventListener(
+              'abort',
+              () => {
+                answer(false)
+                close(answer)
+              },
+              { once: true },
+            )
+          }),
+      ),
+    [platform, close],
   )
   useLayoutEffect(() => {
     if (!menu) return
@@ -82,6 +119,19 @@ export function TerminalView({
             </ContextMenuItem>
           </ContextMenuContent>
         </ContextMenu>
+      )}
+      {asked && (
+        <PasteWarningDialog
+          request={asked}
+          open={asked.open}
+          onAnswer={(yes) => {
+            asked.answer(yes)
+            close(asked.answer)
+          }}
+          onClosed={() =>
+            setAsked((shown) => (shown?.open ? shown : undefined))
+          }
+        />
       )}
     </>
   )

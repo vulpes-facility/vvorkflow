@@ -57,6 +57,7 @@ const screens = [
   'screens-workbench--agent-actions-light',
   'screens-workbench--agent-actions-reflow-320',
   'screens-workbench--terminal-light',
+  'screens-workbench--terminal-paste-warning',
   'screens-workbench--long-tab-names',
   'screens-workbench--long-tab-names-light',
   'screens-workbench--long-tab-names-reflow-320',
@@ -383,6 +384,31 @@ for (const id of screens) {
         .locator('visible=true')
         .first()
         .waitFor()
+    }
+    if (id === 'screens-workbench--terminal-paste-warning') {
+      await page.getByRole('textbox', { name: 'Terminal input' }).focus()
+      await page.evaluate(() => {
+        const data = new DataTransfer()
+        data.setData(
+          'text/plain',
+          'git fetch origin\ngit reset --hard origin/main\n',
+        )
+        document.activeElement!.dispatchEvent(
+          new ClipboardEvent('paste', {
+            clipboardData: data,
+            bubbles: true,
+            cancelable: true,
+          }),
+        )
+      })
+      await page
+        .getByRole('dialog', { name: 'Paste more than one line?' })
+        .waitFor()
+      await page.evaluate(() =>
+        Promise.allSettled(
+          document.getAnimations().map((animation) => animation.finished),
+        ),
+      )
     }
 
     // The tab screens wait for the editor of their selected tab.

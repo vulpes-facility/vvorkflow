@@ -67,6 +67,21 @@ async function paste(target: HTMLElement, view: EditorView | null) {
   const end = input?.selectionEnd
   const text = await navigator.clipboard?.readText()
   if (!text || document.activeElement !== target) return
+  // A terminal takes the text as a paste of the WebView, with the bracketed
+  // paste of its program, its order and the warnings of its system
+  // (docs/architecture/terminals.md, "Paste warnings").
+  if (target.closest('.xterm')) {
+    const clipboardData = new DataTransfer()
+    clipboardData.setData('text/plain', text)
+    target.dispatchEvent(
+      new ClipboardEvent('paste', {
+        clipboardData,
+        bubbles: true,
+        cancelable: true,
+      }),
+    )
+    return
+  }
   if (view) {
     if (
       view.state.doc === state?.doc &&

@@ -48,7 +48,7 @@ async function open(page: Page) {
       },
       true,
     )
-    document.querySelector('.xterm-helper-textarea')!.addEventListener(
+    window.addEventListener(
       'paste',
       (event) => {
         // Observe the native shortcut without reading the host clipboard.
@@ -157,7 +157,12 @@ test('Windows respects bracketed paste, mouse reporting and the Shift override',
 }) => {
   const { pastes, right, paste, sent } = await open(page)
   await right()
-  await paste()
+  await page.getByRole('menuitem', { name: 'Paste' }).click()
+  // Windows asks before a paste of lines with no bracketed paste.
+  await page
+    .getByRole('dialog', { name: 'Paste more than one line?' })
+    .getByRole('button', { name: 'Paste' })
+    .click()
   await expect.poll(sent).toBe('one\rtwo')
   await page.evaluate(() =>
     window.terminalOutput!('\x1b[?2004h\x1b[?1000h\x1b[?1006h'),

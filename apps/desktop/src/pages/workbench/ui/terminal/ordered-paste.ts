@@ -2,6 +2,18 @@ import type { Terminal } from '@xterm/xterm'
 
 export type Send = (data: string, binary: boolean) => void
 
+/**
+ * The check of a pasted text when its turn comes: the text to send, or a
+ * promise of it, which is undefined when the user cancels the paste.
+ * `bracketed` is the bracketed paste mode of the program at that time. The
+ * queue aborts `signal` when it drops the paste before the answer.
+ */
+export type PasteCheck = (
+  text: string,
+  bracketed: boolean,
+  signal: AbortSignal,
+) => string | Promise<string | undefined>
+
 // A clipboard read starts during the user gesture. Only its delivery waits
 // for earlier reads. Keep subsequent input (especially Enter) behind it.
 export function orderedPaste(
@@ -10,10 +22,12 @@ export function orderedPaste(
   send: Send,
   commit: () => void,
 ) {
-  type Read = { text?: string; bytes: number }
+  type Read = { text?: string; bytes: number; check?: PasteCheck }
   type Input = { data: string; binary: boolean; bytes: number }
   const queue: (Read | Input)[] = []
   let pasting = false
+  // The check of the first paste asks the user, whose answer has the focus.
+  let asking: AbortController | undefined
   let waitingBytes = 0
   const encoder = new TextEncoder()
   // The terminal and its own menu share pending clipboard reads.
@@ -27,22 +41,30 @@ export function orderedPaste(
   const inMenu = (target: EventTarget | null) =>
     target instanceof Node && menu?.contains(target)
   function cancel() {
+    asking?.abort()
+    asking = undefined
     waitingBytes = 0
     queue.length = 0
     document.removeEventListener('focusin', followFocus)
   }
   function followFocus(event: FocusEvent) {
     if (event.target === input) queueMicrotask(drain)
-    else if (!inMenu(event.target)) cancel()
+    else if (!asking && !inMenu(event.target)) cancel()
   }
   input.addEventListener(
     'blur',
     (event) => {
-      if (!inMenu(event.relatedTarget)) cancel()
+      if (!asking && !inMenu(event.relatedTarget)) cancel()
     },
     { signal },
   )
-  window.addEventListener('blur', cancel, { signal })
+  window.addEventListener(
+    'blur',
+    () => {
+      if (!asking) cancel()
+    },
+    { signal },
+  )
   signal.addEventListener('abort', cancel, { once: true })
 
   // Bound the data held behind an unresolved read. The session enforces
@@ -57,7 +79,7 @@ export function orderedPaste(
   const composing = () =>
     terminal.element?.querySelector('.composition-view.active')
   function drain() {
-    if (inMenu(document.activeElement)) return
+    if (asking || inMenu(document.activeElement)) return
     if (
       document.activeElement !== terminal.textarea ||
       terminal.options.disableStdin
@@ -70,12 +92,16 @@ export function orderedPaste(
     for (const item of queue) {
       if ('data' in item) send(item.data, item.binary)
       else {
-        if (item.text === undefined) break
+        if (item.text === undefined || !checked(item, item.text)) break
         // terminal.paste emits onData synchronously, with bracketed paste
         // and newline conversion according to the program's current mode.
+        // An empty text sends nothing with no bracketed paste. With it, the
+        // program gets the markers, as in Windows Terminal and GNOME
+        // Terminal, and can read an image of the clipboard.
         pasting = true
         try {
-          terminal.paste(item.text)
+          if (item.text || terminal.modes.bracketedPasteMode)
+            terminal.paste(item.text)
         } finally {
           pasting = false
         }
@@ -85,6 +111,37 @@ export function orderedPaste(
     }
     queue.splice(0, count)
     if (!queue.length) document.removeEventListener('focusin', followFocus)
+  }
+
+  /**
+   * Runs the check of the first paste, once. False while the user answers
+   * its question: the answer to paste lets the next drain paste it, when
+   * the focus is back in the terminal, and a cancel drops the paste and the
+   * input behind it.
+   */
+  function checked(item: Read, text: string) {
+    const { check } = item
+    if (!check) return true
+    item.check = undefined
+    const ask = new AbortController()
+    const result = check(text, terminal.modes.bracketedPasteMode, ask.signal)
+    if (typeof result === 'string') {
+      item.text = result
+      return true
+    }
+    asking = ask
+    // A cancel of the queue aborts the question, and its late answer stays
+    // unused.
+    const answer = (answered: string | undefined) => {
+      if (asking !== ask) return
+      asking = undefined
+      if (!queue.includes(item)) return
+      if (answered === undefined) return cancel()
+      item.text = answered
+      if (document.activeElement === input) drain()
+    }
+    void result.then(answer, () => answer(undefined))
+    return false
   }
 
   const write: Send = (data, binary) => {
@@ -100,11 +157,15 @@ export function orderedPaste(
     if ('text' in first && first.text !== undefined) queueMicrotask(drain)
   }
 
-  function paste(read: () => Promise<string>) {
+  /**
+   * Pastes the text of `read` in the order of the input, after its `check`
+   * when there is one.
+   */
+  function paste(read: () => Promise<string>, check?: PasteCheck) {
     if (terminal.options.disableStdin) return
     terminal.focus()
     commit()
-    const item: Read = { bytes: 0 }
+    const item: Read = { bytes: 0, check }
     if (!queue.length) document.addEventListener('focusin', followFocus)
     queue.push(item)
     void read()

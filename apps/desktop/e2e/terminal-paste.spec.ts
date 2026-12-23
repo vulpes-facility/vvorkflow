@@ -51,7 +51,6 @@ for (const reader of [false, true]) {
       if (key === 'right') {
         await page.locator('.xterm-screen').click({ button: 'right' })
         await page.getByRole('menuitem', { name: 'Paste' }).click()
-        await expect(input).toBeFocused()
       } else if (key !== 'paste') {
         await page.keyboard.press(key)
       } else {
@@ -62,6 +61,13 @@ for (const reader of [false, true]) {
           cancelable: true,
         })
       }
+      // Windows asks before a paste of lines with no bracketed paste.
+      if (windows)
+        await page
+          .getByRole('dialog', { name: 'Paste more than one line?' })
+          .getByRole('button', { name: 'Paste' })
+          .click()
+      await expect(input).toBeFocused()
       expected += '한one\rtwo'
       await expect.poll(sent).toBe(expected)
       await expect(page.locator('.composition-view.active')).toHaveCount(0)
