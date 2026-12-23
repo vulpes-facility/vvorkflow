@@ -52,7 +52,22 @@ test('a file of a worktree opens where it drops, and a file of no worktree offer
   await expect(page.getByText('Open file', { exact: true })).toBeHidden()
   expect(await editor.boundingBox()).toEqual(before)
 
-  await drag(page, editor, [`${worktree}/README.md`])
+  // An enter with no paths, as on macOS and Wayland, takes the paths of the
+  // drop.
+  const box = (await editor.boundingBox())!
+  await page.evaluate(
+    ({ x, y, paths }) => {
+      const send = (window as unknown as { dragFiles: (drag: object) => void })
+        .dragFiles
+      send({ type: 'enter', paths: [], x, y })
+      send({ type: 'drop', paths, x, y })
+    },
+    {
+      x: box.x + box.width / 2,
+      y: box.y + box.height / 2,
+      paths: [`${worktree}/README.md`],
+    },
+  )
   await expect(
     page.getByRole('tab', { name: 'README.md', exact: true }),
   ).toHaveAttribute('aria-selected', 'true')
@@ -76,6 +91,11 @@ test('a drop on a folder of the Explorer copies into it after one question', asy
   await drag(page, row, ['/home/kim/notes.txt'])
   const dialog = page.getByRole('dialog', { name: 'Copy 1 item into apps?' })
   await expect(dialog).toContainText('notes.txt')
+  // The open question takes no other drop.
+  await drag(page, page.getByRole('main', { name: 'Editor' }), [
+    `${worktree}/README.md`,
+  ])
+  await expect(page.getByRole('tab', { name: 'README.md' })).toHaveCount(0)
   await dialog.getByRole('button', { name: 'Copy', exact: true }).click()
   await expect(dialog).toBeHidden()
   expect((await recorded(page)).droppedCopies).toEqual([

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   formatDroppedPaths,
   inWorktree,
+  parentFolder,
   planDrop,
   remoteDropMessage,
   type DropContext,
@@ -30,6 +31,16 @@ describe('the paths of a drop on a terminal', () => {
         true,
       ),
     ).toBe(`C:\\code\\a.txt "C:\\Users\\Kim Lee\\b $x.txt" `)
+  })
+})
+
+describe('the folder of a dropped file', () => {
+  it('is the root itself for an entry at the root of a drive', () => {
+    expect(parentFolder('/home/kim/notes.txt')).toBe('/home/kim')
+    expect(parentFolder('/notes.txt')).toBe('/')
+    expect(parentFolder('C:\\notes.txt')).toBe('C:\\')
+    expect(parentFolder('C:\\Users\\kim\\docs\\')).toBe('C:\\Users\\kim')
+    expect(parentFolder('\\\\server\\share\\a.md')).toBe('\\\\server\\share')
   })
 })
 

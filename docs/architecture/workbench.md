@@ -225,12 +225,14 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
    The highlight is over the layout and never moves it ([Shell](../conventions/design.md#shell)).
 4. A window of a remote engine takes no drop, because the dropped paths are paths of this computer: a drop shows the notice `Local files cannot be dropped into a remote engine.` in the status bar.
 5. The app core copies with `import_dropped_entries` only into a folder that the local engine resolves in an open worktree (`resolveEntry`), and `inspect_dropped_paths` gives the real path and the kind of each dropped path.\
-   It checks each dropped path first, and copies nothing when a name exists in the folder or when a folder would go into itself.\
-   A link in a copied folder stays a link, so a loop of links never makes the copy go on.
+   It checks the whole tree of each dropped path first, and copies nothing when a name exists in the folder, also in another letter case on Windows and macOS, when a folder would go into itself, or when the tree has a link, a special file such as a FIFO, or an entry named `.git` in any letter case.\
+   A drop copies at most 100,000 entries, at most 64 folders deep.\
+   Each folder and file of the copy comes through a handle of the target folder (`cap_std::fs::Dir`), so no path of it is read again between the check and the copy, and nothing replaces an entry.
 
 `planDrop` and `formatDroppedPaths` in `apps/desktop/src/pages/workbench/model/os-drop.ts` have the rules, with no access to the system, and `FileDrop` in `apps/desktop/src/pages/workbench/ui/file-drop/file-drop.tsx` applies them.\
 `apps/desktop/e2e/os-drop.spec.ts` checks the zones with the drags of the stories, and the tests of `apps/desktop/src-tauri/src/dropped.rs` check the copy.\
-Known limit: CI does not check a real drag of the system.
+`apps/desktop/e2e-app/system-input.test.ts` drags a file from another program onto a row of the Explorer in the app on Windows, only on a runner of CI (`file-drag.ps1`), so a real drop checks the position in CSS pixels.\
+Known limit: CI does not check a real drag of the system on macOS and Linux.
 
 ## Command palette
 

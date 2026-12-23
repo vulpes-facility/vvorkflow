@@ -11,9 +11,12 @@ import {
 } from '@/shared/ui'
 import { folderOf, placeOf, type TreeNode } from '../../model/explorer'
 import type { Notice } from '../../model/notices'
+import { hasModal } from '../../model/command-input'
 import {
+  parentFolder,
   pastePathsEvent,
   planDrop,
+  remoteDropMessage,
   type DropContext,
   type DropPlan,
   type DropZone,
@@ -80,8 +83,9 @@ function zoneAt(
 /** The name of the last part of a path of this computer. */
 const nameOf = (path: string) => displayPath(path).split(/[/\\]/).at(-1) ?? path
 
-/** The folder of a path of this computer. */
-const parentOf = (path: string) => path.replace(/[/\\][^/\\]*[/\\]?$/, '')
+/** Whether two lists have the same paths, in the same order. */
+const samePaths = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && a.every((path, index) => path === b[index])
 
 /**
  * The drops of files and folders from the system on the window
@@ -111,6 +115,8 @@ export function FileDrop({
   const items = useRef<Promise<DroppedItem[]> | undefined>(undefined)
   const ready = useRef<DroppedItem[] | undefined>(undefined)
   const point = useRef({ x: 0, y: 0 })
+  // The paths of the enter, which the read of `items` is for.
+  const entered = useRef<string[]>([])
 
   const notify = (message: string, action?: Notice['action']) =>
     onNotice({
@@ -161,7 +167,7 @@ export function FileDrop({
         if (plan.files.length) onOpenFiles(plan.files, found.target)
         const [outside] = plan.outside
         if (outside === undefined) return
-        const folder = parentOf(outside)
+        const folder = parentFolder(outside)
         notify(
           plan.outside.length === 1
             ? `${nameOf(outside)} is not in a folder of this workspace.`
@@ -178,16 +184,22 @@ export function FileDrop({
     }
   }
 
+  const forget = () => {
+    items.current = ready.current = undefined
+    setHover(undefined)
+  }
   const onDrag = useEffectEvent((drag: FileDrag) => {
-    if (drag.type === 'leave') {
-      items.current = ready.current = undefined
-      return setHover(undefined)
-    }
+    // A modal dialog, such as the question before a copy, takes no drop.
+    if (drag.type === 'leave' || hasModal()) return forget()
     point.current = { x: drag.x, y: drag.y }
     if (drag.type === 'enter') {
+      entered.current = drag.paths
+      items.current = ready.current = undefined
+      // A remote window never reads local paths, and an enter with no
+      // paths, as on macOS and Wayland, waits for the paths of the drop.
+      if (!context.local || !drag.paths.length) return
       const read = source.inspect(drag.paths)
       items.current = read
-      ready.current = undefined
       read.then(
         (list) => {
           if (items.current !== read) return
@@ -199,12 +211,14 @@ export function FileDrop({
       return
     }
     if (drag.type === 'over') return show()
-    setHover(undefined)
+    const kept = samePaths(entered.current, drag.paths)
+      ? items.current
+      : undefined
+    forget()
     const found = zoneAt(drag.x, drag.y)
-    const read = items.current ?? source.inspect(drag.paths)
-    items.current = ready.current = undefined
-    if (!found) return
-    read.then(
+    if (!found || !drag.paths.length) return
+    if (!context.local) return notify(remoteDropMessage)
+    ;(kept ?? source.inspect(drag.paths)).then(
       (list) => act(planDrop(found.zone, list, context), found),
       (thrown: unknown) => notify(errorText(thrown)),
     )

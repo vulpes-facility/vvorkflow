@@ -103,6 +103,19 @@ export function formatDroppedPaths(paths: string[], windows: boolean): string {
 }
 
 /**
+ * The folder of a path of this computer: `/` and `C:\` for an entry at the
+ * root of a drive.
+ */
+export function parentFolder(path: string): string {
+  const trimmed = path.replace(/(?<=.)[/\\]+$/, '')
+  const cut = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'))
+  if (cut < 0) return trimmed
+  const folder = trimmed.slice(0, cut)
+  if (/^[a-z]:$/i.test(folder)) return `${folder}\\`
+  return folder || trimmed.slice(0, 1)
+}
+
+/**
  * The worktree of a real path and the path in it, with `/`: the deepest
  * open worktree that holds it.
  */

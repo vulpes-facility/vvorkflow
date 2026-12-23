@@ -208,6 +208,17 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     props.onOpenFolder && afterConfirm(guard, props.onOpenFolder)
   const onOpenWorkspace =
     props.onOpenWorkspace && afterConfirm(guard, props.onOpenWorkspace)
+  // A dropped folder opens as Open folder does, and with no workspace an
+  // added folder opens too: each one after the question for the edits.
+  const onOpenPath = props.onOpenPath && afterConfirm(guard, props.onOpenPath)
+  const addFolder = props.onAddFolder
+  const onAddFolder =
+    addFolder &&
+    (props.workspace
+      ? addFolder
+      : async (folder: string) => {
+          if (await guard.confirmAll()) await addFolder(folder)
+        })
   // The Welcome tab reads these two, so they keep their identity from one
   // render of the page to the next.
   const onOpenProject = useMemo(
@@ -1759,8 +1770,8 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                           openFileTab(api, worktree, path, { preview: false })
                       })
                     }
-                    onOpenFolder={props.onOpenPath}
-                    onAddFolder={props.onAddFolder}
+                    onOpenFolder={onOpenPath}
+                    onAddFolder={onAddFolder}
                     onCopied={(worktree) =>
                       void queryCache.invalidateQueries({
                         predicate: ({ queryKey }) =>

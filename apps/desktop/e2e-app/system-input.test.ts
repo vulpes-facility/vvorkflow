@@ -1,6 +1,7 @@
 // Real input of the system in the app on Windows: a drag of a tab with the
-// mouse, and the keys of the tabs from the keyboard of the system
-// (docs/architecture/workbench.md, "Tabs"). The tests through WebDriver give
+// mouse, the keys of the tabs from the keyboard of the system
+// (docs/architecture/workbench.md, "Tabs"), and a drag of a file from
+// another program ("Drops from the system"). The tests through WebDriver give
 // their keys to WebView2 through its automation input, not through the
 // messages of the window. It runs with `VVORKFLOW_APP` only on a runner of
 // CI (`CI`), because it moves the mouse, presses keys and takes the
@@ -8,7 +9,13 @@
 // no input in the last minutes.
 import assert from 'node:assert/strict'
 import { spawnSync, type ChildProcess } from 'node:child_process'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, before, test } from 'node:test'
@@ -20,7 +27,9 @@ import { Key, Session, startDriver, stopDriver, until } from './webdriver.ts'
 const app = process.env.VVORKFLOW_APP
 const runs = !!app && process.platform === 'win32' && !!process.env.CI
 const driver = 'http://127.0.0.1:4444'
-const script = join(dirname(fileURLToPath(import.meta.url)), 'system-input.ps1')
+const here = dirname(fileURLToPath(import.meta.url))
+const script = join(here, 'system-input.ps1')
+const dragScript = join(here, 'file-drag.ps1')
 const base = runs ? mkdtempSync(join(tmpdir(), 'vv-input-')) : ''
 const environment = runs ? runEnvironment(base) : {}
 let started: ChildProcess | undefined
@@ -148,6 +157,71 @@ test(
         async () => (await titles(session)).join('\n') === dragged.join('\n'),
         `the drag of ${last.title} gives ${dragged.join(', ')}`,
       )
+    } finally {
+      await session.close()
+    }
+  },
+)
+
+test(
+  'a file that another program drags into the app drops on the row under the pointer',
+  { skip: !runs, timeout: 180_000 },
+  async () => {
+    const folder = join(environment.VVORKFLOW_ROOT!, 'drop-input')
+    mkdirSync(join(folder, 'inbox'), { recursive: true })
+    writeFileSync(join(folder, 'notes.md'), '# drop-input\n')
+    const outside = mkdtempSync(join(tmpdir(), 'vv-drop-'))
+    const dropped = join(outside, 'dropped.txt')
+    writeFileSync(dropped, 'from another program\n')
+    const session = await Session.start(driver, app!, [folder], environment)
+    try {
+      await until(
+        () => session.findText('[role="treeitem"]', 'inbox'),
+        'inbox shows in the Explorer',
+      )
+      // The middle of the row of the folder, in CSS pixels of the page: the
+      // drop handler of Tauri gives the point in device pixels, which the
+      // web UI divides by the device pixel ratio.
+      const row = await session.run<{ x: number; y: number }>(
+        `const row = [...document.querySelectorAll('[role="treeitem"]')].find((item) => item.textContent.trim().startsWith('inbox'))
+         const box = row.getBoundingClientRect()
+         return { x: box.left + box.width / 2, y: box.top + box.height / 2 }`,
+      )
+      const scale = await session.run<number>('return devicePixelRatio')
+      const sent = spawnSync(
+        'pwsh',
+        [
+          '-NoProfile',
+          '-STA',
+          '-File',
+          dragScript,
+          '-App',
+          String(session.app!.pid),
+          '-Scale',
+          String(scale),
+          '-X',
+          String(row.x),
+          '-Y',
+          String(row.y),
+          '-Path',
+          dropped,
+        ],
+        { encoding: 'utf8' },
+      )
+      assert.equal(sent.status, 0, sent.stderr || sent.stdout)
+      await until(
+        () => session.findText('[role="dialog"]', 'Copy 1 item into inbox?'),
+        `the question of the copy shows (${sent.stdout.trim()})`,
+      )
+      await session.run(
+        `[...document.querySelectorAll('[role="dialog"] button')].find((button) => button.textContent === 'Copy').click()`,
+      )
+      const copy = join(folder, 'inbox', 'dropped.txt')
+      await until(
+        async () => existsSync(copy) || undefined,
+        'the copy is in inbox',
+      )
+      assert.equal(readFileSync(copy, 'utf8'), 'from another program\n')
     } finally {
       await session.close()
     }

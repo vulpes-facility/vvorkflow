@@ -5574,12 +5574,14 @@ name = "vvorkflow-desktop"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "cap-std",
  "conpty-bin-vendored",
  "core-foundation 0.10.1",
  "dirs",
  "getrandom 0.3.4",
  "gtk",
  "keyring",
+ "libc",
  "log",
  "objc2-foundation",
  "reqwest",
