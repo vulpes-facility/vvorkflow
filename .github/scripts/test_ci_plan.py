@@ -147,6 +147,7 @@ class AndroidTests(unittest.TestCase):
                      "apps/desktop/src-tauri/gen/android/app/build.gradle.kts",
                      "apps/desktop/e2e-app/android.test.ts", "apps/desktop/package.json",
                      "apps/desktop/tsconfig.app.json", "apps/desktop/src-tauri/icons/icon.png",
+                     "apps/desktop/src-tauri/src/links.rs",
                      "apps/desktop/src-tauri/src/release_page.rs",
                      "apps/desktop/src-tauri/src/release_check.rs",
                      "crates/vvorkflow-engine/src/session.rs",

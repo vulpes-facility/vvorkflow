@@ -99,6 +99,25 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
   The owner can copy the draft before discarding it.\
   A successful save MUST retain edits made during the request.
 
+## Markdown preview
+
+**Preview** and **Edit** switch views of the same open Markdown file.\
+The preview reads the draft when one exists and the text from the PC otherwise.\
+It MUST NOT request the file again, save the draft or change its base version.\
+The two clients share the Markdown worker and the renderer in `src/shared/markdown/`.\
+Tables and code blocks scroll horizontally inside the preview.
+
+- A local image shows its alternative text or its path.\
+  The phone MUST NOT request local or remote images.
+- A heading or footnote link moves within the preview.\
+  A relative file link opens the editor in the same worktree.\
+  A path above its root does not open.
+- A web link opens a confirmation sheet over the preview.\
+  Show the host and the full URL before the user selects **Open link**.\
+  The app core MUST accept only HTTP and HTTPS URLs with a host and without credentials.\
+  It passes its serialization to Android, which MUST match the scheme and host before it sends a browsable intent.\
+  **Cancel** and Back close the sheet without opening the link.
+
 ## Terminals and recovery
 
 - Show the sessions of the current workspace only.\

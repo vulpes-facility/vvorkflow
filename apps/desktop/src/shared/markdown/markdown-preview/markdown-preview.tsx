@@ -2,14 +2,17 @@ import { toJsxRuntime } from 'hast-util-to-jsx-runtime'
 import { ImageDown } from 'lucide-react'
 import { useLayoutEffect, useMemo, useRef } from 'react'
 import { Fragment, jsx, jsxs } from 'react/jsx-runtime'
+import { cn } from '@/shared/lib'
 import { IconButton } from '@/shared/ui'
-import type { MarkdownDocument } from '../../model/markdown-document'
-import { countRemoteImages } from '../../model/markdown-urls'
+import type { MarkdownDocument } from '../markdown-document'
+import { countRemoteImages } from '../markdown-urls'
 import { markdownComponents } from './markdown-components'
 import { PreviewContext, type PreviewState } from './preview-context'
 
 /** The props of the Markdown preview. */
 export interface MarkdownPreviewProps {
+  /** Touch controls, heading links and text in place of local images. */
+  touch?: boolean
   initialTop?: number
   onScroll?: (change: { top: number }) => void
   /** The parsed document, which `useMarkdown` parses once for each change of its text. */
@@ -53,6 +56,7 @@ export interface MarkdownPreviewProps {
  * - It is a scroll region that takes the focus, and its text can be selected.
  */
 export function MarkdownPreview({
+  touch = false,
   initialTop,
   onScroll,
   markdown,
@@ -93,8 +97,8 @@ export function MarkdownPreview({
     [markdown.tree],
   )
   const context = useMemo<PreviewState>(
-    () => ({ region, prefix, remoteImages, resolveImage, onOpenLink }),
-    [prefix, remoteImages, resolveImage, onOpenLink],
+    () => ({ region, touch, prefix, remoteImages, resolveImage, onOpenLink }),
+    [touch, prefix, remoteImages, resolveImage, onOpenLink],
   )
 
   return (
@@ -107,7 +111,10 @@ export function MarkdownPreview({
         data-tab-focus
         aria-label="Markdown preview"
         tabIndex={0}
-        className="h-full overflow-auto bg-editor text-sm leading-relaxed text-foreground outline-none select-text focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
+        className={cn(
+          'h-full overflow-auto bg-editor text-sm leading-relaxed text-foreground outline-none select-text focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset',
+          touch && 'min-h-0 flex-1 text-lg',
+        )}
       >
         <article className="w-full px-4 py-5 wrap-anywhere">
           {onAllowRemoteImages && !remoteImages && remoteCount > 0 && (

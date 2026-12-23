@@ -5,8 +5,8 @@ import {
   countRemoteImages,
   localImagePaths,
   pathInWorktree,
-} from '../src/pages/workbench/model/markdown-urls.ts'
-import { parseMarkdown } from '../src/pages/workbench/model/markdown-document.ts'
+} from '../src/shared/markdown/markdown-urls.ts'
+import { parseMarkdown } from '../src/shared/markdown/markdown-document.ts'
 
 /** The images of a Markdown text, from the parse of the preview. */
 const imagesOf = (text: string) => parseMarkdown(text, 'md-').images
@@ -154,6 +154,19 @@ describe('classifyLinkTarget', () => {
   ])('opens the remote link %j at the URL that an image loads', (href, url) => {
     expect(classifyLinkTarget(href)).toEqual({ kind: 'open', url })
     expect(classifyImageSource(href)).toMatchObject({ kind: 'remote', url })
+  })
+
+  it('a preview without mail support still opens web and worktree links', () => {
+    expect(classifyLinkTarget('MAILTO:team@example.org', false)).toEqual({
+      kind: 'blocked',
+    })
+    for (const url of [
+      'http://example.org/',
+      'https://example.org/',
+      '../a.md',
+    ]) {
+      expect(classifyLinkTarget(url, false)).toEqual({ kind: 'open', url })
+    }
   })
 
   it('decodes an anchor', () => {

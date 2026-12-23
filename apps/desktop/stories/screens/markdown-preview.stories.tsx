@@ -10,8 +10,8 @@ import {
 import {
   MarkdownPreview,
   type MarkdownPreviewProps,
-} from '../../src/pages/workbench/ui/markdown-preview/markdown-preview'
-import { useMarkdown } from '../../src/pages/workbench/ui/markdown-preview/use-markdown'
+  useMarkdown,
+} from '../../src/shared/markdown'
 
 /** The preview of a Markdown text, which the stories give as an arg. */
 function TextPreview({

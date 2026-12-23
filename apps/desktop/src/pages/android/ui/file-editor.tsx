@@ -28,9 +28,12 @@ import {
   separatorHistory,
   tabSize,
 } from '@/shared/editor'
+import { Eye, Pencil } from 'lucide-react'
+import { isMarkdown } from '@/shared/markdown'
+import { MarkdownFile } from './markdown-file'
 import { Button } from '@/shared/ui'
 import { sameFile, type DraftBook, type FileRef } from '../model/drafts'
-import { Failure, Note, TopBar } from './controls'
+import { Failure, IconAction, Note, TopBar } from './controls'
 
 /**
  * A new text from the PC replaces a clean buffer only, by the rule of the
@@ -41,12 +44,14 @@ import { Failure, Note, TopBar } from './controls'
  */
 function Source({
   name,
+  hidden,
   text,
   version,
   readOnly,
   change,
 }: {
   name: string
+  hidden: boolean
   text: string
   /** The version of the file that `text` comes from. */
   version: string
@@ -139,6 +144,7 @@ function Source({
   return (
     <div
       ref={host}
+      hidden={hidden}
       className="min-h-0 flex-1 overflow-hidden select-text [--vv-editor-font-size:var(--vv-text-lg)] [--vv-editor-line-height:var(--vv-leading-lg)]"
     />
   )
@@ -146,6 +152,8 @@ function Source({
 
 export function FileEditor({
   file,
+  openFile,
+  confirmLink,
   book,
   readOnly,
   watch,
@@ -155,6 +163,8 @@ export function FileEditor({
   offline,
 }: {
   file: FileRef
+  openFile: (path: string) => void
+  confirmLink: (url: string) => void
   book: DraftBook
   readOnly: boolean
   watch: WorktreeWatch
@@ -179,6 +189,7 @@ export function FileEditor({
   const drafts = useSyncExternalStore(book.subscribe, book.snapshot)
   const draft = drafts.find((d) => sameFile(file, d))
   const [error, setError] = useState<unknown>()
+  const [preview, setPreview] = useState(false)
   const [discard, setDiscard] = useState(false)
   const conflict = draft && disk.data && draft.version !== disk.data.version
   const text = draft?.text ?? disk.data?.text
@@ -230,6 +241,14 @@ export function FileEditor({
         title={name}
         detail={draft ? 'Unsaved changes' : path}
       >
+        {isMarkdown(path) && (
+          <IconAction
+            label={preview ? 'Edit' : 'Preview'}
+            icon={preview ? Pencil : Eye}
+            action={() => setPreview(!preview)}
+            disabled={text === undefined || discard}
+          />
+        )}
         {draft && !discard && (
           <Button
             variant="ghost"
@@ -303,11 +322,23 @@ export function FileEditor({
       )}
       {text !== undefined && version !== undefined && (
         <Source
+          hidden={preview}
           name={name}
           text={text}
           version={version}
           readOnly={readOnly}
           change={change}
+        />
+      )}
+      {preview && text !== undefined && (
+        <MarkdownFile
+          path={path}
+          text={text}
+          openFile={(target) => {
+            if (target === path) setPreview(false)
+            else openFile(target)
+          }}
+          confirmLink={confirmLink}
         />
       )}
     </>

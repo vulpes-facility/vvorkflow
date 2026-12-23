@@ -4,6 +4,27 @@ import { typeScriptFile } from './editor'
 import type { TerminalSession } from '../src/shared/api'
 import { terminals } from './terminals'
 
+const markdownFile = [
+  '# Atlas API',
+  '[Queue settings](#queue-settings) · [Job queue](src/job-queue.ts)',
+  '',
+  '[Documentation](https://Docs.Example.org:8443/api?q=jobs#queue)',
+  '',
+  '![Queue diagram](docs/queue.png) ![Build](https://images.example.org/build.png)',
+  '| State | Attempts | Next retry | Last response | Result |',
+  '| --- | --- | --- | --- | --- |',
+  '| Running | 4 | 2026-12-24T11:30:00Z | Accepted | Pending |',
+  '',
+  '```sh',
+  'curl --fail --silent --show-error https://api.example.org/queues/slow/jobs',
+  '```',
+  '',
+  ...Array.from({ length: 12 }, (_, i) => 'Worker ' + (i + 1) + '\n'),
+  '## Queue settings',
+  '',
+  'Limit concurrent jobs per worker.',
+].join('\n')
+
 const path = '/home/alex/projects/atlas-api'
 /**
  * A shell on the PC, whose program then sets the title of the terminal
@@ -54,6 +75,8 @@ declare global {
       edit: (text: string) => void
       /** Sets the projects of the workspace, as another client does. */
       projects: (paths: string[]) => void
+      /** The destinations confirmed in the external link sheet. */
+      openedLinks: string[]
       /** The worktree of each terminal that the app started. */
       started: string[]
       /** The local backup of the workspace, which `workspace.open` gives. */
@@ -80,6 +103,7 @@ export function phoneIPC(
   release?: string | null,
 ) {
   let text = typeScriptFile.text
+  let readme = markdownFile
   let version = 1
   let stream: Channel<ArrayBuffer> | undefined
   const send = (event: string, params: unknown) =>
@@ -104,6 +128,7 @@ export function phoneIPC(
       projects = paths
       send('workspace.changed', {})
     },
+    openedLinks: [] as string[],
     started: [] as string[],
     state: undefined as unknown,
     written: [] as string[],
@@ -129,6 +154,10 @@ export function phoneIPC(
   // Studio Mac has unsaved drafts in the local backups.
   const drafts: Record<string, number> = { studio: 3 }
   mockIPC((command, args) => {
+    if (command === 'open_link') {
+      link.openedLinks.push((args as { url: string }).url)
+      return null
+    }
     if (command === 'pc_list') return pcs
     if (command === 'pc_drafts') return drafts[(args as { id: string }).id] ?? 0
     if (command === 'pc_forget') {
@@ -219,10 +248,15 @@ export function phoneIPC(
               ].map((name) => ({ kind: 'file', name })),
             ]
       case 'file.read':
-        return { text, version: String(version) }
+        return {
+          text: request.params.path === 'README.md' ? readme : text,
+          version: String(version),
+        }
       case 'file.write':
-        text = request.params.text ?? text
-        link.written.push(text)
+        if (request.params.path === 'README.md')
+          readme = request.params.text ?? readme
+        else text = request.params.text ?? text
+        link.written.push(request.params.text ?? '')
         return { version: String(++version) }
       case 'session.list':
         return [phoneTerminal]

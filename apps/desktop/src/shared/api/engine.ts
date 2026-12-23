@@ -437,8 +437,8 @@ export async function pickEngine(id: string | null): Promise<void> {
 
 /**
  * Opens a link of the Markdown preview outside the app: a web link in the
- * browser, and a mail link in the mail app. The app core checks the link
- * again.
+ * browser, and on desktop a mail link in the mail app. The app core checks
+ * the link again.
  *
  * @throws {EngineRequestError} `invalidArgument` for a link that is not an
  *   absolute `http`, `https`, or `mailto` URL, or that has a user name or a

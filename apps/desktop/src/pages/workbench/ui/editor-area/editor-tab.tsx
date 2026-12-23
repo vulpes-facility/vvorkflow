@@ -1,3 +1,4 @@
+import { isMarkdown } from '@/shared/markdown'
 import type {
   DockviewApi,
   DockviewPanelApi,
@@ -42,7 +43,7 @@ import { childPath, displayPath } from '../../model/display-path'
 import { firstNotice, PanelNoticesContext } from '../../model/notices'
 import type { EditorSnapshot, ViewerSnapshot } from '../../model/workspace-tabs'
 import { isTextFile } from '../../model/documents'
-import { isMarkdown, TabActions, tabFile } from '../../model/tab-actions'
+import { TabActions, tabFile } from '../../model/tab-actions'
 import { closingTabs } from '../../model/tab-order'
 import { revealName } from '../../model/explorer'
 import { commandName } from '../../model/shortcuts'
