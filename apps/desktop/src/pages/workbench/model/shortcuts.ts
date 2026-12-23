@@ -1,7 +1,7 @@
 import type { Platform } from '@/shared/lib'
 
 /** A command of the workbench or of the editor. */
-interface CommandSpec {
+export interface CommandSpec {
   /** The name, as the menus, the palette, the buttons and Hotkeys show it. */
   readonly name?: string
   /**
@@ -9,6 +9,20 @@ interface CommandSpec {
    * the palette and the tooltips show the first key, which each platform has.
    */
   readonly keys?: readonly string[]
+  /**
+   * The keys of macOS and of the other systems, for a command whose keys
+   * differ by system, in the place of `keys`.
+   */
+  readonly platformKeys?: {
+    readonly macos: readonly string[]
+    readonly other: readonly string[]
+  }
+  /**
+   * A key of the command runs it only in a code editor, as Find and replace
+   * does: from another place, the key goes on to its target. The menus and
+   * the palette run it for the editor of the active tab.
+   */
+  readonly editor?: true
 }
 
 /** The commands that take another key from the user in Settings > Hotkeys. */
@@ -45,6 +59,19 @@ export const assignable = {
   },
   // A preview tab that the next preview does not replace.
   'keep-tab-open': { name: 'Keep tab open' },
+  'toggle-pin-tab': { name: 'Toggle pin tab' },
+  // No default key: Ctrl+Shift+K and Command+Shift+K delete a line in the
+  // editor.
+  'close-other-tabs': { name: 'Close other tabs' },
+  'close-tabs-to-right': { name: 'Close tabs to the right' },
+  'close-saved-tabs': { name: 'Close saved tabs' },
+  'close-all-tabs': { name: 'Close all tabs' },
+  // Ctrl+Shift+T stays New terminal, the key of the terminals.
+  'reopen-closed-tab': { name: 'Reopen closed tab', keys: ['mod+shift+y'] },
+  'copy-path': { name: 'Copy path' },
+  'copy-relative-path': { name: 'Copy relative path' },
+  'reveal-in-explorer': { name: 'Reveal in Explorer' },
+  'reveal-in-os': { name: 'Reveal in file manager' },
   // The keys of VS Code and the browsers.
   'move-tab-left': { name: 'Move tab left', keys: ['ctrl+shift+PageUp'] },
   'move-tab-right': { name: 'Move tab right', keys: ['ctrl+shift+PageDown'] },
@@ -123,7 +150,8 @@ export const systemKeys = [
   'mod+shift+z',
   'mod+q',
   'mod+m',
-  'mod+h',
+  // Hide vvorkflow, on macOS only.
+  'cmd+h',
   'mod+shift+c',
   'mod+alt+i',
 ]
@@ -131,15 +159,25 @@ export const systemKeys = [
 export type Bindings = Record<string, string>
 
 /**
- * The key that shows for a command: the key that the user set, or the first
- * key of the table.
+ * The key that shows for a command on a platform: the key that the user set,
+ * or the first key of the table on the platform.
  */
-export const shortcutOf = (id: string, changes?: Bindings) =>
-  changes?.[id] ?? bindings[id]?.keys?.[0]
+export const shortcutOf = (
+  id: string,
+  platform: Platform,
+  changes?: Bindings,
+): string | undefined => keysOf(id, platform, changes)[0]
 
 /** Whether a key of the table is a key of a platform. */
 const onPlatform = (key: string, platform: Platform) =>
   platform === 'macos' || !key.split('+').includes('cmd')
+
+/** The keys of the table for a command on a platform. */
+const tableKeys = (spec: CommandSpec | undefined, platform: Platform) =>
+  (spec?.platformKeys
+    ? spec.platformKeys[platform === 'macos' ? 'macos' : 'other']
+    : (spec?.keys ?? [])
+  ).filter((key) => onPlatform(key, platform))
 
 /**
  * The keys of a command on a platform: the key that the user set, which
@@ -152,8 +190,12 @@ export function keysOf(
 ): readonly string[] {
   const set = changes?.[id]
   if (set !== undefined) return [set]
-  return (bindings[id]?.keys ?? []).filter((key) => onPlatform(key, platform))
+  return tableKeys(bindings[id], platform)
 }
+
+/** The keys that the system keeps on a platform. */
+export const systemKeysOf = (platform: Platform) =>
+  systemKeys.filter((key) => onPlatform(key, platform))
 
 /** The command of the table that a key, as `chord` gives it, runs. */
 export function commandOf(key: string, platform: Platform, changes?: Bindings) {
@@ -223,8 +265,8 @@ export function shortcutKey(
 
 /** The names of the keys that the table uses, such as `Tab`. */
 const namedKeys = new Set(
-  Object.values(bindings).flatMap(({ keys = [] }) =>
-    keys
+  Object.values(bindings).flatMap(({ keys = [], platformKeys }) =>
+    [...keys, ...(platformKeys?.macos ?? []), ...(platformKeys?.other ?? [])]
       .map((key) => key.slice(key.lastIndexOf('+') + 1))
       .filter((key) => key.length > 1),
   ),
@@ -283,7 +325,7 @@ export function editorKey(id: string, platform: Platform): string | undefined {
     alt: 'Alt',
     shift: 'Shift',
   }
-  return bindings[id]?.keys?.[0]
+  return keysOf(id, platform)[0]
     ?.split('+')
     .map((part) => names[part] ?? part)
     .join('-')
@@ -304,5 +346,5 @@ export function conflict(
       (matches(changes[name]) || keysOf(name, platform).some(matches))
     )
       return item.name ?? 'a built-in command'
-  if (systemKeys.some(matches)) return 'a built-in command'
+  if (systemKeysOf(platform).some(matches)) return 'a built-in command'
 }

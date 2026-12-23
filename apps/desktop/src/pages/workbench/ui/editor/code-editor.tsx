@@ -124,7 +124,11 @@ export function CodeEditor({
   const [blameSlot] = useState(() => new Compartment())
   const { git, panel, worktree } = blame ?? {}
   const changes = useContext(ChangesContext)
-  const historyKey = shortcutOf('line-history', useContext(PageProps)?.hotkeys)
+  const historyKey = shortcutOf(
+    'line-history',
+    platform,
+    useContext(PageProps)?.hotkeys,
+  )
   const historyShortcut = historyKey ? formatShortcut(historyKey, platform) : ''
   const { documents, openChanges, review, navigation } = useContext(TabActions)
   const [note, inspect] = useState<Attribution>()

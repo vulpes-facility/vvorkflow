@@ -21,6 +21,7 @@ import {
   canTransfer,
   gitStatusNames,
   placeOf,
+  revealName,
   survivingRow,
   visibleRows,
   type GitStatus,
@@ -549,11 +550,7 @@ export function ExplorerTree({
         )}
         {canReveal && place && (
           <ContextMenuItem onClick={() => canReveal(place)}>
-            {platform === 'macos'
-              ? 'Reveal in Finder'
-              : platform === 'windows'
-                ? 'Show in File Explorer'
-                : 'Show in File Manager'}
+            {revealName(platform)}
           </ContextMenuItem>
         )}
         {menu && !place && actions.removeRepository && (

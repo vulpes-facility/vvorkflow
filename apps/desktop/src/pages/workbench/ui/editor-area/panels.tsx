@@ -55,7 +55,11 @@ export function WelcomePanel() {
       onAddWorktree={props.onAddWorktree}
       onOpenProject={actions.onOpenProject}
       hotkeys={props.hotkeys}
-      commandPaletteShortcut={shortcutOf('command-palette', props.hotkeys)}
+      commandPaletteShortcut={shortcutOf(
+        'command-palette',
+        props.platform,
+        props.hotkeys,
+      )}
     />
   )
 }

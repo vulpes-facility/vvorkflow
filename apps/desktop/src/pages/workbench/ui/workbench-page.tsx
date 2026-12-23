@@ -2,7 +2,7 @@ import { usePluginNotices } from './settings/use-plugin-notices'
 import { gotoLine, openSearchPanel } from '@codemirror/search'
 import { EditorView } from '@codemirror/view'
 import { Navigation } from '../model/navigation'
-import { displayPath, worktreeName } from '../model/display-path'
+import { childPath, displayPath, worktreeName } from '../model/display-path'
 import type {
   DockviewApi,
   DockviewReadyEvent,
@@ -23,6 +23,7 @@ import {
 } from 'lucide-react'
 import {
   useCallback,
+  useEffectEvent,
   useLayoutEffect,
   useEffect,
   useRef,
@@ -80,7 +81,13 @@ import {
   filePanelId,
   terminalPanelId,
   workspaceState,
+  closeTabs,
+  orderedGroups,
+  placeTab,
+  reopenTab,
+  togglePin,
 } from './editor-area/tabs'
+import { ClosedTabHistory, closedTab } from '../model/closed-tabs'
 import { PageActions, PageProps, type WorkbenchPageProps } from './page-props'
 
 import { ExplorerView } from './explorer/explorer-view'
@@ -126,7 +133,12 @@ import {
 import { languageChoices, languageOf } from '../model/languages'
 import { isTextFile } from '../model/documents'
 import { localKey, hasModal } from '../model/command-input'
-import { LiveDocuments, isMarkdown, TabActions } from '../model/tab-actions'
+import {
+  LiveDocuments,
+  isMarkdown,
+  TabActions,
+  tabFile,
+} from '../model/tab-actions'
 import {
   directoryQuery,
   entryOfNodeId,
@@ -403,10 +415,37 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     id: string,
     name: string,
     run: (() => void) | undefined,
-  ): CommandEntry[] => [{ id, name, run, shortcut: shortcutOf(id, hotkeys) }]
+  ): CommandEntry[] => [
+    { id, name, run, shortcut: shortcutOf(id, platform, hotkeys) },
+  ]
   const command = (id: CommandId, run: (() => void) | undefined) =>
     entry(id, commandName(id), run)
   const activePanel = active?.panel
+  const activeFile = tabFile(active?.params)
+  // The tabs that the user closed in the workspace of the window, for Reopen
+  // closed tab; a switch to another workspace starts a new list.
+  const [closedTabs] = useState(() => new ClosedTabHistory())
+  const workspaceKey = props.workspace?.key
+  useEffect(() => closedTabs.use(workspaceKey), [closedTabs, workspaceKey])
+  const closedCount = useSyncExternalStore(
+    closedTabs.subscribe,
+    closedTabs.size,
+  )
+  useEffect(() => {
+    guard.recordClosesWith((panel) => {
+      const api = editor.current
+      const entry =
+        api &&
+        closedTab(
+          panel.params,
+          journal.editor(panel.id),
+          orderedGroups(api).indexOf(panel.group),
+          panel.group.panels.indexOf(panel),
+        )
+      if (entry) closedTabs.push(entry)
+    })
+    return () => guard.recordClosesWith(undefined)
+  }, [guard, journal, closedTabs])
   const activeId = activePanel?.id
   const activeUnsaved = useSyncExternalStore(guard.subscribe, () =>
     activeId === undefined ? false : guard.has(activeId),
@@ -501,6 +540,69 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     const view = activePanel && mainEditor(activePanel.view.content.element)
     if (view) run(view)
   }
+  const canDiff = props.files?.head !== undefined
+  // A folder or a file to show in the Explorer, from a file link of a
+  // terminal or from a tab.
+  const [revealed, setRevealed] = useState<{
+    worktree: string
+    path: string
+    kind?: 'file'
+    at: number
+  }>()
+  const openExternalEntry = local ? props.onOpenExternalEntry : undefined
+  const copyPath = useCallback(
+    (worktree: string | undefined, path: string, relative: boolean) => {
+      const text = relative
+        ? path
+        : displayPath(worktree === undefined ? path : childPath(worktree, path))
+      // The write starts in the event of the press, which WebKit asks for.
+      navigator.clipboard
+        .writeText(text)
+        .catch((error: unknown) => setActionError(errorText(error)))
+    },
+    [],
+  )
+  const revealInExplorer = useCallback(
+    (worktree: string, path: string) => {
+      setChosen({ worktree })
+      showView('explorer')
+      setRevealed({ worktree, path, kind: 'file', at: Date.now() })
+    },
+    [showView],
+  )
+  const revealInOs = useMemo(
+    () =>
+      openExternalEntry &&
+      ((worktree: string, path: string) =>
+        void openExternalEntry(worktree, path, 'reveal').catch(
+          (error: unknown) => setActionError(errorText(error)),
+        )),
+    [openExternalEntry],
+  )
+  const tabActions = useMemo(
+    () => ({
+      review: (tree: string, path: string, comparison: string) => {
+        if (editor.current) openReview(editor.current, tree, path, comparison)
+      },
+      copyPath,
+      revealInExplorer,
+      revealInOs,
+      openChanges: canDiff
+        ? (worktree: string, path: string) => {
+            if (editor.current)
+              openFile(editor.current, worktree, path, { kind: 'diff' })
+          }
+        : undefined,
+      documents,
+      navigation,
+      openPreview: (worktree: string, path: string, split?: boolean) => {
+        if (editor.current) showPreview(editor.current, worktree, path, split)
+      },
+    }),
+    [canDiff, documents, navigation, copyPath, revealInExplorer, revealInOs],
+  )
+  // Reopen closed tab asks; `reopenClosedTab` opens the tab.
+  const [reopenAsked, setReopenAsked] = useState(0)
   const table = [
     ...command('go-to-line', textFile ? inEditor(gotoLine) : undefined),
     ...command(
@@ -609,6 +711,50 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     ...command(
       'keep-tab-open',
       activePanel?.params?.preview ? () => keepTab(activePanel) : undefined,
+    ),
+    ...command('toggle-pin-tab', activePanel && (() => togglePin(activePanel))),
+    ...command(
+      'close-other-tabs',
+      activePanel && (() => closeTabs('others', activePanel, guard)),
+    ),
+    ...command(
+      'close-tabs-to-right',
+      activePanel && (() => closeTabs('right', activePanel, guard)),
+    ),
+    ...command(
+      'close-saved-tabs',
+      activePanel && (() => closeTabs('saved', activePanel, guard)),
+    ),
+    ...command(
+      'close-all-tabs',
+      activePanel && (() => closeTabs('all', activePanel, guard)),
+    ),
+    ...command(
+      'reopen-closed-tab',
+      closedCount ? () => setReopenAsked((count) => count + 1) : undefined,
+    ),
+    ...command(
+      'copy-path',
+      activeFile &&
+        (() => copyPath(activeFile.worktree, activeFile.path, false)),
+    ),
+    ...command(
+      'copy-relative-path',
+      activeFile?.worktree !== undefined
+        ? () => copyPath(activeFile.worktree, activeFile.path, true)
+        : undefined,
+    ),
+    ...command(
+      'reveal-in-explorer',
+      activeFile?.worktree !== undefined
+        ? () => revealInExplorer(activeFile.worktree!, activeFile.path)
+        : undefined,
+    ),
+    ...command(
+      'reveal-in-os',
+      activeFile?.worktree !== undefined && revealInOs
+        ? () => revealInOs?.(activeFile.worktree!, activeFile.path)
+        : undefined,
     ),
     ...command(
       'move-tab-left',
@@ -761,30 +907,10 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       ]
     : []
   useReadAfterChanges(props.changes)
-  const canDiff = props.files?.head !== undefined
   const onKillTerminal = props.onKillTerminal
   useEffect(
     () => guard.endTerminalsWith(onKillTerminal),
     [guard, onKillTerminal],
-  )
-  const tabActions = useMemo(
-    () => ({
-      review: (tree: string, path: string, comparison: string) => {
-        if (editor.current) openReview(editor.current, tree, path, comparison)
-      },
-      openChanges: canDiff
-        ? (worktree: string, path: string) => {
-            if (editor.current)
-              openFile(editor.current, worktree, path, { kind: 'diff' })
-          }
-        : undefined,
-      documents,
-      navigation,
-      openPreview: (worktree: string, path: string, split?: boolean) => {
-        if (editor.current) showPreview(editor.current, worktree, path, split)
-      },
-    }),
-    [canDiff, documents, navigation],
   )
   // The window does not close over unsaved edits with no question.
   useEffect(
@@ -862,6 +988,10 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     (event: DockviewReadyEvent) => {
       editor.current = event.api
       const { api } = event
+      // Each new tab, also of a restored workspace, and each moved tab take
+      // their side of the pinned tabs.
+      api.onDidAddPanel(placeTab)
+      api.onDidMovePanel(({ panel }) => placeTab(panel))
       openWelcome(event)
       showWorkspace(api)
       openNewTerminals(api)
@@ -1003,6 +1133,18 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     if (drawer) setSideBarOpen(false)
     open(editor.current)
   }
+  // The last closed tab of an open worktree, or of a page, opens again.
+  const reopenClosedTab = useEffectEvent(() => {
+    const entry = closedTabs.pop(
+      ({ tab }) =>
+        tab.kind === 'browser' ||
+        ('worktree' in tab && worktrees.includes(tab.worktree)),
+    )
+    if (entry) openTab((api) => reopenTab(api, entry))
+  })
+  useEffect(() => {
+    if (reopenAsked > 0) reopenClosedTab()
+  }, [reopenAsked])
   function openAgentFile(tree: string | undefined, path: string) {
     openTab((api) => openFile(api, tree, path))
   }
@@ -1026,11 +1168,6 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   }
   // The files that the programs of the terminals name, on the engine of the
   // workspace (docs/architecture/terminals.md, "Links").
-  const [revealed, setRevealed] = useState<{
-    worktree: string
-    path: string
-    at: number
-  }>()
   const terminalFiles: TerminalFileHost | undefined =
     explorer && props.files
       ? {
@@ -1111,6 +1248,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                     explorer.renameEntry,
                   )
                   navigation.move(tree, from, to)
+                  closedTabs.move(tree, from, to)
                 }}
                 defaultExpanded={props.expandedPaths ?? kept?.expanded}
                 onRemoveRepository={
@@ -1489,7 +1627,11 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                       showLogo={!windowButtons}
                       activities={views.map((activity) => ({
                         ...activity,
-                        shortcut: shortcutOf('show-' + activity.id, hotkeys),
+                        shortcut: shortcutOf(
+                          'show-' + activity.id,
+                          platform,
+                          hotkeys,
+                        ),
                       }))}
                       activeId={view}
                       open={sideBarOpen}

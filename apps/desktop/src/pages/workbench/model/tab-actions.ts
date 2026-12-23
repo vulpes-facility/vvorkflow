@@ -1,6 +1,7 @@
 import type { Navigation } from './navigation'
 import type { Text } from '@codemirror/state'
 import { createContext } from 'react'
+import type { TabParams } from './workspace-tabs'
 
 export const isMarkdown = (path: string) =>
   /\.(md|markdown|mdown|mkd|mkdn)$/i.test(path)
@@ -34,4 +35,31 @@ export const TabActions = createContext<{
   openPreview?: (worktree: string, path: string, split?: boolean) => void
   navigation?: Navigation
   documents?: LiveDocuments
+  /** Copies the path of a file, or its path in its worktree (`relative`). */
+  copyPath?: (
+    worktree: string | undefined,
+    path: string,
+    relative: boolean,
+  ) => void
+  /** Shows a file of a worktree in the Explorer. */
+  revealInExplorer?: (worktree: string, path: string) => void
+  /** Shows a file of a worktree in the file manager of the system. */
+  revealInOs?: (worktree: string, path: string) => void
 }>({})
+
+/**
+ * The file of a tab of a file, its diff, its preview or its review, for the
+ * actions on its path: a user instruction has no worktree.
+ */
+export function tabFile(
+  params: TabParams | undefined,
+): { worktree: string | undefined; path: string } | undefined {
+  const { kind, worktree, path } = params ?? {}
+  return (kind === 'file' ||
+    kind === 'diff' ||
+    kind === 'preview' ||
+    kind === 'review') &&
+    path
+    ? { worktree, path }
+    : undefined
+}

@@ -44,7 +44,10 @@ export function terminalKeyTarget(event: KeyPress, platform: Platform) {
       if (key === 'escape') return 'clear'
     }
   }
-  if (ctrlKey && shiftKey && /^[a-z]$/.test(key))
+  // Ctrl+Shift with a digit is no key of a program in a standard terminal;
+  // Windows Terminal keeps it for its tabs too. The layout does not change
+  // the digit, which the position gives.
+  if (ctrlKey && shiftKey && /^[a-z1-9]$/.test(key))
     return key === 'c' ? 'copy' : 'workbench'
   return 'terminal'
 }

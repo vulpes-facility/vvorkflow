@@ -16,7 +16,14 @@ import {
   type WorkspaceTabs,
 } from '../../model/workspace-tabs'
 import type { Reveal } from '../editor/reveal'
-import { adjacentTab, movedIndex } from '../../model/tab-order'
+import {
+  adjacentTab,
+  closingTabs,
+  movedIndex,
+  placedIndex,
+  type CloseScope,
+} from '../../model/tab-order'
+import type { ClosedTab } from '../../model/closed-tabs'
 import { focusContent, focusTab } from './focus-tab'
 import type { EditorTabParams } from './editor-tab'
 
@@ -152,10 +159,104 @@ export function stepTab(panel: IDockviewPanel, step: 1 | -1) {
  */
 export function moveTab(panel: IDockviewPanel, step: 1 | -1) {
   const { group } = panel
-  const index = movedIndex(group.panels, panel, step)
+  const index = movedIndex(group.panels, panel, step, isPinned)
   if (index === undefined) return
   panel.api.moveTo({ group, position: 'center', index })
   focusContent(panel)
+}
+
+/** Whether a panel is pinned at the start of its group. */
+export const isPinned = (panel: IDockviewPanel) => panel.params?.pinned === true
+
+/**
+ * Moves a panel to its side of the pinned tabs of its group
+ * (`placedIndex`), after an open, a drop or a pin, so that the pinned tabs
+ * stay the start of the tab strip. A drop in another group keeps the state
+ * of the tab.
+ */
+export function placeTab(panel: IDockviewPanel) {
+  const { group } = panel
+  const index = placedIndex(group.panels, panel, isPinned)
+  if (index !== group.panels.indexOf(panel))
+    panel.api.moveTo({ group, position: 'center', index })
+}
+
+/**
+ * Pins a tab at the end of the pinned tabs of its group, or unpins it to the
+ * start of the other tabs. A pinned tab is no preview tab.
+ */
+export function togglePin(panel: IDockviewPanel) {
+  panel.api.updateParameters({
+    pinned: isPinned(panel) ? undefined : true,
+    preview: undefined,
+  })
+  placeTab(panel)
+}
+
+/**
+ * Closes the tabs of the group of `panel` that a batch close takes
+ * (`closingTabs`), with one question for their edits and terminals.
+ */
+export function closeTabs(
+  scope: CloseScope,
+  panel: IDockviewPanel,
+  guard: CloseGuard,
+) {
+  const panels = closingTabs(scope, panel.group.panels, panel, {
+    pinned: isPinned,
+    saved: (other) => !guard.has(other.id) && other.params?.kind !== 'terminal',
+  })
+  if (panels.length) guard.close(panels)
+}
+
+/**
+ * The groups of the editor area from the top, and from the left in a row:
+ * the order of the groups in the state of a workspace.
+ */
+export function orderedGroups(api: DockviewApi): DockviewGroupPanel[] {
+  return [...api.groups].sort((a, b) => {
+    const left = a.element.getBoundingClientRect()
+    const right = b.element.getBoundingClientRect()
+    return left.top - right.top || left.left - right.left
+  })
+}
+
+/**
+ * Opens a closed tab again, in its group and at its place on its side of the
+ * pinned tabs, or in the active group when its group is gone. A browser tab
+ * gets a new page. A tab that is open shows.
+ */
+export function reopenTab(api: DockviewApi, closed: ClosedTab) {
+  const kept =
+    closed.tab.kind === 'browser'
+      ? { ...closed.tab, browserId: `b-${crypto.randomUUID().slice(0, 8)}` }
+      : closed.tab
+  const open = api.getPanel(keptPanelId(kept))
+  if (open) return showTab(open)
+  const group = orderedGroups(api)[closed.group] ?? api.activeGroup
+  const position: AddPanelPositionOptions | undefined = group && {
+    referenceGroup: group,
+    direction: 'within',
+    index: Math.min(closed.index, group.panels.length),
+  }
+  const panel = addTab(api, kept, [], new Set(), position)
+  if (!panel) return
+  placeTab(panel)
+  showTab(panel)
+}
+
+/** The id of the panel of a kept tab. */
+function keptPanelId(kept: WorkspaceTab): string {
+  switch (kept.kind) {
+    case 'review':
+      return filePanelId('review:' + kept.comparison, kept.worktree, kept.path)
+    case 'terminal':
+      return terminalPanelId(kept.sessionId)
+    case 'browser':
+      return `browser\0${kept.browserId}`
+    default:
+      return filePanelId(kept.kind, kept.worktree, kept.path)
+  }
 }
 
 export function openReview(
@@ -173,6 +274,7 @@ function addReview(
   path: string,
   comparison: string,
   position?: AddPanelPositionOptions,
+  pinned?: boolean,
 ) {
   const id = filePanelId('review:' + comparison, worktree, path)
   const open = api.getPanel(id)
@@ -186,7 +288,13 @@ function addReview(
             .split('..')
             .map((id) => id.slice(0, 8))
             .join(' → ')
-  const params: EditorTabParams = { kind: 'review', worktree, path, comparison }
+  const params: EditorTabParams = {
+    kind: 'review',
+    worktree,
+    path,
+    comparison,
+    ...(pinned && { pinned }),
+  }
   return api.addPanel({
     id,
     component: 'review',
@@ -227,7 +335,7 @@ export function showPreview(
 /** How a file tab opens, and what it restores. */
 interface FileTabOptions extends Pick<
   EditorTabParams,
-  'reveal' | 'editor' | 'language' | 'viewer' | 'preview'
+  'reveal' | 'editor' | 'language' | 'viewer' | 'preview' | 'pinned'
 > {
   position?: AddPanelPositionOptions
   /** Opens the tab behind the active tab of its group. */
@@ -247,6 +355,7 @@ function addFile(
     language,
     viewer,
     preview,
+    pinned,
   }: FileTabOptions = {},
 ): IDockviewPanel {
   const name = path.split(worktree === undefined ? /[/\\]/ : '/').at(-1) ?? path
@@ -258,7 +367,8 @@ function addFile(
     editor,
     language,
     viewer,
-    ...(preview && { preview }),
+    ...(preview && !pinned && { preview }),
+    ...(pinned && { pinned }),
   }
   return api.addPanel({
     id: filePanelId(kind, worktree, path),
@@ -286,8 +396,13 @@ function addTerminal(
   session: TerminalSession,
   position?: AddPanelPositionOptions,
   inactive?: boolean,
+  pinned?: boolean,
 ): IDockviewPanel {
-  const params: EditorTabParams = { kind: 'terminal', sessionId: session.id }
+  const params: EditorTabParams = {
+    kind: 'terminal',
+    sessionId: session.id,
+    ...(pinned && { pinned }),
+  }
   return api.addPanel({
     id: terminalPanelId(session.id),
     component: 'terminal',
@@ -332,13 +447,9 @@ export function workspaceState(
   read: (id: string) => EditorTabParams['editor'],
   lastTabs: WeakMap<DockviewGroupPanel, string>,
 ): WorkspaceTabs {
-  const groups = api.groups
-    .filter((group) => group.panels.some((panel) => tabOf(panel.params)))
-    .sort((a, b) => {
-      const left = a.element.getBoundingClientRect()
-      const right = b.element.getBoundingClientRect()
-      return left.top - right.top || left.left - right.left
-    })
+  const groups = orderedGroups(api).filter((group) =>
+    group.panels.some((panel) => tabOf(panel.params)),
+  )
   const rects = groups.map((group) => group.element.getBoundingClientRect())
   const state = captureTabs(
     groups.map((group) => {
@@ -436,12 +547,19 @@ function addTab(
   position: AddPanelPositionOptions | undefined,
 ): IDockviewPanel | undefined {
   if (kept.kind === 'review')
-    return addReview(api, kept.worktree, kept.path, kept.comparison, position)
+    return addReview(
+      api,
+      kept.worktree,
+      kept.path,
+      kept.comparison,
+      position,
+      kept.pinned,
+    )
   if (kept.kind === 'terminal') {
     const session = sessions.find(({ id }) => id === kept.sessionId)
     if (!session || api.getPanel(terminalPanelId(session.id))) return
     shown.add(session.id)
-    return addTerminal(api, session, position)
+    return addTerminal(api, session, position, false, kept.pinned)
   }
   if (kept.kind === 'browser') {
     const id = `browser\0${kept.browserId}`
@@ -450,6 +568,7 @@ function addTab(
       kind: 'browser',
       browserId: kept.browserId,
       url: kept.url,
+      ...(kept.pinned && { pinned: kept.pinned }),
     }
     return api.addPanel({
       id,
@@ -466,6 +585,7 @@ function addTab(
     language: kept.language,
     viewer: kept.viewer,
     preview: kept.preview,
+    pinned: kept.pinned,
   })
 }
 
@@ -539,8 +659,9 @@ export async function moveEntry(
         position: { referencePanel: panel.id },
         language: panel.params?.language,
         preview: panel.params?.preview,
+        pinned: panel.params?.pinned,
       })
-    guard.close([panel])
+    guard.release(panel, 'entry-moved')
     if (panel === active) replacement.api.setActive()
   }
   if (active && api.getPanel(active.id) === active) active.api.setActive()

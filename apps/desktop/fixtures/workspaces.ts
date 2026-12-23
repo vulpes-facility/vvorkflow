@@ -289,6 +289,31 @@ export function manyTabs(): WorkspaceTabs {
   }
 }
 
+/**
+ * A group with two pinned tabs at its start, a file and a terminal, and
+ * three other files after them; the last file is active.
+ */
+export function pinnedTabs(): WorkspaceTabs {
+  return {
+    groups: [
+      {
+        tabs: [
+          { kind: 'file', worktree, path: 'README.md', pinned: true },
+          { kind: 'terminal', sessionId: 'shell-terminal-tabs', pinned: true },
+          { kind: 'file', worktree, path: 'package.json' },
+          {
+            kind: 'file',
+            worktree,
+            path: 'apps/desktop/src/pages/workbench/editor-area.tsx',
+          },
+          { kind: 'file', worktree, path: 'scratch.md' },
+        ],
+        active: 4,
+      },
+    ],
+  }
+}
+
 /** The terminal sessions of each sample workspace. */
 export const workspaceTerminals: Record<string, TerminalSession[]> = {
   '~/code/vvorkflow.vvorkflow-workspace': terminals,
