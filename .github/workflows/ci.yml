@@ -433,32 +433,35 @@ jobs:
             -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 \
             > "$RUNNER_TEMP/emulator.log" 2>&1 &
           emulator=$!
-          # The package manager can refuse an install for a moment after the boot.
-          booted() {
-            [ "$(adb -s "$SERIAL" shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')" = 1 ] &&
-              adb -s "$SERIAL" shell pm path android > /dev/null 2>&1
+          # After the boot, the system still unlocks the user. Until then it can
+          # refuse an install, and it finds no activity that is not direct boot
+          # aware (START_CLASS_NOT_FOUND).
+          property() {
+            adb -s "$SERIAL" shell getprop "$1" 2> /dev/null | tr -d '\r'
           }
-          until booted; do
+          booted() {
+            [ "$(property sys.boot_completed)" = 1 ] &&
+              [ "$(property sys.user.0.ce_available)" = true ]
+          }
+          for _ in $(seq 100); do
+            booted && break
             if ! kill -0 "$emulator" 2> /dev/null; then
               cat "$RUNNER_TEMP/emulator.log"
               exit 1
             fi
             sleep 5
           done
+          if ! booted; then
+            adb -s "$SERIAL" shell getprop | grep -E 'boot|ce_available'
+            exit 1
+          fi
           adb -s "$SERIAL" shell getprop ro.build.version.release_or_codename
           df -h /
 
-      # The system can still refuse the install while it unlocks the user
-      # after the boot ("Failure calling service package: Broken pipe").
       - name: Install the debug APK
         run: |
-          apk=apps/desktop/src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
-          for attempt in 1 2 3 4 5 6; do
-            adb -s "$SERIAL" install -r "$apk" && exit 0
-            echo "Install attempt $attempt failed."
-            sleep 10
-          done
-          exit 1
+          adb -s "$SERIAL" install -r \
+            apps/desktop/src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
 
       - name: Run the check of the Android app
         env:
