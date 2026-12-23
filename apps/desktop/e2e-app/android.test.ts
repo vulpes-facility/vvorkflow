@@ -86,27 +86,6 @@ test(
     await page
       .getByRole('heading', { name: /Your PCs|Connect to a PC/ })
       .waitFor()
-    // Check the native command and its capability without opening a browser.
-    const releases = 'https://github.com/vulpes-facility/vvorkflow/releases'
-    for (const url of [
-      releases.replace('https:', 'http:'),
-      releases.replace('github.com', 'github.com.example.org'),
-      releases.replace('github.com', 'user@github.com'),
-      releases.replace('github.com', 'github.com:443'),
-      releases + '-other',
-      releases + '/../issues',
-      releases + '/%2e%2e/issues',
-      releases + '/%',
-    ]) {
-      await assert.rejects(
-        page.evaluate(
-          (url) =>
-            window.__TAURI_INTERNALS__.invoke('open_release_page', { url }),
-          url,
-        ),
-        /Invalid release page/,
-      )
-    }
     if (await button('Pair another PC').isVisible())
       await tap('Pair another PC')
 
@@ -312,5 +291,30 @@ test(
     await tap('Forget ' + label)
     await tap('Forget PC')
     await expect(button('Forget ' + label)).toHaveCount(0)
+
+    // Use the actual Android command. Only the two valid requests can leave the app.
+    const openRelease = (tag?: string) =>
+      page.evaluate(
+        (tag) =>
+          window.__TAURI_INTERNALS__.invoke('open_release_page', { tag }),
+        tag,
+      )
+    for (const tag of [
+      'v1.2.3?x',
+      'v1.2.3#x',
+      'v1.2.3%5c',
+      'v1.2.3%2f',
+      'v1.2.3//',
+      'https://GITHUB.COM/vulpes-facility/vvorkflow/releases',
+      'https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.16.0',
+      'v1.2',
+      'v1.2.3-rc',
+    ]) {
+      await assert.rejects(openRelease(tag), /Invalid release tag/)
+    }
+    await openRelease()
+    launch()
+    await openRelease('v0.16.0')
+    launch()
   },
 )

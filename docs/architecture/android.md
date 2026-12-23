@@ -13,11 +13,11 @@ Gradle reads the version name and code from the `tauri.properties` file that Tau
 A release build MUST have the [Android signing key](../conventions/release.md#android-signing-key) and its credentials.\
 The debug app keeps its own key and the `.debug` application ID suffix.
 
-Only the bundled Android view can call `open_release_page(url)`.\
-The Android plugin MUST accept only the [releases page](https://github.com/vulpes-facility/vvorkflow/releases) or a URL that starts with `https://github.com/vulpes-facility/vvorkflow/releases/`.\
-It checks the HTTPS scheme, the exact authority `github.com` without user information or a port, and the path.\
-It rejects invalid URLs and paths with `.` or `..` segments before it sends `ACTION_VIEW` to Android.\
-The WebView has no command to open an arbitrary URL.
+Only the bundled Android view can call `open_release_page(tag)`.\
+Omit the tag to open the [releases page](https://github.com/vulpes-facility/vvorkflow/releases).\
+For a specific release, Rust and the Android plugin MUST accept only a tag with a lower-case `v` and three groups of ASCII digits separated by periods, such as `v0.16.0`.\
+The plugin adds `/tag/<tag>` to the fixed address and sends `ACTION_VIEW` to Android.\
+The WebView cannot supply a URL.
 
 ## PC preview
 

@@ -12,21 +12,10 @@ import app.tauri.annotation.PermissionCallback
 import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.Plugin
-import java.net.URI
-import java.net.URISyntaxException
 
 private const val RELEASES = "https://github.com/vulpes-facility/vvorkflow/releases"
 
-private fun isReleasePage(url: String): Boolean {
-    if (url != RELEASES && !url.startsWith("$RELEASES/")) return false
-    val uri = try {
-        URI(url)
-    } catch (_: URISyntaxException) {
-        return false
-    }
-    return uri.scheme == "https" && uri.rawAuthority == "github.com" &&
-        uri.path.split('/').none { it == "." || it == ".." }
-}
+private val RELEASE_TAG = Regex("""v[0-9]+\.[0-9]+\.[0-9]+""")
 
 @TauriPlugin(
     permissions = [
@@ -39,11 +28,13 @@ private fun isReleasePage(url: String): Boolean {
 class NetworkPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun openReleasePage(invoke: Invoke) {
-        val url = invoke.getArgs().optString("url")
-        if (!isReleasePage(url)) {
-            invoke.reject("Invalid release page.")
+        val args = invoke.getArgs()
+        val tag = if (args.isNull("tag")) null else args.getString("tag")
+        if (tag != null && !RELEASE_TAG.matches(tag)) {
+            invoke.reject("Invalid release tag.")
             return
         }
+        val url = if (tag == null) RELEASES else "$RELEASES/tag/$tag"
         try {
             activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
             invoke.resolve()

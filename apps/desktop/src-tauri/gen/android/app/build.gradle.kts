@@ -22,15 +22,23 @@ val signing = listOf(
 ).associateWith { providers.environmentVariable(it).getOrElse("") }
 val missing = signing.filterValues { it.isBlank() }.keys.toList()
 
+val keystore = signing.getValue("ANDROID_KEYSTORE_PATH").takeIf { it.isNotBlank() }?.let { file(it) }
+
 // Gradle configures debug and release together. Only a release needs the key.
-if (missing.isNotEmpty()) {
-    val message = "Missing Android release signing variables: ${missing.joinToString()}"
-    val requireSigning = tasks.register("requireReleaseSigning") {
-        doLast { throw GradleException(message) }
+val requireSigning = tasks.register("requireReleaseSigning") {
+    val missingNames = missing
+    val store = keystore
+    doLast {
+        if (missingNames.isNotEmpty()) {
+            throw GradleException("Missing Android release signing variables: ${missingNames.joinToString()}")
+        }
+        if (store?.isFile != true) {
+            throw GradleException("ANDROID_KEYSTORE_PATH must point to a regular file.")
+        }
     }
-    androidComponents.onVariants(androidComponents.selector().withBuildType("release")) {
-        it.lifecycleTasks.registerPreBuild(requireSigning)
-    }
+}
+androidComponents.onVariants(androidComponents.selector().withBuildType("release")) {
+    it.lifecycleTasks.registerPreBuild(requireSigning)
 }
 
 android {
@@ -53,7 +61,7 @@ android {
             enableV2Signing = true
             enableV3Signing = true
             if (missing.isEmpty()) {
-                storeFile = file(signing.getValue("ANDROID_KEYSTORE_PATH"))
+                storeFile = keystore
                 storePassword = signing.getValue("ANDROID_KEYSTORE_PASSWORD")
                 keyAlias = signing.getValue("ANDROID_KEY_ALIAS")
                 keyPassword = signing.getValue("ANDROID_KEY_PASSWORD")

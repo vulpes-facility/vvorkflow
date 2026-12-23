@@ -30,10 +30,11 @@ impl Network {
 }
 
 #[tauri::command]
-async fn open_release_page(network: State<'_, Network>, url: String) -> Result<(), String> {
+async fn open_release_page(network: State<'_, Network>, tag: Option<String>) -> Result<(), String> {
+    let tag = crate::release_page::checked_tag(tag.as_deref())?;
     network
         .0
-        .run_mobile_plugin_async::<()>("openReleasePage", serde_json::json!({ "url": url }))
+        .run_mobile_plugin_async::<()>("openReleasePage", serde_json::json!({ "tag": tag }))
         .await
         .map_err(|e| e.to_string())
 }

@@ -66,7 +66,7 @@ The v3 signature alone cannot replace a lost key.
 4. For a release, decode `ANDROID_KEYSTORE_BASE64` to `$RUNNER_TEMP/release.jks` and set `ANDROID_KEYSTORE_PATH` to that file.\
    Pass the path, alias and two password variables to `pnpm --filter @vvorkflow/desktop android:release`.\
    For a local build, use a temporary copy of the keystore and set the same four variables.\
-   A missing or blank value MUST stop the release build.
+   The release build MUST stop if a value is missing or blank, or if the keystore path does not point to a regular file.
 5. Before distribution, run [`apksigner verify --verbose --print-certs`](https://developer.android.com/tools/apksigner) with the APK path.\
    Both the v2 and v3 checks MUST return `true`.\
    Check the certificate fingerprint against the one from step 2.\
