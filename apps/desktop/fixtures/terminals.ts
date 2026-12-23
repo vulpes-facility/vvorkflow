@@ -245,6 +245,34 @@ export const windowsTerminal: TerminalSession = (() => {
   }
 })()
 
+/**
+ * A shell after a test run of 120 cases with an error in three of them,
+ * for the find of a terminal, which also takes the output of the tests
+ * (`window.terminalOutput`).
+ */
+export const findTerminal: TerminalSession = (() => {
+  const session = transcript('find', 'zsh find', [
+    `${prompt('~/code/vvorkflow.terminal-tabs', 'feat/terminal-tabs')}pnpm test`,
+    ...Array.from({ length: 120 }, (_, index) =>
+      index % 40 === 39
+        ? ` ${color(31, '✗')} case-${index + 1} Error: timeout`
+        : ` ${color(32, '✓')} case-${index + 1}`,
+    ),
+    `${prompt('~/code/vvorkflow.terminal-tabs', 'feat/terminal-tabs')}`,
+  ])
+  return {
+    ...session,
+    subscribe(sink) {
+      const stop = session.subscribe(sink)
+      const hide = exposeSink(sink)
+      return () => {
+        stop()
+        hide()
+      }
+    },
+  }
+})()
+
 /** A session with a title that is longer than the widest tab. */
 export const longTitleTerminal: TerminalSession = transcript(
   'agent-long-title',

@@ -79,7 +79,7 @@ Shift+right click MUST open the menu without sending the press or the release.\
 The browser menu MUST stay closed.
 
 Opening the menu does not change the clipboard.\
-Copy is available only with a selection. Paste requires enabled input. Select all selects the terminal buffer.\
+Copy is available only with a selection. Paste requires enabled input. Select all selects the terminal buffer. Find opens the [find](#find) of the terminal.\
 Paste reads the clipboard (CLIPBOARD on Linux) and commits the current IME edit before it sends the text.\
 On Windows, Paste clears the terminal selection so that the next Enter goes to the program.\
 Keep pending reads and subsequent input in order while focus stays in the terminal or its menu.\
@@ -359,6 +359,43 @@ It has no rule for one program, such as Claude Code or Codex.
    - When the setting of Windows scrolls one screen at a time, a notch has a `deltaY` of one page (`deltaMode` 2), which is a step and never a pinch.
    - WebKit gives `wheelDeltaY` as 120 times the ticks, with no division, and the wheel zoom does not run there.
 9. `apps/desktop/tests/zoom.test.ts` checks the steps, the range and the pinch rule at several zooms of the page, `apps/desktop/tests/keyboard-layouts.test.ts` checks the keys of each layout class, `apps/desktop/e2e/zoom.spec.ts` checks the font size, the columns, one zoom for each terminal, the status bar and the wheel at a window zoom of 120%, and `apps/desktop/src-tauri/src/menu.rs` checks that the accelerator parser of Tauri reads each key.
+
+### Find
+
+1. The find of a terminal searches its screen and its scrollback, as the find of Windows Terminal 1.25, GNOME Terminal and Terminal.app.\
+   On macOS, Command+F opens it, as in Terminal.app.\
+   On Windows and Linux, Ctrl+Shift+F opens it, as in Windows Terminal and GNOME Terminal, and Ctrl+F stays with the program, which gets ACK (0x06).\
+   **Find** of the Edit menu, of the palette and of the [terminal menu](#desktop-terminal-menu) opens the find of the terminal of the active tab.\
+   **Show Search** of the View menu and of the palette still opens the Search view.
+2. The find bar is over the top right corner of the terminal, and does not move the terminal.\
+   It has the query, the count, **Previous match**, **Next match**, **Match case**, **Whole word**, **Regular expression** and **Close**, as the find bar of the editor.\
+   The key that opens the bar selects the query again while the bar is open.
+3. The find follows the query and the options while the user types.\
+   It highlights each match, up to 1,000 matches, and selects one of them.\
+   The selected match stays while it still matches, and the first match is the newest one, at the bottom of the scrollback.\
+   The count shows the number of the selected match and the number of matches, such as `2 of 3`, and `1000+` when the limit hides more matches.\
+   The terminal finds again after new output, after a switch between the normal screen and the alternate screen of a program, and after a change of the color scheme.\
+   The highlights use the tokens `--editor-match` and `--editor-match-current`, and the selected match also has the ring `--ring`, so it differs by more than its color.
+4. The keys of the find bar:
+
+   | Action                             | Windows         | Linux                         | macOS                            |
+   | ---------------------------------- | --------------- | ----------------------------- | -------------------------------- |
+   | Previous match, up to older output | Enter, Shift+F3 | Enter, Shift+F3, Ctrl+Shift+H | Enter, Shift+F3, Command+Shift+G |
+   | Next match, down to newer output   | Shift+Enter, F3 | Shift+Enter, F3, Ctrl+Shift+G | Shift+Enter, F3, Command+G       |
+   | Close                              | Escape          | Escape                        | Escape                           |
+
+   Enter goes up first, because the search of Windows Terminal goes backward first (`GoBackwardButton` of its `SearchBoxControl`), and the terminal of VS Code gives Enter to its previous match.\
+   F3 and Shift+F3 are the keys of VS Code, Command+G and Command+Shift+G the keys of Terminal.app, and Ctrl+Shift+G and Ctrl+Shift+H the keys of GNOME Terminal.\
+   While the focus is in the find bar, the window does not take these keys (`terminalFindKey`), and Enter on a button of the bar presses the button.
+
+5. A regular expression is one of JavaScript, with the flags of the xterm.js search add-on.\
+   For a query that is not one, the bar shows the error next to the query, and the terminal does not search.
+6. The IME keeps its keys: Enter and Escape of a composition are not keys of the bar, and the find waits for the end of the composition.
+7. **Close** and Escape remove the highlights and the selection of the find, so that Enter on Windows goes to the program and does not copy.\
+   They give the focus back to the input of the terminal before the bar closes, so that the IME of WebView2 follows the input.\
+   Without a find, the selection of the user stays.
+8. The find belongs to the terminal of one tab, and the app does not keep it.
+9. `apps/desktop/tests/terminal-find.test.ts` and `apps/desktop/tests/terminal-keys.test.ts` check the keys, and `apps/desktop/e2e/terminal-find.spec.ts` checks the keys of each system, Ctrl+F, the count, the options, a regular expression that is not valid, the two screens, the IME, and Find of the menus and the palette.
 
 ### Inline images
 

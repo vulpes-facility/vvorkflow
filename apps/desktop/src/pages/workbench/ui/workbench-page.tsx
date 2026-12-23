@@ -184,6 +184,7 @@ import {
   zoomWindow,
   type ZoomStep,
 } from '../model/zoom'
+import { terminalFindEvent } from '../model/terminal-find'
 const sideBarId = 'workbench-side-bar'
 
 /** The content of each panel kind of the editor area. */
@@ -922,9 +923,15 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     ...(platform === 'macos'
       ? command('close-window', closeWindow)
       : command('exit', closeWindow)),
+    // Find in a terminal tab opens the find of its terminal
+    // (docs/architecture/terminals.md, "Find").
     ...command(
       'find',
-      code || instruction ? inEditor(openSearchPanel) : undefined,
+      code || instruction
+        ? inEditor(openSearchPanel)
+        : active?.kind === 'terminal' && activePanel
+          ? () => findInTerminal(activePanel)
+          : undefined,
     ),
     ...command(
       'terminal-clear',
@@ -2096,6 +2103,13 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       </JournalContext.Provider>
     </PageProps.Provider>
   )
+}
+
+/** Opens the find of the terminal of a tab. */
+function findInTerminal(panel: IDockviewPanel) {
+  panel.view.content.element
+    .querySelector('[data-terminal]')
+    ?.dispatchEvent(new CustomEvent(terminalFindEvent))
 }
 
 /** The paths of the worktrees of the open repositories, each one once. */

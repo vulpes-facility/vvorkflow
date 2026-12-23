@@ -21,18 +21,11 @@ import {
   WholeWord,
   X,
 } from 'lucide-react'
-import { useId, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { countText, type MatchCount } from './search-count'
-import { cn, errorText, type Platform } from '@/shared/lib'
-import {
-  ErrorMark,
-  Input,
-  Shortcut,
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from '@/shared/ui'
+import { useId, useState, type KeyboardEvent } from 'react'
+import { countText, type MatchCount } from '../../model/match-count'
+import { errorText, type Platform } from '@/shared/lib'
+import { ErrorMark, Input, TooltipProvider } from '@/shared/ui'
+import { FindButton, findFieldClass } from '../find/find-controls'
 
 /**
  * The message of a regular expression that CodeMirror does not accept, or
@@ -48,64 +41,6 @@ function regexpError(query: SearchQuery): string | undefined {
   }
   return 'Not a valid expression'
 }
-
-interface PanelButtonProps {
-  label: string
-  /** A shortcut such as `shift+Enter`, for the tooltip. */
-  shortcut?: string
-  platform: Platform
-  pressed?: boolean
-  expanded?: boolean
-  /** Marks the disclosure button of the replace row. */
-  replaceToggle?: boolean
-  onClick: () => void
-  children: ReactNode
-}
-
-/**
- * An icon button of the panel: 24 by 24 pixels, a name and a tooltip, and a
- * pressed state that has a surface and a border and not only a color.
- */
-function PanelButton({
-  label,
-  shortcut,
-  platform,
-  pressed,
-  expanded,
-  replaceToggle,
-  onClick,
-  children,
-}: PanelButtonProps) {
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <button
-            type="button"
-            aria-label={label}
-            aria-pressed={pressed}
-            aria-expanded={expanded}
-            data-replace-toggle={replaceToggle ? '' : undefined}
-            onClick={onClick}
-            className={cn(
-              'flex size-6 shrink-0 items-center justify-center rounded-md border border-transparent text-chrome-foreground outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring',
-              'aria-pressed:border-foreground aria-pressed:bg-selection aria-pressed:text-foreground',
-            )}
-          />
-        }
-      >
-        {children}
-      </TooltipTrigger>
-      <TooltipContent side="bottom">
-        {label}
-        {shortcut && <Shortcut keys={shortcut} platform={platform} />}
-      </TooltipContent>
-    </Tooltip>
-  )
-}
-
-const fieldClass =
-  'h-6 min-w-0 basis-24 flex-1 rounded-md bg-editor px-2 py-0 text-ui'
 
 /** The props of the search panel. */
 export interface SearchPanelViewProps {
@@ -200,11 +135,11 @@ export function SearchPanelView({
       >
         <div className="flex flex-wrap items-center gap-1">
           {!readOnly && (
-            <PanelButton
+            <FindButton
               label="Show replace"
               platform={platform}
-              expanded={replaceOpen}
-              replaceToggle
+              aria-expanded={replaceOpen}
+              data-replace-toggle=""
               onClick={() => onReplaceOpen(!replaceOpen)}
             >
               {replaceOpen ? (
@@ -212,7 +147,7 @@ export function SearchPanelView({
               ) : (
                 <ChevronRight className="size-icon" aria-hidden />
               )}
-            </PanelButton>
+            </FindButton>
           )}
           <Input
             name="search"
@@ -222,7 +157,7 @@ export function SearchPanelView({
             aria-invalid={error ? true : undefined}
             aria-describedby={error ? errorId : undefined}
             value={search}
-            className={fieldClass}
+            className={findFieldClass}
             onChange={(event) => {
               setSearch(event.target.value)
               commit({ search: event.target.value })
@@ -241,55 +176,55 @@ export function SearchPanelView({
           >
             {text}
           </span>
-          <PanelButton
+          <FindButton
             label="Previous match"
             shortcut="shift+Enter"
             platform={platform}
             onClick={() => findPrevious(view)}
           >
             <ChevronUp className="size-icon" aria-hidden />
-          </PanelButton>
-          <PanelButton
+          </FindButton>
+          <FindButton
             label="Next match"
             shortcut="Enter"
             platform={platform}
             onClick={() => findNext(view)}
           >
             <ChevronDown className="size-icon" aria-hidden />
-          </PanelButton>
-          <PanelButton
+          </FindButton>
+          <FindButton
             label="Match case"
             platform={platform}
             pressed={query.caseSensitive}
             onClick={() => commit({ caseSensitive: !query.caseSensitive })}
           >
             <CaseSensitive className="size-icon" aria-hidden />
-          </PanelButton>
-          <PanelButton
+          </FindButton>
+          <FindButton
             label="Whole word"
             platform={platform}
             pressed={query.wholeWord}
             onClick={() => commit({ wholeWord: !query.wholeWord })}
           >
             <WholeWord className="size-icon" aria-hidden />
-          </PanelButton>
-          <PanelButton
+          </FindButton>
+          <FindButton
             label="Regular expression"
             platform={platform}
             pressed={query.regexp}
             onClick={() => commit({ regexp: !query.regexp })}
           >
             <Regex className="size-icon" aria-hidden />
-          </PanelButton>
+          </FindButton>
           <span className="ml-auto" />
-          <PanelButton
+          <FindButton
             label="Close"
             shortcut="Escape"
             platform={platform}
             onClick={() => closeSearchPanel(view)}
           >
             <X className="size-icon" aria-hidden />
-          </PanelButton>
+          </FindButton>
         </div>
         {showReplace && (
           <div
@@ -301,27 +236,27 @@ export function SearchPanelView({
               aria-label="Replace"
               placeholder="Replace"
               value={replace}
-              className={fieldClass}
+              className={findFieldClass}
               onChange={(event) => {
                 setReplace(event.target.value)
                 commit({ replace: event.target.value })
               }}
             />
-            <PanelButton
+            <FindButton
               label="Replace"
               shortcut="Enter"
               platform={platform}
               onClick={() => replaceNext(view)}
             >
               <Replace className="size-icon" aria-hidden />
-            </PanelButton>
-            <PanelButton
+            </FindButton>
+            <FindButton
               label="Replace all"
               platform={platform}
               onClick={() => replaceAll(view)}
             >
               <ReplaceAll className="size-icon" aria-hidden />
-            </PanelButton>
+            </FindButton>
           </div>
         )}
       </div>

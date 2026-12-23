@@ -130,6 +130,7 @@
         "e2e/editor-commands.spec.ts",
         "e2e/terminal-clear.spec.ts",
         "e2e/menu-bar.spec.ts",
+        "e2e/terminal-find.spec.ts",
         "e2e/terminal-paste-rules.spec.ts",
         "e2e/workbench.spec.ts",
         "e2e/zoom.spec.ts"
@@ -154,6 +155,13 @@
         "e2e/edit-menu.spec.ts",
         "e2e/line-blame.spec.ts"
       ]
+    },
+    {
+      "sources": [
+        "src/pages/workbench/ui/find/**",
+        "src/pages/workbench/model/match-count.ts"
+      ],
+      "specs": ["e2e/editor*.spec.ts", "e2e/terminal-find.spec.ts"]
     },
     {
       "sources": ["src/shared/editor/**"],
@@ -320,6 +328,7 @@
       "specs": [
         "e2e/command-palette.spec.ts",
         "e2e/edit-menu.spec.ts",
+        "e2e/terminal-find.spec.ts",
         "e2e/zoom.spec.ts"
       ]
     },
