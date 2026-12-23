@@ -157,6 +157,7 @@ enum Command {
     Ack(String),
     Listen,
     ContinueListen(Uuid),
+    CheckExit,
     /// End the run after `/clear` and offer its mailbox to the next
     /// conversation in the same terminal.
     Clear,
@@ -182,6 +183,8 @@ enum Response {
     Data(Value),
     Notice,
     Ended,
+    Verify,
+    Confirmed,
     Queue(Uuid),
     Withdraw(Uuid),
     // The owner finished handling the preceding Withdraw on this socket.
@@ -227,6 +230,11 @@ struct Receipt {
 // A slow listener can coalesce consecutive changes in the watch channel.
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct Signal {
+    // Only the owner interprets a hook end. A new registration supersedes it.
+    #[serde(default)]
+    checks: u64,
+    #[serde(default)]
+    confirmed: u64,
     #[serde(default)]
     held: bool,
     batch: Option<Uuid>,
@@ -239,6 +247,16 @@ struct Signal {
 }
 
 impl Signal {
+    fn confirm(sender: &watch::Sender<Self>) {
+        sender.send_if_modified(|signal| {
+            if signal.confirmed == signal.checks {
+                return false;
+            }
+            signal.confirmed = signal.checks;
+            true
+        });
+    }
+
     fn drain(&mut self) -> Option<watch::Receiver<()>> {
         self.batch = None;
         if self.held {
@@ -439,6 +457,7 @@ impl Mail {
                 member.continues = monitor_key;
                 self.claude_runs.notify_waiters();
             }
+            Signal::confirm(&member.signal);
             return Ok((id, None, local.map(|_| self.credentials.after(Ok(())))));
         }
         let (credential, written) = local
@@ -604,7 +623,7 @@ impl Mail {
         else {
             return match command {
                 None => Ok(self.unregistered()),
-                Some(Command::Clear) => Ok(Answer::Once(Value::Null)),
+                Some(Command::Clear | Command::CheckExit) => Ok(Answer::Once(Value::Null)),
                 Some(_) => Err("No registered run for this conversation."),
             };
         };
@@ -764,6 +783,10 @@ impl Mail {
             }
             Command::Listen | Command::ContinueListen(_) => {
                 return Ok(Answer::Listen(member.signal.subscribe()));
+            }
+            Command::CheckExit => {
+                member.signal.send_modify(|s| s.checks += 1);
+                Value::Null
             }
             Command::Clear => {
                 let offer = resume::Handoff::new(member.origin.as_ref(), caller);
@@ -1047,8 +1070,26 @@ async fn stream_events<S: AsyncRead + AsyncWrite + Unpin>(
     owner: bool,
     mut delivered: Option<Uuid>,
 ) -> Option<Uuid> {
+    let mut seen_checks = 0;
+    let mut seen_confirmed = 0;
     loop {
         let signal = rx.borrow_and_update().clone();
+        if owner {
+            // A registration can supersede a check before this task wakes.
+            // Send that confirmation before any newer outstanding check.
+            if signal.confirmed != seen_confirmed {
+                seen_confirmed = signal.confirmed;
+                if !write(ws, Response::Confirmed).await {
+                    return delivered;
+                }
+            }
+            if signal.checks != seen_checks {
+                seen_checks = signal.checks;
+                if seen_checks > seen_confirmed && !write(ws, Response::Verify).await {
+                    return delivered;
+                }
+            }
+        }
         let wanted = if signal.held {
             // The Codex owner withdraws an outstanding notice. A listener
             // keeps its cursor so an already seen batch stays quiet.

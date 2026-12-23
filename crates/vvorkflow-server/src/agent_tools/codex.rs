@@ -1,11 +1,16 @@
-//! Short-lived, local Codex app-server requests. Never start a conversation,
+//! Local Codex app-server requests. Never start a conversation,
 //! forward a provider error or put provider output in a log.
+use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::{path::Path, process::Stdio, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
-    process::{Child, ChildStdout, Command},
+    process::{Child, ChildStdin, ChildStdout, Command},
     time::timeout,
+};
+use tokio_tungstenite::{
+    WebSocketStream,
+    tungstenite::{Message, protocol::WebSocketConfig},
 };
 
 #[derive(Debug)]
@@ -18,16 +23,23 @@ type Result<T> = std::result::Result<T, Error>;
 
 // Even initializing an app server can upgrade a Git marketplace and
 // delete a cached plugin that a running session still needs for hooks.
-// Disable plugins only for the usage and queue helpers.
+// Disable plugins for usage, liveness and queue helpers.
 pub(crate) fn command(program: &Path, subcommand: &str) -> Command {
     let mut command = super::background(program);
     command.args(["--disable", "plugins", subcommand]);
     command
 }
 
+// The proxy copies bytes between stdio and the daemon control socket.
+// It needs a WebSocket handshake, unlike the JSON lines of a private server.
+enum Transport {
+    Lines(BufReader<ChildStdout>),
+    Proxy(Box<WebSocketStream<tokio::io::Join<ChildStdout, ChildStdin>>>),
+}
+
 pub(crate) struct Server {
     child: Child,
-    output: BufReader<ChildStdout>,
+    transport: Transport,
     sequence: u32,
 }
 
@@ -43,9 +55,41 @@ impl Server {
             .stdout(Stdio::piped())
             .spawn()
             .map_err(|_| Error::Failed)?;
-        let mut server = Self {
-            output: BufReader::new(child.stdout.take().ok_or(Error::Failed)?),
+        let output = child.stdout.take().ok_or(Error::Failed)?;
+        Self::initialize(
             child,
+            Transport::Lines(BufReader::new(output)),
+            experimental,
+        )
+        .await
+    }
+
+    /// Attach only to an existing daemon. Never start a daemon or a thread.
+    pub(crate) async fn proxy(program: &Path) -> Result<Self> {
+        let mut child = command(program, "app-server")
+            .arg("proxy")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .map_err(|_| Error::Failed)?;
+        let pipes = tokio::io::join(
+            child.stdout.take().ok_or(Error::Failed)?,
+            child.stdin.take().ok_or(Error::Failed)?,
+        );
+        let config = WebSocketConfig::default()
+            .max_message_size(Some(1024 * 1024))
+            .max_frame_size(Some(1024 * 1024));
+        let (ws, _) =
+            tokio_tungstenite::client_async_with_config("ws://localhost/", pipes, Some(config))
+                .await
+                .map_err(|_| Error::Failed)?;
+        Self::initialize(child, Transport::Proxy(Box::new(ws)), true).await
+    }
+
+    async fn initialize(child: Child, transport: Transport, experimental: bool) -> Result<Self> {
+        let mut server = Self {
+            child,
+            transport,
             sequence: 0,
         };
         server
@@ -62,6 +106,12 @@ impl Server {
     }
 
     async fn send(&mut self, message: Value) -> Result<()> {
+        if let Transport::Proxy(ws) = &mut self.transport {
+            return ws
+                .send(Message::text(message.to_string()))
+                .await
+                .map_err(|_| Error::Failed);
+        }
         let mut bytes = message.to_string().into_bytes();
         bytes.push(b'\n');
         self.child
@@ -79,16 +129,7 @@ impl Server {
         self.send(json!({"id":id,"method":method,"params":params}))
             .await?;
         loop {
-            let mut bytes = Vec::new();
-            (&mut self.output)
-                .take(1024 * 1024)
-                .read_until(b'\n', &mut bytes)
-                .await
-                .map_err(|_| Error::Failed)?;
-            if bytes.last() != Some(&b'\n') {
-                return Err(Error::Failed);
-            }
-            let mut reply: Value = serde_json::from_slice(&bytes).map_err(|_| Error::Failed)?;
+            let mut reply = self.receive().await?;
             if reply["id"] != id || reply.get("method").is_some() {
                 continue;
             }
@@ -102,7 +143,37 @@ impl Server {
         }
     }
 
+    pub(crate) async fn receive(&mut self) -> Result<Value> {
+        match &mut self.transport {
+            Transport::Proxy(ws) => loop {
+                match ws.next().await {
+                    Some(Ok(Message::Text(text))) => {
+                        return serde_json::from_str(&text).map_err(|_| Error::Failed);
+                    }
+                    Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
+                    _ => return Err(Error::Failed),
+                }
+            },
+            Transport::Lines(output) => {
+                let mut bytes = Vec::new();
+                output
+                    .take(1024 * 1024)
+                    .read_until(b'\n', &mut bytes)
+                    .await
+                    .map_err(|_| Error::Failed)?;
+                if bytes.last() != Some(&b'\n') {
+                    return Err(Error::Failed);
+                }
+                serde_json::from_slice(&bytes).map_err(|_| Error::Failed)
+            }
+        }
+    }
+
     pub(crate) async fn close(mut self) {
+        if let Transport::Proxy(ws) = &mut self.transport {
+            let _ = timeout(Duration::from_millis(250), WebSocketStream::close(ws, None)).await;
+        }
+        drop(self.transport);
         self.child.stdin.take();
         let _ = timeout(Duration::from_millis(500), self.child.wait()).await;
     }

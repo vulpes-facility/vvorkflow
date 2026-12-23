@@ -1396,3 +1396,58 @@ async fn a_codex_hold_withdraws_an_existing_notice_and_requeues_once() {
     );
     task.abort();
 }
+
+#[tokio::test]
+async fn only_the_owner_checks_a_hook_end_and_explicit_unregister_still_ends_the_run() {
+    use tokio_tungstenite::tungstenite::protocol::Role;
+    let mail = Mail::default();
+    let (id, access @ (agent, key, native), rx) = mail.join("w".into(), Agent::Codex);
+    let (writer, reader) = tokio::io::duplex(1024);
+    let mut reader = WebSocketStream::from_raw_socket(reader, Role::Client, None).await;
+    let mut writer = WebSocketStream::from_raw_socket(writer, Role::Server, None).await;
+    let task = tokio::spawn(async move { events(&mut writer, rx, true).await });
+    let expected = |event| Message::text(serde_json::to_string(&event).unwrap());
+    for registration in [true, false] {
+        // A second daemon can end before the next turn confirms the first
+        // recovery. Both end hooks must reach the registration socket.
+        for _ in 0..2 {
+            data(&mail, access, Command::CheckExit);
+            assert_eq!(
+                timeout(Duration::from_secs(2), reader.next())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap(),
+                expected(Response::Verify)
+            );
+        }
+        assert_eq!(data(&mail, access, Command::Whoami)["id"], id.to_string());
+        if registration {
+            let (same, owner, _) = mail
+                .register(
+                    "w".into(),
+                    agent,
+                    (Uuid::new_v4(), native),
+                    None,
+                    None,
+                    None,
+                )
+                .unwrap();
+            assert_eq!(id, same);
+            assert!(owner.is_none());
+        } else {
+            mail.codex(key, native, Uuid::new_v4(), codex::Event::Start);
+        }
+        assert_eq!(
+            reader.next().await.unwrap().unwrap(),
+            expected(Response::Confirmed)
+        );
+    }
+    data(&mail, access, Command::CheckExit);
+    mail.plugin(agent, key, native, None, None).unwrap();
+    assert!(mail.call(access, Command::Whoami).is_err());
+    timeout(Duration::from_secs(2), task)
+        .await
+        .unwrap()
+        .unwrap();
+}
