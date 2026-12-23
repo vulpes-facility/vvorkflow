@@ -98,7 +98,8 @@
       "specs": [
         "e2e/terminal*.spec.ts",
         "e2e/android.spec.ts",
-        "e2e/os-drop.spec.ts"
+        "e2e/os-drop.spec.ts",
+        "e2e/zoom.spec.ts"
       ]
     },
     {
@@ -111,7 +112,8 @@
       "specs": [
         "e2e/terminal*.spec.ts",
         "e2e/os-drop.spec.ts",
-        "e2e/tab-menu.spec.ts"
+        "e2e/tab-menu.spec.ts",
+        "e2e/zoom.spec.ts"
       ]
     },
     {
@@ -130,6 +132,10 @@
         "e2e/terminal-paste-rules.spec.ts",
         "e2e/workbench.spec.ts"
       ]
+    },
+    {
+      "sources": ["src/pages/workbench/model/zoom.ts"],
+      "specs": ["e2e/zoom.spec.ts"]
     },
     {
       "sources": [
