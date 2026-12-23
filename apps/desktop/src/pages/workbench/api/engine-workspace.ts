@@ -293,8 +293,9 @@ export function useEngineWorkspace(
     if (typeof path === 'string') await openPath(path)
   }
 
-  async function addProject() {
-    const folder = await open({ directory: true })
+  /** Adds `picked`, or a folder that the user picks, to the workspace. */
+  async function addProject(picked?: string) {
+    const folder = picked ?? (await open({ directory: true }))
     if (typeof folder !== 'string') return
     const now = current?.workspace
     if (!now) return openPath(folder)
@@ -432,6 +433,7 @@ export function useEngineWorkspace(
         openFolder: () => void openFromDialog(true),
         openWorkspace: () => void openFromDialog(false),
         addProject: () => void addProject(),
+        addFolder: addProject,
         removeProject: current?.workspace.file ? removeProject : undefined,
         writeSettings: current?.workspace.file ? writeSettings : undefined,
         saveState,
@@ -448,6 +450,7 @@ export function useEngineWorkspace(
         openFolder: undefined,
         openWorkspace: undefined,
         addProject: undefined,
+        addFolder: undefined,
         removeProject: undefined,
         writeSettings: undefined,
         saveState,

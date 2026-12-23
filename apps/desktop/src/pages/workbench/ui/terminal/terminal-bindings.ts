@@ -5,6 +5,7 @@ import { legacyKeys } from '@/shared/ui'
 import { localKey } from '../../model/command-input'
 import { controlKey, terminalKeyTarget } from '../../model/terminal-keys'
 import { orderedPaste, type Send } from './ordered-paste'
+import { pastePathsEvent } from '../../model/os-drop'
 
 function copy(terminal: Terminal, clear: boolean) {
   const text = terminal.getSelection()
@@ -89,6 +90,16 @@ export function terminalBindings(
       signal,
       send,
       commit,
+    )
+    // A drop of files from the system pastes their paths, in the order of
+    // the other pastes.
+    terminal.element?.closest('[data-drop-zone]')?.addEventListener(
+      pastePathsEvent,
+      (event) => {
+        const { detail } = event as CustomEvent<string>
+        paste(async () => detail)
+      },
+      { signal },
     )
     function pasteSelection() {
       if (platform === 'linux') {

@@ -76,6 +76,13 @@ const viewItems: ItemSource[] = [
   { command: 'go-back' },
   { command: 'go-forward' },
   'separator',
+  { command: 'split-editor-right' },
+  { command: 'split-editor-down' },
+  { command: 'split-editor-left' },
+  { command: 'split-editor-up' },
+  { command: 'focus-next-group' },
+  { command: 'focus-previous-group' },
+  'separator',
   { command: 'engines' },
 ]
 

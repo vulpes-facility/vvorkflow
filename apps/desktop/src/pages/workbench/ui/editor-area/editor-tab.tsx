@@ -49,7 +49,15 @@ import { commandName } from '../../model/shortcuts'
 import { PageProps } from '../page-props'
 import type { Reveal } from '../editor/reveal'
 import { focusContentOnPress } from './focus-tab'
-import { closeTabs, isPinned, keepTab, togglePin } from './tabs'
+import {
+  canSplit,
+  closeTabs,
+  isPinned,
+  keepTab,
+  splitTab,
+  togglePin,
+} from './tabs'
+import { JournalContext } from '../../model/workspace-journal'
 
 /** The parameters of an editor panel that its tab reads. */
 export interface EditorTabParams {
@@ -529,13 +537,14 @@ function TabMenuItems({
   const { openChanges, openPreview, copyPath, revealInExplorer, revealInOs } =
     useContext(TabActions)
   const platform = useContext(PageProps)?.platform ?? 'linux'
+  const journal = useContext(JournalContext)
   const { worktree, path } = params
   const file = tabFile(params)
   const markdown = path !== undefined && isMarkdown(path)
   const groups = editor.groups
   const index = groups.indexOf(api.group)
   const panel = editor.getPanel(api.id)
-  const siblings = api.group.panels.filter((other) => other.api !== api)
+  const split = !!panel && canSplit(panel)
   const next = groups[index + 1]
   const previous = groups[index - 1]
   // A batch close shows when it closes another tab than this one, which
@@ -598,10 +607,13 @@ function TabMenuItems({
       {closeScope('right')}
       {closeScope('saved')}
       {closeScope('all')}
-      {(siblings.length > 0 || next || previous) && <ContextMenuSeparator />}
-      {siblings.length > 0 && (
+      {(split || next || previous) && <ContextMenuSeparator />}
+      {split && (
         <ContextMenuItem
-          onClick={() => api.moveTo({ group: api.group, position: 'right' })}
+          onClick={() => {
+            if (panel)
+              splitTab(editor, panel, 'right', journal?.editor(panel.id))
+          }}
         >
           Split right
         </ContextMenuItem>

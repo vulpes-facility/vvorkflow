@@ -1,6 +1,7 @@
-import { redo, selectAll, undo } from '@codemirror/commands'
+import { selectAll } from '@codemirror/commands'
 import { EditorView } from '@codemirror/view'
 import type { EditAction } from '@/shared/api'
+import { redoDocument, undoDocument } from './editor/shared-document'
 
 function editor(target: Element) {
   const content = target.closest<HTMLElement>('.cm-content')
@@ -104,8 +105,8 @@ function edit(action: EditAction, target: Element | null) {
     return
   if (action === 'paste') {
     void paste(target, view).catch(() => {})
-  } else if (view && action === 'undo') undo(view)
-  else if (view && action === 'redo') redo(view)
+  } else if (view && action === 'undo') undoDocument(view)
+  else if (view && action === 'redo') redoDocument(view)
   else if (view && action === 'selectAll') selectAll(view)
   else document.execCommand(action)
 }

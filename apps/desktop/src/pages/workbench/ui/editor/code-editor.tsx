@@ -36,6 +36,7 @@ import { rememberEditor, type EditorMemory } from './remember-editor'
 import { keepScroll } from './keep-scroll'
 import { revealMatch, type Reveal } from './reveal'
 import { TextSession, type SaveText } from './text-session'
+import { EditorDocuments, shareDocument } from './shared-document'
 
 /** What the owner of an editor can ask of it. */
 export interface EditorHandle {
@@ -60,7 +61,11 @@ export interface CodeEditorProps {
   location?: Pick<BlameTarget, 'panel' | 'worktree'>
   blame?: BlameTarget
   language?: string
-  documentId?: string
+  /**
+   * The key of the document of the file (`documentKey`): the editors of one
+   * key show one text, and a Markdown preview of the file reads it.
+   */
+  documentKey?: string
   memory?: EditorMemory
   /** The path of the file, relative to its worktree, such as `src/app.ts`. Its name picks the language. */
   path: string
@@ -116,7 +121,7 @@ export function CodeEditor({
   version,
   memory,
   language: mode,
-  documentId,
+  documentKey,
   readOnly = false,
   platform,
   onDirtyChange,
@@ -135,6 +140,7 @@ export function CodeEditor({
   )
   const historyShortcut = historyKey ? formatShortcut(historyKey, platform) : ''
   const { documents, openChanges, review, navigation } = useContext(TabActions)
+  const hub = useContext(EditorDocuments)
   const [note, inspect] = useState<Attribution>()
   const initialMemory = useRef(memory)
   const { wordWrap, tabSize, whitespace } = useEditorSettings(
@@ -210,21 +216,38 @@ export function CodeEditor({
       parts.history,
       initialMemory.current,
     )
-
-    const publish =
-      documentId && documents && isMarkdown(first.path)
-        ? () => documents.publish(documentId, created.state.doc)
+    // The panes of the file show one text.
+    const shared =
+      hub && documentKey
+        ? shareDocument(
+            hub,
+            documentKey,
+            current,
+            () => view.current,
+            parts.history,
+          )
         : undefined
-    if (publish) {
-      publish()
+    if (shared)
+      created.dispatch({ effects: StateEffect.appendConfig.of(shared.relay) })
+    // The backup put the cursor on the disk text, and a new pane of a dirty
+    // file now has the longer text of the open panes: the cursor goes there.
+    const initial = initialMemory.current?.initial
+    if (shared && initial && !initial.draft) current.restore(created, initial)
+
+    // A Markdown preview of the file shows the text of its editors.
+    const release =
+      documentKey && documents && isMarkdown(first.path)
+        ? documents.hold(documentKey, created.state.doc)
+        : undefined
+    if (release && documentKey)
       created.dispatch({
         effects: StateEffect.appendConfig.of(
           EditorView.updateListener.of((update) => {
-            if (update.docChanged) publish()
+            if (update.docChanged)
+              documents?.publish(documentKey, update.state.doc)
           }),
         ),
       })
-    }
     // The scheme changes the class of the root: CodeMirror needs its flag.
     const scheme = new MutationObserver(() =>
       created.dispatch({
@@ -235,14 +258,15 @@ export function CodeEditor({
     const stopScroll = keepScroll(element, () => created.requestMeasure())
 
     return () => {
-      if (publish && documentId) documents?.publish(documentId)
+      release?.()
+      shared?.leave()
       forget?.()
       stopScroll()
       scheme.disconnect()
       created.destroy()
       view.current = null
     }
-  }, [documents, documentId, blameSlot, navigationSlot])
+  }, [documents, documentKey, hub, blameSlot, navigationSlot])
 
   const tree = location?.worktree
   const tab = location?.panel
@@ -286,7 +310,7 @@ export function CodeEditor({
     })
     visit(false)
     return () => active.dispose()
-  }, [navigationSlot, navigation, tab, tree, path, documents, documentId])
+  }, [navigationSlot, navigation, tab, tree, path, documents, documentKey])
 
   useEffect(() => {
     const target = view.current
@@ -320,7 +344,7 @@ export function CodeEditor({
     changes,
     openChanges,
     documents,
-    documentId,
+    documentKey,
     historyShortcut,
   ])
 

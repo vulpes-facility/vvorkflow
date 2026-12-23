@@ -43,6 +43,8 @@ interface SideBarProps {
   title: string
   /** Fixed actions at the right of the header. They are always visible. */
   actions?: React.ReactNode
+  /** The kind of drop of the system that the content takes (`os-drop.ts`). */
+  dropZone?: string
   children?: React.ReactNode
 }
 
@@ -66,6 +68,7 @@ export function SideBar({
   id,
   title,
   actions,
+  dropZone,
   children,
 }: SideBarProps) {
   const element = useRef<HTMLDivElement>(null)
@@ -108,6 +111,7 @@ export function SideBar({
           tabIndex={contentFocusable ? 0 : undefined}
           aria-label={`${title} content`}
           role="region"
+          data-drop-zone={dropZone}
           className="min-h-0 flex-1 overflow-auto outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
         >
           {children}

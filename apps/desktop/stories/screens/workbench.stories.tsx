@@ -65,6 +65,7 @@ import {
   otherTerminals,
   pinnedTabs,
   recentWorkspaces,
+  splitFile,
   removeProject,
   sampleLayers,
   workspaceEngines,
@@ -432,6 +433,25 @@ export const Files: Story = {
     )
   },
 }
+
+/**
+ * Files that the user drags from the system over the editor area: the
+ * highlight of the zone, with the action of the drop, covers the layout and
+ * never moves it. The screen capture sends the drag (`window.dragFiles`).
+ */
+export const FileDrop: Story = { ...Files }
+
+/** The same drag in the light theme. */
+export const FileDropLight: Story = {
+  ...Files,
+  globals: { colorScheme: 'light' },
+}
+
+/** The drag over a folder of the Explorer, which copies into it. */
+export const FileDropRow: Story = { ...Files }
+
+/** The question before the copy of a drop into a folder of the Explorer. */
+export const FileDropCopy: Story = { ...Files }
 
 /**
  * The Search view with the matches of a query, which the screen capture
@@ -1341,6 +1361,26 @@ export const PinnedTabsMenu: Story = { ...PinnedTabs }
 
 /** The same tabs at 320 px. */
 export const PinnedTabsReflow320: Story = { ...PinnedTabs }
+
+/**
+ * One file in two groups, after Split editor right: both panes show one text,
+ * and each keeps its own cursor and scroll position.
+ */
+export const SplitFile: Story = {
+  args: {
+    repositories: fileRepositories,
+    expandedPaths,
+    terminals: [],
+    onOpenSettings: undefined,
+  },
+  render: (args) => <TabsWorkbench {...args} tabs={splitFile} />,
+}
+
+/** The same panes in the light theme. */
+export const SplitFileLight: Story = {
+  ...SplitFile,
+  globals: { colorScheme: 'light' },
+}
 
 /**
  * A notice in the status bar: a problem with the workspace file, with its

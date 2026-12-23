@@ -7,10 +7,15 @@ export {
 } from './workspace-watch'
 export {
   currentWindowControls,
+  importDroppedEntries,
+  inspectDroppedPaths,
   isTauri,
   onWorkspaceClaims,
   readTerminalSelection,
   setWindowTitle,
+  watchFileDrop,
+  type DroppedPath,
+  type SystemFileDrag,
   type WindowControls,
 } from './window'
 export {
