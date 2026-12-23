@@ -8,7 +8,7 @@ import { errorText } from '../lib/error-text'
 const types = protocol.shape
 
 /** The protocol version of this client, which `hello` sends to the engine. */
-export const PROTOCOL_VERSION = 16
+export const PROTOCOL_VERSION = 17
 
 /**
  * The params and the value of each method of the engine. The generator types
@@ -268,6 +268,17 @@ const appSettings = z.object({
   colorTheme: z.enum(['system', 'light', 'dark']),
   stopEngineWhenIdle: z.boolean().optional(),
   previewTabs: z.boolean().optional(),
+  editorFontFamily: z.string().nullish(),
+  editorFontSize: z.number().nullish(),
+  editorLineHeight: z.number().nullish(),
+  editorWordWrap: z.boolean().optional(),
+  editorTabSize: z.number().nullish(),
+  editorWhitespace: z.enum(['none', 'selection', 'trailing', 'all']).optional(),
+  terminalFontFamily: z.string().nullish(),
+  terminalFontSize: z.number().nullish(),
+  terminalLineHeight: z.number().nullish(),
+  terminalScrollback: z.number().nullish(),
+  terminalCursorStyle: z.enum(['block', 'bar', 'underline']).optional(),
   terminalScreenReader: z.boolean(),
   terminalProfile: z.string().nullable(),
   externalTerminal: z.string().nullable(),

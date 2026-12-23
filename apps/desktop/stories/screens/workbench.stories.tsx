@@ -928,6 +928,9 @@ export const SettingsTab: Story = {
  * The Settings tab of a workspace file with two projects: the terminal
  * profile has a control for the app, the workspace, and each project.
  */
+export const SettingsEditor: Story = { ...SettingsTab }
+export const SettingsTerminal: Story = { ...SettingsTab }
+
 export const SettingsLayers: Story = {
   args: { onOpenSettings: undefined },
   render: function Render(args) {
