@@ -35,8 +35,8 @@ async function* searchWorktrees(
 
 /**
  * The text search of the worktrees of a workspace on the PC `source`: each
- * page adds its matches as it comes. A query that no view shows any more,
- * such as after a new query or Back, stops its search at once, and its
+ * page adds its matches as it comes. A search that no view shows any more,
+ * such as after a new search or Back, stops at once on the PC, and its
  * matches go.
  */
 export const textSearch = (
@@ -44,9 +44,11 @@ export const textSearch = (
   worktrees: string[],
   query: string,
   flags: SearchFlags,
+  /** The count of the searches that the user asked for: each one searches again. */
+  run: number,
 ) =>
   queryOptions({
-    queryKey: ['pc', source, 'search', worktrees, query, flags],
+    queryKey: ['pc', source, 'search', worktrees, query, flags, run],
     queryFn: streamedQuery({
       streamFn: ({ signal }) =>
         searchWorktrees(worktrees, query, flags, signal),

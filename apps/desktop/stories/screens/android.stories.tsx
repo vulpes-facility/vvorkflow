@@ -107,7 +107,7 @@ export const Search: Story = {
     )
     await userEvent.type(
       await canvas.findByRole('searchbox', { name: 'Text to find' }),
-      'RETRY_DELAY_MS',
+      'RETRY_DELAY_MS{Enter}',
     )
     await canvas.findByText('3 results in 2 files.')
   },

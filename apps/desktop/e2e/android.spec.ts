@@ -500,13 +500,24 @@ async function openSearch(page: Page) {
   await page.getByRole('button', { name: 'Search', exact: true }).click()
   await expect(searchbox(page)).toBeFocused()
 }
+/** Types `text` and presses Enter, as the Search key of a soft keyboard. */
+async function searchFor(page: Page, text: string) {
+  await searchbox(page).fill(text)
+  await searchbox(page).press('Enter')
+}
 
 test('Search finds a text page by page, opens a match at its line, and Back goes to the matches', async ({
   page,
 }) => {
   await openSearch(page)
-  await searchbox(page).fill('RETRY_DELAY_MS')
   const status = page.getByRole('status')
+  // Typing does not search: a search of a large workspace takes the PC
+  // seconds, so it starts on Enter.
+  await searchbox(page).fill('RETRY_DELAY_MS')
+  await page.waitForTimeout(500)
+  expect(await page.evaluate(() => window.phoneLink!.textSearches)).toEqual([])
+  await expect(status).toHaveText('')
+  await searchbox(page).press('Enter')
   await expect(status).toHaveText('3 results in 2 files.')
   const results = page.getByRole('list', { name: 'Results' })
   // Each file of a page comes under its name, in the order of the engine.
@@ -561,27 +572,33 @@ test('Search takes the case, whole words and regular expressions, and Clear empt
   await openSearch(page)
   const status = page.getByRole('status')
   const toggle = (name: string) => page.getByRole('button', { name })
-  await searchbox(page).fill('retry_delay_ms')
+  // A toggle runs the query again only after a search.
+  await toggle('Match case').click()
+  await toggle('Match case').click()
+  await searchFor(page, 'retry_delay_ms')
   await expect(status).toHaveText('3 results in 2 files.')
+  expect(await page.evaluate(() => window.phoneLink!.textSearches)).toEqual([
+    'retry_delay_ms',
+  ])
   await toggle('Match case').click()
   await expect(toggle('Match case')).toHaveAttribute('aria-pressed', 'true')
   await expect(status).toHaveText('No results.')
   await toggle('Match case').click()
   await expect(status).toHaveText('3 results in 2 files.')
 
-  await searchbox(page).fill('MAX')
+  await searchFor(page, 'MAX')
   await expect(status).toHaveText('2 results in 1 file.')
   await toggle('Match whole word').click()
   await expect(status).toHaveText('No results.')
   await toggle('Match whole word').click()
 
   await toggle('Use regular expression').click()
-  await searchbox(page).fill('MAX_\\w+ \\* 2')
+  await searchFor(page, 'MAX_\\w+ \\* 2')
   await expect(status).toHaveText('No results.')
-  await searchbox(page).fill('RETRY_\\w+ \\* 2')
+  await searchFor(page, 'RETRY_\\w+ \\* 2')
   await expect(status).toHaveText('1 result in 1 file.')
   // The PC refuses an expression that is not valid, with the reason.
-  await searchbox(page).fill('RETRY_(')
+  await searchFor(page, 'RETRY_(')
   await expect(
     page.getByText('The query is not a valid expression: RETRY_('),
   ).toBeVisible()
@@ -594,7 +611,7 @@ test('Search takes the case, whole words and regular expressions, and Clear empt
   ).toHaveCount(0)
 })
 
-test('Search asks only for whole Korean syllables', async ({
+test('Search takes the Korean text that the IME commits, on Enter', async ({
   page,
   browserName,
 }) => {
@@ -609,15 +626,14 @@ test('Search asks only for whole Korean syllables', async ({
       selectionStart: text.length,
       selectionEnd: text.length,
     })
-  // The syllables stay open longer than the pause before a search.
-  const pause = () =>
-    page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 400)))
-  for (const step of ['ㄱ', '기', '긷', '기다']) {
-    await compose(step)
-    await pause()
-  }
+  for (const step of ['ㄱ', '기', '긷', '기다']) await compose(step)
+  // An Enter while the IME composes belongs to the IME.
+  await page.keyboard.press('Enter')
   await client.send('Input.insertText', { text: '기다' })
   await expect(searchbox(page)).toHaveValue('기다')
+  expect(await page.evaluate(() => window.phoneLink!.textSearches)).toEqual([])
+  // The Search key of Gboard commits the word, and then gives the Enter.
+  await page.keyboard.press('Enter')
   await expect(page.getByRole('status')).toHaveText('1 result in 1 file.')
   await expect(
     page.getByRole('button', { name: /^한국어-안내\.md, line 3\b/ }),
@@ -627,24 +643,24 @@ test('Search asks only for whole Korean syllables', async ({
   ])
 })
 
-test('a new query and Back stop the search on the PC while its page waits', async ({
+test('a new search and Back stop the search on the PC while its page waits', async ({
   page,
 }) => {
   await openSearch(page)
   await page.evaluate(() => (window.phoneLink!.holdMore = true))
-  await searchbox(page).fill('RETRY_DELAY_MS')
+  await searchFor(page, 'RETRY_DELAY_MS')
   const results = page.getByRole('list', { name: 'Results' })
   // The first page shows while the next one waits.
   await expect(results.getByRole('button')).toHaveCount(1)
   await expect(page.getByRole('status')).toHaveText('Searching…')
   const cancels = () => page.evaluate(() => window.phoneLink!.cancels)
   expect(await cancels()).toEqual([])
-  await searchbox(page).fill('MAX_ATTEMPTS')
+  await searchFor(page, 'MAX_ATTEMPTS')
   await expect.poll(cancels).toEqual([1])
   await expect(
     results.getByRole('button', { name: /MAX_ATTEMPTS/ }).first(),
   ).toBeVisible()
-  await searchbox(page).fill('RETRY_DELAY_MS')
+  await searchFor(page, 'RETRY_DELAY_MS')
   await expect(results.getByRole('button')).toHaveCount(1)
   await page.evaluate(() => window.phoneLink!.back())
   await expect(searchbox(page)).toHaveCount(0)

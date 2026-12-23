@@ -96,7 +96,9 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
   The input and the control keep their places, and the state of the list shows in the list.
 - **Search** in the top bar of the files finds a text in the files of the workspace, read-only, with the requests and the pages of the Search view of the desktop ([Tools](tools.md#search), rule 1).\
   It has **Match case**, **Match whole word** and **Use regular expression**, and the worktree control of Quick Open, but no replacement and no filters of files.\
-  The query takes the text of the input after the IME commits it, as in Quick Open, and a search starts 300 ms after the last change, because each new search stops the search before it on the PC.\
+  A search of a large workspace takes the processor of the PC for seconds, so a search starts on Enter or on the Search key of the soft keyboard, as on the desktop, and not while the user types; each Enter searches again.\
+  An Enter that the IME takes ends its composition and does not search, and the Search key of a keyboard such as Gboard commits the word and then searches, so a Korean syllable counts only when it is whole.\
+  After a search, a toggle or the worktree control runs the query again.\
   The matches of each file come under its name as each page comes, and a status of one height tells the state, so the matches do not move.\
   A press on a match opens the file at the line and the column of the match, in the middle of the editor, without the focus, so the soft keyboard stays closed.\
   Back from that file goes to the matches as they were, and Back from the matches goes to the files.\

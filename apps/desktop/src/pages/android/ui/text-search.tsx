@@ -5,7 +5,7 @@ import {
   childPath,
   cn,
   displayPath,
-  useSettledValue,
+  localKey,
   useVirtualRows,
 } from '@/shared/lib'
 import {
@@ -19,12 +19,6 @@ import { textSearch, type SearchFlags } from '../api/search'
 import type { Checkout } from '../api/workspace'
 import { Failure, IconAction, TopBar, WorktreeSelect } from './controls'
 import type { Place } from './file-editor'
-
-/**
- * The pause in typing before a search starts, in milliseconds: each new
- * search stops the search before it on the PC.
- */
-const SEARCH_PAUSE = 300
 
 type Row =
   | { kind: 'file'; id: string; file: SearchFile }
@@ -56,10 +50,11 @@ export function TextSearch({
   back: () => void
 }) {
   const [text, setText] = useState('')
-  // The query takes the text only after the IME commits it, so a Korean
-  // syllable counts once it is whole, and never as its jamo.
-  const [query, setQuery] = useState('')
-  const settled = useSettledValue(query, SEARCH_PAUSE)
+  // A search of a large workspace takes the PC seconds, so it starts on
+  // Enter, as on the desktop, and each Enter searches again. The count
+  // tells one Enter from the next.
+  const [run, setRun] = useState({ query: '', count: 0 })
+  const { query } = run
   const [flags, setFlags] = useState<SearchFlags>({
     matchCase: false,
     wholeWord: false,
@@ -74,8 +69,8 @@ export function TextSearch({
     .map((tree) => tree.worktree)
     .filter((worktree) => !chosen || worktree === chosen)
   const search = useQuery({
-    ...textSearch(source, worktrees, settled, flags),
-    enabled: !!settled && !offline,
+    ...textSearch(source, worktrees, query, flags, run.count),
+    enabled: !!query && !offline,
   })
   const files = search.data?.files ?? []
   const rows: Row[] = files.flatMap((file) => {
@@ -96,7 +91,7 @@ export function TextSearch({
     fallback: 48,
   })
   const state =
-    !settled || offline || search.error
+    !query || offline || search.error
       ? 'idle'
       : search.fetchStatus === 'fetching'
         ? 'searching'
@@ -127,12 +122,16 @@ export function TextSearch({
           placeholder="Find text in the files"
           className="h-12 min-w-0 flex-1 px-3 text-lg"
           value={text}
-          onChange={(event) => {
-            setText(event.target.value)
-            if (!(event.nativeEvent as InputEvent).isComposing)
-              setQuery(event.target.value)
+          onChange={(event) => setText(event.target.value)}
+          onKeyDown={(event) => {
+            // An Enter that the IME takes ends its composition and does not
+            // search. The Search key of a soft keyboard, such as Gboard,
+            // commits the word and then gives the Enter.
+            if (event.key !== 'Enter' || !localKey(event.nativeEvent)) return
+            event.preventDefault()
+            const next = event.currentTarget.value
+            setRun((current) => ({ query: next, count: current.count + 1 }))
           }}
-          onCompositionEnd={(event) => setQuery(event.currentTarget.value)}
           autoCorrect="off"
           autoCapitalize="none"
           spellCheck={false}
@@ -143,7 +142,7 @@ export function TextSearch({
           icon={X}
           action={() => {
             setText('')
-            setQuery('')
+            setRun((current) => ({ ...current, query: '' }))
           }}
           disabled={!text}
         />
