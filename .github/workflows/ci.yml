@@ -25,6 +25,7 @@ jobs:
       actions: read
     outputs:
       mode: ${{ steps.select.outputs.mode }}
+      specs: ${{ steps.select.outputs.specs }}
     runs-on: ubuntu-24.04
     steps:
       - name: Keep feature work on develop
@@ -299,16 +300,15 @@ jobs:
 
   # The Playwright tests of the screen stories: WCAG 2.2 AA, the target sizes,
   # and the user flows, in Chromium and WebKit. They need no Rust. On develop
-  # only the tests that the change touches run (docs/conventions/git.md).
+  # only the specs that the change reaches run: the changed specs and the
+  # specs of apps/desktop/e2e/spec-map.json for the changed sources, or every
+  # spec for a change that the map does not place (docs/conventions/git.md).
   screens:
     needs: plan
-    if: needs.plan.outputs.mode == 'full' || needs.plan.outputs.mode == 'changed'
+    if: needs.plan.outputs.mode == 'full' || (needs.plan.outputs.mode == 'changed' && needs.plan.outputs.specs != '')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # Playwright compares the change with its base in the history.
-          fetch-depth: ${{ needs.plan.outputs.mode == 'changed' && '0' || '1' }}
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
@@ -319,13 +319,14 @@ jobs:
 
       - name: Run the Playwright tests
         env:
-          MODE: ${{ needs.plan.outputs.mode }}
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          SPECS: ${{ needs.plan.outputs.specs }}
         run: |
-          if [ "$MODE" = changed ]; then
-            pnpm --filter @vvorkflow/desktop screens --only-changed="$BASE" --pass-with-no-tests
-          else
+          if [ "$SPECS" = full ]; then
             pnpm --filter @vvorkflow/desktop screens
+          else
+            # The specs are paths without spaces, one argument each.
+            # shellcheck disable=SC2086
+            pnpm --filter @vvorkflow/desktop screens $SPECS
           fi
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

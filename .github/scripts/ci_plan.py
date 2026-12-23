@@ -15,6 +15,10 @@ VERSION_FILES = {APP, MANIFEST, CHANGELOG}
 RELEASE_PLEASE = "release-please--branches--main--components--vvorkflow"
 JOBS = {"plan", "checks", "video", "app", "app-windows", "app-macos",
         "crates (macos-15)", "crates (windows-2025)", "screens"}
+DESKTOP = "apps/desktop/"
+# The browser specs that a change of a source reaches (docs/conventions/git.md).
+SPEC_MAP = DESKTOP + "e2e/spec-map.json"
+SPEC = re.compile(r"e2e/[^/]+\.spec\.ts")
 
 
 def git(*args):
@@ -104,6 +108,56 @@ def verified(head, tree, repo):
     return False
 
 
+def glob(pattern):
+    """A regular expression for a path glob: `*` within a folder, `**` across folders."""
+    parts = re.split(r"(\*\*/|\*\*|\*)", pattern)
+    wildcards = {"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*"}
+    return re.compile("".join(wildcards.get(part, re.escape(part)) for part in parts))
+
+
+def matches(path, patterns):
+    return any(glob(pattern).fullmatch(path) for pattern in patterns)
+
+
+def desktop_files():
+    return {path[len(DESKTOP):] for path in git("ls-files", "-z", DESKTOP).split("\0")[:-1]}
+
+
+def screen_specs(paths, spec_map=None, files=None):
+    """The browser specs of a change on develop: "full", or the sorted specs,
+    relative to apps/desktop, of the changed specs and of each entry of the
+    map whose sources match a changed file. Playwright follows the imports of
+    the specs, which reach only the helpers in `full` and the fixtures of the
+    map, so the map covers its `--only-changed` too."""
+    spec_map = spec_map or json.loads(Path(SPEC_MAP).read_text())
+    files = desktop_files() if files is None else files
+    specs = {path for path in files if SPEC.fullmatch(path)}
+    selected = set()
+    for path in sorted(paths):
+        if not path.startswith(DESKTOP):
+            continue
+        path = path[len(DESKTOP):]
+        if SPEC.fullmatch(path):
+            selected.update({path} & specs)
+            continue
+        if matches(path, spec_map["noBrowser"]):
+            continue
+        entries = [entry for entry in spec_map["entries"] if matches(path, entry["sources"])]
+        if not entries or matches(path, spec_map["full"]):
+            return "full"
+        for entry in entries:
+            selected.update(spec for spec in specs if matches(spec, entry["specs"]))
+    return sorted(selected)
+
+
+def changed(base):
+    return set(git("diff", "--name-only", "--no-renames", "-z", base, "HEAD").split("\0")[:-1])
+
+
+def base_of(event, is_pr):
+    return event["pull_request"]["base"]["sha"] if is_pr else event["before"]
+
+
 def select(paths, base, is_pr):
     if not paths:
         return "full"
@@ -124,12 +178,12 @@ def plan(event, is_pr, tree):
         return "metadata"
     target = (event["pull_request"]["base"]["ref"] if is_pr
               else event.get("ref", "").removeprefix("refs/heads/"))
-    base = event["pull_request"]["base"]["sha"] if is_pr else event["before"]
+    base = base_of(event, is_pr)
     if not base.strip("0"):
         # The first push of develop has no base to select the browser tests
         # from, so it runs every other job of the changed mode.
         return "native" if target == "develop" else "full"
-    paths = set(git("diff", "--name-only", "--no-renames", "-z", base, "HEAD").split("\0")[:-1])
+    paths = changed(base)
     mail_versions(paths, base)
     if is_pr and target == "main":
         # A release or a hotfix is the verification on all systems: it runs
@@ -141,7 +195,7 @@ def plan(event, is_pr, tree):
     mode = select(paths, base, is_pr)
     if target == "develop":
         # The integration branch never runs the full suite. The browser tests
-        # run only for the tests that the change touches.
+        # run only for the specs that the change reaches (`screen_specs`).
         return "changed" if mode == "full" else mode
     if mode != "full":
         return mode
@@ -164,7 +218,11 @@ def plan(event, is_pr, tree):
 if __name__ == "__main__":
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     tree = git("rev-parse", "HEAD^{tree}").strip()
-    mode = plan(event, os.environ["GITHUB_EVENT_NAME"] == "pull_request", tree)
-    print(f"CI plan: {mode} for tree {tree}")
+    is_pr = os.environ["GITHUB_EVENT_NAME"] == "pull_request"
+    mode = plan(event, is_pr, tree)
+    specs = ("full" if mode == "full" else
+             screen_specs(changed(base_of(event, is_pr))) if mode == "changed" else [])
+    specs = specs if specs == "full" else " ".join(specs)
+    print(f"CI plan: {mode} for tree {tree}, browser specs: {specs or 'none'}")
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-        print(f"mode={mode}\ntree={tree}", file=output)
+        print(f"mode={mode}\ntree={tree}\nspecs={specs}", file=output)

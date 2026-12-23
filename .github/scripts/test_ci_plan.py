@@ -1,4 +1,6 @@
 import json
+import posixpath
+import re
 import unittest
 from datetime import datetime, timezone
 from unittest.mock import patch
@@ -125,3 +127,79 @@ class SelectTests(unittest.TestCase):
         verified.assert_called_with("feature", "tree", "repo")
         git.side_effect = ["app.tsx\0", "main develop", "old"]
         self.assertEqual(ci.plan(push, False, "tree"), "full")
+
+
+class ScreenSpecTests(unittest.TestCase):
+    """The map of the browser specs stays complete and alive."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.map = json.loads(ci.Path(ci.SPEC_MAP).read_text())
+        cls.files = ci.desktop_files()
+        cls.specs = {path for path in cls.files if ci.SPEC.fullmatch(path)}
+        cls.globs = (cls.map["full"] + cls.map["noBrowser"] + cls.map["fullOnly"] +
+                     [g for entry in cls.map["entries"] for g in entry["sources"] + entry["specs"]])
+
+    def select(self, *paths):
+        return ci.screen_specs({ci.DESKTOP + path for path in paths}, self.map, self.files)
+
+    def test_every_spec_belongs_to_an_entry_or_runs_only_in_the_full_suite(self):
+        for spec in sorted(self.specs):
+            self.assertTrue(ci.matches(spec, self.map["fullOnly"]) or any(
+                ci.matches(spec, entry["specs"]) for entry in self.map["entries"]), spec)
+
+    def test_every_glob_matches_a_file(self):
+        for pattern in self.globs:
+            self.assertTrue(any(ci.glob(pattern).fullmatch(path) for path in self.files), pattern)
+
+    def test_the_full_suite_and_the_files_with_no_spec_share_no_file_with_an_entry(self):
+        for path in sorted(self.files):
+            if ci.matches(path, self.map["full"] + self.map["noBrowser"]):
+                self.assertFalse(any(ci.matches(path, entry["sources"])
+                                     for entry in self.map["entries"]), path)
+
+    def test_spec_imports_reach_only_full_helpers_or_mapped_fixtures(self):
+        # Playwright selects the specs that import a changed file. The map
+        # covers that graph when a spec imports only packages, the helpers of
+        # `full`, and fixtures of an entry that lists the spec.
+        for spec in sorted(self.specs):
+            text = ci.Path(ci.DESKTOP + spec).read_text()
+            for target in re.findall(r"from '(\.[^']+)'", text):
+                path = posixpath.normpath(posixpath.join("e2e", target)).removesuffix(".js")
+                path = next((path + ext for ext in (".ts", ".tsx") if path + ext in self.files), path)
+                self.assertTrue(ci.matches(path, self.map["full"]) or any(
+                    ci.matches(path, entry["sources"]) and ci.matches(spec, entry["specs"])
+                    for entry in self.map["entries"]), f"{spec} imports {path}")
+
+    def test_the_change_of_pull_request_295_runs_the_hangul_spec(self):
+        selected = self.select(
+            "src/pages/workbench/model/terminal-keys.ts",
+            "src/pages/workbench/ui/terminal/terminal-bindings.ts",
+            "tests/keyboard-layouts.test.ts", "tests/terminal-keys.test.ts",
+            "e2e/terminal-control-keys.spec.ts")
+        self.assertIn("e2e/terminal-hangul.spec.ts", selected)
+        self.assertIn("e2e/terminal-control-keys.spec.ts", selected)
+        self.assertNotIn("e2e/screens.spec.ts", selected)
+
+    def test_unmatched_and_shared_files_select_the_full_suite(self):
+        for path in ("src/pages/workbench/model/new-model.ts", "src/new-root.ts",
+                     "stories/screens/new.stories.tsx", "fixtures/new.ts", "e2e/new-helper.ts",
+                     "src/shared/lib/utils.ts", "src/app/styles/tokens.css", "vite.config.ts",
+                     "e2e/spec-map.json"):
+            self.assertEqual(self.select(path), "full", path)
+
+    def test_changed_specs_run_and_files_with_no_spec_select_nothing(self):
+        self.assertEqual(self.select("e2e/screens.spec.ts"), ["e2e/screens.spec.ts"])
+        self.assertEqual(self.select("e2e/removed.spec.ts"), [])
+        self.assertEqual(self.select("tests/terminal-keys.test.ts", "src-tauri/src/lib.rs"), [])
+        self.assertEqual(ci.screen_specs({"crates/vvorkflow-engine/src/lib.rs", "README.md"},
+                                         self.map, self.files), [])
+        self.assertEqual(self.select("src/pages/workbench/ui/search/search-view.tsx"),
+                         ["e2e/edit-menu.spec.ts", "e2e/preview-tabs.spec.ts", "e2e/search.spec.ts"])
+
+    def test_globs(self):
+        self.assertTrue(ci.glob("src/**").fullmatch("src/a/b.ts"))
+        self.assertTrue(ci.glob("src/**/b.ts").fullmatch("src/b.ts"))
+        self.assertTrue(ci.glob("e2e/terminal*.spec.ts").fullmatch("e2e/terminal-paste.spec.ts"))
+        self.assertFalse(ci.glob("e2e/*.ts").fullmatch("e2e/a/b.ts"))
+        self.assertFalse(ci.glob("index.html").fullmatch("indexXhtml"))
