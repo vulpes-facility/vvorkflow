@@ -137,6 +137,40 @@ describe('the tabs of a workspace', () => {
     expect(parseTabs(JSON.parse(JSON.stringify(snapshot)))).toEqual(snapshot)
   })
 
+  it('keeps the pinned tabs of a group first, with no preview among them', () => {
+    const pin = <T extends { params: object }>(tab: T) => ({
+      params: { ...tab.params, pinned: true },
+    })
+    const snapshot = captureTabs([
+      { panels: [pin(shell), pin(page), readme], activePanel: readme },
+    ])
+    expect(snapshot.groups[0]).toEqual({
+      tabs: [
+        { kind: 'terminal', sessionId: shell.params.sessionId, pinned: true },
+        { ...page.params, pinned: true },
+        readme.params,
+      ],
+      active: 2,
+    })
+    // A state of another writer: the pinned tabs move first, and the active
+    // tab stays the same tab.
+    const kept = parseTabs({
+      groups: [
+        {
+          tabs: [
+            readme.params,
+            { ...diff.params, pinned: true, preview: true },
+          ],
+          active: 0,
+        },
+      ],
+    })
+    expect(kept?.groups[0]).toEqual({
+      tabs: [{ ...diff.params, pinned: true }, readme.params],
+      active: 1,
+    })
+  })
+
   it('names the terminal sessions of a state', () => {
     const state = captureTabs([
       { panels: [readme, shell], activePanel: readme },

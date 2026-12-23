@@ -59,9 +59,10 @@ interface ExplorerViewProps {
   onRemoveRepository?: (repository: ExplorerRepository) => void
   /**
    * A folder of a worktree, or the worktree for an empty path, to show and
-   * focus, as a file link of a terminal asks; `at` is new for each request.
+   * focus, as a file link of a terminal asks, or a file (`kind`), as Reveal
+   * in Explorer of a tab asks; `at` is new for each request.
    */
-  reveal?: { worktree: string; path: string; at: number }
+  reveal?: { worktree: string; path: string; kind?: 'file'; at: number }
   /** Tells that the row of `reveal` took the focus. */
   onRevealed?: () => void
 }
@@ -140,7 +141,8 @@ export function ExplorerView({
     }
   }
   // A folder to reveal opens with its repository, its worktree, and each
-  // folder above it, also when the view mounts for it.
+  // folder above it, also when the view mounts for it. A file to reveal
+  // opens each folder above it.
   const [revealed, setRevealed] = useState<number>()
   if (reveal && reveal.at !== revealed) {
     setRevealed(reveal.at)
@@ -149,6 +151,7 @@ export function ExplorerView({
       candidate.worktrees.some((tree) => tree.path === worktree),
     )
     const names = path ? path.split('/') : []
+    if (reveal.kind === 'file') names.pop()
     setExpanded(
       new Set([
         ...expanded,

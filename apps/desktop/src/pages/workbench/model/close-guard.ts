@@ -55,6 +55,8 @@ export class CloseGuard {
   private end: (sessionId: string) => void | Promise<void> = () => {}
   private checkpoint?: () => Promise<boolean>
   private failed: (error: unknown) => void = () => {}
+  /** Keeps a panel that the user closes, for Reopen closed tab. */
+  private closed?: (panel: IDockviewPanel) => void
   /** The question that waits for its answer. */
   private open?: CloseRequest
 
@@ -69,6 +71,14 @@ export class CloseGuard {
     this.checkpoint = checkpoint
     this.failed = failed
   }
+  /**
+   * Sets what keeps each panel that the user closes, just before it goes:
+   * only a close through {@link CloseGuard.close}, never a release.
+   */
+  recordClosesWith(record: ((panel: IDockviewPanel) => void) | undefined) {
+    this.closed = record
+  }
+
   /** Sets how the close of a terminal panel ends its terminal. */
   endTerminalsWith(
     end: ((sessionId: string) => void | Promise<void>) | undefined,
@@ -152,20 +162,27 @@ export class CloseGuard {
       | 'workspace-saved'
       | 'project-removed'
       | 'preview-hidden'
-      | 'preview-replaced',
+      | 'preview-replaced'
+      | 'entry-moved',
   ) {
     if (!panel || this.released.has(panel)) return
     const kind = panel.params?.kind
     if (reason === 'session-ended' && kind !== 'terminal') return
     if (reason === 'preview-hidden' && kind !== 'preview') return
-    // A tab that the next preview replaces never drops edits.
-    if (reason === 'preview-replaced' && this.unsaved.has(panel.id)) return
+    // A tab that the next preview replaces, or that a move replaces, never
+    // drops edits.
+    if (
+      (reason === 'preview-replaced' || reason === 'entry-moved') &&
+      this.unsaved.has(panel.id)
+    )
+      return
     if (kind === 'settings' || kind === 'welcome') return
     this.remove(panel)
   }
 
-  private remove(panel: IDockviewPanel) {
+  private remove(panel: IDockviewPanel, closed = false) {
     if (this.released.has(panel)) return
+    if (closed) this.closed?.(panel)
     this.released.add(panel)
     this.mark(panel.id, undefined)
     panel.api.close()
@@ -182,8 +199,8 @@ export class CloseGuard {
         const session = sessionOf(panel)
         const ending = session === undefined ? undefined : this.end(session)
         if (ending)
-          void ending.then(() => this.remove(panel)).catch(this.failed)
-        else this.remove(panel)
+          void ending.then(() => this.remove(panel, true)).catch(this.failed)
+        else this.remove(panel, true)
       }
     }
     const unsaved = panels.filter((panel) => this.unsaved.has(panel.id))

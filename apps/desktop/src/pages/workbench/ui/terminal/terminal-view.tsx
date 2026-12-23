@@ -49,7 +49,7 @@ export function TerminalView({
         mac={mac}
         webgl={mac || platform === 'windows'}
         bindInput={bindInput}
-        description={`The terminal takes the Tab and F6 keys. Press ${formatShortcut(shortcutOf('show-explorer') ?? '', platform)} to move the focus to the Explorer.`}
+        description={`The terminal takes the Tab and F6 keys. Press ${formatShortcut(shortcutOf('show-explorer', platform) ?? '', platform)} to move the focus to the Explorer.`}
       />
       {menu && (
         <ContextMenu

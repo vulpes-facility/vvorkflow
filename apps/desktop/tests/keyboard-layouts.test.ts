@@ -5,7 +5,7 @@ import {
   keysOf,
   normalize,
   shortcutKey,
-  systemKeys,
+  systemKeysOf,
 } from '../src/pages/workbench/model/shortcuts.ts'
 import {
   controlLetter,
@@ -236,7 +236,7 @@ function pressKey(layout: Layout, key: string, os: Platform) {
 /** The keys of the table and of the system on a platform. */
 const tableKeys = (os: Platform) => [
   ...Object.keys(bindings).flatMap((id) => keysOf(id, os)),
-  ...systemKeys,
+  ...systemKeysOf(os),
 ]
 
 /** Whether a key gives one ASCII character. */

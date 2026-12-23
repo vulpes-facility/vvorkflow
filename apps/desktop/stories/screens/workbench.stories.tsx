@@ -63,6 +63,7 @@ import {
   longTabs,
   manyTabs,
   otherTerminals,
+  pinnedTabs,
   recentWorkspaces,
   removeProject,
   sampleLayers,
@@ -1333,6 +1334,32 @@ export const ManyTabsLight: Story = {
 
 /** The same tabs at 320 px. */
 export const ManyTabsReflow320: Story = { ...ManyTabs }
+
+/**
+ * Pinned tabs at the start of the tab strip, with their pins, and three
+ * other tabs. The screen capture of the menu opens the menu of a tab.
+ */
+export const PinnedTabs: Story = {
+  args: {
+    repositories: fileRepositories,
+    expandedPaths,
+    terminals: terminals.filter(({ id }) => id === 'shell-terminal-tabs'),
+    onOpenSettings: undefined,
+  },
+  render: (args) => <TabsWorkbench {...args} tabs={pinnedTabs} />,
+}
+
+/** The same tabs in the light theme. */
+export const PinnedTabsLight: Story = {
+  ...PinnedTabs,
+  globals: { colorScheme: 'light' },
+}
+
+/** The menu of a tab, with the pin, the closes and the paths. */
+export const PinnedTabsMenu: Story = { ...PinnedTabs }
+
+/** The same tabs at 320 px. */
+export const PinnedTabsReflow320: Story = { ...PinnedTabs }
 
 /**
  * A notice in the status bar: a problem with the workspace file, with its

@@ -63,6 +63,10 @@ const screens = [
   'screens-workbench--many-tabs',
   'screens-workbench--many-tabs-light',
   'screens-workbench--many-tabs-reflow-320',
+  'screens-workbench--pinned-tabs',
+  'screens-workbench--pinned-tabs-light',
+  'screens-workbench--pinned-tabs-menu',
+  'screens-workbench--pinned-tabs-reflow-320',
   'screens-workbench--file-drop',
   'screens-workbench--file-drop-light',
   'screens-workbench--file-drop-row',
@@ -264,6 +268,7 @@ const viewports: Record<string, { width: number; height: number }> = {
   },
   'screens-workbench--pdf-reader-reflow-320': { width: 320, height: 640 },
   'screens-workbench--drawer-reflow-320': { width: 320, height: 640 },
+  'screens-workbench--pinned-tabs-reflow-320': { width: 320, height: 640 },
   'screens-workbench--workspace-switch-reflow-320': {
     width: 320,
     height: 640,
@@ -706,6 +711,20 @@ for (const id of screens) {
         await page
           .getByText(onRow ? 'Copy into apps' : 'Open file', { exact: true })
           .waitFor()
+      await page.evaluate(() =>
+        Promise.allSettled(
+          document.getAnimations().map((animation) => animation.finished),
+        ),
+      )
+    }
+    if (id.startsWith('screens-workbench--pinned-tabs')) {
+      await page.getByRole('tab', { name: 'README.md, pinned' }).waitFor()
+      if (id.endsWith('-menu')) {
+        await page
+          .getByRole('tab', { name: 'package.json', exact: true })
+          .click({ button: 'right' })
+        await page.getByRole('menuitem', { name: 'Copy path' }).waitFor()
+      }
       await page.evaluate(() =>
         Promise.allSettled(
           document.getAnimations().map((animation) => animation.finished),

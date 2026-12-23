@@ -319,13 +319,17 @@ test('Hotkeys shows the name of each command as the palette shows it', async ({
   page,
 }) => {
   await page.goto(story('all-commands'))
+  const readme = page.getByRole('treeitem', { name: /^README\.md/ }).first()
+  const editor = page.getByRole('textbox', { name: 'README.md' })
+  // A closed tab makes Reopen closed tab available.
+  await readme.press('Meta+ArrowDown')
+  await expect(editor).toBeFocused()
+  await page.keyboard.press('Meta+w')
+  await expect(editor).toHaveCount(0)
   // A Markdown file makes the commands of the editor and of the preview
   // available.
-  await page
-    .getByRole('treeitem', { name: /^README\.md/ })
-    .first()
-    .press('Meta+ArrowDown')
-  await expect(page.getByRole('textbox', { name: 'README.md' })).toBeFocused()
+  await readme.press('Meta+ArrowDown')
+  await expect(editor).toBeFocused()
   await page.keyboard.press('F1')
   const options = page
     .getByRole('listbox', { name: 'Commands' })
