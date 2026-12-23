@@ -112,6 +112,7 @@ export function TerminalPanel({
       }}
       fontFamily={props.appearance?.terminalFontFamily ?? undefined}
       fontSize={props.appearance?.terminalFontSize ?? undefined}
+      onZoom={(zoom) => props.onTerminalZoom?.(api.id, zoom)}
       lineHeight={props.appearance?.terminalLineHeight ?? undefined}
       scrollback={props.appearance?.terminalScrollback ?? undefined}
       cursorStyle={props.appearance?.terminalCursorStyle}

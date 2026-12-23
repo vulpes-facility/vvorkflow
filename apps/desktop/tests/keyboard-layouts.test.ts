@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   bindings,
   chord,
+  commandOf,
   keysOf,
   normalize,
   shortcutKey,
@@ -65,6 +66,10 @@ const us = keys({
     ]),
   ),
   ',': [',', 'Comma', '<'],
+  '=': ['=', 'Equal', '+'],
+  '-': ['-', 'Minus', '_'],
+  // The + of the number pad, which each layout has.
+  Plus: ['+', 'NumpadAdd', '+'],
   '`': ['`', 'Backquote', '~'],
   "'": ["'", 'Quote', '"'],
   // The keys that print { and } with Shift.
@@ -75,6 +80,12 @@ const us = keys({
   PageUp: ['PageUp', 'PageUp', 'PageUp'],
   PageDown: ['PageDown', 'PageDown', 'PageDown'],
 })
+
+/** A layout without the keys that it does not print. */
+const without = (layout: Layout, ...labels: string[]): Layout =>
+  Object.fromEntries(
+    Object.entries(layout).filter(([label]) => !labels.includes(label)),
+  )
 
 const layouts: Record<string, Layout> = {
   // The base class: the character and the position agree.
@@ -88,16 +99,21 @@ const layouts: Record<string, Layout> = {
       '6': ['6', 'Digit6', 'Dead'],
     }),
   },
-  // AltGr makes text, Y and Z change places, and ^ is a dead key.
-  German: {
-    ...us,
-    ...keys({
-      y: ['y', 'KeyZ'],
-      z: ['z', 'KeyY'],
-      ',': [',', 'Comma', ';'],
-      '`': ['Dead', 'Backquote', '°'],
-    }),
-  },
+  // AltGr makes text, Y and Z change places, and ^ is a dead key. = needs
+  // Shift on the key of 0, and - has the place of / on a US layout.
+  German: without(
+    {
+      ...us,
+      ...keys({
+        y: ['y', 'KeyZ'],
+        z: ['z', 'KeyY'],
+        ',': [',', 'Comma', ';'],
+        '-': ['-', 'Slash', '_'],
+        '`': ['Dead', 'Backquote', '°'],
+      }),
+    },
+    '=',
+  ),
   // Latin letters move, and the number row needs Shift for the digits.
   'French AZERTY': {
     ...us,
@@ -108,9 +124,12 @@ const layouts: Record<string, Layout> = {
       w: ['w', 'KeyZ'],
       m: ['m', 'Semicolon'],
       ',': [',', 'KeyM', '?'],
+      '0': ['à', 'Digit0', '0'],
       '1': ['&', 'Digit1', '1'],
       '3': ['"', 'Digit3', '3'],
       '7': ['è', 'Digit7', '7'],
+      // - is on the key of 6 of the number row.
+      '-': ['-', 'Digit6', '6'],
     }),
   },
   // Not Latin, with an IME: the keys give Hangul jamo.
@@ -252,10 +271,22 @@ const windowsAltGraph = (
   os: Platform,
 ) => os === 'windows' && event.ctrlKey && event.altKey && !ascii(event.key)
 
-describe.each(Object.entries(layouts))('the layout %s', (_, layout) => {
+/**
+ * The keys of the table that a layout does not print as the table names
+ * them: each has another key of its command (docs/architecture/terminals.md,
+ * "Zoom").
+ */
+const unprinted: Record<string, readonly string[]> = {
+  German: ['='],
+  'French AZERTY': ['-'],
+}
+
+describe.each(Object.entries(layouts))('the layout %s', (name, layout) => {
   it('runs each command of the window by the key that is printed on it', () => {
     for (const os of platforms)
       for (const key of tableKeys(os)) {
+        if (unprinted[name]?.includes(key.slice(key.lastIndexOf('+') + 1)))
+          continue
         const event = pressKey(layout, key, os)
         expect(chord(event, os), `${os} ${key}`).toBe(
           windowsAltGraph(event, os) ? undefined : normalize(key, os),
@@ -458,6 +489,124 @@ describe('Ctrl with a digit in a terminal with no keyboard mode', () => {
             os,
           ),
         ).toBeUndefined()
+  })
+})
+
+describe('the zoom keys', () => {
+  const zoom = (
+    printed: Printed,
+    modifiers: Modifiers,
+    os: Platform,
+    extra?: Parameters<typeof keydown>[2],
+  ) => {
+    const event = keydown(printed, modifiers, extra)
+    return {
+      command: commandOf(chord(event, os) ?? '', os),
+      target: terminalKeyTarget(event, os),
+      control: controlKey(event, os),
+    }
+  }
+  const pad = (key: string, code: string): Printed => ({
+    key,
+    code,
+    shifted: key,
+  })
+  const german = layouts.German!
+  const azerty = layouts['French AZERTY']!
+  // The key of + of a German layout, with * on Shift.
+  const germanPlus: Printed = { key: '+', code: 'BracketRight', shifted: '*' }
+
+  it('zoom the terminal by the keys of each layout on Windows and Linux, with Ctrl', () => {
+    const ctrl = { ctrlKey: true }
+    const shifted = { ctrlKey: true, shiftKey: true }
+    for (const os of ['windows', 'linux'] as const) {
+      const cases: [Printed, Modifiers, string][] = [
+        ...['English (US)', 'Korean', 'Russian', 'French AZERTY'].flatMap(
+          (name): [Printed, Modifiers, string][] => [
+            [layouts[name]!['=']!, ctrl, 'zoom-in'],
+            // US Ctrl+Shift+= gives +.
+            [layouts[name]!['=']!, shifted, 'zoom-in'],
+          ],
+        ),
+        [germanPlus, ctrl, 'zoom-in'],
+        [german['-']!, ctrl, 'zoom-out'],
+        [layouts['English (US)']!['-']!, ctrl, 'zoom-out'],
+        [pad('+', 'NumpadAdd'), ctrl, 'zoom-in'],
+        [pad('-', 'NumpadSubtract'), ctrl, 'zoom-out'],
+        // The 0 of the number pad with NumLock, and of the number row of
+        // each layout, also à of AZERTY.
+        [pad('0', 'Numpad0'), ctrl, 'zoom-reset'],
+        ...Object.values(layouts).map(
+          (layout): [Printed, Modifiers, string] => [
+            layout['0']!,
+            ctrl,
+            'zoom-reset',
+          ],
+        ),
+      ]
+      for (const [printed, modifiers, command] of cases) {
+        const label = `${os} ${printed.code} ${JSON.stringify(modifiers)}`
+        const result = zoom(printed, modifiers, os)
+        expect(result.command, label).toBe(command)
+        expect(result.target, label).toBe('workbench')
+      }
+    }
+  })
+
+  it('zoom with Command on macOS and leave Control to the terminal', () => {
+    const us = layouts['English (US)']!
+    const cmd = { metaKey: true }
+    for (const [printed, modifiers, command] of [
+      [us['=']!, cmd, 'zoom-in'],
+      [us['=']!, { metaKey: true, shiftKey: true }, 'zoom-in'],
+      [germanPlus, cmd, 'zoom-in'],
+      [us['-']!, cmd, 'zoom-out'],
+      [us['0']!, cmd, 'zoom-reset'],
+    ] as const) {
+      const result = zoom(printed, modifiers, 'macos')
+      expect(result.command, printed.code).toBe(command)
+      expect(result.target, printed.code).toBe('workbench')
+    }
+    for (const label of ['=', '-', '0'])
+      expect(zoom(us[label]!, { ctrlKey: true }, 'macos').target, label).toBe(
+        'terminal',
+      )
+  })
+
+  it('keep Ctrl+Shift+-, Insert of the number pad, and - of AZERTY for the terminal', () => {
+    const shifted = { ctrlKey: true, shiftKey: true }
+    for (const os of platforms) {
+      // US Ctrl+Shift+- gives _, the US of readline undo.
+      const underscore = zoom(layouts['English (US)']!['-']!, shifted, os)
+      expect(underscore.command, os).toBeUndefined()
+      expect(underscore.target, os).toBe('terminal')
+      expect(underscore.control, os).toBe('\x1f')
+      // AZERTY prints - on the key of 6, which stays Ctrl+6, RS (#295).
+      const minus = zoom(azerty['-']!, { ctrlKey: true }, os)
+      expect(minus.command, os).toBeUndefined()
+      expect(minus.target, os).toBe('terminal')
+      expect(minus.control, os).toBe('\x1e')
+    }
+    // The 0 of the number pad without NumLock is Insert: Ctrl+Insert copies.
+    for (const os of ['windows', 'linux'] as const) {
+      const insert = zoom(pad('Insert', 'Numpad0'), { ctrlKey: true }, os)
+      expect(insert.command, os).toBeUndefined()
+      expect(insert.target, os).toBe('copy')
+    }
+  })
+
+  it('stay with the IME while it composes', () => {
+    for (const os of platforms) {
+      const event = keydown(
+        layouts.Korean!['=']!,
+        { ctrlKey: true },
+        {
+          keyCode: 229,
+        },
+      )
+      expect(chord(event, os), os).toBeUndefined()
+      expect(terminalKeyTarget(event, os), os).toBe('ime')
+    }
   })
 })
 

@@ -66,20 +66,28 @@ enum SystemItem {
 }
 
 /// The accelerator of Tauri for a shortcut of the web UI, such as
-/// `CmdOrCtrl+Shift+T` for `mod+shift+t`.
+/// `CmdOrCtrl+Shift+T` for `mod+shift+t`. The key `Plus` of the web UI is the
+/// character `+`, which is Shift and `=` on the keyboard of the accelerators.
 fn accelerator(shortcut: &str) -> String {
-    shortcut
+    let mut parts: Vec<String> = shortcut
         .split('+')
         .map(|part| match part {
             "mod" => "CmdOrCtrl".to_owned(),
+            "cmd" => "Cmd".to_owned(),
             "shift" => "Shift".to_owned(),
             "alt" => "Alt".to_owned(),
             "ctrl" => "Ctrl".to_owned(),
             "," => "Comma".to_owned(),
+            "=" => "Equal".to_owned(),
+            "-" => "Minus".to_owned(),
+            "Plus" => "Equal".to_owned(),
             key => key.to_uppercase(),
         })
-        .collect::<Vec<_>>()
-        .join("+")
+        .collect();
+    if shortcut.ends_with("+Plus") && !shortcut.contains("shift+") {
+        parts.insert(parts.len() - 1, "Shift".to_owned());
+    }
+    parts.join("+")
 }
 
 fn about_metadata<R: Runtime>(app: &AppHandle<R>) -> AboutMetadata<'static> {
@@ -261,6 +269,37 @@ mod tests {
         assert_eq!(accelerator("mod+shift+t"), "CmdOrCtrl+Shift+T");
         assert_eq!(accelerator("mod+,"), "CmdOrCtrl+Comma");
         assert_eq!(accelerator("mod+w"), "CmdOrCtrl+W");
+        assert_eq!(accelerator("cmd+="), "Cmd+Equal");
+        assert_eq!(accelerator("cmd+Plus"), "Cmd+Shift+Equal");
+        assert_eq!(accelerator("cmd+shift+Plus"), "Cmd+Shift+Equal");
+        assert_eq!(accelerator("cmd+-"), "Cmd+Minus");
+        assert_eq!(accelerator("cmd+0"), "Cmd+0");
+    }
+
+    /// Tauri drops an accelerator that muda cannot parse, with no error.
+    #[test]
+    fn the_accelerators_of_the_zoom_keys_parse() {
+        use muda::accelerator::{Accelerator, Code, Modifiers};
+        let parse = |shortcut: &str| accelerator(shortcut).parse::<Accelerator>().unwrap();
+        let cases = [
+            ("cmd+=", Modifiers::META, Code::Equal),
+            ("cmd+Plus", Modifiers::META | Modifiers::SHIFT, Code::Equal),
+            (
+                "cmd+shift+Plus",
+                Modifiers::META | Modifiers::SHIFT,
+                Code::Equal,
+            ),
+            ("cmd+-", Modifiers::META, Code::Minus),
+            ("cmd+0", Modifiers::META, Code::Digit0),
+            ("mod+shift+t", Modifiers::empty(), Code::KeyT),
+        ];
+        for (shortcut, modifiers, code) in cases {
+            let parsed = parse(shortcut);
+            assert_eq!(parsed.key(), code, "{shortcut}");
+            if !modifiers.is_empty() {
+                assert_eq!(parsed.modifiers(), modifiers, "{shortcut}");
+            }
+        }
     }
 
     #[test]

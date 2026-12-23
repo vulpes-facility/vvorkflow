@@ -83,6 +83,10 @@ const viewItems: ItemSource[] = [
   { command: 'focus-next-group' },
   { command: 'focus-previous-group' },
   'separator',
+  { command: 'zoom-in' },
+  { command: 'zoom-out' },
+  { command: 'zoom-reset' },
+  'separator',
   { command: 'engines' },
 ]
 

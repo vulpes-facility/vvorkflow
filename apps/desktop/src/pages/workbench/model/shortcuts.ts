@@ -34,6 +34,8 @@ export interface CommandSpec {
    * the palette run it for the editor of the active tab.
    */
   readonly editor?: true
+  /** A key that the user holds runs the command again, as a zoom key does. */
+  readonly repeats?: true
 }
 
 /** The commands that take another key from the user in Settings > Hotkeys. */
@@ -137,6 +139,28 @@ const fixed = {
   'close-tab': { name: 'Close tab', keys: ['mod+w'] },
   'close-window': { name: 'Close window', keys: ['mod+shift+w'] },
   find: { name: 'Find', keys: ['mod+f'] },
+  // The keys of Windows Terminal, GNOME Terminal and Terminal.app, and of
+  // VS Code: = and + (with Shift on a US layout, without it on a German
+  // one, and on the number pad), - and 0. With Command, WKWebView gives the
+  // key of Command+Shift+= as `=`. Control stays with the terminal on macOS
+  // (docs/architecture/terminals.md, "Zoom").
+  'zoom-in': {
+    name: 'Zoom in',
+    platformKeys: {
+      macos: ['cmd+=', 'cmd+shift+=', 'cmd+Plus', 'cmd+shift+Plus'],
+      other: ['ctrl+=', 'ctrl+Plus', 'ctrl+shift+Plus'],
+    },
+    repeats: true,
+  },
+  'zoom-out': {
+    name: 'Zoom out',
+    platformKeys: { macos: ['cmd+-'], other: ['ctrl+-'] },
+    repeats: true,
+  },
+  'zoom-reset': {
+    name: 'Reset zoom',
+    platformKeys: { macos: ['cmd+0'], other: ['ctrl+0'] },
+  },
   'open-external-terminal': { name: 'Open in external terminal' },
   'check-for-updates': { name: 'Check for updates' },
   about: { name: 'About vvorkflow' },
@@ -154,7 +178,7 @@ const fixed = {
  *
  * A key is its modifiers and the key of the keyboard rule (`shortcutKey`): a
  * letter in lower case, a digit, a character, or the name of a key, such as
- * `Tab`. `mod` is Command on macOS and Ctrl elsewhere; `ctrl` is Control on
+ * `Tab`, or `Plus` for the character `+`, which joins the parts of a key. `mod` is Command on macOS and Ctrl elsewhere; `ctrl` is Control on
  * macOS, and the same as `mod` elsewhere; `cmd` is Command, so a key with it
  * is a key of macOS only.
  */
@@ -289,6 +313,7 @@ const usCharacters: Record<string, string> = {
  * The key of a keydown for a shortcut, by the keyboard rule
  * (docs/architecture/workbench.md, "Keyboard"): the character that the
  * layout prints, and the US character of the position only as a fallback.
+ * The character `+` is the key `Plus`, because `+` joins the parts of a key.
  * No key for a key of an IME composition or for the text of AltGr.
  */
 export function shortcutKey(
@@ -302,6 +327,7 @@ export function shortcutKey(
   // A webview can identify a navigation key only by its code.
   if (event.key === 'Unidentified' && namedKeys.has(code)) return code
   if (!altGraph && /^Digit[0-9]$/.test(code)) return code.slice(5)
+  if (event.key === '+') return 'Plus'
   if (/^[\x20-\x7e]$/.test(event.key)) return event.key.toLowerCase()
   const position = usCharacters[code]
   if (position) return altGraph ? undefined : position

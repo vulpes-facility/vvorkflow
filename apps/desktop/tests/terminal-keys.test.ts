@@ -43,11 +43,13 @@ describe('terminalKeyTarget', () => {
       terminalKeyTarget(key('F', { ...shifted, altKey: true }), 'windows'),
     ).toBe('terminal')
     // A program needs Ctrl+Shift with a symbol, such as the undo of readline.
-    for (const symbol of ['_', '^', '+', ' ', '?']) {
+    for (const symbol of ['_', '^', ' ', '?']) {
       expect(terminalKeyTarget(key(symbol, shifted), 'windows')).toBe(
         'terminal',
       )
     }
+    // Ctrl+Shift+= of a US layout gives +, a zoom key of the terminal.
+    expect(terminalKeyTarget(key('+', shifted), 'windows')).toBe('workbench')
   })
 
   it('gives Ctrl+Shift with a digit to the workbench on Windows and Linux, by the position of the digit', () => {

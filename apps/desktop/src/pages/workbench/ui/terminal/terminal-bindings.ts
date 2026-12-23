@@ -13,6 +13,7 @@ import {
   type PasteWarning,
 } from '../../model/terminal-paste'
 import { pastePathsEvent } from '../../model/os-drop'
+import { wheelStep, zoomEvent, type ZoomStep } from '../../model/zoom'
 
 function copy(terminal: Terminal, clear: boolean) {
   const text = terminal.getSelection()
@@ -95,6 +96,7 @@ export function terminalBindings(
   platform: Platform,
   show: (request: TerminalMenuRequest) => void,
   ask: (request: PasteWarningRequest, signal: AbortSignal) => Promise<boolean>,
+  zoom: (step: ZoomStep) => void,
 ) {
   return (
     terminal: Terminal,
@@ -158,6 +160,36 @@ export function terminalBindings(
       },
       { signal },
     )
+    // A zoom command of the window zooms the terminal with the focus
+    // (docs/architecture/terminals.md, "Zoom").
+    const root = terminal.element?.closest('[data-terminal]')
+    root?.addEventListener(
+      zoomEvent,
+      (event) => zoom((event as CustomEvent<ZoomStep>).detail),
+      { signal },
+    )
+    // Windows Terminal zooms with Ctrl and the wheel the terminal under the
+    // pointer, and the page of the webview does not zoom. A program that
+    // reads the mouse gets the wheel with Ctrl, and Shift makes no zoom, as
+    // in `ControlInteractivity::MouseWheel` of Windows Terminal.
+    if (platform === 'windows')
+      root?.addEventListener(
+        'wheel',
+        (event) => {
+          if (
+            !(event instanceof WheelEvent) ||
+            !event.ctrlKey ||
+            event.shiftKey ||
+            terminal.modes.mouseTrackingMode !== 'none'
+          )
+            return
+          event.preventDefault()
+          event.stopPropagation()
+          const step = wheelStep(event.deltaY)
+          if (step) zoom(step)
+        },
+        { capture: true, passive: false, signal },
+      )
     function pasteSelection() {
       if (platform === 'linux') {
         paste(() => readTerminalSelection(true))

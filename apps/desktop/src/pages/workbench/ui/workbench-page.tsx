@@ -172,6 +172,8 @@ import { views } from '../model/views'
 import { JournalContext, WorkspaceJournal } from '../model/workspace-journal'
 import { parseTabs, tabOf, type WorkspaceTabs } from '../model/workspace-tabs'
 import type { Reveal } from './editor/reveal'
+import type { TerminalZoom } from './terminal/terminal-view'
+import { zoomEvent, type ZoomStep } from '../model/zoom'
 const sideBarId = 'workbench-side-bar'
 
 /** The content of each panel kind of the editor area. */
@@ -471,6 +473,23 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   )
 
   const hotkeys = settings.data?.hotkeys
+  const [terminalFocused, setTerminalFocused] = useState(false)
+  // The zoom of the terminal of each tab that is not at the font size of the
+  // settings, for the status bar.
+  const [terminalZooms, setTerminalZooms] = useState<
+    Readonly<Record<string, TerminalZoom>>
+  >({})
+  const onTerminalZoom = useCallback(
+    (tab: string, zoom: TerminalZoom | undefined) =>
+      setTerminalZooms((zooms) => {
+        if (!zoom && !(tab in zooms)) return zooms
+        const next = { ...zooms }
+        if (zoom) next[tab] = zoom
+        else delete next[tab]
+        return next
+      }),
+    [],
+  )
   // The commands of the window, with the names and the shortcuts that the
   // menus and the palette show; the palette lists those with a handler.
   // The name and the key of each command come from the one table of the
@@ -879,10 +898,20 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         : undefined,
     ),
     ...command('command-palette', () => setPalette('commands')),
+    // A zoom command zooms the terminal with the focus when it runs
+    // (docs/architecture/terminals.md, "Zoom").
+    ...command('zoom-in', terminalFocused ? zoomFocusedTerminal(1) : undefined),
+    ...command(
+      'zoom-out',
+      terminalFocused ? zoomFocusedTerminal(-1) : undefined,
+    ),
+    ...command(
+      'zoom-reset',
+      terminalFocused ? zoomFocusedTerminal(0) : undefined,
+    ),
   ]
 
   const [removing, setRemoving] = useState(false)
-  const [terminalFocused, setTerminalFocused] = useState(false)
   const [editorFocused, setEditorFocused] = useState(false)
   const [recording, setRecording] = useState(false)
   const { commands, runCommand, action } = useWorkbenchCommands(
@@ -999,6 +1028,17 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     if (panel) focusTab(panel)
   }, [props.requestedTerminal])
   const getEditor = useCallback(() => editor.current, [])
+  const terminalZoom = activePanel && terminalZooms[activePanel.id]
+  const terminalZoomItem: StatusItem[] = terminalZoom
+    ? [
+        {
+          id: 'terminal-zoom',
+          label: `${terminalZoom.fontSize}px`,
+          description: `Terminal font size. ${commandName('zoom-reset')}`,
+          onClick: terminalZoom.reset,
+        },
+      ]
+    : []
   const updateItem: StatusItem[] = update.data
     ? [
         {
@@ -1709,6 +1749,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         appearance: settings.data,
         terminalScreenReader: settings.data?.terminalScreenReader ?? false,
         terminalFiles,
+        onTerminalZoom,
       }}
     >
       <JournalContext.Provider value={workspace ? journal : undefined}>
@@ -1878,6 +1919,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                                       ]
                                     : []),
                                   ...(status?.end ?? []),
+                                  ...terminalZoomItem,
                                   ...updateItem,
                                 ]}
                               />
@@ -2003,6 +2045,14 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       </JournalContext.Provider>
     </PageProps.Provider>
   )
+}
+
+/** A zoom step for the terminal with the focus, when the command runs. */
+function zoomFocusedTerminal(step: ZoomStep) {
+  return () =>
+    document.activeElement
+      ?.closest('[data-terminal]')
+      ?.dispatchEvent(new CustomEvent(zoomEvent, { detail: step }))
 }
 
 /** The paths of the worktrees of the open repositories, each one once. */
