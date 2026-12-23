@@ -8,7 +8,7 @@ import { errorText } from '../lib/error-text'
 const types = protocol.shape
 
 /** The protocol version of this client, which `hello` sends to the engine. */
-export const PROTOCOL_VERSION = 17
+export const PROTOCOL_VERSION = 18
 
 /**
  * The params and the value of each method of the engine. The generator types
@@ -112,7 +112,7 @@ export const methods = {
   'search.files': { params: types.search_files, result: types.file_matches },
   'search.replace': {
     params: types.replace_matches,
-    result: types.file_version,
+    result: types.search_result,
   },
   'search.text': { params: types.search_text, result: types.search_result },
   'search.more': { params: types.search_ref, result: types.search_result },

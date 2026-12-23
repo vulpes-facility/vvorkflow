@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 /// The version of this protocol. It changes at each change that an older
 /// client or engine cannot read, also a new method.
-pub const PROTOCOL_VERSION: u32 = 17;
+pub const PROTOCOL_VERSION: u32 = 18;
 
 /// The first protocol version whose session requests, frames, and session
 /// events keep their shape in each later version, so that an app can use the
@@ -157,6 +157,9 @@ pub enum Request {
     /// [`FileMatches`], and stops the list before it on the connection.
     #[serde(rename = "search.files")]
     SearchFiles(SearchFiles),
+    /// Replaces the matches of a search in one file, or only one of them,
+    /// and answers the matches of the file after the write, a
+    /// [`SearchResult`] (before protocol 18, a [`FileVersion`]).
     #[serde(rename = "search.replace")]
     ReplaceMatches(ReplaceMatches),
     /// Opens a workspace: a workspace file or a folder. Answers its
@@ -1655,10 +1658,15 @@ pub struct ReplaceMatches {
     pub replacement: String,
     pub expected: String,
     pub count: u32,
+    /// The match to replace, from 0 among the `count` matches of the file,
+    /// or none to replace each of them. Since protocol 18.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub index: Option<u32>,
 }
 
 /// A page of the matches of a search, in the order of the paths and the
-/// lines. The matches of a file are on one page.
+/// lines. The matches of a file are on one page. `search.replace` answers the
+/// matches of its file after the write, with the search 0 and `done`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchResult {

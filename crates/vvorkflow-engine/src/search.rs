@@ -381,7 +381,9 @@ pub fn find(
 }
 
 /// Search uses the LF offsets of the editor. Copy untouched bytes from the
-/// original so that even mixed line endings survive a replacement.
+/// original so that even mixed line endings survive a replacement. With an
+/// `index`, only that match changes, and the others still count, so that a
+/// file whose matches changed is refused.
 pub fn replace(
     edit: &vvorkflow_protocol::ReplaceMatches,
     original: &str,
@@ -396,6 +398,9 @@ pub fn replace(
         || replacement.len() > FILE_LIMIT
     {
         return Err(too_large());
+    }
+    if edit.index.is_some_and(|index| index >= edit.count) {
+        return Err(invalid("The match is not in the results.".into()));
     }
     let crlf = original.contains("\r\n");
     let mut breaks = original.match_indices("\r\n").map(|(at, _)| at).peekable();
@@ -419,6 +424,9 @@ pub fn replace(
         count += 1;
         if count > edit.count {
             break;
+        }
+        if edit.index.is_some_and(|index| index + 1 != count) {
+            continue;
         }
         result.push_str(&original[last..raw(m.start())]);
         last = raw(m.end());

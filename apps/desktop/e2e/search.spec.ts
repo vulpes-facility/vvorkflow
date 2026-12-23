@@ -193,3 +193,140 @@ test('filters scope Replace All, which needs confirmation and skips changed file
   await dialog.getByRole('button', { name: 'Replace All' }).click()
   await expect.poll(disk).toBe('New title changed')
 })
+
+// The commands of the Search view, with the keys of Windows.
+const windowsStory = story + '&args=platform:windows'
+
+test('Show Search seeds the query from the selection of the editor and runs it', async ({
+  page,
+}) => {
+  await page.goto(windowsStory)
+  await page.getByRole('tab', { name: 'Search' }).click()
+  const field = page.getByRole('searchbox', { name: 'Search text' })
+  const panel = page.getByRole('tabpanel', { name: 'Search' })
+  const status = panel.getByRole('status').filter({ hasText: /results? in/ })
+  await field.fill('sleep(RETRY_DELAY_MS')
+  await field.press('Enter')
+  await panel.getByRole('treeitem', { level: 2 }).first().click()
+  const editor = page.locator('.cm-content[contenteditable="true"]').first()
+  await expect(editor).toBeFocused()
+  // With the expression option, the selection is escaped.
+  await panel.getByRole('button', { name: 'Use regular expression' }).click()
+  await editor.focus()
+  await page.keyboard.press('Control+Shift+F')
+  await expect(field).toBeFocused()
+  await expect(field).toHaveValue('sleep\\(RETRY_DELAY_MS')
+  await expect(status).toBeVisible()
+  // A selection of two lines is a query of two lines.
+  await panel.getByRole('button', { name: 'Use regular expression' }).click()
+  await expect(panel.getByText('No results.')).toBeVisible()
+  await editor.focus()
+  await page.keyboard.press('Shift+ArrowDown')
+  await page.keyboard.press('Control+Shift+F')
+  await expect(field).toHaveValue(/^sleep\(RETRY_DELAY_MS[^\n]*\n/)
+  await expect(status).toBeVisible()
+  // A selection longer than a query keeps the query, selected, and runs nothing.
+  const query = await field.inputValue()
+  await editor.focus()
+  await page.keyboard.press('Control+A')
+  await page.keyboard.press('Control+Shift+F')
+  await expect(field).toBeFocused()
+  await expect(field).toHaveValue(query)
+  expect(
+    await field.evaluate(
+      (element: HTMLTextAreaElement) =>
+        element.selectionEnd - element.selectionStart,
+    ),
+  ).toBe(query.length)
+})
+
+test('Replace in files opens Search with Replace, and focuses the field to fill', async ({
+  page,
+}) => {
+  await page.goto(windowsStory)
+  await page.getByRole('tab', { name: 'Explorer' }).focus()
+  await page.keyboard.press('Control+Shift+H')
+  const panel = page.getByRole('tabpanel', { name: 'Search' })
+  const field = panel.getByRole('searchbox', { name: 'Search text' })
+  await expect(field).toBeFocused()
+  await expect(
+    panel.getByRole('button', { name: 'Replace', exact: true }),
+  ).toHaveAttribute('aria-expanded', 'true')
+  await field.fill('Job queue')
+  await page.keyboard.press('Control+Shift+H')
+  await expect(panel.getByLabel('Replace with')).toBeFocused()
+})
+
+test('the Replace button of a match replaces only that match, and the focus moves to the next', async ({
+  page,
+}) => {
+  await page.goto(windowsStory)
+  const worktree = '~/code/vvorkflow.terminal-tabs'
+  const disk = () =>
+    page.evaluate(
+      async (tree) => (await window.sampleFiles!.read(tree, 'scratch.md')).text,
+      worktree,
+    )
+  await page.getByRole('tab', { name: 'Search' }).click()
+  await disk()
+  await page.evaluate(() =>
+    window.sampleFiles!.change('scratch.md', 'Job queue A\nJob queue B\n'),
+  )
+  const panel = page.getByRole('tabpanel', { name: 'Search' })
+  await panel.getByRole('button', { name: 'Filters' }).click()
+  await panel.getByLabel('Files to include').fill('scratch.md')
+  const field = panel.getByRole('searchbox', { name: 'Search text' })
+  await field.fill('Job queue')
+  await field.press('Enter')
+  const matches = panel.getByRole('treeitem', { level: 2 })
+  await expect(matches).toHaveCount(2)
+  await panel.getByRole('button', { name: 'Replace', exact: true }).click()
+  await page.keyboard.insertText('New title')
+  // By the pointer: the second match, and the focus stays on the match left.
+  await matches
+    .nth(1)
+    .getByRole('button', { name: 'Replace', exact: true })
+    .click()
+  await expect.poll(disk).toBe('Job queue A\nNew title B\n')
+  await expect(matches).toHaveCount(1)
+  await expect(matches.first()).toBeFocused()
+  await expect(panel.getByText('Replaced 1 matches.')).toBeVisible()
+  // By the keyboard: Tab from the match goes to its button, and Enter
+  // replaces; the file goes with its last match.
+  await page.keyboard.press('Tab')
+  await expect(
+    matches.first().getByRole('button', { name: 'Replace', exact: true }),
+  ).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect.poll(disk).toBe('New title A\nNew title B\n')
+  await expect(panel.getByRole('treeitem')).toHaveCount(0)
+  await expect(field).toBeFocused()
+})
+
+test('Clear search results empties the query and the results, and keeps the filters', async ({
+  page,
+}) => {
+  await page.goto(windowsStory)
+  await page.getByRole('tab', { name: 'Search' }).click()
+  const panel = page.getByRole('tabpanel', { name: 'Search' })
+  await panel.getByRole('button', { name: 'Filters' }).click()
+  await panel.getByLabel('Files to exclude').fill('dist')
+  const field = panel.getByRole('searchbox', { name: 'Search text' })
+  await field.fill('RETRY_DELAY_MS')
+  await field.press('Enter')
+  await expect(panel.getByRole('treeitem').first()).toBeVisible()
+  await page.getByRole('button', { name: 'Clear search results' }).click()
+  await expect(field).toHaveValue('')
+  await expect(field).toBeFocused()
+  await expect(panel.getByRole('treeitem')).toHaveCount(0)
+  await expect(panel.getByLabel('Files to exclude')).toHaveValue('dist')
+  // The palette runs the same command.
+  await field.fill('RETRY_DELAY_MS')
+  await field.press('Enter')
+  await expect(panel.getByRole('treeitem').first()).toBeVisible()
+  await page.keyboard.press('F1')
+  await page.getByRole('combobox', { name: 'Command' }).fill('clear search')
+  await page.keyboard.press('Enter')
+  await expect(field).toHaveValue('')
+  await expect(panel.getByRole('treeitem')).toHaveCount(0)
+})
