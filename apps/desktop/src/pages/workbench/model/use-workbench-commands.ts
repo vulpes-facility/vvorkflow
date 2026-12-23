@@ -29,6 +29,7 @@ export function keyRuns(id: string, target: Element | null): boolean {
         'language-mode',
         'go-to-line',
         'go-back',
+        'go-forward',
         'line-history',
       ].includes(id))
   )

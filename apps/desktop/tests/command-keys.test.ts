@@ -22,6 +22,19 @@ describe('the keys of the commands', () => {
     expect(keyRuns('command-palette', focusIn('input'))).toBe(true)
     expect(keyRuns('save', editor)).toBe(false)
     expect(keyRuns('go-to-line', editor)).toBe(true)
+    expect(keyRuns('go-back', focusIn('input'))).toBe(false)
+    expect(keyRuns('go-forward', focusIn('input'))).toBe(false)
+    expect(keyRuns('go-forward', editor)).toBe(true)
+  })
+
+  it('runs Replace and Toggle word wrap by their keys only in a code editor', () => {
+    for (const id of ['replace', 'toggle-word-wrap']) {
+      expect(keyRuns(id, editor), id).toBe(true)
+      // The search panel of the editor, whose fields are inputs.
+      expect(keyRuns(id, focusIn('.cm-editor', 'input')), id).toBe(true)
+      for (const other of ['.xterm', '[role=tree]', 'input'])
+        expect(keyRuns(id, focusIn(other)), `${id} ${other}`).toBe(false)
+    }
   })
 
   it('runs a command of the editor by its key only in a code editor', () => {

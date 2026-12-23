@@ -113,6 +113,12 @@ export interface SearchPanelViewProps {
   platform: Platform
   /** The count of the matches, which the panel measures when the document or the selection changes. */
   count: MatchCount
+  /**
+   * Whether the replace row shows, which the panel keeps, so that the
+   * command Replace and a rebuild of the editor can show it.
+   */
+  replaceOpen: boolean
+  onReplaceOpen: (open: boolean) => void
 }
 
 /** The rows of the search panel. */
@@ -120,10 +126,11 @@ export function SearchPanelView({
   view,
   platform,
   count,
+  replaceOpen,
+  onReplaceOpen,
 }: SearchPanelViewProps) {
   const query = getSearchQuery(view.state)
   const readOnly = view.state.readOnly
-  const [replaceOpen, setReplaceOpen] = useState(false)
   const showReplace = replaceOpen && !readOnly
   const error = regexpError(query)
   const errorId = useId()
@@ -198,7 +205,7 @@ export function SearchPanelView({
               platform={platform}
               expanded={replaceOpen}
               replaceToggle
-              onClick={() => setReplaceOpen(!replaceOpen)}
+              onClick={() => onReplaceOpen(!replaceOpen)}
             >
               {replaceOpen ? (
                 <ChevronDown className="size-icon" aria-hidden />

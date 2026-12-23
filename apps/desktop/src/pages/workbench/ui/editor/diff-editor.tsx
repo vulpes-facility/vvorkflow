@@ -30,7 +30,11 @@ import {
 } from '@/shared/editor'
 import { editorHint, type CodeEditorProps } from './code-editor'
 import { revealMatch } from './reveal'
-import { openSearchPanelQuietly } from './search-panel'
+import {
+  openSearchPanelQuietly,
+  replaceOpen,
+  showReplace,
+} from './search-panel'
 import {
   accessExtension,
   clearHistory,
@@ -77,7 +81,7 @@ interface Carry {
   history: unknown
   /** The line separator of the content, which can differ from the one of the disk text during a conflict. */
   separator: LineSeparator
-  search?: { query: SearchQuery }
+  search?: { query: SearchQuery; replace: boolean }
   focus?: FocusRole
 }
 
@@ -98,7 +102,7 @@ function layoutFor(width: number): Layout {
  *
  * - A changed line has a tint and a mark in the gutter, a plus or a minus, so that color is not the only sign.
  * - Unchanged lines far from a change collapse; `mod+Alt+U` opens the collapsed regions that show.
- * - The layout switch keeps the content, the cursor, the focus, the unsaved edits, the search, and the undo history. It waits for the end of an IME composition.
+ * - The layout switch keeps the content, the cursor, the focus, the unsaved edits, the search with its replace row, and the undo history. It waits for the end of an IME composition.
  * - The text follows the same contract as `CodeEditor`: a new `text` never discards unsaved edits.
  */
 export function DiffEditor({
@@ -310,6 +314,7 @@ export function DiffEditor({
           if (kept.focus === 'search') openSearchPanel(made.main)
           else openSearchPanelQuietly(made.main)
           made.main.dispatch({ effects: setSearchQuery.of(kept.search.query) })
+          if (kept.search.replace) showReplace(made.main, true)
         }
         if (kept.focus === 'main') made.main.focus()
         else if (kept.focus === 'original') (made.original ?? made.main).focus()
@@ -353,7 +358,7 @@ export function DiffEditor({
         history: state.field(historyField),
         separator: state.lineBreak as LineSeparator,
         search: searchPanelOpen(state)
-          ? { query: getSearchQuery(state) }
+          ? { query: getSearchQuery(state), replace: replaceOpen(made.main) }
           : undefined,
         focus,
       }
