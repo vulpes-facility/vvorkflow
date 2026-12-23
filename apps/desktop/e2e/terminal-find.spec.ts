@@ -165,8 +165,13 @@ for (const [name, init] of [
 
 // With IBus Hangul, WebKitGTK can send a composing input and then
 // compositionend without a compositionstart.
-for (const platform of ['windows', 'linux'] as const)
-  test(`the find waits for the end of a composition before it finds (${platform})`, async ({
+for (const [platform, finish] of [
+  ['windows', 'compositionend'],
+  ['linux', 'compositionend'],
+  ['linux', 'blur'],
+  ['linux', 'ordinary input'],
+] as const)
+  test(`terminal find waits during composition and resumes on ${finish} (${platform})`, async ({
     page,
   }) => {
     const terminal = await openTerminal(page, platform)
@@ -195,14 +200,24 @@ for (const platform of ['windows', 'linux'] as const)
     }, platform === 'windows')
     await page.waitForTimeout(100)
     await expect(count(page)).toHaveText('3 of 3')
-    await field(page).evaluate((element) =>
-      element.dispatchEvent(
-        new CompositionEvent('compositionend', {
-          bubbles: true,
-          data: 'case-4',
-        }),
-      ),
-    )
+    if (finish === 'ordinary input') {
+      await field(page).fill('case-1')
+      await expect(field(page)).toBeFocused()
+      await expect(count(page)).toHaveText(/ of 32$/)
+      return
+    }
+    if (finish === 'blur') {
+      await page.getByRole('button', { name: 'Match case' }).focus()
+    } else {
+      await field(page).evaluate((element) =>
+        element.dispatchEvent(
+          new CompositionEvent('compositionend', {
+            bubbles: true,
+            data: 'case-4',
+          }),
+        ),
+      )
+    }
     await expect(count(page)).toHaveText(/ of 11$/)
   })
 
