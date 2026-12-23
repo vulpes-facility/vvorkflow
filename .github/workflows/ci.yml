@@ -429,11 +429,12 @@ jobs:
             --name check --package "$AVD"
           # The debug APK does not fit the default data partition.
           echo "disk.dataPartition.size=8G" >> "$ANDROID_AVD_HOME/check.avd/config.ini"
-          # With the renderer of the host (swiftshader_indirect), SurfaceFlinger
-          # of this image aborts on `!rcEnc->featureInfo()->hasReadColorBufferDma`
-          # and the system restarts. The guest renders on its own CPU instead.
+          # With the feature ReadColorBufferDma, SurfaceFlinger of this image
+          # aborts on `!rcEnc->featureInfo()->hasReadColorBufferDma` in its region
+          # sampling, and the system restarts again and again.
           nohup "$ANDROID_HOME/emulator/emulator" -avd check -port 5554 -no-window \
-            -no-audio -no-boot-anim -no-snapshot -gpu guest -memory 4096 \
+            -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect \
+            -feature -ReadColorBufferDma -memory 4096 \
             > "$RUNNER_TEMP/emulator.log" 2>&1 &
           emulator=$!
           booted() {
