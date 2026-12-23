@@ -59,6 +59,18 @@ for (const [platform, open] of platforms) {
     await field(page).press(platform === 'macos' ? 'Meta+Shift+G' : 'Shift+F3')
     await expect(count(page)).toHaveText('3 of 3')
     expect(await inputOf(page)).toEqual([])
+    // The key that opens the bar gives the focus back to the query from a
+    // button of the bar, and selects the query.
+    const wholeWord = page.getByRole('button', { name: 'Whole word' })
+    await wholeWord.focus()
+    await wholeWord.press(open)
+    await expect(field(page)).toBeFocused()
+    expect(
+      await field(page).evaluate((element: HTMLInputElement) => [
+        element.selectionStart,
+        element.selectionEnd,
+      ]),
+    ).toEqual([0, 'Error'.length])
 
     await field(page).press('Escape')
     await expect(field(page)).toHaveCount(0)

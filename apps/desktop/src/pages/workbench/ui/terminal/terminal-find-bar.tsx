@@ -91,9 +91,15 @@ export function TerminalFindBar({
           )
             return
           event.preventDefault()
-          if (action === 'close') onClose()
-          else if (action === 'find') input.current?.select()
-          else step(action)
+          // A held key steps through the matches, and closes or selects once.
+          if (action === 'previous' || action === 'next') step(action)
+          else if (event.repeat) return
+          else if (action === 'close') onClose()
+          else {
+            // WebKit does not move the focus to an input on select() alone.
+            input.current?.focus()
+            input.current?.select()
+          }
         }}
       >
         <Input
