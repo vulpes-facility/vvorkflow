@@ -672,7 +672,7 @@ export function searchFiles(worktrees: string[], query: string) {
  * and stops the search before it on the connection.
  *
  * @param signal - Its abort stops the search at once, also while a page is
- *   on its way, which then comes as the last page.
+ *   on its way, and ends the pages: an aborted signal sends no request.
  * @returns Each page of at most 2,000 matches in all, as the engine finds
  *   them, until the last page. A caller that leaves before the last page
  *   stops the search. Throws `invalidArgument` for a query that is empty,
@@ -685,16 +685,23 @@ export async function* searchText(
   options: Omit<z.input<typeof types.search_text>, 'worktree' | 'query'>,
   signal?: AbortSignal,
 ): AsyncGenerator<SearchResult, void, undefined> {
+  if (signal?.aborted) return
   let page = await request('search.text', { worktree, query, ...options })
+  // One stop for the search: the abort and the end of the pages share it.
+  let stopped: Promise<void> | undefined
   const cancel = () =>
-    request('search.cancel', { search: page.search }).catch(() => {})
+    (stopped ??= request('search.cancel', { search: page.search }).then(
+      () => {},
+      () => {},
+    ))
   const stop = () => void cancel()
   signal?.addEventListener('abort', stop)
   try {
     if (signal?.aborted) return
     yield page
-    while (!page.done) {
+    while (!page.done && !signal?.aborted) {
       page = await request('search.more', { search: page.search })
+      if (signal?.aborted) return
       yield page
     }
   } finally {

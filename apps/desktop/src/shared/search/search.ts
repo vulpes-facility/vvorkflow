@@ -54,14 +54,21 @@ export function withPage(
 ): SearchFile[] {
   if (!matches.length) return files
   const next = [...files]
+  // The file that this page made or copied, which takes its next matches in
+  // place: one copy for each file, not one for each match.
+  let own: SearchFile | undefined
   for (const match of matches) {
     const last = next.at(-1)
-    if (last?.worktree === worktree && last.path === match.path)
-      next[next.length - 1] = {
-        ...last,
-        matches: [...last.matches, match],
+    if (last?.worktree === worktree && last.path === match.path) {
+      if (last !== own) {
+        own = { ...last, matches: [...last.matches] }
+        next[next.length - 1] = own
       }
-    else next.push({ worktree, path: match.path, matches: [match] })
+      own.matches.push(match)
+    } else {
+      own = { worktree, path: match.path, matches: [match] }
+      next.push(own)
+    }
   }
   return next
 }

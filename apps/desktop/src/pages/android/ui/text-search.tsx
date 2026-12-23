@@ -1,4 +1,3 @@
-import { useQuery } from '@tanstack/react-query'
 import { CaseSensitive, Regex, WholeWord, X } from 'lucide-react'
 import { useState } from 'react'
 import {
@@ -15,7 +14,7 @@ import {
   type SearchMatch,
 } from '@/shared/search'
 import { Button, Input } from '@/shared/ui'
-import { textSearch, type SearchFlags } from '../api/search'
+import { useTextSearch, type SearchFlags } from '../api/search'
 import type { Checkout } from '../api/workspace'
 import { Failure, IconAction, TopBar, WorktreeSelect } from './controls'
 import type { Place } from './file-editor'
@@ -31,7 +30,6 @@ type Row =
  * and the state keep their places, and the matches show in the list.
  */
 export function TextSearch({
-  source,
   title,
   trees,
   offline,
@@ -39,8 +37,6 @@ export function TextSearch({
   open,
   back,
 }: {
-  /** The PC, so that two PCs never share a result. */
-  source: string
   title: string
   trees: Checkout[]
   offline: boolean
@@ -68,11 +64,14 @@ export function TextSearch({
   const worktrees = trees
     .map((tree) => tree.worktree)
     .filter((worktree) => !chosen || worktree === chosen)
-  const search = useQuery({
-    ...textSearch(source, worktrees, query, flags, run.count),
-    enabled: !!query && !offline,
+  const search = useTextSearch({
+    worktrees,
+    query,
+    flags,
+    run: run.count,
+    enabled: !offline,
   })
-  const files = search.data?.files ?? []
+  const { files } = search
   const rows: Row[] = files.flatMap((file) => {
     const id = file.worktree + '\0' + file.path
     return [
@@ -90,12 +89,6 @@ export function TextSearch({
     kindOf: (index) => rows[index]!.kind,
     fallback: 48,
   })
-  const state =
-    !query || offline || search.error
-      ? 'idle'
-      : search.fetchStatus === 'fetching'
-        ? 'searching'
-        : 'done'
   const toggle = (key: keyof SearchFlags) =>
     setFlags((current) => ({ ...current, [key]: !current[key] }))
   const nameOf = (file: SearchFile) => {
@@ -180,12 +173,17 @@ export function TextSearch({
         className="flex h-12 shrink-0 items-center px-4 text-sm text-muted-foreground tabular-nums"
       >
         <span className="line-clamp-2">
-          {searchStatus(state, files, !!search.data?.truncated)}
+          {searchStatus(search.state, files, search.truncated)}
         </span>
       </p>
       <div className="min-h-0 flex-1 overflow-y-auto border-t border-hairline">
-        {search.error && !offline && (
-          <Failure error={search.error} retry={() => void search.refetch()} />
+        {search.error != null && !offline && (
+          <Failure
+            error={search.error}
+            retry={() =>
+              setRun((current) => ({ ...current, count: current.count + 1 }))
+            }
+          />
         )}
         <ul ref={list} aria-label="Results">
           {items.map((item) => {

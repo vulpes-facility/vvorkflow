@@ -102,7 +102,8 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
   The matches of each file come under its name as each page comes, and a status of one height tells the state, so the matches do not move.\
   A press on a match opens the file at the line and the column of the match, in the middle of the editor, without the focus, so the soft keyboard stays closed.\
   Back from that file goes to the matches as they were, and Back from the matches goes to the files.\
-  A new search, Back and the end of the view stop the search on the PC at once, also while a page is on its way.
+  A new search, Back and the end of the view stop the search on the PC at once, also while a page is on its way, and no later worktree starts.\
+  While the PC cannot be reached, the matches so far stay, and the search starts again when the PC comes back.
 - The files and **Changes** show the git status of each file with the mark and the color of the desktop Explorer.\
   A screen reader hears the status after the name, such as "modified", or "contains modified files" for a folder.\
   **Changes** in the top bar lists the changed files of each worktree, without the ignored files.\

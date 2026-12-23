@@ -223,7 +223,6 @@ export function Workspace({
       )}
       {searching && (
         <TextSearch
-          source={connection.computer.id}
           title={workspace.name}
           trees={trees}
           offline={offline}
