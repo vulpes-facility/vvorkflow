@@ -73,5 +73,6 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `lefthook.yml` - The git hook that checks each commit message with commitlint.
 - `.github/workflows/ci.yml` - The CI checks that run on each pull request, on `develop`, and on `main`, with the format of the documents on each change.
 - `.github/workflows/release.yml` - release-please, and the packages of each system that go to its release.
+- `.github/actions/android/action.yml` - The JDK, Android SDK packages, NDK and Rust targets of the Android CI job and the Android release job.
 - `release-please-config.json` - The release-please settings: one version for the repository, with the tag `v<version>`, written in the configuration of Tauri.
 - `LICENSE` - The MIT License of the repository.

@@ -85,6 +85,79 @@ jobs:
           uploadUpdaterJson: true
           updaterJsonPreferNsis: true
 
+  # The signed APK for ARM64 Android devices, in the same release
+  # (docs/conventions/release.md, "Android signing key"). The key is a file of
+  # the runner only during this job, and only the build step has the signing
+  # variables.
+  android:
+    needs: release-please
+    if: needs.release-please.outputs.created == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      APK: apps/desktop/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
+    steps:
+      # The build runs the Gradle plugins, so the checkout keeps no token.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.release-please.outputs.tag }}
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      # The versions of the Android check of CI (`ci.yml`).
+      - uses: ./.github/actions/android
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Write the keystore
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE" ]; then
+            echo "The secret ANDROID_KEYSTORE_BASE64 is missing." >&2
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$KEYSTORE" | base64 --decode > "$RUNNER_TEMP/release.jks"
+
+      # Gradle stops when a signing variable is missing or blank.
+      - name: Build the release APK for ARM64 devices
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/release.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: pnpm --filter @vvorkflow/desktop android:release
+
+      # The log shows the certificate digests, to compare with the recorded
+      # fingerprint of the key.
+      - name: Check the APK signatures
+        shell: bash
+        run: |
+          apksigner verify --verbose --print-certs "$APK" | tee "$RUNNER_TEMP/apksigner.txt"
+          for scheme in 2 3; do
+            grep -Fqx "Verified using v$scheme scheme (APK Signature Scheme v$scheme): true" \
+              "$RUNNER_TEMP/apksigner.txt"
+          done
+
+      - name: Upload the APK to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.release-please.outputs.tag }}
+        run: |
+          apk="$RUNNER_TEMP/vvorkflow_${TAG#v}_arm64.apk"
+          cp "$APK" "$apk"
+          gh release upload "$TAG" "$apk" --clobber --repo "$GITHUB_REPOSITORY"
+
+      - name: Delete the keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.jks"
+
   # The update of the Windows app of the release before this one to this one.
   update-check:
     needs: [release-please, packages]
