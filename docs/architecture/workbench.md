@@ -277,7 +277,9 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
 5. The webview has no zoom of its own: `zoomHotkeysEnabled` is false in `tauri.conf.json`.\
    On Windows, this turns off the zoom keys, Ctrl with the wheel and the pinch of WebView2 (`IsZoomControlEnabled` and `IsPinchZoomEnabled`); on macOS and Linux, Tauri then adds no zoom script, and WKWebView allows no magnification by default.\
    The page adds no wheel listener that can cancel the wheel on the whole page, because Chromium then waits for the page before each scroll.\
-   Not verified: a touchpad pinch in WebKitGTK.
+   On Linux, WebKitGTK can scale the visual viewport on a touchpad pinch without sending a wheel event to the page.
+   The GTK widget of each workbench stops only `TouchpadPinch` events before WebKitGTK handles them.
+   Scrolling and the separate webviews of browser tabs keep their normal behavior.
 6. A browser tab gives the app core the area of its page in CSS pixels of the web UI, and the app core multiplies it by the zoom factor of the settings.\
    A new zoom places the visible pages again.
 7. While the level is not 0, the end of the status bar shows the zoom, such as `120%`, and a press on it resets the zoom.\
