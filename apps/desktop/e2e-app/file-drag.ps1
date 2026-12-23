@@ -6,13 +6,18 @@
 # and releases the button there. -Scale is the device pixels of one CSS
 # pixel. The process is per-monitor DPI aware, as the app is, so a display
 # with a scale other than 100% gets no virtualized coordinates. The window
-# closes after the drop, or after 30 seconds with no drop. Run it with
-# `pwsh -STA`, because a drag of OLE needs a single-threaded apartment.
+# is on the half of the screen away from the point, so it never covers the
+# point, and closes after the drop, or after 30 seconds with no drop. Run it
+# with `pwsh -STA`, because a drag of OLE needs a single-threaded apartment.
+# It writes the windows under the point, with their process and whether they
+# take drops (`RegisterDragDrop`), and the effect that DoDragDrop gives.
 param([int]$App, [double]$Scale = 1, [double]$X, [double]$Y, [string]$Path)
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 
 public static class FileDrag {
@@ -25,6 +30,26 @@ public static class FileDrag {
   [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
   [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr context);
   [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+  [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT point);
+  [DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr window);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int size);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetProp(IntPtr window, string name);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+
+  /// The windows under a point of the screen, from the deepest: the class,
+  /// the process, and whether OLE has a drop target of the window.
+  public static string Under(POINT point) {
+    var parts = new List<string>();
+    for (var window = WindowFromPoint(point); window != IntPtr.Zero; window = GetParent(window)) {
+      var name = new StringBuilder(256);
+      GetClassName(window, name, name.Capacity);
+      uint process;
+      GetWindowThreadProcessId(window, out process);
+      var drop = GetProp(window, "OleDropTargetInterface") != IntPtr.Zero ? ", drop target" : "";
+      parts.Add(name + " (process " + process + drop + ")");
+    }
+    return string.Join(" < ", parts);
+  }
 
   /// Makes the coordinates of the process device pixels on each display.
   public static void DpiAware() {
@@ -104,12 +129,16 @@ if ($window -eq [IntPtr]::Zero) { throw "The process $App has no main window." }
 [FileDrag]::Top($window)
 $target = [FileDrag]::Screen($window, $X * $Scale, $Y * $Scale)
 
+$area = [Windows.Forms.Screen]::FromPoint([Drawing.Point]::new($target.X, $target.Y)).WorkingArea
+$size = 200
+$left = if ($target.X -lt $area.Left + $area.Width / 2) { $area.Right - $size - 20 } else { $area.Left + 20 }
+$top = if ($target.Y -lt $area.Top + $area.Height / 2) { $area.Bottom - $size - 20 } else { $area.Top + 20 }
 $form = [Windows.Forms.Form]::new()
 $form.Text = 'Drag source'
 $form.TopMost = $true
 $form.StartPosition = 'Manual'
-$form.Location = [Drawing.Point]::new(0, 0)
-$form.Size = [Drawing.Size]::new(240, 240)
+$form.Location = [Drawing.Point]::new($left, $top)
+$form.Size = [Drawing.Size]::new($size, $size)
 $data = [Windows.Forms.DataObject]::new()
 $files = [Collections.Specialized.StringCollection]::new()
 [void]$files.Add((Resolve-Path -LiteralPath $Path).ProviderPath)
@@ -123,6 +152,9 @@ $form.Add_Shown({
     $client = $form.ClientRectangle
     $center = $form.PointToScreen([Drawing.Point]::new($client.Width / 2, $client.Height / 2))
     $from = [FileDrag+POINT]@{ X = $center.X; Y = $center.Y }
+    # An event handler gives no output to the pipeline.
+    [Console]::Out.WriteLine("Target: $($target.X), $($target.Y) of the screen; app process $App; source $($from.X), $($from.Y) in $($form.Bounds)")
+    [Console]::Out.WriteLine("Under the target: $([FileDrag]::Under($target))")
     [FileDrag]::Glide($from, $target)
   })
 $timer = [Windows.Forms.Timer]::new()

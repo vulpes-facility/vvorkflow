@@ -72,6 +72,39 @@ async function input(session: Session, steps: Step[]) {
   assert.equal(sent.status, 0, sent.stderr || sent.stdout)
 }
 
+/**
+ * A script of the page that listens to the drag events of Tauri, as
+ * `onDragDropEvent` does, and keeps them in `window.vvDragLog`: the type, the
+ * paths, the point in device pixels and in CSS pixels, and the drop zone and
+ * the row of the Explorer under it. It keeps only the first and the last
+ * moves over the window.
+ */
+const dragLog = `
+  const done = arguments[arguments.length - 1]
+  const internals = window.__TAURI_INTERNALS__
+  const log = (window.vvDragLog = [])
+  Promise.all(['enter', 'over', 'drop', 'leave'].map((type) =>
+    internals.invoke('plugin:event|listen', {
+      event: 'tauri://drag-' + type,
+      target: { kind: 'Any' },
+      handler: internals.transformCallback(({ payload }) => {
+        const point = payload.position
+        const css = point && { x: point.x / devicePixelRatio, y: point.y / devicePixelRatio }
+        const under = css && document.elementFromPoint(css.x, css.y)
+        if (type === 'over' && log.at(-1)?.type === 'over' && log.at(-2)?.type === 'over') log.pop()
+        log.push({
+          type,
+          paths: payload.paths,
+          point,
+          css,
+          zone: under?.closest('[data-drop-zone]')?.getAttribute('data-drop-zone'),
+          row: under?.closest('[role="treeitem"]')?.textContent?.trim().slice(0, 40),
+        })
+      }),
+    }),
+  )).then(() => done(true), (error) => done(String(error)))
+`
+
 /** The tabs of the active group in the order of the strip, with their middle. */
 const strip = (session: Session) =>
   session.run<{ title: string; x: number; y: number; left: number }[]>(
@@ -188,6 +221,10 @@ test(
          return { x: box.left + box.width / 2, y: box.top + box.height / 2 }`,
       )
       const scale = await session.run<number>('return devicePixelRatio')
+      // What the page sees of the drag: each event of the drop handler of
+      // Tauri, with its point in CSS pixels and the zone under it.
+      const listening = await session.runAsync<true | string>(dragLog)
+      assert.equal(listening, true, String(listening))
       const sent = spawnSync(
         'pwsh',
         [
@@ -209,10 +246,20 @@ test(
         { encoding: 'utf8' },
       )
       assert.equal(sent.status, 0, sent.stderr || sent.stdout)
-      await until(
-        () => session.findText('[role="dialog"]', 'Copy 1 item into inbox?'),
-        `the question of the copy shows (${sent.stdout.trim()})`,
-      )
+      try {
+        await until(
+          () => session.findText('[role="dialog"]', 'Copy 1 item into inbox?'),
+          'the question of the copy shows',
+        )
+      } catch (thrown) {
+        const seen = await session.run<string>(
+          'return JSON.stringify(window.vvDragLog ?? [])',
+        )
+        throw new Error(
+          `${String(thrown)}\nThe row: ${JSON.stringify(row)} in CSS pixels, scale ${scale}\nThe drag: ${sent.stdout.trim()}\nThe page: ${seen}`,
+          { cause: thrown },
+        )
+      }
       await session.run(
         `[...document.querySelectorAll('[role="dialog"] button')].find((button) => button.textContent === 'Copy').click()`,
       )
