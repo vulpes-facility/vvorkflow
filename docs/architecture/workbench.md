@@ -263,7 +263,11 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
 ## Drops from the system
 
 1. The user can drag files and folders from the file manager of the system into a window.\
-   The drop handler of Tauri stays on (`dragDropEnabled`), and `watchFileDrop` in `apps/desktop/src/shared/api/window.ts` gives each drag with its position in CSS pixels: the physical pixels of Tauri divided by the device pixel ratio, which holds the zoom of the page.
+   The drop handler of Tauri stays on (`dragDropEnabled`), and `watchFileDrop` in `apps/desktop/src/shared/api/window.ts` gives each drag with its position in CSS pixels.\
+   Tauri calls each position physical, but Wry gives physical client pixels only on Windows.\
+   On macOS and Linux, Wry gives AppKit points and GTK widget coordinates, respectively.\
+   The adapter MUST divide Windows coordinates by the device pixel ratio.\
+   For the other systems, it MUST first remove the display scale from that ratio to keep only the page zoom.
 2. The zone under the pointer (`data-drop-zone`) sets the action of the drop:
 
    | Zone                              | Action                                                                                                                                                                                                                                                                        |

@@ -2,7 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { deviceAccess } from '../src/shared/api/access.ts'
 import { onPageNavigated } from '../src/shared/api/browser.ts'
 import { onMenuCommand } from '../src/shared/api/menu.ts'
-import { onWindowEvent } from '../src/shared/api/window.ts'
+import {
+  fileDropPoint,
+  onWindowEvent,
+  watchFileDrop,
+} from '../src/shared/api/window.ts'
 
 // The events that the app core sends to one window (`menu.rs`, `browser.rs`,
 // `access.rs`). A fake of the event system of Tauri 2 delivers them as
@@ -25,6 +29,7 @@ let currentWindow = 'main'
 /** While set, a registration answers only when it resolves. */
 let held: Promise<void> | undefined
 let unlistened = 0
+const readScale = vi.fn(async () => 1)
 
 function emitTo(label: string, event: string, payload: unknown) {
   for (const listener of listeners)
@@ -40,6 +45,7 @@ beforeEach(() => {
   callbacks = new Map()
   held = undefined
   unlistened = 0
+  readScale.mockClear()
   vi.stubGlobal('window', {
     __TAURI_INTERNALS__: {
       metadata: {
@@ -56,6 +62,7 @@ beforeEach(() => {
         return id
       },
       invoke: (command: string, args: Record<string, unknown>) => {
+        if (command === 'plugin:window|scale_factor') return readScale()
         if (command === 'plugin:event|unlisten') unlistened += 1
         if (command !== 'plugin:event|listen') return Promise.resolve()
         // The app core registers the listener before its answer arrives.
@@ -135,5 +142,75 @@ describe('the end of a subscription to a window event', () => {
     answer()
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(unlistened).toBe(1)
+  })
+})
+
+describe('file drops in CSS pixels', () => {
+  it.each([1, 1.25, 1.5, 2])(
+    'hits the same row at display scale %s',
+    (scale) => {
+      const row = { x: 200, y: 136 }
+      const pixels = { x: row.x * scale, y: row.y * scale }
+      expect(fileDropPoint(pixels, 'windows', scale, scale)).toEqual(row)
+      expect(fileDropPoint(row, 'macos', scale, scale)).toEqual(row)
+      expect(fileDropPoint(row, 'linux', scale, scale)).toEqual(row)
+    },
+  )
+
+  it.each([false, true])(
+    'waits for the scale listener before reading the display scale (stopped %s)',
+    async (stopped) => {
+      vi.stubGlobal('navigator', { userAgent: 'Macintosh' })
+      let answer!: () => void
+      held = new Promise((resolve) => {
+        answer = resolve
+      })
+      const stop = watchFileDrop(() => {})
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(readScale).not.toHaveBeenCalled()
+      if (stopped) stop()
+      answer()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(readScale).toHaveBeenCalledTimes(stopped ? 0 : 1)
+      if (!stopped) stop()
+      expect(unlistened).toBe(5)
+    },
+  )
+
+  it('uses a new display scale even if the initial read completes later', async () => {
+    vi.stubGlobal('navigator', { userAgent: 'Macintosh' })
+    const heard: unknown[] = []
+    const stop = watchFileDrop((drag) => heard.push(drag))
+    emitTo(currentWindow, 'tauri://scale-change', {
+      scaleFactor: 2,
+      size: { width: 1600, height: 900 },
+    })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    const position = { x: 250, y: 170 }
+    const paths = ['/one']
+    Object.assign(window, { devicePixelRatio: 2 })
+    emitTo(currentWindow, 'tauri://drag-enter', { position, paths })
+    Object.assign(window, { devicePixelRatio: 2.5 })
+    emitTo(currentWindow, 'tauri://drag-over', { position })
+    emitTo(currentWindow, 'tauri://drag-drop', { position, paths })
+    emitTo(currentWindow, 'tauri://drag-leave', {})
+    expect(heard).toEqual([
+      { type: 'enter', x: 250, y: 170, paths },
+      { type: 'over', x: 200, y: 136 },
+      { type: 'drop', x: 200, y: 136, paths },
+      { type: 'leave' },
+    ])
+    stop()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(unlistened).toBe(5)
+  })
+
+  it('keeps page zoom separate from the display scale', () => {
+    const row = { x: 200, y: 136 }
+    const logical = { x: 250, y: 170 }
+    const pixels = { x: 500, y: 340 }
+    expect(fileDropPoint(pixels, 'windows', 2, 2.5)).toEqual(row)
+    expect(fileDropPoint(logical, 'macos', 2, 2.5)).toEqual(row)
+    expect(fileDropPoint(logical, 'linux', 2, 2.5)).toEqual(row)
   })
 })
