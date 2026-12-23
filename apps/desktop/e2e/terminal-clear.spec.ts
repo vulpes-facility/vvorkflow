@@ -13,13 +13,20 @@ for (const platform of ['macos', 'windows', 'linux'] as const) {
     const rows = page.locator('.xterm-accessibility-tree')
     await expect(rows).toContainText('scratch.md')
     if (platform === 'linux') {
+      await input.press('Shift+F10')
+      await page.getByRole('menuitem', { name: 'Select all' }).click()
       await page.locator('.xterm-screen').click({ button: 'right' })
+      await expect(page.getByRole('menuitem', { name: 'Copy' })).toBeEnabled()
       await page.getByRole('menuitem', { name: 'Clear terminal' }).click()
     } else {
       await input.press(platform === 'macos' ? 'Meta+k' : 'Control+Shift+k')
     }
     await expect(rows).not.toContainText('scratch.md')
     await expect(rows).toHaveText('❯')
+    if (platform === 'linux') {
+      await input.press('Shift+F10')
+      await expect(page.getByRole('menuitem', { name: 'Copy' })).toBeDisabled()
+    }
     expect(await page.evaluate(() => window.terminalInput ?? [])).toEqual([])
   })
 

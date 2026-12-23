@@ -227,6 +227,8 @@ impl Emulator {
         }
         let normal = &mut self.normal;
         let current = normal.ybase + normal.y;
+        // The saved row counts from the start of the scrollback.
+        normal.saved_y = normal.saved_y.saturating_sub(current).min(self.rows - 1);
         normal.lines.swap(0, current);
         normal.lines.truncate(1);
         normal.lines[0].wrapped = false;
@@ -1580,6 +1582,7 @@ mod tests {
         let mut term = Terminal::new(20, 3);
         term.write(b"history\r\nold\r\nmore\r\n\x1b[31mprompt\x1b[2D");
         term.write(b"\x1b]2;title\x07\x1b[?9001h\x1b[?2004h\x1b[>1u\x1b[>3u\x1b(0");
+        term.write(b"\x1b7");
         let before = term.emulator.clone();
         assert!(before.normal.ybase > 0);
         assert!(term.clear_buffer());
@@ -1603,6 +1606,11 @@ mod tests {
         assert_eq!(after.charset, Some('0'));
         assert_eq!(term.title(), Some("title"));
         assert_eq!(term.write(b"\x1b[6n"), b"\x1b[1;5R");
+        let mut attached = Terminal::new(20, 3);
+        attached.write(&term.screen());
+        for view in [&mut term, &mut attached] {
+            assert_eq!(view.write(b"\x1b[3;8H\x1b8\x1b[6n"), b"\x1b[1;5R");
+        }
         term.write(b"\x1b[?1049hother");
         let screen = term.screen();
         assert!(!term.clear_buffer());

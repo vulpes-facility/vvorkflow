@@ -94,7 +94,8 @@ Alt with no Ctrl and no Command and with a letter, a digit or the comma, such as
 In a code editor, also in its search panel, the command takes the key and prevents its default, so the menu bar of Windows and Linux does not take the Alt.\
 From another place, the key goes on to its target: the menu bar, a program in a terminal, or the text of Option on macOS.\
 On macOS, the menu of the system has the key of a command of the editor only while a code editor has the focus, because the menu takes its keys before the webview.\
-`apps/desktop/e2e/editor-commands.spec.ts` checks Replace, Toggle word wrap and Go forward, and the keys of Alt alone in the editor, the Explorer, the menu bar and a terminal.\
+`apps/desktop/e2e/editor-commands.spec.ts` checks Replace, Toggle word wrap and Go forward, and the keys of Alt alone in the editor, the Explorer, the menu bar and a terminal.
+
 The key of [Clear terminal](terminals.md#clear-terminal) runs only with focus in a terminal.
 The default is Cmd+K on macOS and Ctrl+Shift+K on Windows.
 Linux has no default key.
