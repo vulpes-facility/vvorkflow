@@ -242,9 +242,12 @@ export function terminalBindings(
       }
       // Registered shortcuts have already run in the window capture phase.
       // The keyboard modes send these keys themselves.
+      // A control key ends the IME edit first, as a paste does: the program
+      // gets the syllable, then the control character.
       const data = controlKey(event, platform)
       if (data && legacyKeys(terminal)) {
         event.preventDefault()
+        commit()
         terminal.input(data)
         return false
       }
