@@ -5,12 +5,16 @@ import type { TerminalSession } from '../src/shared/api'
 import { terminals } from './terminals'
 
 const path = '/home/alex/projects/atlas-api'
-/** A shell on the PC, whose program then sets the title of the terminal (OSC 0). */
+/**
+ * A shell on the PC, whose program then sets the title of the terminal
+ * (OSC 0) and asks for focus reports (DECSET 1004), as a full-screen
+ * program can.
+ */
 export const phoneSession: TerminalSession = {
   ...terminals[1],
   subscribe(sink) {
     const stop = terminals[1].subscribe(sink)
-    sink.output('\x1b]0;pnpm test\x07', () => {})
+    sink.output('\x1b]0;pnpm test\x07\x1b[?1004h', () => {})
     return stop
   },
 }

@@ -294,13 +294,32 @@ export function TerminalSurface({
     const send = keyUps?.send ?? direct
     let write = send
     // The keys of the page go as the keys of the keyboard go, after the IME
-    // commits its syllable. Until the terminal opens, nothing is composed.
+    // ends the syllable that it composes. Until the terminal opens, nothing
+    // is composed.
     let commit = () => {}
+    // A soft keyboard composes until its field loses the focus, and a press
+    // on the toolbar does not end the composition. The browser ends it on
+    // blur, which sends the syllable once, and the IME starts again with no
+    // composition on focus, so that its next key does not commit the
+    // syllable again (docs/architecture/android.md). The program gets no
+    // focus report of this cycle.
+    let cycling = false
+    function endComposition() {
+      const textarea = terminal.textarea
+      if (
+        !textarea ||
+        document.activeElement !== textarea ||
+        !terminal.element?.querySelector('.composition-view.active')
+      )
+        return commit()
+      cycling = true
+      textarea.blur()
+      commit()
+      textarea.focus()
+      cycling = false
+    }
     inputChange.current?.(
-      terminalInput(
-        () => commit(),
-        (data) => terminal.input(data),
-      ),
+      terminalInput(endComposition, (data) => terminal.input(data)),
     )
     // xterm emits onUserInput immediately before onData for keys, IME,
     // paste and mouse reports. onData alone cannot tell a pasted reply
@@ -334,7 +353,9 @@ export function TerminalSurface({
     const input = terminal.onData((data) => {
       const typed = userInput
       userInput = false
-      if (restoredFocusMode && (data === '\x1b[I' || data === '\x1b[O')) {
+      const focusReport = data === '\x1b[I' || data === '\x1b[O'
+      if (cycling && focusReport) return
+      if (restoredFocusMode && focusReport) {
         restoredFocusMode = false
         return
       }

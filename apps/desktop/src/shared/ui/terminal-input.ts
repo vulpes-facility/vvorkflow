@@ -5,9 +5,9 @@
  */
 export interface TerminalInput {
   /**
-   * Sends the bytes of a key as the input of the user. The IME commits the
-   * syllable that it composes first, as before a control key of the
-   * keyboard, so the program gets the syllable before the key.
+   * Sends the bytes of a key as the input of the user. The IME ends the
+   * syllable that it composes first, so the program gets the syllable once,
+   * before the key, and the next key of the IME starts a new syllable.
    */
   send(data: string): void
 }

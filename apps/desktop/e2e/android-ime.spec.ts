@@ -3,13 +3,16 @@ import { type CDPSession, expect, test, type Page } from '@playwright/test'
 declare global {
   interface Window {
     terminalInput?: string[]
+    /** The compositions that the browser ended, for the tests. */
+    compositionEnds?: number
   }
 }
 
 // The Korean IME of the Android app (docs/architecture/android.md): a soft
-// keyboard composes each syllable, and the syllable reaches the PC before a
-// key of the toolbar and in a save. CDP gives Chromium the composition at
-// the browser boundary, as Android System WebView gets it from the IME.
+// keyboard composes each syllable, and the syllable reaches the PC once,
+// before a key of the toolbar, and in a save. CDP gives Chromium the
+// composition at the browser boundary, as Android System WebView gets it
+// from the IME; the emulator check of the app covers Gboard itself.
 const story = (name: string) =>
   `/iframe.html?id=screens-android--${name}&viewMode=story&globals=a11y.manual:!true`
 
@@ -18,12 +21,32 @@ const sent = (page: Page) =>
 
 async function composer(page: Page) {
   const client: CDPSession = await page.context().newCDPSession(page)
-  return (text: string) =>
-    client.send('Input.imeSetComposition', {
-      text,
-      selectionStart: text.length,
-      selectionEnd: text.length,
-    })
+  return {
+    compose: (text: string) =>
+      client.send('Input.imeSetComposition', {
+        text,
+        selectionStart: text.length,
+        selectionEnd: text.length,
+      }),
+    commit: (text: string) => client.send('Input.insertText', { text }),
+  }
+}
+
+/**
+ * Waits until the program of the terminal gets focus reports, which it asks
+ * for (DECSET 1004), and then forgets its input, with the focus in the
+ * terminal.
+ */
+async function focusReports(page: Page) {
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('pnpm test')
+  const input = page.getByRole('textbox', { name: 'Terminal input' })
+  await input.focus()
+  await input.blur()
+  await input.focus()
+  await expect
+    .poll(async () => (await sent(page)).endsWith('\x1b[O\x1b[I'))
+    .toBe(true)
+  await page.evaluate(() => (window.terminalInput = []))
 }
 
 test.beforeEach(({ browserName }) => {
@@ -36,22 +59,42 @@ for (const [label, key] of [
   ['Ctrl+C', '\x03'],
   ['Esc', '\x1b'],
 ] as const)
-  test(`a key of the toolbar, ${label}, sends the syllable of the open composition first`, async ({
+  test(`a key of the toolbar, ${label}, sends the syllable of the open composition first and ends the composition`, async ({
     page,
   }) => {
     await page.setViewportSize({ width: 390, height: 844 })
     await page.goto(story('terminal'))
     const input = page.getByRole('textbox', { name: 'Terminal input' })
-    await input.focus()
-    const compose = await composer(page)
+    await focusReports(page)
+    const { compose, commit } = await composer(page)
     await compose('하')
     await compose('한')
-    await expect(page.locator('.composition-view.active')).toContainText('한')
+    const composition = page.locator('.composition-view.active')
+    await expect(composition).toContainText('한')
     expect(await sent(page)).toBe('')
+    // The browser tells the IME of each composition that it ends.
+    await page.evaluate(() => {
+      window.compositionEnds = 0
+      window.addEventListener(
+        'compositionend',
+        () => (window.compositionEnds! += 1),
+        true,
+      )
+    })
     await page.getByRole('button', { name: label, exact: true }).click()
+    // The syllable comes once before the key, and the program gets no focus
+    // report of the end of the composition.
     await expect.poll(() => sent(page)).toBe('한' + key)
-    // The toolbar keeps the focus in the terminal for the next syllable.
+    // The browser ended the composition, so the IME starts the next syllable
+    // with no composition and does not commit this one again.
+    expect(await page.evaluate(() => window.compositionEnds)).toBe(1)
+    await expect(composition).toHaveCount(0)
     await expect(input).toBeFocused()
+    // The next syllable starts a new composition: no syllable comes twice.
+    await compose('ㄱ')
+    await compose('가')
+    await commit('가')
+    await expect.poll(() => sent(page)).toBe('한' + key + '가')
   })
 
 test('a terminal of a PC on Windows takes no win32 input mode from the soft keyboard', async ({
@@ -59,8 +102,7 @@ test('a terminal of a PC on Windows takes no win32 input mode from the soft keyb
 }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto(story('terminal-windows'))
-  const input = page.getByRole('textbox', { name: 'Terminal input' })
-  await input.focus()
+  await focusReports(page)
   // The shell asked for win32 input records (DECSET 9001); the phone still
   // sends the text of the keys.
   await page.keyboard.type('ls')
@@ -87,9 +129,12 @@ for (const [name, userAgent] of [
       await expect(text).toBeVisible()
       await text.click()
       await page.keyboard.press('Control+End')
-      const compose = await composer(page)
+      const { compose } = await composer(page)
       await compose('하')
       await compose('한')
+      // The press on Save takes the focus from the editor, which ends the
+      // composition before the click: the save has the text that the
+      // keyboard delivered.
       const save = page.getByRole('button', { name: 'Save' })
       await expect(save).toBeEnabled()
       await save.click()

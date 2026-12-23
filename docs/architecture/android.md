@@ -49,8 +49,7 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
   A clean editor takes the new text and line endings.\
   An open IME composition is an unsaved edit, as in the [editor](../conventions/design.md#editor) of the desktop: a new text of the PC does not replace the content, which becomes a draft of the version it came from, and the conflict shows.\
   An edit MUST keep its original version until the PC accepts a save.
-- **Save** saves the text of the editor after an open IME composition ends, as the desktop editor saves no text without the composed syllable.\
-  The IME commits the syllable when the editor loses the focus, and the editor applies the commit at the next frame; the page asks the editor for its text through a narrow handle and does not read the internals of CodeMirror.
+- **Save** saves the text that the keyboard has delivered: the press on it takes the focus from the editor, which ends an open IME composition before the click.
 - Keep unsaved text and its base version in a [local backup](workspaces.md#workspace-backups) for the PC and workspace.\
   Start a backup 400 ms after the first edit and request a flush when the app goes into the background.\
   Finish pending writes before leaving a workspace.\
@@ -76,7 +75,10 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
 - The soft keyboard of a phone sends text and IME compositions with the key code 229, not the keys of a hardware keyboard.\
   So the terminal takes no keyboard mode of Windows Terminal, neither the win32 input records nor the Kitty keyboard protocol, also for a session of a PC on Windows ([Keys on Windows](terminals.md#keys-on-windows)).\
   The page gives the terminal its keyboard mode, and the terminal does not read the system from the folder of the session.
-- The keys of the toolbar (Esc, Tab, Ctrl+C, the arrows and Enter) go through the input of the terminal after the IME commits the syllable that it composes, as a control key of the desktop does, so the program gets the syllable before `\r`, `\t` or `\x03`.\
+- The keys of the toolbar (Esc, Tab, Ctrl+C, the arrows and Enter) go through the input of the terminal after the IME ends the syllable that it composes, so the program gets the syllable once, before `\r`, `\t` or `\x03`.\
+  A press on the toolbar does not end the composition of a soft keyboard such as Gboard: without more, the key goes first, and the keyboard commits the syllable at its next key.\
+  So the terminal moves the focus out of its input and back, the browser ends the composition and the syllable goes once, and the keyboard starts the next syllable with no composition.\
+  The program gets no focus report of this cycle.\
   The terminal gives the page this input as a narrow handle; the page does not write to the session directly.
 - Back detaches the view.\
   Only a confirmed **End terminal** request from this view stops a shell.\
