@@ -60,6 +60,8 @@ impl Drafts {
     }
 
     /// The same backups with the counts that the app keeps for each device.
+    /// Only the workbench windows of the desktop share them.
+    #[cfg(not(target_os = "android"))]
     #[must_use]
     pub fn sharing(mut self, counts: Arc<DraftCounts>) -> Self {
         self.counts = counts;

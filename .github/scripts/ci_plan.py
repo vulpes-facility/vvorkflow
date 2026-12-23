@@ -14,11 +14,32 @@ VERSION_FILES = {APP, MANIFEST, CHANGELOG}
 # The branch of the release pull request of release-please.
 RELEASE_PLEASE = "release-please--branches--main--components--vvorkflow"
 JOBS = {"plan", "checks", "video", "app", "app-windows", "app-macos",
-        "crates (macos-15)", "crates (windows-2025)", "screens"}
+        "crates (macos-15)", "crates (windows-2025)", "screens", "android"}
 DESKTOP = "apps/desktop/"
 # The browser specs that a change of a source reaches (docs/conventions/git.md).
 SPEC_MAP = DESKTOP + "e2e/spec-map.json"
 SPEC = re.compile(r"e2e/[^/]+\.spec\.ts")
+# The files that the Android app and its emulator check read: the web entry
+# and the code that it imports, the TypeScript configurations, the Rust files
+# of its app core and its icons, the Gradle project, the crates of the app
+# core and of the PC engine, the workspace manifests, the locks, and CI itself
+# (docs/conventions/git.md).
+ANDROID = [
+    *(DESKTOP + path for path in (
+        "index.html", "vite.config.ts", "package.json", "tsconfig*.json",
+        "src/app/android.tsx", "src/app/styles/**", "src/pages/android/**", "src/shared/**",
+        "src-tauri/build.rs", "src-tauri/Cargo.toml", "src-tauri/tauri.conf.json",
+        "src-tauri/tauri.android.conf.json", "src-tauri/capabilities/android.json",
+        "src-tauri/icons/**",
+        *(f"src-tauri/src/{name}.rs"
+          for name in ("lib", "android", "pc", "drafts", "stream", "release_page")),
+        "src-tauri/gen/android/**", "e2e-app/android.test.ts", "e2e-app/webdriver.ts",
+    )),
+    "crates/vvorkflow-engine/**", "crates/vvorkflow-protocol/**", "crates/vvorkflow-server/**",
+    "Cargo.toml", "package.json", "pnpm-workspace.yaml",
+    "pnpm-lock.yaml", "Cargo.lock", "rust-toolchain.toml",
+    ".github/workflows/ci.yml", ".github/scripts/ci_plan.py",
+]
 
 
 def git(*args):
@@ -150,6 +171,17 @@ def screen_specs(paths, spec_map=None, files=None):
     return sorted(selected)
 
 
+def android(mode, paths):
+    """Whether the Android job runs: in the full suite, and for a change of
+    code that reaches the Android app. Without a base, `paths` is None and
+    the job runs as the other jobs of the mode do."""
+    if mode == "full":
+        return True
+    if mode not in ("changed", "native"):
+        return False
+    return paths is None or any(matches(path, ANDROID) for path in paths)
+
+
 def changed(base):
     return set(git("diff", "--name-only", "--no-renames", "-z", base, "HEAD").split("\0")[:-1])
 
@@ -220,9 +252,11 @@ if __name__ == "__main__":
     tree = git("rev-parse", "HEAD^{tree}").strip()
     is_pr = os.environ["GITHUB_EVENT_NAME"] == "pull_request"
     mode = plan(event, is_pr, tree)
-    specs = ("full" if mode == "full" else
-             screen_specs(changed(base_of(event, is_pr))) if mode == "changed" else [])
+    base = base_of(event, is_pr)
+    paths = changed(base) if mode in ("changed", "native") and base.strip("0") else None
+    specs = "full" if mode == "full" else screen_specs(paths) if mode == "changed" else []
     specs = specs if specs == "full" else " ".join(specs)
-    print(f"CI plan: {mode} for tree {tree}, browser specs: {specs or 'none'}")
+    phone = "true" if android(mode, paths) else "false"
+    print(f"CI plan: {mode} for tree {tree}, browser specs: {specs or 'none'}, Android: {phone}")
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-        print(f"mode={mode}\ntree={tree}\nspecs={specs}", file=output)
+        print(f"mode={mode}\ntree={tree}\nspecs={specs}\nandroid={phone}", file=output)
