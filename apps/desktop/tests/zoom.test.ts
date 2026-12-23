@@ -55,6 +55,9 @@ describe('the zoom of a terminal', () => {
         )
       }
     }
+    // Windows scrolls one screen at a time with a delta of one page.
+    expect(wheelStep({ deltaY: -1, deltaMode: 2, wheelDeltaY: 120 })).toBe(1)
+    expect(wheelStep({ deltaY: 1, deltaMode: 2, wheelDeltaY: -120 })).toBe(-1)
     // A wheel of a high resolution gives a part of a notch in each event.
     expect(wheelStep({ deltaY: -25, wheelDeltaY: 30 })).toBe(1)
     expect(wheelStep({ deltaY: 0, wheelDeltaY: 0 })).toBeUndefined()

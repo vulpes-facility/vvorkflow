@@ -320,7 +320,8 @@ It has no rule for one program, such as Claude Code or Codex.
      Thus `wheelDeltaY` is not constant: a notch is 100 at a window zoom of 120%.
      The display scale cancels out, and `deltaY` and `wheelDeltaY` both change with the zoom of the page.
    - So the ratio of `deltaY` to `wheelDeltaY` does not change with the zoom: at least 0.27 for a notch of one line, and 0.83 × ln(scale) for a pinch.
-     A wheel event with `deltaY` under 0.2 times `wheelDeltaY` is a pinch, which covers a pinch update of up to 1.27.
+     A wheel event in pixels with `deltaY` under 0.2 times `wheelDeltaY` is a pinch, which covers a pinch update of up to 1.27.
+   - When the setting of Windows scrolls one screen at a time, a notch has a `deltaY` of one page (`deltaMode` 2), which is a step and never a pinch.
    - WebKit gives `wheelDeltaY` as 120 times the ticks, with no division, and the wheel zoom does not run there.
 9. `apps/desktop/tests/zoom.test.ts` checks the steps, the range and the pinch rule at several zooms of the page, `apps/desktop/tests/keyboard-layouts.test.ts` checks the keys of each layout class, `apps/desktop/e2e/zoom.spec.ts` checks the font size, the columns, one zoom for each terminal, the status bar and the wheel at a window zoom of 120%, and `apps/desktop/src-tauri/src/menu.rs` checks that the accelerator parser of Tauri reads each key.
 

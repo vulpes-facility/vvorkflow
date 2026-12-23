@@ -56,6 +56,8 @@ export const windowZoomLabel = (level: number) =>
 /** The parts of a wheel event that the wheel zoom of a terminal reads. */
 export interface ZoomWheel {
   deltaY: number
+  /** Pixels (0), lines (1) or pages (2). */
+  deltaMode?: number
   /** The legacy attribute of Chromium and WebKit, from the wheel ticks. */
   wheelDeltaY?: number
 }
@@ -74,9 +76,16 @@ const PINCH = 0.2
  * 100 × ln(scale) for the 120 of a tick, and a notch scrolls the lines of
  * the system, 100/3 pixels each, for the same 120. Both are divided by the
  * zoom of the page, so their ratio does not change with it
- * (docs/architecture/terminals.md, "Zoom").
+ * (docs/architecture/terminals.md, "Zoom"). A delta in pages, as Windows
+ * gives for a scroll of one screen at a time, is a notch too.
  */
-export function wheelStep({ deltaY, wheelDeltaY = 0 }: ZoomWheel) {
-  if (deltaY === 0 || Math.abs(deltaY) < PINCH * Math.abs(wheelDeltaY)) return
+export function wheelStep({
+  deltaY,
+  deltaMode = 0,
+  wheelDeltaY = 0,
+}: ZoomWheel) {
+  if (deltaY === 0) return
+  if (deltaMode === 0 && Math.abs(deltaY) < PINCH * Math.abs(wheelDeltaY))
+    return
   return deltaY < 0 ? 1 : -1
 }
