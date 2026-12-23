@@ -34,6 +34,7 @@ enum Outcome {
 #[derive(Default)]
 pub(super) struct Queue {
     pending: Option<Notice>,
+    proxy: bool,
 }
 
 struct Notice {
@@ -80,6 +81,10 @@ impl Notice {
 }
 
 impl Queue {
+    pub(super) fn use_proxy(&mut self, proxy: bool) {
+        self.proxy = proxy;
+    }
+
     pub(super) async fn handle(
         &mut self,
         ws: &mut Socket,
@@ -137,7 +142,13 @@ impl Queue {
     }
 
     async fn sync(&mut self, path: &Path, thread: Uuid, needed: bool) -> Result<Outcome, Error> {
-        let result = match Server::open(path, true).await {
+        let opened = if self.proxy {
+            // Never start another app server after a daemon write fails.
+            Ok(Server::proxy(path).await?)
+        } else {
+            Server::open(path, true).await
+        };
+        let result = match opened {
             Ok(mut server) => {
                 let result = self.reconcile(&mut server, thread, needed).await;
                 server.close().await;
