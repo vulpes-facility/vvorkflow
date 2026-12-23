@@ -448,12 +448,17 @@ jobs:
           adb -s "$SERIAL" shell getprop ro.build.version.release_or_codename
           df -h /
 
+      # The system can still refuse the install while it unlocks the user
+      # after the boot ("Failure calling service package: Broken pipe").
       - name: Install the debug APK
         run: |
           apk=apps/desktop/src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
-          ls -l "$apk"
-          adb -s "$SERIAL" shell df -h /data
-          adb -s "$SERIAL" install -r "$apk"
+          for attempt in 1 2 3 4 5 6; do
+            adb -s "$SERIAL" install -r "$apk" && exit 0
+            echo "Install attempt $attempt failed."
+            sleep 10
+          done
+          exit 1
 
       - name: Run the check of the Android app
         env:
