@@ -14,6 +14,33 @@ val tauriProperties = Properties().apply {
     }
 }
 
+val signing = listOf(
+    "ANDROID_KEYSTORE_PATH",
+    "ANDROID_KEYSTORE_PASSWORD",
+    "ANDROID_KEY_ALIAS",
+    "ANDROID_KEY_PASSWORD",
+).associateWith { providers.environmentVariable(it).getOrElse("") }
+val missing = signing.filterValues { it.isBlank() }.keys.toList()
+
+val keystore = signing.getValue("ANDROID_KEYSTORE_PATH").takeIf { it.isNotBlank() }?.let { file(it) }
+
+// Gradle configures debug and release together. Only a release needs the key.
+val requireSigning = tasks.register("requireReleaseSigning") {
+    val missingNames = missing
+    val store = keystore
+    doLast {
+        if (missingNames.isNotEmpty()) {
+            throw GradleException("Missing Android release signing variables: ${missingNames.joinToString()}")
+        }
+        if (store?.isFile != true) {
+            throw GradleException("ANDROID_KEYSTORE_PATH must point to a regular file.")
+        }
+    }
+}
+androidComponents.onVariants(androidComponents.selector().withBuildType("release")) {
+    it.lifecycleTasks.registerPreBuild(requireSigning)
+}
+
 android {
     compileSdk {
         version = release(37) {
@@ -29,6 +56,18 @@ android {
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
     }
+    signingConfigs {
+        create("release") {
+            enableV2Signing = true
+            enableV3Signing = true
+            if (missing.isEmpty()) {
+                storeFile = keystore
+                storePassword = signing.getValue("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = signing.getValue("ANDROID_KEY_ALIAS")
+                keyPassword = signing.getValue("ANDROID_KEY_PASSWORD")
+            }
+        }
+    }
     buildTypes {
         getByName("debug") {
             applicationIdSuffix = ".debug"
@@ -39,6 +78,7 @@ android {
             isMinifyEnabled = false
         }
         getByName("release") {
+            signingConfig = signingConfigs.getByName("release")
             optimization {
                 enable = true
             }
