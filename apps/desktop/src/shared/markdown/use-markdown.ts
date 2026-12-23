@@ -1,6 +1,6 @@
 import { startTransition, useEffect, useId, useState } from 'react'
-import type { MarkdownDocument } from '../../model/markdown-document'
-import { markdownParser } from '../../model/markdown-parser'
+import type { MarkdownDocument } from './markdown-document'
+import { markdownParser } from './markdown-parser'
 
 /**
  * The document of a Markdown text for one preview. The worker of the window

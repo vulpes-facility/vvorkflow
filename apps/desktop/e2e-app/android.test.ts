@@ -143,6 +143,27 @@ test(
     await expect(page.getByText(/private-project/)).toHaveCount(0)
     await expect(button(/^another /)).toBeVisible()
     await tap(/^sample /)
+    await tap('README.md')
+    const readme = page.getByRole('textbox', { name: 'README.md' })
+    await expect(readme).toContainText('Workflow')
+    await readme.focus()
+    await page.keyboard.press('Control+Home')
+    await page.keyboard.press('End')
+    await page.keyboard.insertText(
+      ' draft [PC](src/main.ts) [Web](https://example.org/)',
+    )
+    await tap('Preview')
+    const preview = page.getByRole('region', { name: 'Markdown preview' })
+    await expect(preview.getByRole('heading')).toContainText('Workflow draft')
+    await preview.getByRole('link', { name: 'Web' }).click()
+    await expect(page.getByRole('dialog')).toContainText('example.org')
+    await tap('Cancel')
+    await tap('Edit')
+    await expect(readme).toContainText('Workflow draft')
+    await tap('Discard')
+    await tap('Discard changes')
+    await expect(readme).not.toContainText('Workflow draft')
+    await back()
     await expect(button('README.md')).toBeVisible()
     await tap('Terminal')
     await expect(page.getByRole('combobox')).toHaveValue(/\/sample$/)
@@ -292,7 +313,24 @@ test(
     await tap('Forget PC')
     await expect(button('Forget ' + label)).toHaveCount(0)
 
-    // Use the actual Android command. Only the two valid requests can leave the app.
+    // Exercise the app core and Android intent, independent of the sheet.
+    const openLink = (url: string) =>
+      page.evaluate(
+        (url) => window.__TAURI_INTERNALS__.invoke('open_link', { url }),
+        url,
+      )
+    for (const url of [
+      'intent://example.org',
+      'file:///etc/passwd',
+      'https://user@example.org/',
+      'mailto:a@example.org',
+    ]) {
+      await assert.rejects(openLink(url), /scheme|user name|absolute HTTP/)
+    }
+    await openLink('HTTPS://Example.org/docs')
+    launch()
+
+    // Only the two valid release requests can leave the app.
     const openRelease = (tag?: string) =>
       page.evaluate(
         (tag) =>
@@ -329,6 +367,7 @@ test(
         newer === null || /^v\d+\.\d+\.\d+$/.test(String(newer)),
         String(newer),
       )
+      t.diagnostic('check_release returned ' + JSON.stringify(newer))
     }
   },
 )

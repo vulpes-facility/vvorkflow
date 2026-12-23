@@ -135,9 +135,9 @@ export type LinkTarget =
 /**
  * Sorts the target of a link by the rule of the addresses
  * (`classifyAddress`), as the source of an image. Of the other schemes,
- * only `mailto` opens.
+ * only `mailto` opens, when the caller allows mail.
  */
-export function classifyLinkTarget(href: string): LinkTarget {
+export function classifyLinkTarget(href: string, allowMail = true): LinkTarget {
   const url = normalizeUrl(href)
   if (url.startsWith('#')) {
     // The fragment decodes once.
@@ -154,7 +154,7 @@ export function classifyLinkTarget(href: string): LinkTarget {
     case 'relative':
       return { kind: 'open', url: href }
     case 'scheme':
-      return address.scheme === 'mailto'
+      return allowMail && address.scheme === 'mailto'
         ? { kind: 'open', url: href }
         : { kind: 'blocked' }
     default:

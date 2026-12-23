@@ -10,6 +10,7 @@ declare global {
       edit: (text: string) => void
       projects: (paths: string[]) => void
       started: string[]
+      openedLinks: string[]
       state?: unknown
       searches: string[]
       watches: string[]
@@ -673,4 +674,125 @@ test('the first lists of Changes show together, so that no section moves when a 
     page.getByRole('button', { name: 'job-queue.ts src , modified' }),
   ).toHaveCount(2)
   expect((await second.boundingBox())!.y).toBe(top)
+})
+
+const markdown =
+  '/iframe.html?id=screens-android--markdown&viewMode=story&globals=a11y.manual:!true'
+
+test.describe('Android Markdown', () => {
+  test.use({ viewport: { width: 390, height: 844 } })
+
+  test('a preview keeps the draft and follows a link inside the same worktree', async ({
+    page,
+  }) => {
+    await page.goto(markdown)
+    const toggle = (name: string) =>
+      page.getByRole('button', { name, exact: true })
+    const region = page.getByRole('region', { name: 'Markdown preview' })
+    await expect(
+      region.getByRole('heading', { name: 'Atlas API' }),
+    ).toBeVisible()
+    await expect(toggle('Edit')).toHaveCSS('height', '48px')
+    await toggle('Edit').click()
+    const editor = page.getByRole('textbox', { name: 'README.md' })
+    await editor.focus()
+    await page.keyboard.press('Control+Home')
+    await page.keyboard.press('End')
+    await page.keyboard.insertText(' draft')
+    await expect(toggle('Preview')).toHaveCSS('width', '48px')
+    await toggle('Preview').click()
+    await expect(
+      region.getByRole('heading', { name: 'Atlas API draft' }),
+    ).toBeVisible()
+    await toggle('Edit').click()
+    await expect(editor).toContainText('Atlas API draft')
+    await expect(toggle('Save')).toBeEnabled()
+    await toggle('Preview').click()
+    await region.getByRole('link', { name: 'Job queue' }).click()
+    await expect(
+      page.getByRole('textbox', { name: 'job-queue.ts' }),
+    ).toBeVisible()
+    await expect(toggle('Preview')).toHaveCount(0)
+    await toggle('Back').click()
+    await toggle('Back').click()
+    await page
+      .getByRole('button', { name: /README.md Draft/ })
+      .first()
+      .click()
+    await expect(editor).toContainText('Atlas API draft')
+    expect(await page.evaluate(() => window.phoneLink!.openedLinks)).toEqual([])
+  })
+
+  test('a heading scrolls only the preview and images make no request', async ({
+    page,
+  }) => {
+    const requests: string[] = []
+    page.on('request', (request) => {
+      if (/queue\.png|images\.example\.org/.test(request.url()))
+        requests.push(request.url())
+    })
+    await page.goto(markdown)
+    const region = page.getByRole('region', { name: 'Markdown preview' })
+    await expect(region.getByText('Queue diagram')).toBeVisible()
+    await expect(region.locator('img')).toHaveCount(0)
+    await expect(region.getByText('images.example.org')).toBeVisible()
+    await expect(
+      region.getByRole('button', { name: /Load remote/ }),
+    ).toHaveCount(0)
+    for (const block of [
+      region.locator('pre'),
+      region.locator('table').locator('..'),
+    ]) {
+      expect(
+        await block.evaluate(
+          (el) =>
+            el.scrollWidth > el.clientWidth &&
+            getComputedStyle(el).overflowX === 'auto',
+        ),
+      ).toBe(true)
+    }
+    expect(await region.evaluate((el) => el.scrollWidth)).toBeLessThanOrEqual(
+      390,
+    )
+    const before = page.url()
+    await region.getByRole('link', { name: 'Queue settings' }).click()
+    const destination = region.getByRole('heading', { name: 'Queue settings' })
+    await expect(destination).toBeFocused()
+    await expect(destination).toBeInViewport()
+    expect(await region.evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
+    expect(await page.evaluate(() => window.scrollY)).toBe(0)
+    expect(page.url()).toBe(before)
+    expect(requests).toEqual([])
+  })
+
+  test('the link sheet overlays the preview and only Open link sends the displayed URL', async ({
+    page,
+  }) => {
+    await page.goto(markdown)
+    const link = page.getByRole('link', { name: 'Documentation' })
+    const sheet = page.getByRole('dialog')
+    const url = 'https://docs.example.org:8443/api?q=jobs#queue'
+    await expect(link).toBeVisible()
+    // Older Android WebViews have the URL constructor but no static parsers.
+    await page.evaluate(() => {
+      Reflect.deleteProperty(URL, 'parse')
+      Reflect.deleteProperty(URL, 'canParse')
+    })
+    const before = await link.boundingBox()
+    await link.click()
+    await expect(sheet.getByRole('heading')).toContainText(
+      'docs.example.org:8443',
+    )
+    await expect(sheet.getByText(url, { exact: true })).toBeVisible()
+    await sheet.getByRole('button', { name: 'Cancel' }).click()
+    await expect(sheet).toHaveCount(0)
+    expect(await link.boundingBox()).toEqual(before)
+    expect(await page.evaluate(() => window.phoneLink!.openedLinks)).toEqual([])
+    await link.click()
+    await sheet.getByRole('button', { name: 'Open link' }).click()
+    await expect(sheet).toHaveCount(0)
+    expect(await page.evaluate(() => window.phoneLink!.openedLinks)).toEqual([
+      url,
+    ])
+  })
 })

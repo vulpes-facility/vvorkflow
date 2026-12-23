@@ -10,7 +10,7 @@ mod engines;
 mod external_entry;
 mod external_terminal;
 mod instance;
-mod links;
+use crate::links;
 mod media;
 mod media_listener;
 mod menu;

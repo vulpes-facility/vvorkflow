@@ -31,7 +31,8 @@ The screen of the PCs shows one update notice or none.
    It uses HTTPS with the root certificates of the Mozilla program that the app includes, because the certificate verifier of the platform needs a Kotlin part on Android.\
    It compares the version of the manifest with the version of the app by the precedence of semantic versions, and gives the tag of a newer release or none.\
    A manifest without a version of three numbers is not valid.\
-   A missing or invalid manifest, or a check that fails, shows no release, and the app checks again when the list of PCs opens again.
+   After redirects, HTTP 404 means that no Android release is available yet.\
+   If the manifest is invalid or the request fails, the app shows no release and checks again when the list of PCs opens again.
 2. A PC of another protocol refuses the connection with both protocol versions ([Connection](#connection), rule 1).\
    A newer protocol on the PC shows **Update this app**, and an older one shows **Update the PC**.\
    Otherwise, a newer release shows **Update available** with its version.\
@@ -123,6 +124,25 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
 - If the PC file changes, keep the draft and block the conflicting save.\
   The owner can copy the draft before discarding it.\
   A successful save MUST retain edits made during the request.
+
+## Markdown preview
+
+**Preview** and **Edit** switch views of the same open Markdown file.\
+The preview reads the draft when one exists and the text from the PC otherwise.\
+It MUST NOT request the file again, save the draft or change its base version.\
+The two clients share the Markdown worker and the renderer in `src/shared/markdown/`.\
+Tables and code blocks scroll horizontally inside the preview.
+
+- A local image shows its alternative text or its path.\
+  The phone MUST NOT request local or remote images.
+- A heading or footnote link moves within the preview.\
+  A relative file link opens the editor in the same worktree.\
+  A path above its root does not open.
+- A web link opens a confirmation sheet over the preview.\
+  Show the host and the full URL before the user selects **Open link**.\
+  The app core MUST accept only HTTP and HTTPS URLs with a host and without credentials.\
+  It passes its serialization to Android, which MUST match the scheme and host before it sends a browsable intent.\
+  **Cancel** and Back close the sheet without opening the link.
 
 ## Terminals and recovery
 

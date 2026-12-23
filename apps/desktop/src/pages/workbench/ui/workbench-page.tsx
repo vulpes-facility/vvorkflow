@@ -1,3 +1,4 @@
+import { isMarkdown } from '@/shared/markdown'
 import { usePluginNotices } from './settings/use-plugin-notices'
 import { gotoLine, openSearchPanel } from '@codemirror/search'
 import { openReplacePanel } from './editor/search-panel'
@@ -147,12 +148,7 @@ import {
 import { languageChoices, languageOf } from '../model/languages'
 import { isTextFile } from '../model/documents'
 import { localKey, hasModal } from '../model/command-input'
-import {
-  LiveDocuments,
-  isMarkdown,
-  TabActions,
-  tabFile,
-} from '../model/tab-actions'
+import { LiveDocuments, TabActions, tabFile } from '../model/tab-actions'
 import {
   directoryQuery,
   entryOfNodeId,

@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
-import { parseMarkdown } from '../src/pages/workbench/model/markdown-document.ts'
+import { isMarkdown } from '../src/shared/markdown/is-markdown.ts'
+import { parseMarkdown } from '../src/shared/markdown/markdown-document.ts'
 
 /** The elements of a tree, depth first, with their properties. */
 function elements(
@@ -45,4 +46,19 @@ it('parses a text once into the tree that the preview shows and the images of th
     tree.find(({ properties }) => properties.href === 'https://example.com')
       ?.properties.dataInlineLink,
   ).toBeDefined()
+})
+
+it('offers previews only for Markdown file extensions on both platforms', () => {
+  for (const path of [
+    'README.md',
+    'docs/index.Markdown',
+    'a.mdown',
+    'b.mkd',
+    'c.mkdn',
+  ]) {
+    expect(isMarkdown(path)).toBe(true)
+  }
+  for (const path of ['README', 'a.md.ts', 'folder.md/notes.txt', 'page.mdx']) {
+    expect(isMarkdown(path)).toBe(false)
+  }
 })

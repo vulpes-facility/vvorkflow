@@ -119,6 +119,18 @@ export const Diff: Story = {
     })
   },
 }
+export const Markdown: Story = {
+  play: async (context) => {
+    await Files.play!(context)
+    const { canvas, userEvent } = context
+    await userEvent.click(await canvas.findByText('README.md'))
+    await canvas.findByRole('textbox', { name: 'README.md' })
+    await userEvent.click(
+      await canvas.findByRole('button', { name: 'Preview' }),
+    )
+    await canvas.findByRole('heading', { name: 'Atlas API' })
+  },
+}
 export const Editor: Story = {
   play: async (context) => {
     await Files.play!(context)
@@ -167,6 +179,7 @@ export const FilesLandscape: Story = { ...Files }
 export const QuickOpenLandscape: Story = { ...QuickOpen }
 export const ChangesLandscape: Story = { ...Changes }
 export const DiffLandscape: Story = { ...Diff }
+export const MarkdownLandscape: Story = { ...Markdown }
 export const EditorLandscape: Story = { ...Editor }
 export const ReadOnlyLandscape: Story = { ...ReadOnly }
 export const TerminalLandscape: Story = { ...Terminal }

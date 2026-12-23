@@ -1,11 +1,11 @@
 import { expect, it } from 'vitest'
-import { parseMarkdown } from '../src/pages/workbench/model/markdown-document'
+import { parseMarkdown } from '../src/shared/markdown/markdown-document'
 import {
   MarkdownParser,
   type ParseAnswer,
   type ParseRequest,
   type ParseWorker,
-} from '../src/pages/workbench/model/markdown-parser'
+} from '../src/shared/markdown/markdown-parser'
 
 /** A worker that parses each request when the test says so. */
 function fakeWorker() {

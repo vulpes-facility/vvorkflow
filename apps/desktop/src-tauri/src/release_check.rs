@@ -1,5 +1,6 @@
 //! The Android app compares its version with the latest release that has an
 //! APK (docs/architecture/android.md, "Update notice").
+use reqwest::StatusCode;
 use semver::Version;
 use std::time::Duration;
 
@@ -16,12 +17,25 @@ struct Manifest {
     version: String,
 }
 
-/// The tag of the latest release when it is newer than `current`.
+/// Interpret the final response after redirects. A release without an APK
+/// has no Android manifest yet. Other failures must reach the caller.
 ///
 /// The version has three numbers, as the tag of a release
 /// ([`crate::release_page::checked_tag`]), so a prerelease or build version
 /// is not valid.
-pub(crate) fn newer(manifest: &[u8], current: &Version) -> Result<Option<String>, &'static str> {
+fn outcome(
+    status: StatusCode,
+    manifest: &[u8],
+    current: &Version,
+) -> Result<Option<String>, &'static str> {
+    match status {
+        StatusCode::NOT_FOUND => return Ok(None),
+        StatusCode::OK => {}
+        _ => return Err(UNREACHABLE),
+    }
+    if manifest.len() > LIMIT {
+        return Err(MALFORMED);
+    }
     let Manifest { version } = serde_json::from_slice(manifest).map_err(|_| MALFORMED)?;
     let tag = format!("v{version}");
     crate::release_page::checked_tag(Some(&tag)).map_err(|_| MALFORMED)?;
@@ -32,14 +46,18 @@ pub(crate) fn newer(manifest: &[u8], current: &Version) -> Result<Option<String>
 /// Reads the manifest over HTTPS, with no redirect to another scheme.
 // Only Android calls it; the tests of the desktop compile it.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-pub(crate) async fn manifest() -> Result<Vec<u8>, &'static str> {
+pub(crate) async fn check(current: &Version) -> Result<Option<String>, &'static str> {
     let mut answer = client()
         .map_err(|_| UNREACHABLE)?
         .get(MANIFEST)
         .send()
         .await
-        .and_then(reqwest::Response::error_for_status)
         .map_err(|_| UNREACHABLE)?;
+    let status = answer.status();
+    // Only a 200 response can contain a manifest. Do not buffer error pages.
+    if status != StatusCode::OK {
+        return outcome(status, &[], current);
+    }
     let mut body = Vec::new();
     while let Some(chunk) = answer.chunk().await.map_err(|_| UNREACHABLE)? {
         if body.len() + chunk.len() > LIMIT {
@@ -47,7 +65,7 @@ pub(crate) async fn manifest() -> Result<Vec<u8>, &'static str> {
         }
         body.extend_from_slice(&chunk);
     }
-    Ok(body)
+    outcome(status, &body, current)
 }
 
 /// The verifier of the platform needs a Kotlin part on Android, so the
@@ -71,9 +89,10 @@ fn client() -> reqwest::Result<reqwest::Client> {
 mod tests {
     use super::*;
 
-    fn check(version: &str, current: &str) -> Result<Option<String>, &'static str> {
+    fn check_version(version: &str, current: &str) -> Result<Option<String>, &'static str> {
         let manifest = serde_json::json!({ "version": version });
-        newer(
+        outcome(
+            StatusCode::OK,
             manifest.to_string().as_bytes(),
             &Version::parse(current).unwrap(),
         )
@@ -89,7 +108,7 @@ mod tests {
             ("0.16.0", "0.16.0-rc.1"),
         ] {
             assert_eq!(
-                check(version, current),
+                check_version(version, current),
                 Ok(Some(format!("v{version}"))),
                 "{version}"
             );
@@ -99,7 +118,7 @@ mod tests {
             ("0.15.9", "0.16.0"),
             ("0.9.0", "0.10.0"),
         ] {
-            assert_eq!(check(version, current), Ok(None), "{version}");
+            assert_eq!(check_version(version, current), Ok(None), "{version}");
         }
     }
 
@@ -116,12 +135,50 @@ mod tests {
             "vv0.17.0",
             " 0.17.0",
         ] {
-            assert_eq!(check(version, "0.16.0"), Err(MALFORMED), "{version:?}");
+            assert_eq!(
+                check_version(version, "0.16.0"),
+                Err(MALFORMED),
+                "{version:?}"
+            );
         }
         let current = Version::new(0, 16, 0);
         for manifest in [&b""[..], b"[]", b"{}", br#"{"version":17}"#, b"<html>"] {
-            assert_eq!(newer(manifest, &current), Err(MALFORMED));
+            assert_eq!(outcome(StatusCode::OK, manifest, &current), Err(MALFORMED));
         }
+    }
+
+    #[test]
+    fn only_a_final_404_means_no_android_release_yet() {
+        let current = Version::new(0, 16, 0);
+        assert_eq!(
+            outcome(StatusCode::NOT_FOUND, b"Not Found", &current),
+            Ok(None)
+        );
+        for status in [
+            StatusCode::NO_CONTENT,
+            StatusCode::FOUND,
+            StatusCode::FORBIDDEN,
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ] {
+            assert_eq!(
+                outcome(status, br#"{"version":"0.17.0"}"#, &current),
+                Err(UNREACHABLE),
+                "{status}"
+            );
+        }
+    }
+
+    #[test]
+    fn even_a_valid_manifest_must_fit_the_size_limit() {
+        let current = Version::new(0, 16, 0);
+        let mut body = br#"{"version":"0.17.0"}"#.to_vec();
+        body.resize(LIMIT, b' ');
+        assert_eq!(
+            outcome(StatusCode::OK, &body, &current),
+            Ok(Some("v0.17.0".into()))
+        );
+        body.push(b' ');
+        assert_eq!(outcome(StatusCode::OK, &body, &current), Err(MALFORMED));
     }
 
     #[test]

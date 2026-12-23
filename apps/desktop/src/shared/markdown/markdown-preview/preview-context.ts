@@ -6,6 +6,7 @@ export interface PreviewState {
   region: React.RefObject<HTMLDivElement | null>
   /** A prefix for the ids of the footnotes, so that two previews do not share an id. */
   prefix: string
+  touch: boolean
   remoteImages: boolean
   resolveImage?: (path: string) => string | undefined
   onOpenLink?: (url: string) => void
