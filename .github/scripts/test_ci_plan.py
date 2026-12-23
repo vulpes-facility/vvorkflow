@@ -66,6 +66,11 @@ class SelectTests(unittest.TestCase):
 
         self.assertTrue(check())
         self.assertFalse(check("different"))
+        # A full run vouches for a later skip only if its Android job passed.
+        android = next(j for j in jobs if j["name"] == "android")
+        android["conclusion"] = "skipped"
+        self.assertFalse(check())
+        android["conclusion"] = "success"
         jobs[0]["conclusion"] = "skipped"
         self.assertFalse(check())
         jobs[0]["conclusion"] = "success"
@@ -141,7 +146,11 @@ class AndroidTests(unittest.TestCase):
                      "apps/desktop/src-tauri/capabilities/android.json",
                      "apps/desktop/src-tauri/gen/android/app/build.gradle.kts",
                      "apps/desktop/e2e-app/android.test.ts", "apps/desktop/package.json",
+                     "apps/desktop/tsconfig.app.json", "apps/desktop/src-tauri/icons/icon.png",
+                     "apps/desktop/src-tauri/src/release_page.rs",
+                     "crates/vvorkflow-engine/src/session.rs",
                      "crates/vvorkflow-protocol/src/lib.rs", "crates/vvorkflow-server/src/lib.rs",
+                     "Cargo.toml", "package.json", "pnpm-workspace.yaml",
                      "pnpm-lock.yaml", "Cargo.lock", "rust-toolchain.toml",
                      ".github/workflows/ci.yml", ".github/scripts/ci_plan.py"):
             for mode in ("changed", "native"):
@@ -151,9 +160,9 @@ class AndroidTests(unittest.TestCase):
         for path in ("apps/desktop/src/pages/workbench/ui/search/search-view.tsx",
                      "apps/desktop/src/app/main.tsx", "apps/desktop/src-tauri/src/desktop.rs",
                      "apps/desktop/src-tauri/capabilities/default.json",
+                     "apps/desktop/src-tauri/src/settings.rs",
                      "apps/desktop/e2e/android-ime.spec.ts", "apps/desktop/e2e-app/app.test.ts",
-                     "crates/vvorkflow-engine/src/session.rs", ".github/workflows/release.yml",
-                     "docs/architecture/android.md"):
+                     ".github/workflows/release.yml", "docs/architecture/android.md"):
             self.assertFalse(ci.android("changed", {path}), path)
 
     def test_the_full_suite_runs_the_android_job_and_the_other_modes_do_not(self):
@@ -163,6 +172,26 @@ class AndroidTests(unittest.TestCase):
             self.assertFalse(ci.android(mode, android), mode)
         # The first push of develop has no base to select from.
         self.assertTrue(ci.android("native", None))
+
+    def test_each_module_of_the_android_app_core_is_in_the_list(self):
+        # A module of lib.rs without `not(target_os = "android")` compiles for Android.
+        lib = ci.Path(ci.DESKTOP + "src-tauri/src/lib.rs").read_text().splitlines()
+        modules = []
+        for number, line in enumerate(lib):
+            found = re.match(r"(?:pub )?mod (\w+);", line)
+            if not found:
+                continue
+            attributes = []
+            for previous in reversed(lib[:number]):
+                if not previous.startswith("#["):
+                    break
+                attributes.append(previous)
+            if any('not(target_os = "android")' in attribute for attribute in attributes):
+                continue
+            modules.append(found.group(1))
+        self.assertIn("android", modules)
+        for name in modules:
+            self.assertTrue(ci.android("changed", {f"{ci.DESKTOP}src-tauri/src/{name}.rs"}), name)
 
     def test_every_android_pattern_matches_a_file(self):
         files = ci.git("ls-files", "-z").split("\0")[:-1]
