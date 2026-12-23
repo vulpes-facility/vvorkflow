@@ -1,5 +1,13 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { formatShortcut, type Platform } from '@/shared/lib'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from 'react'
+import { formatShortcut, readPixelToken, type Platform } from '@/shared/lib'
 import {
   ContextMenu,
   ContextMenuContent,
@@ -16,6 +24,17 @@ import {
   type TerminalMenuRequest,
 } from './terminal-bindings'
 import { PasteWarningDialog } from './paste-warning-dialog'
+import { zoomedFontSize, zoomTerminal, type ZoomStep } from '../../model/zoom'
+
+/** The font size of the settings, or of the token when it has none. */
+const fontSizeOf = (setting: number | undefined) =>
+  setting ?? readPixelToken('--vv-terminal-font-size', 13)
+
+/** The zoom of a terminal that is not at the font size of the settings. */
+export interface TerminalZoom {
+  fontSize: number
+  reset: () => void
+}
 
 type PasteQuestion = PasteWarningRequest & {
   answer: (yes: boolean) => void
@@ -24,11 +43,35 @@ type PasteQuestion = PasteWarningRequest & {
 
 export function TerminalView({
   platform,
+  onZoom,
   ...props
 }: Omit<TerminalSurfaceProps, 'mac' | 'webgl' | 'description' | 'bindInput'> & {
   platform: Platform
+  /** Gets the zoom of the terminal after each change, or none at the setting. */
+  onZoom?: (zoom: TerminalZoom | undefined) => void
 }) {
   const mac = platform === 'macos'
+  // The zoom of this terminal only, which the app does not keep, as the
+  // standard terminals do not (docs/architecture/terminals.md, "Zoom").
+  // The reducer reads the font size of the settings of the render that
+  // takes the step, and its dispatch stays the same for the binding.
+  const base = fontSizeOf(props.fontSize)
+  const [delta, zoom] = useReducer(
+    (current: number, step: ZoomStep) => zoomTerminal(base, current, step),
+    0,
+  )
+  const fontSize = delta ? zoomedFontSize(base, delta) : props.fontSize
+  const reset = useCallback(() => zoom(0), [])
+  const zoomChange = useRef(onZoom)
+  useEffect(() => {
+    zoomChange.current = onZoom
+  })
+  useEffect(() => {
+    zoomChange.current?.(
+      delta && fontSize !== undefined ? { fontSize, reset } : undefined,
+    )
+  }, [delta, fontSize, reset])
+  useEffect(() => () => zoomChange.current?.(undefined), [])
   const trigger = useRef<HTMLDivElement>(null)
   const [menu, setMenu] = useState<TerminalMenuRequest>()
   const focusMenu = useCallback(
@@ -64,8 +107,9 @@ export function TerminalView({
               { once: true },
             )
           }),
+        zoom,
       ),
-    [platform, close],
+    [platform, close, zoom],
   )
   useLayoutEffect(() => {
     if (!menu) return
@@ -83,6 +127,7 @@ export function TerminalView({
     <>
       <TerminalSurface
         {...props}
+        fontSize={fontSize}
         mac={mac}
         webgl={mac || platform === 'windows'}
         bindInput={bindInput}

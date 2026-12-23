@@ -5583,6 +5583,7 @@ dependencies = [
  "keyring",
  "libc",
  "log",
+ "muda",
  "objc2-foundation",
  "reqwest",
  "rustls",
