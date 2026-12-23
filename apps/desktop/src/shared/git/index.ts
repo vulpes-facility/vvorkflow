@@ -4,4 +4,5 @@ export {
   pathStatus,
   type GitStatus,
 } from './git-status'
-export { GitStatusMark, gitStatusTint } from './git-status-mark'
+export { GitStatusMark } from './git-status-mark'
+export { gitStatusTint } from './git-status-tint'
