@@ -163,41 +163,63 @@ for (const [name, init] of [
     await expect(count(page)).toHaveText('3 of 3')
   })
 
-test('the find waits for the end of a composition before it finds', async ({
-  page,
-}) => {
-  const terminal = await openTerminal(page, 'windows')
-  await terminal.press('Control+Shift+F')
-  await field(page).fill('Error')
-  await expect(count(page)).toHaveText('3 of 3')
-  await field(page).evaluate((element) => {
-    const input = element as HTMLInputElement
-    const value = Object.getOwnPropertyDescriptor(
-      HTMLInputElement.prototype,
-      'value',
-    )!.set!
-    input.dispatchEvent(
-      new CompositionEvent('compositionstart', { bubbles: true }),
-    )
-    value.call(input, 'case-4')
-    input.dispatchEvent(
-      new InputEvent('input', {
-        bubbles: true,
-        isComposing: true,
-        inputType: 'insertCompositionText',
-        data: 'case-4',
-      }),
-    )
+// With IBus Hangul, WebKitGTK can send a composing input and then
+// compositionend without a compositionstart.
+for (const [platform, finish] of [
+  ['windows', 'compositionend'],
+  ['linux', 'compositionend'],
+  ['linux', 'blur'],
+  ['linux', 'ordinary input'],
+] as const)
+  test(`terminal find waits during composition and resumes on ${finish} (${platform})`, async ({
+    page,
+  }) => {
+    const terminal = await openTerminal(page, platform)
+    await terminal.press('Control+Shift+F')
+    await field(page).fill('Error')
+    await expect(count(page)).toHaveText('3 of 3')
+    await field(page).evaluate((element, start) => {
+      const input = element as HTMLInputElement
+      const value = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        'value',
+      )!.set!
+      if (start)
+        input.dispatchEvent(
+          new CompositionEvent('compositionstart', { bubbles: true }),
+        )
+      value.call(input, 'case-4')
+      input.dispatchEvent(
+        new InputEvent('input', {
+          bubbles: true,
+          isComposing: true,
+          inputType: 'insertCompositionText',
+          data: 'case-4',
+        }),
+      )
+    }, platform === 'windows')
+    await page.waitForTimeout(100)
+    await expect(count(page)).toHaveText('3 of 3')
+    if (finish === 'ordinary input') {
+      await field(page).fill('case-1')
+      await expect(field(page)).toBeFocused()
+      await expect(count(page)).toHaveText(/ of 32$/)
+      return
+    }
+    if (finish === 'blur') {
+      await page.getByRole('button', { name: 'Match case' }).focus()
+    } else {
+      await field(page).evaluate((element) =>
+        element.dispatchEvent(
+          new CompositionEvent('compositionend', {
+            bubbles: true,
+            data: 'case-4',
+          }),
+        ),
+      )
+    }
+    await expect(count(page)).toHaveText(/ of 11$/)
   })
-  await page.waitForTimeout(100)
-  await expect(count(page)).toHaveText('3 of 3')
-  await field(page).evaluate((element) =>
-    element.dispatchEvent(
-      new CompositionEvent('compositionend', { bubbles: true, data: 'case-4' }),
-    ),
-  )
-  await expect(count(page)).toHaveText(/ of 11$/)
-})
 
 test('Find of the Edit menu, the palette and the terminal menu open the find of the terminal of the active tab', async ({
   page,

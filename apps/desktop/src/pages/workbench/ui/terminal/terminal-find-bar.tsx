@@ -113,7 +113,13 @@ export function TerminalFindBar({
           aria-invalid={error ? true : undefined}
           aria-describedby={error ? errorId : undefined}
           className={findFieldClass}
-          onChange={(event) => setQuery(event.target.value)}
+          onChange={(event) => {
+            // WebKitGTK can omit compositionstart or compositionend.
+            const input = event.nativeEvent
+            if (input instanceof InputEvent) setComposing(input.isComposing)
+            setQuery(event.target.value)
+          }}
+          onBlur={() => setComposing(false)}
           onCompositionStart={() => setComposing(true)}
           onCompositionEnd={() => setComposing(false)}
         />
