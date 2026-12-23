@@ -179,6 +179,36 @@ It has no rule for one program, such as Claude Code or Codex.
    If an element that is not editable, such as a row of the Explorer, has the focus, and the user presses a terminal and types while the page is busy, these keys skip the IME.\
    This does not yet meet the requirement that Hangul input stays correct while the computer is slow.
 
+### Control keys
+
+1. While no keyboard mode is on, Ctrl with a key sends the control character of the character that the [keyboard rule](workbench.md#keyboard) gives, by the rule of the VT220 keyboard that Windows Terminal follows (`_makeCtrlChar` in `src/terminal/input/terminalInput.cpp`); the key map of VTE (`src/keymap.cc`) has the same control characters for Ctrl+2 to Ctrl+8, `/`, and the space:
+
+   | Character                                                            | Control character                 |
+   | -------------------------------------------------------------------- | --------------------------------- |
+   | `@`, a letter, `[`, `\`, `]`, `^`, `_`, `` ` ``, `{`, `\|`, `}`, `~` | The character AND 0x1F: NUL to US |
+   | Space, `2`                                                           | NUL                               |
+   | `3`, `4`, `5`, `6`, `7`                                              | ESC, FS, GS, RS, US               |
+   | `8`, `?`                                                             | DEL                               |
+   | `/`                                                                  | US                                |
+
+   `controlKey` in `apps/desktop/src/pages/workbench/model/terminal-keys.ts` has the rule.\
+   libX11 (`_XTranslateKeySym` in `src/KeyBind.c`) has the same control characters, except `?`, and the legacy table of the Kitty keyboard protocol agrees.\
+   xterm.js 6.1 reads these keys by their key codes, so it sends nothing for Ctrl+1, Ctrl+2, Ctrl+9 and Ctrl+?, and the rule replaces its part for each of these keys.
+
+2. The rule reads the character of the layout, as for a shortcut:
+   - A digit is the digit of its position, also on French AZERTY, so Ctrl+Shift+2 sends NUL on each layout.
+   - A character that is not ASCII counts only by the letter or the digit of its position, as Windows Terminal falls back to the virtual key of a letter or a digit: a Korean letter sends the control character of the Latin letter of its key.
+   - A dead key, a key of an IME and the text of AltGr send no control character.
+   - With Alt, only Windows sends a control character, and only for a letter, with ESC before it, because Windows can give AltGr as Ctrl+Alt.
+3. A key of the number row with no control character sends the character that the layout prints, as `_XTranslateKeySym` of libX11 and `_makeCtrlChar` of Windows Terminal do, and as the fallback of VTE and the legacy table of the Kitty keyboard protocol do: Ctrl+1 and Ctrl+9 send `1` and `9`, and Ctrl+Shift+1 on a US layout sends `!`.\
+   No standard terminal has a key binding for Ctrl+1 to Ctrl+9.\
+   Ctrl+0 sends nothing: it stays a key of the window, as before, until a decision on the zoom keys of the workbench, because Windows Terminal and GNOME Terminal take it as the reset of their zoom, and on Windows WebView2 resets its zoom.\
+   Another key with no control character, such as Ctrl+- and Ctrl+=, also goes on to xterm.js, which sends nothing for it, and the window keeps it.
+4. Known limit: what Terminal.app sends for Ctrl with a digit is not verified; a check on a real Mac follows.
+5. The keys of the workbench stay: Ctrl+Shift+1 to Ctrl+Shift+9 on Windows and Linux, and Command+1 to Command+9 on macOS ([Terminal](../conventions/design.md#terminal)).\
+   On macOS, Ctrl goes to the program, so Ctrl+Shift+2 sends NUL there.
+6. `apps/desktop/tests/keyboard-layouts.test.ts` checks the rule with one layout for each class, and `apps/desktop/e2e/terminal-control-keys.spec.ts` checks the bytes that the terminal sends on each system, with the digits of French AZERTY and a Korean letter.
+
 ### Keys on Windows
 
 1. A terminal of a session that runs on Windows sends the keys as Windows Terminal 1.25 sends them.\
@@ -204,7 +234,7 @@ It has no rule for one program, such as Claude Code or Codex.
    The IME also keeps the keyups of its keys (`isComposing`, or the key code 229): no record goes before its text, so the text does not wait for the answer of an earlier write.\
    The keyups of the keys of AltGr text go as records, and the programs ignore them.\
    Plain CR is Enter in each mode, so the Pager and the paste still end a line with CR.\
-   The terminal sends a Ctrl+Shift letter or a Ctrl+Alt letter itself only without either mode, because each mode sends these keys.
+   The terminal sends the [control keys](#control-keys) itself only without either mode, because each mode sends these keys.
 6. xterm.js 6.1 has both modes, but it sends records before the Kitty keys, its record has the code of the US position and no lock states, and it sends records for the keyups of the keys of an IME.\
    `apps/desktop/src/shared/ui/terminal-keyboard.ts` changes these private parts of xterm.js once for each terminal of a session on Windows, as the limit of REP uses a private function (Screen state, rule 5).\
    If a later version does not have one of them, the terminal takes the Kitty keyboard protocol only and sends no records, the app writes one warning to the log, and `apps/desktop/tests/terminal-keyboard.test.ts` fails for the installed xterm.js package.

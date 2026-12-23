@@ -3,7 +3,7 @@ import { readTerminalSelection } from '@/shared/api'
 import type { Platform } from '@/shared/lib'
 import { legacyKeys } from '@/shared/ui'
 import { localKey } from '../../model/command-input'
-import { controlLetter, terminalKeyTarget } from '../../model/terminal-keys'
+import { controlKey, terminalKeyTarget } from '../../model/terminal-keys'
 import { orderedPaste, type PasteCheck, type Send } from './ordered-paste'
 import {
   pastePreview,
@@ -237,17 +237,16 @@ export function terminalBindings(
         if (!event.repeat) copy(terminal, platform === 'windows')
         return false
       }
-      // A Command key of no command makes no input on macOS.
-      if (platform === 'macos') return target !== 'workbench' || !event.metaKey
-      if (platform === 'linux' && event.altKey) return true
       // Registered shortcuts have already run in the window capture phase.
       // The keyboard modes send these keys themselves.
-      const data = controlLetter(event, platform)
+      const data = controlKey(event, platform)
       if (data && legacyKeys(terminal)) {
         event.preventDefault()
         terminal.input(data)
         return false
       }
+      // A Command key of no command makes no input on macOS.
+      if (platform === 'macos') return target !== 'workbench' || !event.metaKey
       return true
     })
     return write
