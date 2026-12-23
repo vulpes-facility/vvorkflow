@@ -118,6 +118,8 @@ test('a program with bracketed paste gets lines with no question on Windows, and
     'The text is longer than 5 KiB.',
   )
   await expect(dialog.getByLabel('Start of the text')).toHaveCount(0)
+  // Enter goes to Paste only after the dialog gives it the focus.
+  await expect(dialog.getByRole('button', { name: 'Paste' })).toBeFocused()
   await page.keyboard.press('Enter')
   await expect
     .poll(() => sent(page))
