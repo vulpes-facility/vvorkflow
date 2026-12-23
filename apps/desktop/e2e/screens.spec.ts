@@ -76,6 +76,8 @@ const screens = [
   'screens-workbench--new-project-error',
   'screens-workbench--new-project-error-reflow-320',
   'screens-workbench--settings-tab',
+  'screens-workbench--settings-editor',
+  'screens-workbench--settings-terminal',
   'screens-workbench--settings-tab-light',
   'screens-workbench--settings-layers',
   'screens-workbench--settings-reflow-320',
@@ -590,6 +592,14 @@ for (const id of screens) {
           await page.getByRole('button', { name: 'Hotkeys' }).click()
         }
         await page.getByRole('table', { name: 'Hotkeys' }).waitFor()
+      }
+      if (id.endsWith('settings-editor') || id.endsWith('settings-terminal')) {
+        await page
+          .getByRole('navigation', { name: 'Settings categories' })
+          .getByRole('button', {
+            name: id.endsWith('settings-editor') ? 'Editor' : 'Terminal',
+          })
+          .click()
       }
       if (id.endsWith('settings-layers')) {
         await page

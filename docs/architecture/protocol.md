@@ -121,5 +121,11 @@ A client MUST greet an engine of protocol 16 with protocol 16 (rule 3): a client
 The primary engine does not send `workspace.forget` to an earlier engine, because an earlier engine takes only the session requests ([Engine versions](engine.md#engine-versions)).\
 Each new field is optional, so an older recent list, which has no count, still reads.
 
+### Editor settings
+
+Protocol 17 adds optional `editorWordWrap`, `editorTabSize` and `editorWhitespace` to the settings of a workspace.
+A missing setting inherits the app value.
+A client MUST greet an engine of protocol 17 with protocol 17.
+
 Status: the methods, the version check, `shutdown`, and the envelope with the `id` are done (M3).\
 The events and the binary frames of the engine, the channel of the Tauri IPC with its limit of 1 MiB, and the event `connection.closed` of the app core are done (M4).

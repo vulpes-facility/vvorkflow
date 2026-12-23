@@ -1144,6 +1144,7 @@ async fn workspace_watches_share_definitions_and_keep_access_checks() {
                 projects: vec![two.to_string_lossy().into_owned()],
                 settings: WorkspaceSettings {
                     terminal_profile: Some("sh".to_owned()),
+                    ..WorkspaceSettings::default()
                 },
             })
         };

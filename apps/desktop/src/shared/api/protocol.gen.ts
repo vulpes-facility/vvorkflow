@@ -2737,6 +2737,55 @@ export const protocol = z.object({
                   ),
                 settings: z
                   .object({
+                    editorTabSize: z
+                      .union([
+                        z
+                          .number()
+                          .int()
+                          .gte(1)
+                          .lte(8)
+                          .describe(
+                            'The width of a tab in columns. None inherits the app setting.',
+                          ),
+                        z
+                          .null()
+                          .describe(
+                            'The width of a tab in columns. None inherits the app setting.',
+                          ),
+                      ])
+                      .describe(
+                        'The width of a tab in columns. None inherits the app setting.',
+                      )
+                      .optional(),
+                    editorWhitespace: z
+                      .union([
+                        z.literal('none'),
+                        z.literal('selection'),
+                        z.literal('trailing'),
+                        z.literal('all'),
+                        z.literal(null),
+                      ])
+                      .describe(
+                        'The whitespace to show in the editor. None inherits the app setting.',
+                      )
+                      .optional(),
+                    editorWordWrap: z
+                      .union([
+                        z
+                          .boolean()
+                          .describe(
+                            'Wrap long lines in the editor. None inherits the app setting.',
+                          ),
+                        z
+                          .null()
+                          .describe(
+                            'Wrap long lines in the editor. None inherits the app setting.',
+                          ),
+                      ])
+                      .describe(
+                        'Wrap long lines in the editor. None inherits the app setting.',
+                      )
+                      .optional(),
                     terminalProfile: z
                       .union([
                         z
@@ -3394,6 +3443,55 @@ export const protocol = z.object({
         ),
       settings: z
         .object({
+          editorTabSize: z
+            .union([
+              z
+                .number()
+                .int()
+                .gte(1)
+                .lte(8)
+                .describe(
+                  'The width of a tab in columns. None inherits the app setting.',
+                ),
+              z
+                .null()
+                .describe(
+                  'The width of a tab in columns. None inherits the app setting.',
+                ),
+            ])
+            .describe(
+              'The width of a tab in columns. None inherits the app setting.',
+            )
+            .optional(),
+          editorWhitespace: z
+            .union([
+              z.literal('none'),
+              z.literal('selection'),
+              z.literal('trailing'),
+              z.literal('all'),
+              z.literal(null),
+            ])
+            .describe(
+              'The whitespace to show in the editor. None inherits the app setting.',
+            )
+            .optional(),
+          editorWordWrap: z
+            .union([
+              z
+                .boolean()
+                .describe(
+                  'Wrap long lines in the editor. None inherits the app setting.',
+                ),
+              z
+                .null()
+                .describe(
+                  'Wrap long lines in the editor. None inherits the app setting.',
+                ),
+            ])
+            .describe(
+              'Wrap long lines in the editor. None inherits the app setting.',
+            )
+            .optional(),
           terminalProfile: z
             .union([
               z
@@ -3440,6 +3538,55 @@ export const protocol = z.object({
     .describe('A workspace that the engine opened.'),
   workspace_settings: z
     .object({
+      editorTabSize: z
+        .union([
+          z
+            .number()
+            .int()
+            .gte(1)
+            .lte(8)
+            .describe(
+              'The width of a tab in columns. None inherits the app setting.',
+            ),
+          z
+            .null()
+            .describe(
+              'The width of a tab in columns. None inherits the app setting.',
+            ),
+        ])
+        .describe(
+          'The width of a tab in columns. None inherits the app setting.',
+        )
+        .optional(),
+      editorWhitespace: z
+        .union([
+          z.literal('none'),
+          z.literal('selection'),
+          z.literal('trailing'),
+          z.literal('all'),
+          z.literal(null),
+        ])
+        .describe(
+          'The whitespace to show in the editor. None inherits the app setting.',
+        )
+        .optional(),
+      editorWordWrap: z
+        .union([
+          z
+            .boolean()
+            .describe(
+              'Wrap long lines in the editor. None inherits the app setting.',
+            ),
+          z
+            .null()
+            .describe(
+              'Wrap long lines in the editor. None inherits the app setting.',
+            ),
+        ])
+        .describe(
+          'Wrap long lines in the editor. None inherits the app setting.',
+        )
+        .optional(),
       terminalProfile: z
         .union([
           z
@@ -3541,6 +3688,55 @@ export const protocol = z.object({
         ),
       settings: z
         .object({
+          editorTabSize: z
+            .union([
+              z
+                .number()
+                .int()
+                .gte(1)
+                .lte(8)
+                .describe(
+                  'The width of a tab in columns. None inherits the app setting.',
+                ),
+              z
+                .null()
+                .describe(
+                  'The width of a tab in columns. None inherits the app setting.',
+                ),
+            ])
+            .describe(
+              'The width of a tab in columns. None inherits the app setting.',
+            )
+            .optional(),
+          editorWhitespace: z
+            .union([
+              z.literal('none'),
+              z.literal('selection'),
+              z.literal('trailing'),
+              z.literal('all'),
+              z.literal(null),
+            ])
+            .describe(
+              'The whitespace to show in the editor. None inherits the app setting.',
+            )
+            .optional(),
+          editorWordWrap: z
+            .union([
+              z
+                .boolean()
+                .describe(
+                  'Wrap long lines in the editor. None inherits the app setting.',
+                ),
+              z
+                .null()
+                .describe(
+                  'Wrap long lines in the editor. None inherits the app setting.',
+                ),
+            ])
+            .describe(
+              'Wrap long lines in the editor. None inherits the app setting.',
+            )
+            .optional(),
           terminalProfile: z
             .union([
               z

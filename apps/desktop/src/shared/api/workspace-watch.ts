@@ -73,7 +73,10 @@ export function sameDefinition(before: Workspace, after: Workspace) {
   return (
     before.projects.length === after.projects.length &&
     before.projects.every((path, index) => path === after.projects[index]) &&
-    before.settings.terminalProfile === after.settings.terminalProfile
+    before.settings.terminalProfile === after.settings.terminalProfile &&
+    before.settings.editorWordWrap === after.settings.editorWordWrap &&
+    before.settings.editorTabSize === after.settings.editorTabSize &&
+    before.settings.editorWhitespace === after.settings.editorWhitespace
   )
 }
 

@@ -515,6 +515,14 @@ A peer engine and a remote client never reach them.
    | ----------------------------------- | ----------------------- | --------------------------------------------------------------------------------- |
    | Color theme: System, Light, or Dark | App                     | System                                                                            |
    | Preview tabs ([Tabs](#tabs))        | App                     | On                                                                                |
+   | Editor and terminal font families   | App                     | The monospace font of the app                                                     |
+   | Editor and terminal font sizes      | App                     | 13 pixels each                                                                   |
+   | Editor and terminal line heights    | App                     | 1.5385 and 1.2 times the font size, respectively                                  |
+   | Word wrap                           | App, workspace, project | Off                                                                               |
+   | Tab size                            | App, workspace, project | Detect the indentation of the file                                               |
+   | Show whitespace                     | App, workspace, project | None                                                                              |
+   | Terminal scrollback                 | App                     | 5000 lines                                                                        |
+   | Terminal cursor style               | App                     | A steady block                                                                    |
    | File associations                   | App                     | Built-in language detection                                                       |
    | Stop the local engine when idle     | App                     | Off                                                                               |
    | Screen reader mode of the terminals | App                     | Off                                                                               |
@@ -524,6 +532,10 @@ A peer engine and a remote client never reach them.
    | Hotkeys                             | App                     | Built-in shortcuts for the platform                                               |
 
    A change applies at once, and stays after a new start.
+   The editor can mark the whitespace in the selection, the trailing whitespace or all spaces and tabs.
+   A tab width of 1 to 8 columns keeps the choice of tabs or spaces of the file.
+   A running terminal keeps its session when its appearance changes.
+   A smaller scrollback limit can discard older lines.
 
 7. Unless the user selects a profile when opening a terminal, the app checks the project of the folder, the current workspace, and the app in that order.\
    The terminal uses the first profile that the engine has, or the default profile of the engine if none is available.

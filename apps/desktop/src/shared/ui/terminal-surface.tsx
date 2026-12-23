@@ -54,6 +54,11 @@ function terminalTheme(): ITheme {
 type SendInput = (data: string, binary: boolean) => void
 
 export interface TerminalSurfaceProps {
+  fontFamily?: string
+  fontSize?: number
+  lineHeight?: number
+  scrollback?: number
+  cursorStyle?: 'block' | 'bar' | 'underline'
   session: TerminalSession
   mac?: boolean
   webgl?: boolean
@@ -96,6 +101,11 @@ export function TerminalSurface({
   onTitleChange,
   onEnd,
   screenReaderMode = false,
+  fontFamily,
+  fontSize,
+  lineHeight,
+  scrollback = 5000,
+  cursorStyle = 'block',
   onOpenLink,
   fileLinks,
 }: TerminalSurfaceProps) {
@@ -103,6 +113,25 @@ export function TerminalSurface({
   const host = useRef<HTMLDivElement>(null)
   // The terminal stays when the mode changes: only its option changes.
   const terminalRef = useRef<Terminal | undefined>(undefined)
+  // Appearance changes must preserve the live terminal and its subscription.
+  const appearance = useRef({
+    fontFamily,
+    fontSize,
+    lineHeight,
+    scrollback,
+    cursorStyle,
+  })
+  const refresh = useRef<(() => void) | undefined>(undefined)
+  useEffect(() => {
+    appearance.current = {
+      fontFamily,
+      fontSize,
+      lineHeight,
+      scrollback,
+      cursorStyle,
+    }
+    refresh.current?.()
+  }, [fontFamily, fontSize, lineHeight, scrollback, cursorStyle])
   const readerMode = useRef(screenReaderMode)
   useEffect(() => {
     readerMode.current = screenReaderMode
@@ -143,17 +172,30 @@ export function TerminalSurface({
       mac ? event.metaKey : event.ctrlKey
     // Read the font from the token: a hidden panel is detached, and a
     // detached element has no computed font.
-    const fontFamily = readToken('--vv-font-mono', 'monospace')
-    const fontSize = readPixelToken('--vv-terminal-font-size', 13)
+    function options() {
+      const next = appearance.current
+      return {
+        fontFamily:
+          next.fontFamily ||
+          readToken(
+            '--vv-terminal-font-family',
+            readToken('--vv-font-mono', 'monospace'),
+          ),
+        fontSize:
+          next.fontSize ?? readPixelToken('--vv-terminal-font-size', 13),
+        lineHeight:
+          next.lineHeight ??
+          Number(readToken('--vv-terminal-line-height', '1.2')),
+        cursorStyle: next.cursorStyle,
+        scrollback: next.scrollback,
+      }
+    }
     const terminal = new Terminal({
-      fontFamily,
-      fontSize,
-      lineHeight: Number(readToken('--vv-terminal-line-height', '1.2')),
+      ...options(),
       // Raise the contrast of each color that a program picks (WCAG 2.2 SC 1.4.3).
       minimumContrastRatio: 4.5,
       // A blinking cursor is motion that does not stop (WCAG 2.2 SC 2.2.2).
       cursorBlink: false,
-      scrollback: 5000,
       allowProposedApi: true,
       disableStdin: blocked.current,
       theme: terminalTheme(),
@@ -461,16 +503,34 @@ export function TerminalSurface({
     // The load of a font that is already loaded ends before the next task.
     // Do not use document.fonts.check(): WebKit also counts a font that still
     // loads with font-display: swap, and the cells then take the fallback size.
-    void document.fonts
-      .load(`${fontSize}px ${fontFamily}`)
-      .catch(() => [])
-      .then(() => {
-        fontReady = true
-        openWhenReady()
-      })
+    let generation = 0
+    function loadFont() {
+      generation += 1
+      const current = generation
+      const next = options()
+      void document.fonts
+        .load(next.fontSize + 'px ' + next.fontFamily)
+        .catch(() => [])
+        .then(() => {
+          if (disposed || current !== generation) return
+          terminal.options = next
+          fontReady = true
+          if (!opened) openWhenReady()
+          else if (
+            !hidden &&
+            element?.isConnected &&
+            element.clientWidth &&
+            element.clientHeight
+          )
+            fitHost()
+        })
+    }
+    refresh.current = loadFont
+    loadFont()
 
     return () => {
       disposed = true
+      refresh.current = undefined
       keyUps?.dispose()
       element.removeEventListener('keydown', tabWhilePaused, true)
       bindings.abort()

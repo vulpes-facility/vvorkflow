@@ -23,7 +23,7 @@ async function writeProjectSettings(
   settings: ProjectSettings,
   version: string | undefined,
 ) {
-  if (settings.terminalProfile === undefined) {
+  if (Object.values(settings).every((value) => value === undefined)) {
     if (version !== undefined) await deleteEntry(worktree, PROJECT_SETTINGS)
     return
   }
@@ -74,7 +74,15 @@ export function useSettingsLayers(
     () =>
       repositories.flatMap((repository) => {
         const worktree = worktreeOf(repository)
-        return worktree ? [{ name: repository.name, worktree }] : []
+        return worktree
+          ? [
+              {
+                name: repository.name,
+                worktree,
+                worktrees: repository.worktrees.map((tree) => tree.path),
+              },
+            ]
+          : []
       }),
     [repositories],
   )
@@ -85,11 +93,21 @@ export function useSettingsLayers(
       queryKey: ['project-settings', worktree],
       queryFn: () => readProjectSettings(worktree),
     })),
-    combine: (results) =>
-      results.map(({ data }) => data?.settings.terminalProfile ?? null),
+    combine: (results) => results.map(({ data }) => data?.settings),
   })
 
   const workspaceProfile = workspace?.settings.terminalProfile ?? null
+  async function changeProject(worktree: string, patch: ProjectSettings) {
+    const now = await readProjectSettings(worktree)
+    await writeProjectSettings(
+      worktree,
+      { ...now.raw, ...now.settings, ...patch },
+      now.version,
+    )
+    await queryClient.invalidateQueries({
+      queryKey: ['project-settings', worktree],
+    })
+  }
   const layers: SettingsLayer[] = [
     ...(workspace?.file && writeSettings
       ? [
@@ -97,30 +115,29 @@ export function useSettingsLayers(
             id: 'workspace',
             label: `Workspace ${workspace.name}`,
             terminalProfile: workspaceProfile,
+            editor: {
+              editorWordWrap: workspace.settings.editorWordWrap ?? undefined,
+              editorTabSize: workspace.settings.editorTabSize,
+              editorWhitespace:
+                workspace.settings.editorWhitespace ?? undefined,
+            },
+            setEditor: (patch: ProjectSettings) => writeSettings(patch),
             setTerminalProfile: (profile: string | null) =>
               writeSettings({
-                ...workspace.settings,
                 terminalProfile: profile ?? undefined,
               }),
           },
         ]
       : []),
-    ...projects.map(({ name, worktree }, index) => ({
+    ...projects.map(({ name, worktree, worktrees }, index) => ({
       id: `project\0${worktree}`,
       label: `Project ${name}`,
-      terminalProfile: kept[index] ?? null,
-      setTerminalProfile: async (profile: string | null) => {
-        // A new read, so that the write goes over the file as it is.
-        const now = await readProjectSettings(worktree)
-        await writeProjectSettings(
-          worktree,
-          { ...now.settings, terminalProfile: profile ?? undefined },
-          now.version,
-        )
-        await queryClient.invalidateQueries({
-          queryKey: ['project-settings', worktree],
-        })
-      },
+      worktrees,
+      terminalProfile: kept[index]?.terminalProfile ?? null,
+      editor: kept[index],
+      setEditor: (patch: ProjectSettings) => changeProject(worktree, patch),
+      setTerminalProfile: (profile: string | null) =>
+        changeProject(worktree, { terminalProfile: profile ?? undefined }),
     })),
   ]
 
@@ -130,7 +147,7 @@ export function useSettingsLayers(
         folder === undefined
           ? -1
           : projects.findIndex(({ worktree }) => inside(folder, worktree))
-      return [kept[index] ?? null, workspaceProfile]
+      return [kept[index]?.terminalProfile ?? null, workspaceProfile]
     },
     [projects, kept, workspaceProfile],
   )

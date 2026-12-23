@@ -229,6 +229,38 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     enabled: props.settings !== undefined,
   })
   // A request opens the tab in an effect, which reaches the editor area.
+  const {
+    editorFontFamily,
+    editorFontSize,
+    editorLineHeight,
+    terminalFontFamily,
+    terminalFontSize,
+    terminalLineHeight,
+  } = settings.data ?? {}
+  useLayoutEffect(() => {
+    const style = document.documentElement.style
+    const values = {
+      '--vv-editor-font-family': editorFontFamily,
+      '--vv-terminal-font-family': terminalFontFamily,
+      '--vv-editor-font-size': editorFontSize && editorFontSize + 'px',
+      '--vv-terminal-font-size': terminalFontSize && terminalFontSize + 'px',
+      '--vv-editor-line-height': editorLineHeight,
+      '--vv-terminal-line-height': terminalLineHeight,
+    }
+    for (const [token, value] of Object.entries(values)) {
+      if (value != null && value !== '') style.setProperty(token, String(value))
+    }
+    return () => {
+      for (const token of Object.keys(values)) style.removeProperty(token)
+    }
+  }, [
+    editorFontFamily,
+    editorFontSize,
+    editorLineHeight,
+    terminalFontFamily,
+    terminalFontSize,
+    terminalLineHeight,
+  ])
   const [settingsAsked, setSettingsAsked] = useState<SettingsRequest>()
   const [browserAsked, setBrowserAsked] = useState(0)
   const [terminalAsked, setTerminalAsked] = useState<{
@@ -1441,6 +1473,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         agentHome: local ? props.agentHome : undefined,
         associations,
         hotkeys,
+        appearance: settings.data,
         terminalScreenReader: settings.data?.terminalScreenReader ?? false,
         terminalFiles,
       }}
