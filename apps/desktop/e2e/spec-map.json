@@ -97,6 +97,7 @@
       ],
       "specs": [
         "e2e/terminal*.spec.ts",
+        "e2e/android-ime.spec.ts",
         "e2e/android.spec.ts",
         "e2e/os-drop.spec.ts",
         "e2e/zoom.spec.ts"
@@ -168,6 +169,7 @@
       "sources": ["src/shared/editor/**"],
       "specs": [
         "e2e/editor*.spec.ts",
+        "e2e/android-ime.spec.ts",
         "e2e/android.spec.ts",
         "e2e/line-blame.spec.ts"
       ]
@@ -399,7 +401,7 @@
         "fixtures/android.ts",
         "stories/screens/android.stories.tsx"
       ],
-      "specs": ["e2e/android.spec.ts"]
+      "specs": ["e2e/android-ime.spec.ts", "e2e/android.spec.ts"]
     },
     {
       "sources": [

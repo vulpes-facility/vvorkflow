@@ -63,7 +63,7 @@ env KITTY_WINDOW_ID=0 codex
 ## Android preview
 
 Use the [Android client](docs/architecture/android.md) with the desktop app from the same release.\
-The 0.12 releases use protocol 12.\
+Both MUST use the same protocol version: a PC of another version refuses the connection with an error that names both versions, such as `client 17, engine 18`.\
 Version 0.11.0 predates the new pairing handshake.\
 The preview targets ARM64 Android devices and uses the installed Android System WebView.
 

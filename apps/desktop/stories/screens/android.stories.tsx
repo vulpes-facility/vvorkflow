@@ -1,7 +1,12 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { fn } from 'storybook/test'
 import { AndroidApp, AndroidTerminal } from '../../src/pages/android'
-import { phoneIPC, phoneSession, phoneTerminal } from '../../fixtures/android'
+import {
+  phoneIPC,
+  phoneSession,
+  phoneTerminal,
+  phoneWindowsSession,
+} from '../../fixtures/android'
 
 const meta = {
   title: 'Screens/Android',
@@ -73,6 +78,17 @@ export const Terminal: Story = {
     <AndroidTerminal
       session={phoneSession}
       info={phoneTerminal}
+      back={fn()}
+      offline={false}
+    />
+  ),
+}
+/** A terminal of a PC on Windows, whose shell asks for win32 input records. */
+export const TerminalWindows: Story = {
+  render: () => (
+    <AndroidTerminal
+      session={phoneWindowsSession}
+      info={{ ...phoneTerminal, folder: 'C:\\Users\\alex\\atlas-api' }}
       back={fn()}
       offline={false}
     />

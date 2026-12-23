@@ -694,12 +694,17 @@ fn hello_answers_the_root_and_refuses_another_protocol() {
     assert_eq!(welcome.protocol, PROTOCOL_VERSION);
     assert_eq!(welcome.root, root.to_string_lossy());
 
-    let refused = engine
-        .hello(Hello {
-            protocol: PROTOCOL_VERSION + 1,
-        })
-        .unwrap_err();
-    assert_eq!(refused.code, ErrorCode::FailedPrecondition);
+    // The error names both versions, so the owner knows which one to update.
+    for protocol in [PROTOCOL_VERSION - 1, PROTOCOL_VERSION + 1] {
+        let refused = engine.hello(Hello { protocol }).unwrap_err();
+        assert_eq!(refused.code, ErrorCode::FailedPrecondition);
+        assert_eq!(
+            refused.message,
+            format!(
+                "The protocols differ: client {protocol}, engine {PROTOCOL_VERSION}. Update the older one."
+            )
+        );
+    }
 }
 
 #[test]

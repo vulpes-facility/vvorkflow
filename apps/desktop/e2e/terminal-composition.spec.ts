@@ -171,6 +171,38 @@ for (const reader of [false, true]) {
   })
 }
 
+test('an insert of the IME after a focus loss that took the keyup reaches the program once', async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== 'chromium', 'CDP requires Chromium.')
+  await page.goto(
+    '/iframe.html?id=screens-workbench--terminal&viewMode=story&globals=a11y.manual:!true&args=platform:windows',
+  )
+  const input = page.getByRole('textbox', { name: 'Terminal input' })
+  await input.focus()
+  const client = await page.context().newCDPSession(page)
+  // The key of the IME is down when the focus leaves, so its keyup goes to
+  // another element, and the IME then inserts text with no key of its own,
+  // as the emoji panel does.
+  await client.send('Input.dispatchKeyEvent', {
+    type: 'rawKeyDown',
+    windowsVirtualKeyCode: 229,
+    key: 'Process',
+    code: 'Space',
+  })
+  await input.blur()
+  await input.focus()
+  await client.send('Input.insertText', { text: '한' })
+  await expect
+    .poll(() => page.evaluate(() => (window.terminalInput ?? []).join('')))
+    .toBe('한')
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 20)))
+  expect(await page.evaluate(() => (window.terminalInput ?? []).join(''))).toBe(
+    '한',
+  )
+})
+
 test('a burst of WebKit edits reaches the program in order before each key', async ({
   page,
   browserName,

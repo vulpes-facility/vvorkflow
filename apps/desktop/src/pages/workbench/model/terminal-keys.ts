@@ -1,4 +1,4 @@
-import type { Platform } from '@/shared/lib'
+import { isWindowsPath, type Platform } from '@/shared/lib'
 import {
   chord,
   keysOf,
@@ -20,6 +20,16 @@ function zoomKey(event: KeyPress, platform: Platform) {
       keysOf(id, platform).some((other) => normalize(other, platform) === key),
     )
   )
+}
+
+/**
+ * Whether the terminal of a session in the desktop app takes the keyboard
+ * modes of Windows Terminal (docs/architecture/terminals.md, "Keys on
+ * Windows"). A session of an engine on Windows runs in ConPTY, and the
+ * engine gives its folder as its own absolute path: a path of Windows.
+ */
+export function windowsKeyboard(folder: string | undefined): boolean {
+  return isWindowsPath(folder ?? '')
 }
 
 /**

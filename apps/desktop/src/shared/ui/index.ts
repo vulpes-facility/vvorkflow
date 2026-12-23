@@ -59,6 +59,7 @@ export {
 } from './tooltip'
 export { TerminalSurface, type TerminalSurfaceProps } from './terminal-surface'
 export { legacyKeys } from './terminal-keyboard'
+export type { TerminalInput } from './terminal-input'
 export {
   TERMINAL_FIND_LIMIT,
   type TerminalFind,

@@ -35,6 +35,7 @@ The receiver checks each message against the schema, at run time.
    For example, only the attached clients of a session get its output.
 3. The first request of a connection is `hello`, with the protocol version of the client.\
    When the engine uses another version, it answers with the error `failedPrecondition`, and closes the connection.\
+   The message of the error names both versions, such as `The protocols differ: client 17, engine 18. Update the older one.`\
    A request before `hello` gets `failedPrecondition`, and the connection stays open.\
    The engine accepts `hello` again on the same connection.\
    For a direct peer, the reply includes the permissions that this engine grants to this connection.\

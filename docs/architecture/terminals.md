@@ -281,8 +281,10 @@ It has no rule for one program, such as Claude Code or Codex.
 
 ### Keys on Windows
 
-1. A terminal of a session that runs on Windows sends the keys as Windows Terminal 1.25 sends them.\
-   The folder of the session tells the system of the engine: a path of Windows is a drive, a UNC name or a device namespace.\
+1. In the desktop app, a terminal of a session that runs on Windows sends the keys as Windows Terminal 1.25 sends them.\
+   The page gives the terminal these modes (`windowsKeyboard` of `TerminalSurface`), and the terminal does not read the system from the path itself.\
+   The Android app gives them to no terminal, because a soft keyboard sends text and IME compositions, not the keys of a hardware keyboard ([Android](android.md#terminals-and-recovery)).\
+   For the desktop page, the folder of the session tells the system of the engine: a path of Windows is a drive, a UNC name or a device namespace.\
    The engine gives the folder as its own absolute path, the open folder or the projects root where the shell starts, also for a WSL profile and for a folder of a WSL distribution (`\\wsl.localhost\...`).\
    So each session of an engine on Windows, which runs through ConPTY, has a path of Windows, and a session of an engine on macOS or Linux has a path that starts with `/`.\
    A terminal of a session on macOS or Linux takes neither mode below, as Terminal.app and GNOME Terminal: for example, Shift+Enter sends CR.
