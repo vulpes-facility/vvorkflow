@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { getCurrentWindow } from '@tauri-apps/api/window'
+import { detectPlatform, type Platform } from '../lib/platform'
 
 // Linux has two independent selections. The browser exposes only CLIPBOARD.
 export function readTerminalSelection(primary: boolean) {
@@ -148,10 +149,23 @@ export type SystemFileDrag =
   | { type: 'leave' }
 
 /**
- * Calls `listener` with each drag of files from the system over the webview
- * of this window. The drop handler of Tauri gives each position in physical
- * pixels from the corner of the webview, so it becomes a position of the
- * page with the device pixel ratio, which holds the zoom of the page.
+ * Wry gives Tauri Win32 client pixels, AppKit points or GTK widget
+ * coordinates. Tauri labels all three as physical without converting them.
+ * Only the Windows point still includes the display scale. The pixel ratio
+ * also includes the current page zoom.
+ */
+export function fileDropPoint(
+  position: { x: number; y: number },
+  platform: Platform,
+  scale: number,
+  pixelRatio: number,
+) {
+  const ratio = platform === 'windows' ? pixelRatio : pixelRatio / scale
+  return { x: position.x / ratio, y: position.y / ratio }
+}
+
+/**
+ * Calls `listener` with each drag in CSS pixels of the current webview.
  *
  * @returns The end of the calls, also before the listener is ready.
  */
@@ -160,13 +174,32 @@ export function watchFileDrop(
 ): () => void {
   let ended = false
   let stop: (() => void) | undefined
+  const platform = detectPlatform(navigator.userAgent)
+  let scale: number | undefined
+  // Keep IPC out of drag motion. A scale change takes precedence over a
+  // late initial read when the user moves a window between displays.
+  const current = getCurrentWindow()
+  const changes =
+    platform === 'windows'
+      ? undefined
+      : current.onScaleChanged(({ payload }) => {
+          scale = payload.scaleFactor
+        })
+  if (changes)
+    void current.scaleFactor().then((initial) => {
+      scale ??= initial
+    })
   void getCurrentWebview()
     .onDragDropEvent(({ payload }) => {
       if (ended) return
       if (payload.type === 'leave') return listener({ type: 'leave' })
       const ratio = window.devicePixelRatio || 1
-      const x = payload.position.x / ratio
-      const y = payload.position.y / ratio
+      const { x, y } = fileDropPoint(
+        payload.position,
+        platform,
+        scale ?? ratio,
+        ratio,
+      )
       listener(
         payload.type === 'over'
           ? { type: 'over', x, y }
@@ -180,6 +213,7 @@ export function watchFileDrop(
   return () => {
     ended = true
     stop?.()
+    void changes?.then((unlisten) => unlisten())
   }
 }
 
