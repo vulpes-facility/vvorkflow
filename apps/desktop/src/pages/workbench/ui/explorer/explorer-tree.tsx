@@ -465,6 +465,7 @@ export function ExplorerTree({
               }
             }}
             data-node-id={node.id}
+            data-node-kind={node.kind}
             aria-level={level}
             aria-setsize={siblings}
             aria-posinset={position}

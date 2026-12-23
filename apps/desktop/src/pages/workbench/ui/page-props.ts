@@ -13,6 +13,7 @@ import type {
 import type { HarnessSource, TerminalStart } from '../model/harnesses'
 import type { TerminalFileHost } from '../model/terminal-files'
 import type { FileSource } from '../model/files'
+import type { FileDropSource } from '../model/os-drop'
 import type { MenuBarSource } from '../model/menus'
 import type {
   ExternalTerminalApp,
@@ -99,6 +100,15 @@ export interface WorkbenchPageProps {
   onOpenWorkspace?: () => void
   /** Asks for a folder, and adds it to the current workspace. */
   onAddProject?: () => void
+  /**
+   * Adds a folder to the current workspace, or opens it when the window
+   * shows no workspace.
+   */
+  onAddFolder?: (folder: string) => Promise<void>
+  /** Opens a folder or a workspace file of the engine in this window. */
+  onOpenPath?: (path: string) => void
+  /** The files and folders that the user drops from the system. */
+  fileDrops?: FileDropSource
   /**
    * Takes the project of a repository of the Explorer away from the current
    * workspace. Without it, the Explorer has no Remove from workspace.

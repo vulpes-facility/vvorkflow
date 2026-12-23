@@ -26,6 +26,7 @@ export function EditorArea({ components, onReady }: EditorAreaProps) {
   return (
     <main
       aria-label="Editor"
+      data-drop-zone="editor"
       className="h-full min-h-0 min-w-0"
       onKeyDownCapture={(event) => {
         // Dockview closes a focused tab directly on these keys, bypassing

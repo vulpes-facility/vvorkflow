@@ -3,6 +3,7 @@ mod access;
 mod agent_home;
 mod browser;
 mod document;
+mod dropped;
 use crate::drafts;
 mod engine_file;
 mod engines;
@@ -790,6 +791,8 @@ pub fn run() {
             read_terminal_selection,
             open_link,
             external_entry::open_external_entry,
+            dropped::inspect_dropped_paths,
+            dropped::import_dropped_entries,
             external_terminals,
             open_external_terminal,
             list_engines,
