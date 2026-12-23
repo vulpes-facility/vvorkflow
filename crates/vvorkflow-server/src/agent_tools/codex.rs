@@ -171,7 +171,7 @@ impl Server {
 
     pub(crate) async fn close(mut self) {
         if let Transport::Proxy(ws) = &mut self.transport {
-            let _ = timeout(Duration::from_millis(250), ws.close(None)).await;
+            let _ = timeout(Duration::from_millis(250), WebSocketStream::close(ws, None)).await;
         }
         drop(self.transport);
         self.child.stdin.take();
