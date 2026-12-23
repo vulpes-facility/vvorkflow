@@ -139,7 +139,7 @@
     },
     {
       "sources": ["src/pages/workbench/model/zoom.ts"],
-      "specs": ["e2e/zoom.spec.ts"]
+      "specs": ["e2e/media-viewer.spec.ts", "e2e/zoom.spec.ts"]
     },
     {
       "sources": [

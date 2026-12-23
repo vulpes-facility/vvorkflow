@@ -15,6 +15,8 @@ interface MediaFileProps {
   path: string
   kind: MediaKind
   panel: DockviewPanelApi
+  /** The keys of macOS for the zoom of an image. */
+  mac: boolean
 }
 
 /**
@@ -30,6 +32,7 @@ export function MediaFile({
   path,
   kind,
   panel,
+  mac,
 }: MediaFileProps) {
   const name = path.split('/').at(-1) ?? path
   const url = useQuery({
@@ -57,5 +60,13 @@ export function MediaFile({
       </div>
     )
   if (url.data === undefined) return <div className="h-full bg-editor" />
-  return <MediaViewer kind={kind} src={url.data} name={name} active={active} />
+  return (
+    <MediaViewer
+      kind={kind}
+      src={url.data}
+      name={name}
+      active={active}
+      mac={mac}
+    />
+  )
 }

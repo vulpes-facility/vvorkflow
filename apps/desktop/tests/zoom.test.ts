@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   TERMINAL_FONT_SIZES,
   wheelStep,
+  wheelZoom,
   windowZoomFactor,
   windowZoomLabel,
   zoomedFontSize,
@@ -62,6 +63,24 @@ describe('the zoom of a terminal', () => {
     expect(wheelStep({ deltaY: -25, wheelDeltaY: 30 })).toBe(1)
     expect(wheelStep({ deltaY: 0, wheelDeltaY: 0 })).toBeUndefined()
     expect(wheelStep({ deltaY: -100 })).toBe(1)
+  })
+
+  it('gives a touchpad pinch its own scale at each zoom of the page', () => {
+    for (const zoom of [1, 1.2, 1 / 1.2 ** 4, 1.2 ** 5]) {
+      const ticks = Math.trunc(120 / zoom)
+      // 100 × ln(scale) for a tick, in or out.
+      for (const scale of [1.05, 1.25, 1 / 1.05]) {
+        const deltaY = (-100 * Math.log(scale)) / zoom
+        const wheelDeltaY = scale > 1 ? ticks : -ticks
+        const pinch = wheelZoom({ deltaY, wheelDeltaY })
+        expect(pinch && 'scale' in pinch, `${zoom} ${scale}`).toBe(true)
+        if (pinch && 'scale' in pinch) expect(pinch.scale).toBeCloseTo(scale, 2)
+      }
+      expect(wheelZoom({ deltaY: -100 / zoom, wheelDeltaY: ticks })).toEqual({
+        step: 1,
+      })
+    }
+    expect(wheelZoom({ deltaY: 0, wheelDeltaY: 120 })).toBeUndefined()
   })
 })
 
