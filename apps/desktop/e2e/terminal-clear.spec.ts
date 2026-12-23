@@ -30,6 +30,25 @@ for (const platform of ['macos', 'windows', 'linux'] as const) {
     expect(await page.evaluate(() => window.terminalInput ?? [])).toEqual([])
   })
 
+  test(`the palette clears the active terminal after taking focus (${platform})`, async ({
+    page,
+  }) => {
+    await page.goto(story('terminal-screen-reader'))
+    const rows = page.locator('.xterm-accessibility-tree')
+    await expect(rows).toContainText('scratch.md')
+    const input = page.getByRole('textbox', { name: 'Terminal input' })
+    await input.press(platform === 'macos' ? 'Meta+Shift+p' : 'Control+Shift+p')
+    const command = page.getByRole('combobox', { name: 'Command' })
+    await expect(command).toBeFocused()
+    await command.fill('Clear terminal')
+    await expect(
+      page.getByRole('option', { name: /^Clear terminal/ }),
+    ).toBeVisible()
+    await command.press('Enter')
+    await expect(rows).toHaveText('❯')
+    expect(await page.evaluate(() => window.terminalInput ?? [])).toEqual([])
+  })
+
   test(`clear does not take delete line in a code editor (${platform})`, async ({
     page,
   }) => {
