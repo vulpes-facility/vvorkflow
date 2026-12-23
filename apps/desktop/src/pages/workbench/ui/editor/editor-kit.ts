@@ -3,6 +3,8 @@ import {
   history,
   historyKeymap,
   indentWithTab,
+  redo,
+  undo,
 } from '@codemirror/commands'
 import {
   bracketMatching,
@@ -49,6 +51,7 @@ import { separatorExtension, separatorHistory } from '@/shared/editor'
 import { editorTheme } from '@/shared/editor'
 import type { Whitespace } from '../../model/settings'
 import { createSearchPanel } from './search-panel'
+import { redoDocument, undoDocument } from './shared-document'
 
 /** The parts of an editor that change while it lives, as compartments. */
 export interface Kit {
@@ -406,12 +409,24 @@ function keysExtension(
     ),
     editorKeymap(
       platformKeymap(
-        [...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab],
+        [...defaultKeymap, ...documentKeymap, ...searchKeymap, indentWithTab],
         platform,
       ),
     ),
   ]
 }
+
+/**
+ * The keys of the undo history, which undo and redo the document of the
+ * editor: of each pane of its file (`shareDocument`).
+ */
+const documentKeymap = historyKeymap.map((binding) =>
+  binding.run === undo
+    ? { ...binding, run: undoDocument }
+    : binding.run === redo
+      ? { ...binding, run: redoDocument }
+      : binding,
+)
 
 /**
  * The effects that make the keys and the search follow the platform of the

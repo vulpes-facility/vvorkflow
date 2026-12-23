@@ -219,7 +219,13 @@ export function CodeEditor({
     // The panes of the file show one text.
     const shared =
       hub && documentKey
-        ? shareDocument(hub, documentKey, current, () => view.current)
+        ? shareDocument(
+            hub,
+            documentKey,
+            current,
+            () => view.current,
+            parts.history,
+          )
         : undefined
     if (shared)
       created.dispatch({ effects: StateEffect.appendConfig.of(shared.relay) })

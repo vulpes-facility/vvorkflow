@@ -1,4 +1,4 @@
-import { history, undo } from '@codemirror/commands'
+import { history } from '@codemirror/commands'
 import {
   Compartment,
   EditorState,
@@ -18,18 +18,50 @@ import {
   type DocumentEditor,
 } from '../src/pages/workbench/model/editor-documents.ts'
 import {
+  redoDocument,
   shareDocument,
+  undoDocument,
   type DocumentEdit,
 } from '../src/pages/workbench/ui/editor/shared-document.ts'
 import { TextSession } from '../src/pages/workbench/ui/editor/text-session.ts'
 import { LiveDocuments } from '../src/pages/workbench/model/tab-actions.ts'
 
 describe('the hub of the documents', () => {
-  const member = (name: string, log: string[]): DocumentEditor<string> => ({
+  const member = (
+    name: string,
+    log: string[],
+    depth = 0,
+  ): DocumentEditor<string> => ({
     receive: (edit) => log.push(`${name}:${edit}`),
     snapshot: () => ({ draft: { text: name, expected: 'v1' } }),
     noteHanded: (text) => log.push(`${name} handed ${text}`),
     composing: () => name === 'b',
+    undo: (redo) => `${name} ${redo ? 'redid' : 'undid'}`,
+    history: () => `${name} history`,
+    depth: () => depth,
+    own: (history) => log.push(`${name} owns ${String(history)}`),
+    disown: () => log.push(`${name} disowned`),
+  })
+
+  it('gives the undo history to one editor of a document, and to the next one when it leaves', () => {
+    const hub = new EditorDocumentHub<string>()
+    const log: string[] = []
+    const a = member('a', log)
+    const b = member('b', log)
+    const leaveA = hub.join('one', a)
+    hub.join('one', b)
+    expect(hub.owns('one', a)).toBe(true)
+    expect(hub.undo('one', false)).toBe('a undid')
+    leaveA()
+    expect(hub.owns('one', b)).toBe(true)
+    expect(hub.undo('one', true)).toBe('b redid')
+    expect(log).toEqual(['b disowned', 'b owns a history'])
+    // A restored editor with the only history of the document keeps it.
+    const c = member('c', log, 3)
+    hub.join('one', c)
+    expect(hub.owns('one', c)).toBe(true)
+    expect(log.slice(2)).toEqual(['b disowned'])
+    expect(hub.undo('two', false)).toBeUndefined()
   })
 
   it('gives an edit, a save and a composition to the other editors of the document only', () => {
@@ -43,7 +75,7 @@ describe('the hub of the documents', () => {
     hub.join('two', other)
     hub.relay('one', a, 'x')
     hub.noteSave('one', b, 'saved')
-    expect(log).toEqual(['b:x', 'a handed saved'])
+    expect(log).toEqual(['b disowned', 'b:x', 'a handed saved'])
     expect(hub.composing('one', a)).toBe(true)
     expect(hub.composing('one', b)).toBe(false)
     expect(hub.snapshot('one', b)).toEqual({
@@ -51,7 +83,7 @@ describe('the hub of the documents', () => {
     })
     leave()
     hub.relay('one', a, 'y')
-    expect(log).toEqual(['b:x', 'a handed saved'])
+    expect(log).toEqual(['b disowned', 'b:x', 'a handed saved'])
     expect(hub.snapshot('three')).toBeUndefined()
   })
 })
@@ -64,6 +96,7 @@ describe('the hub of the documents', () => {
  */
 function pane(hub: EditorDocumentHub<DocumentEdit>, disk: string) {
   const separator = new Compartment()
+  const kept = new Compartment()
   const session = new TextSession()
   const events: string[] = []
   session.callbacks = {
@@ -77,7 +110,7 @@ function pane(hub: EditorDocumentHub<DocumentEdit>, disk: string) {
     state: EditorState.create({
       doc: session.document(),
       extensions: [
-        history(),
+        kept.of(history()),
         separator.of(separatorExtension(session.separator)),
         separatorHistory(separator),
       ],
@@ -102,7 +135,7 @@ function pane(hub: EditorDocumentHub<DocumentEdit>, disk: string) {
   }
   view.dispatch = view.dispatch.bind(view)
   const editor = view as unknown as EditorView
-  const shared = shareDocument(hub, 'tree\0a.txt', session, () => editor)
+  const shared = shareDocument(hub, 'tree\0a.txt', session, () => editor, kept)
   editor.dispatch({ effects: StateEffect.appendConfig.of(shared.relay) })
   const last = (kind: string) =>
     events.filter((event) => event.startsWith(kind)).at(-1)
@@ -118,30 +151,37 @@ function pane(hub: EditorDocumentHub<DocumentEdit>, disk: string) {
       const from = at === 'end' ? view.state.doc.length : at
       editor.dispatch({ changes: { from, insert }, userEvent: 'input.type' })
     },
-    undo: () =>
-      undo({ state: view.state, dispatch: (tr) => view.dispatch(tr) }),
+    undo: () => undoDocument(editor),
+    redo: () => redoDocument(editor),
+    cursor: () => view.state.selection.main.head,
     disk: (text: string) => session.applyDisk(editor, text, text),
   }
 }
 
 describe('the panes of one file', () => {
-  it('show each edit of a pane in the other pane, and each pane undoes only its own edits', () => {
+  it('show each edit of a pane in the other pane, and share one undo history', () => {
     const hub = new EditorDocumentHub<DocumentEdit>()
     const left = pane(hub, 'one\ntwo\n')
     const right = pane(hub, 'one\ntwo\n')
     left.type('end', 'three\n')
     expect(right.text()).toBe('one\ntwo\nthree\n')
     expect(right.dirty()).toBe(true)
-    // The edit of the left pane is not in the history of the right pane.
-    expect(right.undo()).toBe(false)
     right.type(0, '// ')
     expect(left.text()).toBe('// one\ntwo\nthree\n')
+    // An undo in either pane undoes the last edit of the file, which the
+    // other pane made, and the cursor of a pane goes to the edit.
     expect(left.undo()).toBe(true)
-    expect(left.text()).toBe('// one\ntwo\n')
-    expect(right.text()).toBe('// one\ntwo\n')
+    expect([left.text(), right.text()]).toEqual([
+      'one\ntwo\nthree\n',
+      'one\ntwo\nthree\n',
+    ])
     expect(right.undo()).toBe(true)
-    expect(left.text()).toBe('one\ntwo\n')
+    expect([left.text(), right.text()]).toEqual(['one\ntwo\n', 'one\ntwo\n'])
+    expect(right.cursor()).toBe('one\ntwo\n'.length)
     expect([left.dirty(), right.dirty()]).toEqual([false, false])
+    expect(right.undo()).toBe(false)
+    expect(right.redo()).toBe(true)
+    expect(left.text()).toBe('one\ntwo\nthree\n')
   })
 
   it('give a new pane the unsaved edits and the version that they started from', () => {
@@ -155,8 +195,9 @@ describe('the panes of one file', () => {
       text: 'one\ntwo\n',
       expected: 'one\n',
     })
-    // The text of the other pane is no edit of the new pane.
-    expect(right.undo()).toBe(false)
+    // The new pane undoes the edits of the file, which the first pane made.
+    expect(right.undo()).toBe(true)
+    expect([left.text(), right.text()]).toEqual(['one\n', 'one\n'])
   })
 
   it('take a save of one pane as the answer to the save in each pane, with the edits after it', () => {
@@ -208,12 +249,15 @@ describe('the panes of one file', () => {
     expect(right.text()).toBe('one\ntwo\n')
   })
 
-  it('stop at the close of a pane', () => {
+  it('stop at the close of a pane, and keep the undo history in the other pane', () => {
     const hub = new EditorDocumentHub<DocumentEdit>()
     const left = pane(hub, 'one\n')
     const right = pane(hub, 'one\n')
+    right.type('end', 'two\n')
     left.leave()
-    left.type('end', 'two\n')
+    left.type('end', 'three\n')
+    expect(right.text()).toBe('one\ntwo\n')
+    expect(right.undo()).toBe(true)
     expect(right.text()).toBe('one\n')
   })
 })

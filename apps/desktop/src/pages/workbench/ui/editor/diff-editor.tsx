@@ -248,9 +248,10 @@ export function DiffEditor({
     const editable = editorExtensions(parts, first.platform, hooks.current, {
       diff: true,
       separator,
-      initialHistory: kept
-        ? historyField.init(() => previousHistory)
-        : undefined,
+      initialHistory:
+        previousHistory === undefined
+          ? undefined
+          : historyField.init(() => previousHistory),
     })
     let made: Handle
     if (layout === 'wide') {
@@ -310,7 +311,13 @@ export function DiffEditor({
     // The editable side shows the text of the other editors of the file.
     const shared =
       hub && documentKey
-        ? shareDocument(hub, documentKey, current, () => made.main)
+        ? shareDocument(
+            hub,
+            documentKey,
+            current,
+            () => made.main,
+            parts.history,
+          )
         : undefined
     if (shared)
       made.main.dispatch({ effects: StateEffect.appendConfig.of(shared.relay) })
@@ -369,7 +376,8 @@ export function DiffEditor({
       carry.current = {
         doc: state.doc,
         selection: state.selection,
-        history: state.field(historyField),
+        // A pane that does not own the history of its file has none.
+        history: state.field(historyField, false),
         separator: state.lineBreak as LineSeparator,
         search: searchPanelOpen(state)
           ? { query: getSearchQuery(state) }

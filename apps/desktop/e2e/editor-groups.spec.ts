@@ -35,7 +35,9 @@ test('Split editor right shows a file in a new pane with one text, and only its 
   page,
 }) => {
   await page.goto(files)
-  await page.getByRole('treeitem', { name: /^scratch\.md/ }).press('Enter')
+  await page
+    .getByRole('treeitem', { name: /^scratch\.md/ })
+    .press('Meta+ArrowDown')
   await expect(editors(page)).toContainText('# Job queue')
 
   await page.keyboard.press('Meta+Shift+D')
@@ -92,11 +94,43 @@ test('the panes of a restored split keep their own cursors, and the group keys m
   await expect(right).toBeFocused()
 })
 
+test('an undo in either pane undoes the last edit of the file, whichever pane made it', async ({
+  page,
+}) => {
+  await page.goto(split)
+  await expect(editors(page)).toHaveCount(2)
+  const [left, right] = [editors(page).first(), editors(page).last()]
+  await expect(right).toContainText('# Job queue')
+  await page.keyboard.press('Meta+1')
+  await expect(left).toBeFocused()
+  await page.keyboard.type('One ')
+  await page.keyboard.press('Meta+2')
+  await expect(right).toBeFocused()
+  await page.keyboard.type('Two ')
+
+  await page.keyboard.press('Meta+1')
+  await expect(left).toBeFocused()
+  await page.keyboard.press('Meta+z')
+  for (const editor of [left, right]) {
+    await expect(editor).toContainText('One # Job queue')
+    await expect(editor).not.toContainText('Two ')
+  }
+  await page.keyboard.press('Meta+2')
+  await page.keyboard.press('Meta+z')
+  for (const editor of [left, right])
+    await expect(editor).not.toContainText('One ')
+  await page.keyboard.press('Meta+Shift+z')
+  for (const editor of [left, right])
+    await expect(editor).toContainText('One # Job queue')
+})
+
 test('Split editor moves another tab only away from the other tabs of its group', async ({
   page,
 }) => {
   await page.goto(files)
-  await page.getByRole('treeitem', { name: /^scratch\.md/ }).press('Enter')
+  await page
+    .getByRole('treeitem', { name: /^scratch\.md/ })
+    .press('Meta+ArrowDown')
   await expect(editors(page)).toContainText('# Job queue')
   const welcome = page.getByRole('tab', { name: 'Welcome', exact: true })
   await welcome.click()

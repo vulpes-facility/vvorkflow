@@ -29,32 +29,81 @@ export interface DocumentEditor<Edit> {
   noteHanded(text: string): void
   /** Whether an input method composition is open in the editor. */
   composing(): boolean
+  /**
+   * Undoes, or redoes, the last edit of its undo history, as the owner of
+   * the history of the document.
+   *
+   * @returns The edit, or none when the history has nothing to undo or redo.
+   */
+  undo(redo: boolean): Edit | undefined
+  /** The undo history of the editor, for the next owner, or none. */
+  history(): unknown
+  /** The number of steps of its undo history, both ways. */
+  depth(): number
+  /** Takes the undo history of the document, or a new one. */
+  own(history: unknown): void
+  /** Drops its undo history: the owner of the history keeps the edits. */
+  disown(): void
 }
 
 /**
  * The editors of each open document (`docs/architecture/workbench.md`,
  * "Tabs"): each edit of one editor goes to the other editors of its document,
  * so that the panes of a file show one text, and each pane keeps its own
- * cursor, scroll position, search, and undo history. The hub knows only the
- * editors that join it, and no tab or pane.
+ * cursor, scroll position and search. One editor of a document owns its undo
+ * history, as in the split view of CodeMirror: it keeps the edits of each
+ * editor, and an undo or a redo of each editor runs there. The hub knows
+ * only the editors that join it, and no tab or pane.
  */
 export class EditorDocumentHub<Edit> {
   private readonly documents = new Map<string, Set<DocumentEditor<Edit>>>()
+  private readonly owners = new Map<string, DocumentEditor<Edit>>()
 
   /**
-   * Adds an editor to the editors of its document.
+   * Adds an editor to the editors of its document. The first editor owns
+   * the undo history; a later one drops its own, unless it brings the only
+   * history of the document, as a restored pane can.
    *
-   * @returns The removal of the editor.
+   * @returns The removal of the editor, which gives the history to another
+   *   editor of the document.
    */
   join(key: string, editor: DocumentEditor<Edit>): () => void {
     const editors = this.documents.get(key) ?? new Set()
     editors.add(editor)
     this.documents.set(key, editors)
+    const owner = this.owners.get(key)
+    if (!owner) this.owners.set(key, editor)
+    else if (owner.depth() === 0 && editor.depth() > 0) {
+      owner.disown()
+      this.owners.set(key, editor)
+    } else editor.disown()
     return () => {
-      editors.delete(editor)
+      if (!editors.delete(editor)) return
+      if (this.owners.get(key) === editor) {
+        const [next] = editors
+        if (next) {
+          next.own(editor.history())
+          this.owners.set(key, next)
+        } else this.owners.delete(key)
+      }
       if (!editors.size && this.documents.get(key) === editors)
         this.documents.delete(key)
     }
+  }
+
+  /** Whether `editor` owns the undo history of its document. */
+  owns(key: string, editor: DocumentEditor<Edit>) {
+    return this.owners.get(key) === editor
+  }
+
+  /**
+   * Undoes, or redoes, the last edit of a document, whichever editor made
+   * it, in the editor that owns the history. The other editors take the edit.
+   *
+   * @returns The edit, or none when there is nothing to undo or redo.
+   */
+  undo(key: string, redo: boolean): Edit | undefined {
+    return this.owners.get(key)?.undo(redo)
   }
 
   /** The editors of a document, other than `editor`. */

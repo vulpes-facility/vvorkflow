@@ -233,8 +233,10 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
     The new pane starts at the cursor and the scroll of the tab, is not pinned and no preview tab, and gets the keyboard focus.\
     A terminal, a browser page, Welcome and Settings have one tab each: Split moves the tab to the new group when its group has other tabs, and does nothing for the only tab of a group.\
     The key is not `Ctrl+\`, which a terminal program reads as SIGQUIT.
-18. The panes of a file and its diff show one text: each edit of a pane, its undo and **Use disk version** go to the other panes.\
-    Each pane keeps its own cursor, scroll, search and undo history, and its undo history holds only its own edits.\
+18. The panes of a file and its diff show one text: each edit of a pane and **Use disk version** go to the other panes.\
+    The panes share one undo history, as in VS Code: an undo or a redo in a pane undoes or redoes the last edit of the file, whichever pane made it, and the cursor of the pane goes to that edit.\
+    One pane of the file keeps the history, as in the split view of CodeMirror, and the next pane takes it when that pane closes.\
+    Each pane keeps its own cursor, scroll and search.\
     A new pane of a file with unsaved edits shows them, and no pane takes a new text of the disk while another pane composes text with an input method.\
     The question before a close counts the panes of a file as one: a pane closes with no question while another pane of its file stays open, and the close of the last panes asks once and saves once.\
     An open of a file shows its pane in the active group, or else its first pane.\
