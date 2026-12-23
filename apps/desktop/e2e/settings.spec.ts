@@ -324,7 +324,7 @@ test('Hotkeys shows the name of each command as the palette shows it', async ({
   await page
     .getByRole('treeitem', { name: /^README\.md/ })
     .first()
-    .press('Enter')
+    .press('Meta+ArrowDown')
   await expect(page.getByRole('textbox', { name: 'README.md' })).toBeFocused()
   await page.keyboard.press('F1')
   const options = page

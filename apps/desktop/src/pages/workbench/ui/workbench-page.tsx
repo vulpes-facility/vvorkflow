@@ -1026,6 +1026,11 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   }
   // The files that the programs of the terminals name, on the engine of the
   // workspace (docs/architecture/terminals.md, "Links").
+  const [findInFolder, setFindInFolder] = useState<{
+    root: string
+    folder: string
+    at: number
+  }>()
   const [revealed, setRevealed] = useState<{
     worktree: string
     path: string
@@ -1098,6 +1103,13 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                 }
                 repositories={repositories ?? []}
                 source={explorer}
+                onFindInFolder={
+                  searchText &&
+                  ((root, folder) => {
+                    setFindInFolder({ root, folder, at: Date.now() })
+                    showView('search')
+                  })
+                }
                 onMove={async (tree, from, to) => {
                   const api = editor.current
                   if (!api || !explorer.renameEntry)
@@ -1230,6 +1242,8 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
             {(kept) => (
               <SearchView
                 initial={kept?.search}
+                findInFolder={findInFolder}
+                onScopeApplied={() => setFindInFolder(undefined)}
                 worktrees={(repositories ?? []).flatMap(({ worktrees }) =>
                   worktrees.map(({ path }) => ({
                     path,

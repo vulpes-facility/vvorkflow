@@ -46,6 +46,8 @@ const fieldClass =
   'min-h-8 max-h-24 min-w-0 flex-1 field-sizing-content resize-none rounded-md border border-input bg-editor py-1.5 pr-8 pl-2 text-ui text-foreground placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring aria-invalid:border-destructive'
 
 interface SearchViewProps {
+  findInFolder?: { root: string; folder: string; at: number }
+  onScopeApplied?: () => void
   replace?: ReplaceMatches
   dirty: (worktree: string, path: string) => boolean
   initial?: SearchOptions & { query: string; root?: string }
@@ -88,6 +90,8 @@ export function SearchView({
   replace,
   dirty,
   onOpenMatch,
+  findInFolder,
+  onScopeApplied,
   initial,
 }: SearchViewProps) {
   const journal = useContext(JournalContext)
@@ -98,10 +102,25 @@ export function SearchView({
     regex: initial?.regex ?? false,
     include: initial?.include ?? '',
     exclude: initial?.exclude ?? '',
-    folder: initial?.folder ?? '',
+    folder: findInFolder?.folder ?? initial?.folder ?? '',
     includeIgnored: initial?.includeIgnored ?? false,
   })
-  const [root, setRoot] = useState(initial?.root ?? '')
+  // Explorer opens a fresh Search view. Apply its scope before a saved
+  // query can run, including an empty folder for the worktree itself.
+  const [root, setRoot] = useState(
+    findInFolder
+      ? worktrees.length > 1
+        ? findInFolder.root
+        : ''
+      : (initial?.root ?? ''),
+  )
+  const field = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => {
+    if (!findInFolder) return
+    field.current?.focus()
+    field.current?.select()
+    onScopeApplied?.()
+  }, [findInFolder, onScopeApplied])
   const filterCount = [
     root,
     options.folder,
@@ -109,7 +128,7 @@ export function SearchView({
     options.exclude,
     options.includeIgnored,
   ].filter(Boolean).length
-  const [filters, setFilters] = useState(filterCount > 0)
+  const [filters, setFilters] = useState(!!findInFolder || filterCount > 0)
   const [replacing, setReplacing] = useState(false)
   const replaceField = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
@@ -323,6 +342,7 @@ export function SearchView({
       <div className="grid min-w-0 gap-1">
         <div className="relative flex min-w-0">
           <textarea
+            ref={field}
             role="searchbox"
             rows={Math.min(4, query.split('\n').length)}
             aria-label="Search text"

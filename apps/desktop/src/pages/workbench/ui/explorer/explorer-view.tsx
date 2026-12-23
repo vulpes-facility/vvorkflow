@@ -33,7 +33,7 @@ import { ChangesContext } from '../../model/changes'
 import { NameDialog } from '../name-dialog/name-dialog'
 import { ExplorerTree, type RowActions } from './explorer-tree'
 import { TrashDialog } from './trash-dialog'
-import { errorText } from '@/shared/lib'
+import { errorText, useClipboardCopy } from '@/shared/lib'
 
 interface ExplorerViewProps {
   platform: Platform
@@ -41,6 +41,7 @@ interface ExplorerViewProps {
   /** The accessible name of the tree. */
   label: string
   repositories: ExplorerRepository[]
+  onFindInFolder?: (worktree: string, folder: string) => void
   onMove?: ExplorerSource['renameEntry']
   source: ExplorerSource
   /**
@@ -107,6 +108,7 @@ export function ExplorerView({
   repositories,
   source,
   onMove,
+  onFindInFolder,
   defaultExpanded,
   onOpenFile,
   onSelect,
@@ -221,7 +223,20 @@ export function ExplorerView({
         },
       )
     })
-  const [copied, copy] = useState<RowPlace>()
+  const paths = useClipboardCopy()
+  const [clipboard, setClipboard] = useState<{
+    mode: 'copy' | 'cut'
+    place: RowPlace
+  }>()
+  function clearSource(worktree: string, path: string) {
+    setClipboard((current) => {
+      const from = current?.place
+      return from?.worktree === worktree &&
+        (from.path === path || from.path.startsWith(path + '/'))
+        ? undefined
+        : current
+    })
+  }
   const ask =
     (kind: 'new-file' | 'new-folder' | 'rename' | 'trash') =>
     (place: RowPlace) =>
@@ -229,15 +244,37 @@ export function ExplorerView({
   const actions: RowActions = {
     newFile: source.createFile && ask('new-file'),
     newFolder: source.createDirectory && ask('new-folder'),
-    copy: source.copyEntry && copy,
-    paste:
-      source.copyEntry && copied
-        ? (place) => {
-            if (canTransfer(copied, place, false))
-              setAsked({ kind: 'copy', from: copied, place })
-          }
+    copy:
+      source.copyEntry && ((place) => setClipboard({ mode: 'copy', place })),
+    cut:
+      source.renameEntry && ((place) => setClipboard({ mode: 'cut', place })),
+    cutId:
+      clipboard?.mode === 'cut'
+        ? entryNodeId(clipboard.place.worktree, clipboard.place.path)
         : undefined,
-    copied,
+    cancel: clipboard && (() => setClipboard(undefined)),
+    canPaste:
+      clipboard &&
+      ((place) =>
+        canTransfer(clipboard.place, place, clipboard.mode === 'cut')),
+    paste:
+      clipboard &&
+      ((place) =>
+        setAsked({
+          kind: clipboard.mode === 'cut' ? 'move' : 'copy',
+          from: clipboard.place,
+          place,
+        })),
+    copyPath: (place, relative) => {
+      target.current = folderNodeId(place.worktree, place.path)
+      paths.copy(
+        relative
+          ? place.path
+          : displayPath(childPath(place.worktree, place.path)),
+      )
+    },
+    findInFolder:
+      onFindInFolder && ((place) => onFindInFolder(place.worktree, place.path)),
     move:
       source.renameEntry &&
       ((from, place) => {
@@ -296,7 +333,7 @@ export function ExplorerView({
     else {
       const from = asked.kind === 'move' ? asked.from.path : place.path
       await (onMove ?? source.renameEntry)?.(worktree, from, path)
-      copy(undefined)
+      clearSource(worktree, from)
     }
     if (asked.kind !== 'rename') open(worktree, folder)
     await readAgain()
@@ -415,16 +452,23 @@ export function ExplorerView({
         />
       </div>
       <Dialog
-        open={openError !== undefined}
+        open={openError !== undefined || paths.failed !== undefined}
         onOpenChange={(next) => {
-          if (!next) setOpenError(undefined)
+          if (!next) {
+            setOpenError(undefined)
+            paths.reset()
+          }
         }}
       >
         <DialogContent finalFocus={() => rowFocus() ?? true}>
           <DialogHeader>
-            <DialogTitle>Could not open the item</DialogTitle>
+            <DialogTitle>
+              {paths.failed === undefined
+                ? 'Could not open the item'
+                : 'Could not copy the path'}
+            </DialogTitle>
             <DialogDescription className="wrap-anywhere">
-              {openError}
+              {paths.failed ?? openError}
             </DialogDescription>
           </DialogHeader>
         </DialogContent>
@@ -463,6 +507,7 @@ export function ExplorerView({
         onConfirm={async () => {
           if (asked?.kind !== 'trash') return
           await source.deleteEntry?.(asked.place.worktree, asked.place.path)
+          clearSource(asked.place.worktree, asked.place.path)
           target.current = undefined
           await readAgain()
         }}

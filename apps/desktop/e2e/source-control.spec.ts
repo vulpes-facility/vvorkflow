@@ -268,7 +268,9 @@ test('line attribution follows the cursor, marks edits and never enters saved te
   page,
 }) => {
   await page.goto(story)
-  await page.getByRole('treeitem', { name: /^scratch\.md/ }).press('Enter')
+  await page
+    .getByRole('treeitem', { name: /^scratch\.md/ })
+    .press('Meta+ArrowDown')
   const editor = page.locator('.cm-content[contenteditable=true]')
   const note = page.locator('.cm-line-blame')
   await expect(note).toContainText('Author 1')
@@ -320,7 +322,9 @@ test('line annotation and gutter open read-only history and live changes', async
   page,
 }) => {
   await page.goto(story)
-  await page.getByRole('treeitem', { name: /^scratch\.md/ }).press('Enter')
+  await page
+    .getByRole('treeitem', { name: /^scratch\.md/ })
+    .press('Meta+ArrowDown')
   await page.locator('.cm-line-blame').click()
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByText('Line history')).toBeVisible()
@@ -336,7 +340,9 @@ test('the line history marks the commit of the line, whose details open over it'
   page,
 }) => {
   await page.goto(story)
-  await page.getByRole('treeitem', { name: /^scratch\.md/ }).press('Enter')
+  await page
+    .getByRole('treeitem', { name: /^scratch\.md/ })
+    .press('Meta+ArrowDown')
   await page.locator('.cm-line-blame').click()
   const history = page.getByRole('dialog', { name: 'scratch.md' })
   const current = history.locator('[aria-current="true"]')
