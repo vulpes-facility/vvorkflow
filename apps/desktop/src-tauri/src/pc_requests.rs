@@ -43,6 +43,7 @@ pub(crate) fn admit(request: &mut Request) -> Result<(), EngineError> {
             | HideSession(_)
             | WriteSession(_)
             | ResizeSession(_)
+            | ClearSession(_)
             | KillSession(_)
     ) {
         return Err(EngineError {
@@ -76,12 +77,17 @@ mod tests {
                         "wholeWord": false, "regex": false }),
             ),
             ("search.cancel", json!({ "search": 1 })),
-            ("session.clear", json!({ "session": "s" })),
             ("shutdown", json!({})),
         ] {
             let error = admit(&mut request(method, params)).unwrap_err();
             assert_eq!(error.code, ErrorCode::PermissionDenied, "{method}");
         }
+    }
+
+    #[test]
+    fn clear_terminal_reaches_the_pc() {
+        let mut clear = request("session.clear", json!({ "session": "s" }));
+        assert!(admit(&mut clear).is_ok());
     }
 
     #[test]
