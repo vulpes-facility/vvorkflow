@@ -101,7 +101,7 @@ export function useWorkbenchCommands(
     if (!entry?.run || !keyRuns(entry.id, target)) return
     event.preventDefault()
     event.stopPropagation()
-    if (!event.repeat) runCommand(entry.id)
+    if (!event.repeat || bindings[entry.id]?.repeats) runCommand(entry.id)
   })
   useEffect(() => {
     const run = (event: KeyboardEvent) => press(event)

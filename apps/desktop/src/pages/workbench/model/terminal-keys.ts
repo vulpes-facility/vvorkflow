@@ -1,5 +1,26 @@
 import type { Platform } from '@/shared/lib'
-import { shortcutKey, type KeyPress } from './shortcuts'
+import {
+  chord,
+  keysOf,
+  normalize,
+  shortcutKey,
+  type KeyPress,
+} from './shortcuts'
+
+/**
+ * Whether a key is a key of a zoom command of the table, which the standard
+ * terminal of each system keeps for its zoom (docs/architecture/terminals.md,
+ * "Zoom").
+ */
+function zoomKey(event: KeyPress, platform: Platform) {
+  const key = chord(event, platform)
+  return (
+    !!key &&
+    ['zoom-in', 'zoom-out', 'zoom-reset'].some((id) =>
+      keysOf(id, platform).some((other) => normalize(other, platform) === key),
+    )
+  )
+}
 
 /**
  * The window sees keydown before xterm. Only a matching workbench command
@@ -24,6 +45,7 @@ export function terminalKeyTarget(event: KeyPress, platform: Platform) {
     return 'workbench'
   }
   if (metaKey || altKey) return 'terminal'
+  if (zoomKey(event, platform)) return 'workbench'
   if (platform === 'linux') {
     // WebKitGTK can delay window blur until its native paste completes.
     // Use the cancellable GTK read that Ctrl+Shift+Insert and Paste use.
@@ -80,10 +102,9 @@ export function controlCharacter(character: string): string | undefined {
  * the control character of the character that the keyboard rule gives, and
  * with Alt on Windows, ESC before it. A key of the number row with no control
  * character sends the character that the layout prints, as libX11 and
- * Windows Terminal do: Ctrl+1 and Ctrl+9 send `1` and `9`. Ctrl+0 stays a
- * key of the window, as before, until a decision on the zoom keys of the
- * workbench: Windows Terminal and GNOME Terminal take it as the reset of
- * their zoom, and WebView2 resets its zoom. A
+ * Windows Terminal do: Ctrl+1 and Ctrl+9 send `1` and `9`. Ctrl+0 sends
+ * nothing: on Windows and Linux it resets the zoom of the terminal, as in
+ * Windows Terminal and GNOME Terminal (`terminalKeyTarget`). A
  * character that is not ASCII counts only by the letter or the digit of its
  * position, as Windows Terminal falls back to the virtual key of a letter or
  * a digit: a letter of Korean, and a digit of French AZERTY. xterm.js reads

@@ -266,6 +266,11 @@ export const PageProps = createContext<
       terminalScreenReader: boolean
       /** What the file links of the terminals do in the workspace. */
       terminalFiles?: TerminalFileHost
+      /** Gets the zoom of the terminal of a tab, or none at the setting. */
+      onTerminalZoom?: (
+        tab: string,
+        zoom: import('./terminal/terminal-view').TerminalZoom | undefined,
+      ) => void
     })
   | null
 >(null)

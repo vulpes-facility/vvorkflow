@@ -237,8 +237,8 @@ It has no rule for one program, such as Claude Code or Codex.
    - With Alt, only Windows sends a control character, and only for a letter, with ESC before it, because Windows can give AltGr as Ctrl+Alt.
 3. A key of the number row with no control character sends the character that the layout prints, as `_XTranslateKeySym` of libX11 and `_makeCtrlChar` of Windows Terminal do, and as the fallback of VTE and the legacy table of the Kitty keyboard protocol do: Ctrl+1 and Ctrl+9 send `1` and `9`, and Ctrl+Shift+1 on a US layout sends `!`.\
    No standard terminal has a key binding for Ctrl+1 to Ctrl+9.\
-   Ctrl+0 sends nothing: it stays a key of the window, as before, until a decision on the zoom keys of the workbench, because Windows Terminal and GNOME Terminal take it as the reset of their zoom, and on Windows WebView2 resets its zoom.\
-   Another key with no control character, such as Ctrl+- and Ctrl+=, also goes on to xterm.js, which sends nothing for it, and the window keeps it.
+   Ctrl+0 sends nothing: on Windows and Linux, Ctrl+0, Ctrl+- and Ctrl+= are keys of the [zoom](#zoom), as in Windows Terminal and GNOME Terminal.\
+   Another key with no control character, such as Ctrl+;, goes on to xterm.js, which sends nothing for it.
 4. Known limit: what Terminal.app sends for Ctrl with a digit is not verified; a check on a real Mac follows.
 5. The keys of the workbench stay: Ctrl+Shift+1 to Ctrl+Shift+9 on Windows and Linux, and Command+1 to Command+9 on macOS ([Terminal](../conventions/design.md#terminal)).\
    On macOS, Ctrl goes to the program, so Ctrl+Shift+2 sends NUL there.
@@ -275,6 +275,44 @@ It has no rule for one program, such as Claude Code or Codex.
    If a later version does not have one of them, the terminal takes the Kitty keyboard protocol only and sends no records, the app writes one warning to the log, and `apps/desktop/tests/terminal-keyboard.test.ts` fails for the installed xterm.js package.
 7. `apps/desktop/e2e/terminal-keyboard-modes.spec.ts` checks the records and the Kitty keys of Enter, Shift+Enter, Ctrl+Enter, and Alt+Enter in Chromium, with one layout for each class: English (US), German (AltGr text), French (AZERTY), and Korean (2-set) with a composition.\
    The `app-windows` job of CI runs a reader of key records and a Kitty program in the real app.
+
+### Zoom
+
+1. The zoom keys of a terminal follow the standard terminal of each system: Windows Terminal 1.25 (`adjustFontSize` and `resetFontSize` in its default key bindings), GNOME Terminal and Terminal.app.\
+   A zoom changes the font size of one terminal, and does not change the window:
+
+   | Command    | Windows and Linux                                                                              | macOS                                          |
+   | ---------- | ---------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+   | Zoom in    | Ctrl+=, and Ctrl++ with or without Shift: Ctrl+Shift+= on US, + on German, + of the number pad | Command+=, and Command++ with or without Shift |
+   | Zoom out   | Ctrl+-, also - of the number pad                                                               | Command+-                                      |
+   | Reset zoom | Ctrl+0, also 0 of the number pad with NumLock on                                               | Command+0                                      |
+
+2. The [keyboard rule](workbench.md#keyboard) gives the keys.\
+   The character `+` is the key `Plus` in the table of the commands, because `+` joins the parts of a key, and the menus and the palette show it as `+`.\
+   On macOS, the menu of the system has the accelerator Command+Shift+= for Command++.\
+   On Windows and Linux, `terminalKeyTarget` gives these keys with Ctrl to the workbench.\
+   On macOS, Ctrl stays with the program, and these keys with Command are keys of the window.
+3. These keys stay with the program or with their other rule:
+   - Ctrl+Shift+- on a US layout gives `_`, which sends US (0x1F) by the [control keys](#control-keys).
+   - Ctrl with 0 of the number pad and NumLock off is Ctrl+Insert, which copies.
+   - Known limit: French AZERTY prints `-` on the key of 6 of the number row, so Ctrl with that key is Ctrl+6, which sends RS (0x1E).
+     On AZERTY, - of the number pad zooms out.
+4. A zoom command, by its key, its menu item or the palette, zooms the terminal that has the focus when the command runs.\
+   With the focus in another place, the zoom commands are not available, and a zoom key goes on to the webview.\
+   The menu bar of Windows and Linux and the palette take the focus, so their zoom items are not available there.\
+   The menu of macOS keeps the focus in the terminal, so its zoom items zoom the terminal.
+5. Each step changes the font size by one pixel, from the font size of the settings (`terminalFontSize`, or the token `--vv-terminal-font-size`), in the range of 8 to 48 pixels.\
+   **Reset zoom** returns to the font size of the settings, and a change of the setting keeps the steps of a zoomed terminal.\
+   A key that the user holds zooms again at each repeat.\
+   The terminal then fits its columns and rows to the new cells and sends the new size to its session, by the same path as a change of the font in the settings.
+6. The zoom belongs to the terminal of one tab, and the app does not keep it, as the standard terminals do not.\
+   While the terminal of the active tab has a zoom, the end of the status bar shows its font size, such as `15px`, and a press on it resets the zoom.
+7. On Windows, Ctrl with the wheel zooms the terminal under the pointer, as Windows Terminal does (`ControlInteractivity::MouseWheel`): one step for each notch of a mouse wheel.\
+   A touchpad gives a fraction of a notch, which makes no step.\
+   The terminal takes the wheel event, so the webview does not zoom the page.\
+   A program that reads the mouse gets the wheel with Ctrl, and Ctrl+Shift with the wheel makes no zoom, as in Windows Terminal.\
+   On macOS and Linux, Ctrl with the wheel does not zoom the terminal.
+8. `apps/desktop/tests/zoom.test.ts` checks the steps and the range, `apps/desktop/tests/keyboard-layouts.test.ts` checks the keys of each layout class, `apps/desktop/e2e/zoom.spec.ts` checks the font size, the columns, one zoom for each terminal, the status bar and the wheel, and `apps/desktop/src-tauri/src/menu.rs` checks that the accelerator parser of Tauri reads each key.
 
 ### Inline images
 
