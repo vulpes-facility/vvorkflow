@@ -282,6 +282,7 @@ const appSettings = z.object({
   terminalScreenReader: z.boolean(),
   terminalProfile: z.string().nullable(),
   externalTerminal: z.string().nullable(),
+  windowZoom: z.number().int().nullish(),
 })
 /** The settings of the app, which the app core keeps. */
 export type AppSettings = z.infer<typeof appSettings>

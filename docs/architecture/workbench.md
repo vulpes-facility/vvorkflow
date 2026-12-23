@@ -262,6 +262,28 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
 `apps/desktop/e2e/tab-switch.spec.ts` and `apps/desktop/e2e/tab-move.spec.ts` check the keys from a terminal tab and from an editor tab, the drags, and the state of the workspace.\
 `apps/desktop/e2e-app/system-input.test.ts` checks a real drag of the mouse and real keys of the keyboard in the app on Windows, only on a runner of CI.
 
+## Zoom
+
+1. **Zoom in**, **Zoom out** and **Reset zoom** have the keys of the [zoom of a terminal](terminals.md#zoom): `mod+=` and `mod++`, `mod+-`, and `mod+0`, also on the number pad.\
+   The View menu, the palette and Hotkeys have them.
+2. A zoom command zooms the terminal that has the focus when it runs.\
+   With the focus in another place, it zooms the windows, as VS Code does.\
+   The menu bar of Windows and Linux and the palette take the focus, so they zoom the windows; the menu of macOS keeps the focus, so it zooms a terminal that has the focus.
+3. The zoom of the windows has the levels -4 to 5, and each level is 1.2 times the level below it: from 48% to 249%.\
+   The app settings keep the level (`windowZoom`) for each window of the app, and the app core drops a level outside the range when it reads the file.\
+   No request of the engine changes.
+4. The app core sets the zoom of the webview of each workbench window when it keeps a new level, and the zoom of a new window when it builds the window, before its page loads, so that the page does not show at another zoom first.\
+   The pages of the browser tabs keep their own zoom.
+5. The webview has no zoom of its own: `zoomHotkeysEnabled` is false in `tauri.conf.json`.\
+   On Windows, this turns off the zoom keys, Ctrl with the wheel and the pinch of WebView2 (`IsZoomControlEnabled` and `IsPinchZoomEnabled`); on macOS and Linux, Tauri then adds no zoom script, and WKWebView allows no magnification by default.\
+   The page adds no wheel listener that can cancel the wheel on the whole page, because Chromium then waits for the page before each scroll.\
+   Not verified: a touchpad pinch in WebKitGTK.
+6. A browser tab gives the app core the area of its page in CSS pixels of the web UI, and the app core multiplies it by the zoom factor of the settings.\
+   A new zoom places the visible pages again.
+7. While the level is not 0, the end of the status bar shows the zoom, such as `120%`, and a press on it resets the zoom.\
+   The status bar keeps its height, so the layout does not move.
+8. `apps/desktop/tests/zoom.test.ts` checks the levels, `apps/desktop/e2e/zoom.spec.ts` checks the zoom of the windows by a key, the menu bar, the palette and the status bar, `apps/desktop/src-tauri/src/settings.rs` checks the range of the level, and `apps/desktop/e2e-app/app.test.ts` checks on Windows and Linux that a key zooms the window and that the next start keeps the zoom.
+
 ## Drops from the system
 
 1. The user can drag files and folders from the file manager of the system into a window.\
@@ -616,6 +638,7 @@ A peer engine and a remote client never reach them.
    | External terminal                   | App                     | The default app of the operating system ([External terminal](#external-terminal)) |
    | Git worktrees                       | App                     | `.worktrees` in the projects root, with no saved approvals                        |
    | Hotkeys                             | App                     | Built-in shortcuts for the platform                                               |
+   | Window zoom ([Zoom](#zoom))         | App                     | 100%, which the zoom commands change; the tab has no control for it               |
 
    A change applies at once, and stays after a new start.
    **Toggle word wrap** (`Alt+Z`) sets the word wrap of the editors of one tab, both sides of a diff included, in the place of the setting, until the tab closes; the workspace does not keep it.

@@ -1,14 +1,18 @@
 /**
- * The zoom of the workbench (docs/architecture/terminals.md, "Zoom"): a zoom
- * command changes the font size of the terminal with the focus, as the
- * standard terminal of each system does, and of no other terminal.
+ * The zoom of the workbench (docs/architecture/workbench.md, "Zoom", and
+ * docs/architecture/terminals.md, "Zoom"): a zoom command changes the font
+ * size of the terminal with the focus, as the standard terminal of each
+ * system does, and in another place the zoom of the windows, as VS Code does.
  */
 
-/** A step of a zoom command: in, out, or back to the setting. */
+/** A step of a zoom command: in, out, or back to the default. */
 export type ZoomStep = 1 | -1 | 0
 
 /** The font sizes of a zoomed terminal, in CSS pixels. */
 export const TERMINAL_FONT_SIZES = { min: 8, max: 48 } as const
+
+/** The zoom levels of the windows; each level is 1.2 times the level below. */
+export const WINDOW_ZOOM_LEVELS = { min: -4, max: 5 } as const
 
 /** The event that asks a terminal for a zoom step, with the step as detail. */
 export const zoomEvent = 'vvorkflow:zoom'
@@ -35,12 +39,53 @@ export function zoomTerminal(base: number, delta: number, step: ZoomStep) {
   return zoomedFontSize(base, delta + step) - base
 }
 
+/** The zoom level of the windows after `step` from `level`. */
+export function zoomWindow(level: number, step: ZoomStep): number {
+  if (step === 0) return 0
+  const { min, max } = WINDOW_ZOOM_LEVELS
+  return clamp(level + step, min, max)
+}
+
+/** The zoom factor of a level of the windows. */
+export const windowZoomFactor = (level: number) => 1.2 ** level
+
+/** A level of the windows as the status bar shows it, such as `120%`. */
+export const windowZoomLabel = (level: number) =>
+  `${Math.round(100 * windowZoomFactor(level))}%`
+
+/** The parts of a wheel event that the wheel zoom of a terminal reads. */
+export interface ZoomWheel {
+  deltaY: number
+  /** Pixels (0), lines (1) or pages (2). */
+  deltaMode?: number
+  /** The legacy attribute of Chromium and WebKit, from the wheel ticks. */
+  wheelDeltaY?: number
+}
+
 /**
- * The step of a wheel event with Ctrl on a terminal, as Windows Terminal
- * zooms: one step for each notch of a mouse wheel. A touchpad gives a
- * fraction of a notch, which makes no step.
+ * The part of `wheelDeltaY` under which `deltaY` is a touchpad pinch: a
+ * notch scrolls at least one line of 100/3 pixels for 120 of `wheelDeltaY`,
+ * and a pinch update scales the page by less than 1.27.
  */
-export function wheelStep(deltaY: number): 1 | -1 | undefined {
-  if (!Number.isInteger(deltaY) || deltaY === 0) return
+const PINCH = 0.2
+
+/**
+ * The zoom step of a wheel event with Ctrl on a terminal: one step for each
+ * event, as Windows Terminal takes, and none for a touchpad pinch. In
+ * Chromium, a pinch update also has a wheel tick, with a `deltaY` of
+ * 100 × ln(scale) for the 120 of a tick, and a notch scrolls the lines of
+ * the system, 100/3 pixels each, for the same 120. Both are divided by the
+ * zoom of the page, so their ratio does not change with it
+ * (docs/architecture/terminals.md, "Zoom"). A delta in pages, as Windows
+ * gives for a scroll of one screen at a time, is a notch too.
+ */
+export function wheelStep({
+  deltaY,
+  deltaMode = 0,
+  wheelDeltaY = 0,
+}: ZoomWheel) {
+  if (deltaY === 0) return
+  if (deltaMode === 0 && Math.abs(deltaY) < PINCH * Math.abs(wheelDeltaY))
+    return
   return deltaY < 0 ? 1 : -1
 }

@@ -131,17 +131,6 @@ export const assignable = {
   'show-mail': { name: 'Show Pager' },
   'quick-open': { name: 'Quick Open', keys: ['mod+p'] },
   'command-palette': { name: 'Command palette', keys: ['mod+shift+p'] },
-} as const satisfies Record<string, CommandSpec & { name: string }>
-
-/** The commands that keep their key, and those with no key. */
-const fixed = {
-  'show-explorer': { name: 'Show Explorer', keys: ['mod+shift+e'] },
-  'show-search': { name: 'Show Search', keys: ['mod+shift+f'] },
-  'toggle-side-bar': { name: 'Toggle side bar', keys: ['mod+b'] },
-  save: { name: 'Save', keys: ['mod+s'] },
-  'close-tab': { name: 'Close tab', keys: ['mod+w'] },
-  'close-window': { name: 'Close window', keys: ['mod+shift+w'] },
-  find: { name: 'Find', keys: ['mod+f'] },
   // The keys of Windows Terminal, GNOME Terminal and Terminal.app, and of
   // VS Code: = and + (with Shift on a US layout, without it on a German
   // one, and on the number pad), - and 0. With Command, WKWebView gives the
@@ -164,6 +153,17 @@ const fixed = {
     name: 'Reset zoom',
     platformKeys: { macos: ['cmd+0'], other: ['ctrl+0'] },
   },
+} as const satisfies Record<string, CommandSpec & { name: string }>
+
+/** The commands that keep their key, and those with no key. */
+const fixed = {
+  'show-explorer': { name: 'Show Explorer', keys: ['mod+shift+e'] },
+  'show-search': { name: 'Show Search', keys: ['mod+shift+f'] },
+  'toggle-side-bar': { name: 'Toggle side bar', keys: ['mod+b'] },
+  save: { name: 'Save', keys: ['mod+s'] },
+  'close-tab': { name: 'Close tab', keys: ['mod+w'] },
+  'close-window': { name: 'Close window', keys: ['mod+shift+w'] },
+  find: { name: 'Find', keys: ['mod+f'] },
   'open-external-terminal': { name: 'Open in external terminal' },
   'check-for-updates': { name: 'Check for updates' },
   about: { name: 'About vvorkflow' },

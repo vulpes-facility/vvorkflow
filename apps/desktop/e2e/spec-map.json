@@ -130,7 +130,8 @@
         "e2e/editor-commands.spec.ts",
         "e2e/menu-bar.spec.ts",
         "e2e/terminal-paste-rules.spec.ts",
-        "e2e/workbench.spec.ts"
+        "e2e/workbench.spec.ts",
+        "e2e/zoom.spec.ts"
       ]
     },
     {
@@ -316,7 +317,11 @@
         "src/pages/workbench/ui/command-palette/**",
         "src/pages/workbench/model/commands.ts"
       ],
-      "specs": ["e2e/command-palette.spec.ts", "e2e/edit-menu.spec.ts"]
+      "specs": [
+        "e2e/command-palette.spec.ts",
+        "e2e/edit-menu.spec.ts",
+        "e2e/zoom.spec.ts"
+      ]
     },
     {
       "sources": [
