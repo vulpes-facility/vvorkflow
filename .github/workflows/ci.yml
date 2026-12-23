@@ -443,10 +443,10 @@ jobs:
           VVORKFLOW_ANDROID_SERIAL: ${{ env.SERIAL }}
         run: pnpm --filter @vvorkflow/desktop android:check
 
+      # adb waits for a device that is not there, as after a failed build.
       - name: Keep the log of the emulator
         if: failure()
-        run: |
-          adb -s "$SERIAL" logcat -d > "$RUNNER_TEMP/logcat.txt" || true
+        run: timeout 60 adb -s "$SERIAL" logcat -d > "$RUNNER_TEMP/logcat.txt" || true
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
