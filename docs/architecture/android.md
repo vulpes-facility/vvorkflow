@@ -83,4 +83,5 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
 
 CI runs the Android job in the full suite and for each change that reaches the Android app ([CI selection](../conventions/git.md#ci-selection)).\
 The job runs clippy on the app core for ARM64 Android and builds the debug APK for ARM64 devices.\
-It then builds a debug APK for x86_64, starts an emulator of Android 17 (API 37.2, Google APIs) with KVM on the Linux runner, and runs `apps/desktop/e2e-app/android.test.ts` there with a disposable loopback PC engine.
+It then builds a debug APK for x86_64, starts an emulator of Android 17 (API 37.2) with KVM on the Linux runner, and runs `apps/desktop/e2e-app/android.test.ts` there with a disposable loopback PC engine.\
+The emulator uses the image for automated tests (`aosp_atd`), because SurfaceFlinger of the images with the Google APIs restarts again and again in emulator 37.3 on the runner.
