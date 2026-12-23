@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { normalizeGroupPreviews } from './preview-tab'
+import { pinnedFirst } from './tab-order'
 
 const editorState = z.object({
   anchor: z.number().int().nonnegative(),
@@ -18,6 +19,9 @@ const viewerState = z.object({
   left: z.number().nonnegative(),
 })
 export type ViewerSnapshot = z.infer<typeof viewerState>
+/** A pinned tab stays at the start of its group (`tab-order.ts`). */
+const pinned = z.boolean().optional()
+
 const tab = z.union([
   z.object({
     kind: z.enum(['file', 'diff', 'preview']),
@@ -28,6 +32,7 @@ const tab = z.union([
     editor: editorState.optional(),
     /** The preview tab of its group: a file tab, with no draft. */
     preview: z.boolean().optional(),
+    pinned,
   }),
   z.object({
     kind: z.literal('review'),
@@ -38,12 +43,14 @@ const tab = z.union([
       .regex(
         /^(working|staged|(?:[0-9a-f]{40}|[0-9a-f]{64})(?:\.\.(?:[0-9a-f]{40}|[0-9a-f]{64}))?)$/,
       ),
+    pinned,
   }),
-  z.object({ kind: z.literal('terminal'), sessionId: z.string() }),
+  z.object({ kind: z.literal('terminal'), sessionId: z.string(), pinned }),
   z.object({
     kind: z.literal('browser'),
     browserId: z.string(),
     url: z.string().optional(),
+    pinned,
   }),
 ])
 
@@ -121,6 +128,8 @@ export interface TabParams {
   editor?: EditorSnapshot
   /** Whether the file tab is the preview tab of its group. */
   preview?: boolean
+  /** Whether the tab is pinned at the start of its group. */
+  pinned?: boolean
   sessionId?: string
   browserId?: string
   url?: string
@@ -135,17 +144,33 @@ export interface TabGroup {
 /**
  * @returns The state, or none when it is not a state that this app wrote,
  *   such as a state of another version. Each group keeps at most one preview
- *   tab (`normalizeGroupPreviews`).
+ *   tab (`normalizeGroupPreviews`), and its pinned tabs first, none of them a
+ *   preview (`pinnedFirst`).
  */
 export function parseTabs(state: unknown): WorkspaceTabs | undefined {
   const parsed = tabs.safeParse(state)
   if (!parsed.success) return undefined
   return {
     ...parsed.data,
-    groups: parsed.data.groups.map((group) => ({
-      ...group,
-      tabs: normalizeGroupPreviews(group.tabs),
-    })),
+    groups: parsed.data.groups.map((group) => {
+      const kept = normalizeGroupPreviews(
+        group.tabs.map((tab) => {
+          if (!tab.pinned || !('preview' in tab)) return tab
+          const { preview: _, ...permanent } = tab
+          return permanent
+        }),
+      )
+      const ordered = pinnedFirst(kept, (tab) => tab.pinned === true)
+      const active =
+        group.active === undefined
+          ? undefined
+          : ordered.indexOf(kept[group.active]!)
+      return {
+        ...group,
+        tabs: ordered,
+        ...(active !== undefined && active >= 0 ? { active } : {}),
+      }
+    }),
   }
 }
 
@@ -155,6 +180,7 @@ export function parseTabs(state: unknown): WorkspaceTabs | undefined {
  */
 export function tabOf(params: TabParams | undefined): WorkspaceTab | undefined {
   const { kind, worktree, path, sessionId, browserId, url } = params ?? {}
+  const pin = params?.pinned ? { pinned: true } : {}
   if (
     (kind === 'file' || kind === 'diff' || kind === 'preview') &&
     worktree !== undefined &&
@@ -170,13 +196,18 @@ export function tabOf(params: TabParams | undefined): WorkspaceTab | undefined {
       // A preview tab with a draft has edits, so it is a normal tab.
       ...(kind === 'file' &&
         params?.preview &&
+        !params.pinned &&
         !params.editor?.draft && { preview: true }),
+      ...pin,
     }
   if (kind === 'review' && worktree && path && params?.comparison)
-    return { kind, worktree, path, comparison: params.comparison }
-  if (kind === 'terminal' && sessionId !== undefined) return { kind, sessionId }
+    return { kind, worktree, path, comparison: params.comparison, ...pin }
+  if (kind === 'terminal' && sessionId !== undefined)
+    return { kind, sessionId, ...pin }
   if (kind === 'browser' && browserId !== undefined)
-    return url === undefined ? { kind, browserId } : { kind, browserId, url }
+    return url === undefined
+      ? { kind, browserId, ...pin }
+      : { kind, browserId, url, ...pin }
   return undefined
 }
 

@@ -7,6 +7,7 @@ import {
   keysOf,
   normalize,
   recordable,
+  shortcutOf,
   systemKeys,
 } from '../src/pages/workbench/model/shortcuts.ts'
 import { terminalKeyTarget } from '../src/pages/workbench/model/terminal-keys.ts'
@@ -58,9 +59,36 @@ describe('the table of the keys', () => {
   })
 
   it('shows for each command a first key that each platform has', () => {
-    for (const [id, { keys }] of Object.entries(bindings))
+    for (const [id, { keys, platformKeys }] of Object.entries(bindings))
       for (const platform of platforms)
-        expect(keysOf(id, platform)[0], `${platform} ${id}`).toBe(keys?.[0])
+        expect(keysOf(id, platform)[0], `${platform} ${id}`).toBe(
+          (platformKeys?.[platform === 'macos' ? 'macos' : 'other'] ??
+            keys)?.[0],
+        )
+  })
+
+  it('takes the keys of a system from a command whose keys differ by system', () => {
+    const table = bindings as Record<string, object>
+    table['platform-test'] = {
+      name: 'Test',
+      platformKeys: { macos: ['cmd+alt+f'], other: ['ctrl+h'] },
+    }
+    try {
+      expect(keysOf('platform-test', 'macos')).toEqual(['cmd+alt+f'])
+      expect(keysOf('platform-test', 'windows')).toEqual(['ctrl+h'])
+      expect(shortcutOf('platform-test', 'linux')).toBe('ctrl+h')
+      expect(
+        shortcutOf('platform-test', 'linux', { 'platform-test': 'mod+j' }),
+      ).toBe('mod+j')
+    } finally {
+      delete table['platform-test']
+    }
+  })
+
+  it('keeps Command+H for the system on macOS only, so Ctrl+H is free elsewhere', () => {
+    expect(conflict('go-back', 'cmd+h', {}, 'macos')).toBe('a built-in command')
+    expect(conflict('go-back', 'ctrl+h', {}, 'windows')).toBeUndefined()
+    expect(conflict('go-back', 'ctrl+h', {}, 'macos')).toBeUndefined()
   })
 
   it('runs each command by each of its keys, and a key of macOS only on macOS', () => {

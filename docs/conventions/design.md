@@ -217,6 +217,11 @@ These rules apply to each kind of tab in each group of the editor area: a file, 
    The count of the hidden tabs keeps its width, so that a scroll does not change the width of the row.
 6. The focus ring and the accent line of the active tab follow the bounds of the tab.\
    The keyboard navigation, the tab menu, the middle button, a drag and a press on a tab do not change (see item 3 of [Accessibility](#accessibility)).
+7. A pinned tab shows a pin in the place of the close icon, and an unpin icon while the pointer is over the pin; the pin is a pointer target only, as the close icon is.\
+   Its unsaved mark or its notice mark shows next to the pin, so that the pin never hides it (WCAG 2.2 SC 1.4.1).\
+   A pinned tab keeps the width rule of item 1, so that its title stays readable.
+8. The menu of a tab has, in this order: **Pin tab** or **Unpin tab** and **Keep open**; the close actions; the split and the moves; the paths of a file; and the actions of a file, such as **Open changes**.\
+   A separator divides the parts, and the menu shows only the actions that apply.
 
 ## Settings
 
@@ -383,14 +388,15 @@ An agent runs its real TUI in it (value 3).
      Send clipboard reads and subsequent input in user order. Keep at most 1 MiB of data behind a pending read.\
      If a read fails, the terminal loses focus or the limit is exceeded, discard pending reads and input, including Enter.\
      If the program requests mouse events, give it the mouse unless the user holds Shift.\
-     Only registered Ctrl+Shift letter shortcuts run workbench commands. Send other Ctrl+Shift letters to the program.\
+     Only registered Ctrl+Shift letter and digit shortcuts run workbench commands. Send other Ctrl+Shift letters to the program.\
+     Ctrl+Shift with a digit from 1 to 9 goes to the workbench, as Windows Terminal keeps it for its tabs.\
      An IME keeps its keys during composition. A character from AltGr stays a character.\
      A terminal of a session on Windows sends the keys as Windows Terminal 1.25: win32 input records, and the Kitty keys after a program pushes flags ([Keys on Windows](../architecture/terminals.md#keys-on-windows)).\
      Use the same rules for all programs and clipboard formats. Remote programs have no access to the local clipboard through this feature.
    - On Linux, follow GNOME Terminal. Selecting text sets PRIMARY and leaves CLIPBOARD unchanged.\
      Ctrl+Shift+C and Ctrl+Insert copy to CLIPBOARD. Ctrl+Shift+V and Ctrl+Shift+Insert paste CLIPBOARD.\
      Shift+Insert and the middle button paste PRIMARY. Only a focused workbench can request either selection from GTK.\
-     Other registered Ctrl+Shift letters go to the workbench. Send the remaining Ctrl keys to the program.
+     Other registered Ctrl+Shift letters and digits go to the workbench. Send the remaining Ctrl keys to the program.
    - The terminal MUST prevent the default browser menu for both pointer and keyboard requests.\
      A right click MUST send the press and release to a program that requests mouse reports unless the user holds Shift.
    - On all desktop systems, a right click that does not go to the program, Shift+right click, the Menu key and Shift+F10 MUST open the terminal menu.\

@@ -53,6 +53,7 @@ const fileItems: ItemSource[] = [
   { command: 'save' },
   'separator',
   { command: 'close-tab' },
+  { command: 'reopen-closed-tab' },
   { command: 'close-window' },
 ]
 

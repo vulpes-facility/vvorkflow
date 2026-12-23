@@ -35,6 +35,19 @@ function terminal(id: string, session: string, closed: string[]) {
 }
 
 describe('the close guard', () => {
+  it('tells each panel that the user closes, and no panel that a release takes away', () => {
+    const { guard: closing } = guard()
+    const recorded: string[] = []
+    closing.recordClosesWith((panel) => recorded.push(panel.id))
+    const closed: string[] = []
+    const kept = panel('a', closed)
+    const replaced = panel('b', closed)
+    closing.close([kept])
+    closing.release(replaced, 'preview-replaced')
+    expect(closed).toEqual(['a', 'b'])
+    expect(recorded).toEqual(['a'])
+  })
+
   it('asks before it closes a terminal panel, and ends its terminal only when the user agrees', () => {
     const { guard: closing, asked } = guard()
     const ended: string[] = []

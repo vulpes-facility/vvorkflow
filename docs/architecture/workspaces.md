@@ -127,7 +127,7 @@ open another one ──► its tabs take the place of the last tabs; the termina
 1. The Welcome tab and the Settings tab belong to no workspace: they stay when the current workspace changes.
 2. Each other tab belongs to the workspace that is current when the tab opens: a file tab with the text, the diff, the Markdown preview, or the media viewer, a terminal tab, and a browser tab.\
    Only the tabs of the current workspace show.
-3. The local engine keeps the state of each local workspace: its tabs, their groups, their order, the active tab and the [preview tab](workbench.md#tabs) of each group.\
+3. The local engine keeps the state of each local workspace: its tabs, their groups, their order, the active tab, the [preview tab](workbench.md#tabs) of each group, and the pin of each tab.\
    It writes each state to `.vvorkflow/state/` in the projects root, in a file whose name is the SHA-256 of the key.\
    The state is not in a project, so that a change of the tabs changes no file of a repository.\
    The name `.vvorkflow` starts with `.`, so it is not a project ([Projects root](#projects-root), rule 3).

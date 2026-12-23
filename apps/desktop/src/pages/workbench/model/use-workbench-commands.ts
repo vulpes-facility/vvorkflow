@@ -9,7 +9,34 @@ import type { Platform } from '@/shared/lib'
 import type { CommandEntry } from './menus'
 import { dispatchCommand, type Command } from './commands'
 import { hasModal, windowKey } from './command-input'
-import { chord, commandOf, type Bindings } from './shortcuts'
+import { bindings, chord, commandOf, type Bindings } from './shortcuts'
+
+/**
+ * Whether a key of the command `id` runs it from `target`, the element with
+ * the focus. An input owns its text processing, CodeMirror has its own Save
+ * and Find, and a command of the editor runs by its key only in a code
+ * editor (`CommandSpec.editor`): from another place the key goes on to its
+ * target.
+ */
+export function keyRuns(id: string, target: Element | null): boolean {
+  if (
+    target?.closest('input,textarea,select,[contenteditable=true]') &&
+    !target.closest('.cm-content,.xterm') &&
+    (id.startsWith('markdown-') ||
+      [
+        'find',
+        'save',
+        'language-mode',
+        'go-to-line',
+        'go-back',
+        'line-history',
+      ].includes(id))
+  )
+    return false
+  const editor = target?.closest('.cm-editor')
+  if (editor && ['save', 'find'].includes(id)) return false
+  return !bindings[id]?.editor || !!editor
+}
 
 /** All window inputs resolve the id against the last committed command table.
  * Discard delayed requests when their workspace or active panel changes. A
@@ -70,24 +97,7 @@ export function useWorkbenchCommands(
         ? 'close-tab'
         : key && commandOf(key, platform, hotkeys)
     const entry = id ? table.find((item) => item.id === id) : undefined
-    if (!entry?.run) return
-    // An input owns its text processing. CodeMirror has its own Save and Find.
-    if (
-      target?.closest('input,textarea,select,[contenteditable=true]') &&
-      !target.closest('.cm-content,.xterm') &&
-      (entry.id.startsWith('markdown-') ||
-        [
-          'find',
-          'save',
-          'language-mode',
-          'go-to-line',
-          'go-back',
-          'line-history',
-        ].includes(entry.id))
-    )
-      return
-    if (target?.closest('.cm-editor') && ['save', 'find'].includes(entry.id))
-      return
+    if (!entry?.run || !keyRuns(entry.id, target)) return
     event.preventDefault()
     event.stopPropagation()
     if (!event.repeat) runCommand(entry.id)

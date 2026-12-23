@@ -49,6 +49,27 @@ describe('terminalKeyTarget', () => {
     }
   })
 
+  it('gives Ctrl+Shift with a digit to the workbench on Windows and Linux, by the position of the digit', () => {
+    const shifted = { ctrlKey: true, shiftKey: true }
+    for (const platform of ['windows', 'linux'] as const) {
+      for (const digit of '123456789') {
+        // US prints `!` on Shift+1, a French layout `1` on Shift+&.
+        const press = { ...key('!', shifted), code: 'Digit' + digit }
+        expect(terminalKeyTarget(press, platform), platform).toBe('workbench')
+      }
+      // Ctrl+1 to Ctrl+9 and Ctrl+Shift+0 stay with the program.
+      expect(
+        terminalKeyTarget(
+          { ...key('1', { ctrlKey: true }), code: 'Digit1' },
+          platform,
+        ),
+      ).toBe('terminal')
+      expect(
+        terminalKeyTarget({ ...key(')', shifted), code: 'Digit0' }, platform),
+      ).toBe('terminal')
+    }
+  })
+
   it('gives the Command keys to the workbench on macOS, and the Ctrl keys to the program', () => {
     expect(terminalKeyTarget(key('w', { metaKey: true }), 'macos')).toBe(
       'workbench',

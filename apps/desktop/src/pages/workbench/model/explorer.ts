@@ -1,3 +1,4 @@
+import type { Platform } from '@/shared/lib'
 import type { ChangeSource } from './changes'
 import { displayPath } from './display-path'
 import type { SearchOptions, SearchResult } from './search'
@@ -118,6 +119,18 @@ export type OpenExternalEntry = (
   path: string,
   action: 'open' | 'reveal',
 ) => Promise<void>
+
+/**
+ * The name of the action that shows a file or a folder in the file manager
+ * of a system, as the system names it.
+ */
+export function revealName(platform: Platform): string {
+  return platform === 'macos'
+    ? 'Reveal in Finder'
+    : platform === 'windows'
+      ? 'Show in File Explorer'
+      : 'Show in File Manager'
+}
 
 /** The place of a row, or none for the row of a repository. */
 export function placeOf(

@@ -27,8 +27,12 @@ test('a right-click on a tab opens its menu, which splits and moves the tab', as
   const menu = page.getByRole('menu')
   await expect(menu).toBeVisible()
   await expect(menu.getByRole('menuitem')).toHaveText([
+    'Pin tab',
     'Close',
     'Close others',
+    'Close to the right',
+    'Close saved',
+    'Close all',
     'Split right',
   ])
 
@@ -58,6 +62,7 @@ test('a right-click on a tab opens its menu, which splits and moves the tab', as
   // Alone in its new group, the tab can only close or move back.
   await agentTab(page).click({ button: 'right' })
   await expect(menu.getByRole('menuitem')).toHaveText([
+    'Pin tab',
     'Close',
     'Move to previous group',
   ])
@@ -83,6 +88,7 @@ test('Shift+F10 opens the menu of the focused tab, and the focus stays on a tab'
   // goes to the tab that is active next.
   await page.keyboard.press('Shift+F10')
   await expect(menu).toBeFocused()
+  await page.keyboard.press('ArrowDown')
   await page.keyboard.press('ArrowDown')
   const close = menu.getByRole('menuitem', { name: 'Close', exact: true })
   await expect(close).toBeFocused()
@@ -174,9 +180,10 @@ test('when the menu closes the last tab, the focus goes to the activity bar', as
   const welcome = page.getByRole('tab', { name: 'Welcome' })
   await welcome.focus()
   await page.keyboard.press('Shift+F10')
-  await expect(page.getByRole('menuitem')).toHaveText(['Close'])
+  await expect(page.getByRole('menuitem')).toHaveText(['Pin tab', 'Close'])
   // A key before the menu takes the focus goes to the tab.
   await expect(page.getByRole('menu')).toBeFocused()
+  await page.keyboard.press('ArrowDown')
   await page.keyboard.press('ArrowDown')
   await page.keyboard.press('Enter')
   await expect(welcome).toBeHidden()

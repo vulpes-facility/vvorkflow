@@ -87,6 +87,9 @@ Two commands MUST NOT have the same key on a platform, and a test checks each pl
 A command MAY have more than one key, and each key runs it.\
 Its first key MUST be a key of each platform, because the menus, the palette and the tooltips show only the first key.\
 A key with `cmd` is a key of macOS only.\
+A command whose keys differ by system has the keys of macOS and the keys of the other systems (`platformKeys`) in the place of its keys, and each place shows the first key of its system.\
+The keys that the system keeps are keys of their system only: Command+H hides the app on macOS, so Ctrl+H is free on Windows and Linux.\
+A command of the editor (`editor`) runs by its key only in a code editor, and from another place the key goes on to its target; its menu item and the palette run it for the editor of the active tab.\
 In a terminal, a key that the terminal gives to a program still goes to the program ([Terminal](../conventions/design.md#terminal)).\
 The menus, the palette, the tooltips, the editor, and Hotkeys read their keys from this table, and a key of the window runs the command of the table that has the key.\
 A command has one name: the menus, the palette, the buttons, and Hotkeys read it from this table, and no other list keeps a copy.\
@@ -201,10 +204,35 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
 11. The state of the workspace keeps the preview tab of each group, only for a file tab with no draft ([Workspaces](workspaces.md#workspaces)).\
     A state with more than one preview tab in a group keeps the first one as a preview tab, and the other ones as normal tabs.
 12. With the setting **Preview tabs** off ([Settings](#settings)), each open gives a normal tab, and each preview tab becomes a normal tab.
+13. **Pin tab** in the menu of a tab and **Toggle pin tab** in the command palette pin a tab, and **Unpin tab** and the pin on the tab unpin it.\
+    The pinned tabs of a group are the start of its tab strip: a pin moves the tab to the end of the pinned tabs, and an unpin to the start of the other tabs.\
+    A pinned tab is no preview tab.\
+    A new tab, a moved tab and a dropped tab stay on their side of the pinned tabs, and a drop in another group keeps the pin.\
+    The middle button leaves a pinned tab open, and **Close** and the close key close it.\
+    The name of a pinned tab ends with `, pinned` for assistive technology, and its tooltip says **Pinned**.\
+    The state of the workspace keeps the pin of each tab, and a state of another writer gets its pinned tabs first; the Welcome tab and the Settings tab keep their pin only while the window shows them.
+14. **Close others**, **Close to the right**, **Close saved** and **Close all** in the menu of a tab, and **Close other tabs**, **Close tabs to the right**, **Close saved tabs** and **Close all tabs** in the command palette, close tabs of the group of the tab, with one question for their edits and terminals.\
+    None of them closes a pinned tab.\
+    **Close saved** closes only the tabs with no unsaved edits, and no terminal tab.\
+    The menu shows a batch close only when it closes another tab than the tab of the menu.\
+    These commands have no default key, because Ctrl+Shift+K and Command+Shift+K delete a line in the editor; the user can give them keys in Hotkeys.
+15. **Reopen closed tab** (`mod+Shift+Y`, in the File menu) opens again the last tab that the user closed in the workspace of the window, in its group and at its place on its side of the pinned tabs, or in the active group when its group is gone.\
+    The window keeps the last 20 closed tabs of a file, a diff, a preview, a review and a browser page; a terminal tab, Welcome and Settings do not come back.\
+    A closed tab keeps its place in the file, its scroll, its language, its viewer and its pin; it does not keep unsaved text, which the user saved or dropped at the close, and a preview tab comes back as a normal tab.\
+    A browser tab comes back with its address in a new page.\
+    A tab of a worktree that the window no longer shows does not come back, and a tab that is open shows.\
+    A rename in the Explorer gives the closed tabs of the file their new path, and a switch to another workspace starts a new list.\
+    Only a close by the user adds a tab: a replace of a preview tab, a rename, a removed project and a workspace switch do not.
+16. The menu of a tab of a file, a diff, a preview or a review has **Copy path**, **Copy relative path**, **Reveal in Explorer** and the action of the file manager of the system (**Reveal in Finder**, **Show in File Explorer** or **Show in File Manager**), and the command palette has them for the active tab.\
+    **Copy path** copies the path of the file as the tooltip shows it, and **Copy relative path** its path in its worktree.\
+    **Reveal in Explorer** shows the Explorer, opens each folder above the file, and gives its row the focus.\
+    The file manager shows only a file of a local engine.\
+    A user instruction, which has no worktree, has only **Copy path**, because the engine resolves an entry only in an open worktree.\
+    A copy that the clipboard refuses shows its error in the status bar.
 
-`adjacentTab` and `movedIndex` in `apps/desktop/src/pages/workbench/model/tab-order.ts` have the order.\
+`adjacentTab`, `movedIndex`, `placedIndex` and `closingTabs` in `apps/desktop/src/pages/workbench/model/tab-order.ts` have the order, the pins and the batch closes, and `ClosedTabHistory` in `apps/desktop/src/pages/workbench/model/closed-tabs.ts` keeps the closed tabs.\
 `replaceTarget` and `normalizeGroupPreviews` in `apps/desktop/src/pages/workbench/model/preview-tab.ts` have the rules of the preview tabs, and `openFile` and `keepTab` in `apps/desktop/src/pages/workbench/ui/editor-area/tabs.ts` apply them to dockview.\
-`apps/desktop/e2e/preview-tabs.spec.ts` checks the preview tabs.\
+`apps/desktop/e2e/preview-tabs.spec.ts` checks the preview tabs, and `apps/desktop/e2e/tab-pins.spec.ts` the pins, the batch closes, Reopen closed tab and the paths of a tab.\
 `apps/desktop/e2e/tab-switch.spec.ts` and `apps/desktop/e2e/tab-move.spec.ts` check the keys from a terminal tab and from an editor tab, the drags, and the state of the workspace.\
 `apps/desktop/e2e-app/system-input.test.ts` checks a real drag of the mouse and real keys of the keyboard in the app on Windows, only on a runner of CI.
 
@@ -230,14 +258,14 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
 1. The window has a menu bar with the commands of the window: on macOS, the menu bar of the system; on Windows and Linux, a menu bar at the start of the title bar, as the custom title bar of VS Code has.
 2. The menus and their items:
 
-   | Menu      | Items                                                                                                                                                                                                                                                                                                                                                                                             |
-   | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-   | vvorkflow | macOS only: About vvorkflow, Settings (`mod+,`), Check for updates, Services, Hide vvorkflow, Hide others, Show all, Quit vvorkflow                                                                                                                                                                                                                                                               |
-   | File      | New window (`mod+Shift+N`), New project… (`mod+N`), Quick Open (`mod+P`), Open folder… (`mod+O`), Open workspace…, Switch workspace… (`mod+Shift+O`), Add project to workspace…, New terminal (`mod+Shift+T`), New browser tab, Open in external terminal, Save (`mod+S`), Close tab (`mod+W`), and Close window (`Cmd+Shift+W`) on macOS; on Windows and Linux, also Settings (`mod+,`) and Exit |
-   | Edit      | Undo, Redo, Cut, Copy, Paste, Select all, Find (`mod+F`)                                                                                                                                                                                                                                                                                                                                          |
-   | View      | Command palette (`mod+Shift+P`), Show Explorer (`mod+Shift+E`), Show Workspaces, Show Search (`mod+Shift+F`), Show Source Control (`Ctrl+Shift+G`), Show Agents, Show Pager, Toggle side bar (`mod+B`), Toggle Markdown preview (`Ctrl+Shift+V`), Open Markdown preview to the side, Change language mode, Engine settings, and Full screen on macOS                                              |
-   | Window    | macOS only: Minimize, Zoom, Close window                                                                                                                                                                                                                                                                                                                                                          |
-   | Help      | Windows and Linux only: Check for updates, and after a separator, About vvorkflow                                                                                                                                                                                                                                                                                                                 |
+   | Menu      | Items                                                                                                                                                                                                                                                                                                                                                                                                                                |
+   | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+   | vvorkflow | macOS only: About vvorkflow, Settings (`mod+,`), Check for updates, Services, Hide vvorkflow, Hide others, Show all, Quit vvorkflow                                                                                                                                                                                                                                                                                                  |
+   | File      | New window (`mod+Shift+N`), New project… (`mod+N`), Quick Open (`mod+P`), Open folder… (`mod+O`), Open workspace…, Switch workspace… (`mod+Shift+O`), Add project to workspace…, New terminal (`mod+Shift+T`), New browser tab, Open in external terminal, Save (`mod+S`), Close tab (`mod+W`), Reopen closed tab (`mod+Shift+Y`), and Close window (`Cmd+Shift+W`) on macOS; on Windows and Linux, also Settings (`mod+,`) and Exit |
+   | Edit      | Undo, Redo, Cut, Copy, Paste, Select all, Find (`mod+F`)                                                                                                                                                                                                                                                                                                                                                                             |
+   | View      | Command palette (`mod+Shift+P`), Show Explorer (`mod+Shift+E`), Show Workspaces, Show Search (`mod+Shift+F`), Show Source Control (`Ctrl+Shift+G`), Show Agents, Show Pager, Toggle side bar (`mod+B`), Toggle Markdown preview (`Ctrl+Shift+V`), Open Markdown preview to the side, Change language mode, Engine settings, and Full screen on macOS                                                                                 |
+   | Window    | macOS only: Minimize, Zoom, Close window                                                                                                                                                                                                                                                                                                                                                                                             |
+   | Help      | Windows and Linux only: Check for updates, and after a separator, About vvorkflow                                                                                                                                                                                                                                                                                                                                                    |
 
 3. One list of the web UI defines the menus.\
    Each item names a command of the window, which the command palette also runs, or an edit action of the system.\
