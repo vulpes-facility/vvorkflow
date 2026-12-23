@@ -127,5 +127,11 @@ Protocol 17 adds optional `editorWordWrap`, `editorTabSize` and `editorWhitespac
 A missing setting inherits the app value.
 A client MUST greet an engine of protocol 17 with protocol 17.
 
+### Search replacements
+
+Protocol 18 adds the optional `index` of `search.replace`, which replaces only one match of the file, and `search.replace` then answers a `SearchResult` with the matches of the written file, in the place of a `FileVersion` ([Search](tools.md#search), rules 6 and 7).
+A client MUST greet an engine of protocol 18 with protocol 18.
+The primary engine does not send `search.replace` to an earlier engine, because an earlier engine takes only the session requests ([Engine versions](engine.md#engine-versions)).
+
 Status: the methods, the version check, `shutdown`, and the envelope with the `id` are done (M3).\
 The events and the binary frames of the engine, the channel of the Tauri IPC with its limit of 1 MiB, and the event `connection.closed` of the app core are done (M4).

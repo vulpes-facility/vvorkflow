@@ -150,7 +150,8 @@
       "specs": [
         "e2e/editor*.spec.ts",
         "e2e/edit-menu.spec.ts",
-        "e2e/line-blame.spec.ts"
+        "e2e/line-blame.spec.ts",
+        "e2e/search.spec.ts"
       ]
     },
     {
