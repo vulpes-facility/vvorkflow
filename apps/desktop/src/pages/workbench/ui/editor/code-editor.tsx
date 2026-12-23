@@ -1,3 +1,4 @@
+import { useEditorSettings } from './use-editor-settings'
 import { changedLines } from './changed-lines'
 import { LineHistory } from '../source-control/history'
 import type { Attribution } from '@/shared/api'
@@ -25,6 +26,7 @@ import {
   createKit,
   editorExtensions,
   indentExtension,
+  whitespaceExtension,
   loadLanguage,
   platformEffects,
   schemeExtension,
@@ -55,6 +57,7 @@ export interface EditorHandle {
 
 /** The props of the code editor. */
 export interface CodeEditorProps {
+  settingsTree?: string
   location?: Pick<BlameTarget, 'panel' | 'worktree'>
   blame?: BlameTarget
   language?: string
@@ -111,6 +114,7 @@ export const editorHint =
  */
 export function CodeEditor({
   location,
+  settingsTree,
   blame,
   path,
   text,
@@ -139,6 +143,9 @@ export function CodeEditor({
   const hub = useContext(EditorDocuments)
   const [note, inspect] = useState<Attribution>()
   const initialMemory = useRef(memory)
+  const { wordWrap, tabSize, whitespace } = useEditorSettings(
+    settingsTree ?? location?.worktree,
+  )
   const host = useRef<HTMLDivElement>(null)
   const hint = useId()
   const view = useRef<EditorView | null>(null)
@@ -366,21 +373,19 @@ export function CodeEditor({
     applied.current = version
     const next = latest.current.text
     session.current.applyDisk(current, next, version)
-    current.dispatch({
-      effects: kit.current.indent.reconfigure(
-        indentExtension(detectIndent(next)),
-      ),
-    })
   }, [version])
 
-  // The indentation of the first text.
   useEffect(() => {
-    view.current?.dispatch({
-      effects: kit.current.indent.reconfigure(
-        indentExtension(detectIndent(latest.current.text)),
-      ),
+    const indent = indentExtension(detectIndent(latest.current.text), tabSize)
+    const current = view.current
+    current?.dispatch({
+      effects: [
+        kit.current.indent.reconfigure(indent),
+        kit.current.wrap.reconfigure(wordWrap ? EditorView.lineWrapping : []),
+        kit.current.whitespace.reconfigure(whitespaceExtension(whitespace)),
+      ],
     })
-  }, [])
+  }, [version, tabSize, wordWrap, whitespace])
 
   return (
     <div className="h-full min-h-0 bg-editor">

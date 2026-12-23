@@ -619,14 +619,20 @@ test(
       // Narrow windows hide the category sidebar. Search works at both widths.
       const search = await session.wait('input[aria-label="Search settings"]')
       await search.type('Terminal')
-      for (const label of ['App', 'Project ' + name, 'External terminal']) {
+      // Hidden editor overrides also start with the project name. Only the
+      // shell picker says "Not set". The two defaults can include a name.
+      for (const picker of [
+        '[aria-label^="App Default"]',
+        `[aria-label="Project ${name} Not set"]`,
+        '[aria-label^="External terminal Default"]',
+      ]) {
         const button = await session.wait(
-          `button[aria-haspopup="dialog"][aria-label^="${label} "]`,
+          `button[aria-haspopup="dialog"]${picker}`,
         )
         await button.click()
         await until(
           () => session.findText('[role="option"]', 'Windows PowerShell'),
-          `${label} offers Windows PowerShell`,
+          `${picker} offers Windows PowerShell`,
         )
         await session.keys([Key.escape])
       }

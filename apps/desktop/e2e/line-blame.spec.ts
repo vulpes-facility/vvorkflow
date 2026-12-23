@@ -20,7 +20,9 @@ async function open(page: Page, args = '') {
     window.holdBlame = true
   })
   await page.goto(story + args)
-  await page.getByRole('treeitem', { name: /^scratch\.md/ }).press('Enter')
+  await page
+    .getByRole('treeitem', { name: /^scratch\.md/ })
+    .press(args ? 'Enter' : 'Meta+ArrowDown')
   const editor = page.locator('.cm-content[contenteditable=true]')
   await expect(editor).toContainText('Job queue')
   await expect.poll(() => requests(page)).toBeGreaterThan(0)

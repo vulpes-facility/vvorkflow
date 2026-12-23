@@ -109,6 +109,11 @@ export function TerminalPanel({
         const panel = containerApi.getPanel(api.id)
         if (panel?.api === api) guard.release(panel, 'session-ended')
       }}
+      fontFamily={props.appearance?.terminalFontFamily ?? undefined}
+      fontSize={props.appearance?.terminalFontSize ?? undefined}
+      lineHeight={props.appearance?.terminalLineHeight ?? undefined}
+      scrollback={props.appearance?.terminalScrollback ?? undefined}
+      cursorStyle={props.appearance?.terminalCursorStyle}
       screenReaderMode={props.terminalScreenReader}
       onOpenLink={props.onOpenLink}
       fileLinks={props.terminalFiles && terminalFileLinks(props.terminalFiles)}

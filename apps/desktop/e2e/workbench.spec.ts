@@ -198,11 +198,11 @@ test('the Explorer tree has one tab stop and follows the tree keys', async ({
   await page.keyboard.press('Home')
   await expect(repository).toBeFocused()
 
-  // Enter opens and closes a folder.
+  // Meta+ArrowDown opens and closes a folder.
   const dist = page.getByRole('treeitem', { name: /^dist/ })
   await dist.focus()
   await expect(dist).toHaveAttribute('aria-expanded', 'true')
-  await page.keyboard.press('Enter')
+  await page.keyboard.press('Meta+ArrowDown')
   await expect(dist).toHaveAttribute('aria-expanded', 'false')
 })
 
