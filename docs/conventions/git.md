@@ -46,6 +46,10 @@ Changing the target branch selects the checks again.
   A pull request that changes only the engine, server, native shell or app tests skips the browser tests.
   The first push of `develop` has no previous commit to select from, so it also skips the browser tests.
 
+- The Android job builds the Android app and runs its check on an emulator ([Android](../architecture/android.md#checks)).
+  It runs in the full suite, and in a pull request into `develop` or a push to `develop` when a changed file reaches the Android app.
+  The list `ANDROID` of `.github/scripts/ci_plan.py` names these files: the web entry of Android and the code that it imports, the Rust files of its app core, the Gradle project, the protocol and server crates, the locks, the Rust toolchain, and CI itself.
+  The plan gives the workflow only the result, as the output `android`, and its tests check that each pattern of the list matches a file.
 - Pull requests into `main`, from `release/<version>` or `hotfix/<version>`, MUST run the full suite and MUST NOT reuse another run.
 - A release-please change to only the version in the Tauri configuration, the release manifest and the changelog MUST have one matching version newer than the previous version.
   Only the pull request of release-please, from its branch, takes this path; a release or hotfix pull request with the same files runs the full suite.

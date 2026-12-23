@@ -105,6 +105,8 @@ To test the packaged engine, also set `VVORKFLOW_ANDROID_PC_BUNDLE` to the absol
 The engine runs with a temporary home, projects root and device identity.\
 It checks workspace isolation, versioned saves, draft recovery, terminal continuity, reconnection and a change to read-only access during an edit.
 
+CI builds the debug APK for ARM64 devices and runs this check on an x86_64 emulator with Android 17 (API 37.2, Google APIs) for each change that reaches the Android app ([CI selection](docs/conventions/git.md#ci-selection)).
+
 ## Find files, search and review changes
 
 - Press `Cmd+P` on macOS or `Ctrl+P` on Windows and Linux to open a file by name or path.

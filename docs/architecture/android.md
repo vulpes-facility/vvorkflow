@@ -78,3 +78,9 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
   When a probe reaches the PC, the page attaches the terminal again, restores the file watches and the workspace, takes the permissions of the answer, and reads the lists and the files again, with no action of the user.\
   A probe that the PC refuses, for example after it revoked the trust of the device, shows its failure with **Retry**, which opens the connection again.\
   The client MUST NOT replay a file write or terminal input after a disconnect.
+
+## Checks
+
+CI runs the Android job in the full suite and for each change that reaches the Android app ([CI selection](../conventions/git.md#ci-selection)).\
+The job runs clippy on the app core for ARM64 Android and builds the debug APK for ARM64 devices.\
+It then builds a debug APK for x86_64, starts an emulator of Android 17 (API 37.2, Google APIs) with KVM on the Linux runner, and runs `apps/desktop/e2e-app/android.test.ts` there with a disposable loopback PC engine.

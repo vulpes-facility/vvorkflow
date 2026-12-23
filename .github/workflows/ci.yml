@@ -26,6 +26,7 @@ jobs:
     outputs:
       mode: ${{ steps.select.outputs.mode }}
       specs: ${{ steps.select.outputs.specs }}
+      android: ${{ steps.select.outputs.android }}
     runs-on: ubuntu-24.04
     steps:
       - name: Keep feature work on develop
@@ -334,6 +335,126 @@ jobs:
         with:
           name: playwright-report
           path: apps/desktop/playwright-report/
+          retention-days: 7
+
+  # The Android app: clippy on its app core and the debug APK for ARM64
+  # devices, then the check of the debug WebView with a disposable loopback
+  # PC on an x86_64 emulator with KVM (apps/desktop/e2e-app/android.test.ts).
+  # The plan runs it in the full suite and for a change that reaches the
+  # Android app (`ANDROID` in .github/scripts/ci_plan.py).
+  android:
+    needs: plan
+    if: needs.plan.outputs.android == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      AVD: system-images;android-37.2;google_apis;x86_64
+      NDK: "28.2.13676358"
+      SERIAL: emulator-5554
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+          cache-dependency-path: |
+            apps/desktop/src-tauri/gen/android/**/*.gradle*
+            apps/desktop/src-tauri/gen/android/gradle/wrapper/gradle-wrapper.properties
+
+      # The runner has the SDK with platform 37.2 and build tools 37.0.0, but
+      # not this NDK, the emulator or its system image.
+      - name: Install the Android SDK packages
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$sdkmanager" --licenses > /dev/null
+          "$sdkmanager" --install "platforms;android-37.2" "build-tools;37.0.0" \
+            platform-tools emulator "ndk;$NDK" "$AVD" > /dev/null
+          # sdkmanager only warns about a package that it cannot find.
+          test -d "$ANDROID_HOME/ndk/$NDK"
+          test -d "$ANDROID_HOME/$(echo "$AVD" | tr ';' /)"
+          {
+            echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK"
+            echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK"
+          } >> "$GITHUB_ENV"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+
+      - name: Install the Rust toolchain of rust-toolchain.toml and the Android targets
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add aarch64-linux-android x86_64-linux-android
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - run: pnpm install --frozen-lockfile
+
+      # tauri-build reads the web build of the Android configuration.
+      - run: pnpm --filter @vvorkflow/desktop build:android
+
+      - name: Check the app core for ARM64 Android
+        run: |
+          bin="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_aarch64_linux_android="$bin/aarch64-linux-android24-clang"
+          export AR_aarch64_linux_android="$bin/llvm-ar"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android"
+          cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml \
+            --target aarch64-linux-android --lib --locked -- -D warnings
+
+      # Tauri takes `--ci` from CI=true, which the runner sets.
+      - name: Build the debug APK for ARM64 devices
+        run: pnpm --filter @vvorkflow/desktop android:debug
+
+      - name: Build the debug APK for the x86_64 emulator
+        run: pnpm --filter @vvorkflow/desktop exec tauri android build --debug --target x86_64 --apk
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      # The emulator keeps running in the later steps of the job.
+      - name: Start the emulator
+        timeout-minutes: 10
+        run: |
+          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd \
+            --name check --package "$AVD"
+          nohup "$ANDROID_HOME/emulator/emulator" -avd check -port 5554 -no-window \
+            -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 \
+            > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          adb -s "$SERIAL" wait-for-device
+          until [ "$(adb -s "$SERIAL" shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; do
+            sleep 5
+          done
+          adb -s "$SERIAL" shell getprop ro.build.version.release_or_codename
+          df -h /
+
+      - name: Install the debug APK
+        run: |
+          adb -s "$SERIAL" install -r \
+            apps/desktop/src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
+
+      - name: Run the check of the Android app
+        env:
+          VVORKFLOW_ANDROID_SERIAL: ${{ env.SERIAL }}
+        run: pnpm --filter @vvorkflow/desktop android:check
+
+      - name: Keep the log of the emulator
+        if: failure()
+        run: |
+          adb -s "$SERIAL" logcat -d > "$RUNNER_TEMP/logcat.txt" || true
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: android-logs
+          path: |
+            ${{ runner.temp }}/emulator.log
+            ${{ runner.temp }}/logcat.txt
           retention-days: 7
 
   # The crates also run on macOS and Windows: the Unix socket and the named

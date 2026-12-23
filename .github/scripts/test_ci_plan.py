@@ -129,6 +129,47 @@ class SelectTests(unittest.TestCase):
         self.assertEqual(ci.plan(push, False, "tree"), "full")
 
 
+class AndroidTests(unittest.TestCase):
+    """The Android job runs for the changes that reach the Android app."""
+
+    def test_the_android_job_runs_for_a_change_that_reaches_the_android_app(self):
+        for path in ("apps/desktop/src/app/android.tsx", "apps/desktop/src/pages/android/ui/terminals.tsx",
+                     "apps/desktop/src/shared/ui/terminal-surface.tsx",
+                     "apps/desktop/src/app/styles/tokens.css", "apps/desktop/vite.config.ts",
+                     "apps/desktop/src-tauri/src/android.rs", "apps/desktop/src-tauri/src/lib.rs",
+                     "apps/desktop/src-tauri/tauri.android.conf.json",
+                     "apps/desktop/src-tauri/capabilities/android.json",
+                     "apps/desktop/src-tauri/gen/android/app/build.gradle.kts",
+                     "apps/desktop/e2e-app/android.test.ts", "apps/desktop/package.json",
+                     "crates/vvorkflow-protocol/src/lib.rs", "crates/vvorkflow-server/src/lib.rs",
+                     "pnpm-lock.yaml", "Cargo.lock", "rust-toolchain.toml",
+                     ".github/workflows/ci.yml", ".github/scripts/ci_plan.py"):
+            for mode in ("changed", "native"):
+                self.assertTrue(ci.android(mode, {"README.md", path}), (mode, path))
+
+    def test_the_android_job_skips_a_change_that_does_not_reach_the_android_app(self):
+        for path in ("apps/desktop/src/pages/workbench/ui/search/search-view.tsx",
+                     "apps/desktop/src/app/main.tsx", "apps/desktop/src-tauri/src/desktop.rs",
+                     "apps/desktop/src-tauri/capabilities/default.json",
+                     "apps/desktop/e2e/android-ime.spec.ts", "apps/desktop/e2e-app/app.test.ts",
+                     "crates/vvorkflow-engine/src/session.rs", ".github/workflows/release.yml",
+                     "docs/architecture/android.md"):
+            self.assertFalse(ci.android("changed", {path}), path)
+
+    def test_the_full_suite_runs_the_android_job_and_the_other_modes_do_not(self):
+        android = {"apps/desktop/src/app/android.tsx"}
+        self.assertTrue(ci.android("full", set()))
+        for mode in ("docs", "version", "metadata", "verified"):
+            self.assertFalse(ci.android(mode, android), mode)
+        # The first push of develop has no base to select from.
+        self.assertTrue(ci.android("native", None))
+
+    def test_every_android_pattern_matches_a_file(self):
+        files = ci.git("ls-files", "-z").split("\0")[:-1]
+        for pattern in ci.ANDROID:
+            self.assertTrue(any(ci.glob(pattern).fullmatch(path) for path in files), pattern)
+
+
 class ScreenSpecTests(unittest.TestCase):
     """The map of the browser specs stays complete and alive."""
 
