@@ -20,9 +20,13 @@ export function ExternalLinkSheet({
 }) {
   const [opening, setOpening] = useState(false)
   const [error, setError] = useState<unknown>()
-  const target = URL.parse(url)
+  let target: URL
+  try {
+    target = new URL(url)
+  } catch {
+    return null
+  }
   if (
-    !target ||
     !['http:', 'https:'].includes(target.protocol) ||
     target.username ||
     target.password

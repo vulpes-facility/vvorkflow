@@ -321,6 +321,11 @@ test.describe('Android Markdown', () => {
     const sheet = page.getByRole('dialog')
     const url = 'https://docs.example.org:8443/api?q=jobs#queue'
     await expect(link).toBeVisible()
+    // Older Android WebViews have the URL constructor but no static parsers.
+    await page.evaluate(() => {
+      Reflect.deleteProperty(URL, 'parse')
+      Reflect.deleteProperty(URL, 'canParse')
+    })
     const before = await link.boundingBox()
     await link.click()
     await expect(sheet.getByRole('heading')).toContainText(

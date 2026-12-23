@@ -29,7 +29,8 @@ class NetworkPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun openLink(invoke: Invoke) {
         val args = invoke.getArgs()
-        val uri = Uri.parse(args.getString("url"))
+        val raw = args.getString("url", null) ?: return invoke.reject("Invalid web link.")
+        val uri = Uri.parse(raw)
         // Android and the Rust URL parser must agree on the destination.
         if ((uri.scheme != "http" && uri.scheme != "https") ||
             uri.scheme != args.getString("scheme") ||
