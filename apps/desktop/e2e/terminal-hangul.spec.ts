@@ -15,9 +15,12 @@ declare global {
 const story =
   '/iframe.html?id=screens-workbench--terminal&viewMode=story&globals=a11y.manual:!true&args=platform:macos'
 
-async function openTerminal(page: Page, reader = false) {
+async function openTerminal(page: Page, reader = false, platform = 'macos') {
   await page.goto(
-    reader ? story.replace('--terminal&', '--terminal-screen-reader&') : story,
+    (reader
+      ? story.replace('--terminal&', '--terminal-screen-reader&')
+      : story
+    ).replace('platform:macos', 'platform:' + platform),
   )
   await page
     .locator('.xterm-screen')
@@ -196,6 +199,49 @@ test.describe('WebKit', () => {
     await page.keyboard.press('Enter')
     await expect.poll(() => sent(page)).toBe('\r')
   })
+
+  for (const reader of [false, true]) {
+    test(`IBus commits only the new text before each control key (reader ${reader})`, async ({
+      page,
+    }) => {
+      const input = await openTerminal(page, reader, 'linux')
+      for (const [key, text] of [
+        ['c', '하'],
+        ['c', '하'],
+        ['2', '하'],
+        ['2', '하'],
+        ['c', '日本語。'],
+      ]) {
+        // With preedit outside the page, WebKitGTK gives the terminal
+        // the commit and compositionend without a compositionstart.
+        await input.evaluate((element, data) => {
+          const area = element as HTMLTextAreaElement
+          const process = new KeyboardEvent('keydown', { bubbles: true })
+          Object.defineProperty(process, 'keyCode', { value: 229 })
+          area.dispatchEvent(process)
+          const edit = {
+            bubbles: true,
+            isComposing: true,
+            inputType: 'insertFromComposition',
+            data,
+          }
+          area.dispatchEvent(new InputEvent('beforeinput', edit))
+          area.setRangeText(
+            edit.data,
+            area.selectionStart,
+            area.selectionEnd,
+            'end',
+          )
+          area.dispatchEvent(new InputEvent('input', edit))
+          area.dispatchEvent(new CompositionEvent('compositionend', edit))
+        }, text)
+        await page.keyboard.press('Control+' + key)
+      }
+      await expect
+        .poll(() => sent(page))
+        .toBe('하\x03하\x03하\x00하\x00日本語。\x03')
+    })
+  }
 
   test('Ctrl+C in a syllable sends the syllable once, then the interrupt', async ({
     page,

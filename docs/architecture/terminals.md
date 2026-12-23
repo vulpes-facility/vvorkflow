@@ -206,7 +206,10 @@ It has no rule for one program, such as Claude Code or Codex.
    Thus a key that the user types after a press on a terminal can go to the terminal without the IME, as a Latin letter: with the Korean IME, "그래" becomes "rmfo".\
    An IME edit that the page gets while an element that is not editable has the focus is lost.\
    So the focus MUST go from one terminal input to the next directly, and MUST NOT stay on an element that is not editable between them.
-4. While the terminal input has the focus, a busy page gets the keys and the IME edits in their order, and the terminal sends each syllable once ([Design](../conventions/design.md)).
+4. While the terminal input has the focus, a busy page gets the keys and the IME edits in their order, and the terminal sends each syllable once ([Design](../conventions/design.md)).\
+   On Linux, IBus can show the IME edit outside the page.\
+   WebKitGTK then sends `insertFromComposition` and `compositionend` without `compositionstart`.\
+   The terminal MUST mark the start of the edit before the insertion so that xterm.js sends only the new text.
 5. Open issue: the page cannot change the IME decision for a key that comes before the page handles a press.\
    If an element that is not editable, such as a row of the Explorer, has the focus, and the user presses a terminal and types while the page is busy, these keys skip the IME.\
    This does not yet meet the requirement that Hangul input stays correct while the computer is slow.

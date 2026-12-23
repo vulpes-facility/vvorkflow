@@ -77,6 +77,10 @@ for (const reader of [false, true]) {
       ['Space', ' '],
       ['.', '.'],
       ['Enter', '\r'],
+      ['Control+c', '\x03'],
+      ['Control+c', '\x03'],
+      ['Control+2', '\x00'],
+      ['Control+2', '\x00'],
       ['Control+Shift+e', ''],
     ]) {
       await input.focus()
