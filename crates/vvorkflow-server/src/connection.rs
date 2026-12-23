@@ -606,7 +606,9 @@ async fn read<S>(
         }
         let target = match &request {
             Request::AttachSession(r) => Some(&r.session),
-            Request::DetachSession(r) | Request::KillSession(r) => Some(&r.session),
+            Request::DetachSession(r) | Request::ClearSession(r) | Request::KillSession(r) => {
+                Some(&r.session)
+            }
             Request::ResizeSession(r) => Some(&r.session),
             Request::WriteSession(r) => Some(&r.session),
             _ => None,
@@ -824,6 +826,15 @@ async fn read<S>(
                         .unwatch_worktree(&target.worktree, attached.client);
                     Response::Done(Done {})
                 });
+                answer(send, id, value).await;
+            }
+            Request::ClearSession(clear) => {
+                let value = shared
+                    .engine
+                    .sessions()
+                    .get(&clear.session)
+                    .and_then(|session| session.clear())
+                    .map(|()| Response::Done(Done {}));
                 answer(send, id, value).await;
             }
             Request::ResizeSession(resize) => {

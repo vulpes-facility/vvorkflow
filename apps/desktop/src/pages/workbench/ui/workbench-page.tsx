@@ -926,6 +926,12 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       'find',
       code || instruction ? inEditor(openSearchPanel) : undefined,
     ),
+    ...command(
+      'terminal-clear',
+      props.terminals?.find(
+        (session) => terminalPanelId(session.id) === activeId,
+      )?.clear,
+    ),
     ...command('replace', code ? inEditor(openReplacePanel) : undefined),
     ...command(
       'toggle-word-wrap',
@@ -964,6 +970,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       : table.map((entry) =>
           recording ||
           (terminalFocused && entry.shortcut?.startsWith('ctrl+')) ||
+          (!terminalFocused && bindings[entry.id]?.terminal) ||
           (!editorFocused && bindings[entry.id]?.editor)
             ? { ...entry, shortcut: undefined }
             : entry,

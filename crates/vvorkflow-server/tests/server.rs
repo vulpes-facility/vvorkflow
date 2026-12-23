@@ -835,6 +835,41 @@ async fn create_session(socket: &mut Socket) -> String {
     answer["result"]["id"].as_str().unwrap().to_owned()
 }
 
+#[tokio::test]
+async fn a_client_clears_a_session_and_receives_a_fresh_screen() {
+    let place = place();
+    let _server = start(&place, limits());
+    let mut socket = connect(&place.endpoint).await;
+    hello(&mut socket, PROTOCOL_VERSION).await;
+    let session = create_session(&mut socket).await;
+
+    for (id, method) in [(3, "session.attach"), (4, "session.clear")] {
+        send(
+            &mut socket,
+            json!({"id": id, "method": method, "params": {"session": session}}),
+        )
+        .await;
+        let mut answered = false;
+        let mut screen = false;
+        while !answered || !screen {
+            match receive_any(&mut socket)
+                .await
+                .expect("a reply and a screen")
+            {
+                Received::Text(value) if value["id"] == id => {
+                    assert!(value.get("result").is_some(), "{value}");
+                    answered = true;
+                }
+                Received::Binary(frame) if frame[0] == 1 => {
+                    assert_eq!(&frame[1..17], session.as_bytes());
+                    screen = true;
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
 /// A client hides its terminal of an attached session, and attaches again
 /// for the screen. A session that the client did not attach has nothing to
 /// hide.

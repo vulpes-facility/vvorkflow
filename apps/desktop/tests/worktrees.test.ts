@@ -76,6 +76,7 @@ describe('the route of the stream', () => {
       detach: async () => {},
       hide: async () => {},
       write: async () => {},
+      clear: async () => {},
       resize: async () => {},
       acknowledge: (bytes) => void acknowledged.push(bytes),
     })
@@ -142,6 +143,7 @@ describe('the route of the stream', () => {
       detach: async () => {},
       hide: async () => {},
       write: async () => {},
+      clear: async () => {},
       resize: async () => {},
       acknowledge: taken,
     })

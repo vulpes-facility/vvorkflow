@@ -449,6 +449,21 @@ impl State {
         }
     }
 
+    fn clear_buffer(&mut self) {
+        if !self.terminal.clear_buffer() {
+            return;
+        }
+        for queue in &mut self.clients {
+            if queue.hidden || queue.subscription == Subscription::EndOnly {
+                continue;
+            }
+            // Preserve earlier replies and queries in order. The next take
+            // ends with the new screen, including output after the clear.
+            queue.screen = true;
+            (queue.wake)();
+        }
+    }
+
     /// Changes the size of the state, and tells each client before the
     /// output that follows.
     fn resize(&mut self, columns: u16, rows: u16) {
@@ -813,6 +828,16 @@ impl Session {
         }
         queue.0.extend(data);
         self.input.ready.notify_one();
+        Ok(())
+    }
+
+    /// Clear the shared screen without writing input to the program.
+    pub fn clear(&self) -> Result<(), EngineError> {
+        let mut state = self.state.lock();
+        if state.ended {
+            return Err(self.gone());
+        }
+        state.clear_buffer();
         Ok(())
     }
 
@@ -1744,6 +1769,31 @@ mod tests {
             Delivery::Screen { bytes, .. } => String::from_utf8_lossy(bytes).into_owned(),
             other => panic!("not a screen: {other:?}"),
         }
+    }
+
+    #[test]
+    fn clear_sends_the_screen_to_each_output_client_and_survives_reattach() {
+        let (mut state, _) = attached();
+        let now = Instant::now();
+        state.attach(2, Arc::new(|| {}), true);
+        read(&mut state, b"old\r\nprompt", OUTPUT_PART);
+        state.take(1, now);
+        state.take(2, now);
+        state.clear_buffer();
+        read(&mut state, b"!", OUTPUT_PART);
+        for client in [1, 2] {
+            let frames = state.take(client, now);
+            assert_eq!(frames.len(), 1);
+            let screen = screen_of(&frames[0]);
+            assert!(screen.contains("prompt!") && !screen.contains("old"));
+        }
+        state.attach(1, Arc::new(|| {}), false);
+        let screen = screen_of(&state.take(1, now)[0]);
+        assert!(screen.contains("prompt!") && !screen.contains("old"));
+        read(&mut state, b"\x1b[?1049hfull", OUTPUT_PART);
+        state.take(1, now);
+        state.clear_buffer();
+        assert!(state.take(1, now).is_empty());
     }
 
     /// A client that falls behind gets snapshots of the visible rows, at most
