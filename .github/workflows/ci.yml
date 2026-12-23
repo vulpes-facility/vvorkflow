@@ -429,13 +429,15 @@ jobs:
             --name check --package "$AVD"
           # The debug APK does not fit the default data partition.
           echo "disk.dataPartition.size=8G" >> "$ANDROID_AVD_HOME/check.avd/config.ini"
-          # SurfaceFlinger of the images of API 37 aborts in its region sampling
-          # on `!rcEnc->featureInfo()->hasReadColorBufferDma`, and the system
-          # restarts again and again. gfxstream offers that read when GLDirectMem
-          # and HasSharedSlotsHostMemoryAllocator are on (render_control.cpp).
+          # The mapper of the images of API 37 aborts in the region sampling of
+          # SurfaceFlinger on `!rcEnc->featureInfo()->hasReadColorBufferDma`, and
+          # the system restarts again and again. gfxstream offers that read when
+          # GLDirectMem and HasSharedSlotsHostMemoryAllocator are on
+          # (render_control.cpp).
           nohup "$ANDROID_HOME/emulator/emulator" -avd check -port 5554 -no-window \
             -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect \
-            -feature -GLDirectMem -memory 4096 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+            -feature -GLDirectMem,-HasSharedSlotsHostMemoryAllocator -memory 4096 \
+            > "$RUNNER_TEMP/emulator.log" 2>&1 &
           emulator=$!
           booted() {
             [ "$(adb -s "$SERIAL" shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')" = 1 ]
