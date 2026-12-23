@@ -11,13 +11,33 @@ The PC owns all files and processes.
 The `android:release` script in `apps/desktop` builds an APK for ARM64.\
 Gradle reads the version name and code from the `tauri.properties` file that Tauri generates.\
 A release build MUST have the [Android signing key](../conventions/release.md#android-signing-key) and its credentials.\
-The debug app keeps its own key and the `.debug` application ID suffix.
+The debug app keeps its own key and the `.debug` application ID suffix.\
+For each release, the release workflow builds the signed APK, checks its v2 and v3 signatures, and adds it to the release of the desktop packages as `vvorkflow_<version>_arm64.apk`.
 
 Only the bundled Android view can call `open_release_page(tag)`.\
 Omit the tag to open the [releases page](https://github.com/vulpes-facility/vvorkflow/releases).\
 For a specific release, Rust and the Android plugin MUST accept only a tag with a lower-case `v` and three groups of ASCII digits separated by periods, such as `v0.16.0`.\
 The plugin adds `/tag/<tag>` to the fixed address and sends `ACTION_VIEW` to Android.\
 The WebView cannot supply a URL.
+
+## Update notice
+
+The screen of the PCs shows one update notice or none.
+
+1. The app core reads `latest.json` of the latest release, the manifest of the desktop updater, until one read succeeds in each start of the app.\
+   It uses HTTPS with the root certificates of the Mozilla program that the app includes, because the certificate verifier of the platform needs a Kotlin part on Android.\
+   It compares the version of the manifest with the version of the app by the precedence of semantic versions, and gives the tag of a newer release or none.\
+   A manifest without a version of three numbers is not valid.\
+   A check that fails shows no release, and the app checks again when the list of PCs opens again.
+2. A PC of another protocol refuses the connection with both protocol versions ([Connection](#connection), rule 1).\
+   A newer protocol on the PC shows **Update this app**, and an older one shows **Update the PC**.\
+   Otherwise, a newer release shows **Update available** with its version.\
+   The same protocol works with each release, so the notice does not compare the release of the engine.
+3. A press on the notice calls `open_release_page` with the tag of the newer release, or with no tag when the app knows no newer release.
+4. **Dismiss notice** hides the notice until its release or its protocols change.\
+   The WebView keeps this choice when the app stops.
+5. The notice has a row below the list of PCs, and below the pairing form.\
+   The row keeps its height when it has no notice, so a notice MUST NOT move other content.
 
 ## PC preview
 

@@ -316,5 +316,14 @@ test(
     launch()
     await openRelease('v0.16.0')
     launch()
+
+    // The app core reads the manifest of the latest release over HTTPS.
+    const newer = await page.evaluate(() =>
+      window.__TAURI_INTERNALS__.invoke('check_release'),
+    )
+    assert.ok(
+      newer === null || /^v\d+\.\d+\.\d+$/.test(String(newer)),
+      String(newer),
+    )
   },
 )

@@ -16,4 +16,6 @@ pub use android::run;
 mod pc;
 
 #[cfg(any(target_os = "android", test))]
+mod release_check;
+#[cfg(any(target_os = "android", test))]
 mod release_page;

@@ -148,6 +148,7 @@ class AndroidTests(unittest.TestCase):
                      "apps/desktop/e2e-app/android.test.ts", "apps/desktop/package.json",
                      "apps/desktop/tsconfig.app.json", "apps/desktop/src-tauri/icons/icon.png",
                      "apps/desktop/src-tauri/src/release_page.rs",
+                     "apps/desktop/src-tauri/src/release_check.rs",
                      "crates/vvorkflow-engine/src/session.rs",
                      "crates/vvorkflow-protocol/src/lib.rs", "crates/vvorkflow-server/src/lib.rs",
                      "Cargo.toml", "package.json", "pnpm-workspace.yaml",
