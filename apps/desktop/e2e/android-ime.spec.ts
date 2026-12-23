@@ -21,6 +21,13 @@ const sent = (page: Page) =>
 
 async function composer(page: Page) {
   const client: CDPSession = await page.context().newCDPSession(page)
+  // A key of the soft keyboard: the IME processes it (keyCode 229).
+  const key = (type: 'rawKeyDown' | 'keyUp') =>
+    client.send('Input.dispatchKeyEvent', {
+      type,
+      windowsVirtualKeyCode: 229,
+      key: 'Unidentified',
+    })
   return {
     compose: (text: string) =>
       client.send('Input.imeSetComposition', {
@@ -29,8 +36,14 @@ async function composer(page: Page) {
         selectionEnd: text.length,
       }),
     commit: (text: string) => client.send('Input.insertText', { text }),
+    down: () => key('rawKeyDown'),
+    up: () => key('keyUp'),
   }
 }
+
+/** Lets the zero-delay timers of the page run, such as those of xterm. */
+const afterTimers = (page: Page) =>
+  page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 20)))
 
 /**
  * Waits until the program of the terminal gets focus reports, which it asks
@@ -66,7 +79,7 @@ for (const [label, key] of [
     await page.goto(story('terminal'))
     const input = page.getByRole('textbox', { name: 'Terminal input' })
     await focusReports(page)
-    const { compose, commit } = await composer(page)
+    const { compose, commit, down, up } = await composer(page)
     await compose('하')
     await compose('한')
     const composition = page.locator('.composition-view.active')
@@ -90,12 +103,79 @@ for (const [label, key] of [
     expect(await page.evaluate(() => window.compositionEnds)).toBe(1)
     await expect(composition).toHaveCount(0)
     await expect(input).toBeFocused()
-    // The next syllable starts a new composition: no syllable comes twice.
+    // Gboard then inserts a space with no composition, and Android can
+    // deliver the insert after xterm's timer of that key has run.
+    await down()
+    await afterTimers(page)
+    await commit(' ')
+    await up()
+    await expect.poll(() => sent(page)).toBe('한' + key + ' ')
+    // A compositionend that comes late ends nothing.
+    await input.evaluate((textarea) =>
+      textarea.dispatchEvent(
+        new CompositionEvent('compositionend', { data: '한' }),
+      ),
+    )
+    // The next syllable starts a new composition, and the next space comes
+    // before xterm's timer: no syllable or space comes twice.
     await compose('ㄱ')
     await compose('가')
     await commit('가')
-    await expect.poll(() => sent(page)).toBe('한' + key + '가')
+    await Promise.all([down(), commit(' ')])
+    await up()
+    const typed = '한' + key + ' 가 '
+    await expect.poll(() => sent(page)).toBe(typed)
+    await afterTimers(page)
+    expect(await sent(page)).toBe(typed)
   })
+
+test('an update of the IME after a key of the toolbar starts a composition at the caret', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(story('terminal'))
+  const input = page.getByRole('textbox', { name: 'Terminal input' })
+  await focusReports(page)
+  const { compose, down, up } = await composer(page)
+  await compose('한')
+  await page.getByRole('button', { name: 'Enter', exact: true }).click()
+  await expect.poll(() => sent(page)).toBe('한\r')
+  // An IME that keeps its composition after the commit holds 한 before the
+  // caret, and updates that composition with no compositionstart. Without
+  // a composition, xterm sends each jamo as a change of the textarea.
+  await input.evaluate((textarea: HTMLTextAreaElement) => {
+    textarea.value = '한'
+    textarea.setSelectionRange(1, 1)
+  })
+  for (const text of ['한ㄱ', '한가']) {
+    await down()
+    await input.evaluate((textarea: HTMLTextAreaElement, data) => {
+      textarea.dispatchEvent(
+        new CompositionEvent('compositionupdate', { data }),
+      )
+      textarea.setRangeText(data, 0, textarea.value.length, 'end')
+      textarea.dispatchEvent(
+        new InputEvent('input', {
+          inputType: 'insertCompositionText',
+          data,
+          isComposing: true,
+          bubbles: true,
+        }),
+      )
+    }, text)
+    await afterTimers(page)
+    await up()
+  }
+  await expect(page.locator('.composition-view.active')).toContainText('가')
+  await input.evaluate((textarea) =>
+    textarea.dispatchEvent(
+      new CompositionEvent('compositionend', { data: '한가' }),
+    ),
+  )
+  await expect.poll(() => sent(page)).toBe('한\r가')
+  await afterTimers(page)
+  expect(await sent(page)).toBe('한\r가')
+})
 
 test('a terminal of a PC on Windows takes no win32 input mode from the soft keyboard', async ({
   page,

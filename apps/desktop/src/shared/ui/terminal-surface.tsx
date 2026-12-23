@@ -193,8 +193,6 @@ export function TerminalSurface({
   useEffect(() => {
     inputChange.current = onInput
   })
-  // The modes of a terminal stay for its life, as in Windows Terminal.
-  const windowsModes = useRef(windowsKeyboard)
 
   useEffect(() => {
     const element = host.current
@@ -256,7 +254,7 @@ export function TerminalSurface({
     // ConPTY asks for win32 input records (DECSET 9001), and its programs can
     // ask for the Kitty keyboard protocol, as in Windows Terminal 1.25.
     // Terminal.app and GNOME Terminal have neither. The page tells which.
-    const records = windowsModes.current && windowsKeys(terminal)
+    const records = windowsKeyboard && windowsKeys(terminal)
     terminalRef.current = terminal
     const fit = new FitAddon()
     terminal.loadAddon(fit)
@@ -626,7 +624,7 @@ export function TerminalSurface({
       terminal.dispose()
       terminalRef.current = undefined
     }
-  }, [session, mac, webgl, hint, bindInput])
+  }, [session, mac, windowsKeyboard, webgl, hint, bindInput])
 
   return (
     <div

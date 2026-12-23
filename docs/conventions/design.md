@@ -427,7 +427,9 @@ An agent runs its real TUI in it (value 3).
    If a new composition starts during a clipboard read, keep the edit until it ends. Send it after the paste.\
    In WebKit, a direct edit after a syllable can have no preceding key event. Send that edit with the syllable, also in screen reader mode.\
    The IME can move the caret of the input back into the text that it holds. Take each syllable at the caret, not at the end of that text.\
-   In Chromium, the IME can end a syllable with a key and then insert the character of that key, such as a digit or a period, outside a composition. Send that character after the syllable, also in screen reader mode.\
+   A key that the IME processes has the key code 229 (UI Events). Send the text that the IME inserts for this key outside a composition once, at its input event, also in screen reader mode.\
+   This text can be the character of a key that ends a syllable, such as a space, a digit or a period, and Android can deliver it after the timer of xterm.js for that key.\
+   A composition update outside a composition starts a composition at the caret, so the text before the caret does not go again. A compositionend after the end of a composition sends nothing.\
    If the engine does not confirm a write, show an alert outside the output stream and pause input until the user selects **Resume input**.\
    Tab MUST reach this button while input is paused.
 8. A hyperlink that a program writes (OSC 8) opens in the browser on Command+click on macOS, as in iTerm2, and on Ctrl+click on Windows and Linux.\
