@@ -95,14 +95,28 @@ test('a split keeps the word wrap of the tab, and each pane toggles its own', as
     .getByRole('treeitem', { name: /^scratch\.md/ })
     .press('Meta+ArrowDown')
   await expect(editors(page)).toContainText('# Job queue')
-  const wrapped = page.locator('.cm-content.cm-lineWrapping')
+  const wraps = /\bcm-lineWrapping\b/
   await page.keyboard.press('Alt+z')
-  await expect(wrapped).toHaveCount(1)
+  await expect(editors(page)).toHaveClass(wraps)
   await page.keyboard.press('Meta+Shift+D')
   await expect(editors(page)).toHaveCount(2)
-  await expect(wrapped).toHaveCount(2)
+  const [left, right] = [editors(page).first(), editors(page).last()]
+  await expect(right).toBeFocused()
+  await expect(left).toHaveClass(wraps)
+  await expect(right).toHaveClass(wraps)
+
+  // Alt+Z in one pane changes only that pane.
   await page.keyboard.press('Alt+z')
-  await expect(wrapped).toHaveCount(1)
+  await expect(right).not.toHaveClass(wraps)
+  await expect(left).toHaveClass(wraps)
+  await left.focus()
+  await page.keyboard.press('Alt+z')
+  await expect(left).not.toHaveClass(wraps)
+  await expect(right).not.toHaveClass(wraps)
+  await right.focus()
+  await page.keyboard.press('Alt+z')
+  await expect(right).toHaveClass(wraps)
+  await expect(left).not.toHaveClass(wraps)
 })
 
 test('the panes of a restored split keep their own cursors, and the group keys move the focus between them', async ({
