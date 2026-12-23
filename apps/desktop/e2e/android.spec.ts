@@ -12,6 +12,10 @@ declare global {
       started: string[]
       openedLinks: string[]
       state?: unknown
+      searches: string[]
+      hold: boolean
+      answer: () => void
+      back: () => void
       publish: (answer: string | null) => void
       opened: (string | null)[]
       refusal?: string
@@ -309,6 +313,179 @@ test('the top bar of a terminal shows the title that its program sets', async ({
   )
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('pnpm test')
 })
+
+// Quick Open of a workspace (docs/architecture/android.md, "Workspaces and
+// files"): the files of the worktrees for a name or a path, as the desktop
+// lists them.
+const files =
+  '/iframe.html?id=screens-android--files&viewMode=story&globals=a11y.manual:!true'
+
+test('Quick Open finds a file by its name, keeps its places, and opens the file', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(files)
+  await expect(page.getByText('README.md')).toBeVisible()
+  await page.getByRole('button', { name: 'Quick Open' }).click()
+  const input = page.getByRole('searchbox', { name: 'File name or path' })
+  await expect(input).toBeFocused()
+  const place = async () => (await input.boundingBox())?.y
+  const top = await place()
+  // One worktree needs no choice of worktrees.
+  await expect(page.getByRole('combobox', { name: 'Worktree' })).toHaveCount(0)
+
+  await input.fill('job')
+  const queue = page.getByRole('button', { name: 'job-queue.ts src' })
+  await expect(queue).toBeVisible()
+  await expect(
+    page.getByRole('button', { name: 'job-queue.test.ts tests' }),
+  ).toBeVisible()
+  await input.fill('nothing of this name')
+  await expect(page.getByText('No matching files.')).toBeVisible()
+  expect(await place()).toBe(top)
+
+  // A new text replaces the list of the text before, which still waits.
+  await page.evaluate(() => (window.phoneLink!.hold = true))
+  await input.fill('job')
+  await expect
+    .poll(() => page.evaluate(() => window.phoneLink!.searches.at(-1)))
+    .toBe('job')
+  await input.fill('worker')
+  await expect
+    .poll(() => page.evaluate(() => window.phoneLink!.searches.at(-1)))
+    .toBe('worker')
+  await page.evaluate(() => window.phoneLink!.answer())
+  await expect(
+    page.getByRole('button', { name: 'worker.ts src' }),
+  ).toBeVisible()
+  await expect(queue).toHaveCount(0)
+  expect(await place()).toBe(top)
+
+  await page.getByRole('button', { name: 'worker.ts src' }).click()
+  await expect(page.getByRole('textbox', { name: 'worker.ts' })).toBeVisible()
+  // Back from the file goes to its folder.
+  await page.evaluate(() => window.phoneLink!.back())
+  await expect(page.getByRole('heading', { name: 'src' })).toBeVisible()
+})
+
+test('Quick Open of more than one worktree lists them all and can take one', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(files)
+  await expect(page.getByText('README.md')).toBeVisible()
+  await page.evaluate(() =>
+    window.phoneLink!.projects([
+      '/home/alex/projects/atlas-api',
+      '/home/alex/projects/atlas-web',
+    ]),
+  )
+  await page.getByRole('button', { name: 'Quick Open' }).click()
+  const trees = page.getByRole('combobox', { name: 'Worktree' })
+  await expect(trees).toHaveValue('')
+  await expect(trees.locator('option:checked')).toHaveText('All worktrees')
+  await page
+    .getByRole('searchbox', { name: 'File name or path' })
+    .fill('readme')
+  const list = page.getByRole('list', { name: 'Files' })
+  const rows = list.getByRole('button')
+  const both = [
+    'README.md/home/alex/projects/atlas-api',
+    'README.md/home/alex/projects/atlas-web',
+  ]
+  await expect(rows).toHaveText(both)
+  // The list of all the worktrees keeps their names until the new list comes.
+  const asked = () => page.evaluate(() => window.phoneLink!.searches.length)
+  const before = await asked()
+  await page.evaluate(() => (window.phoneLink!.hold = true))
+  await trees.selectOption({ label: 'atlas-web · develop' })
+  await expect.poll(asked).toBe(before + 1)
+  await expect(rows).toHaveText(both)
+  await page.evaluate(() => window.phoneLink!.answer())
+  await expect(rows).toHaveCount(1)
+  await expect(
+    list.getByRole('button', { name: 'README.md', exact: true }),
+  ).toBeVisible()
+
+  // The chosen worktree leaves the workspace: the list has all the others.
+  await page.evaluate(() => {
+    window.phoneLink!.hold = false
+    window.phoneLink!.projects([
+      '/home/alex/projects/atlas-api',
+      '/home/alex/projects/atlas-docs',
+      '/home/alex/projects/atlas-web',
+    ])
+  })
+  await expect(trees.locator('option')).toHaveCount(4)
+  await trees.selectOption({ label: 'atlas-docs · develop' })
+  await expect(rows).toHaveText(['README.md'])
+  await page.evaluate(() =>
+    window.phoneLink!.projects([
+      '/home/alex/projects/atlas-api',
+      '/home/alex/projects/atlas-web',
+    ]),
+  )
+  await expect(trees).toHaveValue('')
+  await expect(rows).toHaveText(both)
+})
+
+test('Quick Open asks only for whole Korean syllables, and Back closes it while its list waits', async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== 'chromium', 'Android System WebView is Chromium.')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(files)
+  await expect(page.getByText('README.md')).toBeVisible()
+  await page.getByRole('button', { name: 'Quick Open' }).click()
+  const input = page.getByRole('searchbox', { name: 'File name or path' })
+  await expect(input).toBeFocused()
+  // CDP gives Chromium the composition, as Android System WebView gets it
+  // from the soft keyboard.
+  const client = await page.context().newCDPSession(page)
+  const compose = (text: string) =>
+    client.send('Input.imeSetComposition', {
+      text,
+      selectionStart: text.length,
+      selectionEnd: text.length,
+    })
+  const commit = (text: string) => client.send('Input.insertText', { text })
+  // The syllables stay open longer than the pause before a query.
+  const pause = () =>
+    page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 150)))
+  for (const step of ['ㅎ', '하', '한']) {
+    await compose(step)
+    await pause()
+  }
+  await commit('한')
+  for (const step of ['ㄱ', '구', '국']) await compose(step)
+  await commit('국')
+  await expect(input).toHaveValue('한국')
+  const list = page.getByRole('list', { name: 'Files' })
+  await expect(list.getByRole('button')).toHaveCount(1)
+  await expect(
+    list.getByRole('button', { name: '한국어-안내.md docs' }),
+  ).toBeVisible()
+  const searches = await page.evaluate(() => window.phoneLink!.searches)
+  expect(searches.at(-1)).toBe('한국')
+  expect(
+    searches.filter((query) => !['', '한', '한국'].includes(query)),
+  ).toEqual([])
+
+  await page.evaluate(() => (window.phoneLink!.hold = true))
+  await input.fill('worker')
+  await expect
+    .poll(() => page.evaluate(() => window.phoneLink!.searches.at(-1)))
+    .toBe('worker')
+  await page.evaluate(() => window.phoneLink!.back())
+  await expect(input).toHaveCount(0)
+  await expect(page.getByText('README.md')).toBeVisible()
+  // The list that comes after Back opens nothing.
+  await page.evaluate(() => window.phoneLink!.answer())
+  await expect(page.getByRole('button', { name: 'Quick Open' })).toBeVisible()
+  await expect(page.getByRole('textbox', { name: 'worker.ts' })).toHaveCount(0)
+})
+
 const markdown =
   '/iframe.html?id=screens-android--markdown&viewMode=story&globals=a11y.manual:!true'
 

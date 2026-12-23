@@ -5,6 +5,7 @@ import {
   Folder,
   FolderTree,
   RefreshCw,
+  Search,
   SquareTerminal,
 } from 'lucide-react'
 import { useEffect, useState, useSyncExternalStore } from 'react'
@@ -22,6 +23,7 @@ import { sameFile, type FileRef } from '../model/drafts'
 import { Failure, IconAction, Note, Row, Section, TopBar } from './controls'
 import { ExternalLinkSheet } from './external-link-sheet'
 import { FileEditor } from './file-editor'
+import { QuickOpen } from './quick-open'
 import { Shell, Terminals } from './terminals'
 
 function parent(path: string) {
@@ -56,6 +58,7 @@ export function Workspace({
   const [link, setLink] = useState<string>()
   const [file, setFile] = useState<FileRef>()
   const [terminal, setTerminal] = useState(false)
+  const [finding, setFinding] = useState(false)
   const [session, setSession] = useState<SessionInfo>()
   const [busy, lock] = useState(false)
   const edits = useSyncExternalStore(drafts.subscribe, drafts.snapshot)
@@ -117,6 +120,10 @@ export function Workspace({
       return
     }
     if (busy) return
+    if (finding) {
+      setFinding(false)
+      return
+    }
     if (session) {
       setSession(undefined)
       return
@@ -195,6 +202,20 @@ export function Workspace({
             lock={lock}
           />
         )
+      ) : finding ? (
+        <QuickOpen
+          source={connection.computer.id}
+          title={workspace.name}
+          trees={trees}
+          offline={offline}
+          back={() => void back()}
+          open={(worktree, path) => {
+            const tree = trees.find((t) => t.worktree === worktree)
+            if (tree) setFolder({ tree, path: parent(path) })
+            setFile({ worktree, path })
+            setFinding(false)
+          }}
+        />
       ) : file ? (
         <FileEditor
           key={JSON.stringify(file)}
@@ -223,6 +244,14 @@ export function Workspace({
             detail={path || folder?.tree.branch || connection.computer.name}
             back={() => void back()}
           >
+            {trees.length > 0 && (
+              <IconAction
+                label="Quick Open"
+                icon={Search}
+                action={() => setFinding(true)}
+                disabled={offline}
+              />
+            )}
             {root && (
               <IconAction
                 label="Refresh files"
@@ -326,7 +355,7 @@ export function Workspace({
           </div>
         </>
       )}
-      {!session && !file && (
+      {!session && !file && !finding && (
         <nav
           aria-label="Workspace"
           className="flex shrink-0 gap-2 border-t border-hairline bg-chrome px-3 py-2"
