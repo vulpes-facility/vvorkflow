@@ -166,7 +166,7 @@ It has no rule for one program, such as Claude Code or Codex.
    - With Alt, only Windows sends a control character, and only for a letter, with ESC before it, because Windows can give AltGr as Ctrl+Alt.
 3. A key of the number row with no control character sends the character that the layout prints, as `_XTranslateKeySym` of libX11 and `_makeCtrlChar` of Windows Terminal do, and as the fallback of VTE and the legacy table of the Kitty keyboard protocol do: Ctrl+1 and Ctrl+9 send `1` and `9`, and Ctrl+Shift+1 on a US layout sends `!`.\
    No standard terminal has a key binding for Ctrl+1 to Ctrl+9.\
-   Ctrl+0 sends nothing, because Windows Terminal and GNOME Terminal keep it for the reset of their zoom: it goes on to xterm.js and the window.\
+   Ctrl+0 sends nothing: it stays a key of the window, as before, until a decision on the zoom keys of the workbench, because Windows Terminal and GNOME Terminal take it as the reset of their zoom, and on Windows WebView2 resets its zoom.\
    Another key with no control character, such as Ctrl+- and Ctrl+=, also goes on to xterm.js, which sends nothing for it, and the window keeps it.
 4. Known limit: what Terminal.app sends for Ctrl with a digit is not verified; a check on a real Mac follows.
 5. The keys of the workbench stay: Ctrl+Shift+1 to Ctrl+Shift+9 on Windows and Linux, and Command+1 to Command+9 on macOS ([Terminal](../conventions/design.md#terminal)).\

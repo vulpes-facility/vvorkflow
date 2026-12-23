@@ -48,6 +48,21 @@ for (const platform of ['linux', 'windows', 'macos'] as const)
       .toBe('1\x00\x1b\x1c\x1d\x1e\x1f\x7f9\x01')
   })
 
+for (const platform of ['windows', 'linux'] as const)
+  test(`Ctrl+Shift with a digit focuses an editor group and sends nothing to the program (${platform})`, async ({
+    page,
+  }) => {
+    await openTerminal(page, platform)
+    const input = page.getByRole('textbox', { name: 'Terminal input' })
+    // The window has one editor group: Ctrl+Shift+1 focuses its active tab,
+    // the terminal, and Ctrl+Shift+2 finds no group.
+    for (const digit of '123456789')
+      await page.keyboard.press(`Control+Shift+${digit}`)
+    await expect(input).toBeFocused()
+    await page.keyboard.press('Control+a')
+    await expect.poll(() => inputOf(page)).toBe('\x01')
+  })
+
 test('Ctrl+Shift+2 sends NUL on macOS, where Ctrl goes to the program', async ({
   page,
 }) => {

@@ -80,9 +80,10 @@ export function controlCharacter(character: string): string | undefined {
  * the control character of the character that the keyboard rule gives, and
  * with Alt on Windows, ESC before it. A key of the number row with no control
  * character sends the character that the layout prints, as libX11 and
- * Windows Terminal do: Ctrl+1 and Ctrl+9 send `1` and `9`. Ctrl+0 sends
- * nothing, because Windows Terminal and GNOME Terminal keep it for the reset
- * of their zoom. A
+ * Windows Terminal do: Ctrl+1 and Ctrl+9 send `1` and `9`. Ctrl+0 stays a
+ * key of the window, as before, until a decision on the zoom keys of the
+ * workbench: Windows Terminal and GNOME Terminal take it as the reset of
+ * their zoom, and WebView2 resets its zoom. A
  * character that is not ASCII counts only by the letter or the digit of its
  * position, as Windows Terminal falls back to the virtual key of a letter or
  * a digit: a letter of Korean, and a digit of French AZERTY. xterm.js reads
