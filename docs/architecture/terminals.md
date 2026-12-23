@@ -279,7 +279,7 @@ It has no rule for one program, such as Claude Code or Codex.
 ### Zoom
 
 1. The zoom keys of a terminal follow the standard terminal of each system: Windows Terminal 1.25 (`adjustFontSize` and `resetFontSize` in its default key bindings), GNOME Terminal and Terminal.app.\
-   A zoom changes the font size of one terminal, and does not change the window:
+   A zoom changes the font size of one terminal, and does not change the window ([Zoom](workbench.md#zoom)):
 
    | Command    | Windows and Linux                                                                              | macOS                                          |
    | ---------- | ---------------------------------------------------------------------------------------------- | ---------------------------------------------- |
@@ -291,15 +291,16 @@ It has no rule for one program, such as Claude Code or Codex.
    The character `+` is the key `Plus` in the table of the commands, because `+` joins the parts of a key, and the menus and the palette show it as `+`.\
    On macOS, the menu of the system has the accelerator Command+Shift+= for Command++.\
    On Windows and Linux, `terminalKeyTarget` gives these keys with Ctrl to the workbench.\
-   On macOS, Ctrl stays with the program, and these keys with Command are keys of the window.
+   On macOS, Ctrl stays with the program, and these keys with Command are keys of the window.\
+   A key that the user gives a zoom command in Hotkeys follows the rule of the other keys of the window in a terminal, and the keys of the table stay with the workbench.
 3. These keys stay with the program or with their other rule:
    - Ctrl+Shift+- on a US layout gives `_`, which sends US (0x1F) by the [control keys](#control-keys).
    - Ctrl with 0 of the number pad and NumLock off is Ctrl+Insert, which copies.
    - Known limit: French AZERTY prints `-` on the key of 6 of the number row, so Ctrl with that key is Ctrl+6, which sends RS (0x1E).
      On AZERTY, - of the number pad zooms out.
 4. A zoom command, by its key, its menu item or the palette, zooms the terminal that has the focus when the command runs.\
-   With the focus in another place, the zoom commands are not available, and a zoom key goes on to the webview.\
-   The menu bar of Windows and Linux and the palette take the focus, so their zoom items are not available there.\
+   With the focus in another place, it zooms the windows ([Zoom](workbench.md#zoom)).\
+   The menu bar of Windows and Linux and the palette take the focus, so their zoom items zoom the windows.\
    The menu of macOS keeps the focus in the terminal, so its zoom items zoom the terminal.
 5. Each step changes the font size by one pixel, from the font size of the settings (`terminalFontSize`, or the token `--vv-terminal-font-size`), in the range of 8 to 48 pixels.\
    **Reset zoom** returns to the font size of the settings, and a change of the setting keeps the steps of a zoomed terminal.\
@@ -307,12 +308,22 @@ It has no rule for one program, such as Claude Code or Codex.
    The terminal then fits its columns and rows to the new cells and sends the new size to its session, by the same path as a change of the font in the settings.
 6. The zoom belongs to the terminal of one tab, and the app does not keep it, as the standard terminals do not.\
    While the terminal of the active tab has a zoom, the end of the status bar shows its font size, such as `15px`, and a press on it resets the zoom.
-7. On Windows, Ctrl with the wheel zooms the terminal under the pointer, as Windows Terminal does (`ControlInteractivity::MouseWheel`): one step for each notch of a mouse wheel.\
-   A touchpad gives a fraction of a notch, which makes no step.\
-   The terminal takes the wheel event, so the webview does not zoom the page.\
-   A program that reads the mouse gets the wheel with Ctrl, and Ctrl+Shift with the wheel makes no zoom, as in Windows Terminal.\
+7. On Windows, Ctrl with the wheel zooms the terminal under the pointer, as Windows Terminal does: `ControlInteractivity::_mouseZoomHandler` takes one step for each wheel event, by its sign.\
+   A program that reads the mouse gets the wheel with Ctrl, and Ctrl+Shift with the wheel makes no zoom, as in `ControlInteractivity::MouseWheel`; Alt and the Windows key also make no zoom.\
+   A touchpad pinch makes no zoom.\
    On macOS and Linux, Ctrl with the wheel does not zoom the terminal.
-8. `apps/desktop/tests/zoom.test.ts` checks the steps and the range, `apps/desktop/tests/keyboard-layouts.test.ts` checks the keys of each layout class, `apps/desktop/e2e/zoom.spec.ts` checks the font size, the columns, one zoom for each terminal, the status bar and the wheel, and `apps/desktop/src-tauri/src/menu.rs` checks that the accelerator parser of Tauri reads each key.
+8. The pinch rule follows the wheel events of Chromium, which WebView2 has (the sources of `main` of 2026-12-23):
+   - A mouse notch has a wheel tick (`wheel_ticks_y`, `WebMouseWheelEventBuilder::Build`), and a `deltaY` of the lines of the system, 100/3 pixels each.
+   - A pinch update makes a wheel event with Ctrl, a tick, and a `deltaY` of 100 × ln(scale) (`CreateSyntheticWheelFromTouchpadPinchEvent`).
+   - The browser multiplies the deltas and the ticks by the display scale (`ScaleWebInputEvent`).
+     Blink then gives `deltaY` over `devicePixelRatio`, which is the display scale times the zoom of the page, and `wheelDeltaY` as 120 times the ticks over `devicePixelRatio` (`WheelEvent`).
+     Thus `wheelDeltaY` is not constant: a notch is 100 at a window zoom of 120%.
+     The display scale cancels out, and `deltaY` and `wheelDeltaY` both change with the zoom of the page.
+   - So the ratio of `deltaY` to `wheelDeltaY` does not change with the zoom: at least 0.27 for a notch of one line, and 0.83 × ln(scale) for a pinch.
+     A wheel event in pixels with `deltaY` under 0.2 times `wheelDeltaY` is a pinch, which covers a pinch update of up to 1.27.
+   - When the setting of Windows scrolls one screen at a time, a notch has a `deltaY` of one page (`deltaMode` 2), which is a step and never a pinch.
+   - WebKit gives `wheelDeltaY` as 120 times the ticks, with no division, and the wheel zoom does not run there.
+9. `apps/desktop/tests/zoom.test.ts` checks the steps, the range and the pinch rule at several zooms of the page, `apps/desktop/tests/keyboard-layouts.test.ts` checks the keys of each layout class, `apps/desktop/e2e/zoom.spec.ts` checks the font size, the columns, one zoom for each terminal, the status bar and the wheel at a window zoom of 120%, and `apps/desktop/src-tauri/src/menu.rs` checks that the accelerator parser of Tauri reads each key.
 
 ### Inline images
 

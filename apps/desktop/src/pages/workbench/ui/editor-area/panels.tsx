@@ -252,6 +252,7 @@ export function BrowserPanel({
       url={params.url}
       source={props.browser}
       panel={api}
+      windowZoom={props.appearance?.windowZoom ?? 0}
     />
   )
 }

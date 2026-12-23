@@ -552,12 +552,14 @@ fn address_error(message: String) -> EngineError {
 async fn browser_open(
     window: Window,
     webview: Webview,
+    settings: State<'_, SettingsFile>,
     id: String,
     address: String,
     bounds: browser::Bounds,
 ) -> Result<(), EngineError> {
     let app = web_ui(&webview)?;
     browser::page_url(&address, &app).map_err(address_error)?;
+    let bounds = bounds.zoomed(settings.zoom_factor());
     browser::open(&window, &id, &address, &app, bounds).map_err(browser_error)
 }
 
@@ -573,10 +575,12 @@ fn web_ui(webview: &Webview) -> Result<tauri::Url, EngineError> {
 #[tauri::command]
 async fn browser_place(
     window: Window,
+    settings: State<'_, SettingsFile>,
     id: String,
     bounds: browser::Bounds,
     visible: bool,
 ) -> Result<(), EngineError> {
+    let bounds = bounds.zoomed(settings.zoom_factor());
     browser::place(&window, &id, bounds, visible).map_err(browser_error)
 }
 
@@ -705,13 +709,20 @@ fn read_settings(settings: State<'_, SettingsFile>) -> Settings {
     settings.read()
 }
 
-/// Keeps new settings of the app. See [`SettingsFile::write`].
+/// Keeps new settings of the app. See [`SettingsFile::write`]. A new window
+/// zoom zooms each workbench window.
 #[tauri::command]
 fn write_settings(
+    app: AppHandle,
     settings: State<'_, SettingsFile>,
     next: Settings,
 ) -> Result<Settings, EngineError> {
-    settings.write(next)
+    let zoom = settings.zoom_factor();
+    let kept = settings.write(next)?;
+    if kept.zoom_factor() != zoom {
+        workbenches::zoom(&app, kept.zoom_factor());
+    }
+    Ok(kept)
 }
 
 /// The terminal apps of this computer, for the setting of the external

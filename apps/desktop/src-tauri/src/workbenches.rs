@@ -6,7 +6,7 @@
 //! a workspace"): no other window of the app owns them at the same time.
 use super::{
     EngineState, MAIN_WEBVIEW, access, browser_error, engine_client, engines::Engines,
-    media_listener, read_range,
+    media_listener, read_range, settings::SettingsFile,
 };
 use std::{
     collections::HashMap,
@@ -288,6 +288,24 @@ impl Workbenches {
     }
 }
 
+/// Zooms the page of each workbench window, and not the pages of the
+/// browser tabs, which have zooms of their own.
+pub fn zoom(app: &AppHandle, factor: f64) {
+    let labels: Vec<String> = app
+        .state::<Workbenches>()
+        .views
+        .lock()
+        .unwrap()
+        .keys()
+        .cloned()
+        .collect();
+    for label in labels {
+        if let Some(page) = app.get_webview(&label) {
+            let _ = page.set_zoom(factor);
+        }
+    }
+}
+
 /// What a claim gives a window.
 #[derive(Debug, PartialEq)]
 enum Claim {
@@ -387,11 +405,18 @@ fn build(
     views.views.lock().unwrap().insert(label.clone(), view);
     let result = tauri::WebviewWindowBuilder::from_config(app, &config)
         .and_then(|b| b.enable_clipboard_access().build());
-    if let Err(error) = result {
-        views.remove(&label);
-        return Err(browser_error(error.to_string()));
+    match result {
+        // The page takes the zoom of the settings before it loads, so it
+        // does not show at another zoom first.
+        Ok(window) => {
+            let _ = window.set_zoom(app.state::<SettingsFile>().zoom_factor());
+            Ok(label)
+        }
+        Err(error) => {
+            views.remove(&label);
+            Err(browser_error(error.to_string()))
+        }
     }
-    Ok(label)
 }
 
 /// Gives the focus to the window of a later start of the app: the window

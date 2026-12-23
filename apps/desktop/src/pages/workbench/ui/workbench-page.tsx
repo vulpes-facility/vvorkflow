@@ -102,7 +102,11 @@ import { SideBar } from './side-bar/side-bar'
 import { NameDialog } from './name-dialog/name-dialog'
 import { AboutDialog } from './about/about-dialog'
 import { aboutQuery } from '../model/about'
-import { DEFAULT_SETTINGS, type SettingsRequest } from '../model/settings'
+import {
+  DEFAULT_SETTINGS,
+  type Settings as AppSettings,
+  type SettingsRequest,
+} from '../model/settings'
 import { Agents, AgentsRefresh } from './agents/agents'
 import { MailView } from './mail/mail-view'
 import { SourceControl } from './source-control/source-control'
@@ -173,7 +177,13 @@ import { JournalContext, WorkspaceJournal } from '../model/workspace-journal'
 import { parseTabs, tabOf, type WorkspaceTabs } from '../model/workspace-tabs'
 import type { Reveal } from './editor/reveal'
 import type { TerminalZoom } from './terminal/terminal-view'
-import { zoomEvent, type ZoomStep } from '../model/zoom'
+import { pageRequests } from '../model/browser'
+import {
+  windowZoomLabel,
+  zoomEvent,
+  zoomWindow,
+  type ZoomStep,
+} from '../model/zoom'
 import { terminalFindEvent } from '../model/terminal-find'
 const sideBarId = 'workbench-side-bar'
 
@@ -475,6 +485,34 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
 
   const hotkeys = settings.data?.hotkeys
   const [terminalFocused, setTerminalFocused] = useState(false)
+  // The writes of the window zoom go one after another, so that the last
+  // one stays; the app core zooms each window when it keeps the settings.
+  const [zoomWrites] = useState(pageRequests)
+  const windowZoom = settings.data?.windowZoom ?? 0
+  const settingsSource = props.settings
+  const zoomWindows = useCallback(
+    (step: ZoomStep) => {
+      const current = queryCache.getQueryData<AppSettings>(['settings'])
+      if (!settingsSource || !current) return
+      const level = zoomWindow(current.windowZoom ?? 0, step)
+      if (level === (current.windowZoom ?? 0)) return
+      const next = { ...current, windowZoom: level || null }
+      queryCache.setQueryData(['settings'], next)
+      zoomWrites
+        .run(() => settingsSource.write(next))
+        .catch(() => queryCache.invalidateQueries({ queryKey: ['settings'] }))
+    },
+    [queryCache, settingsSource, zoomWrites],
+  )
+  const zoom = useCallback(
+    (step: ZoomStep) => {
+      const terminal = document.activeElement?.closest('[data-terminal]')
+      if (terminal)
+        terminal.dispatchEvent(new CustomEvent(zoomEvent, { detail: step }))
+      else zoomWindows(step)
+    },
+    [zoomWindows],
+  )
   // The zoom of the terminal of each tab that is not at the font size of the
   // settings, for the status bar.
   const [terminalZooms, setTerminalZooms] = useState<
@@ -905,17 +943,11 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         : undefined,
     ),
     ...command('command-palette', () => setPalette('commands')),
-    // A zoom command zooms the terminal with the focus when it runs
-    // (docs/architecture/terminals.md, "Zoom").
-    ...command('zoom-in', terminalFocused ? zoomFocusedTerminal(1) : undefined),
-    ...command(
-      'zoom-out',
-      terminalFocused ? zoomFocusedTerminal(-1) : undefined,
-    ),
-    ...command(
-      'zoom-reset',
-      terminalFocused ? zoomFocusedTerminal(0) : undefined,
-    ),
+    // A zoom command zooms the terminal with the focus when it runs, and
+    // else the windows (docs/architecture/workbench.md, "Zoom").
+    ...command('zoom-in', () => zoom(1)),
+    ...command('zoom-out', () => zoom(-1)),
+    ...command('zoom-reset', () => zoom(0)),
   ]
 
   const [removing, setRemoving] = useState(false)
@@ -1036,16 +1068,28 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   }, [props.requestedTerminal])
   const getEditor = useCallback(() => editor.current, [])
   const terminalZoom = activePanel && terminalZooms[activePanel.id]
-  const terminalZoomItem: StatusItem[] = terminalZoom
-    ? [
-        {
-          id: 'terminal-zoom',
-          label: `${terminalZoom.fontSize}px`,
-          description: `Terminal font size. ${commandName('zoom-reset')}`,
-          onClick: terminalZoom.reset,
-        },
-      ]
-    : []
+  const zoomItems: StatusItem[] = [
+    ...(windowZoom
+      ? [
+          {
+            id: 'window-zoom',
+            label: windowZoomLabel(windowZoom),
+            description: `Window zoom. ${commandName('zoom-reset')}`,
+            onClick: () => zoomWindows(0),
+          },
+        ]
+      : []),
+    ...(terminalZoom
+      ? [
+          {
+            id: 'terminal-zoom',
+            label: `${terminalZoom.fontSize}px`,
+            description: `Terminal font size. ${commandName('zoom-reset')}`,
+            onClick: terminalZoom.reset,
+          },
+        ]
+      : []),
+  ]
   const updateItem: StatusItem[] = update.data
     ? [
         {
@@ -1926,7 +1970,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                                       ]
                                     : []),
                                   ...(status?.end ?? []),
-                                  ...terminalZoomItem,
+                                  ...zoomItems,
                                   ...updateItem,
                                 ]}
                               />
@@ -2059,14 +2103,6 @@ function findInTerminal(panel: IDockviewPanel) {
   panel.view.content.element
     .querySelector('[data-terminal]')
     ?.dispatchEvent(new CustomEvent(terminalFindEvent))
-}
-
-/** A zoom step for the terminal with the focus, when the command runs. */
-function zoomFocusedTerminal(step: ZoomStep) {
-  return () =>
-    document.activeElement
-      ?.closest('[data-terminal]')
-      ?.dispatchEvent(new CustomEvent(zoomEvent, { detail: step }))
 }
 
 /** The paths of the worktrees of the open repositories, each one once. */
