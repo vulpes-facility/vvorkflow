@@ -1,6 +1,6 @@
 import type { Channel } from '@tauri-apps/api/core'
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks'
-import { typeScriptFile } from './editor'
+import { typeScriptFile, typeScriptOriginal } from './editor'
 import type { TerminalSession } from '../src/shared/api'
 import { terminals } from './terminals'
 
@@ -77,6 +77,25 @@ declare global {
     }
   }
 }
+
+// The git status of each worktree of the sample PC, for the marks of the
+// files and the changes.
+const changedPaths = [
+  { path: 'src/job-queue.ts', status: 'modified' },
+  { path: 'src/worker.ts', status: 'added' },
+  { path: 'docs/old-guide.md', status: 'deleted' },
+  { path: 'data/events.ndjson', status: 'modified' },
+  { path: 'notes/', status: 'untracked' },
+  { path: 'dist/', status: 'ignored' },
+]
+const oldGuide = '# Old guide\n\nThis page moved to the README.\n'
+const workerText = 'export const worker = () => {}\n'
+// A text larger than the diffs that the phone shows.
+const events = '{"event":"tick"}\n'.repeat(12_000)
+const missing = (path: string) => ({
+  code: 'notFound',
+  message: path + ' does not exist.',
+})
 
 // The files of each worktree of the sample PC, for Quick Open.
 const sampleFiles = [
@@ -260,8 +279,25 @@ export function phoneIPC(
                 'tsconfig.json',
               ].map((name) => ({ kind: 'file', name })),
             ]
-      case 'file.read':
+      case 'file.read': {
+        const file = request.params.path
+        if (file === 'docs/old-guide.md') throw missing(file)
+        if (file === 'src/worker.ts') return { text: workerText, version: '1' }
+        if (file === 'data/events.ndjson')
+          return { text: events + '{"event":"stop"}\n', version: '1' }
         return { text, version: String(version) }
+      }
+      case 'git.status':
+        return changedPaths
+      case 'git.show': {
+        // The text in HEAD, as the desktop diff of the sample shows it.
+        const file = request.params.path
+        if (file === 'src/worker.ts') throw missing(file)
+        if (file === 'docs/old-guide.md')
+          return { text: oldGuide, version: 'h' }
+        if (file === 'data/events.ndjson') return { text: events, version: 'h' }
+        return { text: typeScriptOriginal, version: 'h' }
+      }
       case 'file.write':
         text = request.params.text ?? text
         link.written.push(text)

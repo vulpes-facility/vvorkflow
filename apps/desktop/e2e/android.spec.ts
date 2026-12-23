@@ -463,3 +463,84 @@ test('Quick Open asks only for whole Korean syllables, and Back closes it while 
   await expect(page.getByRole('button', { name: 'Quick Open' })).toBeVisible()
   await expect(page.getByRole('textbox', { name: 'worker.ts' })).toHaveCount(0)
 })
+
+// The git status and the changes of a workspace (docs/architecture/android.md,
+// "Workspaces and files"): the marks of the desktop Explorer, and the unified
+// diff of the desktop, read-only.
+test('the files show the git status of the Explorer, with its name for screen readers', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(files)
+  const row = (name: string) => page.getByRole('button', { name })
+  await expect(row('src , contains modified files')).toBeVisible()
+  await expect(row('docs , contains deleted files')).toBeVisible()
+  await expect(row('tests')).toBeVisible()
+  await expect(
+    row('src , contains modified files').locator('[data-git-status]'),
+  ).toHaveAttribute('data-git-status', 'modified')
+  await row('src , contains modified files').click()
+  await expect(row('job-queue.ts , modified')).toBeVisible()
+  await expect(row('worker.ts , added')).toBeVisible()
+})
+
+test('Changes lists the changed files, and a file shows its changes in one read-only column', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(files)
+  await page.getByRole('button', { name: 'Changes' }).click()
+  const row = (name: string) => page.getByRole('button', { name })
+  for (const name of [
+    'events.ndjson data , modified',
+    'old-guide.md docs , deleted',
+    'notes , contains untracked files',
+    'job-queue.ts src , modified',
+    'worker.ts src , added',
+  ])
+    await expect(row(name)).toBeVisible()
+  // An ignored folder is no change.
+  await expect(page.getByText('dist')).toHaveCount(0)
+
+  await row('job-queue.ts src , modified').click()
+  const diff = page.getByRole('textbox', { name: 'Changes of job-queue.ts' })
+  await expect(diff).toHaveAttribute('aria-readonly', 'true')
+  await expect(diff).toHaveAttribute('contenteditable', 'false')
+  // The line of HEAD, then the line that replaces it, with line numbers.
+  const removed = page.locator('.cm-deletedChunk', {
+    hasText: 'const RETRY_DELAY_MS = 100',
+  })
+  const added = page.locator('.cm-changedLine', {
+    hasText: 'const RETRY_DELAY_MS = 250',
+  })
+  await expect(removed).toBeVisible()
+  await expect(added).toBeVisible()
+  expect((await removed.boundingBox())!.y).toBeLessThan(
+    (await added.boundingBox())!.y,
+  )
+  await expect(page.locator('.cm-lineNumbers')).toBeVisible()
+  // A long line scrolls sideways and does not wrap.
+  const scroller = page.locator('.cm-scroller')
+  expect(
+    await scroller.evaluate(
+      (element) => element.scrollWidth > element.clientWidth,
+    ),
+  ).toBe(true)
+
+  await page.evaluate(() => window.phoneLink!.back())
+  await row('old-guide.md docs , deleted').click()
+  await expect(
+    page.locator('.cm-deletedChunk', { hasText: 'This page moved' }),
+  ).toBeVisible()
+  await page.evaluate(() => window.phoneLink!.back())
+  await row('events.ndjson data , modified').click()
+  await expect(
+    page.getByText(
+      'This diff has 24,003 lines, more than the 20,000 that the phone shows. Open the file on the PC to see its changes.',
+    ),
+  ).toBeVisible()
+  await page.evaluate(() => window.phoneLink!.back())
+  // An untracked folder opens in the files.
+  await row('notes , contains untracked files').click()
+  await expect(page.getByRole('heading', { name: 'notes' })).toBeVisible()
+})

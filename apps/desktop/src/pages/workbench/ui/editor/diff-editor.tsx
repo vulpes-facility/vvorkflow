@@ -33,6 +33,7 @@ import { readPixelToken } from '@/shared/lib'
 import {
   changedSpan,
   detectIndent,
+  unifiedDiffOptions,
   withSeparator,
   type LineSeparator,
 } from '@/shared/editor'
@@ -291,13 +292,7 @@ export function DiffEditor({
           selection,
           extensions: [
             editable,
-            unifiedMergeView({
-              original: originalDoc,
-              mergeControls: false,
-              gutter: true,
-              highlightChanges: true,
-              collapseUnchanged: { margin: 3, minSize: 4 },
-            }),
+            unifiedMergeView({ original: originalDoc, ...unifiedDiffOptions }),
           ],
         }),
       })

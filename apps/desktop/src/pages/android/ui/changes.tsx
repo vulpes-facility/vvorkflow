@@ -1,0 +1,97 @@
+import { useQueries } from '@tanstack/react-query'
+import { File, Folder } from 'lucide-react'
+import type { ReactNode } from 'react'
+import type { ChangedPath, WorktreeWatch } from '@/shared/api'
+import { readChanges, statusKey } from '../api/git'
+import type { Checkout } from '../api/workspace'
+import type { FileRef } from '../model/drafts'
+import { Failure, Note, Row, Section, TopBar } from './controls'
+
+/**
+ * The changed files of the worktrees of a workspace, with the marks of the
+ * desktop Explorer. A file opens its diff; a folder that git reports as a
+ * whole, such as an untracked folder, opens in the files.
+ */
+export function Changes({
+  title,
+  trees,
+  watch,
+  offline,
+  back,
+  open,
+  openFolder,
+}: {
+  title: string
+  trees: Checkout[]
+  watch: WorktreeWatch
+  offline: boolean
+  back: () => void
+  open: (file: FileRef) => void
+  openFolder: (tree: Checkout, path: string) => void
+}) {
+  const statuses = useQueries({
+    queries: trees.map((tree) => ({
+      queryKey: statusKey(tree.worktree),
+      queryFn: () => readChanges(watch, tree.worktree),
+      enabled: !offline,
+    })),
+  })
+  return (
+    <>
+      <TopBar title="Changes" detail={title} back={back} />
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {trees.map((tree, index) => {
+          const status = statuses[index]!
+          const body = status.error ? (
+            <Failure error={status.error} retry={() => void status.refetch()} />
+          ) : !status.data ? (
+            <Note>Reading the changes…</Note>
+          ) : (
+            changeRows(status.data, tree, open, openFolder)
+          )
+          return trees.length > 1 ? (
+            <Section
+              key={tree.worktree}
+              title={[tree.name, tree.branch].filter(Boolean).join(' · ')}
+            >
+              {body}
+            </Section>
+          ) : (
+            <div key={tree.worktree}>{body}</div>
+          )
+        })}
+      </div>
+    </>
+  )
+}
+
+function changeRows(
+  changes: ChangedPath[],
+  tree: Checkout,
+  open: (file: FileRef) => void,
+  openFolder: (tree: Checkout, path: string) => void,
+): ReactNode {
+  const shown = changes
+    .filter((change) => change.status !== 'ignored')
+    .sort((a, b) => a.path.localeCompare(b.path))
+  if (shown.length === 0) return <Note>No changes.</Note>
+  return shown.map(({ path, status }) => {
+    const folder = path.endsWith('/')
+    const names = path.replace(/\/$/, '').split('/')
+    return (
+      <Row
+        key={path}
+        icon={folder ? Folder : File}
+        title={names.at(-1)!}
+        detail={names.slice(0, -1).join('/') || undefined}
+        status={status}
+        folder={folder}
+        action={() =>
+          folder
+            ? openFolder(tree, names.join('/'))
+            : open({ worktree: tree.worktree, path })
+        }
+      />
+    )
+  })
+}

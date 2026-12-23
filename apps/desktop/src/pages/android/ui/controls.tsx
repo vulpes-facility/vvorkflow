@@ -5,9 +5,9 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { Button } from '@/shared/ui'
+import { Button, GitStatusMark, gitStatusTint } from '@/shared/ui'
 import { EngineRequestError } from '@/shared/api'
-import { errorText } from '@/shared/lib'
+import { cn, errorText, gitStatusLabel, type GitStatus } from '@/shared/lib'
 
 export function IconAction({
   label,
@@ -76,6 +76,8 @@ export function Row({
   action,
   disabled,
   changed,
+  status,
+  folder = false,
 }: {
   icon: LucideIcon
   title: string
@@ -83,7 +85,12 @@ export function Row({
   action: () => void
   disabled?: boolean
   changed?: boolean
+  /** The git status, with the mark and the color of the desktop Explorer. */
+  status?: GitStatus
+  /** The row is a folder: its status is the status of the files in it. */
+  folder?: boolean
 }) {
+  const tint = status && gitStatusTint[status]
   return (
     <Button
       variant="ghost"
@@ -93,13 +100,27 @@ export function Row({
     >
       <Icon aria-hidden className="size-5 text-muted-foreground" />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="text-lg font-medium wrap-anywhere">{title}</span>
+        <span
+          className={cn(
+            'text-lg font-medium wrap-anywhere',
+            tint,
+            status === 'ignored' && 'italic',
+          )}
+        >
+          {title}
+        </span>
         {detail && (
           <span className="text-xs font-normal wrap-anywhere text-muted-foreground">
             {detail}
           </span>
         )}
       </span>
+      {status && (
+        <>
+          <GitStatusMark status={status} className={tint} />
+          <span className="sr-only">, {gitStatusLabel(status, folder)}</span>
+        </>
+      )}
       {changed && <span className="text-xs text-muted-foreground">Draft</span>}
       <ChevronRight aria-hidden className="size-4 text-muted-foreground" />
     </Button>

@@ -11,7 +11,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { cn, useVirtualRows, type Platform } from '@/shared/lib'
+import { cn, gitStatusLabel, useVirtualRows, type Platform } from '@/shared/lib'
 import {
   ContextMenu,
   ContextMenuContent,
@@ -23,7 +23,6 @@ import {
 } from '@/shared/ui'
 import {
   canTransfer,
-  gitStatusNames,
   placeOf,
   revealName,
   survivingRow,
@@ -718,10 +717,7 @@ function Row({
         <>
           <GitStatusMark status={node.status} className={tint} />
           <span className="sr-only">
-            ,{' '}
-            {node.kind === 'file'
-              ? gitStatusNames[node.status]
-              : `contains ${gitStatusNames[node.status]} files`}
+            , {gitStatusLabel(node.status, node.kind !== 'file')}
           </span>
         </>
       )}

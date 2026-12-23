@@ -11,6 +11,13 @@ export const gitStatusNames: Record<GitStatus, string> = {
   ignored: 'ignored',
 }
 
+/** The status that a screen reader hears after the name of a file or a folder. */
+export function gitStatusLabel(status: GitStatus, folder: boolean) {
+  return folder
+    ? `contains ${gitStatusNames[status]} files`
+    : gitStatusNames[status]
+}
+
 /** The order of importance, from the most important status. */
 const importance: GitStatus[] = [
   'conflict',

@@ -91,8 +91,18 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
   With more than one worktree, one control limits the list to one worktree, and the list of all the worktrees shows the worktree of each file.\
   A new text replaces the list of the text before, which the PC stops.\
   Back closes Quick Open, and a list that comes after Back opens nothing.\
-  The input and the control keep their places, and the state of the list shows in the list.\
-  The app core sends the PC only the requests of these views (`pc_requests.rs`): `search.files`, but not the text search.
+  The input and the control keep their places, and the state of the list shows in the list.
+- The files and **Changes** show the git status of each file with the mark and the color of the desktop Explorer.\
+  A screen reader hears the status after the name, such as "modified", or "contains modified files" for a folder.\
+  **Changes** in the top bar lists the changed files of each worktree, without the ignored files.\
+  A folder that git reports as a whole, such as an untracked folder, opens in the files.
+- A changed file opens its changes since `HEAD` in one read-only column, as the unified diff of the desktop: the lines of `HEAD` that the file no longer has come above the lines that replace them.\
+  The column has the line numbers of the file and collapses the unchanged lines far from a change.\
+  Long lines scroll sideways.\
+  The phone shows a diff of at most 20,000 lines and 2,000,000 characters for its two texts together.\
+  A larger diff shows a message with its size, and stays on the PC.
+- The app core sends the PC only the requests of these views (`pc_requests.rs`), such as `search.files`, `git.status` and `git.show`.\
+  It refuses the text search and each request that changes git.
 - **Save** saves the text that the keyboard has delivered: the press on it takes the focus from the editor, which ends an open IME composition before the click.
 - Keep unsaved text and its base version in a [local backup](workspaces.md#workspace-backups) for the PC and workspace.\
   Start a backup 400 ms after the first edit and request a flush when the app goes into the background.\
