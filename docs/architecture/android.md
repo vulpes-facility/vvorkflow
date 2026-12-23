@@ -6,6 +6,19 @@ The Android app is a client of a PC engine.\
 Use it to check a workspace, change a text file or use a running terminal on the PC.\
 The PC owns all files and processes.
 
+## Release APK
+
+The `android:release` script in `apps/desktop` builds an APK for ARM64.\
+Gradle reads the version name and code from the `tauri.properties` file that Tauri generates.\
+A release build MUST have the [Android signing key](../conventions/release.md#android-signing-key) and its credentials.\
+The debug app keeps its own key and the `.debug` application ID suffix.
+
+Only the bundled Android view can call `open_release_page(url)`.\
+The Android plugin MUST accept only the [releases page](https://github.com/vulpes-facility/vvorkflow/releases) or a URL that starts with `https://github.com/vulpes-facility/vvorkflow/releases/`.\
+It checks the HTTPS scheme, the exact authority `github.com` without user information or a port, and the path.\
+It rejects invalid URLs and paths with `.` or `..` segments before it sends `ACTION_VIEW` to Android.\
+The WebView has no command to open an arbitrary URL.
+
 ## PC preview
 
 The macOS [preview build](../../README.md#android-preview) uses a separate Tauri identifier.\

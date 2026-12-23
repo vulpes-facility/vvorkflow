@@ -1,6 +1,9 @@
 package io.github.vulpesfacility.vvorkflow
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import app.tauri.PermissionState
 import app.tauri.annotation.Command
@@ -9,6 +12,21 @@ import app.tauri.annotation.PermissionCallback
 import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.Plugin
+import java.net.URI
+import java.net.URISyntaxException
+
+private const val RELEASES = "https://github.com/vulpes-facility/vvorkflow/releases"
+
+private fun isReleasePage(url: String): Boolean {
+    if (url != RELEASES && !url.startsWith("$RELEASES/")) return false
+    val uri = try {
+        URI(url)
+    } catch (_: URISyntaxException) {
+        return false
+    }
+    return uri.scheme == "https" && uri.rawAuthority == "github.com" &&
+        uri.path.split('/').none { it == "." || it == ".." }
+}
 
 @TauriPlugin(
     permissions = [
@@ -18,7 +36,22 @@ import app.tauri.plugin.Plugin
         ),
     ],
 )
-class NetworkPlugin(activity: Activity) : Plugin(activity) {
+class NetworkPlugin(private val activity: Activity) : Plugin(activity) {
+    @Command
+    fun openReleasePage(invoke: Invoke) {
+        val url = invoke.getArgs().optString("url")
+        if (!isReleasePage(url)) {
+            invoke.reject("Invalid release page.")
+            return
+        }
+        try {
+            activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            invoke.resolve()
+        } catch (_: ActivityNotFoundException) {
+            invoke.reject("No app can open the release page.")
+        }
+    }
+
     @Command
     fun connect(invoke: Invoke) {
         if (Build.VERSION.SDK_INT < 37 || getPermissionState("localNetwork") == PermissionState.GRANTED) {

@@ -10,6 +10,10 @@ import { test } from 'node:test'
 import { chromium, expect, type Browser, type Page } from '@playwright/test'
 import { until } from './webdriver.ts'
 
+declare const window: {
+  __TAURI_INTERNALS__: { invoke: typeof import('@tauri-apps/api/core').invoke }
+}
+
 const serial = process.env.VVORKFLOW_ANDROID_SERIAL
 const pkg = 'io.github.vulpesfacility.vvorkflow'
 const app = pkg + '.debug'
@@ -82,6 +86,27 @@ test(
     await page
       .getByRole('heading', { name: /Your PCs|Connect to a PC/ })
       .waitFor()
+    // Check the native command and its capability without opening a browser.
+    const releases = 'https://github.com/vulpes-facility/vvorkflow/releases'
+    for (const url of [
+      releases.replace('https:', 'http:'),
+      releases.replace('github.com', 'github.com.example.org'),
+      releases.replace('github.com', 'user@github.com'),
+      releases.replace('github.com', 'github.com:443'),
+      releases + '-other',
+      releases + '/../issues',
+      releases + '/%2e%2e/issues',
+      releases + '/%',
+    ]) {
+      await assert.rejects(
+        page.evaluate(
+          (url) =>
+            window.__TAURI_INTERNALS__.invoke('open_release_page', { url }),
+          url,
+        ),
+        /Invalid release page/,
+      )
+    }
     if (await button('Pair another PC').isVisible())
       await tap('Pair another PC')
 
