@@ -1,14 +1,12 @@
-//! The Android app compares its version with the latest release, from the
-//! manifest that the desktop updater reads (docs/architecture/android.md,
-//! "Update notice").
+//! The Android app compares its version with the latest release that has an
+//! APK (docs/architecture/android.md, "Update notice").
 use semver::Version;
 use std::time::Duration;
 
-/// The manifest of the latest release: `plugins.updater.endpoints` of
-/// `tauri.bundle.json`.
-pub(crate) const LATEST: &str =
-    "https://github.com/vulpes-facility/vvorkflow/releases/latest/download/latest.json";
-/// A manifest has a few kilobytes.
+/// The manifest that the release workflow adds to a release after its APK.
+pub(crate) const MANIFEST: &str =
+    "https://github.com/vulpes-facility/vvorkflow/releases/latest/download/android.json";
+/// A manifest has a few bytes.
 const LIMIT: usize = 64 * 1024;
 const MALFORMED: &str = "The manifest of the latest release is not valid.";
 const UNREACHABLE: &str = "Could not read the manifest of the latest release.";
@@ -20,12 +18,12 @@ struct Manifest {
 
 /// The tag of the latest release when it is newer than `current`.
 ///
-/// The updater accepts a version with or without a leading `v`. A release
-/// has a tag with three numbers ([`crate::release_page::checked_tag`]), so a
-/// prerelease or build version is not valid.
+/// The version has three numbers, as the tag of a release
+/// ([`crate::release_page::checked_tag`]), so a prerelease or build version
+/// is not valid.
 pub(crate) fn newer(manifest: &[u8], current: &Version) -> Result<Option<String>, &'static str> {
     let Manifest { version } = serde_json::from_slice(manifest).map_err(|_| MALFORMED)?;
-    let tag = format!("v{}", version.strip_prefix('v').unwrap_or(&version));
+    let tag = format!("v{version}");
     crate::release_page::checked_tag(Some(&tag)).map_err(|_| MALFORMED)?;
     let latest = Version::parse(&tag[1..]).map_err(|_| MALFORMED)?;
     Ok(latest.cmp_precedence(current).is_gt().then_some(tag))
@@ -37,7 +35,7 @@ pub(crate) fn newer(manifest: &[u8], current: &Version) -> Result<Option<String>
 pub(crate) async fn manifest() -> Result<Vec<u8>, &'static str> {
     let mut answer = client()
         .map_err(|_| UNREACHABLE)?
-        .get(LATEST)
+        .get(MANIFEST)
         .send()
         .await
         .and_then(reqwest::Response::error_for_status)
@@ -74,11 +72,7 @@ mod tests {
     use super::*;
 
     fn check(version: &str, current: &str) -> Result<Option<String>, &'static str> {
-        let manifest = serde_json::json!({
-            "version": version,
-            "notes": "",
-            "platforms": {},
-        });
+        let manifest = serde_json::json!({ "version": version });
         newer(
             manifest.to_string().as_bytes(),
             &Version::parse(current).unwrap(),
@@ -94,14 +88,16 @@ mod tests {
             ("0.10.0", "0.9.0"),
             ("0.16.0", "0.16.0-rc.1"),
         ] {
-            let tag = format!("v{version}");
-            assert_eq!(check(version, current), Ok(Some(tag.clone())), "{version}");
-            assert_eq!(check(&tag, current), Ok(Some(tag)), "{version}");
+            assert_eq!(
+                check(version, current),
+                Ok(Some(format!("v{version}"))),
+                "{version}"
+            );
         }
         for (version, current) in [
             ("0.16.0", "0.16.0"),
             ("0.15.9", "0.16.0"),
-            ("v0.9.0", "0.10.0"),
+            ("0.9.0", "0.10.0"),
         ] {
             assert_eq!(check(version, current), Ok(None), "{version}");
         }
@@ -112,6 +108,7 @@ mod tests {
         for version in [
             "",
             "v",
+            "v0.17.0",
             "0.17",
             "0.17.0-rc.1",
             "0.17.0+build",
@@ -128,13 +125,15 @@ mod tests {
     }
 
     #[test]
-    fn the_check_reads_the_manifest_of_the_desktop_updater() {
-        let config: serde_json::Value =
-            serde_json::from_str(include_str!("../tauri.bundle.json")).unwrap();
+    fn the_check_reads_the_android_manifest_that_the_release_uploads_after_its_apk() {
         assert_eq!(
-            config["plugins"]["updater"]["endpoints"],
-            serde_json::json!([LATEST])
+            MANIFEST.strip_suffix("android.json"),
+            Some("https://github.com/vulpes-facility/vvorkflow/releases/latest/download/")
         );
+        let release = include_str!("../../../../.github/workflows/release.yml");
+        let upload = |file| release.find(&format!(r#"gh release upload "$TAG" "${file}""#));
+        assert!(upload("apk").unwrap() < upload("manifest").unwrap());
+        assert!(release.contains(r#"manifest="$RUNNER_TEMP/android.json""#));
         client().unwrap();
     }
 }

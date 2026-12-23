@@ -19,15 +19,10 @@ it('names one state: up to date, a newer release, the phone behind the PC, or th
     kind: 'pc-behind',
     key: 'pc-behind 19 18',
   })
-  // The page gets the refusal as the text or the error of the app core.
-  expect(versionNotice({ failure: new Error(refusal(18, 19)) }).kind).toBe(
-    'phone-behind',
-  )
   // Another failure of the connection says nothing about the versions.
   for (const failure of [
     'The PC did not respond. Check its network and remote connections.',
     'Access denied. The protocols differ: client 18, engine 19.',
-    { message: refusal(18, 19) },
     refusal(18, 18),
   ])
     expect(versionNotice({ release: null, failure })).toEqual({

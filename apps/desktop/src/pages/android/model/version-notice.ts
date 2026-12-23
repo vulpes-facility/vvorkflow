@@ -32,20 +32,16 @@ export function versionNotice({
 }: {
   /** The answer of `check_release`: none while it runs, or after it failed. */
   release?: unknown
-  /** The failure of the last connection to a PC. */
-  failure?: unknown
+  /** The text of the failure of the last connection to a PC. */
+  failure?: string
   /** The key of the notice that the user dismissed. */
   dismissed?: string
 }): VersionNotice {
   const checked = newer.safeParse(release)
   const tag = (checked.success && checked.data) || undefined
-  const text =
-    typeof failure === 'string'
-      ? failure
-      : failure instanceof Error
-        ? failure.message
-        : ''
-  const [, client = 0, engine = 0] = (differ.exec(text) ?? []).map(Number)
+  const [, client = 0, engine = 0] = (differ.exec(failure ?? '') ?? []).map(
+    Number,
+  )
   const notice: VersionNotice =
     engine > client
       ? { kind: 'phone-behind', tag, key: `phone-behind ${client} ${engine}` }

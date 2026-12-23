@@ -34,7 +34,8 @@ runs:
       # The shell splits the package list at its spaces.
       run: |
         sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-        yes | "$sdkmanager" --licenses > /dev/null
+        # `yes` ends with SIGPIPE when sdkmanager stops reading.
+        { yes || true; } | "$sdkmanager" --licenses > /dev/null
         "$sdkmanager" --install "platforms;android-37.2" "build-tools;$BUILD_TOOLS" \
           platform-tools "ndk;$NDK" $PACKAGES > /dev/null
         # sdkmanager only warns about a package that it cannot find.

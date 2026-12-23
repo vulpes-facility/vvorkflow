@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { Download, Laptop, X } from 'lucide-react'
 import { useState } from 'react'
+import { errorText } from '@/shared/lib'
 import {
   checkRelease,
   dismissedNotice,
@@ -33,7 +34,11 @@ export function UpdateNotice({ failure }: { failure?: unknown }) {
     staleTime: Infinity,
   })
   const [dismissed, setDismissed] = useState(dismissedNotice)
-  const notice = versionNotice({ release: check.data, failure, dismissed })
+  const notice = versionNotice({
+    release: check.data,
+    failure: failure == null ? undefined : errorText(failure),
+    dismissed,
+  })
   return (
     <footer aria-live="polite" className="mt-6 h-16 shrink-0">
       {notice.kind !== 'current' && (

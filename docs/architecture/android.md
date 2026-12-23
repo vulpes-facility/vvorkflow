@@ -12,7 +12,8 @@ The `android:release` script in `apps/desktop` builds an APK for ARM64.\
 Gradle reads the version name and code from the `tauri.properties` file that Tauri generates.\
 A release build MUST have the [Android signing key](../conventions/release.md#android-signing-key) and its credentials.\
 The debug app keeps its own key and the `.debug` application ID suffix.\
-For each release, the release workflow builds the signed APK, checks its v2 and v3 signatures, and adds it to the release of the desktop packages as `vvorkflow_<version>_arm64.apk`.
+For each release, the release workflow builds the signed APK, checks its v2 and v3 signatures, and adds it to the release of the desktop packages as `vvorkflow_<version>_arm64.apk`.\
+After the APK, it adds `android.json`, which holds only the version, such as `{"version":"0.17.0"}`.
 
 Only the bundled Android view can call `open_release_page(tag)`.\
 Omit the tag to open the [releases page](https://github.com/vulpes-facility/vvorkflow/releases).\
@@ -24,11 +25,13 @@ The WebView cannot supply a URL.
 
 The screen of the PCs shows one update notice or none.
 
-1. The app core reads `latest.json` of the latest release, the manifest of the desktop updater, until one read succeeds in each start of the app.\
+1. The app core reads `android.json` of the latest release until one read succeeds in each start of the app.\
+   The release workflow adds this manifest only after the APK, so a release without an APK, or before its APK, shows no notice.\
+   The app does not read `latest.json` of the desktop updater, which comes before the APK.\
    It uses HTTPS with the root certificates of the Mozilla program that the app includes, because the certificate verifier of the platform needs a Kotlin part on Android.\
    It compares the version of the manifest with the version of the app by the precedence of semantic versions, and gives the tag of a newer release or none.\
    A manifest without a version of three numbers is not valid.\
-   A check that fails shows no release, and the app checks again when the list of PCs opens again.
+   A missing or invalid manifest, or a check that fails, shows no release, and the app checks again when the list of PCs opens again.
 2. A PC of another protocol refuses the connection with both protocol versions ([Connection](#connection), rule 1).\
    A newer protocol on the PC shows **Update this app**, and an older one shows **Update the PC**.\
    Otherwise, a newer release shows **Update available** with its version.\
@@ -128,4 +131,7 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
 CI runs the Android job in the full suite and for each change that reaches the Android app ([CI selection](../conventions/git.md#ci-selection)).\
 The job runs clippy on the app core for ARM64 Android and builds the debug APK for ARM64 devices.\
 It then builds a debug APK for x86_64, starts an emulator of Android 17 (API 37.2) with KVM on the Linux runner, and runs `apps/desktop/e2e-app/android.test.ts` there with a disposable loopback PC engine.\
-The emulator uses the image for automated tests (`aosp_atd`), because SurfaceFlinger of the images with the Google APIs restarts again and again in emulator 37.3 on the runner.
+The emulator uses the image for automated tests (`aosp_atd`), because SurfaceFlinger of the images with the Google APIs restarts again and again in emulator 37.3 on the runner.\
+With `VVORKFLOW_ANDROID_RELEASE_CHECK=1`, the check also calls `check_release` and requires a tag or none, which tests the HTTPS path of the app core on Android.\
+CI does not set the variable, so its result does not depend on GitHub.\
+The check on an emulator before a release and the check on a phone set it.
