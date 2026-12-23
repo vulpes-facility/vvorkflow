@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  controlLetter,
+  controlCharacter,
+  controlKey,
   terminalKeyTarget,
 } from '../src/pages/workbench/model/terminal-keys.ts'
 
@@ -170,18 +171,18 @@ describe('terminalKeyTarget', () => {
       )
     }
     const alt = key('v', { ctrlKey: true, altKey: true })
-    expect(controlLetter({ ...alt, code: 'KeyV' }, 'windows')).toBe('\x1b\x16')
+    expect(controlKey({ ...alt, code: 'KeyV' }, 'windows')).toBe('\x1b\x16')
     expect(
-      controlLetter(
+      controlKey(
         { ...alt, code: 'KeyV', getModifierState: () => true },
         'windows',
       ),
     ).toBeUndefined()
     expect(
-      controlLetter({ ...alt, code: 'KeyQ', key: '@' }, 'windows'),
+      controlKey({ ...alt, code: 'KeyQ', key: '@' }, 'windows'),
     ).toBeUndefined()
     expect(
-      controlLetter({ ...alt, code: 'KeyQ', key: 'Dead' }, 'windows'),
+      controlKey({ ...alt, code: 'KeyQ', key: 'Dead' }, 'windows'),
     ).toBeUndefined()
   })
 
@@ -192,5 +193,39 @@ describe('terminalKeyTarget', () => {
     expect(
       terminalKeyTarget(key('E', { ctrlKey: true, shiftKey: true }), 'windows'),
     ).toBe('workbench')
+  })
+})
+
+describe('the control character of a character', () => {
+  it('follows the VT220 keyboard, as Windows Terminal and VTE do', () => {
+    const table: Record<string, string | undefined> = {
+      '@': '\x00',
+      a: '\x01',
+      A: '\x01',
+      z: '\x1a',
+      '[': '\x1b',
+      '\\': '\x1c',
+      ']': '\x1d',
+      '^': '\x1e',
+      _: '\x1f',
+      '`': '\x00',
+      '~': '\x1e',
+      ' ': '\x00',
+      '/': '\x1f',
+      '?': '\x7f',
+      '2': '\x00',
+      '3': '\x1b',
+      '8': '\x7f',
+      '1': undefined,
+      '9': undefined,
+      '0': undefined,
+      '-': undefined,
+      '=': undefined,
+      ',': undefined,
+      é: undefined,
+      Enter: undefined,
+    }
+    for (const [character, control] of Object.entries(table))
+      expect(controlCharacter(character), character).toBe(control)
   })
 })

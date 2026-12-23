@@ -8,7 +8,7 @@ import {
   systemKeysOf,
 } from '../src/pages/workbench/model/shortcuts.ts'
 import {
-  controlLetter,
+  controlKey,
   terminalKeyTarget,
 } from '../src/pages/workbench/model/terminal-keys.ts'
 import { commandKey } from '../src/pages/workbench/model/command-input.ts'
@@ -304,12 +304,12 @@ describe.each(Object.entries(layouts))('the layout %s', (_, layout) => {
       const control = String.fromCharCode(label.charCodeAt(0) - 96)
       // Only Windows sends Ctrl+Alt letters itself: xterm leaves them there.
       const alt = keydown(layout[label]!, { ctrlKey: true, altKey: true })
-      expect(controlLetter(alt, 'windows'), label).toBe(
+      expect(controlKey(alt, 'windows'), label).toBe(
         windowsAltGraph(alt, 'windows') ? undefined : '\x1b' + control,
       )
       for (const os of ['windows', 'linux'] as const)
         expect(
-          controlLetter(
+          controlKey(
             keydown(layout[label]!, { ctrlKey: true, shiftKey: true }),
             os,
           ),
@@ -376,6 +376,74 @@ describe('Alt alone with a key', () => {
   })
 })
 
+describe('Ctrl with a digit in a terminal with no keyboard mode', () => {
+  // Windows Terminal (`_makeCtrlChar`) and VTE (`keymap.cc`): Ctrl+2 to
+  // Ctrl+8 give NUL, ESC, FS, GS, RS, US and DEL.
+  const controls: Record<string, string> = {
+    '2': '\x00',
+    '3': '\x1b',
+    '4': '\x1c',
+    '5': '\x1d',
+    '6': '\x1e',
+    '7': '\x1f',
+    '8': '\x7f',
+  }
+
+  it('gives the control character of the digit of the position on each layout', () => {
+    for (const [name, layout] of Object.entries(layouts))
+      for (const os of platforms) {
+        for (const [digit, control] of Object.entries(controls)) {
+          const printed = layout[digit]!
+          expect(
+            controlKey(keydown(printed, { ctrlKey: true }), os),
+            `${name} ${os} ${digit}`,
+          ).toBe(control)
+        }
+        // Ctrl+1, Ctrl+9 and Ctrl+0 have no control character.
+        for (const digit of ['1', '9', '0'])
+          expect(
+            controlKey(keydown(layout[digit]!, { ctrlKey: true }), os),
+            `${name} ${os} ${digit}`,
+          ).toBeUndefined()
+      }
+  })
+
+  it('gives NUL for Ctrl+Shift+2, the key of @ on a US layout', () => {
+    for (const [name, layout] of Object.entries(layouts))
+      for (const os of platforms)
+        expect(
+          controlKey(
+            keydown(layout['2']!, { ctrlKey: true, shiftKey: true }),
+            os,
+          ),
+          `${name} ${os}`,
+        ).toBe('\x00')
+  })
+
+  it('gives no control character for the text of AltGr or a key of an IME', () => {
+    // German AltGr+2 gives ², and AltGr+7 gives {.
+    for (const printed of [
+      { ...layouts.German!['2']!, key: '²' },
+      { ...layouts.German!['7']!, key: '{' },
+    ])
+      for (const os of ['windows', 'linux'] as const) {
+        const altGraph = { ctrlKey: true, altKey: true }
+        expect(
+          controlKey(keydown(printed, altGraph, { altGraph: true }), os),
+        ).toBeUndefined()
+        expect(controlKey(keydown(printed, altGraph), os)).toBeUndefined()
+      }
+    for (const os of platforms)
+      for (const extra of [{ isComposing: true }, { keyCode: 229 }])
+        expect(
+          controlKey(
+            keydown(layouts.Korean!['2']!, { ctrlKey: true }, extra),
+            os,
+          ),
+        ).toBeUndefined()
+  })
+})
+
 describe('the keys of an IME composition (Korean)', () => {
   const korean = layouts.Korean!
   const composing = [
@@ -411,7 +479,7 @@ describe('the keys of an IME composition (Korean)', () => {
         ]) {
           const event = keydown(korean.v!, modifiers, extra)
           expect(terminalKeyTarget(event, os), os).toBe('ime')
-          expect(controlLetter(event, os), os).toBeUndefined()
+          expect(controlKey(event, os), os).toBeUndefined()
         }
   })
 })
@@ -435,13 +503,13 @@ describe('the text of AltGr (German)', () => {
         )
         expect(chord(event, os), os).toBeUndefined()
         expect(terminalKeyTarget(event, os), os).toBe('terminal')
-        expect(controlLetter(event, os), os).toBeUndefined()
+        expect(controlKey(event, os), os).toBeUndefined()
       }
       // From the left Ctrl and Alt, Windows makes AltGr text without the
       // AltGraph state.
       const bare = keydown(printed, { ctrlKey: true, altKey: true })
       expect(chord(bare, 'windows'), printed.key).toBeUndefined()
-      expect(controlLetter(bare, 'windows'), printed.key).toBeUndefined()
+      expect(controlKey(bare, 'windows'), printed.key).toBeUndefined()
     }
   })
 })
@@ -460,7 +528,7 @@ describe('a dead key', () => {
         ]) {
           const event = keydown(printed, modifiers)
           expect(chord(event, os), os).toBeUndefined()
-          expect(controlLetter(event, os), os).toBeUndefined()
+          expect(controlKey(event, os), os).toBeUndefined()
         }
         expect(terminalKeyTarget(keydown(printed), os), os).toBe('terminal')
       }
@@ -470,7 +538,7 @@ describe('a dead key', () => {
     for (const printed of dead) {
       const event = keydown(printed, { ctrlKey: true, altKey: true })
       expect(shortcutKey(event, 'windows')).toBeUndefined()
-      expect(controlLetter(event, 'windows')).toBeUndefined()
+      expect(controlKey(event, 'windows')).toBeUndefined()
     }
   })
 })
