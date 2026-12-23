@@ -516,10 +516,10 @@ A peer engine and a remote client never reach them.
    | Color theme: System, Light, or Dark | App                     | System                                                                            |
    | Preview tabs ([Tabs](#tabs))        | App                     | On                                                                                |
    | Editor and terminal font families   | App                     | The monospace font of the app                                                     |
-   | Editor and terminal font sizes      | App                     | 13 pixels each                                                                   |
+   | Editor and terminal font sizes      | App                     | 13 pixels each                                                                    |
    | Editor and terminal line heights    | App                     | 1.5385 and 1.2 times the font size, respectively                                  |
    | Word wrap                           | App, workspace, project | Off                                                                               |
-   | Tab size                            | App, workspace, project | Detect the indentation of the file                                               |
+   | Tab size                            | App, workspace, project | Detect the indentation of the file                                                |
    | Show whitespace                     | App, workspace, project | None                                                                              |
    | Terminal scrollback                 | App                     | 5000 lines                                                                        |
    | Terminal cursor style               | App                     | A steady block                                                                    |
