@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "platforms": ["macOS", "windows", "linux"],
-  "description": "The permissions of the webview of the web UI, and of no other webview of its window, such as a page of the browser panel: the core defaults, the window controls of the custom title bar, the window title with the name of the workspace, the requests to the engines, the stream of their events and frames, the base of the URLs of the media, the menus of macOS, the terminal selections of Linux, the links of the preview that open outside the app, the engines of the connection manager, the settings of the app, the pages of the browser panel, the updates of the app, and the dialogs that pick a folder, a workspace file, or the place of a new workspace file.",
+  "description": "The permissions of the webview of the web UI, and of no other webview of its window, such as a page of the browser panel: the core defaults, the window controls of the custom title bar, the window title with the name of the workspace, the requests to the engines, the stream of their events and frames, the base of the URLs of the media, the menus of macOS, the terminal selections of Linux, the links of the preview that open outside the app, the files and folders that the user drops from the system, the engines of the connection manager, the settings of the app, the pages of the browser panel, the updates of the app, and the dialogs that pick a folder, a workspace file, or the place of a new workspace file.",
   "webviews": [
     "main",
     "workbench-*"
@@ -31,6 +31,8 @@
     "allow-external-terminals",
     "allow-open-external-terminal",
     "allow-open-external-entry",
+    "allow-inspect-dropped-paths",
+    "allow-import-dropped-entries",
     "allow-list-engines",
     "allow-device-certificate",
     "allow-agent-home",

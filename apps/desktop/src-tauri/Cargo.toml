@@ -34,6 +34,7 @@ vvorkflow-server = { version = "0.1.0", path = "../../../crates/vvorkflow-server
 vvorkflow-engine = { version = "0.1.0", path = "../../../crates/vvorkflow-engine" }
 tokio = { version = "1.54.1", features = ["net", "io-util", "process", "fs"] }
 tauri-plugin-opener = "2"
+cap-std = "4.0.3"
 tauri-plugin-dialog = "2"
 keyring = "4.2.0"
 tauri-plugin-updater = "2"
@@ -57,3 +58,6 @@ security-framework = "3.7.0"
 [target.'cfg(target_os = "linux")'.dependencies]
 dirs = "7"
 gtk = "0.19"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.191"

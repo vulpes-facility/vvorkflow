@@ -24,6 +24,7 @@ import { browserPages } from '../api/browser-pages'
 import { engineConnections } from '../api/engine-connections'
 import { projectQuery, useEngineExplorer } from '../api/engine-explorer'
 import { engineFiles } from '../api/engine-files'
+import { fileDrops } from '../api/file-drops'
 import { useEngineProjects } from '../api/engine-projects'
 import {
   engineLaunches,
@@ -209,6 +210,9 @@ export function Workbench({ platform, windowControls }: WorkbenchProps) {
       workspaceList={workspaceList}
       onOpenWorkspace={workspaces.openWorkspace}
       onAddProject={workspaces.addProject}
+      onAddFolder={workspaces.addFolder}
+      onOpenPath={isTauri() ? openPath : undefined}
+      fileDrops={isTauri() ? fileDrops : undefined}
       onRemoveProject={
         workspaces.removeProject &&
         ((repository, detached) =>

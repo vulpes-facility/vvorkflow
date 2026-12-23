@@ -132,6 +132,8 @@ fn main() {
             "external_terminals",
             "open_external_terminal",
             "open_external_entry",
+            "inspect_dropped_paths",
+            "import_dropped_entries",
             "list_engines",
             "device_certificate",
             "agent_home",

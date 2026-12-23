@@ -191,7 +191,7 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
 6. A drag of a tab with the mouse MUST move the tab in its strip and to another group, on each system.\
    The tab drags use the pointer events of dockview (`dndStrategy: 'pointer'`), not HTML5 drag and drop.\
    A press on a tab gives the focus to its content in the event of the press, and a webview starts no HTML5 drag after a focus that moves in that event, in Chromium and in WebKit.\
-   A drag of pointer events needs no drop handler of the system, so the drop handler of Tauri stays for the files that the user drags from the system into the window, until a feature takes their paths from its `DragDropEvent`.
+   A drag of pointer events needs no drop handler of the system, so the drop handler of Tauri stays for the files that the user drags from the system into the window ([Drops from the system](#drops-from-the-system)).
 7. The order after a move or a drag goes to the state of the workspace, as each other change of the tabs ([Workspaces](workspaces.md#workspaces)).
 8. A single click on a file in the Explorer or on a match in Search opens a preview tab in the active group.\
    The keyboard does the same with Enter in Search and Quick Open, and with Cmd+Down on macOS or Enter on Windows and Linux in the Explorer.\
@@ -241,6 +241,32 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
 `apps/desktop/e2e/preview-tabs.spec.ts` checks the preview tabs, and `apps/desktop/e2e/tab-pins.spec.ts` the pins, the batch closes, Reopen closed tab and the paths of a tab.\
 `apps/desktop/e2e/tab-switch.spec.ts` and `apps/desktop/e2e/tab-move.spec.ts` check the keys from a terminal tab and from an editor tab, the drags, and the state of the workspace.\
 `apps/desktop/e2e-app/system-input.test.ts` checks a real drag of the mouse and real keys of the keyboard in the app on Windows, only on a runner of CI.
+
+## Drops from the system
+
+1. The user can drag files and folders from the file manager of the system into a window.\
+   The drop handler of Tauri stays on (`dragDropEnabled`), and `watchFileDrop` in `apps/desktop/src/shared/api/window.ts` gives each drag with its position in CSS pixels: the physical pixels of Tauri divided by the device pixel ratio, which holds the zoom of the page.
+2. The zone under the pointer (`data-drop-zone`) sets the action of the drop:
+
+   | Zone                              | Action                                                                                                                                                                                                                                                                        |
+   | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | Terminal                          | Pastes the paths in the order of the other pastes, in double quotes on Windows and in single quotes on macOS and Linux, only when a path has a character that the shell reads.                                                                                                |
+   | Row of a worktree, folder or file | Asks one question, and then copies the files and folders into the folder of the row, or into the folder of the file.                                                                                                                                                          |
+   | The rest of the Explorer          | Adds each dropped folder to the workspace, or opens the first one when the window shows no workspace. A file does nothing.                                                                                                                                                    |
+   | Editor area                       | Opens each file of an open worktree in the group under the pointer. A file in no open worktree shows a notice with **Add folder**, which adds its folder to the workspace. A folder opens in the window, as **Open folder…** does, and the workspace backup keeps the drafts. |
+
+3. While the drag moves, the zone shows a highlight with the name of the action: a border on a zone, or a ring on a row.\
+   The highlight is over the layout and never moves it ([Shell](../conventions/design.md#shell)).
+4. A window of a remote engine takes no drop, because the dropped paths are paths of this computer: a drop shows the notice `Local files cannot be dropped into a remote engine.` in the status bar.
+5. The app core copies with `import_dropped_entries` only into a folder that the local engine resolves in an open worktree (`resolveEntry`), and `inspect_dropped_paths` gives the real path and the kind of each dropped path.\
+   It checks the whole tree of each dropped path first, and copies nothing when a name exists in the folder, also in another letter case on Windows and macOS, when a folder would go into itself, or when the tree has a link, a special file such as a FIFO, or an entry named `.git` in any letter case.\
+   A drop copies at most 100,000 entries, at most 64 folders deep.\
+   Each folder and file of the copy comes through a handle of the target folder (`cap_std::fs::Dir`), so no path of it is read again between the check and the copy, and nothing replaces an entry.
+
+`planDrop` and `formatDroppedPaths` in `apps/desktop/src/pages/workbench/model/os-drop.ts` have the rules, with no access to the system, and `FileDrop` in `apps/desktop/src/pages/workbench/ui/file-drop/file-drop.tsx` applies them.\
+`apps/desktop/e2e/os-drop.spec.ts` checks the zones with the drags of the stories, and the tests of `apps/desktop/src-tauri/src/dropped.rs` check the copy.\
+`apps/desktop/e2e-app/system-input.test.ts` drags a file from another program onto a row of the Explorer in the app on Windows, only on a runner of CI (`file-drag.ps1`), so a real drop checks the position in CSS pixels.\
+Known limit: CI does not check a real drag of the system on macOS and Linux.
 
 ## Command palette
 
