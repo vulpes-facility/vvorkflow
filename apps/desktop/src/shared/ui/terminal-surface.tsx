@@ -6,15 +6,11 @@ import { Terminal, type ITheme } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import type { TerminalSession, TerminalSink } from '@/shared/api'
-import {
-  isWindowsPath,
-  readColorToken,
-  readPixelToken,
-  readToken,
-} from '@/shared/lib'
+import { readColorToken, readPixelToken, readToken } from '@/shared/lib'
 import { Button } from './button'
 import { bridgeHangulComposition } from './hangul-composition'
 import { terminalFind, type TerminalFind } from './terminal-find'
+import { terminalInput, type TerminalInput } from './terminal-input'
 import { holdKeyUps, windowsKeys } from './terminal-keyboard'
 import {
   fileUrlTarget,
@@ -93,6 +89,18 @@ export interface TerminalSurfaceProps {
    * when the terminal closes. Without it, the terminal has no find.
    */
   onFind?: (find: TerminalFind | undefined) => void
+  /**
+   * Gets the input of the terminal for the keys of the page, and undefined
+   * when the terminal closes.
+   */
+  onInput?: (input: TerminalInput | undefined) => void
+  /**
+   * The keyboard modes of Windows Terminal 1.25: win32 input records
+   * (DECSET 9001) and the Kitty keyboard protocol, for a session in ConPTY
+   * that gets the keys of a hardware keyboard. The page decides it; without
+   * it, the terminal sends the keys as Terminal.app and GNOME Terminal do.
+   */
+  windowsKeyboard?: boolean
   /** The content over the terminal, such as its find bar. */
   children?: ReactNode
 }
@@ -118,6 +126,8 @@ export function TerminalSurface({
   onOpenLink,
   fileLinks,
   onFind,
+  onInput,
+  windowsKeyboard = false,
   children,
 }: TerminalSurfaceProps) {
   const [problem, setProblem] = useState<string>()
@@ -179,6 +189,12 @@ export function TerminalSurface({
   useEffect(() => {
     findChange.current = onFind
   })
+  const inputChange = useRef(onInput)
+  useEffect(() => {
+    inputChange.current = onInput
+  })
+  // The modes of a terminal stay for its life, as in Windows Terminal.
+  const windowsModes = useRef(windowsKeyboard)
 
   useEffect(() => {
     const element = host.current
@@ -237,11 +253,10 @@ export function TerminalSurface({
       () => files.current,
       activates,
     )
-    // A session on Windows runs in ConPTY, which asks for win32 input records
-    // (DECSET 9001), and its programs can ask for the Kitty keyboard protocol,
-    // as in Windows Terminal 1.25. Terminal.app and GNOME Terminal have
-    // neither, so a session on macOS or Linux does not either.
-    const records = isWindowsPath(session.folder ?? '') && windowsKeys(terminal)
+    // ConPTY asks for win32 input records (DECSET 9001), and its programs can
+    // ask for the Kitty keyboard protocol, as in Windows Terminal 1.25.
+    // Terminal.app and GNOME Terminal have neither. The page tells which.
+    const records = windowsModes.current && windowsKeys(terminal)
     terminalRef.current = terminal
     const fit = new FitAddon()
     terminal.loadAddon(fit)
@@ -278,6 +293,15 @@ export function TerminalSurface({
     const keyUps = records ? holdKeyUps(direct) : undefined
     const send = keyUps?.send ?? direct
     let write = send
+    // The keys of the page go as the keys of the keyboard go, after the IME
+    // commits its syllable. Until the terminal opens, nothing is composed.
+    let commit = () => {}
+    inputChange.current?.(
+      terminalInput(
+        () => commit(),
+        (data) => terminal.input(data),
+      ),
+    )
     // xterm emits onUserInput immediately before onData for keys, IME,
     // paste and mouse reports. onData alone cannot tell a pasted reply
     // from a real one. If the private event goes away, preserve all input.
@@ -479,7 +503,7 @@ export function TerminalSurface({
       loadRenderer()
       terminal.textarea?.setAttribute('data-tab-focus', '')
       terminal.textarea?.setAttribute('aria-describedby', hint)
-      const commit = bridgeHangulComposition(terminal, bindings.signal)
+      commit = bridgeHangulComposition(terminal, bindings.signal)
       write = bindInput?.(terminal, bindings.signal, send, commit) ?? send
       fitHost()
     }
@@ -571,6 +595,7 @@ export function TerminalSurface({
         find.dispose()
         findChange.current?.(undefined)
       }
+      inputChange.current?.(undefined)
       web.dispose()
       links.dispose()
       input.dispose()

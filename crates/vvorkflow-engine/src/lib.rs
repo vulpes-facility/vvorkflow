@@ -674,7 +674,7 @@ impl Engine {
             return Err(error(
                 ErrorCode::FailedPrecondition,
                 format!(
-                    "The app uses protocol {}, and the engine uses protocol {PROTOCOL_VERSION}. Update the older one.",
+                    "The protocols differ: client {}, engine {PROTOCOL_VERSION}. Update the older one.",
                     request.protocol
                 ),
             ));

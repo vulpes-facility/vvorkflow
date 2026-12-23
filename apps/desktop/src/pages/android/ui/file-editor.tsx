@@ -7,9 +7,11 @@ import { EditorView, keymap, lineNumbers } from '@codemirror/view'
 import {
   useEffect,
   useEffectEvent,
+  useImperativeHandle,
   useRef,
   useState,
   useSyncExternalStore,
+  type Ref,
 } from 'react'
 import {
   readFile,
@@ -18,6 +20,7 @@ import {
   type WorktreeWatch,
 } from '@/shared/api'
 import {
+  composedText,
   detectIndent,
   detectLineSeparator,
   editorTheme,
@@ -32,6 +35,15 @@ import { Button } from '@/shared/ui'
 import { sameFile, type DraftBook, type FileRef } from '../model/drafts'
 import { Failure, Note, TopBar } from './controls'
 
+/** What the page can ask of the editor of a file. */
+interface SourceHandle {
+  /**
+   * The text of the editor for a save, after an open IME composition ends,
+   * so that the save has the syllable, as on the desktop.
+   */
+  take(): Promise<string>
+}
+
 /**
  * A new text from the PC replaces a clean buffer only, by the rule of the
  * desktop editor (`docs/conventions/design.md`, "Editor", rule 8): an open
@@ -40,12 +52,14 @@ import { Failure, Note, TopBar } from './controls'
  * edit never takes a new version without its text.
  */
 function Source({
+  ref,
   name,
   text,
   version,
   readOnly,
   change,
 }: {
+  ref?: Ref<SourceHandle>
   name: string
   text: string
   /** The version of the file that `text` comes from. */
@@ -61,6 +75,10 @@ function Source({
   const [access] = useState(() => new Compartment())
   const edit = useEffectEvent(change)
   const initial = useEffectEvent(() => ({ text, version }))
+  useImperativeHandle(ref, () => ({
+    take: async () =>
+      view.current ? composedText(view.current) : displayed.current,
+  }))
   useEffect(() => {
     if (!host.current) return
     const { text: doc, version: from } = initial()
@@ -180,6 +198,7 @@ export function FileEditor({
   const draft = drafts.find((d) => sameFile(file, d))
   const [error, setError] = useState<unknown>()
   const [discard, setDiscard] = useState(false)
+  const source = useRef<SourceHandle>(null)
   const conflict = draft && disk.data && draft.version !== disk.data.version
   const text = draft?.text ?? disk.data?.text
   const version = draft?.version ?? disk.data?.version
@@ -206,10 +225,11 @@ export function FileEditor({
       return
     lock(true)
     setError(undefined)
-    const { text, version } = draft
-    await Promise.resolve()
-      .then(() => writeFile(worktree, path, text, version))
-      .then(async (written) => {
+    const { version } = draft
+    // The text of the editor, with the syllable of an open composition.
+    await (source.current?.take() ?? Promise.resolve(draft.text))
+      .then(async (text) => {
+        const written = await writeFile(worktree, path, text, version)
         const saved: FileText = { version: written, text }
         await cache.cancelQueries({ queryKey: key })
         cache.setQueryData(key, saved)
@@ -303,6 +323,7 @@ export function FileEditor({
       )}
       {text !== undefined && version !== undefined && (
         <Source
+          ref={source}
           name={name}
           text={text}
           version={version}

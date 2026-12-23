@@ -3,6 +3,7 @@ import {
   controlCharacter,
   controlKey,
   terminalKeyTarget,
+  windowsKeyboard,
 } from '../src/pages/workbench/model/terminal-keys.ts'
 
 const key = (
@@ -17,6 +18,20 @@ const key = (
   shiftKey: false,
   altKey: false,
   ...modifiers,
+})
+
+// The desktop page gives a terminal the keyboard modes of Windows Terminal
+// for a session of an engine on Windows; the Android page gives them to none.
+describe('the keyboard modes of a desktop terminal', () => {
+  it.each([
+    ['C:\\Users\\me\\repo', true],
+    ['\\\\wsl.localhost\\Ubuntu\\home\\me', true],
+    ['/home/me/repo', false],
+    ['/Users/me/repo', false],
+    [undefined, false],
+  ])('takes the modes of Windows Terminal for %j: %s', (folder, modes) => {
+    expect(windowsKeyboard(folder)).toBe(modes)
+  })
 })
 
 describe('terminalKeyTarget', () => {

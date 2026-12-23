@@ -14,6 +14,20 @@ export const phoneSession: TerminalSession = {
     return stop
   },
 }
+/**
+ * A shell of a PC on Windows in ConPTY, which asks for win32 input records
+ * (DECSET 9001). The soft keyboard of a phone sends text and composition
+ * events, so the Android terminal takes no such mode.
+ */
+export const phoneWindowsSession: TerminalSession = {
+  ...phoneSession,
+  folder: 'C:\\Users\\alex\\atlas-api',
+  subscribe(sink) {
+    const stop = phoneSession.subscribe(sink)
+    sink.output('\x1b[?9001h', () => {})
+    return stop
+  },
+}
 export const phoneTerminal = {
   ...phoneSession,
   columns: 48,
@@ -40,6 +54,8 @@ declare global {
       started: string[]
       /** The local backup of the workspace, which `workspace.open` gives. */
       state?: unknown
+      /** The text of each save of the app. */
+      written: string[]
     }
   }
 }
@@ -67,6 +83,7 @@ export function phoneIPC(saved: boolean, readOnly: boolean) {
     },
     started: [] as string[],
     state: undefined as unknown,
+    written: [] as string[],
   }
   let projects = [path]
   window.phoneLink = link
@@ -171,6 +188,7 @@ export function phoneIPC(saved: boolean, readOnly: boolean) {
         return { text, version: String(version) }
       case 'file.write':
         text = request.params.text ?? text
+        link.written.push(text)
         return { version: String(++version) }
       case 'session.list':
         return [phoneTerminal]

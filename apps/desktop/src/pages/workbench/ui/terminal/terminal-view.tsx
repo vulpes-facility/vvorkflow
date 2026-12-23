@@ -19,6 +19,7 @@ import {
   type TerminalSurfaceProps,
 } from '@/shared/ui'
 import { shortcutOf } from '../../model/shortcuts'
+import { windowsKeyboard } from '../../model/terminal-keys'
 import {
   terminalBindings,
   type PasteWarningRequest,
@@ -49,7 +50,13 @@ export function TerminalView({
   ...props
 }: Omit<
   TerminalSurfaceProps,
-  'mac' | 'webgl' | 'description' | 'bindInput' | 'onFind' | 'children'
+  | 'mac'
+  | 'webgl'
+  | 'description'
+  | 'bindInput'
+  | 'onFind'
+  | 'children'
+  | 'windowsKeyboard'
 > & {
   platform: Platform
   /** Gets the zoom of the terminal after each change, or none at the setting. */
@@ -60,6 +67,9 @@ export function TerminalView({
   // standard terminals do not (docs/architecture/terminals.md, "Zoom").
   // The reducer reads the font size of the settings of the render that
   // takes the step, and its dispatch stays the same for the binding.
+  // The keys of a hardware keyboard reach a session of an engine on Windows
+  // as Windows Terminal sends them (docs/architecture/terminals.md).
+  const windows = windowsKeyboard(props.session.folder)
   const base = fontSizeOf(props.fontSize)
   const [delta, zoom] = useReducer(
     (current: number, step: ZoomStep) => zoomTerminal(base, current, step),
@@ -151,6 +161,7 @@ export function TerminalView({
         bindInput={bindInput}
         description={`The terminal takes the Tab and F6 keys. Press ${formatShortcut(shortcutOf('show-explorer', platform) ?? '', platform)} to move the focus to the Explorer.`}
         onFind={setFind}
+        windowsKeyboard={windows}
       >
         {find && findAsk > 0 && (
           <TerminalFindBar
