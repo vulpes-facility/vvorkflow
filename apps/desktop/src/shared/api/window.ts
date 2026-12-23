@@ -179,16 +179,21 @@ export function watchFileDrop(
   // Keep IPC out of drag motion. A scale change takes precedence over a
   // late initial read when the user moves a window between displays.
   const current = getCurrentWindow()
-  const changes =
-    platform === 'windows'
-      ? undefined
-      : current.onScaleChanged(({ payload }) => {
-          scale = payload.scaleFactor
-        })
-  if (changes)
-    void current.scaleFactor().then((initial) => {
-      scale ??= initial
-    })
+  let stopScale: (() => void) | undefined
+  if (platform !== 'windows')
+    void current
+      .onScaleChanged(({ payload }) => {
+        scale = payload.scaleFactor
+      })
+      .then(async (unlisten) => {
+        if (ended) return unlisten()
+        stopScale = unlisten
+        const initial = await current.scaleFactor()
+        scale ??= initial
+      })
+      .catch(() => {
+        // The window can close during either request.
+      })
   void getCurrentWebview()
     .onDragDropEvent(({ payload }) => {
       if (ended) return
@@ -213,7 +218,7 @@ export function watchFileDrop(
   return () => {
     ended = true
     stop?.()
-    void changes?.then((unlisten) => unlisten())
+    stopScale?.()
   }
 }
 

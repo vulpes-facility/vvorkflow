@@ -29,6 +29,7 @@ let currentWindow = 'main'
 /** While set, a registration answers only when it resolves. */
 let held: Promise<void> | undefined
 let unlistened = 0
+const readScale = vi.fn(async () => 1)
 
 function emitTo(label: string, event: string, payload: unknown) {
   for (const listener of listeners)
@@ -44,6 +45,7 @@ beforeEach(() => {
   callbacks = new Map()
   held = undefined
   unlistened = 0
+  readScale.mockClear()
   vi.stubGlobal('window', {
     __TAURI_INTERNALS__: {
       metadata: {
@@ -60,7 +62,7 @@ beforeEach(() => {
         return id
       },
       invoke: (command: string, args: Record<string, unknown>) => {
-        if (command === 'plugin:window|scale_factor') return Promise.resolve(1)
+        if (command === 'plugin:window|scale_factor') return readScale()
         if (command === 'plugin:event|unlisten') unlistened += 1
         if (command !== 'plugin:event|listen') return Promise.resolve()
         // The app core registers the listener before its answer arrives.
@@ -152,6 +154,26 @@ describe('file drops in CSS pixels', () => {
       expect(fileDropPoint(pixels, 'windows', scale, scale)).toEqual(row)
       expect(fileDropPoint(row, 'macos', scale, scale)).toEqual(row)
       expect(fileDropPoint(row, 'linux', scale, scale)).toEqual(row)
+    },
+  )
+
+  it.each([false, true])(
+    'waits for the scale listener before reading the display scale (stopped %s)',
+    async (stopped) => {
+      vi.stubGlobal('navigator', { userAgent: 'Macintosh' })
+      let answer!: () => void
+      held = new Promise((resolve) => {
+        answer = resolve
+      })
+      const stop = watchFileDrop(() => {})
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(readScale).not.toHaveBeenCalled()
+      if (stopped) stop()
+      answer()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(readScale).toHaveBeenCalledTimes(stopped ? 0 : 1)
+      if (!stopped) stop()
+      expect(unlistened).toBe(5)
     },
   )
 
