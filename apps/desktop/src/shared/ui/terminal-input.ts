@@ -27,3 +27,25 @@ export function terminalInput(
     },
   }
 }
+
+/**
+ * Moves the focus out of the input of a terminal and back, with `commit` in
+ * between, so that the browser and the IME end the composition, as for a
+ * press on another control. `moving` is true while the focus moves, also
+ * when a listener throws, so the focus reports of the program do not stay
+ * muted. The viewport of a phone does not scroll to the input.
+ */
+export function refocus(
+  input: Pick<HTMLElement, 'blur' | 'focus'>,
+  commit: () => void,
+  moving: (on: boolean) => void,
+) {
+  moving(true)
+  try {
+    input.blur()
+    commit()
+    input.focus({ preventScroll: true })
+  } finally {
+    moving(false)
+  }
+}

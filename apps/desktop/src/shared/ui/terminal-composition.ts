@@ -61,7 +61,10 @@ export function flushComposition(
   let managed = false
   // The IME processes the key that is down (keyCode 229), such as a space,
   // a digit, or a period that also ends a syllable. While that key is down,
-  // xterm takes its insert for the input of a key that it handled.
+  // xterm takes its insert for the input of a key that it handled. Its gate
+  // (`_keyDownSeen`) changes at the same keydown and keyup as this flag, so
+  // when a focus loss takes the keyup, both stay set, and this path still
+  // sends the next insert once. A reset on blur would lose that insert.
   let processed = false
   const stopTimer = () => {
     window.clearTimeout(helper._textareaChangeTimer)
