@@ -225,6 +225,23 @@ describe('the panes of one file', () => {
     expect([left.conflict(), right.conflict()]).toEqual([true, true])
   })
 
+  it('save nothing while another pane composes, and save after the composition', () => {
+    const hub = new EditorDocumentHub<DocumentEdit>()
+    const left = pane(hub, 'one\n')
+    const right = pane(hub, 'one\n')
+    left.type('end', 'two\n')
+    // A Korean composition is open in the right pane, so its syllable is not
+    // in the document yet.
+    right.view.compositionStarted = true
+    expect(left.session.take(left.editor)).toBeUndefined()
+    right.view.compositionStarted = false
+    right.type('end', '한')
+    expect(left.session.take(left.editor)).toEqual({
+      text: 'one\ntwo\n한',
+      expected: 'one\n',
+    })
+  })
+
   it('give a revert, with its line breaks, to the other pane', () => {
     const hub = new EditorDocumentHub<DocumentEdit>()
     const left = pane(hub, 'one\n')

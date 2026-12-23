@@ -229,6 +229,10 @@ export function CodeEditor({
         : undefined
     if (shared)
       created.dispatch({ effects: StateEffect.appendConfig.of(shared.relay) })
+    // The backup put the cursor on the disk text, and a new pane of a dirty
+    // file now has the longer text of the open panes: the cursor goes there.
+    const initial = initialMemory.current?.initial
+    if (shared && initial && !initial.draft) current.restore(created, initial)
 
     // A Markdown preview of the file shows the text of its editors.
     const release =

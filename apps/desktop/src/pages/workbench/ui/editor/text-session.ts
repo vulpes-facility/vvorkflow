@@ -216,10 +216,12 @@ export class TextSession {
    * text, with the version that it started from, and takes it as the text of
    * that save.
    *
-   * @returns The content, or undefined while a composition is open.
+   * @returns The content, or undefined while a composition is open, also in
+   *   another editor of the file, whose composed text is not in the document
+   *   yet.
    */
   take(view: EditorView): SaveText | undefined {
-    if (view.compositionStarted) return undefined
+    if (view.compositionStarted || this.peers.composing()) return undefined
     const text = view.state.sliceDoc()
     this.handed = text
     this.peers.handed(text)

@@ -321,6 +321,10 @@ export function DiffEditor({
         : undefined
     if (shared)
       made.main.dispatch({ effects: StateEffect.appendConfig.of(shared.relay) })
+    // The backup put the cursor on the disk text, and a new pane of a dirty
+    // file now has the longer text of the open panes: the cursor goes there.
+    const initial = kept ? undefined : initialMemory.current?.initial
+    if (shared && initial && !initial.draft) current.restore(made.main, initial)
     const views = [made.main, made.original].filter(
       (view): view is EditorView => view !== undefined,
     )

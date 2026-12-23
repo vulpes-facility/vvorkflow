@@ -68,6 +68,25 @@ test('Split editor right shows a file in a new pane with one text, and only its 
   expect(await disk(page)).toMatch(/^Both\. # Job queue/)
 })
 
+test('a split of a file with edits past the end of the disk text starts at the cursor of the tab', async ({
+  page,
+}) => {
+  // A story with a workspace, whose journal reads the cursor of a tab.
+  await page.goto(split)
+  await expect(editors(page)).toHaveCount(2)
+  await page.keyboard.press('Meta+1')
+  await expect(editors(page).first()).toBeFocused()
+  await page.keyboard.press('Meta+End')
+  await page.keyboard.type('\nA new line\nAnd one more')
+  await page.keyboard.press('ArrowLeft')
+  await page.keyboard.press('ArrowLeft')
+
+  await page.keyboard.press('Meta+Shift+D')
+  await expect(editors(page)).toHaveCount(3)
+  await page.keyboard.type('|')
+  await expect(editors(page).first()).toContainText('And one mo|re')
+})
+
 test('the panes of a restored split keep their own cursors, and the group keys move the focus between them', async ({
   page,
 }) => {
