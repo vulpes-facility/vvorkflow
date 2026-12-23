@@ -69,6 +69,7 @@ import {
   sampleLayers,
   workspaceEngines,
   workspaceListStore,
+  sampleWorkspaceList,
   showTerminal,
   workspaceStates,
   workspaceTerminals,
@@ -341,6 +342,9 @@ export const Reflow320: Story = {}
  */
 export const Explorer: Story = { args: { repositories, expandedPaths } }
 
+/** A file ready to move. The screen check cuts it in the tree. */
+export const ExplorerCut: Story = { ...Explorer }
+
 /** A folder of 2,000 files, closed: the Explorer renders only the rows near its scroll area. */
 export const LargeFolder: Story = {
   args: { repositories: largeRepositories, expandedPaths: largeExpandedPaths },
@@ -456,7 +460,12 @@ export const QuickOpen: Story = { ...Files }
  * palette lists each command that Hotkeys lists.
  */
 export const AllCommands: Story = {
-  args: { ...Files.args, onOpenWorkspace: fn(), onAddProject: fn() },
+  args: {
+    ...Files.args,
+    workspaceList: sampleWorkspaceList(),
+    onOpenWorkspace: fn(),
+    onAddProject: fn(),
+  },
   render: function Render(args) {
     const [files] = useState(() => sampleFiles())
     const [settings] = useState(() => sampleSettings())
@@ -901,6 +910,9 @@ export const SettingsTab: Story = {
  * The Settings tab of a workspace file with two projects: the terminal
  * profile has a control for the app, the workspace, and each project.
  */
+export const SettingsEditor: Story = { ...SettingsTab }
+export const SettingsTerminal: Story = { ...SettingsTab }
+
 export const SettingsLayers: Story = {
   args: { onOpenSettings: undefined },
   render: function Render(args) {

@@ -37,7 +37,10 @@ test('a right click on a file opens its menu, which renames the file', async ({
   await expect(menu.getByRole('menuitem')).toHaveText([
     'New file…',
     'New folder…',
+    'Cut',
     'Copy',
+    'Copy path',
+    'Copy relative path',
     'Rename…',
     'Move to trash',
     'Open in default app',
@@ -121,7 +124,10 @@ test('a remote Explorer has no local actions', async ({ page }) => {
   await expect(menu.getByRole('menuitem')).toHaveText([
     'New file…',
     'New folder…',
+    'Cut',
     'Copy',
+    'Copy path',
+    'Copy relative path',
     'Rename…',
     'Move to trash',
   ])
@@ -158,6 +164,7 @@ test('the menu of a worktree makes a folder, and a name that is there stays in t
   await expect(menu.getByRole('menuitem')).toHaveText([
     'New file…',
     'New folder…',
+    'Copy path',
     'Open in external terminal',
     'Reveal in Finder',
   ])
@@ -252,4 +259,139 @@ test('dragging to a folder waits for a confirmed move', async ({ page }) => {
   await file.dragTo(folder)
   await dialog.getByRole('button', { name: 'Move' }).click()
   await expect(file).toHaveAttribute('aria-level', '5')
+})
+
+for (const platform of ['macos', 'windows', 'linux']) {
+  test(
+    'Explorer keys ask before a rename, trash or move on ' + platform,
+    async ({ page }) => {
+      await page.goto(story('explorer') + '&args=platform:' + platform)
+      const mac = platform === 'macos'
+      const mod = mac ? 'Meta' : 'Control'
+      const file = row(page, /^scratch\.md/)
+      const folder = row(page, /^desktop\b/)
+      const dialog = page.getByRole('dialog')
+      await file.press(mac ? 'Enter' : 'F2')
+      await expect(dialog).toHaveAccessibleName('Rename scratch.md')
+      await page.keyboard.press('Escape')
+      await expect(dialog).toBeHidden()
+      await file.press(mac ? 'Meta+Backspace' : 'Delete')
+      await expect(dialog).toHaveAccessibleName('Move scratch.md to the trash?')
+      await dialog.getByRole('button', { name: 'Cancel' }).click()
+      await expect(dialog).toBeHidden()
+      await file.press(mod + '+x')
+      await expect(file).toHaveAccessibleName(/, cut/)
+      await file.press('Escape')
+      await expect(file).not.toHaveAccessibleName(/, cut/)
+      await (
+        await menuOf(page, /^scratch\.md/)
+      )
+        .getByRole('menuitem', { name: 'Cut', exact: true })
+        .click()
+      await expect(file).toHaveAccessibleName(/, cut/)
+      await folder.press(mod + '+v')
+      await expect(dialog).toHaveAccessibleName(
+        'Move scratch.md into apps/desktop',
+      )
+      await expect(dialog.getByRole('textbox')).toHaveValue('scratch.md')
+      await dialog.getByRole('button', { name: 'Move' }).click()
+      await expect(file).toHaveAttribute('aria-level', '5')
+      await expect(file).not.toHaveAccessibleName(/, cut/)
+      await row(page, /^feat\/terminal-tabs/).press(mod + '+v')
+      await expect(dialog).toBeHidden()
+    },
+  )
+}
+
+test('Explorer copies paths and reports a clipboard refusal', async ({
+  page,
+}) => {
+  await page.goto(story('remote-explorer'))
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: async (text: string) => {
+          if (text === 'scratch.md') throw new Error('Clipboard unavailable')
+          document.body.dataset.copied = text
+        },
+      },
+    })
+  })
+  for (const [command, path] of [
+    ['Copy path', '~/code/vvorkflow.terminal-tabs/apps/desktop'],
+    ['Copy relative path', 'apps/desktop'],
+  ]) {
+    const menu = await menuOf(page, /^desktop\b/)
+    await menu.getByRole('menuitem', { name: command, exact: true }).click()
+    await expect(page.locator('body')).toHaveAttribute('data-copied', path)
+  }
+  const menu = await menuOf(page, /^scratch\.md/)
+  await menu.getByRole('menuitem', { name: 'Copy relative path' }).click()
+  await expect(
+    page.getByRole('dialog', { name: 'Could not copy the path' }),
+  ).toContainText('Clipboard unavailable')
+})
+
+test('Find in folder selects the worktree and focuses Search', async ({
+  page,
+}) => {
+  await page.goto(story('files'))
+  const search = page.getByRole('searchbox', { name: 'Search text' })
+  for (const [item, path] of [
+    [/^desktop\b/, 'apps/desktop'],
+    [/^feat\/terminal-tabs/, ''],
+  ] as const) {
+    const menu = await menuOf(page, item)
+    await menu.getByRole('menuitem', { name: 'Find in folder…' }).click()
+    await expect(search).toBeFocused()
+    await expect(
+      page.getByRole('textbox', { name: 'Folder', exact: true }),
+    ).toHaveValue(path)
+    await expect(
+      page.getByRole('button', {
+        name: 'Search in ~/code/vvorkflow.terminal-tabs',
+      }),
+    ).toBeVisible()
+    await page.getByRole('tab', { name: 'Explorer' }).click()
+  }
+})
+
+test('the native Edit menu delivers clipboard events to the focused Explorer row', async ({
+  page,
+}) => {
+  await page.goto(story('explorer'))
+  const file = row(page, /^scratch\.md/)
+  const folder = row(page, /^desktop\b/)
+  await file.focus()
+  await file.dispatchEvent('cut')
+  await expect(file).toHaveAccessibleName(/, cut/)
+  await folder.focus()
+  await folder.dispatchEvent('paste')
+  await expect(page.getByRole('dialog')).toHaveAccessibleName(
+    'Move scratch.md into apps/desktop',
+  )
+})
+
+test('Explorer clipboard keys follow the layout when a letter changes position', async ({
+  page,
+}) => {
+  await page.goto(story('explorer') + '&args=platform:linux')
+  const file = row(page, /^scratch\.md/)
+  const folder = row(page, /^desktop\b/)
+  await file.focus()
+  await file.dispatchEvent('keydown', { key: 'q', code: 'KeyX', ctrlKey: true })
+  await expect(file).not.toHaveAccessibleName(/, cut/)
+  await file.dispatchEvent('keydown', { key: 'x', code: 'KeyB', ctrlKey: true })
+  await expect(file).toHaveAccessibleName(/, cut/)
+  await file.dispatchEvent('keydown', { key: 'c', code: 'KeyI', ctrlKey: true })
+  await expect(file).not.toHaveAccessibleName(/, cut/)
+  await folder.focus()
+  await folder.dispatchEvent('keydown', {
+    key: 'v',
+    code: 'Period',
+    ctrlKey: true,
+  })
+  await expect(page.getByRole('dialog')).toHaveAccessibleName(
+    'Paste scratch.md into apps/desktop',
+  )
 })

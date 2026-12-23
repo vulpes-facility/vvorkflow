@@ -241,6 +241,40 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     enabled: props.settings !== undefined,
   })
   // A request opens the tab in an effect, which reaches the editor area.
+  const {
+    editorFontFamily,
+    editorFontSize,
+    editorLineHeight,
+    terminalFontFamily,
+    terminalFontSize,
+    terminalLineHeight,
+  } = settings.data ?? {}
+  useLayoutEffect(() => {
+    const style = document.documentElement.style
+    const values = {
+      '--vv-editor-font-family':
+        editorFontFamily && editorFontFamily + ', var(--vv-font-mono)',
+      '--vv-terminal-font-family':
+        terminalFontFamily && terminalFontFamily + ', var(--vv-font-mono)',
+      '--vv-editor-font-size': editorFontSize && editorFontSize + 'px',
+      '--vv-terminal-font-size': terminalFontSize && terminalFontSize + 'px',
+      '--vv-editor-line-height': editorLineHeight,
+      '--vv-terminal-line-height': terminalLineHeight,
+    }
+    for (const [token, value] of Object.entries(values)) {
+      if (value != null && value !== '') style.setProperty(token, String(value))
+    }
+    return () => {
+      for (const token of Object.keys(values)) style.removeProperty(token)
+    }
+  }, [
+    editorFontFamily,
+    editorFontSize,
+    editorLineHeight,
+    terminalFontFamily,
+    terminalFontSize,
+    terminalLineHeight,
+  ])
   const [settingsAsked, setSettingsAsked] = useState<SettingsRequest>()
   const [browserAsked, setBrowserAsked] = useState(0)
   const [terminalAsked, setTerminalAsked] = useState<{
@@ -555,10 +589,14 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       const text = relative
         ? path
         : displayPath(worktree === undefined ? path : childPath(worktree, path))
+      const refuse = (error: unknown) => setActionError(errorText(error))
       // The write starts in the event of the press, which WebKit asks for.
-      navigator.clipboard
-        .writeText(text)
-        .catch((error: unknown) => setActionError(errorText(error)))
+      // A webview without a clipboard can throw before it gives a promise.
+      try {
+        navigator.clipboard.writeText(text).catch(refuse)
+      } catch (error) {
+        refuse(error)
+      }
     },
     [],
   )
@@ -1168,6 +1206,11 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   }
   // The files that the programs of the terminals name, on the engine of the
   // workspace (docs/architecture/terminals.md, "Links").
+  const [findInFolder, setFindInFolder] = useState<{
+    root: string
+    folder: string
+    at: number
+  }>()
   const terminalFiles: TerminalFileHost | undefined =
     explorer && props.files
       ? {
@@ -1235,6 +1278,13 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                 }
                 repositories={repositories ?? []}
                 source={explorer}
+                onFindInFolder={
+                  searchText &&
+                  ((root, folder) => {
+                    setFindInFolder({ root, folder, at: Date.now() })
+                    showView('search')
+                  })
+                }
                 onMove={async (tree, from, to) => {
                   const api = editor.current
                   if (!api || !explorer.renameEntry)
@@ -1368,6 +1418,8 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
             {(kept) => (
               <SearchView
                 initial={kept?.search}
+                findInFolder={findInFolder}
+                onScopeApplied={() => setFindInFolder(undefined)}
                 worktrees={(repositories ?? []).flatMap(({ worktrees }) =>
                   worktrees.map(({ path }) => ({
                     path,
@@ -1579,6 +1631,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         agentHome: local ? props.agentHome : undefined,
         associations,
         hotkeys,
+        appearance: settings.data,
         terminalScreenReader: settings.data?.terminalScreenReader ?? false,
         terminalFiles,
       }}

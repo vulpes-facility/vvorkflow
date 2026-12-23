@@ -7,7 +7,52 @@ export interface SettingsRequest {
 }
 
 /** The settings of the app (`docs/architecture.md`, "Tools", "Settings"). */
-export interface Settings {
+export type Whitespace = 'none' | 'selection' | 'trailing' | 'all'
+
+export interface EditorOptions {
+  editorWordWrap?: boolean
+  editorTabSize?: number | null
+  editorWhitespace?: Whitespace
+}
+
+/** A project overrides its workspace, which overrides the app. */
+export function resolveEditorSettings(
+  app?: EditorOptions,
+  workspace?: EditorOptions,
+  project?: EditorOptions,
+) {
+  return {
+    wordWrap:
+      project?.editorWordWrap ??
+      workspace?.editorWordWrap ??
+      app?.editorWordWrap ??
+      false,
+    tabSize:
+      project?.editorTabSize ??
+      workspace?.editorTabSize ??
+      app?.editorTabSize ??
+      undefined,
+    whitespace:
+      project?.editorWhitespace ??
+      workspace?.editorWhitespace ??
+      app?.editorWhitespace ??
+      'none',
+  }
+}
+
+export type EditorPatch = {
+  [K in keyof EditorOptions]?: NonNullable<EditorOptions[K]>
+}
+
+export interface Settings extends EditorOptions {
+  editorFontFamily?: string | null
+  editorFontSize?: number | null
+  editorLineHeight?: number | null
+  terminalFontFamily?: string | null
+  terminalFontSize?: number | null
+  terminalLineHeight?: number | null
+  terminalScrollback?: number | null
+  terminalCursorStyle?: 'block' | 'underline' | 'bar'
   worktreeRoot?: string | null
   approvedWorktrees?: { engine: string | null; project: string; path: string }[]
   associations?: Record<string, string>
@@ -35,6 +80,9 @@ export interface Settings {
 }
 
 export const DEFAULT_SETTINGS = {
+  editorWordWrap: false,
+  editorWhitespace: 'none',
+  terminalCursorStyle: 'block',
   stopEngineWhenIdle: false,
   previewTabs: true,
   colorTheme: 'system',
@@ -53,10 +101,12 @@ export interface ExternalTerminalApp {
 
 /**
  * A layer of the settings under the app: the current workspace, or a project
- * of it (`docs/architecture.md`, "Tools", "Settings"). Only the terminal
- * profile has layers.
+ * of it (`docs/architecture.md`, "Tools", "Settings"). A missing value inherits the parent setting.
  */
 export interface SettingsLayer {
+  worktrees?: string[]
+  editor?: EditorOptions
+  setEditor?: (patch: EditorPatch) => Promise<void>
   id: string
   /** The name of its control, such as `Workspace vvorkflow`. */
   label: string

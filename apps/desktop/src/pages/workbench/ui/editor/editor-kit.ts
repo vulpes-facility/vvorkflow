@@ -27,6 +27,8 @@ import {
   EditorView,
   highlightActiveLineGutter,
   highlightSpecialChars,
+  highlightWhitespace,
+  highlightTrailingWhitespace,
   keymap,
   lineNumbers,
   rectangularSelection,
@@ -45,12 +47,15 @@ import {
 } from '@/shared/editor'
 import { separatorExtension, separatorHistory } from '@/shared/editor'
 import { editorTheme } from '@/shared/editor'
+import type { Whitespace } from '../../model/settings'
 import { createSearchPanel } from './search-panel'
 
 /** The parts of an editor that change while it lives, as compartments. */
 export interface Kit {
   language: Compartment
   indent: Compartment
+  wrap: Compartment
+  whitespace: Compartment
   access: Compartment
   scheme: Compartment
   /** The line separator of the state. */
@@ -68,6 +73,8 @@ export function createKit(): Kit {
   return {
     language: new Compartment(),
     indent: new Compartment(),
+    wrap: new Compartment(),
+    whitespace: new Compartment(),
     access: new Compartment(),
     scheme: new Compartment(),
     separator: new Compartment(),
@@ -112,11 +119,57 @@ export function schemeExtension(): Extension {
   return EditorView.darkTheme.of(isDarkScheme())
 }
 
+// Limit decorations to visible text, even when Select all covers a large file.
+function selectedWhitespace(view: EditorView) {
+  const marks = new RangeSetBuilder<Decoration>()
+  for (const visible of view.visibleRanges) {
+    for (const range of view.state.selection.ranges) {
+      const from = Math.max(visible.from, range.from)
+      const to = Math.min(visible.to, range.to)
+      if (from >= to) continue
+      for (const match of view.state.doc
+        .sliceString(from, to)
+        .matchAll(/[ \t]/g)) {
+        const at = from + match.index
+        marks.add(at, at + 1, match[0] === '\t' ? tabMark : spaceMark)
+      }
+    }
+  }
+  return marks.finish()
+}
+const tabMark = Decoration.mark({ class: 'cm-highlightTab' })
+const spaceMark = Decoration.mark({ class: 'cm-highlightSpace' })
+const selectedSpaces = ViewPlugin.define(
+  (view) => ({
+    decorations: selectedWhitespace(view),
+    update(update: ViewUpdate) {
+      if (update.selectionSet || update.docChanged || update.viewportChanged)
+        this.decorations = selectedWhitespace(update.view)
+    },
+  }),
+  { decorations: (plugin) => plugin.decorations },
+)
+
+export function whitespaceExtension(mode: Whitespace): Extension {
+  switch (mode) {
+    case 'selection':
+      return selectedSpaces
+    case 'trailing':
+      return highlightTrailingWhitespace()
+    case 'all':
+      return highlightWhitespace()
+    case 'none':
+      return []
+  }
+}
+
 /** The indentation of the text: the unit of a level, and the width of a tab. */
-export function indentExtension(indent: Indent): Extension {
+export function indentExtension(indent: Indent, width?: number): Extension {
   return [
-    indentUnit.of(indentUnitText(indent)),
-    EditorState.tabSize.of(tabSize(indent)),
+    indentUnit.of(
+      width && indent.unit === ' ' ? ' '.repeat(width) : indentUnitText(indent),
+    ),
+    EditorState.tabSize.of(width ?? tabSize(indent)),
   ]
 }
 
@@ -433,6 +486,8 @@ export function editorExtensions(
     kit.separator.of(separatorExtension(options.separator ?? '\n')),
     kit.language.of([]),
     kit.indent.of([]),
+    kit.wrap.of([]),
+    kit.whitespace.of([]),
     kit.access.of([]),
     kit.scheme.of(schemeExtension()),
     editorTheme,

@@ -350,6 +350,7 @@ export function sampleLayers(
     'project-vvorkflow': 'bash',
     'project-atlas-api': null,
   }
+  const editors: Record<string, SettingsLayer['editor']> = {}
   const make = (): SettingsLayer[] =>
     [
       ['workspace', 'Workspace vvorkflow'],
@@ -359,6 +360,13 @@ export function sampleLayers(
       id: id!,
       label: label!,
       terminalProfile: profiles[id!] ?? null,
+      editor: editors[id!],
+      setEditor: async (
+        patch: Parameters<NonNullable<SettingsLayer['setEditor']>>[0],
+      ) => {
+        editors[id!] = { ...editors[id!], ...patch }
+        update(make())
+      },
       setTerminalProfile: async (profile: string | null) => {
         profiles[id!] = profile
         window.layerProfiles = { ...profiles }

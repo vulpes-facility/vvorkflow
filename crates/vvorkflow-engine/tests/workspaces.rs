@@ -74,9 +74,54 @@ fn write(place: &Place, file: &Path, projects: &[&Path], profile: Option<&str>) 
             projects: projects.iter().map(|project| text(project)).collect(),
             settings: WorkspaceSettings {
                 terminal_profile: profile.map(str::to_owned),
+                ..WorkspaceSettings::default()
             },
         })
         .unwrap();
+}
+
+#[test]
+fn editor_overrides_round_trip_and_an_invalid_width_cannot_replace_them() {
+    let place = place();
+    let file = place.root.join("editor.vvorkflow-workspace");
+    let settings = WorkspaceSettings {
+        editor_tab_size: Some(8),
+        editor_word_wrap: Some(false),
+        editor_whitespace: Some(vvorkflow_protocol::EditorWhitespace::Selection),
+        terminal_profile: Some("sh".to_owned()),
+    };
+    let mut request = WriteWorkspace {
+        path: text(&file),
+        projects: vec![text(&place.root.join("api"))],
+        expected_version: None,
+        settings: settings.clone(),
+    };
+    let saved = place.engine.write_workspace(request.clone()).unwrap();
+    assert_eq!(open(&place, &file).settings, settings);
+    request.expected_version = saved.version;
+    request.settings.editor_tab_size = Some(9);
+    assert_eq!(
+        place.engine.write_workspace(request).unwrap_err().code,
+        ErrorCode::InvalidArgument
+    );
+    assert_eq!(open(&place, &file).settings, settings);
+}
+
+#[test]
+fn opening_a_workspace_ignores_only_the_invalid_tab_size() {
+    let place = place();
+    let file = place.root.join("editor.vvorkflow-workspace");
+    for width in [0, 9] {
+        let content = json!({
+            "projects": [{"path": "api"}],
+            "settings": {"editorTabSize": width, "editorWordWrap": true, "terminalProfile": "sh"}
+        });
+        std::fs::write(&file, content.to_string()).unwrap();
+        let settings = open(&place, &file).settings;
+        assert_eq!(settings.editor_tab_size, None);
+        assert_eq!(settings.editor_word_wrap, Some(true));
+        assert_eq!(settings.terminal_profile.as_deref(), Some("sh"));
+    }
 }
 
 #[test]
@@ -92,6 +137,7 @@ fn only_one_save_can_replace_the_same_workspace_version() {
             projects: before.projects.clone(),
             settings: WorkspaceSettings {
                 terminal_profile: Some(profile.to_owned()),
+                ..WorkspaceSettings::default()
             },
         })
     };
@@ -228,6 +274,7 @@ fn a_save_keeps_the_entry_of_a_gone_project_as_the_file_has_it() {
             projects: before.projects.clone(),
             settings: WorkspaceSettings {
                 terminal_profile: Some("sh".to_owned()),
+                ..WorkspaceSettings::default()
             },
         })
         .unwrap();
@@ -274,6 +321,7 @@ fn a_remote_client_keeps_a_gone_project_in_the_projects_root() {
         projects: remote.projects.clone(),
         settings: WorkspaceSettings {
             terminal_profile: Some("sh".to_owned()),
+            ..WorkspaceSettings::default()
         },
     };
     place

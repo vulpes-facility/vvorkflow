@@ -37,18 +37,36 @@ export async function editWorkspace(
       if (!projects.includes(edit.remove)) return current
       projects = projects.filter((project) => project !== edit.remove)
     } else {
-      const wanted = edit.settings.terminalProfile ?? null
-      const saved = settings.terminalProfile ?? null
-      if (wanted === saved) return current
-      if (saved !== (before.settings.terminalProfile ?? null))
-        throw new ProfileConflict(
-          'The terminal profile changed to “' +
-            (saved ?? 'App default') +
-            '”. Your choice “' +
-            (wanted ?? 'App default') +
-            '” was not saved.',
-        )
-      settings = { ...settings, terminalProfile: wanted ?? undefined }
+      // The patch contains only the keys that the user changed. An explicit
+      // undefined clears one override. A retry keeps other clients' edits.
+      let changed = false
+      for (const key of Object.keys(
+        edit.settings,
+      ) as (keyof WorkspaceSettings)[]) {
+        const wanted = edit.settings[key] ?? null
+        const saved = settings[key] ?? null
+        if (wanted === saved) continue
+        if (saved !== (before.settings[key] ?? null)) {
+          const names = {
+            terminalProfile: 'terminal profile',
+            editorWordWrap: 'word wrap setting',
+            editorTabSize: 'tab size',
+            editorWhitespace: 'whitespace setting',
+          }
+          throw new ProfileConflict(
+            'The ' +
+              names[key] +
+              ' changed to “' +
+              (saved ?? 'App default') +
+              '”. Your choice “' +
+              (wanted ?? 'App default') +
+              '” was not saved.',
+          )
+        }
+        changed = true
+      }
+      if (!changed) return current
+      settings = { ...settings, ...edit.settings }
     }
     try {
       return await write(current.file, projects, settings, current.version)

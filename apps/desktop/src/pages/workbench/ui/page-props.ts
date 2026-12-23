@@ -17,6 +17,7 @@ import type { MenuBarSource } from '../model/menus'
 import type {
   ExternalTerminalApp,
   SettingsLayer,
+  Settings,
   SettingsRequest,
   SettingsSource,
 } from '../model/settings'
@@ -251,6 +252,7 @@ type PanelProps = Pick<
  */
 export const PageProps = createContext<
   | (PanelProps & {
+      appearance?: Settings
       terminalScreenReader: boolean
       /** What the file links of the terminals do in the workspace. */
       terminalFiles?: TerminalFileHost

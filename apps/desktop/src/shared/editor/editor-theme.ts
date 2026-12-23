@@ -20,9 +20,20 @@ const base = EditorView.theme({
     outlineOffset: 'calc(var(--vv-focus-w) * -1)',
   },
   '.cm-scroller': {
-    fontFamily: 'var(--vv-font-mono)',
+    fontFamily: 'var(--vv-editor-font-family, var(--vv-font-mono))',
     lineHeight: 'var(--vv-editor-line-height)',
   },
+  '.cm-highlightSpace': {
+    backgroundImage:
+      'radial-gradient(circle at center, var(--muted-foreground) 20%, transparent 0)',
+    backgroundSize: '1ch',
+    backgroundRepeat: 'repeat-x',
+  },
+  '.cm-highlightTab': {
+    backgroundImage: 'none',
+    textDecoration: 'underline dotted var(--muted-foreground)',
+  },
+  '.cm-trailingSpace': { backgroundColor: 'var(--editor-match)' },
   '.cm-content': {
     caretColor: 'var(--foreground)',
     padding: 'var(--vv-space-1) 0',

@@ -152,6 +152,46 @@ describe('workspace edits on two clients', () => {
       '2',
     )
   })
+  it('writes only the changed editor fields and preserves a concurrent profile', async () => {
+    const write = save()
+    await editWorkspace(
+      base,
+      { settings: { editorWordWrap: false, editorTabSize: 4 } },
+      read,
+      write,
+    )
+    expect(write).toHaveBeenLastCalledWith(
+      '/a',
+      latest.projects,
+      { ...latest.settings, editorWordWrap: false, editorTabSize: 4 },
+      '2',
+    )
+    const clear = vi.fn().mockResolvedValue(latest)
+    await editWorkspace(
+      { ...latest, settings: { ...latest.settings, editorWordWrap: true } },
+      { settings: { editorWordWrap: undefined } },
+      read,
+      clear,
+    )
+    expect(clear).toHaveBeenCalledWith(
+      '/a',
+      latest.projects,
+      { terminalProfile: 'bash', editorWordWrap: undefined },
+      '2',
+    )
+  })
+  it('refuses to overwrite a concurrent change to the same tab size', async () => {
+    const write = save()
+    await expect(
+      editWorkspace(
+        base,
+        { settings: { editorTabSize: 2 } },
+        async () => ({ ...latest, settings: { editorTabSize: 8 } }),
+        write,
+      ),
+    ).rejects.toThrow(/tab size.*8.*2/)
+    expect(write).toHaveBeenCalledOnce()
+  })
   it('retains both conflicting profile choices and retries only on request', async () => {
     const write = save()
     const edit = { settings: { terminalProfile: 'zsh' } }
@@ -186,6 +226,12 @@ describe('filtered remote workspaces', () => {
       sameDefinition(before, {
         ...before,
         projects: [...before.projects, '/three'],
+      }),
+    ).toBe(false)
+    expect(
+      sameDefinition(before, {
+        ...before,
+        settings: { editorWordWrap: false },
       }),
     ).toBe(false)
     const next = { ...before, settings: { terminalProfile: 'sh' } }

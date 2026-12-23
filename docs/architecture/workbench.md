@@ -187,8 +187,8 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
    A press on a tab gives the focus to its content in the event of the press, and a webview starts no HTML5 drag after a focus that moves in that event, in Chromium and in WebKit.\
    A drag of pointer events needs no drop handler of the system, so the drop handler of Tauri stays for the files that the user drags from the system into the window, until a feature takes their paths from its `DragDropEvent`.
 7. The order after a move or a drag goes to the state of the workspace, as each other change of the tabs ([Workspaces](workspaces.md#workspaces)).
-8. A file that the user opens with a single click in the Explorer, with a click on a match of the Search, or with Enter in the Explorer, in the Search or in Quick Open, opens in the preview tab of the active group, as in VS Code.\
-   Enter is the click of the keyboard, so it opens a preview tab too.\
+8. A single click on a file in the Explorer or on a match in Search opens a preview tab in the active group.\
+   The keyboard does the same with Enter in Search and Quick Open, and with Cmd+Down on macOS or Enter on Windows and Linux in the Explorer.\
    A preview tab has an italic title, its name ends with `, preview` for assistive technology, and its tooltip says **Preview**.\
    A group has at most one preview tab.
 9. The next file that opens in preview takes the place of the preview tab of its group, at the same place in the tab strip.\
@@ -543,6 +543,14 @@ A peer engine and a remote client never reach them.
    | ----------------------------------- | ----------------------- | --------------------------------------------------------------------------------- |
    | Color theme: System, Light, or Dark | App                     | System                                                                            |
    | Preview tabs ([Tabs](#tabs))        | App                     | On                                                                                |
+   | Editor and terminal font families   | App                     | The monospace font of the app                                                     |
+   | Editor and terminal font sizes      | App                     | 13 pixels each                                                                    |
+   | Editor and terminal line heights    | App                     | 1.5385 and 1.2 times the font size, respectively                                  |
+   | Word wrap                           | App, workspace, project | Off                                                                               |
+   | Tab size                            | App, workspace, project | Detect the indentation of the file                                                |
+   | Show whitespace                     | App, workspace, project | None                                                                              |
+   | Terminal scrollback                 | App                     | 5000 lines                                                                        |
+   | Terminal cursor style               | App                     | A steady block                                                                    |
    | File associations                   | App                     | Built-in language detection                                                       |
    | Stop the local engine when idle     | App                     | Off                                                                               |
    | Screen reader mode of the terminals | App                     | Off                                                                               |
@@ -552,6 +560,10 @@ A peer engine and a remote client never reach them.
    | Hotkeys                             | App                     | Built-in shortcuts for the platform                                               |
 
    A change applies at once, and stays after a new start.
+   The editor can mark the whitespace in the selection, the trailing whitespace or all spaces and tabs.
+   A tab width of 1 to 8 columns keeps the choice of tabs or spaces of the file.
+   A running terminal keeps its session when its appearance changes.
+   A smaller scrollback limit can discard older lines.
 
 7. Unless the user selects a profile when opening a terminal, the app checks the project of the folder, the current workspace, and the app in that order.\
    The terminal uses the first profile that the engine has, or the default profile of the engine if none is available.

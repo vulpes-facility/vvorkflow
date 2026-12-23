@@ -1,3 +1,4 @@
+import { useEditorSettings } from './use-editor-settings'
 import { historyField } from '@codemirror/commands'
 import {
   getSearchQuery,
@@ -36,6 +37,7 @@ import {
   createKit,
   editorExtensions,
   indentExtension,
+  whitespaceExtension,
   loadLanguage,
   platformEffects,
   schemeExtension,
@@ -100,6 +102,8 @@ function layoutFor(width: number): Layout {
  * - The text follows the same contract as `CodeEditor`: a new `text` never discards unsaved edits.
  */
 export function DiffEditor({
+  location,
+  settingsTree,
   path,
   text,
   version,
@@ -116,6 +120,9 @@ export function DiffEditor({
   const split = useRef(50)
   const paneId = useId()
   const initialMemory = useRef(memory)
+  const { wordWrap, tabSize, whitespace } = useEditorSettings(
+    settingsTree ?? location?.worktree,
+  )
   const host = useRef<HTMLDivElement>(null)
   const area = useRef<HTMLDivElement>(null)
   const hint = useId()
@@ -292,14 +299,6 @@ export function DiffEditor({
     const views = [made.main, made.original].filter(
       (view): view is EditorView => view !== undefined,
     )
-    for (const view of views) {
-      view.dispatch({
-        effects: parts.indent.reconfigure(
-          indentExtension(detectIndent(first.text)),
-        ),
-      })
-    }
-
     if (kept) {
       // The search panel, and then the focus, in the new layout. React does
       // not allow a synchronous render inside an effect, and the panel needs
@@ -418,10 +417,21 @@ export function DiffEditor({
     applied.current = version
     const next = latest.current.text
     session.current.applyDisk(made.main, next, version)
-    const indent = indentExtension(detectIndent(next))
-    for (const view of [made.main, made.original])
-      view?.dispatch({ effects: kit.current.indent.reconfigure(indent) })
   }, [version, layout])
+
+  useEffect(() => {
+    const indent = indentExtension(detectIndent(latest.current.text), tabSize)
+    const made = handle.current
+    if (!made) return
+    for (const current of [made.main, made.original])
+      current?.dispatch({
+        effects: [
+          kit.current.indent.reconfigure(indent),
+          kit.current.wrap.reconfigure(wordWrap ? EditorView.lineWrapping : []),
+          kit.current.whitespace.reconfigure(whitespaceExtension(whitespace)),
+        ],
+      })
+  }, [version, tabSize, wordWrap, whitespace, layout])
 
   // A new original replaces the left side, and never touches the edits.
   useEffect(() => {
