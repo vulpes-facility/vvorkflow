@@ -1,4 +1,8 @@
-import { openSearchPanel, setSearchQuery } from '@codemirror/search'
+import {
+  getSearchQuery,
+  openSearchPanel,
+  setSearchQuery,
+} from '@codemirror/search'
 import type { EditorView, Panel } from '@codemirror/view'
 import { createElement } from 'react'
 import { flushSync } from 'react-dom'
@@ -9,6 +13,46 @@ import { SearchPanelView } from './search-panel-view'
 
 /** The views that open their search panel without the focus. */
 const quiet = new WeakSet<EditorView>()
+
+/** The open search panel of a view: whether its replace row shows. */
+interface PanelHandle {
+  replaceOpen: () => boolean
+  showReplace: (open: boolean) => void
+  field: (name: 'search' | 'replace') => HTMLInputElement | null
+}
+const panels = new WeakMap<EditorView, PanelHandle>()
+
+/** Whether the search panel of a view is open with its replace row. */
+export const replaceOpen = (view: EditorView) =>
+  panels.get(view)?.replaceOpen() ?? false
+
+/**
+ * Shows or hides the replace row of the open search panel of a view, with no
+ * change of the focus, as for a panel that comes back after a rebuild.
+ */
+export function showReplace(view: EditorView, open: boolean) {
+  panels.get(view)?.showReplace(open)
+}
+
+/**
+ * Opens the search panel with its replace row (the command Replace), or
+ * shows the row of the open panel. A query takes the focus to the replace
+ * field, and with no query the find field keeps it. A read-only editor has
+ * no replace row.
+ */
+export function openReplacePanel(view: EditorView): boolean {
+  if (view.state.readOnly) return false
+  openSearchPanel(view)
+  const panel = panels.get(view)
+  if (!panel) return false
+  panel.showReplace(true)
+  const field = panel.field(
+    getSearchQuery(view.state).search ? 'replace' : 'search',
+  )
+  field?.focus()
+  field?.select()
+  return true
+}
 
 /**
  * Opens the search panel and does not give it the focus, for a panel that
@@ -35,6 +79,7 @@ export function createSearchPanel(platform: Platform) {
     dom.className = 'cm-vv-search'
     const root = createRoot(dom)
     let destroyed = false
+    let replace = false
     const render = () => {
       if (destroyed) return
       const { from, to } = view.state.selection.main
@@ -43,9 +88,24 @@ export function createSearchPanel(platform: Platform) {
           view,
           platform,
           count: counter.count(from, to),
+          replaceOpen: replace,
+          onReplaceOpen: (open: boolean) => {
+            replace = open
+            render()
+          },
         }),
       )
     }
+    const handle: PanelHandle = {
+      replaceOpen: () => replace && !view.state.readOnly,
+      showReplace(open) {
+        replace = open
+        // The row exists when the caller gives it the focus.
+        flushSync(render)
+      },
+      field: (name) => dom.querySelector(`input[name="${name}"]`),
+    }
+    panels.set(view, handle)
     const counter = new MatchCounter(render)
     counter.update(view.state)
     // The first render is synchronous, so that the field exists when the
@@ -86,6 +146,7 @@ export function createSearchPanel(platform: Platform) {
       },
       destroy() {
         destroyed = true
+        if (panels.get(view) === handle) panels.delete(view)
         counter.destroy()
         // Unmount after the current update, as React asks of a root that is in use.
         queueMicrotask(() => root.unmount())

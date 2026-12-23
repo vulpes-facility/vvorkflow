@@ -5,6 +5,7 @@ import { ErrorMark, IconButton, Input } from '@/shared/ui'
 import { commandKey } from '../../model/command-input'
 import {
   assignable,
+  bindings,
   chord,
   conflict,
   keysOf,
@@ -167,11 +168,18 @@ function HotkeyRow({
               )
                 return
               const next = chord(event.nativeEvent, platform)
-              if (!next || !recordable(next)) {
+              const editor = bindings[id]?.editor === true
+              if (!next || !recordable(next, editor)) {
                 report(
-                  platform === 'macos'
-                    ? 'Use Ctrl or Command with a letter, number or comma.'
-                    : 'Use Ctrl with a letter, number or comma.',
+                  `Use ${
+                    platform === 'macos'
+                      ? editor
+                        ? 'Ctrl, Command or Option'
+                        : 'Ctrl or Command'
+                      : editor
+                        ? 'Ctrl or Alt'
+                        : 'Ctrl'
+                  } with a letter, number or comma.`,
                 )
                 return
               }

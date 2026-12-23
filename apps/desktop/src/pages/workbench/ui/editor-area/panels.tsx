@@ -9,6 +9,7 @@ import { isDocument } from '../../model/documents'
 import { DocumentFile } from '../file/document-file'
 import { mediaKind } from '../../model/media'
 import { InstructionFile } from '../agents/user-instructions'
+import { TabWordWrap } from '../editor/use-editor-settings'
 import { BrowserView } from '../browser/browser-view'
 import { FileView } from '../file/file-view'
 import { MarkdownFile } from '../file/markdown-file'
@@ -121,7 +122,16 @@ export function TerminalPanel({
   ) : null
 }
 
-export function FilePanel({
+/** A file, a diff or a review in a tab, with the word wrap of the tab. */
+export function FilePanel(panel: IDockviewPanelProps<EditorTabParams>) {
+  return (
+    <TabWordWrap value={panel.params.wordWrap}>
+      <FileContent {...panel} />
+    </TabWordWrap>
+  )
+}
+
+function FileContent({
   api,
   containerApi,
   params,

@@ -80,13 +80,20 @@ export function MenuBar({ menus, platform, onCommand }: MenuBarProps) {
         event.key === 'Alt' && plain(event) && !!keyOwner(event, platform)
       if (event.key === 'F10' && !event.altKey && plain(event)) act(event)
     }
+    // Each other key ends Alt alone, also a key that its handler stops before
+    // it reaches the window, such as Alt+Z in the editor.
+    const other = (event: KeyboardEvent) => {
+      if (event.key !== 'Alt') altAlone = false
+    }
     const up = (event: KeyboardEvent) => {
       if (event.key === 'Alt' && altAlone && plain(event)) act(event)
       altAlone = false
     }
+    window.addEventListener('keydown', other, true)
     window.addEventListener('keydown', down)
     window.addEventListener('keyup', up)
     return () => {
+      window.removeEventListener('keydown', other, true)
       window.removeEventListener('keydown', down)
       window.removeEventListener('keyup', up)
     }

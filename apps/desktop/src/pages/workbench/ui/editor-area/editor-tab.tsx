@@ -86,6 +86,11 @@ export interface EditorTabParams {
   preview?: boolean
   /** Whether the tab is pinned at the start of its group (`togglePin`). */
   pinned?: boolean
+  /**
+   * The word wrap of the editor of the tab (Toggle word wrap), in the place
+   * of the setting; none follows the setting. The workspace does not keep it.
+   */
+  wordWrap?: boolean
 }
 
 /**

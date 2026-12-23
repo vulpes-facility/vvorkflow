@@ -330,6 +330,52 @@ describe.each(Object.entries(layouts))('the layout %s', (_, layout) => {
   })
 })
 
+describe('Alt alone with a key', () => {
+  it('is the printed letter on each layout, as Ctrl and Command are', () => {
+    for (const [name, layout] of Object.entries(layouts))
+      for (const os of platforms) {
+        expect(chord(keydown(layout.z!, { altKey: true }), os), name).toBe(
+          'alt+z',
+        )
+        // Not an AltGr text: on Windows AltGr comes as Ctrl+Alt.
+        expect(
+          chord(keydown(layout.z!, { altKey: true, ctrlKey: true }), os),
+          name,
+        ).toBe(
+          os === 'windows' && !ascii(layout.z!.key)
+            ? undefined
+            : normalize('ctrl+alt+z', os),
+        )
+      }
+    // On German QWERTZ and French AZERTY, Z is not at the US position of Z.
+    expect(layouts.German!.z!.code).toBe('KeyY')
+    expect(layouts['French AZERTY']!.z!.code).toBe('KeyW')
+  })
+
+  it('is no key with AltGr, or in an IME composition', () => {
+    for (const os of platforms) {
+      expect(
+        chord(
+          keydown(layouts.German!.z!, { altKey: true }, { altGraph: true }),
+          os,
+        ),
+      ).toBeUndefined()
+      for (const extra of [{ isComposing: true }, { keyCode: 229 }])
+        expect(
+          chord(keydown(layouts.Korean!.z!, { altKey: true }, extra), os),
+        ).toBeUndefined()
+    }
+  })
+
+  it('stays with the program in a terminal on Windows and Linux', () => {
+    for (const layout of [layouts['English (US)']!, layouts.Korean!])
+      for (const os of ['windows', 'linux'] as const)
+        expect(
+          terminalKeyTarget(keydown(layout.z!, { altKey: true }), os),
+        ).toBe('terminal')
+  })
+})
+
 describe('the keys of an IME composition (Korean)', () => {
   const korean = layouts.Korean!
   const composing = [
