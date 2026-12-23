@@ -5,6 +5,7 @@ import {
   CaseSensitive,
   ChevronRight,
   Regex,
+  Replace,
   WholeWord,
   Search,
   ReplaceAll,
@@ -35,6 +36,9 @@ import {
   replaceResults,
   type ReplaceMatches,
   eachPage,
+  nextAfterReplace,
+  seedQuery,
+  withFileMatches,
   withPage,
   type SearchFile,
   type SearchMatch,
@@ -45,9 +49,23 @@ import {
 const fieldClass =
   'min-h-8 max-h-24 min-w-0 flex-1 field-sizing-content resize-none rounded-md border border-input bg-editor py-1.5 pr-8 pl-2 text-ui text-foreground placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring aria-invalid:border-destructive'
 
+/**
+ * A request of a command to the Search view: show it with the selection of
+ * the editor as the query, with Replace open, or with no results.
+ */
+export interface SearchRequest {
+  at: number
+  /** The selection of the editor of the active tab. */
+  selection?: string
+  replace?: boolean
+  clear?: boolean
+}
+
 interface SearchViewProps {
   findInFolder?: { root: string; folder: string; at: number }
   onScopeApplied?: () => void
+  request?: SearchRequest
+  onRequestApplied?: () => void
   replace?: ReplaceMatches
   dirty: (worktree: string, path: string) => boolean
   initial?: SearchOptions & { query: string; root?: string }
@@ -92,6 +110,8 @@ export function SearchView({
   onOpenMatch,
   findInFolder,
   onScopeApplied,
+  request,
+  onRequestApplied,
   initial,
 }: SearchViewProps) {
   const journal = useContext(JournalContext)
@@ -117,9 +137,17 @@ export function SearchView({
   const [filters, setFilters] = useState(filterCount > 0)
   const [replacing, setReplacing] = useState(false)
   const replaceField = useRef<HTMLTextAreaElement>(null)
+  // The field that gets the focus after the render that shows it: each ask
+  // is a new object.
+  const [focusAsk, setFocusAsk] = useState<{ field: 'query' | 'replace' }>()
+  const setFocusField = (name: 'query' | 'replace') =>
+    setFocusAsk({ field: name })
   useEffect(() => {
-    if (replacing) replaceField.current?.focus()
-  }, [replacing])
+    if (!focusAsk) return
+    const target = focusAsk.field === 'replace' ? replaceField : field
+    target.current?.focus()
+    target.current?.select()
+  }, [focusAsk])
   const [replacement, setReplacement] = useState('')
   const [confirm, setConfirm] = useState(false)
   const [pending, setPending] = useState(false)
@@ -210,8 +238,45 @@ export function SearchView({
       journal.searched({ query, ...options, root })
     }
   }, [journal, query, options, root])
-  // A folder request selects the saved query instead of running it.
-  const [restoreQuery] = useState(!findInFolder)
+  // A command shows the view with the selection of the editor as the query,
+  // which runs at once, or with no results; the filters stay.
+  const applyRequest = useEffectEvent(() => {
+    if (!request) return
+    onRequestApplied?.()
+    if (request.clear) {
+      reset()
+      setQuery('')
+      setTruncated(false)
+      setCollapsed(new Set())
+      setActive(undefined)
+      setFocusField('query')
+      return
+    }
+    if (request.replace && replace) setReplacing(true)
+    const seed = seedQuery(request.selection ?? '', options.regex)
+    if (seed !== undefined) {
+      setReport(undefined)
+      setQuery(seed)
+      void start(seed, options)
+    }
+    setFocusField(
+      request.replace && replace && (seed ?? query) ? 'replace' : 'query',
+    )
+  })
+  useEffect(() => {
+    if (request?.at === undefined) return
+    // Wait for the menu or the palette to release the focus.
+    let active = true
+    queueMicrotask(() => {
+      if (active) applyRequest()
+    })
+    return () => {
+      active = false
+    }
+  }, [request?.at])
+
+  // A folder or a command request takes the place of the saved query.
+  const [restoreQuery] = useState(!findInFolder && !request)
   const restore = useEffectEvent(() => {
     if (restoreQuery && query) void start(query, options)
   })
@@ -292,6 +357,53 @@ export function SearchView({
     setReport(result)
     void start(query, options)
   }
+  // Replaces one match, with no confirmation, and keeps the focus on the
+  // match or the file after it (docs/architecture/tools.md, "Search").
+  async function replaceOne(file: SearchFile, index: number) {
+    // While pages still come, the files of this render are not the last ones.
+    if (!replace || pending || state === 'searching') return
+    const { worktree, path, matches } = file
+    if (dirty(worktree, path)) {
+      setReport({
+        changed: 0,
+        errors: [{ worktree, path, message: 'Unsaved edits.' }],
+      })
+      return
+    }
+    const token = run.current
+    setPending(true)
+    // The answer of a stale search changes nothing.
+    const settle = (result: Awaited<ReturnType<typeof replaceResults>>) => {
+      if (run.current !== token) return false
+      setPending(false)
+      setReport(result)
+      return true
+    }
+    let answer
+    try {
+      answer = await replace({
+        search: { ...options, query, worktree },
+        path,
+        replacement,
+        count: matches.length,
+        expected: matches[0]!.version,
+        index,
+      })
+    } catch (thrown) {
+      settle({
+        changed: 0,
+        errors: [{ worktree, path, message: errorText(thrown) }],
+      })
+      return
+    }
+    if (!settle({ changed: 1, errors: [] })) return
+    const next = withFileMatches(files, worktree, path, answer.matches)
+    setFiles(next)
+    const after = nextAfterReplace(next, files.indexOf(file), file, index)
+    if (!after) setFocusField('query')
+    else if (after.match === undefined) focus(fileId(after.file))
+    else focus(`${fileId(after.file)}\0${after.match}`)
+  }
   const several = worktrees.length > 1
   const nameOf = (path: string) =>
     worktrees.find((worktree) => worktree.path === path)?.name ?? path
@@ -311,7 +423,12 @@ export function SearchView({
     setCollapsed(next)
   }
   const onKeyDown = (event: KeyboardEvent<HTMLUListElement>) => {
-    if (!localKey(event.nativeEvent)) return
+    // The Replace button of a row keeps its keys.
+    if (
+      !localKey(event.nativeEvent) ||
+      (event.target as Element).closest('button')
+    )
+      return
     const index = rows.findIndex((row) => row.id === tabStop)
     const row = rows[index]
     if (!row) return
@@ -349,7 +466,10 @@ export function SearchView({
 
   return (
     // The column can be narrower than a long preview, which then truncates.
-    <div className="grid grid-cols-[minmax(0,1fr)] content-start gap-2 px-3 py-2">
+    <div
+      data-search-view
+      className="grid grid-cols-[minmax(0,1fr)] content-start gap-2 px-3 py-2"
+    >
       <div className="grid min-w-0 gap-1">
         <div className="relative flex min-w-0">
           <textarea
@@ -445,7 +565,10 @@ export function SearchView({
                 size="xs"
                 variant="ghost"
                 aria-expanded={replacing}
-                onClick={() => setReplacing(!replacing)}
+                onClick={() => {
+                  setReplacing(!replacing)
+                  if (!replacing) setFocusField('replace')
+                }}
                 className="gap-0.5 px-0.5 text-muted-foreground aria-expanded:text-foreground"
               >
                 <ChevronRight
@@ -583,7 +706,7 @@ export function SearchView({
       {report && (
         <div role="status" className="grid min-w-0 gap-2 text-xs wrap-anywhere">
           <div className="flex flex-wrap gap-x-3 tabular-nums">
-            <span>Replaced {report.changed} matches.</span>
+            <span>Replaced {counted(report.changed, 'match', 'matches')}.</span>
             {report.errors.length > 0 && (
               <span>Skipped {report.errors.length}.</span>
             )}
@@ -715,6 +838,7 @@ export function SearchView({
             }
             const { match } = row
             const { preview, start, length } = match
+            const index = row.position - 1
             // Truncate the start of a long prefix. A nonbreaking space at its
             // end keeps the gap next to the match in the right-to-left box.
             const lead = preview.slice(0, start).trimStart()
@@ -754,6 +878,21 @@ export function SearchView({
                     {preview.slice(start + length)}
                   </span>
                 </span>
+                {replacing && replace && (
+                  // The button of the tab stop is the next tab stop.
+                  <IconButton
+                    icon={Replace}
+                    label="Replace"
+                    className="shrink-0"
+                    tabIndex={row.id === tabStop ? 0 : -1}
+                    disabled={pending || state === 'searching'}
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      void replaceOne(row.file, index)
+                    }}
+                    onDoubleClick={(event) => event.stopPropagation()}
+                  />
+                )}
               </li>
             )
           })}

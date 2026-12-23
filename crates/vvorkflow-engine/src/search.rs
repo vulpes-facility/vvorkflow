@@ -381,7 +381,9 @@ pub fn find(
 }
 
 /// Search uses the LF offsets of the editor. Copy untouched bytes from the
-/// original so that even mixed line endings survive a replacement.
+/// original so that even mixed line endings survive a replacement. With an
+/// `index`, only that match changes, and the others still count, so that a
+/// file whose matches changed is refused.
 pub fn replace(
     edit: &vvorkflow_protocol::ReplaceMatches,
     original: &str,
@@ -396,6 +398,9 @@ pub fn replace(
         || replacement.len() > FILE_LIMIT
     {
         return Err(too_large());
+    }
+    if edit.index.is_some_and(|index| index >= edit.count) {
+        return Err(invalid("The match is not in the results.".into()));
     }
     let crlf = original.contains("\r\n");
     let mut breaks = original.match_indices("\r\n").map(|(at, _)| at).peekable();
@@ -420,25 +425,32 @@ pub fn replace(
         if count > edit.count {
             break;
         }
-        result.push_str(&original[last..raw(m.start())]);
-        last = raw(m.end());
-        let mut expanded = String::new();
-        let value = if edit.search.regex {
-            if refs.saturating_mul(m.len()) > crate::TEXT_LIMIT {
+        if edit.index.is_none_or(|index| index + 1 == count) {
+            result.push_str(&original[last..raw(m.start())]);
+            last = raw(m.end());
+            let mut expanded = String::new();
+            let value = if edit.search.regex {
+                if refs.saturating_mul(m.len()) > crate::TEXT_LIMIT {
+                    return Err(too_large());
+                }
+                captures.expand(replacement, &mut expanded);
+                &expanded
+            } else {
+                replacement
+            };
+            if crlf {
+                result.push_str(&value.replace('\n', "\r\n"));
+            } else {
+                result.push_str(value);
+            }
+            if result.len() > crate::TEXT_LIMIT {
                 return Err(too_large());
             }
-            captures.expand(replacement, &mut expanded);
-            &expanded
-        } else {
-            replacement
-        };
-        if crlf {
-            result.push_str(&value.replace('\n', "\r\n"));
-        } else {
-            result.push_str(value);
         }
-        if result.len() > crate::TEXT_LIMIT {
-            return Err(too_large());
+        // One match needs the matches of the search only up to its count,
+        // which stops at the limit of the matches; all of them need each one.
+        if edit.index.is_some() && count == edit.count {
+            break;
         }
     }
     if count != edit.count {

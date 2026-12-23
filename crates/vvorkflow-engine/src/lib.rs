@@ -39,8 +39,8 @@ use vvorkflow_protocol::{
     EngineError, EntryKind, ErrorCode, FileRange, FileText, FileVersion, Hello, ListDirectory,
     ListProfiles, ListProjects, ListSessions, MAX_OFFSET, MAX_RANGE, OpenFolder, PROTOCOL_VERSION,
     Project, ReadFile, ReadRange, ReadStatus, RenameEntry, Repository, Request, ResolveEntry,
-    ResolvedEntry, Response, SearchMatch, SearchText, SessionInfo, SessionRef, ShowFile,
-    TerminalProfile, Welcome, Worktree, WorktreeRef, WriteFile,
+    ResolvedEntry, Response, SearchMatch, SearchResult, SearchText, SessionInfo, SessionRef,
+    ShowFile, TerminalProfile, Welcome, Worktree, WorktreeRef, WriteFile,
 };
 
 pub use files::TEXT_LIMIT;
@@ -529,7 +529,7 @@ impl Engine {
             Request::WriteFile(write) => Response::Version(self.write_file(write)?),
             Request::ShowFile(show) => Response::Text(self.show_file(show)?),
             Request::ReadRange(read) => Response::Range(self.read_range(read)?),
-            Request::ReplaceMatches(edit) => Response::Version(self.replace_matches(edit)?),
+            Request::ReplaceMatches(edit) => Response::Search(self.replace_matches(edit)?),
             Request::CreateDirectory(create) => {
                 self.create_directory(create)?;
                 Response::Done(Done {})
@@ -1256,10 +1256,13 @@ impl Engine {
         Ok(full || stopped)
     }
 
+    /// Replaces the matches of a search in one file, or one of them, and
+    /// answers the matches of the written text, which the engine finds in
+    /// memory with no new walk of the worktree.
     pub fn replace_matches(
         &self,
         edit: vvorkflow_protocol::ReplaceMatches,
-    ) -> Result<FileVersion, EngineError> {
+    ) -> Result<SearchResult, EngineError> {
         let worktree = &edit.search.worktree;
         if !search::Filter::new(&edit.search)?.accepts(&edit.path) {
             return Err(error(
@@ -1278,11 +1281,25 @@ impl Engine {
             ));
         }
         let text = search::replace(&edit, &original.text)?;
+        let mut matches = Vec::new();
+        let truncated = search::find(
+            &search::matcher(&edit.search)?,
+            &edit.path,
+            &text,
+            &mut matches,
+            search::MATCH_LIMIT,
+        );
         self.write_file(WriteFile {
             worktree: worktree.clone(),
             path: edit.path,
             text,
             expected: Some(edit.expected),
+        })?;
+        Ok(SearchResult {
+            search: 0,
+            matches,
+            done: true,
+            truncated,
         })
     }
 

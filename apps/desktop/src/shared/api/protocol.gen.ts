@@ -1638,6 +1638,25 @@ export const protocol = z.object({
     .object({
       count: z.number().int().gte(0),
       expected: z.string(),
+      index: z
+        .union([
+          z
+            .number()
+            .int()
+            .gte(0)
+            .describe(
+              'The match to replace, from 0 among the first `count` matches of the\nfile, or none to replace each of them. With an index, the file needs\nat least `count` matches, as a search that stops at its limit finds;\nwithout one, exactly `count`. Since protocol 18.',
+            ),
+          z
+            .null()
+            .describe(
+              'The match to replace, from 0 among the first `count` matches of the\nfile, or none to replace each of them. With an index, the file needs\nat least `count` matches, as a search that stops at its limit finds;\nwithout one, exactly `count`. Since protocol 18.',
+            ),
+        ])
+        .describe(
+          'The match to replace, from 0 among the first `count` matches of the\nfile, or none to replace each of them. With an index, the file needs\nat least `count` matches, as a search that stops at its limit finds;\nwithout one, exactly `count`. Since protocol 18.',
+        )
+        .optional(),
       path: z.string(),
       replacement: z.string(),
       search: z
@@ -2646,44 +2665,67 @@ export const protocol = z.object({
           .describe(
             'Answers the best files of the worktrees for the text of Quick Open, a\n[`FileMatches`], and stops the list before it on the connection.',
           ),
-        z.object({
-          method: z.literal('search.replace'),
-          params: z
-            .object({
-              count: z.number().int().gte(0),
-              expected: z.string(),
-              path: z.string(),
-              replacement: z.string(),
-              search: z
-                .object({
-                  exclude: z.string().default(''),
-                  folder: z.string().default(''),
-                  include: z.string().default(''),
-                  includeIgnored: z.boolean().default(false),
-                  matchCase: z
-                    .boolean()
-                    .describe('Whether the letter case counts.'),
-                  query: z.string().describe('1 to 1,000 characters.'),
-                  regex: z
-                    .boolean()
-                    .describe(
-                      'Whether the query is a regular expression of the Rust crate `regex`.',
-                    ),
-                  wholeWord: z
-                    .boolean()
-                    .describe('Whether a match is a whole word.'),
-                  worktree: z
-                    .string()
-                    .describe(
-                      'The absolute path of the worktree, as `folder.open` answered it.',
-                    ),
-                })
-                .describe(
-                  'Finds text in the selected files of one open worktree.',
-                ),
-            })
-            .describe('Confirmed matches in a single snapshot of a file.'),
-        }),
+        z
+          .object({
+            method: z.literal('search.replace'),
+            params: z
+              .object({
+                count: z.number().int().gte(0),
+                expected: z.string(),
+                index: z
+                  .union([
+                    z
+                      .number()
+                      .int()
+                      .gte(0)
+                      .describe(
+                        'The match to replace, from 0 among the first `count` matches of the\nfile, or none to replace each of them. With an index, the file needs\nat least `count` matches, as a search that stops at its limit finds;\nwithout one, exactly `count`. Since protocol 18.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'The match to replace, from 0 among the first `count` matches of the\nfile, or none to replace each of them. With an index, the file needs\nat least `count` matches, as a search that stops at its limit finds;\nwithout one, exactly `count`. Since protocol 18.',
+                      ),
+                  ])
+                  .describe(
+                    'The match to replace, from 0 among the first `count` matches of the\nfile, or none to replace each of them. With an index, the file needs\nat least `count` matches, as a search that stops at its limit finds;\nwithout one, exactly `count`. Since protocol 18.',
+                  )
+                  .optional(),
+                path: z.string(),
+                replacement: z.string(),
+                search: z
+                  .object({
+                    exclude: z.string().default(''),
+                    folder: z.string().default(''),
+                    include: z.string().default(''),
+                    includeIgnored: z.boolean().default(false),
+                    matchCase: z
+                      .boolean()
+                      .describe('Whether the letter case counts.'),
+                    query: z.string().describe('1 to 1,000 characters.'),
+                    regex: z
+                      .boolean()
+                      .describe(
+                        'Whether the query is a regular expression of the Rust crate `regex`.',
+                      ),
+                    wholeWord: z
+                      .boolean()
+                      .describe('Whether a match is a whole word.'),
+                    worktree: z
+                      .string()
+                      .describe(
+                        'The absolute path of the worktree, as `folder.open` answered it.',
+                      ),
+                  })
+                  .describe(
+                    'Finds text in the selected files of one open worktree.',
+                  ),
+              })
+              .describe('Confirmed matches in a single snapshot of a file.'),
+          })
+          .describe(
+            'Replaces the matches of a search in one file, or only one of them,\nand answers the matches of the file after the write, a\n[`SearchResult`] (before protocol 18, a [`FileVersion`]).',
+          ),
         z
           .object({
             method: z.literal('workspace.open'),
@@ -3201,7 +3243,7 @@ export const protocol = z.object({
         ),
     })
     .describe(
-      'A page of the matches of a search, in the order of the paths and the\nlines. The matches of a file are on one page.',
+      'A page of the matches of a search, in the order of the paths and the\nlines. The matches of a file are on one page. `search.replace` answers the\nmatches of its file after the write, with the search 0 and `done`.',
     ),
   search_text: z
     .object({

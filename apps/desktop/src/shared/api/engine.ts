@@ -113,7 +113,7 @@ export const methods = {
   'search.files': { params: types.search_files, result: types.file_matches },
   'search.replace': {
     params: types.replace_matches,
-    result: types.file_version,
+    result: types.search_result,
   },
   'search.text': { params: types.search_text, result: types.search_result },
   'search.more': { params: types.search_ref, result: types.search_result },

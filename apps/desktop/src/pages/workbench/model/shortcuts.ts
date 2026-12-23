@@ -56,6 +56,9 @@ export const assignable = {
     platformKeys: { macos: ['cmd+alt+f'], other: ['ctrl+h'] },
     editor: true,
   },
+  // The keys of VS Code: Replace in files opens Search with Replace.
+  'replace-in-files': { name: 'Replace in files', keys: ['mod+shift+h'] },
+  'clear-search-results': { name: 'Clear search results' },
   // The key of VS Code. Alt alone with a letter is a key of the editor only.
   'toggle-word-wrap': {
     name: 'Toggle word wrap',

@@ -37,6 +37,7 @@ const editItems: ItemSource[] = [
   'separator',
   { command: 'find' },
   { command: 'replace' },
+  { command: 'replace-in-files' },
 ]
 
 const fileItems: ItemSource[] = [

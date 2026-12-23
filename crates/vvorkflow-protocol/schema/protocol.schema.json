@@ -2582,6 +2582,15 @@
         "expected": {
           "type": "string"
         },
+        "index": {
+          "description": "The match to replace, from 0 among the first `count` matches of the\nfile, or none to replace each of them. With an index, the file needs\nat least `count` matches, as a search that stops at its limit finds;\nwithout one, exactly `count`. Since protocol 18.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
         "path": {
           "type": "string"
         },
@@ -4209,6 +4218,7 @@
           ]
         },
         {
+          "description": "Replaces the matches of a search in one file, or only one of them,\nand answers the matches of the file after the write, a\n[`SearchResult`] (before protocol 18, a [`FileVersion`]).",
           "type": "object",
           "properties": {
             "method": {
@@ -4226,6 +4236,15 @@
                 },
                 "expected": {
                   "type": "string"
+                },
+                "index": {
+                  "description": "The match to replace, from 0 among the first `count` matches of the\nfile, or none to replace each of them. With an index, the file needs\nat least `count` matches, as a search that stops at its limit finds;\nwithout one, exactly `count`. Since protocol 18.",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "uint32",
+                  "minimum": 0
                 },
                 "path": {
                   "type": "string"
@@ -4945,7 +4964,7 @@
       ]
     },
     "search_result": {
-      "description": "A page of the matches of a search, in the order of the paths and the\nlines. The matches of a file are on one page.",
+      "description": "A page of the matches of a search, in the order of the paths and the\nlines. The matches of a file are on one page. `search.replace` answers the\nmatches of its file after the write, with the search 0 and `done`.",
       "type": "object",
       "properties": {
         "done": {

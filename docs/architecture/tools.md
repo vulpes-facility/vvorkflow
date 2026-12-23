@@ -50,8 +50,23 @@
    Each `search.replace` request replaces the nonempty matches in one file.
    Regex replacements accept capture references such as `$1`.
    Each file is a separate write.
-   A failure leaves successful writes in place and the app reports the skipped files.
-7. Quick Open lists the best files of the open worktrees of the workspace for its text, with one request, `search.files {worktrees, query}`.\
+   A failure leaves successful writes in place and the app reports the skipped files.\
+   Since protocol 18, `search.replace` answers the matches of the file after the write, `{search: 0, matches, done: true, truncated}`, which the engine finds in the written text in memory, with no new walk of the worktree.
+7. While Replace is open, each match has a **Replace** button, which replaces that match with no confirmation: `search.replace` with `index`, the place of the match from 0 among the `count` matches of the file.\
+   The engine replaces only that match and keeps the line endings of the file.\
+   It counts the matches of the file up to `count`, so it refuses the request when the file has fewer matches (`invalidArgument`), and when the version changed (`conflict`).\
+   A file with more matches, after a search that stopped at its limit, still takes the replacement; Replace All needs exactly `count` matches.\
+   While the pages of a search still come, the buttons are not available, because the results still change.\
+   The view takes the matches of the answer in the place of those of the file, and leaves out a file with no match left; this also works when the search stopped at its limit.\
+   The focus goes to the match at the same place in the file, or else to the file that takes its place, or the file before it, or else to the query.\
+   A file with unsaved edits is skipped with **Unsaved edits.**, as in Replace All.\
+   The button is in the tab order only on the row of the tab stop of the tree, after the row.
+8. **Show Search** (`mod+Shift+F`) takes the selection of the editor with the focus, or else of the main editor of the active tab, as the query, as VS Code does (`getSelectionTextFromEditor`), unless the focus is already in the Search view.\
+   A selection of 1 to 1,000 characters, also of more than one line, becomes the query, with its line breaks as LF, and escaped as `regex::escape` escapes it while **Use regular expression** is on, and the search runs at once.\
+   An empty or a longer selection keeps the query, which the view selects with no new search.\
+   **Replace in files** (`mod+Shift+H`, the key of VS Code) does the same and opens Replace; the focus goes to **Replace with** when the query has text, and else to the query.\
+   **Clear search results**, in the header of the view and in the palette, with no default key, stops the search, and clears the query, the results and the report; the filters stay, and the query gets the focus.
+9. Quick Open lists the best files of the open worktrees of the workspace for its text, with one request, `search.files {worktrees, query}`.\
    Its answer is `{files}`: at most 100 files of all the worktrees, the best first, each with `{worktree, path, score}`.\
    The engine ranks each file of the search of each worktree, as rule 3 gives them, with no limit of files.\
    The score is 0 for the name, 1 for the start of the name, 2 for a part of the name, 3 for a part of the path, and 4 and the place after the last letter, in UTF-16 code units, for the letters of the text in order in the path.\

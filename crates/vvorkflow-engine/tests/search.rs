@@ -174,6 +174,59 @@ fn the_search_stops_at_2000_matches() {
 }
 
 #[test]
+fn one_match_of_a_file_past_the_limit_is_replaced_but_not_all_of_them() {
+    let base = tempfile::tempdir().unwrap();
+    let root = base.path().join("many");
+    std::fs::create_dir(&root).unwrap();
+    let file = root.join("a.txt");
+    std::fs::write(&file, "job job\r\n".repeat(1_250)).unwrap();
+    let worktree = root.canonicalize().unwrap().to_string_lossy().into_owned();
+    let engine = Engine::new(&std::env::temp_dir().canonicalize().unwrap()).unwrap();
+    engine
+        .open_folder(OpenFolder {
+            path: worktree.clone(),
+            ..Default::default()
+        })
+        .unwrap();
+    // The search stops at 2,000 of the 2,500 matches of the file.
+    let result = search(&engine, &worktree, "job");
+    assert!(result.truncated);
+    assert_eq!(result.matches.len(), 2_000);
+    let all = vvorkflow_protocol::ReplaceMatches {
+        search: SearchText {
+            worktree: worktree.clone(),
+            query: "job".into(),
+            ..Default::default()
+        },
+        path: "a.txt".into(),
+        replacement: "task".into(),
+        expected: result.matches[0].version.clone(),
+        count: 2_000,
+        index: None,
+    };
+    // All of them need each match of the file.
+    assert_eq!(
+        engine.replace_matches(all.clone()).unwrap_err().code,
+        vvorkflow_protocol::ErrorCode::InvalidArgument
+    );
+    // The last match of the results is the second match of line 1,000.
+    let after = engine
+        .replace_matches(vvorkflow_protocol::ReplaceMatches {
+            index: Some(1_999),
+            ..all
+        })
+        .unwrap();
+    let text = std::fs::read_to_string(&file).unwrap();
+    let lines: Vec<&str> = text.split("\r\n").collect();
+    assert_eq!(lines[998], "job job");
+    assert_eq!(lines[999], "job task");
+    assert_eq!(lines[1_000], "job job");
+    assert_eq!(text.matches("task").count(), 1);
+    assert!(after.truncated);
+    assert_eq!(after.matches.len(), 2_000);
+}
+
+#[test]
 fn filters_and_confirmed_multiline_replacement_keep_other_bytes_and_refuse_stale_files() {
     let base = tempfile::tempdir().unwrap();
     let worktree = folder(base.path(), true);
@@ -211,21 +264,60 @@ fn filters_and_confirmed_multiline_replacement_keep_other_bytes_and_refuse_stale
         (3, 8, 4)
     );
     let edit = vvorkflow_protocol::ReplaceMatches {
-        search,
+        search: search.clone(),
         path: "src/queue.ts".into(),
         replacement: "[$1]".into(),
         expected: result.matches[0].version.clone(),
         count: 2,
+        index: None,
     };
-    engine.replace_matches(edit.clone()).unwrap();
+    let after = engine.replace_matches(edit.clone()).unwrap();
     assert_eq!(
         std::fs::read_to_string(&file).unwrap(),
         "😀 [job]\nrest\r\n[job]\n"
     );
+    assert!(after.matches.is_empty() && after.done && !after.truncated);
     assert_eq!(
         engine.replace_matches(edit).unwrap_err().code,
         vvorkflow_protocol::ErrorCode::Conflict
     );
+
+    // One match: the second of three, with the line endings of the file. The
+    // answer has the matches of the written file, with its version.
+    std::fs::write(&file, "job\r\nnext\njob\nnext\r\njob\nnext\n").unwrap();
+    let result = collect(&engine, &search);
+    assert_eq!(result.matches.len(), 3);
+    let one = vvorkflow_protocol::ReplaceMatches {
+        search: search.clone(),
+        path: "src/queue.ts".into(),
+        replacement: "<$1>".into(),
+        expected: result.matches[0].version.clone(),
+        count: 3,
+        index: Some(1),
+    };
+    let after = engine.replace_matches(one.clone()).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "job\r\nnext\n<job>\r\njob\nnext\n"
+    );
+    assert_eq!(
+        after.matches.iter().map(|m| m.line).collect::<Vec<_>>(),
+        [1, 4]
+    );
+    assert_eq!(after.matches, collect(&engine, &search).matches);
+    // A match out of the results, and results that changed, are refused.
+    for (index, count) in [(Some(2), 2), (Some(0), 3)] {
+        let edit = vvorkflow_protocol::ReplaceMatches {
+            expected: after.matches[0].version.clone(),
+            count,
+            index,
+            ..one.clone()
+        };
+        assert_eq!(
+            engine.replace_matches(edit).unwrap_err().code,
+            vvorkflow_protocol::ErrorCode::InvalidArgument
+        );
+    }
 }
 
 #[test]

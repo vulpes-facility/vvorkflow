@@ -127,11 +127,13 @@ Protocol 17 adds optional `editorWordWrap`, `editorTabSize` and `editorWhitespac
 A missing setting inherits the app value.
 A client MUST greet an engine of protocol 17 with protocol 17.
 
-### Clear terminal
+### Clear terminal and search replacements
 
-Protocol 18 adds [`session.clear`](terminals.md#clear-terminal).
-It takes a session id and answers with an empty object.
-The client and the engine MUST use the same protocol version for `hello`.
+Protocol 18 has two changes, and a client MUST greet an engine of protocol 18 with protocol 18:
+
+1. [`session.clear`](terminals.md#clear-terminal) takes a session id and answers with an empty object.
+2. `search.replace` takes an optional `index`, which replaces only one match of the file, and answers a `SearchResult` with the matches of the written file, in the place of a `FileVersion` ([Search](tools.md#search), rules 6 and 7).\
+   The primary engine does not send `search.replace` to an earlier engine, because an earlier engine takes only the session requests ([Engine versions](engine.md#engine-versions)).
 
 Status: the methods, the version check, `shutdown`, and the envelope with the `id` are done (M3).\
 The events and the binary frames of the engine, the channel of the Tauri IPC with its limit of 1 MiB, and the event `connection.closed` of the app core are done (M4).

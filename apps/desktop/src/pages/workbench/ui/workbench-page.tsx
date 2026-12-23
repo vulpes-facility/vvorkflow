@@ -18,6 +18,7 @@ import {
   GitBranch,
   Laptop,
   Layers,
+  ListX,
   Search,
   Server,
   Settings,
@@ -47,6 +48,7 @@ import {
   EmptyState,
   ErrorMark,
   focusBeforePopups,
+  IconButton,
   ResizableHandle,
   ResizablePanel,
   ResizablePanelGroup,
@@ -110,14 +112,14 @@ import {
 import { Agents, AgentsRefresh } from './agents/agents'
 import { MailView } from './mail/mail-view'
 import { SourceControl } from './source-control/source-control'
-import { SearchView } from './search/search-view'
+import { SearchView, type SearchRequest } from './search/search-view'
 import { focusContent, focusTab } from './editor-area/focus-tab'
 import {
   CommandPalette,
   type PaletteSource,
 } from './command-palette/command-palette'
 import { menusFor, type CommandEntry } from '../model/menus'
-import { mainEditor } from './editor/main-editor'
+import { mainEditor, selectedText } from './editor/main-editor'
 import { showLineHistory } from './editor/line-blame'
 import { currentEngineName, engineName } from '../model/engines'
 import {
@@ -731,6 +733,25 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   )
   // Reopen closed tab asks; `reopenClosedTab` opens the tab.
   const [reopenAsked, setReopenAsked] = useState(0)
+  const explorer = props.explorer
+  const hasTree = Boolean(explorer) && (repositories?.length ?? 0) > 0
+  const searchText = hasTree ? explorer?.searchText : undefined
+  // A command shows Search with the selection of the editor as the query
+  // (docs/architecture/tools.md, "Search"), unless the focus is in Search.
+  const [searchRequest, setSearchRequest] = useState<SearchRequest>()
+  const showSearch = (ask: Omit<SearchRequest, 'at' | 'selection'>) => {
+    const inSearch = document.activeElement?.closest('[data-search-view]')
+    const selection =
+      inSearch || ask.clear
+        ? undefined
+        : selectedText(activePanel?.view.content.element)
+    focusView('search')
+    setSearchRequest((last) => ({
+      ...ask,
+      at: (last?.at ?? 0) + 1,
+      selection,
+    }))
+  }
   const table = [
     ...command('go-to-line', textFile ? inEditor(gotoLine) : undefined),
     ...command(
@@ -813,7 +834,21 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
           () => setTerminalAsked({ session }),
         ),
       ),
-    ...views.flatMap(({ id }) => command(`show-${id}`, () => focusView(id))),
+    ...views.flatMap(({ id }) =>
+      command(`show-${id}`, () =>
+        id === 'search' ? showSearch({}) : focusView(id),
+      ),
+    ),
+    ...command(
+      'replace-in-files',
+      searchText && explorer?.replaceMatches
+        ? () => showSearch({ replace: true })
+        : undefined,
+    ),
+    ...command(
+      'clear-search-results',
+      searchText ? () => showSearch({ clear: true }) : undefined,
+    ),
     ...command('toggle-side-bar', toggleSideBar),
     ...command(
       'engines',
@@ -1317,12 +1352,9 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   }
   const activeView =
     views.find((candidate) => candidate.id === view) ?? views[0]
-  const explorer = props.explorer
-  const hasTree = Boolean(explorer) && (repositories?.length ?? 0) > 0
   const gitTrees = (repositories ?? []).flatMap((repo) =>
     repo.git ? repo.worktrees : [],
   )
-  const searchText = hasTree ? explorer?.searchText : undefined
   // A tree and the search take the focus themselves, so their scroll area is
   // not a second tab stop.
   const contentFocusable = !(
@@ -1592,6 +1624,8 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                 initial={kept?.search}
                 findInFolder={findInFolder}
                 onScopeApplied={() => setFindInFolder(undefined)}
+                request={searchRequest}
+                onRequestApplied={() => setSearchRequest(undefined)}
                 worktrees={(repositories ?? []).flatMap(({ worktrees }) =>
                   worktrees.map(({ path }) => ({
                     path,
@@ -1687,9 +1721,18 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   const menuBar = !menuBarSource && platform !== 'macos' && (
     <MenuBar menus={menus} platform={platform} onCommand={runCommand} />
   )
-  const sideBarActions = view === 'agents' &&
-    props.listAgents &&
-    agentsReady && <AgentsRefresh engine={engine} usage={agentUsage} />
+  const sideBarActions =
+    view === 'agents'
+      ? props.listAgents &&
+        agentsReady && <AgentsRefresh engine={engine} usage={agentUsage} />
+      : view === 'search' &&
+        searchText && (
+          <IconButton
+            icon={ListX}
+            label={commandName('clear-search-results')}
+            onClick={() => showSearch({ clear: true })}
+          />
+        )
   const sideBar = (
     <SideBar
       besideWindowButtons={windowButtons}
