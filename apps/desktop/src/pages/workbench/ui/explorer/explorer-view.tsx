@@ -86,8 +86,8 @@ type Asked =
 
 const nameOf = (path: string) => path.split('/').at(-1) ?? path
 
-/** The id of the row of a folder of a worktree, or of the worktree itself. */
-const folderNodeId = (worktree: string, folder: string) =>
+/** The row of an entry, or of its worktree for an empty path. */
+const placeNodeId = (worktree: string, folder: string) =>
   folder ? entryNodeId(worktree, folder) : worktreeNodeId(worktree)
 
 /** Refuses a name with a separator: the dialogs ask for one name. */
@@ -266,7 +266,7 @@ export function ExplorerView({
           place,
         })),
     copyPath: (place, relative) => {
-      target.current = folderNodeId(place.worktree, place.path)
+      target.current = placeNodeId(place.worktree, place.path)
       paths.copy(
         relative
           ? place.path
@@ -314,7 +314,7 @@ export function ExplorerView({
   }
   /** Shows a folder open, so that its new entry shows. */
   const open = (worktree: string, folder: string) =>
-    setExpanded(new Set([...expanded, folderNodeId(worktree, folder)]))
+    setExpanded(new Set([...expanded, placeNodeId(worktree, folder)]))
 
   async function submit(name: string) {
     if (!asked || asked.kind === 'trash') return
@@ -447,7 +447,7 @@ export function ExplorerView({
           onOpenFile={onOpenFile}
           onSelect={onSelect}
           actions={actions}
-          reveal={reveal && folderNodeId(reveal.worktree, reveal.path)}
+          reveal={reveal && placeNodeId(reveal.worktree, reveal.path)}
           onRevealed={onRevealed}
         />
       </div>

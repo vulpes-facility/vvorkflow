@@ -371,3 +371,27 @@ test('the native Edit menu delivers clipboard events to the focused Explorer row
     'Move scratch.md into apps/desktop',
   )
 })
+
+test('Explorer clipboard keys follow the layout when a letter changes position', async ({
+  page,
+}) => {
+  await page.goto(story('explorer') + '&args=platform:linux')
+  const file = row(page, /^scratch\.md/)
+  const folder = row(page, /^desktop\b/)
+  await file.focus()
+  await file.dispatchEvent('keydown', { key: 'q', code: 'KeyX', ctrlKey: true })
+  await expect(file).not.toHaveAccessibleName(/, cut/)
+  await file.dispatchEvent('keydown', { key: 'x', code: 'KeyB', ctrlKey: true })
+  await expect(file).toHaveAccessibleName(/, cut/)
+  await file.dispatchEvent('keydown', { key: 'c', code: 'KeyI', ctrlKey: true })
+  await expect(file).not.toHaveAccessibleName(/, cut/)
+  await folder.focus()
+  await folder.dispatchEvent('keydown', {
+    key: 'v',
+    code: 'Period',
+    ctrlKey: true,
+  })
+  await expect(page.getByRole('dialog')).toHaveAccessibleName(
+    'Paste scratch.md into apps/desktop',
+  )
+})

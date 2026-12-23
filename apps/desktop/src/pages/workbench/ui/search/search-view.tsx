@@ -102,25 +102,11 @@ export function SearchView({
     regex: initial?.regex ?? false,
     include: initial?.include ?? '',
     exclude: initial?.exclude ?? '',
-    folder: findInFolder?.folder ?? initial?.folder ?? '',
+    folder: initial?.folder ?? '',
     includeIgnored: initial?.includeIgnored ?? false,
   })
-  // Explorer opens a fresh Search view. Apply its scope before a saved
-  // query can run, including an empty folder for the worktree itself.
-  const [root, setRoot] = useState(
-    findInFolder
-      ? worktrees.length > 1
-        ? findInFolder.root
-        : ''
-      : (initial?.root ?? ''),
-  )
+  const [root, setRoot] = useState(initial?.root ?? '')
   const field = useRef<HTMLTextAreaElement>(null)
-  useEffect(() => {
-    if (!findInFolder) return
-    field.current?.focus()
-    field.current?.select()
-    onScopeApplied?.()
-  }, [findInFolder, onScopeApplied])
   const filterCount = [
     root,
     options.folder,
@@ -128,7 +114,7 @@ export function SearchView({
     options.exclude,
     options.includeIgnored,
   ].filter(Boolean).length
-  const [filters, setFilters] = useState(!!findInFolder || filterCount > 0)
+  const [filters, setFilters] = useState(filterCount > 0)
   const [replacing, setReplacing] = useState(false)
   const replaceField = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
@@ -155,6 +141,30 @@ export function SearchView({
     setReport(undefined)
     setFiles([])
   }
+
+  // A request replaces the scope even when Search stays mounted. Invalidate
+  // pending pages before selecting the query for the next search.
+  const applyScope = useEffectEvent(() => {
+    if (!findInFolder) return
+    reset()
+    setRoot(worktrees.length > 1 ? findInFolder.root : '')
+    setOptions((previous) => ({ ...previous, folder: findInFolder.folder }))
+    setFilters(true)
+    field.current?.focus()
+    field.current?.select()
+    onScopeApplied?.()
+  })
+  useEffect(() => {
+    if (findInFolder?.at === undefined) return
+    // Wait for the Explorer menu to release the focus.
+    let active = true
+    queueMicrotask(() => {
+      if (active) applyScope()
+    })
+    return () => {
+      active = false
+    }
+  }, [findInFolder?.at])
 
   async function start(text: string, next: SearchOptions) {
     const current = ++run.current
@@ -200,9 +210,10 @@ export function SearchView({
       journal.searched({ query, ...options, root })
     }
   }, [journal, query, options, root])
-  // A saved query is local to this workspace. Always read fresh results.
+  // A folder request selects the saved query instead of running it.
+  const [restoreQuery] = useState(!findInFolder)
   const restore = useEffectEvent(() => {
-    if (query) void start(query, options)
+    if (restoreQuery && query) void start(query, options)
   })
   useEffect(() => {
     const generation = run

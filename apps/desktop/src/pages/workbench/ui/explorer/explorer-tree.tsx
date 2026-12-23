@@ -1,3 +1,4 @@
+import { shortcutKey } from '../../model/shortcuts'
 import { commandKey, localKey } from '../../model/command-input'
 import {
   ChevronRight,
@@ -276,9 +277,8 @@ export function ExplorerTree({
       ) {
         actions.trash(place)
       } else {
-        const operation = { KeyX: 'cut', KeyC: 'copy', KeyV: 'paste' }[
-          event.code
-        ]
+        const key = shortcutKey(event.nativeEvent, platform)
+        const operation = key && { x: 'cut', c: 'copy', v: 'paste' }[key]
         if (!operation || !transfer(place, operation)) return
       }
       event.preventDefault()
