@@ -417,17 +417,28 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      # The emulator keeps running in the later steps of the job.
+      # The emulator keeps running in the later steps of the job. avdmanager
+      # and the emulator have different default folders for the AVD, so the
+      # step names one for both.
       - name: Start the emulator
         timeout-minutes: 10
         run: |
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd \
             --name check --package "$AVD"
           nohup "$ANDROID_HOME/emulator/emulator" -avd check -port 5554 -no-window \
             -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 \
             > "$RUNNER_TEMP/emulator.log" 2>&1 &
-          adb -s "$SERIAL" wait-for-device
-          until [ "$(adb -s "$SERIAL" shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; do
+          emulator=$!
+          booted() {
+            [ "$(adb -s "$SERIAL" shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')" = 1 ]
+          }
+          until booted; do
+            if ! kill -0 "$emulator" 2> /dev/null; then
+              cat "$RUNNER_TEMP/emulator.log"
+              exit 1
+            fi
             sleep 5
           done
           adb -s "$SERIAL" shell getprop ro.build.version.release_or_codename
