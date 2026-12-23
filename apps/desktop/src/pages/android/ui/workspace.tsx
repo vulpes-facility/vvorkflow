@@ -16,7 +16,7 @@ import {
   type DirectoryEntry,
   type SessionInfo,
 } from '@/shared/api'
-import { pathStatus } from '@/shared/lib'
+import { pathStatus } from '@/shared/git'
 import { Button } from '@/shared/ui'
 import type { Connection } from '../api/computers'
 import { readChanges, statusKey } from '../api/git'

@@ -11,15 +11,14 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { cn, gitStatusLabel, useVirtualRows, type Platform } from '@/shared/lib'
+import { GitStatusMark, gitStatusLabel, gitStatusTint } from '@/shared/git'
+import { cn, useVirtualRows, type Platform } from '@/shared/lib'
 import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuSeparator,
   ContextMenuTrigger,
-  GitStatusMark,
-  gitStatusTint,
 } from '@/shared/ui'
 import {
   canTransfer,

@@ -1,5 +1,6 @@
 import { Minus, Plus, TriangleAlert } from 'lucide-react'
-import { cn, type GitStatus } from '@/shared/lib'
+import { cn } from '@/shared/lib'
+import type { GitStatus } from './git-status'
 
 /** The color token of each git status, for the name and the mark of a file. */
 export const gitStatusTint: Record<GitStatus, string> = {

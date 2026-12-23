@@ -5,9 +5,15 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { Button, GitStatusMark, gitStatusTint } from '@/shared/ui'
+import {
+  GitStatusMark,
+  gitStatusLabel,
+  gitStatusTint,
+  type GitStatus,
+} from '@/shared/git'
+import { Button } from '@/shared/ui'
 import { EngineRequestError } from '@/shared/api'
-import { cn, errorText, gitStatusLabel, type GitStatus } from '@/shared/lib'
+import { cn, errorText } from '@/shared/lib'
 
 export function IconAction({
   label,

@@ -2,8 +2,8 @@ import type { Platform } from '@/shared/lib'
 import type { ChangeSource } from './changes'
 import { displayPath } from './display-path'
 import type { SearchOptions, SearchResult } from './search'
-import { pathStatus, type GitStatus } from '@/shared/lib'
-export { gitStatusNames, pathStatus, type GitStatus } from '@/shared/lib'
+import { pathStatus, type GitStatus } from '@/shared/git'
+export { gitStatusNames, pathStatus, type GitStatus } from '@/shared/git'
 
 /** One worktree of a repository: in vvorkflow, one worktree is one project. */
 export interface ExplorerWorktree {

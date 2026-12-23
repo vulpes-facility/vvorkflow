@@ -30,7 +30,6 @@ export {
 } from './dialog'
 export { EmptyState } from './empty-state'
 export { ErrorMark } from './error-mark'
-export { GitStatusMark, gitStatusTint } from './git-status-mark'
 export { focusBeforePopups } from './final-focus'
 export { IconButton } from './icon-button'
 export { Input } from './input'

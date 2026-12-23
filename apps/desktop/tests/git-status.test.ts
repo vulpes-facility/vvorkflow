@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { pathStatus, type GitStatus } from '../src/shared/lib'
+import { pathStatus, type GitStatus } from '../src/shared/git'
 
 type Changed = { path: string; status: GitStatus }
 

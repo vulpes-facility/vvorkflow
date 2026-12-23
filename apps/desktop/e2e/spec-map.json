@@ -225,7 +225,7 @@
       ]
     },
     {
-      "sources": ["src/shared/ui/git-status-mark.tsx"],
+      "sources": ["src/shared/git/**"],
       "specs": [
         "e2e/android.spec.ts",
         "e2e/explorer-menu.spec.ts",
