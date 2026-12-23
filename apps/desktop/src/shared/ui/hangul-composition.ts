@@ -5,10 +5,9 @@ import { flushComposition } from './terminal-composition'
 const HANGUL = /^[ᄀ-ᇿ㄰-㆏가-힣]+$/
 
 /**
- * Gives xterm.js the composition events of the Korean IME in WebKit (Safari,
- * WKWebView).
+ * Gives xterm.js the composition events of the Korean IME in WebKit.
  *
- * There, the IME fires no composition events. It inserts each new syllable
+ * In WKWebView, the IME fires no composition events. It inserts each new syllable
  * as `insertText`, and edits that syllable in place as
  * `insertReplacementText`; each keydown (keyCode 229) comes after its input.
  * xterm.js sends only the `insertText`, so the program gets the first jamo
@@ -57,8 +56,15 @@ export function bridgeHangulComposition(
   // Before the change, so that xterm.js reads the start of a composition at
   // the end of the textarea.
   function beforeInput(event: InputEvent) {
-    if (event.target !== textarea || native || event.isComposing) return
-    if (event.inputType !== 'insertText' || !event.data) return
+    if (event.target !== textarea || native || !event.data) return
+    // With preedit outside the page, IBus on WebKitGTK can commit
+    // without a compositionstart. Mark the range before the DOM edit
+    // so the native compositionend does not send earlier syllables again.
+    if (event.inputType === 'insertFromComposition') {
+      if (HANGUL.test(event.data) && !composing()) fire('compositionstart')
+      return
+    }
+    if (event.isComposing || event.inputType !== 'insertText') return
     if (HANGUL.test(event.data)) {
       if (composing()) fire('compositionend', text)
       fire('compositionstart')
