@@ -118,6 +118,7 @@ fn main() {
             "pc_forget",
             "pc_drafts",
             "pc_resume",
+            "open_release_page",
             "request",
             "stream",
             "media_base",

@@ -1,3 +1,10 @@
 node_modules/
 /target/
 .turbo/
+
+# Android release signing
+*.jks
+*.keystore
+*.p12
+*.pfx
+keystore.properties

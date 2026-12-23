@@ -10,6 +10,10 @@ import { test } from 'node:test'
 import { chromium, expect, type Browser, type Page } from '@playwright/test'
 import { until } from './webdriver.ts'
 
+declare const window: {
+  __TAURI_INTERNALS__: { invoke: typeof import('@tauri-apps/api/core').invoke }
+}
+
 const serial = process.env.VVORKFLOW_ANDROID_SERIAL
 const pkg = 'io.github.vulpesfacility.vvorkflow'
 const app = pkg + '.debug'
@@ -287,5 +291,30 @@ test(
     await tap('Forget ' + label)
     await tap('Forget PC')
     await expect(button('Forget ' + label)).toHaveCount(0)
+
+    // Use the actual Android command. Only the two valid requests can leave the app.
+    const openRelease = (tag?: string) =>
+      page.evaluate(
+        (tag) =>
+          window.__TAURI_INTERNALS__.invoke('open_release_page', { tag }),
+        tag,
+      )
+    for (const tag of [
+      'v1.2.3?x',
+      'v1.2.3#x',
+      'v1.2.3%5c',
+      'v1.2.3%2f',
+      'v1.2.3//',
+      'https://GITHUB.COM/vulpes-facility/vvorkflow/releases',
+      'https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.16.0',
+      'v1.2',
+      'v1.2.3-rc',
+    ]) {
+      await assert.rejects(openRelease(tag), /Invalid release tag/)
+    }
+    await openRelease()
+    launch()
+    await openRelease('v0.16.0')
+    launch()
   },
 )

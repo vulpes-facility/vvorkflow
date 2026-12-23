@@ -44,3 +44,30 @@ Keep the `vvorkflow-mail` marketplace entry and source folder at the version in 
 8. Known limits: there is no package for an Intel Mac.\
    With no Developer ID and no notarization, macOS refuses the first open of a downloaded app, until the user selects Open Anyway in System Settings > Privacy & Security.\
    With no code signature on Windows, SmartScreen warns at the first install.
+
+## Android signing key
+
+The owner MUST keep the [app signing key](https://developer.android.com/studio/publish/app-signing) for each update of `io.github.vulpesfacility.vvorkflow`.\
+Keep this key separate from the desktop updater key.\
+Use APK Signature Scheme v2 for Android 7 and 8 (API levels 24 through 27) and [v3](https://source.android.com/docs/security/features/apksigning/v3) for Android 9 and later.\
+A change of key needs a signing lineage that proves the change with the old key.\
+The v3 signature alone cannot replace a lost key.
+
+1. For the first release only, use JDK 21 in a private directory outside the repository.\
+   Run `keytool -genkeypair -keystore release.jks -storetype PKCS12 -alias vvorkflow -keyalg RSA -keysize 2048 -validity 10000`.\
+   Enter the password at the prompt. Use the same password for the PKCS12 file and its key.
+2. Check the alias and record the SHA-256 certificate fingerprint with `keytool -list -v -keystore release.jks -alias vvorkflow`.\
+   Keep two offline backups in separate places.\
+   Test that you can read both copies and recover the password.
+3. Set the four GitHub Actions secrets for this repository.\
+   Use `openssl base64 -A -in release.jks | gh secret set ANDROID_KEYSTORE_BASE64 --repo vulpes-facility/vvorkflow` to send the file without printing its contents.\
+   Set `ANDROID_KEY_ALIAS` to the alias. Set `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_PASSWORD` to the password at the secret prompts.\
+   Never commit a keystore, a Base64 copy or `keystore.properties`.
+4. For a release, decode `ANDROID_KEYSTORE_BASE64` to `$RUNNER_TEMP/release.jks` and set `ANDROID_KEYSTORE_PATH` to that file.\
+   Pass the path, alias and two password variables to `pnpm --filter @vvorkflow/desktop android:release`.\
+   For a local build, use a temporary copy of the keystore and set the same four variables.\
+   The release build MUST stop if a value is missing or blank, or if the keystore path does not point to a regular file.
+5. Before distribution, run [`apksigner verify --verbose --print-certs`](https://developer.android.com/tools/apksigner) with the APK path.\
+   Both the v2 and v3 checks MUST return `true`.\
+   Check the certificate fingerprint against the one from step 2.\
+   Delete the temporary keystore and clear the signing variables after the build, including on failure.

@@ -30,6 +30,16 @@ impl Network {
 }
 
 #[tauri::command]
+async fn open_release_page(network: State<'_, Network>, tag: Option<String>) -> Result<(), String> {
+    let tag = crate::release_page::checked_tag(tag.as_deref())?;
+    network
+        .0
+        .run_mobile_plugin_async::<()>("openReleasePage", serde_json::json!({ "tag": tag }))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn pc_list(pcs: State<'_, Computers>) -> Vec<Computer> {
     pcs.list()
 }
@@ -130,6 +140,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            open_release_page,
             pc_list,
             pc_pair,
             pc_decide,
