@@ -1,4 +1,5 @@
 export { displayPath, isWindowsPath } from './display-path'
+export { gitStatusNames, pathStatus, type GitStatus } from './git-status'
 export { errorText } from './error-text'
 export { cn } from './utils'
 export { detectPlatform, type Platform } from './platform'

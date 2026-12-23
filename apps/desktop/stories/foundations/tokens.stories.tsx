@@ -1,5 +1,5 @@
 import { Files } from 'lucide-react'
-import { GitStatusMark } from '../../src/pages/workbench'
+import { GitStatusMark } from '../../src/shared/ui'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
 const surfaces = [

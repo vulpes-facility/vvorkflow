@@ -18,6 +18,8 @@ import {
   ContextMenuItem,
   ContextMenuSeparator,
   ContextMenuTrigger,
+  GitStatusMark,
+  gitStatusTint,
 } from '@/shared/ui'
 import {
   canTransfer,
@@ -26,11 +28,9 @@ import {
   revealName,
   survivingRow,
   visibleRows,
-  type GitStatus,
   type RowPlace,
   type TreeNode,
 } from '../../model/explorer'
-import { GitStatusMark } from './git-status-mark'
 
 interface ExplorerTreeProps {
   platform: Platform
@@ -80,15 +80,6 @@ export interface RowActions {
   openInTerminal?: (place: RowPlace) => void
   /** Takes the repository of a row away from the workspace, by its node id. */
   removeRepository?: (id: string) => void
-}
-
-const statusText: Record<GitStatus, string> = {
-  added: 'text-git-added',
-  modified: 'text-git-modified',
-  deleted: 'text-git-deleted',
-  untracked: 'text-git-untracked',
-  conflict: 'text-git-conflict',
-  ignored: 'text-git-ignored',
 }
 
 /**
@@ -668,7 +659,7 @@ function Row({
     : node.kind === 'folder' && isOpen
       ? FolderOpen
       : kindIcons[node.kind]
-  const tint = node.status ? statusText[node.status] : undefined
+  const tint = node.status ? gitStatusTint[node.status] : undefined
   return (
     <div
       onClick={onClick}
