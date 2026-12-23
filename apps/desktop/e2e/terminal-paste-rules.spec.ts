@@ -7,8 +7,10 @@ declare global {
   }
 }
 
-// The paste warnings of Windows Terminal 1.25 on Windows, and none on macOS
-// and Linux (docs/architecture/terminals.md, "Paste warnings").
+// The paste rules of the standard terminal of each system: the warnings of
+// Windows Terminal 1.25 on Windows and none on macOS and Linux, and the
+// filter of Windows Terminal, of VTE, and none on macOS
+// (docs/architecture/terminals.md, "Paste warnings" and "Paste filter").
 
 type Platform = 'macos' | 'linux' | 'windows'
 
@@ -280,3 +282,67 @@ test('a dropped queue on Windows closes its question and sends nothing', async (
   await page.keyboard.type('a')
   await expect.poll(() => writes(page)).toEqual(['a'])
 })
+
+// C0 controls (ESC, BEL), DEL, C1 (NEL) and HT, which each filter keeps.
+const controls = 'a\x1b[31mb\x07c\x7fd\u0085e\tf'
+const filtered = {
+  windows: 'a[31mbcde\tf',
+  linux: 'a\u241b[31mb\u2407cd\ufffde\tf',
+  macos: controls,
+}
+
+for (const platform of ['windows', 'linux', 'macos'] as const)
+  test(`a paste on ${platform} goes through the filter of its system, with and without bracketed paste`, async ({
+    page,
+  }) => {
+    await openTerminal(page, platform)
+    await paste(page, controls)
+    await expect.poll(() => writes(page)).toEqual([filtered[platform]])
+    await page.evaluate(() => window.terminalOutput!('\x1b[?2004h'))
+    await paste(page, controls)
+    // xterm.js shows ESC as U+241B in a bracketed paste of macOS.
+    const bracketed =
+      platform === 'macos'
+        ? controls.replace('\x1b', '\u241b')
+        : filtered[platform]
+    await expect
+      .poll(() => writes(page))
+      .toEqual([filtered[platform], `\x1b[200~${bracketed}\x1b[201~`])
+  })
+
+test('a paste of PRIMARY on Linux goes through the filter of VTE', async ({
+  page,
+}) => {
+  await openTerminal(page, 'linux')
+  await page.evaluate(() => {
+    Object.defineProperty(window, '__TAURI_INTERNALS__', {
+      value: {
+        invoke: async (command: string, { primary }: { primary: boolean }) => {
+          if (command !== 'read_terminal_selection' || !primary)
+            throw Error(command)
+          return 'echo \x1b[2Jhi'
+        },
+      },
+    })
+  })
+  await page.locator('.xterm-screen').click({ button: 'middle' })
+  await expect.poll(() => writes(page)).toEqual(['echo \u241b[2Jhi'])
+})
+
+for (const platform of ['windows', 'linux'] as const)
+  test(`a drop of paths on ${platform} goes through the same filter`, async ({
+    page,
+  }) => {
+    await openTerminal(page, platform)
+    await page.evaluate(
+      (event) =>
+        document
+          .querySelector('.xterm-helper-textarea:focus')!
+          .closest('[data-drop-zone]')!
+          .dispatchEvent(new CustomEvent(event, { detail: "'/tmp/a\x1bb' " })),
+      'vvorkflow:paste-paths',
+    )
+    await expect
+      .poll(() => writes(page))
+      .toEqual([platform === 'windows' ? "'/tmp/ab' " : "'/tmp/a\u241bb' "])
+  })

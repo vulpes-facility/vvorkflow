@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  filterPaste,
   LARGE_PASTE,
   pastePreview,
   pasteWarning,
@@ -58,5 +59,41 @@ describe('the preview of a paste', () => {
     // A surrogate pair at code units 510 and 511 stays whole.
     const pair = `${'x'.repeat(510)}😀${'x'.repeat(600)}`
     expect(pastePreview(pair)).toBe(`${'x'.repeat(510)}\n…`)
+  })
+})
+
+describe('the filter of a paste', () => {
+  const range = (from: number, to: number) =>
+    Array.from({ length: to - from + 1 }, (_, index) =>
+      String.fromCharCode(from + index),
+    )
+  const c0 = range(0x00, 0x1f).filter((control) => !'\t\n\r'.includes(control))
+  const c1 = range(0x80, 0x9f)
+
+  it('removes C0 apart from HT, LF and CR, DEL and C1 on Windows, as FilterStringForPaste', () => {
+    for (const control of [...c0, '\x7f', ...c1])
+      expect(filterPaste(`a${control}b`, 'windows')).toBe('ab')
+    expect(filterPaste('\x1b[201~rm -rf ~\r', 'windows')).toBe(
+      '[201~rm -rf ~\r',
+    )
+  })
+
+  it('shows C0 as Control Pictures, removes DEL and shows C1 as U+FFFD on Linux, as pastify_string', () => {
+    for (const control of c0)
+      expect(filterPaste(`a${control}b`, 'linux')).toBe(
+        `a${String.fromCharCode(0x2400 + control.charCodeAt(0))}b`,
+      )
+    expect(filterPaste('\x1b[201~', 'linux')).toBe('\u241b[201~')
+    expect(filterPaste('a\x7fb', 'linux')).toBe('ab')
+    for (const control of c1)
+      expect(filterPaste(`a${control}b`, 'linux')).toBe('a\ufffdb')
+  })
+
+  it('keeps HT, LF, CR and the other characters on each system, and each text on macOS', () => {
+    const kept = 'a\tb\nc\r\nd\u00a0e😀 한'
+    for (const platform of ['windows', 'linux', 'macos'] as const)
+      expect(filterPaste(kept, platform)).toBe(kept)
+    const controls = [...c0, '\x7f', ...c1].join('')
+    expect(filterPaste(controls, 'macos')).toBe(controls)
   })
 })

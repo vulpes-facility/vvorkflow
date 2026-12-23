@@ -6,6 +6,7 @@ import { localKey } from '../../model/command-input'
 import { controlKey, terminalKeyTarget } from '../../model/terminal-keys'
 import { orderedPaste, type PasteCheck, type Send } from './ordered-paste'
 import {
+  filterPaste,
   pastePreview,
   pasteWarning,
   trimPaste,
@@ -101,16 +102,20 @@ export function terminalBindings(
     send: Send,
     commit: () => void,
   ) => {
+    // Each paste, also of dropped paths, sends its text through the filter
+    // of the system (docs/architecture/terminals.md, "Paste filter").
     const { paste, write, focusMenu } = orderedPaste(
       terminal,
       signal,
       send,
       commit,
+      (text) => filterPaste(text, platform),
     )
     // On Windows a paste of the clipboard follows Windows Terminal: a text
     // of one line loses the white space at its end, and a paste of lines or
-    // of more than 5 KiB asks first (docs/architecture/terminals.md, "Paste
-    // warnings"). A drop of paths is no paste of the clipboard.
+    // of more than 5 KiB asks first, before the filter (docs/architecture/
+    // terminals.md, "Paste warnings"). A drop of paths is no paste of the
+    // clipboard.
     const clipboard: PasteCheck | undefined =
       platform === 'windows'
         ? (text, bracketed, asked) => {
@@ -127,9 +132,10 @@ export function terminalBindings(
             ).then((yes) => (yes ? pasted : undefined))
           }
         : undefined
-    // The paste of the WebView, from Ctrl+V, Ctrl+Shift+V and Shift+Insert,
-    // goes in the order of the input too, with the check.
-    if (clipboard)
+    // The paste of the WebView, from Ctrl+V, Ctrl+Shift+V and Shift+Insert
+    // on Windows and from the Edit menu, goes in the order of the input too,
+    // with the check and the filter. macOS keeps the paste of xterm.js.
+    if (platform !== 'macos')
       terminal.element?.addEventListener(
         'paste',
         (event) => {
@@ -210,7 +216,7 @@ export function terminalBindings(
       if (target === 'ime') return event.keyCode === 229
       // Let the browser dispatch a single paste event. xterm handles
       // line endings and bracketed paste on that event, and on Windows the
-      // queue takes it first (`clipboard`).
+      // queue takes it first, with the check and the filter.
       if (target === 'paste' || (platform === 'macos' && target === 'copy'))
         return false
       if (target === 'selection' || target === 'clipboard') {

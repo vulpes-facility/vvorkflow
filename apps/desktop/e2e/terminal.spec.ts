@@ -791,11 +791,12 @@ test('a passive terminal draws output and sends input but only the designated te
   )
   await page.keyboard.press('a')
   await page.keyboard.press('ArrowUp')
-  // Paste the exact bytes of a cursor report from the passive view.
+  // Paste the bytes of a cursor report from the passive view. They go as
+  // a paste, not as an answer, with ESC as U+241B by the filter of VTE.
   await page.keyboard.press('Control+Shift+Insert')
   await expect
     .poll(async () => (await inputOf(page)).join(''))
-    .toBe('\x1b[4;8R\x1b[5;16Ra\x1b[A\x1b[4;8R')
+    .toBe('\x1b[4;8R\x1b[5;16Ra\x1b[A\u241b[4;8R')
 })
 
 test('the terminal draws split SIXEL, Kitty and iTerm2 images and answers capability queries', async ({

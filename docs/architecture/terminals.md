@@ -91,13 +91,13 @@ The keyboard shortcuts and the middle button follow the [rules of each system](.
 1. A paste of the clipboard warns only where the standard terminal of the system of the app warns with its default settings.\
    The system is the system of the app, not of the engine: a terminal of a Windows engine in the app on macOS does not warn.
 
-   | Terminal                    | Warning with the default settings                                                                                                       |
-   | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-   | Windows Terminal 1.25       | A text with CR or LF when the program has no bracketed paste. A text of more than 5 KiB, also with bracketed paste. The lines go first. |
-   | GNOME Terminal              | None: **Paste** calls `vte_terminal_paste_clipboard` with no question, in `src/terminal-window.cc`.                                     |
-   | Terminal.app                | None known. Its source is closed, so this is not verified.                                                                              |
-   | vvorkflow on Windows        | The same as Windows Terminal 1.25.                                                                                                      |
-   | vvorkflow on macOS or Linux | None.                                                                                                                                   |
+   | Terminal                    | Warning with the default settings                                                                                                                                                      |
+   | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | Windows Terminal 1.25       | A text with CR or LF when the program has no bracketed paste. A text of more than 5 KiB, also with bracketed paste. The lines go first.                                                |
+   | GNOME Terminal              | None: **Paste** calls `vte_terminal_paste_clipboard` with no question, in `src/terminal-window.cc`.                                                                                    |
+   | Terminal.app                | None known: Apple's Terminal User Guide ("Copy text into a Terminal window on Mac") says that a pasted return runs the command at once. Its source is closed, so this is not verified. |
+   | vvorkflow on Windows        | The same as Windows Terminal 1.25.                                                                                                                                                     |
+   | vvorkflow on macOS or Linux | None.                                                                                                                                                                                  |
 
 2. The rule of Windows comes from the source of Windows Terminal 1.25:\
    `_PasteFromClipboardHandler` in `src/cascadia/TerminalApp/TerminalPage.cpp`, `Utils::TrimPaste` in `src/types/utils.cpp`, the defaults in `src/cascadia/TerminalSettingsModel/MTSMSettings.h` (`warning.multiLinePaste` is `automatic`, `warning.largePaste` and `trimPaste` are on), and the dialogs in `TerminalPage.xaml`.\
@@ -126,7 +126,33 @@ The keyboard shortcuts and the middle button follow the [rules of each system](.
 6. The rules apply to each paste of the clipboard: Ctrl+V, Ctrl+Shift+V and Shift+Insert, which go through the paste event of the WebView, **Paste** in the terminal menu, and **Paste** in the Edit menu, which gives the text to the terminal as a paste event.\
    A drop of files sends their paths with no question, as a drop in Windows Terminal does.\
    The middle button does not paste on Windows.
-7. `tests/terminal-paste.test.ts` checks the rule, and `e2e/terminal-paste-warning.spec.ts` checks the dialog on the stories of each system.
+7. `tests/terminal-paste.test.ts` checks the rule, and `e2e/terminal-paste-rules.spec.ts` checks the dialog on the stories of each system.
+
+### Paste filter
+
+1. Each paste, of the clipboard or of dropped paths, sends its text through the filter of the standard terminal of the system of the app, with or without bracketed paste.\
+   On each system, xterm.js then turns CRLF and LF into CR, as each of these terminals does.
+
+   | Terminal              | C0 apart from HT, LF and CR                        | DEL     | C1 (U+0080 to U+009F) |
+   | --------------------- | -------------------------------------------------- | ------- | --------------------- |
+   | Windows Terminal 1.25 | Removed                                            | Removed | Removed               |
+   | GNOME Terminal (VTE)  | Shown as its Control Picture: ESC becomes U+241B ␛ | Removed | Shown as U+FFFD       |
+   | Terminal.app          | Not verified                                       |         |                       |
+   | vvorkflow on Windows  | The same as Windows Terminal 1.25                  |         |                       |
+   | vvorkflow on Linux    | The same as VTE                                    |         |                       |
+   | vvorkflow on macOS    | Sent as it is, apart from ESC in a bracketed paste | Sent    | Sent                  |
+
+2. The rules come from the source:\
+   Windows Terminal 1.25 filters each paste in `ControlCore::PasteText` with `FilterStringForPaste` in `src/types/utils.cpp`, after the trim and the warnings of `_PasteFromClipboardHandler`, also a drop of paths.\
+   VTE filters each paste in `Terminal::widget_paste` with `pastify_string` in `src/pastify.cc`, which `src/pastify-test.cc` checks.\
+   A NUL cannot come from the clipboard of GTK, so VTE never gets one; the app shows it as U+2400, the Control Picture of its C0 rule.
+3. On macOS the paste stays as xterm.js sends it until a check of Terminal.app on a real Mac:\
+   whether it sends ESC, asks "Paste control characters?", or filters the controls.\
+   xterm.js shows ESC as U+241B in a bracketed paste, so that a pasted end marker cannot end the paste.\
+   The evidence so far: in 2018, a report to oss-security said that Terminal.app sent pasted controls; a report of the same year in Apple Community described a question "Paste control characters?" on macOS Mojave.
+4. The filter comes last: on Windows, the trim and the warnings see the text before the filter, as in Windows Terminal.\
+   An empty text after the filter sends nothing with no bracketed paste.
+5. `tests/terminal-paste.test.ts` checks the filter of each system, and `e2e/terminal-paste-rules.spec.ts` checks the paste event, PRIMARY on Linux and a drop of paths.
 
 ### Links
 
