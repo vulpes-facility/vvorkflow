@@ -30,14 +30,14 @@ async function openScratch(page: Page) {
   await page.goto(story)
   const row = page.getByRole('treeitem', { name: /^scratch\.md/ })
   await row.focus()
-  await page.keyboard.press('Enter')
+  await page.keyboard.press('Meta+ArrowDown')
   const editor = page.getByRole('textbox', { name: 'scratch.md' })
   await expect(editor).toContainText('# Job queue')
   return editor
 }
 
 /**
- * The tab of a file. A click or Enter in the Explorer opens a preview tab,
+ * The tab of a file. A click or Meta+ArrowDown in the Explorer opens a preview tab,
  * whose name ends with `, preview` until it keeps open (preview-tabs.spec.ts).
  */
 const fileTab = (page: Page, name: string) =>
@@ -52,14 +52,15 @@ const disk = (page: Page) =>
     worktree,
   )
 
-for (const action of ['click', 'dblclick', 'Enter'] as const) {
+for (const action of ['click', 'dblclick', 'Meta+ArrowDown'] as const) {
   test(`Explorer ${action} focuses the editor of a new, active or background tab`, async ({
     page,
   }) => {
     await page.goto(story)
     const row = page.getByRole('treeitem', { name: /^scratch\.md/ })
     const editor = page.getByRole('textbox', { name: 'scratch.md' })
-    const open = () => (action === 'Enter' ? row.press('Enter') : row[action]())
+    const open = () =>
+      action === 'Meta+ArrowDown' ? row.press('Meta+ArrowDown') : row[action]()
 
     await open()
     await expect(editor).toBeFocused()
@@ -159,7 +160,7 @@ test('a file opens from the Explorer, and mod+S saves its edits', async ({
 
   // The same file opens in the same tab.
   await page.getByRole('treeitem', { name: /^scratch\.md/ }).focus()
-  await page.keyboard.press('Enter')
+  await page.keyboard.press('Meta+ArrowDown')
   await expect(page.getByRole('tab', { name: /^scratch\.md/ })).toHaveCount(1)
 })
 
@@ -178,7 +179,7 @@ test('a late read leaves focus where the user moved it', async ({ page }) => {
       return read(...args)
     }
   })
-  await row.press('Enter')
+  await row.press('Meta+ArrowDown')
   await expect(tab(page)).toBeVisible()
   await expect(row).not.toBeFocused()
   await row.focus()
@@ -238,7 +239,7 @@ test('a close with unsaved edits asks first, and keeps or drops them', async ({
 
 async function openScratchAgain(page: Page) {
   await page.getByRole('treeitem', { name: /^scratch\.md/ }).focus()
-  await page.keyboard.press('Enter')
+  await page.keyboard.press('Meta+ArrowDown')
   const editor = page.getByRole('textbox', { name: 'scratch.md' })
   await editor.press('Control+Home')
 }
@@ -261,7 +262,7 @@ test('the question before a close lists two unsaved files of the same name', asy
   const focused = page.locator('.cm-content:focus')
   for (const index of [0, 1]) {
     await rows.nth(index).focus()
-    await page.keyboard.press('Enter')
+    await page.keyboard.press('Meta+ArrowDown')
     await expect(focused).toHaveCount(1)
     await page.keyboard.type('Edit. ')
     await expect(focused).toContainText('Edit. ')
@@ -478,7 +479,7 @@ test('the menu of a file tab opens its diff with the text of HEAD', async ({
   await page.goto(story)
   const row = page.getByRole('treeitem', { name: /^editor-area\.tsx/ })
   await row.focus()
-  await page.keyboard.press('Enter')
+  await page.keyboard.press('Meta+ArrowDown')
   // Let the new editor take focus before moving it back to the tab.
   await expect(
     page.getByRole('textbox', { name: /editor-area\.tsx$/ }),
@@ -505,7 +506,7 @@ test('the menu of a media tab has no Open changes, which only a text file has', 
 }) => {
   await page.goto(story)
   await page.getByRole('treeitem', { name: /^photo\.jpg/ }).focus()
-  await page.keyboard.press('Enter')
+  await page.keyboard.press('Meta+ArrowDown')
   await expect(page.getByRole('img', { name: 'photo.jpg' })).toBeVisible()
   await fileTab(page, 'photo.jpg').focus()
   await page.keyboard.press('Shift+F10')
@@ -523,7 +524,7 @@ test('Find of the window searches the editable side of a wide diff', async ({
 }) => {
   await page.goto(story)
   await page.getByRole('treeitem', { name: /^editor-area\.tsx/ }).focus()
-  await page.keyboard.press('Enter')
+  await page.keyboard.press('Meta+ArrowDown')
   await expect(
     page.getByRole('textbox', { name: /editor-area\.tsx$/ }),
   ).toBeFocused()
@@ -578,7 +579,7 @@ test('a file that the Explorer opens in the drawer of a narrow window closes the
   await expect(explorer).toHaveAttribute('aria-expanded', 'false')
   await explorer.click()
   await page.getByRole('treeitem', { name: /^scratch\.md/ }).focus()
-  await page.keyboard.press('Enter')
+  await page.keyboard.press('Meta+ArrowDown')
   await expect(page.getByRole('tabpanel', { name: 'Explorer' })).toBeHidden()
   await expect(page.getByRole('textbox', { name: 'scratch.md' })).toBeFocused()
 })
@@ -588,12 +589,12 @@ test('an image and a video of the Explorer open in the media viewer', async ({
 }) => {
   await page.goto(story)
   await page.getByRole('treeitem', { name: /^photo\.jpg/ }).focus()
-  await page.keyboard.press('Enter')
+  await page.keyboard.press('Meta+ArrowDown')
   await expect(page.getByRole('img', { name: 'photo.jpg' })).toBeVisible()
   await expect(page.locator('[data-viewer-focus]:visible')).toBeFocused()
 
   await page.getByRole('treeitem', { name: /^clip\.webm/ }).focus()
-  await page.keyboard.press('Enter')
+  await page.keyboard.press('Meta+ArrowDown')
   await expect(page.locator('video[src="/media/clip.webm"]')).toBeVisible()
 })
 
@@ -861,7 +862,9 @@ test('a PDF preview renders pages, zooms and finds text without an editor', asyn
   page,
 }) => {
   await page.goto(story)
-  await page.getByRole('treeitem', { name: /^report\.pdf/ }).press('Enter')
+  await page
+    .getByRole('treeitem', { name: /^report\.pdf/ })
+    .press('Meta+ArrowDown')
   const preview = page.getByRole('region', { name: 'Document preview' })
   await expect(preview.locator('canvas')).toHaveAttribute(
     'aria-label',
@@ -899,7 +902,9 @@ test('the fields of the PDF reader show the focus as the other fields do', async
   page,
 }) => {
   await page.goto(story)
-  await page.getByRole('treeitem', { name: /^report\.pdf/ }).press('Enter')
+  await page
+    .getByRole('treeitem', { name: /^report\.pdf/ })
+    .press('Meta+ArrowDown')
   const preview = page.getByRole('region', { name: 'Document preview' })
   await expect(preview.locator('canvas')).toHaveAttribute(
     'aria-label',
@@ -939,7 +944,7 @@ test('invalid input cannot open a file or close the current tab', async ({
     await row.dispatchEvent('keydown', { key: 'Enter', ...flags })
     await expect(tab(page)).toHaveCount(0)
   }
-  await row.press('Enter')
+  await row.press('Meta+ArrowDown')
   await tab(page).focus()
   for (const flags of [
     { repeat: true },
@@ -1001,7 +1006,7 @@ test('Office conversion leaves focus where the user moved it', async ({
 }) => {
   await page.goto(story)
   const row = page.getByRole('treeitem', { name: /^slides\.pptx/ })
-  await row.press('Enter')
+  await row.press('Meta+ArrowDown')
   await page.evaluate(() => {
     const files = window.sampleFiles!
     const convert = files.document.bind(files)
@@ -1043,7 +1048,9 @@ test('Office conversion requires an explicit request and keeps the view across t
     'aria-label',
     'Page 2',
   )
-  await page.getByRole('treeitem', { name: /^scratch\.md/ }).press('Enter')
+  await page
+    .getByRole('treeitem', { name: /^scratch\.md/ })
+    .press('Meta+ArrowDown')
   await expect(tab(page)).toBeVisible()
   await page.getByRole('tab', { name: 'slides.pptx' }).click()
   await expect(preview.locator('canvas')).toHaveAttribute(
@@ -1127,7 +1134,7 @@ test('Go back crosses file tabs without saving the draft', async ({ page }) => {
   await page
     .getByRole('treeitem', { name: /^README\.md/ })
     .first()
-    .press('Enter')
+    .press('Meta+ArrowDown')
   const readme = page.getByRole('textbox', { name: 'README.md' })
   await expect(readme).toBeFocused()
   await readme.press('Control+Alt+b')
@@ -1148,7 +1155,7 @@ test('Go back from a media tab returns to the last place in a text editor', asyn
   await line.fill('3')
   await line.press('Enter')
   await page.getByRole('treeitem', { name: /^photo\.jpg/ }).focus()
-  await page.keyboard.press('Enter')
+  await page.keyboard.press('Meta+ArrowDown')
   const viewer = page.locator('[data-viewer-focus]:visible')
   await expect(viewer).toBeFocused()
   // The page stays busy after the editor gets the focus, as on a loaded

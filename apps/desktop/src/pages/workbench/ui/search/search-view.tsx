@@ -46,6 +46,8 @@ const fieldClass =
   'min-h-8 max-h-24 min-w-0 flex-1 field-sizing-content resize-none rounded-md border border-input bg-editor py-1.5 pr-8 pl-2 text-ui text-foreground placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring aria-invalid:border-destructive'
 
 interface SearchViewProps {
+  findInFolder?: { root: string; folder: string; at: number }
+  onScopeApplied?: () => void
   replace?: ReplaceMatches
   dirty: (worktree: string, path: string) => boolean
   initial?: SearchOptions & { query: string; root?: string }
@@ -88,6 +90,8 @@ export function SearchView({
   replace,
   dirty,
   onOpenMatch,
+  findInFolder,
+  onScopeApplied,
   initial,
 }: SearchViewProps) {
   const journal = useContext(JournalContext)
@@ -102,6 +106,7 @@ export function SearchView({
     includeIgnored: initial?.includeIgnored ?? false,
   })
   const [root, setRoot] = useState(initial?.root ?? '')
+  const field = useRef<HTMLTextAreaElement>(null)
   const filterCount = [
     root,
     options.folder,
@@ -136,6 +141,30 @@ export function SearchView({
     setReport(undefined)
     setFiles([])
   }
+
+  // A request replaces the scope even when Search stays mounted. Invalidate
+  // pending pages before selecting the query for the next search.
+  const applyScope = useEffectEvent(() => {
+    if (!findInFolder) return
+    reset()
+    setRoot(worktrees.length > 1 ? findInFolder.root : '')
+    setOptions((previous) => ({ ...previous, folder: findInFolder.folder }))
+    setFilters(true)
+    field.current?.focus()
+    field.current?.select()
+    onScopeApplied?.()
+  })
+  useEffect(() => {
+    if (findInFolder?.at === undefined) return
+    // Wait for the Explorer menu to release the focus.
+    let active = true
+    queueMicrotask(() => {
+      if (active) applyScope()
+    })
+    return () => {
+      active = false
+    }
+  }, [findInFolder?.at])
 
   async function start(text: string, next: SearchOptions) {
     const current = ++run.current
@@ -181,9 +210,10 @@ export function SearchView({
       journal.searched({ query, ...options, root })
     }
   }, [journal, query, options, root])
-  // A saved query is local to this workspace. Always read fresh results.
+  // A folder request selects the saved query instead of running it.
+  const [restoreQuery] = useState(!findInFolder)
   const restore = useEffectEvent(() => {
-    if (query) void start(query, options)
+    if (restoreQuery && query) void start(query, options)
   })
   useEffect(() => {
     const generation = run
@@ -323,6 +353,7 @@ export function SearchView({
       <div className="grid min-w-0 gap-1">
         <div className="relative flex min-w-0">
           <textarea
+            ref={field}
             role="searchbox"
             rows={Math.min(4, query.split('\n').length)}
             aria-label="Search text"

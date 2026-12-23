@@ -184,8 +184,8 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
    A press on a tab gives the focus to its content in the event of the press, and a webview starts no HTML5 drag after a focus that moves in that event, in Chromium and in WebKit.\
    A drag of pointer events needs no drop handler of the system, so the drop handler of Tauri stays for the files that the user drags from the system into the window, until a feature takes their paths from its `DragDropEvent`.
 7. The order after a move or a drag goes to the state of the workspace, as each other change of the tabs ([Workspaces](workspaces.md#workspaces)).
-8. A file that the user opens with a single click in the Explorer, with a click on a match of the Search, or with Enter in the Explorer, in the Search or in Quick Open, opens in the preview tab of the active group, as in VS Code.\
-   Enter is the click of the keyboard, so it opens a preview tab too.\
+8. A single click on a file in the Explorer or on a match in Search opens a preview tab in the active group.\
+   The keyboard does the same with Enter in Search and Quick Open, and with Cmd+Down on macOS or Enter on Windows and Linux in the Explorer.\
    A preview tab has an italic title, its name ends with `, preview` for assistive technology, and its tooltip says **Preview**.\
    A group has at most one preview tab.
 9. The next file that opens in preview takes the place of the preview tab of its group, at the same place in the tab strip.\

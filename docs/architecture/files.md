@@ -167,9 +167,18 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
    The engine MUST refuse links, special files, Git data, nested worktrees, and a destination inside the source folder.
    It builds a temporary copy and publishes it with the same operation as a rename.
    A destination that already exists MUST remain unchanged.
-6. Explorer keeps its copy selection while the view is mounted.
+6. The Explorer keeps one cut or copied entry while the view is open.
+   On a file or folder, `mod+X` cuts and `mod+C` copies.
+   Escape cancels either action.
+   After a successful paste with `mod+V` or the menu, a cut entry moves and the cut ends.
+   A copied entry stays available for another paste.
    Pasting and dragging into a folder MUST ask for the destination name before changing files.
    A move MUST stop if a source tab has unsaved edits.
+7. On a file or folder, Enter on macOS and F2 on Windows and Linux ask for a new name.
+   Cmd+Backspace on macOS and Delete on Windows and Linux MUST ask before they move an entry to the trash.
+8. **Copy path** copies the path as the app shows it.
+   **Copy relative path** copies the path from the worktree with slash separators.
+   **Find in folder** opens Search with the worktree and folder of the row and selects the query.
 
 Status: `file.read`, `file.write`, and `git.show` are done (M5), in `crates/vvorkflow-engine/src/files.rs`, with the three error codes and the messages of 32 MiB.\
 The web UI opens a text file of the Explorer in a tab, saves it with `mod+S` from the version that its edits started from, asks after a `conflict`, asks before a tab with unsaved edits closes, and reads an open file again when the window gets the focus and when its tab shows (Text, rules 6 to 8, and Changes, rule 8).\

@@ -1,6 +1,8 @@
+import { shortcutKey } from '../../model/shortcuts'
 import { commandKey, localKey } from '../../model/command-input'
 import {
   ChevronRight,
+  Scissors,
   File,
   Folder,
   FolderGit2,
@@ -39,7 +41,7 @@ interface ExplorerTreeProps {
   /** Gives the ids of the open nodes after the user opens or closes one. */
   onExpandedChange: (expanded: ReadonlySet<string>) => void
   /**
-   * Opens a file: in preview on a click or on Enter, and as a normal tab on
+   * Opens a file: in preview on a click or a keyboard open, and as a normal tab on
    * a double-click (docs/architecture/workbench.md, "Tabs").
    */
   onOpenFile?: (id: string, preview: boolean) => void
@@ -60,7 +62,12 @@ interface ExplorerTreeProps {
 export interface RowActions {
   newFile?: (place: RowPlace) => void
   newFolder?: (place: RowPlace) => void
-  copied?: RowPlace
+  cutId?: string
+  cut?: (place: RowPlace) => void
+  cancel?: () => void
+  copyPath?: (place: RowPlace, relative: boolean) => void
+  findInFolder?: (place: RowPlace) => void
+  canPaste?: (place: RowPlace) => boolean
   copy?: (place: RowPlace) => void
   paste?: (place: RowPlace) => void
   move?: (from: RowPlace, to: RowPlace) => void
@@ -86,8 +93,8 @@ const statusText: Record<GitStatus, string> = {
 /**
  * The tree of the Explorer view: repositories, their worktrees, and the
  * folders and files of each worktree. It follows the WAI-ARIA tree pattern:
- * one tab stop, the arrow keys move and open, Home and End jump, and Enter
- * opens. A row is the only control; its chevron is decoration.
+ * one tab stop, the arrow keys move and open, Home and End jump, and the local keys
+ * act on the focused row.
  */
 export function ExplorerTree({
   label,
@@ -211,51 +218,93 @@ export function ExplorerTree({
     if (row && start && to && canTransfer(start.from, to, true))
       return { id, to }
   }
-  function onKeyDown(event: React.KeyboardEvent) {
-    if (event.key === 'Escape' && drag.current) {
-      drag.current = undefined
-      highlight(undefined)
-      return
-    }
+  // The native Edit menu of macOS can send a clipboard event to the row
+  // instead of a keydown. Both routes use the same checks and never read
+  // the system clipboard.
+  function transfer(place: RowPlace | undefined, operation: string) {
+    if (!place) return false
+    if (operation === 'cut' && place.path && actions.cut) actions.cut(place)
+    else if (operation === 'copy' && place.path && actions.copy)
+      actions.copy(place)
+    else if (
+      operation === 'paste' &&
+      actions.canPaste?.(place) &&
+      actions.paste
+    )
+      actions.paste(place)
+    else return false
+    return true
+  }
+  function onClipboard(event: React.ClipboardEvent) {
+    const item = event.target
     if (
-      event.target instanceof HTMLElement &&
-      event.target.matches('[role=treeitem]') &&
-      commandKey(event.nativeEvent) &&
-      !event.altKey &&
-      !event.shiftKey &&
-      (platform === 'macos'
-        ? event.metaKey && !event.ctrlKey
-        : event.ctrlKey && !event.metaKey)
-    ) {
-      const id = event.target.dataset.nodeId
-      const row = rows.find((item) => item.node.id === id)
-      const place = row && placeOf(row.node)
-      if (place && event.code === 'KeyC' && place.path && actions.copy) {
-        event.preventDefault()
-        actions.copy(place)
-      }
-      if (
-        place &&
-        event.code === 'KeyV' &&
-        actions.paste &&
-        actions.copied &&
-        canTransfer(actions.copied, place, false)
-      ) {
-        event.preventDefault()
-        actions.paste(place)
-      }
-      return
-    }
-    if (
-      !localKey(event.nativeEvent, event.key === 'F10') ||
-      !(event.target instanceof Element) ||
-      !event.target.matches('[role=treeitem]')
+      event.defaultPrevented ||
+      !(item instanceof HTMLElement) ||
+      !item.matches('[role=treeitem]') ||
+      item !== document.activeElement
     )
       return
-    const index = rows.findIndex((row) => row.node.id === activeId)
+    const row = rows.find(({ node }) => node.id === item.dataset.nodeId)
+    if (row && transfer(placeOf(row.node), event.type)) event.preventDefault()
+  }
+  function onKeyDown(event: React.KeyboardEvent) {
+    const item = event.target
+    if (!(item instanceof HTMLElement) || !item.matches('[role=treeitem]'))
+      return
+    const index = rows.findIndex((row) => row.node.id === item.dataset.nodeId)
     const row = rows[index]
     if (!row) return
     const { node } = row
+    const place = placeOf(node)
+    const mac = platform === 'macos'
+    const mod = mac
+      ? event.metaKey && !event.ctrlKey
+      : event.ctrlKey && !event.metaKey
+    if (
+      mod &&
+      !event.altKey &&
+      !event.shiftKey &&
+      commandKey(event.nativeEvent)
+    ) {
+      if (mac && event.key === 'ArrowDown') {
+        select(node.id)
+        activate(node)
+      } else if (
+        mac &&
+        place?.path &&
+        event.key === 'Backspace' &&
+        actions.trash
+      ) {
+        actions.trash(place)
+      } else {
+        const key = shortcutKey(event.nativeEvent, platform)
+        const operation = key && { x: 'cut', c: 'copy', v: 'paste' }[key]
+        if (!operation || !transfer(place, operation)) return
+      }
+      event.preventDefault()
+      return
+    }
+    if (!localKey(event.nativeEvent, event.key === 'F10')) return
+    if (event.key === 'Escape' && (drag.current || actions.cancel)) {
+      drag.current = undefined
+      highlight(undefined)
+      actions.cancel?.()
+      event.preventDefault()
+      return
+    }
+    if (place?.path) {
+      const action =
+        event.key === (mac ? 'Enter' : 'F2')
+          ? actions.rename
+          : !mac && event.key === 'Delete'
+            ? actions.trash
+            : undefined
+      if (action) {
+        event.preventDefault()
+        action(place)
+        return
+      }
+    }
     const hasChildren = node.expandable
     const isOpen = hasChildren && expanded.has(node.id)
     let handled = true
@@ -330,6 +379,9 @@ export function ExplorerTree({
       role="tree"
       aria-label={label}
       onKeyDown={onKeyDown}
+      onCut={onClipboard}
+      onCopy={onClipboard}
+      onPaste={onClipboard}
       onPointerMove={(event) => {
         const start = drag.current
         if (!start || event.pointerId !== start.id || !(event.buttons & 1))
@@ -439,6 +491,7 @@ export function ExplorerTree({
           >
             <Row
               node={node}
+              cut={node.id === actions.cutId}
               level={level}
               isOpen={isOpen}
               hasChildren={hasChildren}
@@ -458,6 +511,9 @@ export function ExplorerTree({
   if (
     !actions.newFile &&
     !actions.newFolder &&
+    !actions.copyPath &&
+    !actions.findInFolder &&
+    !actions.cut &&
     !actions.copy &&
     !actions.rename &&
     !actions.trash &&
@@ -514,19 +570,36 @@ export function ExplorerTree({
           </ContextMenuItem>
         )}
         {canMake && canChange && <ContextMenuSeparator />}
+        {place?.path && actions.cut && (
+          <ContextMenuItem onClick={() => actions.cut?.(place)}>
+            Cut
+          </ContextMenuItem>
+        )}
         {place && place.path && actions.copy && (
           <ContextMenuItem onClick={() => actions.copy?.(place)}>
             Copy
           </ContextMenuItem>
         )}
-        {place &&
-          actions.copied &&
-          actions.paste &&
-          canTransfer(actions.copied, place, false) && (
-            <ContextMenuItem onClick={() => actions.paste?.(place)}>
-              Paste…
-            </ContextMenuItem>
-          )}
+        {place && actions.paste && actions.canPaste?.(place) && (
+          <ContextMenuItem onClick={() => actions.paste?.(place)}>
+            Paste…
+          </ContextMenuItem>
+        )}
+        {place && actions.copyPath && (
+          <ContextMenuItem onClick={() => actions.copyPath?.(place, false)}>
+            Copy path
+          </ContextMenuItem>
+        )}
+        {place?.path && actions.copyPath && (
+          <ContextMenuItem onClick={() => actions.copyPath?.(place, true)}>
+            Copy relative path
+          </ContextMenuItem>
+        )}
+        {place && place.kind !== 'file' && actions.findInFolder && (
+          <ContextMenuItem onClick={() => actions.findInFolder?.(place)}>
+            Find in folder…
+          </ContextMenuItem>
+        )}
         {canChange && actions.rename && (
           <ContextMenuItem onClick={() => actions.rename?.(place)}>
             Rename…
@@ -574,6 +647,7 @@ const kindIcons: Record<TreeNode['kind'], LucideIcon> = {
 }
 
 interface RowProps {
+  cut: boolean
   node: TreeNode
   level: number
   isOpen: boolean
@@ -583,6 +657,7 @@ interface RowProps {
 }
 
 function Row({
+  cut,
   node,
   level,
   isOpen,
@@ -590,8 +665,11 @@ function Row({
   onClick,
   onDoubleClick,
 }: RowProps) {
-  const Icon =
-    node.kind === 'folder' && isOpen ? FolderOpen : kindIcons[node.kind]
+  const Icon = cut
+    ? Scissors
+    : node.kind === 'folder' && isOpen
+      ? FolderOpen
+      : kindIcons[node.kind]
   const tint = node.status ? statusText[node.status] : undefined
   return (
     <div
@@ -619,7 +697,10 @@ function Row({
       <Icon
         aria-hidden
         strokeWidth={1.75}
-        className="size-icon shrink-0 text-subtle-foreground"
+        className={cn(
+          'size-icon shrink-0 text-subtle-foreground',
+          cut && 'opacity-55',
+        )}
       />
       {/* The label keeps its full width while the row has space, and the
           path gives up its width first. A shrink of less than a pixel would
@@ -636,6 +717,7 @@ function Row({
         >
           {node.label}
         </span>
+        {cut && <span className="sr-only">, cut</span>}
         {node.current && <span className="sr-only">, current worktree</span>}
         {node.detail && (
           <span className="min-w-0 truncate text-xs text-muted-foreground">

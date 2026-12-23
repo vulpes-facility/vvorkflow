@@ -42,6 +42,7 @@ const screens = [
   'screens-workbench--zoomed-200',
   'screens-workbench--reflow-320',
   'screens-workbench--explorer',
+  'screens-workbench--explorer-cut',
   'screens-workbench--remote-explorer',
   'screens-workbench--explorer-light',
   'screens-workbench--recent-workspaces',
@@ -421,7 +422,7 @@ for (const id of screens) {
         await page.getByRole('tab', { name: 'Explorer' }).click()
       }
       await row.focus()
-      await page.keyboard.press('Enter')
+      await page.keyboard.press('Meta+ArrowDown')
       const editor = page.getByRole('textbox', { name: 'scratch.md' })
       await expect(editor).toContainText('# Job queue')
       // Escape closes the drawer, so the editor takes the keys.
@@ -686,8 +687,15 @@ for (const id of screens) {
         ),
       )
     }
+    if (id === 'screens-workbench--explorer-cut') {
+      const file = page.getByRole('treeitem', { name: /^scratch\.md/ })
+      await file.press('Meta+x')
+      await expect(file).toHaveAccessibleName(/, cut/)
+    }
     if (id === 'screens-workbench--source-control') {
-      await page.getByRole('treeitem', { name: /^scratch\.md/ }).press('Enter')
+      await page
+        .getByRole('treeitem', { name: /^scratch\.md/ })
+        .press('Meta+ArrowDown')
       await page.locator('.cm-line-blame').waitFor()
       await page.getByRole('tab', { name: 'Source Control' }).click()
       await page.getByRole('button', { name: 'Stage scratch.md' }).waitFor()
@@ -724,7 +732,9 @@ for (const id of screens) {
       await page.getByRole('checkbox', { name: /Select hunk/ }).waitFor()
     }
     if (id === 'screens-workbench--line-history') {
-      await page.getByRole('treeitem', { name: /^scratch\.md/ }).press('Enter')
+      await page
+        .getByRole('treeitem', { name: /^scratch\.md/ })
+        .press('Meta+ArrowDown')
       await page.locator('.cm-line-blame').click()
       await page
         .getByRole('dialog', { name: 'scratch.md' })
