@@ -405,6 +405,27 @@ test('Quick Open of more than one worktree lists them all and can take one', asy
   await expect(
     list.getByRole('button', { name: 'README.md', exact: true }),
   ).toBeVisible()
+
+  // The chosen worktree leaves the workspace: the list has all the others.
+  await page.evaluate(() => {
+    window.phoneLink!.hold = false
+    window.phoneLink!.projects([
+      '/home/alex/projects/atlas-api',
+      '/home/alex/projects/atlas-docs',
+      '/home/alex/projects/atlas-web',
+    ])
+  })
+  await expect(trees.locator('option')).toHaveCount(4)
+  await trees.selectOption({ label: 'atlas-docs · develop' })
+  await expect(rows).toHaveText(['README.md'])
+  await page.evaluate(() =>
+    window.phoneLink!.projects([
+      '/home/alex/projects/atlas-api',
+      '/home/alex/projects/atlas-web',
+    ]),
+  )
+  await expect(trees).toHaveValue('')
+  await expect(rows).toHaveText(both)
 })
 
 test('Quick Open asks only for whole Korean syllables, and Back closes it while its list waits', async ({
