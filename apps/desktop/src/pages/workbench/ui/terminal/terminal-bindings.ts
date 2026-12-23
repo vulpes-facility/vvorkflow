@@ -169,9 +169,10 @@ export function terminalBindings(
       { signal },
     )
     // Windows Terminal zooms with Ctrl and the wheel the terminal under the
-    // pointer, and the page of the webview does not zoom. A program that
-    // reads the mouse gets the wheel with Ctrl, and Shift makes no zoom, as
-    // in `ControlInteractivity::MouseWheel` of Windows Terminal.
+    // pointer, a step for each notch. A program that reads the mouse gets the
+    // wheel with Ctrl, and Shift makes no zoom, as in
+    // `ControlInteractivity::MouseWheel` of Windows Terminal; nor do Alt and
+    // the Windows key.
     if (platform === 'windows')
       root?.addEventListener(
         'wheel',
@@ -180,12 +181,14 @@ export function terminalBindings(
             !(event instanceof WheelEvent) ||
             !event.ctrlKey ||
             event.shiftKey ||
+            event.altKey ||
+            event.metaKey ||
             terminal.modes.mouseTrackingMode !== 'none'
           )
             return
           event.preventDefault()
           event.stopPropagation()
-          const step = wheelStep(event.deltaY)
+          const step = wheelStep(event)
           if (step) zoom(step)
         },
         { capture: true, passive: false, signal },

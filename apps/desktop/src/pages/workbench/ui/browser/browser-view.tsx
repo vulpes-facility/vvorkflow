@@ -22,6 +22,11 @@ interface BrowserViewProps {
   url?: string
   source: BrowserSource
   panel: DockviewPanelApi
+  /**
+   * The zoom level of the windows. The app core places the page by the zoom
+   * of the settings, so a new zoom places the page again.
+   */
+  windowZoom?: number
 }
 
 function boundsOf(element: Element): Bounds {
@@ -42,7 +47,13 @@ function boundsOf(element: Element): Bounds {
  * bar takes no address while one has not ended. The parameters of the panel
  * keep the address of the page.
  */
-export function BrowserView({ id, url, source, panel }: BrowserViewProps) {
+export function BrowserView({
+  id,
+  url,
+  source,
+  panel,
+  windowZoom = 0,
+}: BrowserViewProps) {
   // The address of the page, and the text that the user types over it.
   const [pageAddress, setPageAddress] = useState(url ?? '')
   const [draft, setDraft] = useState<string>()
@@ -107,7 +118,7 @@ export function BrowserView({ id, url, source, panel }: BrowserViewProps) {
       const shown = panel.isVisible
       if (shown) bounds = boundsOf(element)
       const visible = shown && bounds.width > 0 && !cover?.covered()
-      const key = JSON.stringify([bounds, visible])
+      const key = JSON.stringify([bounds, visible, windowZoom])
       if (key === last) return
       last = key
       void source.place(id, bounds, visible).catch(() => {})
@@ -139,7 +150,7 @@ export function BrowserView({ id, url, source, panel }: BrowserViewProps) {
       visibility.dispose()
       unwatch()
     }
-  }, [opened, id, source, panel])
+  }, [opened, id, source, panel, windowZoom])
 
   function go() {
     const element = area.current

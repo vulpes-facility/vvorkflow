@@ -77,6 +77,11 @@ export interface Settings extends EditorOptions {
    * `null` for the default app of the operating system.
    */
   externalTerminal: string | null
+  /**
+   * The zoom level of the windows, from -4 to 5, or `null` for level 0
+   * (docs/architecture/workbench.md, "Zoom").
+   */
+  windowZoom?: number | null
 }
 
 export const DEFAULT_SETTINGS = {
