@@ -253,6 +253,31 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_second_restart_before_the_next_turn_uses_the_new_daemon() {
+        let mut owner = start([
+            running(1, true),
+            running(2, true),
+            Unavailable,
+            running(3, true),
+            running(3, true),
+        ])
+        .await;
+        assert!(owner.verify());
+        assert!(owner.advance().await);
+        assert_eq!(owner.pid, Some(2));
+        assert!(owner.advance().await); // Proxy EOF before the next turn.
+        assert!(owner.defer(true));
+        assert!(owner.advance().await);
+        assert!(!owner.ready());
+        assert!(owner.advance().await);
+        assert_eq!(owner.pid, Some(3));
+        assert!(owner.ready());
+        owner.confirm().await;
+        assert!(matches!(owner.phase, Phase::Hooked));
+        assert!(!owner.ready());
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_live_daemon_that_unloaded_the_thread_only_needs_to_settle() {
         let mut owner = start([running(1, true), running(1, false)]).await;
         let start = Instant::now();
