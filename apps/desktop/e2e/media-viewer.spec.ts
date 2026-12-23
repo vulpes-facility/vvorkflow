@@ -223,6 +223,25 @@ test.describe('image', () => {
     await expect.poll(() => width(page)).toBe(960)
   })
 
+  test('a Mac pinch interrupted by window blur releases Ctrl-wheel zoom', async ({
+    page,
+  }) => {
+    await page.goto(story('photo') + '&args=mac:!true')
+    await page.getByRole('button', { name: 'Actual size' }).click()
+    const photo = image(page)
+    const { at } = await pointer(page)
+    await gesture(photo, 'gesturestart', 1, at)
+    await gesture(photo, 'gesturechange', 1.25, at)
+    await expect.poll(() => width(page)).toBe(800)
+    // Switching apps can interrupt the pinch without a gestureend.
+    await page.evaluate(() => {
+      window.dispatchEvent(new FocusEvent('blur'))
+      window.dispatchEvent(new FocusEvent('focus'))
+    })
+    await wheel(page, { ...at, ctrlKey: true, deltaY: -100 })
+    await expect.poll(() => width(page)).toBe(960)
+  })
+
   test('small changes in one pinch do not move the image point away from the pointer', async ({
     page,
   }) => {

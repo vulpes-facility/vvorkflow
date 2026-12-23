@@ -311,6 +311,14 @@ function ImageViewer({
       element.addEventListener('gesturestart', gesture, options)
       element.addEventListener('gesturechange', gesture, options)
       element.addEventListener('gestureend', gesture, options)
+      // WebKit can omit gestureend when the user switches apps mid-pinch.
+      window.addEventListener(
+        'blur',
+        () => {
+          pinch = undefined
+        },
+        { passive: true, signal: controller.signal },
+      )
     }
     return () => controller.abort()
   }, [active, mac, natural])
