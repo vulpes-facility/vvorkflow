@@ -162,6 +162,13 @@ export function TerminalView({
             <ContextMenuItem onClick={menu.selectAll}>
               Select all
             </ContextMenuItem>
+            <ContextMenuSeparator />
+            <ContextMenuItem
+              disabled={!props.session.clear}
+              onClick={props.session.clear}
+            >
+              Clear terminal
+            </ContextMenuItem>
           </ContextMenuContent>
         </ContextMenu>
       )}

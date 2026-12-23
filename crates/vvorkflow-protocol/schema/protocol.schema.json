@@ -3658,6 +3658,33 @@
           ]
         },
         {
+          "description": "Clears the normal screen and scrollback except for the cursor row.\nAnswers [`Done`]. Since protocol 18.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "session.clear"
+            },
+            "params": {
+              "description": "Names a terminal session.",
+              "type": "object",
+              "properties": {
+                "session": {
+                  "description": "The id of the session: 16 lowercase hexadecimal digits.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "session"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
           "description": "Ends a session as the close of a terminal window does. Answers [`Done`].",
           "type": "object",
           "properties": {

@@ -2310,6 +2310,22 @@ export const protocol = z.object({
           .describe('Changes the size of a session. Answers [`Done`].'),
         z
           .object({
+            method: z.literal('session.clear'),
+            params: z
+              .object({
+                session: z
+                  .string()
+                  .describe(
+                    'The id of the session: 16 lowercase hexadecimal digits.',
+                  ),
+              })
+              .describe('Names a terminal session.'),
+          })
+          .describe(
+            'Clears the normal screen and scrollback except for the cursor row.\nAnswers [`Done`]. Since protocol 18.',
+          ),
+        z
+          .object({
             method: z.literal('session.kill'),
             params: z
               .object({

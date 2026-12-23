@@ -27,6 +27,7 @@ export interface CommandSpec {
   readonly platformKeys?: {
     readonly macos: readonly string[]
     readonly other: readonly string[]
+    readonly linux?: readonly string[]
   }
   /**
    * A key of the command runs it only in a code editor, as Find and replace
@@ -34,6 +35,8 @@ export interface CommandSpec {
    * the palette run it for the editor of the active tab.
    */
   readonly editor?: true
+  /** Only a terminal can take the shortcut of this command. */
+  readonly terminal?: true
   /** A key that the user holds runs the command again, as a zoom key does. */
   readonly repeats?: true
 }
@@ -61,6 +64,11 @@ export const assignable = {
     name: 'Toggle word wrap',
     keys: ['alt+z'],
     editor: true,
+  },
+  'terminal-clear': {
+    name: 'Clear terminal',
+    terminal: true,
+    platformKeys: { macos: ['cmd+k'], other: ['ctrl+shift+k'], linux: [] },
   },
   'line-history': { name: 'Show the line history', keys: ['mod+shift+b'] },
   'language-mode': { name: 'Change language mode' },
@@ -242,7 +250,8 @@ const onPlatform = (key: string, platform: Platform) =>
 /** The keys of the table for a command on a platform. */
 const tableKeys = (spec: CommandSpec | undefined, platform: Platform) =>
   (spec?.platformKeys
-    ? spec.platformKeys[platform === 'macos' ? 'macos' : 'other']
+    ? (spec.platformKeys[platform === 'windows' ? 'other' : platform] ??
+      spec.platformKeys.other)
     : (spec?.keys ?? [])
   ).filter((key) => onPlatform(key, platform))
 
@@ -340,7 +349,12 @@ export function shortcutKey(
 /** The names of the keys that the table uses, such as `Tab`. */
 const namedKeys = new Set(
   Object.values(bindings).flatMap(({ keys = [], platformKeys }) =>
-    [...keys, ...(platformKeys?.macos ?? []), ...(platformKeys?.other ?? [])]
+    [
+      ...keys,
+      ...(platformKeys?.macos ?? []),
+      ...(platformKeys?.other ?? []),
+      ...(platformKeys?.linux ?? []),
+    ]
       .map((key) => key.slice(key.lastIndexOf('+') + 1))
       .filter((key) => key.length > 1),
   ),

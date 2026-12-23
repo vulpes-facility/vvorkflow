@@ -318,6 +318,24 @@ test('settings filters keep a draft and search across categories', async ({
 test('Hotkeys shows the name of each command as the palette shows it', async ({
   page,
 }) => {
+  // The palette lists only commands that can run on the active tab.
+  const namesInPalette = async () => {
+    await page.keyboard.press('Meta+Shift+p')
+    const options = page
+      .getByRole('listbox', { name: 'Commands' })
+      .getByRole('option')
+    await expect(options.first()).toBeVisible()
+    const names = await options.evaluateAll((all) =>
+      all.map((option) => option.firstElementChild?.textContent ?? ''),
+    )
+    await page.keyboard.press('Escape')
+    return names
+  }
+  await page.goto(story('terminal-screen-reader'))
+  await page.getByRole('textbox', { name: 'Terminal input' }).focus()
+  const terminal = await namesInPalette()
+  expect(terminal).toContain('Clear terminal')
+
   await page.goto(story('all-commands'))
   const readme = page.getByRole('treeitem', { name: /^README\.md/ }).first()
   const editor = page.getByRole('textbox', { name: 'README.md' })
@@ -330,15 +348,9 @@ test('Hotkeys shows the name of each command as the palette shows it', async ({
   // available.
   await readme.press('Meta+ArrowDown')
   await expect(editor).toBeFocused()
-  await page.keyboard.press('F1')
-  const options = page
-    .getByRole('listbox', { name: 'Commands' })
-    .getByRole('option')
-  await expect(options.first()).toBeVisible()
-  const palette = await options.evaluateAll((all) =>
-    all.map((option) => option.firstElementChild?.textContent ?? ''),
-  )
-  await page.keyboard.press('Escape')
+  const markdown = await namesInPalette()
+  expect(markdown).not.toContain('Clear terminal')
+  const palette = new Set([...markdown, ...terminal])
 
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   await page.getByRole('button', { name: 'Hotkeys' }).click()
@@ -346,8 +358,8 @@ test('Hotkeys shows the name of each command as the palette shows it', async ({
     .getByRole('table', { name: 'Hotkeys' })
     .getByRole('rowheader')
     .allTextContents()
-  expect(hotkeys.length).toBeGreaterThan(0)
-  expect(hotkeys.filter((name) => !palette.includes(name))).toEqual([])
+  expect(hotkeys).toContain('Clear terminal')
+  expect(hotkeys.filter((name) => !palette.has(name))).toEqual([])
 })
 
 test('Hotkeys filters the table by command or key and edits the matching row', async ({

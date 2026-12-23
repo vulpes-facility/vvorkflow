@@ -389,6 +389,12 @@ export function TerminalSurface({
       },
       output,
       resize: takeSize,
+      clear: () => {
+        if (!endedRef.current && terminal.buffer.active.type === 'normal') {
+          terminal.clearSelection()
+          terminal.clear()
+        }
+      },
       end(code, signal) {
         endedRef.current = true
         setProblem(undefined)

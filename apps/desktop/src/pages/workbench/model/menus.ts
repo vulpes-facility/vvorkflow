@@ -33,6 +33,7 @@ const editItems: ItemSource[] = [
   { edit: 'copy' },
   { edit: 'paste' },
   { edit: 'selectAll' },
+  { command: 'terminal-clear' },
   'separator',
   { command: 'find' },
   { command: 'replace' },

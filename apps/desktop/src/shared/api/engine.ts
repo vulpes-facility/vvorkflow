@@ -94,6 +94,7 @@ export const methods = {
   'session.hide': { params: types.session_ref, result: types.done },
   'session.write': { params: types.write_session, result: types.done },
   'session.resize': { params: types.resize_session, result: types.done },
+  'session.clear': { params: types.session_ref, result: types.done },
   'session.kill': { params: types.session_ref, result: types.done },
   'file.read': { params: types.read_file, result: types.file_text },
   'file.write': { params: types.write_file, result: types.file_version },
@@ -1182,6 +1183,11 @@ export async function resizeSession(
   pixels?: TerminalPixels,
 ): Promise<void> {
   await request('session.resize', { session, columns, rows, pixels })
+}
+
+/** Clears the normal screen and scrollback of a session for every client. */
+export async function clearSession(session: string): Promise<void> {
+  await request('session.clear', { session })
 }
 
 /** Ends a session, as the close of a terminal window does. */

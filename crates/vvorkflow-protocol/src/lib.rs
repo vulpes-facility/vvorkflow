@@ -106,6 +106,10 @@ pub enum Request {
     /// Changes the size of a session. Answers [`Done`].
     #[serde(rename = "session.resize")]
     ResizeSession(ResizeSession),
+    /// Clears the normal screen and scrollback except for the cursor row.
+    /// Answers [`Done`]. Since protocol 18.
+    #[serde(rename = "session.clear")]
+    ClearSession(SessionRef),
     /// Ends a session as the close of a terminal window does. Answers [`Done`].
     #[serde(rename = "session.kill")]
     KillSession(SessionRef),
