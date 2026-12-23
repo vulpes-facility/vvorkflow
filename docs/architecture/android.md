@@ -102,8 +102,25 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
   The matches of each file come under its name as each page comes, and a status of one height tells the state, so the matches do not move.\
   A press on a match opens the file at the line and the column of the match, in the middle of the editor, without the focus, so the soft keyboard stays closed.\
   Back from that file goes to the matches as they were, and Back from the matches goes to the files.\
-  A new query, Back and the end of the view stop the search on the PC at once, also while a page is on its way.
-- The app core sends the PC only the requests of these views (`pc_requests.rs`): `search.files`, `search.text`, `search.more` and `search.cancel`, but not `search.replace`.
+  A new search, Back and the end of the view stop the search on the PC at once, also while a page is on its way.
+- The files and **Changes** show the git status of each file with the mark and the color of the desktop Explorer.\
+  A screen reader hears the status after the name, such as "modified", or "contains modified files" for a folder.\
+  **Changes** in the top bar lists the changed files of each worktree, without the ignored files.\
+  The first lists of all the worktrees show together, after the last of them comes, so that no list moves the sections below it.\
+  A worktree whose list fails shows the failure in its section.\
+  Changes watches each worktree, a diff watches only the worktree of its file, and the files watch the worktree of their folder.\
+  When the view changes, only the watches that the new view does not use stop.\
+  A folder that git reports as a whole, such as an untracked folder, opens in the files.
+- A changed file opens its changes since `HEAD` in one read-only column, as the unified diff of the desktop: the lines of `HEAD` that the file no longer has come above the lines that replace them.\
+  The column has the line numbers of the file and collapses the unchanged lines far from a change.\
+  Long lines scroll sideways.\
+  The phone shows a diff of at most 20,000 lines and 2,000,000 characters for its two texts together.\
+  The editor draws each removed line of the diff, also out of sight, so the phone also shows at most 2,000 removed lines.\
+  The diff of `@codemirror/merge` gives up on a range of more than 16,000 characters that it cannot split, and shows all the lines of the range as removed and added.\
+  So a few changes far apart in a large file can reach this limit.\
+  A larger diff shows a message with its size, and stays on the PC.
+- The app core sends the PC only the requests of these views (`pc_requests.rs`), such as `search.files`, `search.text`, `search.more`, `search.cancel`, `git.status` and `git.show`.\
+  It refuses `search.replace` and each request that changes git.
 - **Save** saves the text that the keyboard has delivered: the press on it takes the focus from the editor, which ends an open IME composition before the click.
 - Keep unsaved text and its base version in a [local backup](workspaces.md#workspace-backups) for the PC and workspace.\
   Start a backup 400 ms after the first edit and request a flush when the app goes into the background.\

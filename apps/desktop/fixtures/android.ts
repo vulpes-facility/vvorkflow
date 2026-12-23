@@ -1,6 +1,6 @@
 import type { Channel } from '@tauri-apps/api/core'
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks'
-import { typeScriptFile } from './editor'
+import { typeScriptFile, typeScriptOriginal } from './editor'
 import type { TerminalSession } from '../src/shared/api'
 import { terminals } from './terminals'
 
@@ -85,6 +85,8 @@ declare global {
       written: string[]
       /** The query of each `search.files`. */
       searches: string[]
+      /** Each `worktree.watch` and `worktree.unwatch`, with its worktree. */
+      watches: string[]
       /** Whether `search.files` waits for `answer`. */
       hold: boolean
       /** Answers each `search.files` that waits. */
@@ -97,6 +99,10 @@ declare global {
       more: () => void
       /** The search of each `search.cancel`. */
       cancels: number[]
+      /** The worktrees whose `git.status` waits for `reply`. */
+      statusHeld: string[]
+      /** Stops holding the `git.status` of `worktree`, and answers each that waits. */
+      reply: (worktree: string) => void
       /** Presses the Back button of Android. */
       back: () => void
       /** Gives the answer of `check_release`, which waits for it. */
@@ -149,6 +155,34 @@ function matchesIn(
   )
 }
 
+// The git status of each worktree of the sample PC, for the marks of the
+// files and the changes.
+const changedPaths = [
+  { path: 'src/job-queue.ts', status: 'modified' },
+  { path: 'src/worker.ts', status: 'added' },
+  { path: 'docs/old-guide.md', status: 'deleted' },
+  { path: 'data/events.ndjson', status: 'modified' },
+  { path: 'data/ticks.ndjson', status: 'modified' },
+  { path: 'notes/', status: 'untracked' },
+  { path: 'dist/', status: 'ignored' },
+]
+const oldGuide = '# Old guide\n\nThis page moved to the README.\n'
+const workerText = 'export const worker = () => {}\n'
+// A text larger than the diffs that the phone shows.
+const events = '{"event":"tick"}\n'.repeat(12_000)
+// 9,900 long lines that repeat, with one change in 70: the diff makes one
+// chunk of nearly all of them, more removed lines than the phone draws.
+const tick =
+  '{"event":"tick","queue":"default","retries":3,"delay":250,"source":"scheduler-main"}'
+const ticks = (changed: boolean) =>
+  Array.from({ length: 9_900 }, (_, line) =>
+    changed && line % 70 === 35 ? tick.replace('3', '5') : tick,
+  ).join('\n') + '\n'
+const missing = (path: string) => ({
+  code: 'notFound',
+  message: path + ' does not exist.',
+})
+
 // The files of each worktree of the sample PC, for Quick Open.
 const sampleFiles = [
   'README.md',
@@ -180,6 +214,7 @@ export function phoneIPC(
   // The search of the connection: its pages after the first, one file each.
   let search = { id: 0, pages: [] as unknown[][] }
   const moreWaiting: ((stopped: boolean) => void)[] = []
+  const statusWaiting: { worktree: string; answer: () => void }[] = []
   // The handlers of the Back button of Android, by channel.
   const backs = new Map<number, Channel<unknown>>()
   let published: (answer: string | null) => void = () => {}
@@ -205,6 +240,7 @@ export function phoneIPC(
     state: undefined as unknown,
     written: [] as string[],
     searches: [] as string[],
+    watches: [] as string[],
     hold: false,
     answer: () => {
       for (const answer of waiting.splice(0)) answer()
@@ -215,6 +251,14 @@ export function phoneIPC(
       for (const answer of moreWaiting.splice(0)) answer(false)
     },
     cancels: [] as number[],
+    statusHeld: [] as string[],
+    reply: (worktree: string) => {
+      link.statusHeld = link.statusHeld.filter((held) => held !== worktree)
+      for (const call of statusWaiting.filter((c) => c.worktree === worktree)) {
+        statusWaiting.splice(statusWaiting.indexOf(call), 1)
+        call.answer()
+      }
+    },
     back: () => {
       for (const handler of backs.values())
         handler.onmessage({ canGoBack: false })
@@ -346,13 +390,39 @@ export function phoneIPC(
                 'tsconfig.json',
               ].map((name) => ({ kind: 'file', name })),
             ]
-      case 'file.read':
-        if (request.params.path === 'docs/한국어-안내.md')
+      case 'file.read': {
+        const file = request.params.path
+        if (file === 'docs/한국어-안내.md')
           return { text: koreanGuide, version: '1' }
+        if (file === 'docs/old-guide.md') throw missing(file)
+        if (file === 'src/worker.ts') return { text: workerText, version: '1' }
+        if (file === 'data/events.ndjson')
+          return { text: events + '{"event":"stop"}\n', version: '1' }
+        if (file === 'data/ticks.ndjson')
+          return { text: ticks(true), version: '1' }
         return {
-          text: request.params.path === 'README.md' ? readme : text,
+          text: file === 'README.md' ? readme : text,
           version: String(version),
         }
+      }
+      case 'git.status': {
+        const worktree = request.params.worktree ?? ''
+        if (!link.statusHeld.includes(worktree)) return changedPaths
+        return new Promise((resolve) =>
+          statusWaiting.push({ worktree, answer: () => resolve(changedPaths) }),
+        )
+      }
+      case 'git.show': {
+        // The text in HEAD, as the desktop diff of the sample shows it.
+        const file = request.params.path
+        if (file === 'src/worker.ts') throw missing(file)
+        if (file === 'docs/old-guide.md')
+          return { text: oldGuide, version: 'h' }
+        if (file === 'data/events.ndjson') return { text: events, version: 'h' }
+        if (file === 'data/ticks.ndjson')
+          return { text: ticks(false), version: 'h' }
+        return { text: typeScriptOriginal, version: 'h' }
+      }
       case 'file.write':
         if (request.params.path === 'README.md')
           readme = request.params.text ?? readme
@@ -424,6 +494,10 @@ export function phoneIPC(
           for (const answer of moreWaiting.splice(0)) answer(true)
         return {}
       }
+      case 'worktree.watch':
+      case 'worktree.unwatch':
+        link.watches.push(request.method + ' ' + request.params.worktree)
+        return {}
       case 'session.list':
         return [phoneTerminal]
       case 'session.create':

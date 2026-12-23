@@ -13,12 +13,15 @@ declare global {
       openedLinks: string[]
       state?: unknown
       searches: string[]
+      watches: string[]
       hold: boolean
       answer: () => void
       textSearches: string[]
       holdMore: boolean
       more: () => void
       cancels: number[]
+      statusHeld: string[]
+      reply: (worktree: string) => void
       back: () => void
       publish: (answer: string | null) => void
       opened: (string | null)[]
@@ -665,6 +668,193 @@ test('a new search and Back stop the search on the PC while its page waits', asy
   await page.evaluate(() => window.phoneLink!.back())
   await expect(searchbox(page)).toHaveCount(0)
   await expect.poll(cancels).toEqual([1, 3])
+})
+
+// The git status and the changes of a workspace (docs/architecture/android.md,
+// "Workspaces and files"): the marks of the desktop Explorer, and the unified
+// diff of the desktop, read-only.
+test('the files show the git status of the Explorer, with its name for screen readers', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(files)
+  const row = (name: string) => page.getByRole('button', { name })
+  await expect(row('src , contains modified files')).toBeVisible()
+  await expect(row('docs , contains deleted files')).toBeVisible()
+  await expect(row('tests')).toBeVisible()
+  await expect(
+    row('src , contains modified files').locator('[data-git-status]'),
+  ).toHaveAttribute('data-git-status', 'modified')
+  await row('src , contains modified files').click()
+  await expect(row('job-queue.ts , modified')).toBeVisible()
+  await expect(row('worker.ts , added')).toBeVisible()
+})
+
+test('Changes lists the changed files, and a file shows its changes in one read-only column', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(files)
+  await page.getByRole('button', { name: 'Changes' }).click()
+  const row = (name: string) => page.getByRole('button', { name })
+  for (const name of [
+    'events.ndjson data , modified',
+    'old-guide.md docs , deleted',
+    'notes , contains untracked files',
+    'job-queue.ts src , modified',
+    'worker.ts src , added',
+  ])
+    await expect(row(name)).toBeVisible()
+  // An ignored folder is no change.
+  await expect(page.getByText('dist')).toHaveCount(0)
+
+  await row('job-queue.ts src , modified').click()
+  const diff = page.getByRole('textbox', { name: 'Changes of job-queue.ts' })
+  await expect(diff).toHaveAttribute('aria-readonly', 'true')
+  await expect(diff).toHaveAttribute('contenteditable', 'false')
+  // The line of HEAD, then the line that replaces it, with line numbers.
+  const removed = page.locator('.cm-deletedChunk', {
+    hasText: 'const RETRY_DELAY_MS = 100',
+  })
+  const added = page.locator('.cm-changedLine', {
+    hasText: 'const RETRY_DELAY_MS = 250',
+  })
+  await expect(removed).toBeVisible()
+  await expect(added).toBeVisible()
+  expect((await removed.boundingBox())!.y).toBeLessThan(
+    (await added.boundingBox())!.y,
+  )
+  await expect(page.locator('.cm-lineNumbers')).toBeVisible()
+  // A long line scrolls sideways and does not wrap.
+  const scroller = page.locator('.cm-scroller')
+  expect(
+    await scroller.evaluate(
+      (element) => element.scrollWidth > element.clientWidth,
+    ),
+  ).toBe(true)
+
+  await page.evaluate(() => window.phoneLink!.back())
+  await row('old-guide.md docs , deleted').click()
+  await expect(
+    page.locator('.cm-deletedChunk', { hasText: 'This page moved' }),
+  ).toBeVisible()
+  await page.evaluate(() => window.phoneLink!.back())
+  await row('events.ndjson data , modified').click()
+  await expect(
+    page.getByText(
+      'This diff has 24,003 lines, more than the 20,000 that the phone shows. Open the file on the PC to see its changes.',
+    ),
+  ).toBeVisible()
+  await page.evaluate(() => window.phoneLink!.back())
+  // An untracked folder opens in the files.
+  await row('notes , contains untracked files').click()
+  await expect(page.getByRole('heading', { name: 'notes' })).toBeVisible()
+})
+
+test('Changes and a diff watch only the worktrees that they show, and the folder keeps its watch', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(files)
+  await expect(page.getByText('README.md')).toBeVisible()
+  const api = 'worktree.watch /home/alex/projects/atlas-api'
+  const web = '/home/alex/projects/atlas-web'
+  await page.evaluate(
+    (paths) => window.phoneLink!.projects(paths),
+    ['/home/alex/projects/atlas-api', web],
+  )
+  const watches = () => page.evaluate(() => window.phoneLink!.watches)
+  await expect.poll(watches).toEqual([api])
+  const log = [api]
+  const next = async (request: string) => {
+    log.push(request)
+    await expect.poll(watches).toEqual(log)
+  }
+
+  // Changes watches each worktree; the worktree of the folder stays watched.
+  await page.getByRole('button', { name: 'Changes' }).click()
+  await expect(page.getByRole('heading', { name: /^atlas-web/ })).toBeVisible()
+  await next('worktree.watch ' + web)
+  // The diff of a file in atlas-api watches only atlas-api.
+  await page
+    .getByRole('button', { name: 'job-queue.ts src , modified' })
+    .first()
+    .click()
+  await expect(
+    page.getByRole('textbox', { name: 'Changes of job-queue.ts' }),
+  ).toBeVisible()
+  await next('worktree.unwatch ' + web)
+  await page.evaluate(() => window.phoneLink!.back())
+  await expect(page.getByRole('heading', { name: 'Changes' })).toBeVisible()
+  await next('worktree.watch ' + web)
+  await page.evaluate(() => window.phoneLink!.back())
+  await expect(page.getByRole('button', { name: 'Changes' })).toBeVisible()
+  await next('worktree.unwatch ' + web)
+})
+
+test('a diff with more removed lines than the phone draws shows its size and draws none of them', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(files)
+  await page.getByRole('button', { name: 'Changes' }).click()
+  // One change in 70 of 9,900 long lines that repeat: the diff makes one
+  // deleted chunk of nearly all of them, which the editor draws out of sight.
+  await page
+    .getByRole('button', { name: 'ticks.ndjson data , modified' })
+    .click()
+  await expect(
+    page.getByText(
+      'This diff has 9,801 removed lines, more than the 2,000 that the phone shows. Open the file on the PC to see its changes.',
+    ),
+  ).toBeVisible()
+  await expect(page.locator('.cm-editor')).toHaveCount(0)
+  expect(await page.locator('.cm-deletedChunk *').count()).toBe(0)
+  // A diff under the limit draws its deleted chunk.
+  await page.evaluate(() => window.phoneLink!.back())
+  await page
+    .getByRole('button', { name: 'job-queue.ts src , modified' })
+    .click()
+  await expect(
+    page.locator('.cm-deletedChunk', { hasText: 'const RETRY_DELAY_MS = 100' }),
+  ).toBeVisible()
+})
+
+test('the first lists of Changes show together, so that no section moves when a list comes', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(files)
+  await expect(page.getByText('README.md')).toBeVisible()
+  // Two worktrees with no list yet: each list waits for its reply.
+  const web = '/home/alex/projects/atlas-web'
+  const docs = '/home/alex/projects/atlas-docs'
+  await page.evaluate(
+    ([first, second]) => {
+      window.phoneLink!.statusHeld = [first, second]
+      window.phoneLink!.projects([first, second])
+    },
+    [web, docs],
+  )
+  await page.getByRole('button', { name: 'Changes' }).click()
+  const reading = page.getByText('Reading the changes…')
+  const sections = page.getByRole('heading', { level: 2 })
+  await expect(reading).toHaveCount(1)
+  // The second list comes first: the view still waits for the first.
+  await page.evaluate((path) => window.phoneLink!.reply(path), docs)
+  await page.waitForTimeout(300)
+  await expect(reading).toHaveCount(1)
+  await expect(sections).toHaveCount(0)
+  await page.evaluate((path) => window.phoneLink!.reply(path), web)
+  const second = page.getByRole('heading', { name: /^atlas-docs/ })
+  await expect(second).toBeVisible()
+  const top = (await second.boundingBox())!.y
+  await expect(sections).toHaveCount(2)
+  await expect(reading).toHaveCount(0)
+  await expect(
+    page.getByRole('button', { name: 'job-queue.ts src , modified' }),
+  ).toHaveCount(2)
+  expect((await second.boundingBox())!.y).toBe(top)
 })
 
 const markdown =

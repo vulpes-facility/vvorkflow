@@ -217,10 +217,21 @@
         "src/shared/api/worktrees.ts"
       ],
       "specs": [
+        "e2e/android.spec.ts",
         "e2e/explorer-menu.spec.ts",
         "e2e/files.spec.ts",
         "e2e/linked-worktree.spec.ts",
         "e2e/os-drop.spec.ts",
+        "e2e/workbench.spec.ts"
+      ]
+    },
+    {
+      "sources": ["src/shared/git/**"],
+      "specs": [
+        "e2e/android.spec.ts",
+        "e2e/explorer-menu.spec.ts",
+        "e2e/files.spec.ts",
+        "e2e/linked-worktree.spec.ts",
         "e2e/workbench.spec.ts"
       ]
     },

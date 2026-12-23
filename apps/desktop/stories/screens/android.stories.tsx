@@ -112,6 +112,28 @@ export const Search: Story = {
     await canvas.findByText('3 results in 2 files.')
   },
 }
+/** The changed files of the workspace, with the marks of the Explorer. */
+export const Changes: Story = {
+  play: async (context) => {
+    await Files.play!(context)
+    await context.userEvent.click(
+      await context.canvas.findByRole('button', { name: 'Changes' }),
+    )
+    await context.canvas.findByText('old-guide.md')
+  },
+}
+/** The unified diff of a changed file, read-only. */
+export const Diff: Story = {
+  play: async (context) => {
+    await Changes.play!(context)
+    await context.userEvent.click(
+      await context.canvas.findByText('job-queue.ts'),
+    )
+    await context.canvas.findByRole('textbox', {
+      name: 'Changes of job-queue.ts',
+    })
+  },
+}
 export const Markdown: Story = {
   play: async (context) => {
     await Files.play!(context)
@@ -171,6 +193,8 @@ export const WorkspacesLandscape: Story = { ...Workspaces }
 export const FilesLandscape: Story = { ...Files }
 export const QuickOpenLandscape: Story = { ...QuickOpen }
 export const SearchLandscape: Story = { ...Search }
+export const ChangesLandscape: Story = { ...Changes }
+export const DiffLandscape: Story = { ...Diff }
 export const MarkdownLandscape: Story = { ...Markdown }
 export const EditorLandscape: Story = { ...Editor }
 export const ReadOnlyLandscape: Story = { ...ReadOnly }
