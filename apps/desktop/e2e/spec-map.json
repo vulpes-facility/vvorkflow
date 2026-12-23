@@ -225,6 +225,16 @@
       ]
     },
     {
+      "sources": ["src/shared/ui/git-status-mark.tsx"],
+      "specs": [
+        "e2e/android.spec.ts",
+        "e2e/explorer-menu.spec.ts",
+        "e2e/files.spec.ts",
+        "e2e/linked-worktree.spec.ts",
+        "e2e/workbench.spec.ts"
+      ]
+    },
+    {
       "sources": [
         "src/pages/workbench/ui/file-drop/**",
         "src/pages/workbench/model/os-drop.ts",

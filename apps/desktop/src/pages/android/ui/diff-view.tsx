@@ -33,6 +33,8 @@ export function DiffView({
     queryKey: ['pc', 'files', file.worktree, 'diff', file.path],
     queryFn: () => readDiff(watch, file.worktree, file.path),
     enabled: !offline,
+    // The two texts can be large: Back lets them go, as the editor does.
+    gcTime: 0,
   })
   const oversized =
     diff.data && oversizedDiff(diff.data.original, diff.data.current)

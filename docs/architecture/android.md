@@ -96,6 +96,8 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
 - The files and **Changes** show the git status of each file with the mark and the color of the desktop Explorer.\
   A screen reader hears the status after the name, such as "modified", or "contains modified files" for a folder.\
   **Changes** in the top bar lists the changed files of each worktree, without the ignored files.\
+  Changes watches each worktree, a diff watches only the worktree of its file, and the files watch the worktree of their folder.\
+  When the view changes, only the watches that the new view does not use stop.\
   A folder that git reports as a whole, such as an untracked folder, opens in the files.
 - A changed file opens its changes since `HEAD` in one read-only column, as the unified diff of the desktop: the lines of `HEAD` that the file no longer has come above the lines that replace them.\
   The column has the line numbers of the file and collapses the unchanged lines far from a change.\

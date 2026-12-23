@@ -12,6 +12,7 @@ declare global {
       started: string[]
       state?: unknown
       searches: string[]
+      watches: string[]
       hold: boolean
       answer: () => void
       back: () => void
@@ -564,4 +565,45 @@ test('Changes lists the changed files, and a file shows its changes in one read-
   // An untracked folder opens in the files.
   await row('notes , contains untracked files').click()
   await expect(page.getByRole('heading', { name: 'notes' })).toBeVisible()
+})
+
+test('Changes and a diff watch only the worktrees that they show, and the folder keeps its watch', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(files)
+  await expect(page.getByText('README.md')).toBeVisible()
+  const api = 'worktree.watch /home/alex/projects/atlas-api'
+  const web = '/home/alex/projects/atlas-web'
+  await page.evaluate(
+    (paths) => window.phoneLink!.projects(paths),
+    ['/home/alex/projects/atlas-api', web],
+  )
+  const watches = () => page.evaluate(() => window.phoneLink!.watches)
+  await expect.poll(watches).toEqual([api])
+  const log = [api]
+  const next = async (request: string) => {
+    log.push(request)
+    await expect.poll(watches).toEqual(log)
+  }
+
+  // Changes watches each worktree; the worktree of the folder stays watched.
+  await page.getByRole('button', { name: 'Changes' }).click()
+  await expect(page.getByRole('heading', { name: /^atlas-web/ })).toBeVisible()
+  await next('worktree.watch ' + web)
+  // The diff of a file in atlas-api watches only atlas-api.
+  await page
+    .getByRole('button', { name: 'job-queue.ts src , modified' })
+    .first()
+    .click()
+  await expect(
+    page.getByRole('textbox', { name: 'Changes of job-queue.ts' }),
+  ).toBeVisible()
+  await next('worktree.unwatch ' + web)
+  await page.evaluate(() => window.phoneLink!.back())
+  await expect(page.getByRole('heading', { name: 'Changes' })).toBeVisible()
+  await next('worktree.watch ' + web)
+  await page.evaluate(() => window.phoneLink!.back())
+  await expect(page.getByRole('button', { name: 'Changes' })).toBeVisible()
+  await next('worktree.unwatch ' + web)
 })

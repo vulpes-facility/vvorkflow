@@ -98,15 +98,18 @@ export function Workspace({
       }),
     [watch, cache],
   )
-  // The changes watch each worktree; the files watch the one of the folder.
-  // Paths have no NUL.
-  const watching = reviewing
-    ? trees.map((tree) => tree.worktree).join('\0')
-    : (root ?? '')
+  // The changes watch each worktree; a diff watches the worktree of its file,
+  // and the files watch the one of the folder. A new set keeps the watches
+  // that it shares with the old one. Paths have no NUL.
+  const watching = diff
+    ? diff.worktree
+    : reviewing
+      ? trees.map((tree) => tree.worktree).join('\0')
+      : (root ?? '')
   useEffect(() => {
     watch.sync(new Set(watching ? watching.split('\0') : []))
-    return () => watch.sync(new Set())
   }, [watch, watching])
+  useEffect(() => () => watch.sync(new Set()), [watch])
   useEffect(() => {
     const save = () => {
       void drafts.flush().catch(() => {})

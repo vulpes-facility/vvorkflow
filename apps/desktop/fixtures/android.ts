@@ -62,6 +62,8 @@ declare global {
       written: string[]
       /** The query of each `search.files`. */
       searches: string[]
+      /** Each `worktree.watch` and `worktree.unwatch`, with its worktree. */
+      watches: string[]
       /** Whether `search.files` waits for `answer`. */
       hold: boolean
       /** Answers each `search.files` that waits. */
@@ -148,6 +150,7 @@ export function phoneIPC(
     state: undefined as unknown,
     written: [] as string[],
     searches: [] as string[],
+    watches: [] as string[],
     hold: false,
     answer: () => {
       for (const answer of waiting.splice(0)) answer()
@@ -317,6 +320,10 @@ export function phoneIPC(
         if (!link.hold) return { files }
         return new Promise((resolve) => waiting.push(() => resolve({ files })))
       }
+      case 'worktree.watch':
+      case 'worktree.unwatch':
+        link.watches.push(request.method + ' ' + request.params.worktree)
+        return {}
       case 'session.list':
         return [phoneTerminal]
       case 'session.create':
