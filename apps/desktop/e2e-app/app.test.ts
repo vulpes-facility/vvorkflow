@@ -643,6 +643,48 @@ test(
 )
 
 test(
+  'a zoom key outside a terminal zooms the window, and the next start keeps the zoom',
+  { skip: !app || process.platform === 'darwin', timeout },
+  async () => {
+    const folder = project('window-zoom')
+    // The zoom of the webview makes the CSS pixels of the page larger.
+    const zoomOf = async (session: Session, width: number) =>
+      width / (await session.run<number>('return window.innerWidth'))
+    const zoomed = (session: Session, width: number, zoom: number) =>
+      until(
+        async () => Math.abs((await zoomOf(session, width)) - zoom) < 0.02,
+        `the window shows at ${zoom}`,
+      )
+    let session = await Session.start(driver, app!, [folder], environment())
+    let width = 0
+    try {
+      await opened(session, 'window-zoom')
+      width = await session.run<number>('return window.innerWidth')
+      await (await session.wait('[role="tab"][aria-label="Explorer"]')).click()
+      await session.keys([Key.control, '='])
+      await zoomed(session, width, 1.2)
+      await until(
+        () => session.findText('footer[aria-label="Status"] button', '120%'),
+        'the status bar shows the zoom',
+      )
+    } finally {
+      await session.close()
+    }
+    session = await Session.start(driver, app!, [folder], environment())
+    try {
+      await opened(session, 'window-zoom')
+      await zoomed(session, width, 1.2)
+      // The other tests start at the default zoom.
+      await (await session.wait('[role="tab"][aria-label="Explorer"]')).click()
+      await session.keys([Key.control, '0'])
+      await zoomed(session, width, 1)
+    } finally {
+      await session.close()
+    }
+  },
+)
+
+test(
   'Windows passes SIXEL, iTerm2 and Kitty output through ConPTY to WebView2',
   { skip: !app || process.platform !== 'win32', timeout },
   async () => {

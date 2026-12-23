@@ -2,8 +2,11 @@ import { describe, expect, it } from 'vitest'
 import {
   TERMINAL_FONT_SIZES,
   wheelStep,
+  windowZoomFactor,
+  windowZoomLabel,
   zoomedFontSize,
   zoomTerminal,
+  zoomWindow,
 } from '../src/pages/workbench/model/zoom.ts'
 import { formatShortcut, shortcutKeys } from '../src/shared/lib/shortcut.ts'
 
@@ -37,12 +40,42 @@ describe('the zoom of a terminal', () => {
     expect(zoomedFontSize(32, 20)).toBe(48)
   })
 
-  it('takes one step for each notch of a mouse wheel, and none for a touchpad', () => {
-    expect(wheelStep(-100)).toBe(1)
-    expect(wheelStep(100)).toBe(-1)
-    expect(wheelStep(-3)).toBe(1)
-    expect(wheelStep(-2.5)).toBeUndefined()
-    expect(wheelStep(0)).toBeUndefined()
+  it('takes one step for each wheel event, as Windows Terminal, and none for a touchpad pinch', () => {
+    // Chromium: a notch of 3 lines at a page zoom of 1 and 1.2, and of 1 line.
+    for (const zoom of [1, 1.2, 1 / 1.2 ** 4, 1.2 ** 5]) {
+      const ticks = Math.trunc(120 / zoom)
+      expect(wheelStep({ deltaY: -100 / zoom, wheelDeltaY: ticks })).toBe(1)
+      expect(wheelStep({ deltaY: 100 / zoom, wheelDeltaY: -ticks })).toBe(-1)
+      expect(wheelStep({ deltaY: -100 / 3 / zoom, wheelDeltaY: ticks })).toBe(1)
+      // A pinch update of 1.05 and of 1.25: 100 × ln(scale) for a tick.
+      for (const scale of [1.05, 1.25]) {
+        const deltaY = (-100 * Math.log(scale)) / zoom
+        expect(wheelStep({ deltaY, wheelDeltaY: ticks }), `${zoom}`).toBe(
+          undefined,
+        )
+      }
+    }
+    // A wheel of a high resolution gives a part of a notch in each event.
+    expect(wheelStep({ deltaY: -25, wheelDeltaY: 30 })).toBe(1)
+    expect(wheelStep({ deltaY: 0, wheelDeltaY: 0 })).toBeUndefined()
+    expect(wheelStep({ deltaY: -100 })).toBe(1)
+  })
+})
+
+describe('the zoom of the windows', () => {
+  it('steps by a factor of 1.2 from -4 to 5, and resets to 0', () => {
+    expect(zoomWindow(0, 1)).toBe(1)
+    expect(zoomWindow(5, 1)).toBe(5)
+    expect(zoomWindow(-4, -1)).toBe(-4)
+    expect(zoomWindow(3, 0)).toBe(0)
+    expect(windowZoomFactor(1)).toBeCloseTo(1.2)
+    expect([-4, -1, 1, 2, 5].map(windowZoomLabel)).toEqual([
+      '48%',
+      '83%',
+      '120%',
+      '144%',
+      '249%',
+    ])
   })
 })
 

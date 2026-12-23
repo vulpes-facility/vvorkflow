@@ -48,7 +48,10 @@ export function HotkeySettings({ platform, changes, save }: HotkeyProps) {
     const text = [
       name,
       keys.length ? shown(keys, platform) : 'Unassigned',
-      ...keys.map((key) => key.replace(/^(mod|cmd)/, modifier)),
+      // `Plus` is the key `+`, so `cmd+shift+p` does not find `cmd+shift+Plus`.
+      ...keys.map((key) =>
+        key.replace(/^(mod|cmd)/, modifier).replace(/Plus$/, '+'),
+      ),
     ]
       .join(' ')
       .toLowerCase()

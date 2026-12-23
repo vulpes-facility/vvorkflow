@@ -15,8 +15,9 @@ const APP_SCHEMES: [&str; 5] = ["tauri", "ipc", "asset", "isolation", super::med
 /// The event that tells the web UI a new address of a page.
 pub const NAVIGATED: &str = "browser-navigated";
 
-/// The area of a page in the window, in CSS pixels.
-#[derive(Clone, Copy, Debug, Deserialize)]
+/// The area of a page in the window, in CSS pixels of the web UI, or in
+/// logical pixels of the window after [`Bounds::zoomed`].
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 pub struct Bounds {
     pub x: f64,
     pub y: f64,
@@ -25,6 +26,17 @@ pub struct Bounds {
 }
 
 impl Bounds {
+    /// The area in logical pixels of the window, for a web UI at `zoom`: a
+    /// CSS pixel of a zoomed page is `zoom` logical pixels.
+    pub fn zoomed(self, zoom: f64) -> Bounds {
+        Bounds {
+            x: self.x * zoom,
+            y: self.y * zoom,
+            width: self.width * zoom,
+            height: self.height * zoom,
+        }
+    }
+
     fn rect(self) -> Rect {
         Rect {
             position: LogicalPosition::new(self.x, self.y).into(),
@@ -183,8 +195,28 @@ pub fn place<R: Runtime>(
 
 #[cfg(test)]
 mod tests {
-    use super::{label, outside_app, page_url};
+    use super::{Bounds, label, outside_app, page_url};
     use tauri::Url;
+
+    #[test]
+    fn the_area_of_a_page_follows_the_zoom_of_the_web_ui() {
+        let area = Bounds {
+            x: 100.0,
+            y: 40.0,
+            width: 500.0,
+            height: 300.0,
+        };
+        assert_eq!(area.zoomed(1.0), area);
+        assert_eq!(
+            area.zoomed(1.5),
+            Bounds {
+                x: 150.0,
+                y: 60.0,
+                width: 750.0,
+                height: 450.0,
+            }
+        );
+    }
 
     fn windows_app() -> Url {
         Url::parse("http://tauri.localhost/").unwrap()

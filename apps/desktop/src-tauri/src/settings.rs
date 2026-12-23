@@ -51,6 +51,10 @@ pub enum CursorStyle {
     Underline,
 }
 
+/// The zoom levels of the workbench windows (docs/architecture/workbench.md,
+/// "Zoom").
+const WINDOW_ZOOM: std::ops::RangeInclusive<i8> = -4..=5;
+
 /// The settings of the app. A setting that a file does not have takes its
 /// default.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -86,6 +90,9 @@ pub struct Settings {
     /// The id of the terminal app that opens a folder outside the app, or
     /// none for the default app of the operating system.
     pub external_terminal: Option<String>,
+    /// The zoom level of the workbench windows, from -4 to 5, or none for
+    /// level 0. Each level is 1.2 times the level below it.
+    pub window_zoom: Option<i8>,
 }
 
 impl Default for Settings {
@@ -113,6 +120,7 @@ impl Default for Settings {
             terminal_cursor_style: CursorStyle::default(),
             terminal_profile: None,
             external_terminal: None,
+            window_zoom: None,
         }
     }
 }
@@ -163,6 +171,12 @@ impl Settings {
         {
             return Err(invalid("Use a terminal line height from 1 to 2."));
         }
+        if self
+            .window_zoom
+            .is_some_and(|level| !WINDOW_ZOOM.contains(&level))
+        {
+            return Err(invalid("Use a window zoom level from -4 to 5."));
+        }
         if self.editor_tab_size.is_some_and(|n| !(1..=8).contains(&n)) {
             return Err(invalid("Use a tab size from 1 to 8 columns."));
         }
@@ -175,6 +189,11 @@ impl Settings {
             ));
         }
         Ok(())
+    }
+
+    /// The zoom factor of the workbench windows.
+    pub fn zoom_factor(&self) -> f64 {
+        1.2_f64.powi(self.window_zoom.unwrap_or(0).into())
     }
 
     /// Only app settings can grant access. A repository or workspace file cannot.
@@ -221,6 +240,11 @@ impl SettingsFile {
 
     pub fn read(&self) -> Settings {
         self.lock().clone()
+    }
+
+    /// The zoom factor of the workbench windows.
+    pub fn zoom_factor(&self) -> f64 {
+        self.lock().zoom_factor()
     }
 
     /// Keeps new settings: it writes a new file, and then puts it in the
@@ -331,7 +355,7 @@ mod tests {
     fn invalid_appearance_fields_do_not_replace_other_settings() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("settings.json");
-        std::fs::write(&path, r#"{"editorFontSize":999,"editorLineHeight":0.7,"editorWordWrap":true,"terminalCursorStyle":"unknown","terminalFontSize":18,"colorTheme":"dark"}"#).unwrap();
+        std::fs::write(&path, r#"{"editorFontSize":999,"editorLineHeight":0.7,"editorWordWrap":true,"terminalCursorStyle":"unknown","terminalFontSize":18,"colorTheme":"dark","windowZoom":6}"#).unwrap();
         let file = SettingsFile::load(path);
         let good = Settings {
             editor_word_wrap: true,
@@ -365,6 +389,10 @@ mod tests {
                 terminal_scrollback: Some(499),
                 ..good.clone()
             },
+            Settings {
+                window_zoom: Some(-5),
+                ..good.clone()
+            },
         ] {
             assert_eq!(
                 file.write(bad).unwrap_err().code,
@@ -372,6 +400,21 @@ mod tests {
             );
             assert_eq!(file.read(), good);
         }
+    }
+
+    #[test]
+    fn each_window_zoom_level_is_a_factor_of_one_point_two() {
+        let factor = |level| {
+            Settings {
+                window_zoom: level,
+                ..Settings::default()
+            }
+            .zoom_factor()
+        };
+        assert_eq!(factor(None), 1.0);
+        assert!((factor(Some(1)) - 1.2).abs() < 1e-9);
+        assert!((factor(Some(-4)) - 1.0 / 1.2_f64.powi(4)).abs() < 1e-9);
+        assert!((factor(Some(5)) - 2.48832).abs() < 1e-9);
     }
 
     #[test]
@@ -424,6 +467,7 @@ mod tests {
             external_terminal: Some("com.googlecode.iterm2".to_owned()),
             editor_line_height: Some(1.7),
             terminal_scrollback: Some(50_000),
+            window_zoom: Some(5),
             ..Settings::default()
         };
         let mut open = vvorkflow_protocol::OpenFolder {

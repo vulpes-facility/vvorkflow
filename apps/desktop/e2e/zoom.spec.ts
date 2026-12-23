@@ -10,7 +10,8 @@ declare global {
 
 // The zoom keys of a terminal follow the standard terminal of each system
 // and change the font size of that terminal only
-// (docs/architecture/terminals.md, "Zoom").
+// (docs/architecture/terminals.md, "Zoom"). In another place, a zoom command
+// zooms the windows (docs/architecture/workbench.md, "Zoom").
 
 type Platform = 'macos' | 'linux' | 'windows'
 
@@ -127,34 +128,84 @@ test('Command zooms the terminal on macOS, and Control stays with the program', 
   await expect.poll(() => fontSize(page)).toBe('13px')
 })
 
-test('Ctrl and the wheel zoom the terminal under the pointer on Windows, a notch at a time', async ({
+/** The zoom level of the windows that the settings keep. */
+const keptZoom = (page: Page) =>
+  page.evaluate(
+    () =>
+      (window as { keptSettings?: { windowZoom?: number | null } }).keptSettings
+        ?.windowZoom ?? 0,
+  )
+
+test('a zoom command zooms the windows from a key, the menu bar and the palette, and not the terminal', async ({
   page,
 }) => {
   await open(page, 'terminal-sizes', 'windows')
+  await page.getByRole('tab', { name: 'Explorer' }).focus()
+  await page.keyboard.press('Control+Equal')
+  await expect(
+    status(page).getByRole('button', { name: /^120%/ }),
+  ).toBeVisible()
+  await expect.poll(() => keptZoom(page)).toBe(1)
+  // The menu bar and the palette take the focus from the terminal.
+  await page.getByRole('textbox', { name: 'Terminal input' }).focus()
+  const bar = page.getByRole('menubar', { name: 'Menu' })
+  await bar.getByRole('menuitem', { name: 'View' }).click()
+  await page.getByRole('menuitem', { name: /^Zoom in/ }).click()
+  await expect.poll(() => keptZoom(page)).toBe(2)
+  await page.getByRole('textbox', { name: 'Terminal input' }).focus()
+  await page.keyboard.press('Control+Shift+KeyP')
+  await page.getByRole('combobox', { name: 'Command' }).fill('zoom out')
+  await page.keyboard.press('Enter')
+  await expect.poll(() => keptZoom(page)).toBe(1)
+  expect(await fontSize(page)).toBe('13px')
+  // The status item resets the zoom of the windows.
+  await status(page).getByRole('button', { name: /^120%/ }).click()
+  await expect.poll(() => keptZoom(page)).toBe(0)
+  await expect(status(page).getByRole('button', { name: /%/ })).toHaveCount(0)
+  expect(await page.evaluate(() => window.terminalInput)).toEqual([])
+})
+
+test('Ctrl and the wheel zoom the terminal under the pointer on Windows, a step for each event but a pinch', async ({
+  page,
+}) => {
+  await open(page, 'terminal-sizes', 'windows')
+  // At a window zoom of 120%, Chromium gives a notch of 3 lines as a deltaY
+  // of 100 / 1.2 with a wheelDeltaY of 120 / 1.2.
+  await page.getByRole('tab', { name: 'Explorer' }).focus()
+  await page.keyboard.press('Control+Equal')
+  await expect.poll(() => keptZoom(page)).toBe(1)
+  await page.getByRole('textbox', { name: 'Terminal input' }).focus()
   const screen = page.locator('.xterm-screen').filter({ visible: true })
   const box = (await screen.boundingBox())!
-  const wheel = (deltaY: number, modifiers: object = { ctrlKey: true }) =>
+  const wheel = (
+    deltaY: number,
+    modifiers: object = { ctrlKey: true },
+    wheelDeltaY = deltaY < 0 ? 100 : -100,
+  ) =>
     screen.dispatchEvent('wheel', {
       deltaY,
+      wheelDeltaY,
       ...modifiers,
       clientX: box.x + 20,
       clientY: box.y + 20,
       bubbles: true,
       cancelable: true,
     })
-  await wheel(-100)
-  await wheel(-100)
+  await wheel(-100 / 1.2)
+  await wheel(-100 / 1.2)
   await expect.poll(() => fontSize(page)).toBe('15px')
-  // A touchpad gives a fraction of a notch, Shift makes no zoom, and no Ctrl
-  // scrolls.
-  await wheel(-2.5)
-  await wheel(-100, { ctrlKey: true, shiftKey: true })
-  await wheel(100, {})
-  await wheel(100)
+  // A pinch update of 1.05 has the same tick, with 100 × ln(1.05) / 1.2.
+  // Shift, Alt and the Windows key make no zoom, and no Ctrl scrolls.
+  await wheel((-100 * Math.log(1.05)) / 1.2)
+  await wheel(-100 / 1.2, { ctrlKey: true, shiftKey: true })
+  await wheel(-100 / 1.2, { ctrlKey: true, altKey: true })
+  await wheel(-100 / 1.2, { ctrlKey: true, metaKey: true })
+  await wheel(100 / 1.2, {})
+  await wheel(100 / 1.2)
   await expect.poll(() => fontSize(page)).toBe('14px')
   // A program that reads the mouse gets the wheel with Ctrl.
   await page.evaluate(() => window.terminalOutput!('\x1b[?1000h\x1b[?1006h'))
-  await wheel(-100)
+  await wheel(-100 / 1.2)
   // The SGR report of the wheel up (64) with Ctrl (16).
   await expect
     .poll(() => page.evaluate(() => window.terminalInput?.join('') ?? ''))
