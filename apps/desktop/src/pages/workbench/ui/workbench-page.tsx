@@ -1,7 +1,8 @@
 import { usePluginNotices } from './settings/use-plugin-notices'
 import { gotoLine, openSearchPanel } from '@codemirror/search'
+import { openReplacePanel } from './editor/search-panel'
 import { EditorView } from '@codemirror/view'
-import { Navigation } from '../model/navigation'
+import { Navigation, type Location as Place } from '../model/navigation'
 import { childPath, displayPath, worktreeName } from '../model/display-path'
 import type {
   DockviewApi,
@@ -156,7 +157,12 @@ import { useFocusRescue } from '../model/use-focus-rescue'
 import { useNarrowWindow } from '../model/use-narrow-window'
 import { useRegionShortcuts } from '../model/use-region-shortcuts'
 import { useTabMenuKeys } from '../model/use-tab-menu-keys'
-import { commandName, shortcutOf, type CommandId } from '../model/shortcuts'
+import {
+  bindings,
+  commandName,
+  shortcutOf,
+  type CommandId,
+} from '../model/shortcuts'
 import { views } from '../model/views'
 import { JournalContext, WorkspaceJournal } from '../model/workspace-journal'
 import { parseTabs, tabOf, type WorkspaceTabs } from '../model/workspace-tabs'
@@ -663,12 +669,19 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       'go-back',
       active
         ? () =>
-            returnToPrevious(
-              navigation,
-              worktrees,
+            navigateTo(
               active.dock,
-              file?.kind === 'file' ? file : undefined,
+              navigation.back(
+                worktrees,
+                file?.kind === 'file' ? file : undefined,
+              ),
             )
+        : undefined,
+    ),
+    ...command(
+      'go-forward',
+      active
+        ? () => navigateTo(active.dock, navigation.forward(worktrees))
         : undefined,
     ),
     ...command(
@@ -825,11 +838,21 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       'find',
       code || instruction ? inEditor(openSearchPanel) : undefined,
     ),
+    ...command('replace', code ? inEditor(openReplacePanel) : undefined),
+    ...command(
+      'toggle-word-wrap',
+      (code || instruction || file?.kind === 'review') && activePanel
+        ? inEditor((view) =>
+            activePanel.api.updateParameters({ wordWrap: !view.lineWrapping }),
+          )
+        : undefined,
+    ),
     ...command('command-palette', () => setPalette('commands')),
   ]
 
   const [removing, setRemoving] = useState(false)
   const [terminalFocused, setTerminalFocused] = useState(false)
+  const [editorFocused, setEditorFocused] = useState(false)
   const [recording, setRecording] = useState(false)
   const { commands, runCommand, action } = useWorkbenchCommands(
     platform,
@@ -839,13 +862,17 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     props.workspace?.key,
     hotkeys,
   )
-  // macOS processes menu accelerators before the web view gets the key.
+  // macOS processes menu accelerators before the web view gets the key, so
+  // a key of the editor is an accelerator only while a code editor has the
+  // focus: elsewhere Option+Z makes text.
   const menus = menusFor(
     platform,
     platform !== 'macos'
       ? table
       : table.map((entry) =>
-          recording || (terminalFocused && entry.shortcut?.startsWith('ctrl+'))
+          recording ||
+          (terminalFocused && entry.shortcut?.startsWith('ctrl+')) ||
+          (!editorFocused && bindings[entry.id]?.editor)
             ? { ...entry, shortcut: undefined }
             : entry,
         ),
@@ -1686,11 +1713,16 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                       setTerminalFocused(
                         event.target.closest('[data-terminal]') !== null,
                       )
+                      setEditorFocused(
+                        event.target.closest('.cm-editor') !== null,
+                      )
                     }}
                     onBlur={(event) => {
                       setRecording(false)
-                      if (!event.currentTarget.contains(event.relatedTarget))
+                      if (!event.currentTarget.contains(event.relatedTarget)) {
                         setTerminalFocused(false)
+                        setEditorFocused(false)
+                      }
                     }}
                   >
                     <ActivityBar
@@ -1975,18 +2007,13 @@ function KeptSideState({
   return children(kept)
 }
 
-function returnToPrevious(
-  navigation: Navigation,
-  worktrees: string[],
-  api: DockviewApi,
-  file: { worktree: string; path: string } | undefined,
-) {
-  const previous = navigation.back(worktrees, file)
-  if (previous)
-    openFile(api, previous.worktree, previous.path, {
+/** Shows a place of Go back or Go forward in the editor of its file. */
+function navigateTo(api: DockviewApi, place: Place | undefined) {
+  if (place)
+    openFile(api, place.worktree, place.path, {
       reveal: {
-        line: previous.line,
-        column: previous.column,
+        line: place.line,
+        column: place.column,
         length: 0,
         at: performance.now(),
       },

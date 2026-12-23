@@ -335,7 +335,13 @@ export function showPreview(
 /** How a file tab opens, and what it restores. */
 interface FileTabOptions extends Pick<
   EditorTabParams,
-  'reveal' | 'editor' | 'language' | 'viewer' | 'preview' | 'pinned'
+  | 'reveal'
+  | 'editor'
+  | 'language'
+  | 'viewer'
+  | 'preview'
+  | 'pinned'
+  | 'wordWrap'
 > {
   position?: AddPanelPositionOptions
   /** Opens the tab behind the active tab of its group. */
@@ -356,6 +362,7 @@ function addFile(
     viewer,
     preview,
     pinned,
+    wordWrap,
   }: FileTabOptions = {},
 ): IDockviewPanel {
   const name = path.split(worktree === undefined ? /[/\\]/ : '/').at(-1) ?? path
@@ -369,6 +376,7 @@ function addFile(
     viewer,
     ...(preview && !pinned && { preview }),
     ...(pinned && { pinned }),
+    ...(wordWrap !== undefined && { wordWrap }),
   }
   return api.addPanel({
     id: filePanelId(kind, worktree, path),
@@ -660,6 +668,7 @@ export async function moveEntry(
         language: panel.params?.language,
         preview: panel.params?.preview,
         pinned: panel.params?.pinned,
+        wordWrap: panel.params?.wordWrap,
       })
     guard.release(panel, 'entry-moved')
     if (panel === active) replacement.api.setActive()

@@ -460,6 +460,8 @@ Both are CodeMirror 6, in `apps/desktop/src/pages/workbench/ui/editor/`.
      A pressed toggle has `aria-pressed`, a surface, and a border.
    - A regular expression that does not compile shows `aria-invalid` on the field and an `ErrorMark` with the message.
    - Enter and Shift+Enter move to the next and the previous match, Escape closes the panel and gives the focus back to the editor, and `mod+F` opens it with the selection as the query.\
+     **Replace** (`Ctrl+H`, and `Option+Command+F` on macOS) opens it with the second row, or shows the row of the open panel: with a query, the replace field takes the focus, and with none, the find field keeps it.\
+     A layout switch of a diff keeps the row.\
      The rows wrap at 320 CSS pixels.
 5. The diff shows `original` at the left and the editable text at the right when the editor is wider than `--vv-narrow-max-w` (640 CSS pixels), and one unified column when it is not.\
    The width of the editor decides, and not the width of the window (`ResizeObserver`).\

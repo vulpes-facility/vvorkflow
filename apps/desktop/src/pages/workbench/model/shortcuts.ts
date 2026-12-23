@@ -33,6 +33,19 @@ export const assignable = {
   },
   'go-to-line': { name: 'Go to line', keys: ['ctrl+g'] },
   'go-back': { name: 'Go back', keys: ['ctrl+alt+b'] },
+  'go-forward': { name: 'Go forward', keys: ['ctrl+alt+f'] },
+  // Command+H hides the app on macOS, so Option+Command+F, as in VS Code.
+  replace: {
+    name: 'Replace',
+    platformKeys: { macos: ['cmd+alt+f'], other: ['ctrl+h'] },
+    editor: true,
+  },
+  // The key of VS Code. Alt alone with a letter is a key of the editor only.
+  'toggle-word-wrap': {
+    name: 'Toggle word wrap',
+    keys: ['alt+z'],
+    editor: true,
+  },
   'line-history': { name: 'Show the line history', keys: ['mod+shift+b'] },
   'language-mode': { name: 'Change language mode' },
   'markdown-split': { name: 'Open Markdown preview to the side' },
@@ -197,12 +210,17 @@ export function keysOf(
 export const systemKeysOf = (platform: Platform) =>
   systemKeys.filter((key) => onPlatform(key, platform))
 
-/** The command of the table that a key, as `chord` gives it, runs. */
+/**
+ * The command of the table that a key, as `chord` gives it, runs. A key of
+ * Alt alone runs only a command of the editor (`altOnly`).
+ */
 export function commandOf(key: string, platform: Platform, changes?: Bindings) {
-  return Object.keys(bindings).find((id) =>
-    keysOf(id, platform, changes).some(
-      (other) => normalize(other, platform) === key,
-    ),
+  return Object.keys(bindings).find(
+    (id) =>
+      (!altOnly(key) || bindings[id]?.editor) &&
+      keysOf(id, platform, changes).some(
+        (other) => normalize(other, platform) === key,
+      ),
   )
 }
 
@@ -272,6 +290,9 @@ const namedKeys = new Set(
   ),
 )
 
+/** A letter, a digit or the comma: the keys that Hotkeys records. */
+const writingKey = /^[a-z0-9,]$/
+
 /**
  * The key of a keydown with Ctrl or Command, such as `mod+shift+t`, for the
  * commands of the table: a letter, a digit or the comma; the name of a key
@@ -280,17 +301,22 @@ const namedKeys = new Set(
  * because Alt with a character makes text: Windows can give AltGr as
  * Ctrl+Alt, and Option makes text on macOS. Thus the US character of the
  * position of a dead key is no key here.
+ *
+ * Alt with no Ctrl and no Command makes a key, such as `alt+z`, only with a
+ * letter, a digit or the comma, and only a command of the editor takes it
+ * (`commandOf`, `recordable`).
  */
 export function chord(event: KeyPress, platform: Platform) {
   const key = shortcutKey(event, platform)
+  const altOnly = event.altKey && !event.ctrlKey && !event.metaKey
   if (
     !key ||
     !(
-      /^[a-z0-9,]$/.test(key) ||
+      writingKey.test(key) ||
       namedKeys.has(key) ||
       (/^[\x21-\x7e]$/.test(key) && key === event.key && !event.altKey)
     ) ||
-    (!event.ctrlKey && !event.metaKey) ||
+    (!event.ctrlKey && !event.metaKey && !(altOnly && writingKey.test(key))) ||
     (event.metaKey && platform !== 'macos')
   )
     return
@@ -306,10 +332,20 @@ export function chord(event: KeyPress, platform: Platform) {
 }
 
 /**
- * Whether Hotkeys takes a key of `chord` from the user: Ctrl or Command with
- * a letter, a digit or the comma.
+ * Whether a key of `chord` has Alt with no Ctrl and no Command, which only a
+ * command of the editor takes, in a code editor: elsewhere Alt opens the menu
+ * bar of Windows and Linux, goes to a program in a terminal, and makes text
+ * with Option on macOS.
  */
-export const recordable = (key: string) => /\+[a-z0-9,]$/.test(key)
+export const altOnly = (key: string) => key.startsWith('alt+')
+
+/**
+ * Whether Hotkeys takes a key of `chord` from the user for a command: Ctrl
+ * or Command with a letter, a digit or the comma, or for a command of the
+ * editor (`editor`) also Alt alone with one of them.
+ */
+export const recordable = (key: string, editor = false) =>
+  /\+[a-z0-9,]$/.test(key) && (editor || !altOnly(key))
 
 /** A key of the table as `chord` gives it on a platform. */
 export const normalize = (key: string, platform: Platform) =>
