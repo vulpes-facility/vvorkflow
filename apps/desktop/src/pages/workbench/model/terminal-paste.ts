@@ -1,8 +1,12 @@
+import type { Platform } from '@/shared/lib'
+
 /**
- * The paste rules of Windows Terminal 1.25 with its default settings
- * (docs/architecture/terminals.md, "Paste warnings"): `trimPaste` on,
- * `warning.multiLinePaste` automatic, and `warning.largePaste` on. The
- * terminals of macOS and Linux warn about no paste.
+ * The paste rules of the standard terminal of each system
+ * (docs/architecture/terminals.md, "Paste warnings" and "Paste filter").
+ * Windows Terminal 1.25 with its default settings: `trimPaste` on,
+ * `warning.multiLinePaste` automatic, `warning.largePaste` on, and the
+ * filter of its control characters. The terminals of macOS and Linux warn
+ * about no paste.
  */
 
 /**
@@ -62,4 +66,29 @@ export function pastePreview(text: string): string {
   const pair =
     /[\uDC00-\uDFFF]/.test(text[511]!) && /[\uD800-\uDBFF]/.test(text[510]!)
   return `${text.slice(0, pair ? 510 : 511)}\n…`
+}
+
+// The controls of a paste: C0 apart from HT, LF and CR, DEL, and C1.
+// oxlint-disable-next-line no-control-regex
+const controls = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g
+
+/**
+ * The text of a paste as the standard terminal of `platform` sends it, with
+ * or without bracketed paste. xterm.js then turns CRLF and LF into CR, as
+ * each of them does.
+ *
+ * - Windows: Windows Terminal removes the controls (`FilterStringForPaste`).
+ * - Linux: VTE shows each C0 control as its Control Picture (ESC as U+241B),
+ *   removes DEL and shows each C1 control as U+FFFD (`pastify_string`).
+ * - macOS: the text stays as it is, until a check of Terminal.app.
+ */
+export function filterPaste(text: string, platform: Platform): string {
+  if (platform === 'windows') return text.replace(controls, '')
+  if (platform === 'linux')
+    return text.replace(controls, (control) => {
+      const code = control.charCodeAt(0)
+      if (code < 0x20) return String.fromCharCode(0x2400 + code)
+      return code === 0x7f ? '' : '\ufffd'
+    })
+  return text
 }

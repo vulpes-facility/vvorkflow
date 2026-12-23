@@ -16,11 +16,13 @@ export type PasteCheck = (
 
 // A clipboard read starts during the user gesture. Only its delivery waits
 // for earlier reads. Keep subsequent input (especially Enter) behind it.
+// `filter` gives the text that each paste sends.
 export function orderedPaste(
   terminal: Terminal,
   signal: AbortSignal,
   send: Send,
   commit: () => void,
+  filter: (text: string) => string = (text) => text,
 ) {
   type Read = { text?: string; bytes: number; check?: PasteCheck }
   type Input = { data: string; binary: boolean; bytes: number }
@@ -96,12 +98,12 @@ export function orderedPaste(
         // terminal.paste emits onData synchronously, with bracketed paste
         // and newline conversion according to the program's current mode.
         // An empty text sends nothing with no bracketed paste. With it, the
-        // program gets the markers, as in Windows Terminal and GNOME
-        // Terminal, and can read an image of the clipboard.
+        // program gets the markers, as in Windows Terminal, and can read an
+        // image of the clipboard.
+        const text = filter(item.text)
         pasting = true
         try {
-          if (item.text || terminal.modes.bracketedPasteMode)
-            terminal.paste(item.text)
+          if (text || terminal.modes.bracketedPasteMode) terminal.paste(text)
         } finally {
           pasting = false
         }
