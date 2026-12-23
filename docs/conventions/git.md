@@ -48,7 +48,7 @@ Changing the target branch selects the checks again.
 
 - The Android job builds the Android app and runs its check on an emulator ([Android](../architecture/android.md#checks)).
   It runs in the full suite, and in a pull request into `develop` or a push to `develop` when a changed file reaches the Android app.
-  The list `ANDROID` of `.github/scripts/ci_plan.py` names these files: the web entry of Android and the code that it imports, the TypeScript configurations of `apps/desktop`, the Rust files of its app core and its icons, the Gradle project, the engine, protocol and server crates, which the app core and the PC engine of the check build, the root `Cargo.toml`, `package.json` and `pnpm-workspace.yaml`, the locks, the Rust toolchain, and CI itself.
+  The list `ANDROID` of `.github/scripts/ci_plan.py` names these files: the web entry of Android and the code that it imports, the TypeScript configurations of `apps/desktop`, the Rust files of its app core and its icons, the Gradle project, the engine, protocol and server crates, which the app core and the PC engine of the check build, the root `Cargo.toml`, `package.json` and `pnpm-workspace.yaml`, the locks, the Rust toolchain, and CI itself with the action `.github/actions/android`, which installs the Android toolchain for this job and the release.
   The plan gives the workflow only the result, as the output `android`.
   Its tests check that each pattern of the list matches a file, and that each module of `lib.rs` that Android compiles is in the list.
 - Pull requests into `main`, from `release/<version>` or `hotfix/<version>`, MUST run the full suite and MUST NOT reuse another run.

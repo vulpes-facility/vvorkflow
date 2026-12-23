@@ -1,0 +1,27 @@
+import { invoke } from '@tauri-apps/api/core'
+
+/** The tag of a release that is newer than this app, or null. */
+export function checkRelease() {
+  return invoke<unknown>('check_release')
+}
+/** Opens the page of the release with this tag, or the list of releases. */
+export function openReleasePage(tag?: string) {
+  return invoke<void>('open_release_page', { tag })
+}
+
+// The WebView keeps the dismissed notice between starts of the app.
+const dismissal = 'vvorkflow.update-notice.dismissed'
+export function dismissedNotice() {
+  try {
+    return localStorage.getItem(dismissal) ?? undefined
+  } catch {
+    return undefined
+  }
+}
+export function dismissNotice(key: string) {
+  try {
+    localStorage.setItem(dismissal, key)
+  } catch {
+    // Without storage, the notice comes back at the next start.
+  }
+}

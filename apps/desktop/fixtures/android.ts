@@ -60,11 +60,25 @@ declare global {
       state?: unknown
       /** The text of each save of the app. */
       written: string[]
+      /** Gives the answer of `check_release`, which waits for it. */
+      publish: (answer: string | null) => void
+      /** The tag of each release page that the app opened, or null for the list. */
+      opened: (string | null)[]
+      /** The refusal of each connection to a PC, such as of another protocol. */
+      refusal?: string
     }
   }
 }
 
-export function phoneIPC(saved: boolean, readOnly: boolean) {
+/**
+ * The sample PC and its app core. `release` is the answer of `check_release`;
+ * without it, the check waits for `phoneLink.publish`.
+ */
+export function phoneIPC(
+  saved: boolean,
+  readOnly: boolean,
+  release?: string | null,
+) {
   let text = typeScriptFile.text
   let version = 1
   let stream: Channel<ArrayBuffer> | undefined
@@ -72,6 +86,11 @@ export function phoneIPC(saved: boolean, readOnly: boolean) {
     stream?.onmessage(
       new TextEncoder().encode(JSON.stringify({ event, params })).buffer,
     )
+  let published: (answer: string | null) => void = () => {}
+  const check =
+    release === undefined
+      ? new Promise<string | null>((resolve) => (published = resolve))
+      : Promise.resolve(release)
   const link = {
     close: () => send('connection.closed', {}),
     unreachable: 0,
@@ -88,6 +107,9 @@ export function phoneIPC(saved: boolean, readOnly: boolean) {
     started: [] as string[],
     state: undefined as unknown,
     written: [] as string[],
+    publish: (answer: string | null) => published(answer),
+    opened: [] as (string | null)[],
+    refusal: undefined as string | undefined,
   }
   let projects = [path]
   window.phoneLink = link
@@ -115,7 +137,15 @@ export function phoneIPC(saved: boolean, readOnly: boolean) {
       pcs = pcs.filter((pc) => pc.id !== id)
       return null
     }
-    if (command === 'pc_connect') return welcome
+    if (command === 'pc_connect') {
+      if (link.refusal) throw link.refusal
+      return welcome
+    }
+    if (command === 'check_release') return check
+    if (command === 'open_release_page') {
+      link.opened.push((args as { tag?: string }).tag ?? null)
+      return null
+    }
     // The app core opens the connection again, which ends the earlier one.
     if (command === 'pc_resume') {
       link.close()

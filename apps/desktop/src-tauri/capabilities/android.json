@@ -8,6 +8,7 @@
     "core:app:allow-register-listener", "core:app:allow-remove-listener",
     "allow-pc-list", "allow-pc-pair", "allow-pc-decide", "allow-pc-connect",
     "allow-pc-disconnect", "allow-pc-forget", "allow-pc-drafts", "allow-pc-resume",
-    "allow-open-release-page", "allow-request", "allow-stream", "allow-ack"
+    "allow-check-release", "allow-open-release-page", "allow-request", "allow-stream",
+    "allow-ack"
   ]
 }

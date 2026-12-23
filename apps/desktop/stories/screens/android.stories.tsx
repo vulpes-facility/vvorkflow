@@ -15,6 +15,7 @@ const meta = {
     phoneIPC(
       context.parameters.saved !== false,
       context.parameters.readOnly === true,
+      context.parameters.release as string | null | undefined,
     ),
   decorators: [
     (Story) => (
@@ -40,6 +41,20 @@ export const ComputersForget: Story = {
       await canvas.findByRole('button', { name: 'Forget Studio Mac' }),
     )
     await canvas.findByText(/unsaved drafts/)
+  },
+}
+/** A newer release, in the row below the PCs. */
+export const ComputersUpdate: Story = { parameters: { release: 'v0.17.0' } }
+/** A PC of a newer protocol refuses the connection. */
+export const ComputersOldApp: Story = {
+  parameters: { release: null },
+  play: async ({ canvas, userEvent }) => {
+    window.phoneLink!.refusal =
+      'The protocols differ: client 18, engine 19. Update the older one.'
+    await userEvent.click(
+      await canvas.findByRole('button', { name: /^Studio Mac / }),
+    )
+    await canvas.findByText('Update this app')
   },
 }
 export const Workspaces: Story = {
@@ -100,6 +115,7 @@ export const TerminalWindows: Story = {
 export const PairLandscape: Story = { ...Pair }
 export const ComputersLandscape: Story = { ...Computers }
 export const ComputersForgetLandscape: Story = { ...ComputersForget }
+export const ComputersUpdateLandscape: Story = { ...ComputersUpdate }
 export const WorkspacesLandscape: Story = { ...Workspaces }
 export const FilesLandscape: Story = { ...Files }
 export const EditorLandscape: Story = { ...Editor }
