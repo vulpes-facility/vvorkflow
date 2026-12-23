@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 /// The version of this protocol. It changes at each change that an older
 /// client or engine cannot read, also a new method.
-pub const PROTOCOL_VERSION: u32 = 16;
+pub const PROTOCOL_VERSION: u32 = 17;
 
 /// The first protocol version whose session requests, frames, and session
 /// events keep their shape in each later version, so that an app can use the
@@ -948,6 +948,27 @@ pub struct WorkspaceSettings {
     /// to the app.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal_profile: Option<String>,
+    /// Wrap long lines in the editor. None inherits the app setting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub editor_word_wrap: Option<bool>,
+    /// The width of a tab in columns. None inherits the app setting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = 8))]
+    pub editor_tab_size: Option<u8>,
+    /// The whitespace to show in the editor. None inherits the app setting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub editor_whitespace: Option<EditorWhitespace>,
+}
+
+/// Which whitespace the editor marks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum EditorWhitespace {
+    #[default]
+    None,
+    Selection,
+    Trailing,
+    All,
 }
 
 /// A workspace that the engine opened.

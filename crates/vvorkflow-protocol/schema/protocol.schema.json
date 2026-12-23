@@ -4338,6 +4338,37 @@
                   "description": "The settings of a workspace (`docs/architecture.md`, \"Settings\").",
                   "type": "object",
                   "properties": {
+                    "editorTabSize": {
+                      "description": "The width of a tab in columns. None inherits the app setting.",
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "uint8",
+                      "maximum": 8,
+                      "minimum": 1
+                    },
+                    "editorWhitespace": {
+                      "description": "The whitespace to show in the editor. None inherits the app setting.",
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "none",
+                        "selection",
+                        "trailing",
+                        "all",
+                        null
+                      ]
+                    },
+                    "editorWordWrap": {
+                      "description": "Wrap long lines in the editor. None inherits the app setting.",
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
                     "terminalProfile": {
                       "description": "The name of a terminal profile of the engine. None leaves the setting\nto the app.",
                       "type": [
@@ -5289,6 +5320,37 @@
           "description": "The settings of a workspace (`docs/architecture.md`, \"Settings\").",
           "type": "object",
           "properties": {
+            "editorTabSize": {
+              "description": "The width of a tab in columns. None inherits the app setting.",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint8",
+              "maximum": 8,
+              "minimum": 1
+            },
+            "editorWhitespace": {
+              "description": "The whitespace to show in the editor. None inherits the app setting.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "enum": [
+                "none",
+                "selection",
+                "trailing",
+                "all",
+                null
+              ]
+            },
+            "editorWordWrap": {
+              "description": "Wrap long lines in the editor. None inherits the app setting.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
             "terminalProfile": {
               "description": "The name of a terminal profile of the engine. None leaves the setting\nto the app.",
               "type": [
@@ -5320,6 +5382,37 @@
       "description": "The settings of a workspace (`docs/architecture.md`, \"Settings\").",
       "type": "object",
       "properties": {
+        "editorTabSize": {
+          "description": "The width of a tab in columns. None inherits the app setting.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "maximum": 8,
+          "minimum": 1
+        },
+        "editorWhitespace": {
+          "description": "The whitespace to show in the editor. None inherits the app setting.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "none",
+            "selection",
+            "trailing",
+            "all",
+            null
+          ]
+        },
+        "editorWordWrap": {
+          "description": "Wrap long lines in the editor. None inherits the app setting.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "terminalProfile": {
           "description": "The name of a terminal profile of the engine. None leaves the setting\nto the app.",
           "type": [
@@ -5414,6 +5507,37 @@
           "description": "The settings of a workspace (`docs/architecture.md`, \"Settings\").",
           "type": "object",
           "properties": {
+            "editorTabSize": {
+              "description": "The width of a tab in columns. None inherits the app setting.",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint8",
+              "maximum": 8,
+              "minimum": 1
+            },
+            "editorWhitespace": {
+              "description": "The whitespace to show in the editor. None inherits the app setting.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "enum": [
+                "none",
+                "selection",
+                "trailing",
+                "all",
+                null
+              ]
+            },
+            "editorWordWrap": {
+              "description": "Wrap long lines in the editor. None inherits the app setting.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
             "terminalProfile": {
               "description": "The name of a terminal profile of the engine. None leaves the setting\nto the app.",
               "type": [
@@ -5511,5 +5635,5 @@
     "watch_ide",
     "engine_error"
   ],
-  "x-protocol-version": 16
+  "x-protocol-version": 17
 }

@@ -6,10 +6,14 @@ export const PROJECT_SETTINGS = '.vvorkflow/settings.json'
 /** The settings that a project can have (`docs/architecture.md`, "Settings"). */
 export interface ProjectSettings {
   terminalProfile?: string
+  editorWordWrap?: boolean
+  editorTabSize?: number
+  editorWhitespace?: 'none' | 'selection' | 'trailing' | 'all'
 }
 
 /** The settings of a project in a worktree, and the version of their file. */
 interface ProjectFile {
+  raw?: Record<string, unknown>
   settings: ProjectSettings
   /** None when the worktree has no such file. */
   version?: string
@@ -41,11 +45,28 @@ export async function readProjectSettings(
   }
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed))
     throw new Error(`${PROJECT_SETTINGS} is not a JSON object.`)
-  const profile = (parsed as Record<string, unknown>).terminalProfile
-  return {
-    settings: typeof profile === 'string' ? { terminalProfile: profile } : {},
-    version,
-  }
+  const { terminalProfile, editorWordWrap, editorTabSize, editorWhitespace } =
+    parsed as Record<string, unknown>
+  const settings: ProjectSettings = {}
+  if (typeof terminalProfile === 'string')
+    settings.terminalProfile = terminalProfile
+  if (typeof editorWordWrap === 'boolean')
+    settings.editorWordWrap = editorWordWrap
+  if (
+    typeof editorTabSize === 'number' &&
+    Number.isInteger(editorTabSize) &&
+    editorTabSize >= 1 &&
+    editorTabSize <= 8
+  )
+    settings.editorTabSize = editorTabSize
+  if (
+    editorWhitespace === 'none' ||
+    editorWhitespace === 'selection' ||
+    editorWhitespace === 'trailing' ||
+    editorWhitespace === 'all'
+  )
+    settings.editorWhitespace = editorWhitespace
+  return { settings, version, raw: parsed as Record<string, unknown> }
 }
 
 /** Settings can select a shell reported by the PC. Only a separate user

@@ -4,6 +4,7 @@ import type { TerminalStart } from '../../model/harnesses'
 import { PluginSettings } from './plugin-settings'
 import { StatusLine } from './status-line'
 import { displayPath } from '../../model/display-path'
+import { appearanceSettings } from './appearance-settings'
 import { SettingsSwitch } from './settings-switch'
 import { Check } from 'lucide-react'
 import { SettingsBrowser } from './settings-browser'
@@ -180,6 +181,7 @@ export function SettingsView({
     }
   }
   const [problem, setProblem] = useState<string>()
+  const appearanceId = useId()
   const themeId = useId()
   const profileId = useId()
   const appId = useId()
@@ -295,6 +297,9 @@ export function SettingsView({
         )
       }
       items={{
+        ...appearanceSettings(appearanceId, settings, layers, change, (error) =>
+          setProblem(errorText(error)),
+        ),
         theme: {
           label: 'Color theme',
           hint: 'System follows your computer’s appearance.',

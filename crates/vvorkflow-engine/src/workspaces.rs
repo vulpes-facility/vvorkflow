@@ -242,6 +242,16 @@ impl Engine {
         peer: Option<&[u8; 32]>,
     ) -> Result<Workspace, EngineError> {
         let path = absolute(&request.path)?;
+        if request
+            .settings
+            .editor_tab_size
+            .is_some_and(|width| !(1..=8).contains(&width))
+        {
+            return Err(error(
+                ErrorCode::InvalidArgument,
+                "The editor tab size must be between 1 and 8.".to_owned(),
+            ));
+        }
         let file_name = path
             .file_name()
             .and_then(|name| name.to_str())
@@ -623,12 +633,19 @@ fn read_workspace_file(path: &Path, name: &str) -> Result<(WorkspaceFile, String
             format!("{name} has more than 1 MiB."),
         ));
     }
-    let parsed = serde_json::from_str(&text).map_err(|failure| {
+    let mut parsed: WorkspaceFile = serde_json::from_str(&text).map_err(|failure| {
         error(
             ErrorCode::InvalidArgument,
             format!("{name} is not a workspace file: {failure}."),
         )
     })?;
+    if parsed
+        .settings
+        .editor_tab_size
+        .is_some_and(|size| !(1..=8).contains(&size))
+    {
+        parsed.settings.editor_tab_size = None;
+    }
     Ok((parsed, format!("{:x}", Sha256::digest(text.as_bytes()))))
 }
 
