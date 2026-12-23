@@ -32,8 +32,8 @@ ANDROID = [
         "src-tauri/tauri.android.conf.json", "src-tauri/capabilities/android.json",
         "src-tauri/icons/**",
         *(f"src-tauri/src/{name}.rs"
-          for name in ("lib", "android", "pc", "drafts", "stream", "release_page",
-                       "release_check")),
+          for name in ("lib", "android", "pc", "pc_requests", "drafts", "stream",
+                       "release_page", "release_check")),
         "src-tauri/gen/android/**", "e2e-app/android.test.ts", "e2e-app/webdriver.ts",
     )),
     "crates/vvorkflow-engine/**", "crates/vvorkflow-protocol/**", "crates/vvorkflow-server/**",

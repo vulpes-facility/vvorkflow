@@ -60,6 +60,14 @@ declare global {
       state?: unknown
       /** The text of each save of the app. */
       written: string[]
+      /** The query of each `search.files`. */
+      searches: string[]
+      /** Whether `search.files` waits for `answer`. */
+      hold: boolean
+      /** Answers each `search.files` that waits. */
+      answer: () => void
+      /** Presses the Back button of Android. */
+      back: () => void
       /** Gives the answer of `check_release`, which waits for it. */
       publish: (answer: string | null) => void
       /** The tag of each release page that the app opened, or null for the list. */
@@ -69,6 +77,16 @@ declare global {
     }
   }
 }
+
+// The files of each worktree of the sample PC, for Quick Open.
+const sampleFiles = [
+  'README.md',
+  'package.json',
+  'src/job-queue.ts',
+  'src/worker.ts',
+  'tests/job-queue.test.ts',
+  'docs/한국어-안내.md',
+]
 
 /**
  * The sample PC and its app core. `release` is the answer of `check_release`;
@@ -86,6 +104,9 @@ export function phoneIPC(
     stream?.onmessage(
       new TextEncoder().encode(JSON.stringify({ event, params })).buffer,
     )
+  const waiting: (() => void)[] = []
+  // The handlers of the Back button of Android, by channel.
+  const backs = new Map<number, Channel<unknown>>()
   let published: (answer: string | null) => void = () => {}
   const check =
     release === undefined
@@ -107,6 +128,15 @@ export function phoneIPC(
     started: [] as string[],
     state: undefined as unknown,
     written: [] as string[],
+    searches: [] as string[],
+    hold: false,
+    answer: () => {
+      for (const answer of waiting.splice(0)) answer()
+    },
+    back: () => {
+      for (const handler of backs.values())
+        handler.onmessage({ canGoBack: false })
+    },
     publish: (answer: string | null) => published(answer),
     opened: [] as (string | null)[],
     refusal: undefined as string | undefined,
@@ -157,6 +187,18 @@ export function phoneIPC(
     }
     if (command === 'pc_pair')
       throw new Error('Pair with a PC in the Android app.')
+    if (command === 'plugin:app|register_listener') {
+      const { event, handler } = args as {
+        event: string
+        handler: Channel<unknown>
+      }
+      if (event === 'back-button') backs.set(handler.id, handler)
+      return null
+    }
+    if (command === 'plugin:app|remove_listener') {
+      backs.delete((args as { channelId: number }).channelId)
+      return null
+    }
     if (command !== 'request') return
     const { request } = args as {
       request: {
@@ -224,6 +266,21 @@ export function phoneIPC(
         text = request.params.text ?? text
         link.written.push(text)
         return { version: String(++version) }
+      case 'search.files': {
+        const { worktrees = [], query = '' } = request.params as {
+          worktrees?: string[]
+          query?: string
+        }
+        link.searches.push(query)
+        const text = query.trim().toLowerCase()
+        const files = worktrees.flatMap((worktree) =>
+          sampleFiles
+            .filter((file) => file.toLowerCase().includes(text))
+            .map((file) => ({ worktree, path: file, score: 2 })),
+        )
+        if (!link.hold) return { files }
+        return new Promise((resolve) => waiting.push(() => resolve({ files })))
+      }
       case 'session.list':
         return [phoneTerminal]
       case 'session.create':

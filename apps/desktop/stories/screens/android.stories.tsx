@@ -73,6 +73,30 @@ export const Files: Story = {
     await context.canvas.findByText('README.md')
   },
 }
+/** Quick Open lists the files of the workspace before a text. */
+export const QuickOpen: Story = {
+  play: async (context) => {
+    await Files.play!(context)
+    await context.userEvent.click(
+      await context.canvas.findByRole('button', { name: 'Quick Open' }),
+    )
+    await context.canvas.findByText('한국어-안내.md')
+  },
+}
+/** Quick Open of a workspace with two worktrees, which it can take one of. */
+export const QuickOpenWorktrees: Story = {
+  play: async (context) => {
+    await Files.play!(context)
+    window.phoneLink!.projects([
+      '/home/alex/projects/atlas-api',
+      '/home/alex/projects/atlas-web',
+    ])
+    await context.userEvent.click(
+      await context.canvas.findByRole('button', { name: 'Quick Open' }),
+    )
+    await context.canvas.findByRole('combobox', { name: 'Worktree' })
+  },
+}
 export const Editor: Story = {
   play: async (context) => {
     await Files.play!(context)
@@ -118,6 +142,7 @@ export const ComputersForgetLandscape: Story = { ...ComputersForget }
 export const ComputersUpdateLandscape: Story = { ...ComputersUpdate }
 export const WorkspacesLandscape: Story = { ...Workspaces }
 export const FilesLandscape: Story = { ...Files }
+export const QuickOpenLandscape: Story = { ...QuickOpen }
 export const EditorLandscape: Story = { ...Editor }
 export const ReadOnlyLandscape: Story = { ...ReadOnly }
 export const TerminalLandscape: Story = { ...Terminal }

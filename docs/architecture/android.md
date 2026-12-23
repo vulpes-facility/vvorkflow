@@ -85,6 +85,14 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
   A clean editor takes the new text and line endings.\
   An open IME composition is an unsaved edit, as in the [editor](../conventions/design.md#editor) of the desktop: a new text of the PC does not replace the content, which becomes a draft of the version it came from, and the conflict shows.\
   An edit MUST keep its original version until the PC accepts a save.
+- **Quick Open** in the top bar of the files finds a file of the workspace by its name or path, with the request and the order of the desktop ([Tools](tools.md), rule 9).\
+  A press on a file opens it in the editor, and Back from the editor goes to the folder of the file.\
+  The query takes the text of the input only after the IME commits it, so a Korean syllable counts only when it is whole.\
+  With more than one worktree, one control limits the list to one worktree, and the list of all the worktrees shows the worktree of each file.\
+  A new text replaces the list of the text before, which the PC stops.\
+  Back closes Quick Open, and a list that comes after Back opens nothing.\
+  The input and the control keep their places, and the state of the list shows in the list.\
+  The app core sends the PC only the requests of these views (`pc_requests.rs`): `search.files`, but not the text search.
 - **Save** saves the text that the keyboard has delivered: the press on it takes the focus from the editor, which ends an open IME composition before the click.
 - Keep unsaved text and its base version in a [local backup](workspaces.md#workspace-backups) for the PC and workspace.\
   Start a backup 400 ms after the first edit and request a flush when the app goes into the background.\

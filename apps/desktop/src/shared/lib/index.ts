@@ -1,4 +1,4 @@
-export { displayPath, isWindowsPath } from './display-path'
+export { childPath, displayPath, isWindowsPath } from './display-path'
 export { gitStatusNames, pathStatus, type GitStatus } from './git-status'
 export { errorText } from './error-text'
 export { cn } from './utils'
@@ -16,3 +16,10 @@ export { counted, plural } from './plural'
 export { useVirtualRows, type VirtualItem } from './virtual-rows'
 export { useSettledValue } from './settled-value'
 export { useClipboardCopy } from './clipboard-copy'
+export {
+  QUICK_OPEN_PAUSE,
+  quickOpenFile,
+  useQuickOpen,
+  type QuickOpenFile,
+  type QuickOpenList,
+} from './quick-open'
