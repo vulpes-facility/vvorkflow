@@ -348,7 +348,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
-      AVD: system-images;android-37.2;google_apis;x86_64
+      # In the image of API 37.2 (revision 8), SurfaceFlinger aborts on
+      # `!rcEnc->featureInfo()->hasReadColorBufferDma` in its region sampling
+      # with the renderers of the emulator, and the system restarts again and
+      # again. The app builds for platform 37.2 and runs on API 37.0.
+      AVD: system-images;android-37.0;google_apis;x86_64
       NDK: "28.2.13676358"
       SERIAL: emulator-5554
     steps:
@@ -429,12 +433,8 @@ jobs:
             --name check --package "$AVD"
           # The debug APK does not fit the default data partition.
           echo "disk.dataPartition.size=8G" >> "$ANDROID_AVD_HOME/check.avd/config.ini"
-          # With the feature ReadColorBufferDma, SurfaceFlinger of this image
-          # aborts on `!rcEnc->featureInfo()->hasReadColorBufferDma` in its region
-          # sampling, and the system restarts again and again.
           nohup "$ANDROID_HOME/emulator/emulator" -avd check -port 5554 -no-window \
-            -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect \
-            -feature -ReadColorBufferDma -memory 4096 \
+            -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 \
             > "$RUNNER_TEMP/emulator.log" 2>&1 &
           emulator=$!
           booted() {
