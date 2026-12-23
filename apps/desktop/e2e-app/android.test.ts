@@ -354,5 +354,19 @@ test(
     launch()
     await openRelease('v0.16.0')
     launch()
+
+    // The app core reads the Android manifest of the latest release over
+    // HTTPS. Only a run that asks for it checks the answer, so the result of
+    // CI does not depend on an outside host (docs/architecture/android.md,
+    // "Checks").
+    if (process.env.VVORKFLOW_ANDROID_RELEASE_CHECK === '1') {
+      const newer = await page.evaluate(() =>
+        window.__TAURI_INTERNALS__.invoke('check_release'),
+      )
+      assert.ok(
+        newer === null || /^v\d+\.\d+\.\d+$/.test(String(newer)),
+        String(newer),
+      )
+    }
   },
 )

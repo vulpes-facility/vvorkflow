@@ -54,6 +54,16 @@ async fn open_release_page(network: State<'_, Network>, tag: Option<String>) -> 
         .map_err(|e| e.to_string())
 }
 
+/// The tag of a release that is newer than this app, or none.
+#[tauri::command]
+async fn check_release(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    let manifest = crate::release_check::manifest().await?;
+    Ok(crate::release_check::newer(
+        &manifest,
+        &app.package_info().version,
+    )?)
+}
+
 #[tauri::command]
 fn pc_list(pcs: State<'_, Computers>) -> Vec<Computer> {
     pcs.list()
@@ -155,6 +165,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            check_release,
             open_release_page,
             open_link,
             pc_list,
