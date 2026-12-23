@@ -240,8 +240,10 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   useLayoutEffect(() => {
     const style = document.documentElement.style
     const values = {
-      '--vv-editor-font-family': editorFontFamily,
-      '--vv-terminal-font-family': terminalFontFamily,
+      '--vv-editor-font-family':
+        editorFontFamily && editorFontFamily + ', var(--vv-font-mono)',
+      '--vv-terminal-font-family':
+        terminalFontFamily && terminalFontFamily + ', var(--vv-font-mono)',
       '--vv-editor-font-size': editorFontSize && editorFontSize + 'px',
       '--vv-terminal-font-size': terminalFontSize && terminalFontSize + 'px',
       '--vv-editor-line-height': editorLineHeight,

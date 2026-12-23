@@ -48,7 +48,7 @@ export function SettingInput({
         id={id}
         className="min-w-0 flex-1"
         value={text}
-        aria-describedby={id + '-hint'}
+        aria-describedby={error ? id + '-hint ' + id + '-error' : id + '-hint'}
         placeholder={placeholder}
         inputMode={range ? (range[2] ? 'decimal' : 'numeric') : 'text'}
         aria-invalid={!!error}
@@ -72,7 +72,13 @@ export function SettingInput({
           }
         }}
       />
-      {error && <ErrorMark label={label + ' error'} message={error} />}
+      {error && (
+        <ErrorMark
+          label={label + ' error'}
+          message={error}
+          messageId={id + '-error'}
+        />
+      )}
       <Button
         data-reset
         type="button"

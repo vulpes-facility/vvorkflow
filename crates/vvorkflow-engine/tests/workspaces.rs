@@ -108,6 +108,23 @@ fn editor_overrides_round_trip_and_an_invalid_width_cannot_replace_them() {
 }
 
 #[test]
+fn opening_a_workspace_ignores_only_the_invalid_tab_size() {
+    let place = place();
+    let file = place.root.join("editor.vvorkflow-workspace");
+    for width in [0, 9] {
+        let content = json!({
+            "projects": [{"path": "api"}],
+            "settings": {"editorTabSize": width, "editorWordWrap": true, "terminalProfile": "sh"}
+        });
+        std::fs::write(&file, content.to_string()).unwrap();
+        let settings = open(&place, &file).settings;
+        assert_eq!(settings.editor_tab_size, None);
+        assert_eq!(settings.editor_word_wrap, Some(true));
+        assert_eq!(settings.terminal_profile.as_deref(), Some("sh"));
+    }
+}
+
+#[test]
 fn only_one_save_can_replace_the_same_workspace_version() {
     let place = place();
     let file = place.root.join("shared.vvorkflow-workspace");

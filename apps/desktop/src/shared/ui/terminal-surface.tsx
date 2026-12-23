@@ -174,13 +174,11 @@ export function TerminalSurface({
     // detached element has no computed font.
     function options() {
       const next = appearance.current
+      const mono = readToken('--vv-font-mono', 'monospace')
       return {
-        fontFamily:
-          next.fontFamily ||
-          readToken(
-            '--vv-terminal-font-family',
-            readToken('--vv-font-mono', 'monospace'),
-          ),
+        fontFamily: next.fontFamily
+          ? next.fontFamily + ', ' + mono
+          : readToken('--vv-terminal-font-family', mono),
         fontSize:
           next.fontSize ?? readPixelToken('--vv-terminal-font-size', 13),
         lineHeight:
