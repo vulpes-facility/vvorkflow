@@ -201,14 +201,20 @@ test.describe('WebKit', () => {
   })
 
   for (const reader of [false, true]) {
-    test(`IBus commits only the new syllable before each control key (reader ${reader})`, async ({
+    test(`IBus commits only the new text before each control key (reader ${reader})`, async ({
       page,
     }) => {
       const input = await openTerminal(page, reader, 'linux')
-      for (const key of ['c', 'c', '2', '2']) {
+      for (const [key, text] of [
+        ['c', '하'],
+        ['c', '하'],
+        ['2', '하'],
+        ['2', '하'],
+        ['c', '日本語。'],
+      ]) {
         // With preedit outside the page, WebKitGTK gives the terminal
         // the commit and compositionend without a compositionstart.
-        await input.evaluate((element) => {
+        await input.evaluate((element, data) => {
           const area = element as HTMLTextAreaElement
           const process = new KeyboardEvent('keydown', { bubbles: true })
           Object.defineProperty(process, 'keyCode', { value: 229 })
@@ -217,7 +223,7 @@ test.describe('WebKit', () => {
             bubbles: true,
             isComposing: true,
             inputType: 'insertFromComposition',
-            data: '하',
+            data,
           }
           area.dispatchEvent(new InputEvent('beforeinput', edit))
           area.setRangeText(
@@ -228,10 +234,12 @@ test.describe('WebKit', () => {
           )
           area.dispatchEvent(new InputEvent('input', edit))
           area.dispatchEvent(new CompositionEvent('compositionend', edit))
-        })
+        }, text)
         await page.keyboard.press('Control+' + key)
       }
-      await expect.poll(() => sent(page)).toBe('하\x03하\x03하\x00하\x00')
+      await expect
+        .poll(() => sent(page))
+        .toBe('하\x03하\x03하\x00하\x00日本語。\x03')
     })
   }
 
