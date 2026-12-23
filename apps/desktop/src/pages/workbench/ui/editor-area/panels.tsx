@@ -211,6 +211,7 @@ function FileContent({
         path={params.path}
         kind={kind}
         panel={api}
+        mac={props.platform === 'macos'}
       />
     )
   return (

@@ -570,6 +570,9 @@ The only loads that they allow are the URLs that the host gives (`resolveImage` 
    A table and a code block scroll inside themselves.
 7. The image viewer fits the view and never enlarges.\
    Its buttons and the keys `+`, `-`, and `0` zoom, and its pixel size shows as data.\
+   The wheel with Ctrl, or with Option on macOS, zooms one step for each wheel event around the point under the pointer, with the keys of the image preview of VS Code.\
+   A touchpad pinch, which Chromium gives as the wheel with Ctrl, zooms the image by the scale of the pinch, in the range of the steps (the pinch rule of the [terminal zoom](../architecture/terminals.md#zoom), rule 8).\
+   Only the scroll area of the image takes these wheel events, and it cancels only them: the wheel without these keys scrolls.\
    A transparent image sits on a checkerboard of two surface colors (`checkerboard`).
 8. A video and an audio file use the native controls, with no autoplay and `preload="metadata"`.\
    A tab that is not active pauses, remembers the position, and removes the source (`load()` frees the decoder).\

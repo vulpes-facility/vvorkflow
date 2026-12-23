@@ -1,3 +1,5 @@
+import { wheelZoom, type WheelZoom, type ZoomWheel } from './zoom'
+
 /** The scales that zoom in and zoom out step through, as fractions of the actual size. */
 export const ZOOM_STEPS = [
   0.05, 0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8, 16,
@@ -52,4 +54,31 @@ export function zoomKeyAction(event: {
   if (event.key === '-' || event.key === '_') return 'out'
   if (event.key === '0') return 'reset'
   return undefined
+}
+
+/**
+ * The zoom of a wheel event on the image viewer, as in the image preview of
+ * VS Code: the wheel with Ctrl, or with Option on macOS. Chromium gives a
+ * touchpad pinch as the wheel with Ctrl, so a pinch zooms on each system.
+ * The wheel without these keys scrolls.
+ */
+export function imageWheelZoom(
+  event: ZoomWheel & { ctrlKey: boolean; altKey: boolean },
+  mac: boolean,
+): WheelZoom | undefined {
+  if (!event.ctrlKey && !(mac && event.altKey)) return undefined
+  return wheelZoom(event)
+}
+
+/**
+ * The scale after a wheel zoom: a notch takes one step, and a pinch scales
+ * the image by its own factor, from the first step to the last.
+ */
+export function wheelScale(scale: number, zoom: WheelZoom): number {
+  if ('step' in zoom) return stepScale(scale, zoom.step > 0 ? 'in' : 'out')
+  const steps = ZOOM_STEPS
+  return Math.min(
+    steps[steps.length - 1],
+    Math.max(steps[0], scale * zoom.scale),
+  )
 }

@@ -94,6 +94,113 @@ test.describe('image', () => {
     expect(await width(page)).toBe(before)
   })
 
+  /**
+   * Gives the scroll area a wheel event at a point of the window, with the
+   * deltas of Chromium. Returns whether the viewer took it.
+   */
+  const wheel = (
+    page: Page,
+    init: {
+      deltaY: number
+      wheelDeltaY?: number
+      ctrlKey?: boolean
+      altKey?: boolean
+      clientX?: number
+      clientY?: number
+    },
+  ) =>
+    page.getByRole('group', { name: 'photo.jpg' }).evaluate((area, init) => {
+      const event = new WheelEvent('wheel', {
+        bubbles: true,
+        cancelable: true,
+        ...init,
+      })
+      area.dispatchEvent(event)
+      return event.defaultPrevented
+    }, init)
+
+  /** A point of the scroll area, and the point of the image under it. */
+  async function pointer(page: Page) {
+    const box = (await page
+      .getByRole('group', { name: 'photo.jpg' })
+      .boundingBox())!
+    const at = {
+      clientX: box.x + 0.6 * box.width,
+      clientY: box.y + 0.4 * box.height,
+    }
+    const under = async () => {
+      const bounds = (await image(page).boundingBox())!
+      return {
+        x: (at.clientX - bounds.x) / bounds.width,
+        y: (at.clientY - bounds.y) / bounds.height,
+      }
+    }
+    return { at, under }
+  }
+
+  test('the wheel with Ctrl zooms a step around the pointer', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 400, height: 300 })
+    await page.getByRole('button', { name: 'Actual size' }).click()
+    const { at, under } = await pointer(page)
+    const before = await under()
+    expect(await wheel(page, { ...at, deltaY: -100, ctrlKey: true })).toBe(true)
+    await expect.poll(() => width(page)).toBe(960)
+    const after = await under()
+    expect(after.x).toBeCloseTo(before.x, 2)
+    expect(after.y).toBeCloseTo(before.y, 2)
+    expect(await wheel(page, { ...at, deltaY: 100, ctrlKey: true })).toBe(true)
+    await expect.poll(() => width(page)).toBe(640)
+  })
+
+  test('a touchpad pinch zooms by its own scale around the pointer', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 400, height: 300 })
+    await page.getByRole('button', { name: 'Actual size' }).click()
+    const { at, under } = await pointer(page)
+    const before = await under()
+    // Chromium gives a pinch update of 1.25 as the wheel with Ctrl, a tick,
+    // and 100 × ln(1.25).
+    const pinch = { ...at, ctrlKey: true, wheelDeltaY: 120 }
+    expect(await wheel(page, { ...pinch, deltaY: -100 * Math.log(1.25) })).toBe(
+      true,
+    )
+    await expect.poll(() => width(page)).toBe(800)
+    await expect(page.getByText('125%')).toBeVisible()
+    const after = await under()
+    expect(after.x).toBeCloseTo(before.x, 2)
+    expect(after.y).toBeCloseTo(before.y, 2)
+    await wheel(page, { ...pinch, deltaY: 100 * Math.log(1.25) })
+    await expect.poll(() => width(page)).toBe(640)
+  })
+
+  test('the wheel without Ctrl scrolls, and Option with the wheel zooms only on macOS', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 400, height: 300 })
+    await page.getByRole('button', { name: 'Actual size' }).click()
+    const area = page.getByRole('group', { name: 'photo.jpg' })
+    expect(await wheel(page, { deltaY: 100 })).toBe(false)
+    expect(await wheel(page, { deltaY: -100, altKey: true })).toBe(false)
+    await expect.poll(() => width(page)).toBe(640)
+    const top = await area.evaluate((element) => element.scrollTop)
+    const box = (await area.boundingBox())!
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await page.mouse.wheel(0, 100)
+    await expect
+      .poll(() => area.evaluate((element) => element.scrollTop))
+      .toBeGreaterThan(top)
+    await expect.poll(() => width(page)).toBe(640)
+
+    await page.goto(story('photo') + '&args=mac:!true')
+    await image(page).waitFor()
+    await page.getByRole('button', { name: 'Actual size' }).click()
+    expect(await wheel(page, { deltaY: -100, altKey: true })).toBe(true)
+    await expect.poll(() => width(page)).toBe(960)
+  })
+
   test('a larger image scrolls with the keyboard', async ({ page }) => {
     await page.setViewportSize({ width: 400, height: 300 })
     await page.getByRole('button', { name: 'Actual size' }).click()

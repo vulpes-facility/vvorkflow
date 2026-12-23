@@ -4,7 +4,9 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { ErrorMark, IconButton } from '@/shared/ui'
 import {
   fitScale,
+  imageWheelZoom,
   stepScale,
+  wheelScale,
   zoomKeyAction,
   type Zoom,
 } from '../../model/image-zoom'
@@ -21,6 +23,8 @@ export interface MediaViewerProps {
    * data. True again continues at the same position, paused.
    */
   active: boolean
+  /** The keys of macOS: Option with the wheel zooms an image. */
+  mac?: boolean
 }
 
 /**
@@ -29,6 +33,8 @@ export interface MediaViewerProps {
  *
  * - Image: fits the view. Actual size, zoom in, zoom out, and reset are
  *   buttons, and the keys `+`, `-`, and `0` while the viewer has the focus.
+ *   The wheel with Ctrl, or with Option on macOS, and a touchpad pinch zoom
+ *   around the pointer.
  *   The pixel size shows next to the buttons. A transparent image shows on a
  *   checkerboard.
  * - Video and audio: the native element with its controls. It does not play
@@ -39,7 +45,13 @@ export interface MediaViewerProps {
  * - A file that does not decode shows a warning icon with the message in its
  *   tooltip, and no broken image.
  */
-export function MediaViewer({ kind, src, name, active }: MediaViewerProps) {
+export function MediaViewer({
+  kind,
+  src,
+  name,
+  active,
+  mac = false,
+}: MediaViewerProps) {
   // The kind and the source that failed to decode. A new kind or a new source
   // starts clean: the same file can decode as another kind.
   const identity = `${kind}:${src}`
@@ -112,6 +124,7 @@ export function MediaViewer({ kind, src, name, active }: MediaViewerProps) {
         src={src}
         name={name}
         active={active}
+        mac={mac}
         onError={fail}
       />
     )
@@ -138,11 +151,13 @@ function ImageViewer({
   src,
   name,
   active,
+  mac,
   onError,
 }: {
   src: string
   name: string
   active: boolean
+  mac: boolean
   onError: () => void
 }) {
   const [zoom, setZoom] = useState<Zoom>({ kind: 'fit' })
@@ -150,8 +165,11 @@ function ImageViewer({
   // The room of the image in the area: its size without the padding.
   const [view, setView] = useState({ width: 0, height: 0 })
   const area = useRef<HTMLDivElement>(null)
-  // The point of the image in the middle of the view, to keep it there.
-  const anchor = useRef<{ x: number; y: number }>(undefined)
+  // The point of the image under a point of the window, such as the middle
+  // of the view or the pointer, to keep it there.
+  const anchor = useRef<{ x: number; y: number; at: { x: number; y: number } }>(
+    undefined,
+  )
   const image = useRef<HTMLImageElement>(null)
 
   // The view has its size before the first paint, so that an image that
@@ -191,30 +209,60 @@ function ImageViewer({
     }
   }
 
-  function zoomTo(next: Zoom) {
-    // The point of the image in the middle of the view, as fractions of the
-    // image itself: the padding and the margins are not part of it.
+  // The scale of the last zoom, for wheel events that come before the
+  // next render.
+  const zoomed = useRef(scale)
+  useLayoutEffect(() => {
+    zoomed.current = scale
+  }, [scale])
+
+  function zoomTo(next: Zoom, at = viewCenter()) {
+    // The point of the image under `at`, as fractions of the image itself:
+    // the padding and the margins are not part of it.
     const bounds = image.current?.getBoundingClientRect()
-    const center = viewCenter()
-    if (bounds && center && bounds.width > 0 && bounds.height > 0)
+    if (bounds && at && bounds.width > 0 && bounds.height > 0)
       anchor.current = {
-        x: clamp((center.x - bounds.left) / bounds.width),
-        y: clamp((center.y - bounds.top) / bounds.height),
+        x: clamp((at.x - bounds.left) / bounds.width),
+        y: clamp((at.y - bounds.top) / bounds.height),
+        at,
       }
+    if (next.kind === 'scale') zoomed.current = next.scale
     setZoom(next)
   }
 
-  // After a zoom, the same point of the image is in the middle of the view.
+  // After a zoom, the same point of the image is under the same point of the
+  // window.
   useLayoutEffect(() => {
     const element = area.current
     const bounds = image.current?.getBoundingClientRect()
-    const center = viewCenter()
     const point = anchor.current
     anchor.current = undefined
-    if (!element || !bounds || !center || !point) return
-    element.scrollLeft += bounds.left + point.x * bounds.width - center.x
-    element.scrollTop += bounds.top + point.y * bounds.height - center.y
+    if (!element || !bounds || !point) return
+    element.scrollLeft += bounds.left + point.x * bounds.width - point.at.x
+    element.scrollTop += bounds.top + point.y * bounds.height - point.at.y
   }, [scale])
+
+  // The listener of React is passive, so it cannot keep the wheel from
+  // scrolling. The viewer takes only the wheel events that zoom.
+  const wheel = useRef<(event: WheelEvent) => void>(undefined)
+  useEffect(() => {
+    wheel.current = (event) => {
+      const zoom = natural && imageWheelZoom(event, mac)
+      if (!zoom) return
+      event.preventDefault()
+      zoomTo(
+        { kind: 'scale', scale: wheelScale(zoomed.current, zoom) },
+        { x: event.clientX, y: event.clientY },
+      )
+    }
+  })
+  useEffect(() => {
+    const element = area.current
+    if (!element) return
+    const listener = (event: WheelEvent) => wheel.current?.(event)
+    element.addEventListener('wheel', listener, { passive: false })
+    return () => element.removeEventListener('wheel', listener)
+  }, [])
 
   const actual = zoom.kind === 'scale' && zoom.scale === 1
   const act = (action: 'in' | 'out' | 'reset' | 'actual') => {
