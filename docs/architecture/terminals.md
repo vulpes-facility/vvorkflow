@@ -164,7 +164,7 @@ It has no rule for one program, such as Claude Code or Codex.
    - A dead key, a key of an IME and the text of AltGr send no control character.
    - With Alt, only Windows sends a control character, and only for a letter, with ESC before it, because Windows can give AltGr as Ctrl+Alt.
 3. A key with no control character, such as Ctrl+1, Ctrl+9 and Ctrl+0, goes to xterm.js, which sends nothing for it.\
-   Known limit: Windows Terminal sends `1` and `9` for Ctrl+1 and Ctrl+9, and keeps Ctrl+0 for its zoom; VTE has no entry for these keys in its key map; what Terminal.app sends for Ctrl with a digit is not verified.
+   Known limit: `_makeCtrlChar` of Windows Terminal sends `1`, `9` and `0` for these keys, as they have no control character; VTE has no entry for them in its key map; what Terminal.app sends for Ctrl with a digit is not verified.
 4. The keys of the workbench stay: Ctrl+Shift+1 to Ctrl+Shift+9 on Windows and Linux, and Command+1 to Command+9 on macOS ([Terminal](../conventions/design.md#terminal)).\
    On macOS, Ctrl goes to the program, so Ctrl+Shift+2 sends NUL there.
 5. `apps/desktop/tests/keyboard-layouts.test.ts` checks the rule with one layout for each class, and `apps/desktop/e2e/terminal-control-keys.spec.ts` checks the bytes that the terminal sends on each system, with the digits of French AZERTY and a Korean letter.
