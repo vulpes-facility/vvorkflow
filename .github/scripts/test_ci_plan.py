@@ -158,18 +158,51 @@ class ScreenSpecTests(unittest.TestCase):
                 self.assertFalse(any(ci.matches(path, entry["sources"])
                                      for entry in self.map["entries"]), path)
 
+    def test_the_full_suite_and_the_files_with_no_spec_share_no_file(self):
+        # screen_specs reads `noBrowser` first, so a file in both runs no spec.
+        for path in sorted(self.files):
+            self.assertFalse(ci.matches(path, self.map["full"]) and
+                             ci.matches(path, self.map["noBrowser"]), path)
+
+    def test_no_spec_path_has_white_space(self):
+        # ci.yml passes the list of specs to Playwright as separate words.
+        for spec in sorted(self.specs):
+            self.assertIsNone(re.search(r"\s", spec), spec)
+
     def test_spec_imports_reach_only_full_helpers_or_mapped_fixtures(self):
         # Playwright selects the specs that import a changed file. The map
         # covers that graph when a spec imports only packages, the helpers of
         # `full`, and fixtures of an entry that lists the spec.
+        # Static imports and re-exports, side-effect imports and dynamic
+        # imports, with either quote; `@/` is the alias of `src/`.
+        imports = re.compile(r"""(?:\bfrom|\bimport)\s*\(?\s*(['"])([^'"]+)\1""")
         for spec in sorted(self.specs):
             text = ci.Path(ci.DESKTOP + spec).read_text()
-            for target in re.findall(r"from '(\.[^']+)'", text):
-                path = posixpath.normpath(posixpath.join("e2e", target)).removesuffix(".js")
-                path = next((path + ext for ext in (".ts", ".tsx") if path + ext in self.files), path)
+            for _, target in imports.findall(text):
+                if target.startswith("@/"):
+                    path = "src/" + target[2:]
+                elif target.startswith("."):
+                    path = posixpath.normpath(posixpath.join("e2e", target))
+                else:
+                    continue
+                path = path.removesuffix(".js")
+                path = next((path + end for end in ("", ".ts", ".tsx", "/index.ts", "/index.tsx")
+                             if path + end in self.files), path)
+                self.assertIn(path, self.files, f"{spec} imports {target}")
                 self.assertTrue(ci.matches(path, self.map["full"]) or any(
                     ci.matches(path, entry["sources"]) and ci.matches(spec, entry["specs"])
                     for entry in self.map["entries"]), f"{spec} imports {path}")
+
+    def test_the_import_guard_reads_each_form_of_import(self):
+        imports = re.compile(r"""(?:\bfrom|\bimport)\s*\(?\s*(['"])([^'"]+)\1""")
+        text = """import { a } from './a.js'
+import type { B } from "../fixtures/b.js"
+import './side.js'
+export * from '@/shared/lib'
+const c = await import("./c.js")
+"""
+        self.assertEqual([target for _, target in imports.findall(text)],
+                         ["./a.js", "../fixtures/b.js", "./side.js", "@/shared/lib", "./c.js"])
 
     def test_the_change_of_pull_request_295_runs_the_hangul_spec(self):
         selected = self.select(
@@ -185,7 +218,11 @@ class ScreenSpecTests(unittest.TestCase):
         for path in ("src/pages/workbench/model/new-model.ts", "src/new-root.ts",
                      "stories/screens/new.stories.tsx", "fixtures/new.ts", "e2e/new-helper.ts",
                      "src/shared/lib/utils.ts", "src/app/styles/tokens.css", "vite.config.ts",
-                     "e2e/spec-map.json"):
+                     "e2e/spec-map.json",
+                     # The shell that each tab kind and view goes through.
+                     "src/pages/workbench/ui/editor-area/tabs.ts",
+                     "src/pages/workbench/ui/status-bar/status-bar.tsx",
+                     "src/pages/workbench/model/settings.ts"):
             self.assertEqual(self.select(path), "full", path)
 
     def test_changed_specs_run_and_files_with_no_spec_select_nothing(self):

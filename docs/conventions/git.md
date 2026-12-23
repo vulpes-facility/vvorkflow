@@ -31,15 +31,16 @@ Changing the target branch selects the checks again.
 - A change to the project documentation alone needs only the plan job.
 - Pull requests into `develop` and pushes to `develop` MUST NOT run the full suite.
   They run the code checks, the crates on macOS and Windows, and the app tests on Linux, Windows and macOS.
-  The browser tests run in Chromium and WebKit only for the specs that the change reaches, which the plan job selects with the map `apps/desktop/e2e/spec-map.json`:\
+  The browser tests run in Chromium and WebKit only for the specs that the change reaches, which the plan job selects with the map `apps/desktop/e2e/spec-map.json`:
   each changed spec, and the specs of each entry of the map whose sources match a changed file.
   - A changed file under `apps/desktop` that matches no entry runs every spec.
-    The `full` list of the map names the shared roots that run every spec on purpose, such as `src/app`, `src/shared/lib`, the shared components, the helpers of `e2e`, the map itself, `package.json`, and the configuration of Storybook, Playwright and Vite.
+    The `full` list of the map names the shared roots that run every spec on purpose, such as `src/app`, `src/shared/lib`, the shared components, the shell of the workbench that each tab kind and view goes through (the editor area, its tabs, the activity bar, the side bar, the status bar, the views and the settings model), the helpers of `e2e`, the map itself, `package.json`, and the configuration of Storybook, Playwright and Vite.
   - The `noBrowser` list names the files that reach no spec, such as the unit tests, the native shell and the app tests.
     When the change selects no spec, the screens job does not run.
   - The `fullOnly` list names the specs that run only in the full suite or when they change, such as `e2e/screens.spec.ts`.
   - The specs import only packages, the helpers of `full`, and fixtures of an entry that lists them, so the map also selects each spec that imports a changed file.
-  - The tests of the plan check that each spec is in an entry or in `fullOnly`, that each pattern matches a file, and that no file of `full` or `noBrowser` is in an entry.
+  - The tests of the plan check that each spec is in an entry or in `fullOnly`, that each pattern matches a file, that no file of `full` or `noBrowser` is in an entry, that no file is in both `full` and `noBrowser`, and that no spec path has white space, because the screens job gives the specs to Playwright as separate words.
+    They also check each import of a spec, static, side-effect or dynamic, with either quote, also through the alias `@/` of `src/`.
   - A file outside `apps/desktop`, such as `pnpm-lock.yaml`, selects no spec, and the full run of the release pull request covers it.
 
   A pull request that changes only the engine, server, native shell or app tests skips the browser tests.

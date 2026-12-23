@@ -28,18 +28,27 @@
     "src/shared/api/protocol.gen.ts",
     "src/shared/api/window.ts",
     "src/pages/workbench/index.ts",
+    "src/pages/workbench/ui/activity-bar/**",
+    "src/pages/workbench/ui/editor-area/editor-area.tsx",
+    "src/pages/workbench/ui/editor-area/focus-tab.ts",
+    "src/pages/workbench/ui/editor-area/panels.tsx",
+    "src/pages/workbench/ui/editor-area/tabs.ts",
     "src/pages/workbench/ui/page-props.ts",
+    "src/pages/workbench/ui/side-bar/**",
+    "src/pages/workbench/ui/status-bar/**",
     "src/pages/workbench/ui/workbench-page.tsx",
     "src/pages/workbench/model/command-input.ts",
     "src/pages/workbench/model/display-path.ts",
     "src/pages/workbench/model/layout.ts",
     "src/pages/workbench/model/navigation.ts",
     "src/pages/workbench/model/notices.ts",
+    "src/pages/workbench/model/settings.ts",
     "src/pages/workbench/model/shortcuts.ts",
     "src/pages/workbench/model/use-focus-rescue.ts",
     "src/pages/workbench/model/use-narrow-window.ts",
     "src/pages/workbench/model/use-region-shortcuts.ts",
     "src/pages/workbench/model/use-workbench-commands.ts",
+    "src/pages/workbench/model/views.ts",
     "stories/foundations/**",
     "stories/screens/workbench.stories.tsx",
     "fixtures/mac-traffic-lights.tsx",
@@ -116,6 +125,7 @@
       ],
       "specs": [
         "e2e/edit-menu.spec.ts",
+        "e2e/editor-commands.spec.ts",
         "e2e/menu-bar.spec.ts",
         "e2e/terminal-paste-rules.spec.ts",
         "e2e/workbench.spec.ts"
@@ -147,7 +157,8 @@
     },
     {
       "sources": [
-        "src/pages/workbench/ui/editor-area/**",
+        "src/pages/workbench/ui/editor-area/close-dialog.tsx",
+        "src/pages/workbench/ui/editor-area/editor-tab.tsx",
         "src/pages/workbench/model/close-guard.ts",
         "src/pages/workbench/model/closed-tabs.ts",
         "src/pages/workbench/model/preview-tab.ts",
@@ -236,7 +247,6 @@
     {
       "sources": [
         "src/pages/workbench/ui/settings/**",
-        "src/pages/workbench/model/settings.ts",
         "src/pages/workbench/api/app-settings.ts",
         "src/pages/workbench/api/settings-layers.ts",
         "src/shared/api/project-settings.ts",
@@ -360,15 +370,6 @@
         "fixtures/updates.ts"
       ],
       "specs": ["e2e/updates.spec.ts"]
-    },
-    {
-      "sources": [
-        "src/pages/workbench/ui/activity-bar/**",
-        "src/pages/workbench/ui/side-bar/**",
-        "src/pages/workbench/ui/status-bar/**",
-        "src/pages/workbench/model/views.ts"
-      ],
-      "specs": ["e2e/workbench.spec.ts", "e2e/agents.spec.ts"]
     },
     {
       "sources": [
