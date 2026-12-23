@@ -59,7 +59,7 @@ export function zoomKeyAction(event: {
 /**
  * The zoom of a wheel event on the image viewer, as in the image preview of
  * VS Code: the wheel with Ctrl, or with Option on macOS. Chromium gives a
- * touchpad pinch as the wheel with Ctrl, so a pinch zooms on each system.
+ * touchpad pinch as the wheel with Ctrl. WebKit on macOS gives gesture events.
  * The wheel without these keys scrolls.
  */
 export function imageWheelZoom(
@@ -71,7 +71,7 @@ export function imageWheelZoom(
 }
 
 /**
- * The scale after a wheel zoom: a notch takes one step, and a pinch scales
+ * The scale after a wheel or gesture zoom. A notch takes one step. A pinch scales
  * the image by its own factor, from the first step to the last.
  */
 export function wheelScale(scale: number, zoom: WheelZoom): number {

@@ -1,6 +1,13 @@
 import { commandKey } from '../../model/command-input'
 import { FileAudio, Maximize2, Scan, ZoomIn, ZoomOut } from 'lucide-react'
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
 import { ErrorMark, IconButton } from '@/shared/ui'
 import {
   fitScale,
@@ -10,6 +17,7 @@ import {
   zoomKeyAction,
   type Zoom,
 } from '../../model/image-zoom'
+import type { WheelZoom } from '../../model/zoom'
 
 /** The props of the media viewer. */
 export interface MediaViewerProps {
@@ -23,7 +31,7 @@ export interface MediaViewerProps {
    * data. True again continues at the same position, paused.
    */
   active: boolean
-  /** The keys of macOS: Option with the wheel zooms an image. */
+  /** On macOS, take Option with the wheel and WebKit pinch gestures. */
   mac?: boolean
 }
 
@@ -147,6 +155,12 @@ export function MediaViewer({
   )
 }
 
+interface ImageAnchor {
+  x: number
+  y: number
+  at: { x: number; y: number }
+}
+
 function ImageViewer({
   src,
   name,
@@ -167,9 +181,7 @@ function ImageViewer({
   const area = useRef<HTMLDivElement>(null)
   // The point of the image under a point of the window, such as the middle
   // of the view or the pointer, to keep it there.
-  const anchor = useRef<{ x: number; y: number; at: { x: number; y: number } }>(
-    undefined,
-  )
+  const anchor = useRef<ImageAnchor>(undefined)
   const image = useRef<HTMLImageElement>(null)
 
   // The view has its size before the first paint, so that an image that
@@ -209,23 +221,27 @@ function ImageViewer({
     }
   }
 
-  // The scale of the last zoom, for wheel events that come before the
+  // The scale of the last zoom, for wheel or pinch events before the
   // next render.
   const zoomed = useRef(scale)
   useLayoutEffect(() => {
     zoomed.current = scale
   }, [scale])
 
-  function zoomTo(next: Zoom, at = viewCenter()) {
+  function anchorAt(at = viewCenter()): ImageAnchor | undefined {
     // The point of the image under `at`, as fractions of the image itself:
     // the padding and the margins are not part of it.
     const bounds = image.current?.getBoundingClientRect()
     if (bounds && at && bounds.width > 0 && bounds.height > 0)
-      anchor.current = {
+      return {
         x: clamp((at.x - bounds.left) / bounds.width),
         y: clamp((at.y - bounds.top) / bounds.height),
         at,
       }
+  }
+
+  function zoomTo(next: Zoom, point = anchorAt()) {
+    anchor.current = point
     if (next.kind === 'scale') zoomed.current = next.scale
     setZoom(next)
   }
@@ -242,27 +258,70 @@ function ImageViewer({
     element.scrollTop += bounds.top + point.y * bounds.height - point.at.y
   }, [scale])
 
-  // The listener of React is passive, so it cannot keep the wheel from
-  // scrolling. The viewer takes only the wheel events that zoom.
-  const wheel = useRef<(event: WheelEvent) => void>(undefined)
-  useEffect(() => {
-    wheel.current = (event) => {
-      const zoom = natural && imageWheelZoom(event, mac)
-      if (!zoom) return
-      event.preventDefault()
-      zoomTo(
-        { kind: 'scale', scale: wheelScale(zoomed.current, zoom) },
-        { x: event.clientX, y: event.clientY },
-      )
-    }
-  })
+  const zoomAt = useEffectEvent(
+    (event: MouseEvent, zoom: WheelZoom, previous?: ImageAnchor) => {
+      const at = { x: event.clientX, y: event.clientY }
+      // WebKit rounds the scroll position. Measuring the same point again
+      // for each small change would add the rounding errors of the pinch.
+      const point =
+        previous && previous.at.x === at.x && previous.at.y === at.y
+          ? previous
+          : anchorAt(at)
+      zoomTo({ kind: 'scale', scale: wheelScale(zoomed.current, zoom) }, point)
+      return point
+    },
+  )
+
+  // Only the scroll area takes zoom events. React's wheel listener is passive.
   useEffect(() => {
     const element = area.current
-    if (!element) return
-    const listener = (event: WheelEvent) => wheel.current?.(event)
-    element.addEventListener('wheel', listener, { passive: false })
-    return () => element.removeEventListener('wheel', listener)
-  }, [])
+    if (!element || !active || !natural) return
+    let pinch: { scale: number; point?: ImageAnchor } | undefined
+    const wheel = (event: WheelEvent) => {
+      const zoom = imageWheelZoom(event, mac)
+      if (!zoom) return
+      event.preventDefault()
+      if (event.ctrlKey && pinch) return
+      zoomAt(event, zoom)
+    }
+    // WKWebView gives the scale since the start of the gesture. Cancel it
+    // here so WebKit does not also send a Ctrl-wheel for the same change.
+    const gesture = (event: Event) => {
+      event.preventDefault()
+      if (event.type !== 'gesturechange') {
+        pinch = event.type === 'gesturestart' ? { scale: 1 } : undefined
+        return
+      }
+      const change = event as MouseEvent & { scale: number }
+      const { scale } = change
+      if (
+        !pinch ||
+        !Number.isFinite(scale) ||
+        scale <= 0 ||
+        scale === pinch.scale
+      )
+        return
+      pinch.point = zoomAt(change, { scale: scale / pinch.scale }, pinch.point)
+      pinch.scale = scale
+    }
+    const controller = new AbortController()
+    const options = { passive: false, signal: controller.signal }
+    element.addEventListener('wheel', wheel, options)
+    if (mac) {
+      element.addEventListener('gesturestart', gesture, options)
+      element.addEventListener('gesturechange', gesture, options)
+      element.addEventListener('gestureend', gesture, options)
+      // WebKit can omit gestureend when the user switches apps mid-pinch.
+      window.addEventListener(
+        'blur',
+        () => {
+          pinch = undefined
+        },
+        { passive: true, signal: controller.signal },
+      )
+    }
+    return () => controller.abort()
+  }, [active, mac, natural])
 
   const actual = zoom.kind === 'scale' && zoom.scale === 1
   const act = (action: 'in' | 'out' | 'reset' | 'actual') => {
