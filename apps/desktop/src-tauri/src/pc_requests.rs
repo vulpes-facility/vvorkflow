@@ -28,6 +28,8 @@ pub(crate) fn admit(request: &mut Request) -> Result<(), EngineError> {
             | OpenFolder(_)
             | ListDirectory(_)
             | ReadFile(_)
+            | ReadStatus(_)
+            | ShowFile(_)
             | WriteFile(_)
             | WatchWorktree(_)
             | UnwatchWorktree(_)
@@ -78,6 +80,34 @@ mod tests {
             ("search.cancel", json!({ "search": 1 })),
             ("session.clear", json!({ "session": "s" })),
             ("shutdown", json!({})),
+        ] {
+            let error = admit(&mut request(method, params)).unwrap_err();
+            assert_eq!(error.code, ErrorCode::PermissionDenied, "{method}");
+        }
+    }
+
+    #[test]
+    fn the_status_and_the_head_text_reach_the_pc_and_no_git_change_does() {
+        for (method, params) in [
+            ("git.status", json!({ "worktree": "/p" })),
+            ("git.show", json!({ "worktree": "/p", "path": "src/a.ts" })),
+        ] {
+            assert!(admit(&mut request(method, params)).is_ok(), "{method}");
+        }
+        for (method, params) in [
+            ("git.state", json!({ "worktree": "/p" })),
+            (
+                "git.update",
+                json!({ "worktree": "/p", "action": "stage", "value": "a.ts", "expected": "v1" }),
+            ),
+            (
+                "git.patch",
+                json!({ "worktree": "/p", "path": "a.ts", "staged": false }),
+            ),
+            (
+                "git.snapshot",
+                json!({ "worktree": "/p", "path": "a.ts", "revision": "HEAD~1" }),
+            ),
         ] {
             let error = admit(&mut request(method, params)).unwrap_err();
             assert_eq!(error.code, ErrorCode::PermissionDenied, "{method}");
