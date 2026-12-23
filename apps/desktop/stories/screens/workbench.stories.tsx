@@ -1070,6 +1070,14 @@ export const TerminalFileLinks: Story = {
   },
 }
 
+/**
+ * The question before a paste of more than one line into a terminal on
+ * Windows, as Windows Terminal asks, which the screen capture opens.
+ */
+export const TerminalPasteWarning: Story = {
+  args: { ...Terminal.args, platform: 'windows', windowControls },
+}
+
 /** A terminal on a session that changes its size late, as the engine does. */
 export const TerminalSizes: Story = {
   render: TerminalScreenReader.render,

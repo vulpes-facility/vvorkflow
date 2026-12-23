@@ -83,8 +83,44 @@ Copy is available only with a selection. Paste requires enabled input. Select al
 Paste reads the clipboard (CLIPBOARD on Linux) and commits the current IME edit before it sends the text.\
 On Windows, Paste clears the terminal selection so that the next Enter goes to the program.\
 Keep pending reads and subsequent input in order while focus stays in the terminal or its menu.\
-Cancel the queue on a read error, a move of focus outside both, a window blur, disposal or more than 1 MiB of waiting data.\
+Cancel the queue on a read error, a cancel of a [paste warning](#paste-warnings), a move of focus outside both, a window blur, disposal or more than 1 MiB of waiting data.\
 The keyboard shortcuts and the middle button follow the [rules of each system](../conventions/design.md).
+
+### Paste warnings
+
+1. A paste of the clipboard warns only where the standard terminal of the system of the app warns with its default settings.\
+   The system is the system of the app, not of the engine: a terminal of a Windows engine in the app on macOS does not warn.
+
+   | Terminal                    | Warning with the default settings                                                                                                       |
+   | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+   | Windows Terminal 1.25       | A text with CR or LF when the program has no bracketed paste. A text of more than 5 KiB, also with bracketed paste. The lines go first. |
+   | GNOME Terminal              | None: **Paste** calls `vte_terminal_paste_clipboard` with no question, in `src/terminal-window.cc`.                                     |
+   | Terminal.app                | None known. Its source is closed, so this is not verified.                                                                              |
+   | vvorkflow on Windows        | The same as Windows Terminal 1.25.                                                                                                      |
+   | vvorkflow on macOS or Linux | None.                                                                                                                                   |
+
+2. The rule of Windows comes from the source of Windows Terminal 1.25:\
+   `_PasteFromClipboardHandler` in `src/cascadia/TerminalApp/TerminalPage.cpp`, `Utils::TrimPaste` in `src/types/utils.cpp`, the defaults in `src/cascadia/TerminalSettingsModel/MTSMSettings.h` (`warning.multiLinePaste` is `automatic`, `warning.largePaste` and `trimPaste` are on), and the dialogs in `TerminalPage.xaml`.\
+   The app has no settings for these rules.
+3. On Windows, a paste of the clipboard MUST do these steps, with the bracketed paste mode of the program at the paste request:
+   - When the program has no bracketed paste, remove the white space at the end of a text of one line, so that it does not run at once, and send nothing for a text of only white space.
+     A text of more than one line stays as it is (`TrimPaste`).
+   - Ask first when the program has no bracketed paste and the text has CR or LF.
+   - Else ask first when the text has more than 5,120 UTF-16 code units.
+4. The question is a modal dialog in the style of the other dialogs, and it does not move the layout.\
+   Its title names the reason: **Paste more than one line?** or **Paste a large text?**.\
+   The question about lines shows the start of the text, as Windows Terminal does: a text of more than 1,024 code units shows the code points of its first 511 code units and an ellipsis.\
+   **Paste** has the focus, as the default button of Windows Terminal has it.\
+   **Cancel**, Escape and a click outside the dialog cancel the paste.\
+   The focus then goes back to the terminal.
+5. The question comes when the turn of the paste comes in the queue of the [terminal menu](#desktop-terminal-menu):\
+   the earlier pastes and input go first, and the input after the paste waits for the answer, so only one question shows at a time.\
+   A cancel sends nothing and drops the input after the paste, as a read error does.\
+   While the question shows, the focus in the dialog and a window blur do not cancel the queue.
+6. The rules apply to each paste of the clipboard: Ctrl+V, Ctrl+Shift+V and Shift+Insert, which go through the paste event of the WebView, **Paste** in the terminal menu, and **Paste** in the Edit menu, which gives the text to the terminal as a paste event.\
+   A drop of files sends their paths with no question, as a drop in Windows Terminal does.\
+   The middle button does not paste on Windows.
+7. `tests/terminal-paste.test.ts` checks the rule, and `e2e/terminal-paste-warning.spec.ts` checks the dialog on the stories of each system.
 
 ### Links
 

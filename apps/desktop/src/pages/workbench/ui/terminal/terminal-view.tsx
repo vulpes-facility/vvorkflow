@@ -10,7 +10,12 @@ import {
   type TerminalSurfaceProps,
 } from '@/shared/ui'
 import { shortcutOf } from '../../model/shortcuts'
-import { terminalBindings, type TerminalMenuRequest } from './terminal-bindings'
+import {
+  terminalBindings,
+  type PasteWarningRequest,
+  type TerminalMenuRequest,
+} from './terminal-bindings'
+import { PasteWarningDialog } from './paste-warning-dialog'
 
 export function TerminalView({
   platform,
@@ -25,9 +30,18 @@ export function TerminalView({
     (element: HTMLDivElement | null) => menu?.focusMenu(element),
     [menu],
   )
+  const [asked, setAsked] = useState<
+    PasteWarningRequest & { answer: (yes: boolean) => void }
+  >()
   // TerminalSurface keeps the live buffer while this binding stays the same.
   const bindInput = useMemo(
-    () => terminalBindings(platform, setMenu),
+    () =>
+      terminalBindings(
+        platform,
+        setMenu,
+        (request) =>
+          new Promise<boolean>((answer) => setAsked({ ...request, answer })),
+      ),
     [platform],
   )
   useLayoutEffect(() => {
@@ -82,6 +96,15 @@ export function TerminalView({
             </ContextMenuItem>
           </ContextMenuContent>
         </ContextMenu>
+      )}
+      {asked && (
+        <PasteWarningDialog
+          request={asked}
+          onAnswer={(yes) => {
+            asked.answer(yes)
+            setAsked(undefined)
+          }}
+        />
       )}
     </>
   )

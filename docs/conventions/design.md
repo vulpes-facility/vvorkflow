@@ -384,7 +384,7 @@ An agent runs its real TUI in it (value 3).
      A drag selects text without copying it. Ctrl+Shift+A selects all text. Escape clears a selection.\
      Ctrl+C, Ctrl+Shift+C, Ctrl+Insert and Enter copy selected text and clear the selection.\
      Without a selection, Ctrl+C interrupts the program and Enter goes to the program.\
-     Ctrl+V, Ctrl+Shift+V and Shift+Insert let the WebView paste once through xterm.js.\
+     Ctrl+V, Ctrl+Shift+V and Shift+Insert let the WebView paste once, in the order of the input and with the [paste warnings](../architecture/terminals.md#paste-warnings) of Windows Terminal.\
      A middle click does not paste.\
      Send clipboard reads and subsequent input in user order. Keep at most 1 MiB of data behind a pending read.\
      If a read fails, the terminal loses focus or the limit is exceeded, discard pending reads and input, including Enter.\

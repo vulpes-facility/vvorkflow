@@ -4,7 +4,13 @@ import type { Platform } from '@/shared/lib'
 import { legacyKeys } from '@/shared/ui'
 import { localKey } from '../../model/command-input'
 import { controlLetter, terminalKeyTarget } from '../../model/terminal-keys'
-import { orderedPaste, type Send } from './ordered-paste'
+import { orderedPaste, type PasteCheck, type Send } from './ordered-paste'
+import {
+  pastePreview,
+  pasteWarning,
+  trimPaste,
+  type PasteWarning,
+} from '../../model/terminal-paste'
 import { pastePathsEvent } from '../../model/os-drop'
 
 function copy(terminal: Terminal, clear: boolean) {
@@ -27,6 +33,15 @@ export interface TerminalMenuRequest extends Point {
 }
 
 type Point = Pick<MouseEvent, 'clientX' | 'clientY'>
+
+/** The question before a paste that Windows Terminal warns about. */
+export interface PasteWarningRequest {
+  warning: PasteWarning
+  /** The start of the text, which the question shows. */
+  preview: string
+  /** The input of the terminal, which takes the focus back. */
+  target: HTMLTextAreaElement
+}
 
 function bindMouse(
   platform: Platform,
@@ -78,6 +93,7 @@ function bindMouse(
 export function terminalBindings(
   platform: Platform,
   show: (request: TerminalMenuRequest) => void,
+  ask: (request: PasteWarningRequest) => Promise<boolean>,
 ) {
   return (
     terminal: Terminal,
@@ -91,6 +107,38 @@ export function terminalBindings(
       send,
       commit,
     )
+    // On Windows a paste of the clipboard follows Windows Terminal: a text
+    // of one line loses the white space at its end, and a paste of lines or
+    // of more than 5 KiB asks first (docs/architecture/terminals.md, "Paste
+    // warnings"). A drop of paths is no paste of the clipboard.
+    const clipboard: PasteCheck | undefined =
+      platform === 'windows'
+        ? (text, bracketed) => {
+            const pasted = trimPaste(text, bracketed)
+            const warning = pasteWarning(pasted, bracketed)
+            if (!warning) return pasted
+            return ask({
+              warning,
+              preview: pastePreview(pasted),
+              target: terminal.textarea!,
+            }).then((yes) => (yes ? pasted : undefined))
+          }
+        : undefined
+    // The paste of the WebView, from Ctrl+V, Ctrl+Shift+V and Shift+Insert,
+    // goes in the order of the input too, with the check.
+    if (clipboard)
+      terminal.element?.addEventListener(
+        'paste',
+        (event) => {
+          const text = (event as ClipboardEvent).clipboardData?.getData(
+            'text/plain',
+          )
+          event.preventDefault()
+          event.stopPropagation()
+          if (text !== undefined) paste(async () => text, clipboard)
+        },
+        { capture: true, signal },
+      )
     // A drop of files from the system pastes their paths, in the order of
     // the other pastes.
     terminal.element?.closest('[data-drop-zone]')?.addEventListener(
@@ -136,7 +184,7 @@ export function terminalBindings(
             : run(() => {
                 // On Windows, Enter copies a selection instead of submitting.
                 if (platform === 'windows') terminal.clearSelection()
-                paste(read)
+                paste(read, clipboard)
               }),
         selectAll: run(() => terminal.selectAll()),
       })
@@ -158,7 +206,8 @@ export function terminalBindings(
       // Preserve xterm's handling of the IME process key.
       if (target === 'ime') return event.keyCode === 229
       // Let the browser dispatch a single paste event. xterm handles
-      // line endings and bracketed paste on that event.
+      // line endings and bracketed paste on that event, and on Windows the
+      // queue takes it first (`clipboard`).
       if (target === 'paste' || (platform === 'macos' && target === 'copy'))
         return false
       if (target === 'selection' || target === 'clipboard') {
