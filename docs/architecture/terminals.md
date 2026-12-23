@@ -86,6 +86,24 @@ Keep pending reads and subsequent input in order while focus stays in the termin
 Cancel the queue on a read error, a cancel of a [paste warning](#paste-warnings), a move of focus outside both, a window blur, disposal or more than 1 MiB of waiting data.\
 The keyboard shortcuts and the middle button follow the [rules of each system](../conventions/design.md).
 
+### Clear terminal
+
+**Clear terminal** in the Edit menu and the terminal menu acts on a live session.
+On the normal screen, the engine moves the cursor row to the first row and keeps its cells and the cursor column.
+It clears all other rows and the scrollback.
+It keeps the modes, title, character sets and keyboard stacks.
+On the alternate screen the command does nothing.
+It MUST NOT send input to the program.
+
+From protocol 18, `session.clear` requires the terminal permission.
+The engine changes the state under the session lock and marks a new screen for each visible attached client.
+A hidden client gets the cleared state at the next attach.
+If an earlier engine reports that it does not know the method, only the local view clears.
+In that case the next attach can bring the old lines back.
+
+On Windows, ConPTY keeps its own cursor row.
+The next output can move the cursor to that row, but the engine does not restore the cleared lines.
+
 ### Paste warnings
 
 1. A paste of the clipboard warns only where the standard terminal of the system of the app warns with its default settings.\
@@ -519,7 +537,7 @@ An existing shell keeps its host until the session ends.
    The output before the event is for the size before it: a terminal that changes its size first draws that output in the wrong cells, and its screen is no longer the screen of the engine.\
    So the web UI asks for the size of the tab with `session.resize`, and its terminal keeps the size of the session until the event.\
    Known limit: the engine and the terminal each wrap the long lines of the scrollback again by their own rules, so these lines can differ until the next screen frame.
-7. The engine does `session.attach`, `session.detach`, `session.hide`, `session.write`, and `session.resize` when it reads them, in the order of the connection, and they never wait for the pseudo-terminal.\
+7. The engine does `session.attach`, `session.detach`, `session.hide`, `session.clear`, `session.write`, and `session.resize` when it reads them, in the order of the connection, and they never wait for the pseudo-terminal.\
    The web UI sends the input of each session in order.\
    While it waits for a reply, it combines consecutive writes with the same encoding.\
    It sends size changes independently and keeps only the last size that it did not send.\

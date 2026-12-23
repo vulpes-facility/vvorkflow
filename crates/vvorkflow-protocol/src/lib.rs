@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 /// The version of this protocol. It changes at each change that an older
 /// client or engine cannot read, also a new method.
-pub const PROTOCOL_VERSION: u32 = 17;
+pub const PROTOCOL_VERSION: u32 = 18;
 
 /// The first protocol version whose session requests, frames, and session
 /// events keep their shape in each later version, so that an app can use the
@@ -106,6 +106,10 @@ pub enum Request {
     /// Changes the size of a session. Answers [`Done`].
     #[serde(rename = "session.resize")]
     ResizeSession(ResizeSession),
+    /// Clears the normal screen and scrollback except for the cursor row.
+    /// Answers [`Done`]. Since protocol 18.
+    #[serde(rename = "session.clear")]
+    ClearSession(SessionRef),
     /// Ends a session as the close of a terminal window does. Answers [`Done`].
     #[serde(rename = "session.kill")]
     KillSession(SessionRef),

@@ -194,17 +194,21 @@ export function TerminalView({
             <ContextMenuItem onClick={menu.selectAll}>
               Select all
             </ContextMenuItem>
+            <ContextMenuSeparator />
             {menu.find && (
-              <>
-                <ContextMenuSeparator />
-                <ContextMenuItem onClick={menu.find}>
-                  <span className="flex-1">Find</span>
-                  <span aria-hidden className="text-xs text-muted-foreground">
-                    {formatShortcut(modifier + '+f', platform)}
-                  </span>
-                </ContextMenuItem>
-              </>
+              <ContextMenuItem onClick={menu.find}>
+                <span className="flex-1">Find</span>
+                <span aria-hidden className="text-xs text-muted-foreground">
+                  {formatShortcut(modifier + '+f', platform)}
+                </span>
+              </ContextMenuItem>
             )}
+            <ContextMenuItem
+              disabled={!props.session.clear}
+              onClick={props.session.clear}
+            >
+              Clear terminal
+            </ContextMenuItem>
           </ContextMenuContent>
         </ContextMenu>
       )}

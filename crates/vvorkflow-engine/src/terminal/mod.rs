@@ -96,6 +96,11 @@ impl Terminal {
         self.emulator.titles
     }
 
+    /// Returns false on the alternate screen, which a clear leaves alone.
+    pub(crate) fn clear_buffer(&mut self) -> bool {
+        self.emulator.clear_buffer()
+    }
+
     /// Changes the size, which [`COLUMNS`] and [`ROWS`] limit, as xterm.js
     /// changes it: the long lines of the normal buffer wrap again at the new
     /// width.

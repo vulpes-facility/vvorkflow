@@ -41,7 +41,9 @@ impl Permissions {
             | ReadLaunchPolicy(_) | SetLaunchPolicy(_) | ReadAgentCatalog(_) => Permission::Admin,
             CreateSession(_) | ListSessions(_) | ListProfiles(_) | ListAgents(_)
             | ReadAgentUsage(_) | AttachSession(_) | DetachSession(_) | HideSession(_)
-            | WriteSession(_) | ResizeSession(_) | KillSession(_) => Permission::Terminal,
+            | WriteSession(_) | ResizeSession(_) | ClearSession(_) | KillSession(_) => {
+                Permission::Terminal
+            }
             CreateProject(_)
             | GitUpdate(_)
             | WriteFile(_)
@@ -145,6 +147,22 @@ mod tests {
                 assert!(!Permissions([permission].into()).allows(request));
             }
             assert!(Permissions([Permission::Admin].into()).allows(request));
+        }
+    }
+
+    #[test]
+    fn clearing_a_session_requires_the_terminal_grant() {
+        let request = Request::ClearSession(vvorkflow_protocol::SessionRef {
+            session: "s".into(),
+        });
+        assert!(Permissions([Permission::Terminal].into()).allows(&request));
+        for permission in [
+            Permission::Read,
+            Permission::Write,
+            Permission::Mail,
+            Permission::Admin,
+        ] {
+            assert!(!Permissions([permission].into()).allows(&request));
         }
     }
 

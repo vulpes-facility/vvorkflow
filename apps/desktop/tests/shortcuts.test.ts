@@ -62,7 +62,8 @@ describe('the table of the keys', () => {
     for (const [id, { keys, platformKeys }] of Object.entries(bindings))
       for (const platform of platforms)
         expect(keysOf(id, platform)[0], `${platform} ${id}`).toBe(
-          (platformKeys?.[platform === 'macos' ? 'macos' : 'other'] ??
+          (platformKeys?.[platform === 'windows' ? 'other' : platform] ??
+            platformKeys?.other ??
             keys)?.[0],
         )
   })
@@ -323,5 +324,23 @@ describe('the table of the keys', () => {
     }
     expect(chord(press('mod+alt+b', 'macos', true), 'macos')).toBe(undefined)
     expect(chord(press('mod+alt+b', 'macos'), 'macos')).toBe('mod+alt+b')
+  })
+})
+
+describe('Clear terminal', () => {
+  it('has a terminal shortcut on macOS and Windows only', () => {
+    expect(bindings['terminal-clear']?.terminal).toBe(true)
+    expect(keysOf('terminal-clear', 'linux')).toEqual([])
+    for (const [platform, key] of [
+      ['macos', 'cmd+k'],
+      ['windows', 'ctrl+shift+k'],
+    ] as const) {
+      expect(shortcutOf('terminal-clear', platform)).toBe(key)
+      const event = press(key, platform)
+      expect(terminalKeyTarget(event, platform)).toBe('workbench')
+      expect(commandOf(normalize(key, platform), platform)).toBe(
+        'terminal-clear',
+      )
+    }
   })
 })

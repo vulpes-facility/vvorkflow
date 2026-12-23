@@ -219,6 +219,28 @@ pub(super) fn extract_width(properties: u32) -> usize {
 }
 
 impl Emulator {
+    /// Keep the cursor line and its cells. The first line has no preceding
+    /// line to wrap from. Leave the modes and parser state in place.
+    pub(super) fn clear_buffer(&mut self) -> bool {
+        if self.alt_active {
+            return false;
+        }
+        let normal = &mut self.normal;
+        let current = normal.ybase + normal.y;
+        // The saved row counts from the start of the scrollback.
+        normal.saved_y = normal.saved_y.saturating_sub(current).min(self.rows - 1);
+        normal.lines.swap(0, current);
+        normal.lines.truncate(1);
+        normal.lines[0].wrapped = false;
+        normal.ybase = 0;
+        normal.y = 0;
+        let blank = CellData::null(Attr::default());
+        normal
+            .lines
+            .resize_with(self.rows, || Line::new(self.columns, &blank, false));
+        true
+    }
+
     pub fn new(columns: usize, rows: usize) -> Self {
         let mut normal = Buffer::new(columns, rows, SCROLLBACK);
         normal.fill_viewport_rows(columns, rows, Attr::default());
@@ -1553,6 +1575,47 @@ fn dcs_query(rest: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clearing_keeps_the_cursor_row_and_terminal_state() {
+        use crate::terminal::Terminal;
+        let mut term = Terminal::new(20, 3);
+        term.write(b"history\r\nold\r\nmore\r\n\x1b[31mprompt\x1b[2D");
+        term.write(b"\x1b]2;title\x07\x1b[?9001h\x1b[?2004h\x1b[>1u\x1b[>3u\x1b(0");
+        term.write(b"\x1b7");
+        let before = term.emulator.clone();
+        assert!(before.normal.ybase > 0);
+        assert!(term.clear_buffer());
+        let after = &term.emulator;
+        assert_eq!(
+            (after.normal.x, after.normal.y, after.normal.ybase),
+            (4, 0, 0)
+        );
+        assert_eq!(after.normal.lines.len(), after.rows);
+        assert_eq!(after.normal.line(0).text(0), "p");
+        assert_eq!(
+            after.normal.line(0).cell(0).fg,
+            before.normal.line(2).cell(0).fg
+        );
+        assert!(!after.normal.line(1).has_content(0));
+        assert_eq!(after.modes, before.modes);
+        assert!(after.modes.win32_input && after.modes.bracketed_paste);
+        assert_eq!(after.kitty, before.kitty);
+        assert_eq!(after.kitty.flags, 3);
+        assert_eq!(after.charsets, before.charsets);
+        assert_eq!(after.charset, Some('0'));
+        assert_eq!(term.title(), Some("title"));
+        assert_eq!(term.write(b"\x1b[6n"), b"\x1b[1;5R");
+        let mut attached = Terminal::new(20, 3);
+        attached.write(&term.screen());
+        for view in [&mut term, &mut attached] {
+            assert_eq!(view.write(b"\x1b[3;8H\x1b8\x1b[6n"), b"\x1b[1;5R");
+        }
+        term.write(b"\x1b[?1049hother");
+        let screen = term.screen();
+        assert!(!term.clear_buffer());
+        assert_eq!(term.screen(), screen);
+    }
 
     /// The widths of Unicode 11, as the addon of xterm.js counts them.
     #[test]

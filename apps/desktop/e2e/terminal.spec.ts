@@ -211,6 +211,10 @@ for (const platform of ['macos', 'linux', 'windows'] as const) {
     await page.keyboard.press('Shift+F10')
     await expect(menu).toBeFocused()
     await page.keyboard.press('End')
+    await expect(
+      menu.getByRole('menuitem', { name: 'Clear terminal' }),
+    ).toBeFocused()
+    await page.keyboard.press('ArrowUp')
     await expect(menu.getByRole('menuitem', { name: 'Find' })).toBeFocused()
     await page.keyboard.press('ArrowUp')
     await expect(

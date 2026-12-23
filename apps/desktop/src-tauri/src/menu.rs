@@ -278,7 +278,7 @@ mod tests {
 
     /// Tauri drops an accelerator that muda cannot parse, with no error.
     #[test]
-    fn the_accelerators_of_the_zoom_keys_parse() {
+    fn the_menu_accelerators_parse() {
         use muda::accelerator::{Accelerator, Code, Modifiers};
         let parse = |shortcut: &str| accelerator(shortcut).parse::<Accelerator>().unwrap();
         let cases = [
@@ -291,6 +291,12 @@ mod tests {
             ),
             ("cmd+-", Modifiers::META, Code::Minus),
             ("cmd+0", Modifiers::META, Code::Digit0),
+            ("cmd+k", Modifiers::META, Code::KeyK),
+            (
+                "ctrl+shift+k",
+                Modifiers::CONTROL | Modifiers::SHIFT,
+                Code::KeyK,
+            ),
             ("mod+shift+t", Modifiers::empty(), Code::KeyT),
         ];
         for (shortcut, modifiers, code) in cases {

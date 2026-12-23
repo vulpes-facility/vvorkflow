@@ -844,6 +844,53 @@ process.stdin.on('data', (data) => {
 )
 
 test(
+  'clear keeps the terminal usable and the cleared lines stay gone after reattach',
+  { skip: !app, timeout },
+  async () => {
+    const session = await Session.start(
+      driver,
+      app!,
+      [project('terminal-clear')],
+      environment(),
+    )
+    try {
+      await openFile(session, 'notes.md')
+      const { panel } = await runInNewTerminal(
+        session,
+        printLine('-before-clear'),
+        '42-before-clear',
+      )
+      await session.keys([Key.control, Key.shift, 'p'])
+      await (
+        await session.wait('[role="dialog"] input')
+      ).type(`Clear terminal${Key.enter}`)
+      await until(async () => {
+        const text = await screen(session)
+        return text.trim().length > 0 && !text.includes('42-before-clear')
+      }, 'only the prompt remains')
+      await typeInTerminal(session, printLine('-after-clear'))
+      const printed = async () =>
+        (await screen(session)).includes('42-after-clear')
+      await until(printed, 'the shell still accepts input')
+      const file = await until(
+        () => session.findText('[role="tab"]', 'notes.md'),
+        'the file tab shows',
+      )
+      await file.click()
+      await until(
+        async () => (await activePanel(session)) !== panel,
+        'the terminal hides',
+      )
+      await (await session.wait(`[data-tab-panel-id="${panel}"]`)).click()
+      await until(printed, 'the terminal shows the new output again')
+      assert.ok(!(await screen(session)).includes('42-before-clear'))
+    } finally {
+      await session.close()
+    }
+  },
+)
+
+test(
   'a terminal and the tabs of a workspace stay when the app starts again',
   { skip: !app, timeout },
   async () => {
