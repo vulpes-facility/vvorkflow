@@ -213,6 +213,10 @@ for (const platform of ['macos', 'linux', 'windows'] as const) {
     await expect(menu).toBeFocused()
     await page.keyboard.press('End')
     await expect(
+      menu.getByRole('menuitem', { name: 'Clear terminal' }),
+    ).toBeFocused()
+    await page.keyboard.press('ArrowUp')
+    await expect(
       menu.getByRole('menuitem', { name: 'Select all' }),
     ).toBeFocused()
     await page.keyboard.press('Enter')

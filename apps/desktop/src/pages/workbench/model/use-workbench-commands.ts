@@ -34,6 +34,7 @@ export function keyRuns(id: string, target: Element | null): boolean {
       ].includes(id))
   )
     return false
+  if (bindings[id]?.terminal) return !!target?.closest('[data-terminal]')
   const editor = target?.closest('.cm-editor')
   if (editor && ['save', 'find'].includes(id)) return false
   return !bindings[id]?.editor || !!editor

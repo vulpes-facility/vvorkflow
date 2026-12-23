@@ -98,6 +98,9 @@ function transcript(
         sinks.delete(sink)
       }
     },
+    clear() {
+      for (const sink of sinks) sink.clear?.()
+    },
     write(data) {
       ;(window.terminalInput ??= []).push(data)
       if (data !== '\r') line += data
@@ -170,6 +173,7 @@ export const lateSizeTerminal: TerminalSession = (() => {
     detach: async () => {},
     hide: async () => {},
     acknowledge: () => {},
+    clear: async () => {},
     resize: async () => {},
     write: async (_, data) => {
       await window.beforeTerminalWrite?.()
@@ -215,6 +219,7 @@ export const windowsTerminal: TerminalSession = (() => {
     detach: async () => {},
     hide: async () => {},
     acknowledge: () => {},
+    clear: async () => {},
     resize: async () => {},
     write: async (_, data) => {
       ;(window.terminalInput ??= []).push(data)
