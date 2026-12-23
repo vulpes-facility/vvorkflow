@@ -1,11 +1,18 @@
 import { expect, test, type Page } from '@playwright/test'
 
-// The files that a program names in a terminal: a click with the modifier of
-// the system opens a file at its line, shows a folder in the Explorer, and
-// tells why a file outside the open folders does not open
+declare global {
+  interface Window {
+    openedLinks?: string[]
+  }
+}
+
+// The files and the web addresses that a program names in a terminal: a
+// click with the modifier of the system opens a file at its line, shows a
+// folder in the Explorer, tells why a file outside the open folders does not
+// open, and opens a web address outside the app
 // (docs/architecture/terminals.md, "Links").
 const story = (platform: 'macos' | 'linux' | 'windows') =>
-  `/iframe.html?id=screens-workbench--terminal-file-links&viewMode=story&globals=a11y.manual:!true&args=platform:${platform}`
+  `/iframe.html?id=screens-workbench--terminal-links&viewMode=story&globals=a11y.manual:!true&args=platform:${platform}`
 
 async function openTerminal(
   page: Page,
@@ -127,5 +134,38 @@ for (const [platform, modifier] of [
     await expect(page.getByRole('contentinfo')).toContainText(
       `${windows ? 'C:\\Windows\\win.ini' : '/etc/hosts'} is not in an open folder of the workspace.`,
     )
+  })
+
+  test(`on ${platform}, ${modifier}+click on a web address of the output opens it outside the app, also on the last row of a wrapped address, and a click does not`, async ({
+    page,
+  }) => {
+    await openTerminal(page, platform)
+    const opened = () => page.evaluate(() => window.openedLinks ?? [])
+    const wiki = 'https://en.wikipedia.org/wiki/Rust_(programming_language)'
+    await hover(page, wiki)
+    await expect(pointer(page)).toHaveCount(1)
+    await line(page, wiki).click({ force: true, position: { x: 12, y: 6 } })
+    await page.waitForTimeout(100)
+    expect(await opened()).toEqual([])
+    await line(page, wiki).click({
+      force: true,
+      position: { x: 12, y: 6 },
+      modifiers: [modifier],
+    })
+    await expect.poll(opened).toEqual([wiki])
+
+    // The last row of the address that wraps is a part of the same link.
+    await hover(page, 'pnpm test')
+    await expect(pointer(page)).toHaveCount(0)
+    await hover(page, '/end')
+    await expect(pointer(page)).toHaveCount(1)
+    await line(page, '/end').click({
+      force: true,
+      position: { x: 12, y: 6 },
+      modifiers: [modifier],
+    })
+    await expect
+      .poll(opened)
+      .toEqual([wiki, `https://example.com/${'a'.repeat(300)}/end`])
   })
 }

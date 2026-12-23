@@ -19,6 +19,7 @@ import { holdKeyUps, windowsKeys } from './terminal-keyboard'
 import {
   fileUrlTarget,
   linkFiles,
+  linkWebAddresses,
   type FileLinkActions,
 } from './terminal-links'
 import { limitRepeat } from './terminal-repeat'
@@ -226,6 +227,10 @@ export function TerminalSurface({
         },
       },
     })
+    // xterm.js takes the link of a provider only after each provider before
+    // it answers, and the file links wait for the engine, so the web
+    // addresses come first.
+    const web = linkWebAddresses(terminal, () => openLink.current, activates)
     const links = linkFiles(
       terminal,
       session.folder ?? '',
@@ -560,6 +565,7 @@ export function TerminalSurface({
         find.dispose()
         findChange.current?.(undefined)
       }
+      web.dispose()
       links.dispose()
       input.dispose()
       binary.dispose()
