@@ -314,6 +314,34 @@ export function pinnedTabs(): WorkspaceTabs {
   }
 }
 
+/**
+ * One file in two groups side by side: the panes of `scratch.md`, each with
+ * its own place in the text. The left group has another file too.
+ */
+export function splitFile(): WorkspaceTabs {
+  const scratch = (anchor: number) =>
+    ({
+      kind: 'file',
+      worktree,
+      path: 'scratch.md',
+      editor: { anchor, head: anchor, top: 0, left: 0 },
+    }) as const
+  return {
+    groups: [
+      {
+        tabs: [{ kind: 'file', worktree, path: 'README.md' }, scratch(0)],
+        active: 1,
+      },
+      {
+        tabs: [scratch(12)],
+        position: { reference: 0, direction: 'right', width: 0.5, height: 1 },
+        active: 0,
+      },
+    ],
+    activeGroup: 1,
+  }
+}
+
 /** The terminal sessions of each sample workspace. */
 export const workspaceTerminals: Record<string, TerminalSession[]> = {
   '~/code/vvorkflow.vvorkflow-workspace': terminals,

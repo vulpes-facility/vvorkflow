@@ -6,23 +6,51 @@ import type { TabParams } from './workspace-tabs'
 export const isMarkdown = (path: string) =>
   /\.(md|markdown|mdown|mkd|mkdn)$/i.test(path)
 
-/** Share the immutable editor document without copying text on every key. */
+/**
+ * The text of the open Markdown files, as their editors show it, for their
+ * previews: the immutable document, with no copy of the text at each key.
+ * The editors of one file show one text, so the document stays while one of
+ * them is open.
+ */
 export class LiveDocuments {
-  private docs = new Map<string, Text>()
+  private docs = new Map<string, { doc: Text; editors: number }>()
   private listeners = new Set<() => void>()
-  read(id: string) {
-    return this.docs.get(id)
+  read(key: string) {
+    return this.docs.get(key)?.doc
   }
-  publish(id: string, doc?: Text) {
-    if (doc) this.docs.set(id, doc)
-    else this.docs.delete(id)
-    for (const listener of this.listeners) listener()
+  /**
+   * Adds an editor of the document of `key`, with its text.
+   *
+   * @returns The removal of the editor.
+   */
+  hold(key: string, doc: Text): () => void {
+    const held = this.docs.get(key)
+    this.docs.set(key, { doc, editors: (held?.editors ?? 0) + 1 })
+    this.changed()
+    let open = true
+    return () => {
+      const entry = this.docs.get(key)
+      if (!open || !entry) return
+      open = false
+      if (--entry.editors <= 0) this.docs.delete(key)
+      this.changed()
+    }
+  }
+  /** Takes a new text of an open document. */
+  publish(key: string, doc: Text) {
+    const entry = this.docs.get(key)
+    if (!entry || entry.doc === doc) return
+    entry.doc = doc
+    this.changed()
   }
   subscribe = (listener: () => void) => {
     this.listeners.add(listener)
     return () => {
       this.listeners.delete(listener)
     }
+  }
+  private changed() {
+    for (const listener of this.listeners) listener()
   }
 }
 

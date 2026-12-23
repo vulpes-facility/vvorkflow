@@ -204,6 +204,11 @@ function editorArea() {
   const panels = new Map<string, FakePanel>()
   const api = {
     getPanel: (id: string) => panels.get(id),
+    // One group, which the fake does not model.
+    activeGroup: undefined,
+    get panels() {
+      return [...panels.values()]
+    },
     addPanel: (options: AddPanelOptions) => {
       const panel: FakePanel = {
         id: options.id,

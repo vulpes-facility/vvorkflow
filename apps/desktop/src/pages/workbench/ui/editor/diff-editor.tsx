@@ -16,11 +16,19 @@ import {
 import {
   ChangeSet,
   EditorState,
+  StateEffect,
   Text,
   type EditorSelection,
 } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
-import { useEffect, useId, useImperativeHandle, useRef, useState } from 'react'
+import {
+  useContext,
+  useEffect,
+  useId,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from 'react'
 import { readPixelToken } from '@/shared/lib'
 import {
   changedSpan,
@@ -51,6 +59,7 @@ import { rememberEditor } from './remember-editor'
 import { addDiffDivider } from './diff-divider'
 import { keepScroll } from './keep-scroll'
 import { TextSession } from './text-session'
+import { EditorDocuments, shareDocument } from './shared-document'
 
 /** The props of the diff editor. */
 export interface DiffEditorProps extends CodeEditorProps {
@@ -114,6 +123,7 @@ export function DiffEditor({
   original,
   memory,
   language: mode,
+  documentKey,
   readOnly = false,
   platform,
   onDirtyChange,
@@ -121,6 +131,7 @@ export function DiffEditor({
   onSave,
   ref,
 }: DiffEditorProps) {
+  const hub = useContext(EditorDocuments)
   const split = useRef(50)
   const paneId = useId()
   const initialMemory = useRef(memory)
@@ -241,9 +252,10 @@ export function DiffEditor({
     const editable = editorExtensions(parts, first.platform, hooks.current, {
       diff: true,
       separator,
-      initialHistory: kept
-        ? historyField.init(() => previousHistory)
-        : undefined,
+      initialHistory:
+        previousHistory === undefined
+          ? undefined
+          : historyField.init(() => previousHistory),
     })
     let made: Handle
     if (layout === 'wide') {
@@ -300,6 +312,23 @@ export function DiffEditor({
       initialMemory.current,
       !kept,
     )
+    // The editable side shows the text of the other editors of the file.
+    const shared =
+      hub && documentKey
+        ? shareDocument(
+            hub,
+            documentKey,
+            current,
+            () => made.main,
+            parts.history,
+          )
+        : undefined
+    if (shared)
+      made.main.dispatch({ effects: StateEffect.appendConfig.of(shared.relay) })
+    // The backup put the cursor on the disk text, and a new pane of a dirty
+    // file now has the longer text of the open panes: the cursor goes there.
+    const initial = kept ? undefined : initialMemory.current?.initial
+    if (shared && initial && !initial.draft) current.restore(made.main, initial)
     const views = [made.main, made.original].filter(
       (view): view is EditorView => view !== undefined,
     )
@@ -338,6 +367,7 @@ export function DiffEditor({
     })
 
     return () => {
+      shared?.leave()
       forget?.()
       stopScroll()
       scheme.disconnect()
@@ -355,7 +385,8 @@ export function DiffEditor({
       carry.current = {
         doc: state.doc,
         selection: state.selection,
-        history: state.field(historyField),
+        // A pane that does not own the history of its file has none.
+        history: state.field(historyField, false),
         separator: state.lineBreak as LineSeparator,
         search: searchPanelOpen(state)
           ? { query: getSearchQuery(state), replace: replaceOpen(made.main) }
@@ -365,7 +396,7 @@ export function DiffEditor({
       made.destroy()
       handle.current = null
     }
-  }, [layout, paneId])
+  }, [layout, paneId, hub, documentKey])
 
   // The platform changes the keys. The content, the selection, and the history stay.
   useEffect(() => {

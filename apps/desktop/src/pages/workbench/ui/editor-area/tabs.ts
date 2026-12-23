@@ -12,6 +12,7 @@ import { replaceTarget } from '../../model/preview-tab'
 import {
   captureTabs,
   tabOf,
+  type EditorSnapshot,
   type WorkspaceTab,
   type WorkspaceTabs,
 } from '../../model/workspace-tabs'
@@ -59,7 +60,7 @@ export function openFile(
 ) {
   const { kind = 'file', reveal } = options
   const id = filePanelId(kind, worktree, path)
-  const open = api.getPanel(id)
+  const open = findFilePanel(api, kind, worktree, path)
   if (open) {
     if (reveal) open.api.updateParameters({ reveal })
     if (!options.preview) keepTab(open)
@@ -121,7 +122,7 @@ export function openForAgent(api: DockviewApi, open: IdeOpen) {
           length: 0,
           at: Date.now(),
         }
-  const panel = api.getPanel(filePanelId(kind, worktree, path))
+  const panel = findFilePanel(api, kind, worktree, path)
   if (panel && reveal) panel.api.updateParameters({ reveal })
   return panel ?? addFile(api, kind, worktree, path, { reveal, inactive: true })
 }
@@ -221,6 +222,108 @@ export function orderedGroups(api: DockviewApi): DockviewGroupPanel[] {
   })
 }
 
+/** The side of its group where Split editor puts the new group. */
+export type SplitSide = 'right' | 'down' | 'left' | 'up'
+
+/** Each side of a group, as `addPanel` and as `moveTo` of dockview name it. */
+const sides = {
+  right: { add: 'right', move: 'right' },
+  down: { add: 'below', move: 'bottom' },
+  left: { add: 'left', move: 'left' },
+  up: { add: 'above', move: 'top' },
+} as const
+
+/** Whether a tab of a file, its diff, its preview or its review. */
+const isFileTab = (panel: IDockviewPanel) => {
+  const kind = (panel.params as EditorTabParams | undefined)?.kind
+  return (
+    kind === 'file' ||
+    kind === 'diff' ||
+    kind === 'preview' ||
+    kind === 'review'
+  )
+}
+
+/**
+ * Whether Split editor can act on `panel`: a tab of a file gets a new pane,
+ * and another tab moves only away from other tabs of its group.
+ */
+export const canSplit = (panel: IDockviewPanel) =>
+  isFileTab(panel) || panel.group.panels.length > 1
+
+/**
+ * Split editor: opens the file, the diff, the preview or the review of
+ * `panel` in a new pane, in a new group on `side` of the group of `panel`,
+ * also for the only tab of a group. The new pane starts at the place of
+ * `editor`, the editor of `panel`, and shows the same text with its unsaved
+ * edits. It is not pinned and no preview tab, and its content gets the focus.\
+ * A terminal, a browser page, Welcome or Settings, which have one tab each,
+ * moves to the new group when its group has other tabs, and the focus stays
+ * where it is, as after Move to next group.
+ */
+export function splitTab(
+  api: DockviewApi,
+  panel: IDockviewPanel,
+  side: SplitSide,
+  editor?: EditorSnapshot,
+) {
+  if (!canSplit(panel)) return
+  const params = (panel.params ?? {}) as EditorTabParams
+  const { kind, worktree, path, comparison, language, viewer, wordWrap } =
+    params
+  const position: AddPanelPositionOptions = {
+    referenceGroup: panel.group,
+    direction: sides[side].add,
+  }
+  if ((kind === 'file' || kind === 'diff' || kind === 'preview') && path)
+    return showTab(
+      addFile(api, kind, worktree, path, {
+        position,
+        language,
+        viewer,
+        wordWrap,
+        // The new pane takes the text from the open pane, not from a backup.
+        editor: editor && {
+          anchor: editor.anchor,
+          head: editor.head,
+          top: editor.top,
+          left: editor.left,
+        },
+      }),
+    )
+  if (kind === 'review' && worktree && path && comparison)
+    return showTab(addReview(api, worktree, path, comparison, position))
+  panel.api.moveTo({ group: panel.group, position: sides[side].move })
+}
+
+/**
+ * Focus editor group: shows the active tab of `group`, and gives its content
+ * the keyboard focus in the event of the key, as Next tab does.
+ */
+function focusGroup(group: DockviewGroupPanel | undefined) {
+  const panel = group?.activePanel
+  if (!panel) return
+  showTab(panel)
+  focusContent(panel)
+}
+
+/**
+ * Focus editor group 1 to 9: the group `number` in the order of the groups
+ * from the top, and from the left in a row (`orderedGroups`). A group that
+ * is not there changes nothing.
+ */
+export function focusGroupAt(api: DockviewApi, number: number) {
+  focusGroup(orderedGroups(api)[number - 1])
+}
+
+/**
+ * Focus next editor group (`1`) and Focus previous editor group (`-1`):
+ * after the last group, the next group is the first one, as Next tab does.
+ */
+export function stepGroup(api: DockviewApi, step: 1 | -1) {
+  focusGroup(adjacentTab(orderedGroups(api), api.activeGroup, step))
+}
+
 /**
  * Opens a closed tab again, in its group and at its place on its side of the
  * pinned tabs, or in the active group when its group is gone. A browser tab
@@ -231,21 +334,26 @@ export function reopenTab(api: DockviewApi, closed: ClosedTab) {
     closed.tab.kind === 'browser'
       ? { ...closed.tab, browserId: `b-${crypto.randomUUID().slice(0, 8)}` }
       : closed.tab
-  const open = api.getPanel(keptPanelId(kept))
-  if (open) return showTab(open)
   const group = orderedGroups(api)[closed.group] ?? api.activeGroup
+  const open = group
+    ? paneOf(group.panels, keptPanelId(kept))
+    : api.getPanel(keptPanelId(kept))
+  if (open) return showTab(open)
   const position: AddPanelPositionOptions | undefined = group && {
     referenceGroup: group,
     direction: 'within',
     index: Math.min(closed.index, group.panels.length),
   }
-  const panel = addTab(api, kept, [], new Set(), position)
+  const panel = addTab(api, kept, [], new Set(), position, group)
   if (!panel) return
   placeTab(panel)
   showTab(panel)
 }
 
-/** The id of the panel of a kept tab. */
+/**
+ * The id of the panel of a kept tab: for a file, its diff, its preview or
+ * its review, the id of its first pane.
+ */
 function keptPanelId(kept: WorkspaceTab): string {
   switch (kept.kind) {
     case 'review':
@@ -265,7 +373,10 @@ export function openReview(
   path: string,
   comparison: string,
 ) {
-  showTab(addReview(api, worktree, path, comparison))
+  showTab(
+    findFilePanel(api, 'review:' + comparison, worktree, path) ??
+      addReview(api, worktree, path, comparison),
+  )
 }
 
 function addReview(
@@ -276,9 +387,6 @@ function addReview(
   position?: AddPanelPositionOptions,
   pinned?: boolean,
 ) {
-  const id = filePanelId('review:' + comparison, worktree, path)
-  const open = api.getPanel(id)
-  if (open) return open
   const label =
     comparison === 'working'
       ? 'Working Tree'
@@ -296,7 +404,7 @@ function addReview(
     ...(pinned && { pinned }),
   }
   return api.addPanel({
-    id,
+    id: paneId(api, filePanelId('review:' + comparison, worktree, path)),
     component: 'review',
     title: path.split('/').at(-1) + ' (' + label + ')',
     params,
@@ -304,6 +412,11 @@ function addReview(
   })
 }
 
+/**
+ * The id of the first pane of a file, its diff, its preview or its review.
+ * Each other pane of it in another group has this id, a NUL and a short
+ * random part (`paneId`).
+ */
 export function filePanelId(
   kind: string,
   worktree: string | undefined,
@@ -312,14 +425,47 @@ export function filePanelId(
   return `${kind}\0${worktree ?? ''}\0${path}`
 }
 
+/** Whether `panel` is a pane of the file whose first pane has the id `id`. */
+const isPaneOf = (panel: IDockviewPanel, id: string) =>
+  panel.id === id || panel.id.startsWith(id + '\0')
+
+/** The pane of `panels` of the file whose first pane has the id `id`. */
+const paneOf = (panels: readonly IDockviewPanel[], id: string) =>
+  panels.find((panel) => isPaneOf(panel, id))
+
+/**
+ * The id of a new pane of the file whose first pane has the id `id`: that
+ * id, or a new id of a split pane while the first pane is open.
+ */
+function paneId(api: DockviewApi, id: string): string {
+  return api.getPanel(id) ? `${id}\0${crypto.randomUUID().slice(0, 8)}` : id
+}
+
+/**
+ * The open pane of a file, its diff, its preview or its review: the one in
+ * the active group, or else the first one. An open of a file shows it.
+ */
+export function findFilePanel(
+  api: DockviewApi,
+  kind: string,
+  worktree: string | undefined,
+  path: string,
+): IDockviewPanel | undefined {
+  const id = filePanelId(kind, worktree, path)
+  return (
+    (api.activeGroup && paneOf(api.activeGroup.panels, id)) ??
+    paneOf(api.panels, id)
+  )
+}
+
 export function showPreview(
   api: DockviewApi,
   worktree: string,
   path: string,
   split = false,
 ) {
-  const source = api.getPanel(filePanelId('file', worktree, path))
-  const preview = api.getPanel(filePanelId('preview', worktree, path))
+  const source = findFilePanel(api, 'file', worktree, path)
+  const preview = findFilePanel(api, 'preview', worktree, path)
   if (preview && split && source && source.group === preview.group)
     preview.api.moveTo({ group: source.group, position: 'right' })
   showTab(
@@ -379,7 +525,7 @@ function addFile(
     ...(wordWrap !== undefined && { wordWrap }),
   }
   return api.addPanel({
-    id: filePanelId(kind, worktree, path),
+    id: paneId(api, filePanelId(kind, worktree, path)),
     component: kind,
     title:
       kind === 'diff'
@@ -501,7 +647,8 @@ export function workspaceState(
 
 /**
  * Restores each group with its position and active tab. A terminal tab comes back only
- * for a session of `sessions`, which goes into `shown`.
+ * for a session of `sessions`, which goes into `shown`. A file can have a pane
+ * in each group, and one in a group.
  */
 export function restoreTabs(
   api: DockviewApi,
@@ -525,7 +672,7 @@ export function restoreTabs(
               direction: group.position?.direction ?? 'right',
             }
           : undefined
-      const panel = addTab(api, kept, sessions, shown, position)
+      const panel = addTab(api, kept, sessions, shown, position, target)
       if (!panel) return
       target = panel.group
       if (index === group.active) active = panel
@@ -547,13 +694,21 @@ export function restoreTabs(
     restored[state.activeGroup]?.activePanel?.api.setActive()
 }
 
+/**
+ * Adds the panel of a kept tab. A file, its diff, its preview or its review
+ * that has a pane in `group`, the group of the new panel, gets no other pane
+ * there.
+ */
 function addTab(
   api: DockviewApi,
   kept: WorkspaceTab,
   sessions: TerminalSession[],
   shown: Set<string>,
   position: AddPanelPositionOptions | undefined,
+  group: DockviewGroupPanel | undefined,
 ): IDockviewPanel | undefined {
+  const file = kept.kind !== 'terminal' && kept.kind !== 'browser'
+  if (file && group && paneOf(group.panels, keptPanelId(kept))) return
   if (kept.kind === 'review')
     return addReview(
       api,
@@ -586,7 +741,6 @@ function addTab(
       position,
     })
   }
-  if (api.getPanel(filePanelId(kept.kind, kept.worktree, kept.path))) return
   return addFile(api, kept.kind, kept.worktree, kept.path, {
     position,
     editor: kept.editor,
@@ -635,7 +789,10 @@ export function openWelcome(event: DockviewReadyEvent) {
   })
 }
 
-/** Apply a move to clean live tabs only. Historical comparisons keep their original paths. */
+/**
+ * Apply a move to clean live tabs only. Historical comparisons keep their
+ * original paths. Each pane of a file gets the new path in its group.
+ */
 export async function moveEntry(
   api: DockviewApi,
   guard: CloseGuard,
@@ -662,7 +819,7 @@ export async function moveEntry(
   for (const { panel, kind, path } of affected) {
     if (api.getPanel(panel.id) !== panel || guard.has(panel.id)) continue
     const replacement =
-      api.getPanel(filePanelId(kind, tree, path)) ??
+      paneOf(panel.group.panels, filePanelId(kind, tree, path)) ??
       addFile(api, kind, tree, path, {
         position: { referencePanel: panel.id },
         language: panel.params?.language,

@@ -65,6 +65,7 @@ import {
   otherTerminals,
   pinnedTabs,
   recentWorkspaces,
+  splitFile,
   removeProject,
   sampleLayers,
   workspaceEngines,
@@ -1360,6 +1361,26 @@ export const PinnedTabsMenu: Story = { ...PinnedTabs }
 
 /** The same tabs at 320 px. */
 export const PinnedTabsReflow320: Story = { ...PinnedTabs }
+
+/**
+ * One file in two groups, after Split editor right: both panes show one text,
+ * and each keeps its own cursor and scroll position.
+ */
+export const SplitFile: Story = {
+  args: {
+    repositories: fileRepositories,
+    expandedPaths,
+    terminals: [],
+    onOpenSettings: undefined,
+  },
+  render: (args) => <TabsWorkbench {...args} tabs={splitFile} />,
+}
+
+/** The same panes in the light theme. */
+export const SplitFileLight: Story = {
+  ...SplitFile,
+  globals: { colorScheme: 'light' },
+}
 
 /**
  * A notice in the status bar: a problem with the workspace file, with its

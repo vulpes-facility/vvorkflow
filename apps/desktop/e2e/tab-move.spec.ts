@@ -102,7 +102,7 @@ test('a drag moves a tab in its strip and to another group', async ({
   await expect
     .poll(() => groups(page))
     .toEqual([['claude', 'Welcome', 'codex feat/explorer', 'status-bar.tsx']])
-  // A second group, and a drag to its strip.
+  // A second group with a new pane of the file, and a drag to its strip.
   await tab(page, 'status-bar.tsx').click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Split right' }).click()
   await expect.poll(() => groups(page)).toHaveLength(2)
@@ -123,7 +123,7 @@ test('a drag moves a tab in its strip and to another group', async ({
   await expect
     .poll(() => groups(page))
     .toEqual([
-      ['Welcome', 'codex feat/explorer'],
+      ['Welcome', 'codex feat/explorer', 'status-bar.tsx'],
       ['claude', 'status-bar.tsx'],
     ])
 })
