@@ -329,6 +329,7 @@ test(
         newer === null || /^v\d+\.\d+\.\d+$/.test(String(newer)),
         String(newer),
       )
+      t.diagnostic('check_release returned ' + JSON.stringify(newer))
     }
   },
 )

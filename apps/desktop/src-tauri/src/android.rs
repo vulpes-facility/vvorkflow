@@ -42,11 +42,9 @@ async fn open_release_page(network: State<'_, Network>, tag: Option<String>) -> 
 /// The tag of a release that is newer than this app, or none.
 #[tauri::command]
 async fn check_release(app: tauri::AppHandle) -> Result<Option<String>, String> {
-    let manifest = crate::release_check::manifest().await?;
-    Ok(crate::release_check::newer(
-        &manifest,
-        &app.package_info().version,
-    )?)
+    crate::release_check::check(&app.package_info().version)
+        .await
+        .map_err(String::from)
 }
 
 #[tauri::command]

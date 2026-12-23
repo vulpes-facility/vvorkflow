@@ -31,7 +31,8 @@ The screen of the PCs shows one update notice or none.
    It uses HTTPS with the root certificates of the Mozilla program that the app includes, because the certificate verifier of the platform needs a Kotlin part on Android.\
    It compares the version of the manifest with the version of the app by the precedence of semantic versions, and gives the tag of a newer release or none.\
    A manifest without a version of three numbers is not valid.\
-   A missing or invalid manifest, or a check that fails, shows no release, and the app checks again when the list of PCs opens again.
+   After redirects, HTTP 404 means that no Android release is available yet.\
+   If the manifest is invalid or the request fails, the app shows no release and checks again when the list of PCs opens again.
 2. A PC of another protocol refuses the connection with both protocol versions ([Connection](#connection), rule 1).\
    A newer protocol on the PC shows **Update this app**, and an older one shows **Update the PC**.\
    Otherwise, a newer release shows **Update available** with its version.\
