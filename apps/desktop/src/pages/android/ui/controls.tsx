@@ -91,10 +91,12 @@ export function Row({
   folder?: boolean
 }) {
   const tint = status && gitStatusTint[status]
+  // `relative` keeps the label for screen readers in the box of the row, so
+  // a row at the end of a scroll area does not make the page scroll.
   return (
     <Button
       variant="ghost"
-      className="h-auto min-h-14 w-full min-w-0 flex-1 justify-start gap-3 rounded-none px-4 py-2 text-start whitespace-normal"
+      className="relative h-auto min-h-14 w-full min-w-0 flex-1 justify-start gap-3 rounded-none px-4 py-2 text-start whitespace-normal"
       disabled={disabled}
       onClick={action}
     >

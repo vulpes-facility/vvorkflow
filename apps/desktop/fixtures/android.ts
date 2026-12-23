@@ -68,6 +68,10 @@ declare global {
       hold: boolean
       /** Answers each `search.files` that waits. */
       answer: () => void
+      /** The worktrees whose `git.status` waits for `reply`. */
+      statusHeld: string[]
+      /** Stops holding the `git.status` of `worktree`, and answers each that waits. */
+      reply: (worktree: string) => void
       /** Presses the Back button of Android. */
       back: () => void
       /** Gives the answer of `check_release`, which waits for it. */
@@ -87,6 +91,7 @@ const changedPaths = [
   { path: 'src/worker.ts', status: 'added' },
   { path: 'docs/old-guide.md', status: 'deleted' },
   { path: 'data/events.ndjson', status: 'modified' },
+  { path: 'data/ticks.ndjson', status: 'modified' },
   { path: 'notes/', status: 'untracked' },
   { path: 'dist/', status: 'ignored' },
 ]
@@ -94,6 +99,14 @@ const oldGuide = '# Old guide\n\nThis page moved to the README.\n'
 const workerText = 'export const worker = () => {}\n'
 // A text larger than the diffs that the phone shows.
 const events = '{"event":"tick"}\n'.repeat(12_000)
+// 9,900 long lines that repeat, with one change in 70: the diff makes one
+// chunk of nearly all of them, more removed lines than the phone draws.
+const tick =
+  '{"event":"tick","queue":"default","retries":3,"delay":250,"source":"scheduler-main"}'
+const ticks = (changed: boolean) =>
+  Array.from({ length: 9_900 }, (_, line) =>
+    changed && line % 70 === 35 ? tick.replace('3', '5') : tick,
+  ).join('\n') + '\n'
 const missing = (path: string) => ({
   code: 'notFound',
   message: path + ' does not exist.',
@@ -126,6 +139,7 @@ export function phoneIPC(
       new TextEncoder().encode(JSON.stringify({ event, params })).buffer,
     )
   const waiting: (() => void)[] = []
+  const statusWaiting: { worktree: string; answer: () => void }[] = []
   // The handlers of the Back button of Android, by channel.
   const backs = new Map<number, Channel<unknown>>()
   let published: (answer: string | null) => void = () => {}
@@ -154,6 +168,14 @@ export function phoneIPC(
     hold: false,
     answer: () => {
       for (const answer of waiting.splice(0)) answer()
+    },
+    statusHeld: [] as string[],
+    reply: (worktree: string) => {
+      link.statusHeld = link.statusHeld.filter((held) => held !== worktree)
+      for (const call of statusWaiting.filter((c) => c.worktree === worktree)) {
+        statusWaiting.splice(statusWaiting.indexOf(call), 1)
+        call.answer()
+      }
     },
     back: () => {
       for (const handler of backs.values())
@@ -288,10 +310,17 @@ export function phoneIPC(
         if (file === 'src/worker.ts') return { text: workerText, version: '1' }
         if (file === 'data/events.ndjson')
           return { text: events + '{"event":"stop"}\n', version: '1' }
+        if (file === 'data/ticks.ndjson')
+          return { text: ticks(true), version: '1' }
         return { text, version: String(version) }
       }
-      case 'git.status':
-        return changedPaths
+      case 'git.status': {
+        const worktree = request.params.worktree ?? ''
+        if (!link.statusHeld.includes(worktree)) return changedPaths
+        return new Promise((resolve) =>
+          statusWaiting.push({ worktree, answer: () => resolve(changedPaths) }),
+        )
+      }
       case 'git.show': {
         // The text in HEAD, as the desktop diff of the sample shows it.
         const file = request.params.path
@@ -299,6 +328,8 @@ export function phoneIPC(
         if (file === 'docs/old-guide.md')
           return { text: oldGuide, version: 'h' }
         if (file === 'data/events.ndjson') return { text: events, version: 'h' }
+        if (file === 'data/ticks.ndjson')
+          return { text: ticks(false), version: 'h' }
         return { text: typeScriptOriginal, version: 'h' }
       }
       case 'file.write':

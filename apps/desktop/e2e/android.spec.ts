@@ -15,6 +15,8 @@ declare global {
       watches: string[]
       hold: boolean
       answer: () => void
+      statusHeld: string[]
+      reply: (worktree: string) => void
       back: () => void
       publish: (answer: string | null) => void
       opened: (string | null)[]
@@ -606,4 +608,69 @@ test('Changes and a diff watch only the worktrees that they show, and the folder
   await page.evaluate(() => window.phoneLink!.back())
   await expect(page.getByRole('button', { name: 'Changes' })).toBeVisible()
   await next('worktree.unwatch ' + web)
+})
+
+test('a diff with more removed lines than the phone draws shows its size and draws none of them', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(files)
+  await page.getByRole('button', { name: 'Changes' }).click()
+  // One change in 70 of 9,900 long lines that repeat: the diff makes one
+  // deleted chunk of nearly all of them, which the editor draws out of sight.
+  await page
+    .getByRole('button', { name: 'ticks.ndjson data , modified' })
+    .click()
+  await expect(
+    page.getByText(
+      'This diff has 9,801 removed lines, more than the 2,000 that the phone shows. Open the file on the PC to see its changes.',
+    ),
+  ).toBeVisible()
+  await expect(page.locator('.cm-editor')).toHaveCount(0)
+  expect(await page.locator('.cm-deletedChunk *').count()).toBe(0)
+  // A diff under the limit draws its deleted chunk.
+  await page.evaluate(() => window.phoneLink!.back())
+  await page
+    .getByRole('button', { name: 'job-queue.ts src , modified' })
+    .click()
+  await expect(
+    page.locator('.cm-deletedChunk', { hasText: 'const RETRY_DELAY_MS = 100' }),
+  ).toBeVisible()
+})
+
+test('the first lists of Changes show together, so that no section moves when a list comes', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(files)
+  await expect(page.getByText('README.md')).toBeVisible()
+  // Two worktrees with no list yet: each list waits for its reply.
+  const web = '/home/alex/projects/atlas-web'
+  const docs = '/home/alex/projects/atlas-docs'
+  await page.evaluate(
+    ([first, second]) => {
+      window.phoneLink!.statusHeld = [first, second]
+      window.phoneLink!.projects([first, second])
+    },
+    [web, docs],
+  )
+  await page.getByRole('button', { name: 'Changes' }).click()
+  const reading = page.getByText('Reading the changes…')
+  const sections = page.getByRole('heading', { level: 2 })
+  await expect(reading).toHaveCount(1)
+  // The second list comes first: the view still waits for the first.
+  await page.evaluate((path) => window.phoneLink!.reply(path), docs)
+  await page.waitForTimeout(300)
+  await expect(reading).toHaveCount(1)
+  await expect(sections).toHaveCount(0)
+  await page.evaluate((path) => window.phoneLink!.reply(path), web)
+  const second = page.getByRole('heading', { name: /^atlas-docs/ })
+  await expect(second).toBeVisible()
+  const top = (await second.boundingBox())!.y
+  await expect(sections).toHaveCount(2)
+  await expect(reading).toHaveCount(0)
+  await expect(
+    page.getByRole('button', { name: 'job-queue.ts src , modified' }),
+  ).toHaveCount(2)
+  expect((await second.boundingBox())!.y).toBe(top)
 })

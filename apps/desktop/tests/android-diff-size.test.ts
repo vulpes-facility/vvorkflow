@@ -1,5 +1,9 @@
 import { expect, it } from 'vitest'
-import { DIFF_LIMIT, oversizedDiff } from '../src/pages/android/model/diff-size'
+import {
+  DIFF_LIMIT,
+  overLimit,
+  oversizedDiff,
+} from '../src/pages/android/model/diff-size'
 
 it('shows a diff up to the limit of lines and characters, for both texts together', () => {
   const lines = (count: number) => 'line\n'.repeat(count - 1) + 'line'
@@ -21,5 +25,14 @@ it('shows a diff up to the limit of lines and characters, for both texts togethe
   expect(oversizedDiff(long, long + 'x')).toEqual({
     unit: 'characters',
     count: DIFF_LIMIT.characters + 1,
+  })
+})
+
+it('shows a diff up to the limit of removed lines, which the editor draws also out of sight', () => {
+  expect(overLimit('removedLines', 0)).toBeUndefined()
+  expect(overLimit('removedLines', DIFF_LIMIT.removedLines)).toBeUndefined()
+  expect(overLimit('removedLines', DIFF_LIMIT.removedLines + 1)).toEqual({
+    unit: 'removedLines',
+    count: 2_001,
   })
 })

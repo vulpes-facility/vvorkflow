@@ -1,6 +1,6 @@
 import { useQueries } from '@tanstack/react-query'
 import { File, Folder } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { ChangedPath, WorktreeWatch } from '@/shared/api'
 import { readChanges, statusKey } from '../api/git'
 import type { Checkout } from '../api/workspace'
@@ -36,30 +36,41 @@ export function Changes({
       enabled: !offline,
     })),
   })
+  // The first lists of all the worktrees show together, so that a list does
+  // not move the sections below it when it comes. A failure is an answer.
+  const [ready, setReady] = useState(false)
+  if (!ready && statuses.every((status) => !status.isPending)) setReady(true)
   return (
     <>
       <TopBar title="Changes" detail={title} back={back} />
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {trees.map((tree, index) => {
-          const status = statuses[index]!
-          const body = status.error ? (
-            <Failure error={status.error} retry={() => void status.refetch()} />
-          ) : !status.data ? (
-            <Note>Reading the changes…</Note>
-          ) : (
-            changeRows(status.data, tree, open, openFolder)
-          )
-          return trees.length > 1 ? (
-            <Section
-              key={tree.worktree}
-              title={[tree.name, tree.branch].filter(Boolean).join(' · ')}
-            >
-              {body}
-            </Section>
-          ) : (
-            <div key={tree.worktree}>{body}</div>
-          )
-        })}
+        {!ready ? (
+          <Note>Reading the changes…</Note>
+        ) : (
+          trees.map((tree, index) => {
+            const status = statuses[index]!
+            const body = status.error ? (
+              <Failure
+                error={status.error}
+                retry={() => void status.refetch()}
+              />
+            ) : !status.data ? (
+              <Note>Reading the changes…</Note>
+            ) : (
+              changeRows(status.data, tree, open, openFolder)
+            )
+            return trees.length > 1 ? (
+              <Section
+                key={tree.worktree}
+                title={[tree.name, tree.branch].filter(Boolean).join(' · ')}
+              >
+                {body}
+              </Section>
+            ) : (
+              <div key={tree.worktree}>{body}</div>
+            )
+          })
+        )}
       </div>
     </>
   )

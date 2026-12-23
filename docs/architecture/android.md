@@ -96,6 +96,8 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
 - The files and **Changes** show the git status of each file with the mark and the color of the desktop Explorer.\
   A screen reader hears the status after the name, such as "modified", or "contains modified files" for a folder.\
   **Changes** in the top bar lists the changed files of each worktree, without the ignored files.\
+  The first lists of all the worktrees show together, after the last of them comes, so that no list moves the sections below it.\
+  A worktree whose list fails shows the failure in its section.\
   Changes watches each worktree, a diff watches only the worktree of its file, and the files watch the worktree of their folder.\
   When the view changes, only the watches that the new view does not use stop.\
   A folder that git reports as a whole, such as an untracked folder, opens in the files.
@@ -103,6 +105,9 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
   The column has the line numbers of the file and collapses the unchanged lines far from a change.\
   Long lines scroll sideways.\
   The phone shows a diff of at most 20,000 lines and 2,000,000 characters for its two texts together.\
+  The editor draws each removed line of the diff, also out of sight, so the phone also shows at most 2,000 removed lines.\
+  The diff of `@codemirror/merge` gives up on a range of more than 16,000 characters that it cannot split, and shows all the lines of the range as removed and added.\
+  So a few changes far apart in a large file can reach this limit.\
   A larger diff shows a message with its size, and stays on the PC.
 - The app core sends the PC only the requests of these views (`pc_requests.rs`), such as `search.files`, `git.status` and `git.show`.\
   It refuses the text search and each request that changes git.
