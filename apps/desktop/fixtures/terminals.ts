@@ -260,12 +260,13 @@ export const twentyTerminals: TerminalSession[] = Array.from(
 )
 
 /**
- * A shell in a worktree whose program names files, as Claude Code and Codex
- * do: each line holds one reference, a path with a line and a column, a file
- * hyperlink (OSC 8), a folder, a file outside the open folders, and a file
- * that is not there.
+ * A shell in a worktree whose program names files and web addresses, as
+ * Claude Code and Codex do: each line holds one reference, a path with a
+ * line and a column, a file hyperlink (OSC 8), a folder, a file outside the
+ * open folders, a file that is not there, a web address at the end of a
+ * sentence, and a web address that wraps.
  */
-export function fileLinkTerminal(windows: boolean): TerminalSession {
+export function linkTerminal(windows: boolean): TerminalSession {
   const root = windows
     ? 'C:\\code\\vvorkflow.terminal-tabs'
     : '/code/vvorkflow.terminal-tabs'
@@ -284,6 +285,9 @@ export function fileLinkTerminal(windows: boolean): TerminalSession {
         'hosts',
       ),
       path('apps/desktop/src/gone.tsx:1'),
+      'https://en.wikipedia.org/wiki/Rust_(programming_language).',
+      // Longer than a row of the terminal, so it wraps.
+      `https://example.com/${'a'.repeat(300)}/end`,
     ]),
     folder: root,
   }
