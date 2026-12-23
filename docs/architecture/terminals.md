@@ -156,15 +156,17 @@ It has no rule for one program, such as Claude Code or Codex.
    | `/`                                                                  | US                                |
 
    `controlKey` in `apps/desktop/src/pages/workbench/model/terminal-keys.ts` has the rule.\
-   xterm.js 6.1 reads these keys by their key codes, so it sends nothing for Ctrl+2 and Ctrl+?, and the rule replaces its part for each key that has a control character.
+   libX11 (`_XTranslateKeySym` in `src/KeyBind.c`) has the same control characters, except `?`, and the legacy table of the Kitty keyboard protocol agrees.\
+   xterm.js 6.1 reads these keys by their key codes, so it sends nothing for Ctrl+1, Ctrl+2, Ctrl+9, Ctrl+0 and Ctrl+?, and the rule replaces its part for each of these keys.
 
 2. The rule reads the character of the layout, as for a shortcut:
    - A digit is the digit of its position, also on French AZERTY, so Ctrl+Shift+2 sends NUL on each layout.
    - A character that is not ASCII counts only by the letter or the digit of its position, as Windows Terminal falls back to the virtual key of a letter or a digit: a Korean letter sends the control character of the Latin letter of its key.
    - A dead key, a key of an IME and the text of AltGr send no control character.
    - With Alt, only Windows sends a control character, and only for a letter, with ESC before it, because Windows can give AltGr as Ctrl+Alt.
-3. A key with no control character, such as Ctrl+1, Ctrl+9 and Ctrl+0, goes to xterm.js, which sends nothing for it.\
-   Known limit: `_makeCtrlChar` of Windows Terminal sends `1`, `9` and `0` for these keys, as they have no control character; VTE has no entry for them in its key map; what Terminal.app sends for Ctrl with a digit is not verified.
+3. A key of the number row with no control character sends the character that the layout prints, as `_XTranslateKeySym` of libX11 and `_makeCtrlChar` of Windows Terminal do: Ctrl+1, Ctrl+9 and Ctrl+0 send `1`, `9` and `0`, and Ctrl+Shift+1 on a US layout sends `!`.\
+   Another key with no control character, such as Ctrl+- and Ctrl+=, goes on to xterm.js, which sends nothing for it, and the window keeps it.\
+   Known limit: what Terminal.app sends for Ctrl with a digit is not verified.
 4. The keys of the workbench stay: Ctrl+Shift+1 to Ctrl+Shift+9 on Windows and Linux, and Command+1 to Command+9 on macOS ([Terminal](../conventions/design.md#terminal)).\
    On macOS, Ctrl goes to the program, so Ctrl+Shift+2 sends NUL there.
 5. `apps/desktop/tests/keyboard-layouts.test.ts` checks the rule with one layout for each class, and `apps/desktop/e2e/terminal-control-keys.spec.ts` checks the bytes that the terminal sends on each system, with the digits of French AZERTY and a Korean letter.

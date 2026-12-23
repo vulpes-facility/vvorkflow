@@ -8,7 +8,8 @@ declare global {
 
 // The control characters of Ctrl and a key in a terminal with no keyboard
 // mode (docs/architecture/terminals.md, "Control keys"): Ctrl+2 to Ctrl+8
-// give NUL, ESC, FS, GS, RS, US and DEL, as in Windows Terminal and VTE.
+// give NUL, ESC, FS, GS, RS, US and DEL, and Ctrl+1, Ctrl+9 and Ctrl+0 the
+// digit, as libX11, Windows Terminal and VTE do.
 
 type Platform = 'macos' | 'linux' | 'windows'
 
@@ -36,13 +37,14 @@ for (const platform of ['linux', 'windows', 'macos'] as const)
     page,
   }) => {
     await openTerminal(page, platform)
-    // Ctrl+1 and Ctrl+9 have no control character, and send nothing.
-    for (const digit of '123456789')
+    // Ctrl+1, Ctrl+9 and Ctrl+0 have no control character, and send the
+    // digit, as libX11 does.
+    for (const digit of '1234567890')
       await page.keyboard.press(`Control+${digit}`)
     await page.keyboard.press('Control+a')
     await expect
       .poll(() => inputOf(page))
-      .toBe('\x00\x1b\x1c\x1d\x1e\x1f\x7f\x01')
+      .toBe('1\x00\x1b\x1c\x1d\x1e\x1f\x7f90\x01')
   })
 
 test('Ctrl+Shift+2 sends NUL on macOS, where Ctrl goes to the program', async ({
@@ -87,10 +89,12 @@ test('Ctrl with a digit of French AZERTY and a letter of Korean follows the posi
   test.skip(browserName !== 'chromium', 'CDP key events are of Chromium')
   await openTerminal(page, 'windows')
   const client = await page.context().newCDPSession(page)
-  // AZERTY prints é on the key of 2, and " on the key of 3.
+  // AZERTY prints & on the key of 1, é on the key of 2, and " on the key
+  // of 3.
+  await press(client, '&', 'Digit1', 49)
   await press(client, 'é', 'Digit2', 50)
   await press(client, '"', 'Digit3', 51)
   // Korean prints ㅋ on the key of Z.
   await press(client, 'ㅋ', 'KeyZ', 90)
-  await expect.poll(() => inputOf(page)).toBe('\x00\x1b\x1a')
+  await expect.poll(() => inputOf(page)).toBe('&\x00\x1b\x1a')
 })

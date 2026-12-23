@@ -196,6 +196,16 @@ describe('terminalKeyTarget', () => {
   })
 })
 
+/** A keydown with no modifier, of a key and its position. */
+const keyPress = (key: string, code: string) => ({
+  key,
+  code,
+  ctrlKey: false,
+  metaKey: false,
+  altKey: false,
+  shiftKey: false,
+})
+
 describe('the control character of a character', () => {
   it('follows the VT220 keyboard, as Windows Terminal and VTE do', () => {
     const table: Record<string, string | undefined> = {
@@ -227,5 +237,20 @@ describe('the control character of a character', () => {
     }
     for (const [character, control] of Object.entries(table))
       expect(controlCharacter(character), character).toBe(control)
+  })
+
+  it('sends a key of the number row with no control character as the character that the layout prints', () => {
+    const digit = (key: string, code: string, modifiers = {}) =>
+      controlKey(
+        { ...keyPress(key, code), ctrlKey: true, ...modifiers },
+        'linux',
+      )
+    expect(digit('1', 'Digit1')).toBe('1')
+    expect(digit('0', 'Digit0')).toBe('0')
+    expect(digit('Unidentified', 'Digit1')).toBeUndefined()
+    // Other keys with no control character go on to xterm.js and the window.
+    expect(digit('-', 'Minus')).toBeUndefined()
+    expect(digit('=', 'Equal')).toBeUndefined()
+    expect(digit(',', 'Comma')).toBeUndefined()
   })
 })

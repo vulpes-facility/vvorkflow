@@ -399,12 +399,19 @@ describe('Ctrl with a digit in a terminal with no keyboard mode', () => {
             `${name} ${os} ${digit}`,
           ).toBe(control)
         }
-        // Ctrl+1, Ctrl+9 and Ctrl+0 have no control character.
-        for (const digit of ['1', '9', '0'])
+        // Ctrl+1, Ctrl+9 and Ctrl+0 have no control character, and send the
+        // character that the layout prints, as libX11 does: & on AZERTY.
+        for (const digit of ['1', '9', '0']) {
+          const printed = layout[digit]!
           expect(
-            controlKey(keydown(layout[digit]!, { ctrlKey: true }), os),
+            controlKey(keydown(printed, { ctrlKey: true }), os),
             `${name} ${os} ${digit}`,
-          ).toBeUndefined()
+          ).toBe(printed.key)
+          expect(
+            controlKey(keydown(printed, { ctrlKey: true, shiftKey: true }), os),
+            `${name} ${os} shift ${digit}`,
+          ).toBe(printed.shifted)
+        }
       }
   })
 
