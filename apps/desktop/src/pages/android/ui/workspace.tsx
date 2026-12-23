@@ -4,6 +4,7 @@ import {
   Files,
   Folder,
   FolderTree,
+  GitCompareArrows,
   RefreshCw,
   Search,
   SquareTerminal,
@@ -15,12 +16,16 @@ import {
   type DirectoryEntry,
   type SessionInfo,
 } from '@/shared/api'
+import { pathStatus } from '@/shared/git'
 import { Button } from '@/shared/ui'
 import type { Connection } from '../api/computers'
+import { readChanges, statusKey } from '../api/git'
 import type { Checkout, Opened } from '../api/workspace'
 import { useSystemBack } from '../model/back'
 import { sameFile, type FileRef } from '../model/drafts'
 import { Failure, IconAction, Note, Row, Section, TopBar } from './controls'
+import { Changes } from './changes'
+import { DiffView } from './diff-view'
 import { ExternalLinkSheet } from './external-link-sheet'
 import { FileEditor } from './file-editor'
 import { QuickOpen } from './quick-open'
@@ -59,6 +64,9 @@ export function Workspace({
   const [file, setFile] = useState<FileRef>()
   const [terminal, setTerminal] = useState(false)
   const [finding, setFinding] = useState(false)
+  // The changes of the workspace, and the diff of one of them.
+  const [reviewing, setReviewing] = useState(false)
+  const [diff, setDiff] = useState<FileRef>()
   const [session, setSession] = useState<SessionInfo>()
   const [busy, lock] = useState(false)
   const edits = useSyncExternalStore(drafts.subscribe, drafts.snapshot)
@@ -78,18 +86,33 @@ export function Workspace({
     },
     enabled: !!root && !terminal && !file && !offline,
   })
+  // The status of the folder gives the files the marks of the Explorer.
+  const status = useQuery({
+    queryKey: statusKey(root ?? ''),
+    queryFn: () => readChanges(watch, root!),
+    enabled: !!root && !terminal && !file && !offline,
+  })
+  useEffect(
+    () =>
+      watch.subscribe((change) => {
+        void cache.invalidateQueries({
+          queryKey: ['pc', 'files', change.worktree],
+        })
+      }),
+    [watch, cache],
+  )
+  // The changes watch each worktree; a diff watches the worktree of its file,
+  // and the files watch the one of the folder. A new set keeps the watches
+  // that it shares with the old one. Paths have no NUL.
+  const watching = diff
+    ? diff.worktree
+    : reviewing
+      ? trees.map((tree) => tree.worktree).join('\0')
+      : (root ?? '')
   useEffect(() => {
-    const stop = watch.subscribe((change) => {
-      void cache.invalidateQueries({
-        queryKey: ['pc', 'files', change.worktree],
-      })
-    })
-    watch.sync(new Set(root ? [root] : []))
-    return () => {
-      stop()
-      watch.sync(new Set())
-    }
-  }, [watch, root, cache])
+    watch.sync(new Set(watching ? watching.split('\0') : []))
+  }, [watch, watching])
+  useEffect(() => () => watch.sync(new Set()), [watch])
   useEffect(() => {
     const save = () => {
       void drafts.flush().catch(() => {})
@@ -122,6 +145,14 @@ export function Workspace({
     if (busy) return
     if (finding) {
       setFinding(false)
+      return
+    }
+    if (diff) {
+      setDiff(undefined)
+      return
+    }
+    if (reviewing) {
+      setReviewing(false)
       return
     }
     if (session) {
@@ -217,6 +248,27 @@ export function Workspace({
             setFinding(false)
           }}
         />
+      ) : diff ? (
+        <DiffView
+          key={JSON.stringify(diff)}
+          file={diff}
+          watch={watch}
+          offline={offline}
+          back={() => void back()}
+        />
+      ) : reviewing ? (
+        <Changes
+          title={workspace.name}
+          trees={trees}
+          watch={watch}
+          offline={offline}
+          back={() => void back()}
+          open={setDiff}
+          openFolder={(tree, path) => {
+            setFolder({ tree, path })
+            setReviewing(false)
+          }}
+        />
       ) : file ? (
         <FileEditor
           key={JSON.stringify(file)}
@@ -245,6 +297,14 @@ export function Workspace({
             detail={path || folder?.tree.branch || connection.computer.name}
             back={() => void back()}
           >
+            {trees.length > 0 && (
+              <IconAction
+                label="Changes"
+                icon={GitCompareArrows}
+                action={() => setReviewing(true)}
+                disabled={offline}
+              />
+            )}
             {trees.length > 0 && (
               <IconAction
                 label="Quick Open"
@@ -337,26 +397,32 @@ export function Workspace({
                 {directory.data?.length === 0 && (
                   <Note>This folder is empty.</Note>
                 )}
-                {directory.data?.map((entry) => (
-                  <Row
-                    key={entry.name}
-                    icon={entry.kind === 'folder' ? Folder : File}
-                    title={entry.name}
-                    changed={edits.some((d) =>
-                      sameFile(d, {
-                        worktree: folder.tree.worktree,
-                        path: path ? path + '/' + entry.name : entry.name,
-                      }),
-                    )}
-                    action={() => enter(entry)}
-                  />
-                ))}
+                {directory.data?.map((entry) => {
+                  const child = path ? path + '/' + entry.name : entry.name
+                  const inFolder = entry.kind === 'folder'
+                  return (
+                    <Row
+                      key={entry.name}
+                      icon={inFolder ? Folder : File}
+                      title={entry.name}
+                      status={pathStatus(status.data, child, inFolder)}
+                      folder={inFolder}
+                      changed={edits.some((d) =>
+                        sameFile(d, {
+                          worktree: folder.tree.worktree,
+                          path: child,
+                        }),
+                      )}
+                      action={() => enter(entry)}
+                    />
+                  )
+                })}
               </>
             )}
           </div>
         </>
       )}
-      {!session && !file && !finding && (
+      {!session && !file && !finding && !reviewing && (
         <nav
           aria-label="Workspace"
           className="flex shrink-0 gap-2 border-t border-hairline bg-chrome px-3 py-2"

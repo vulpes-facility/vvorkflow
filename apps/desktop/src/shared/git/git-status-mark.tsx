@@ -1,6 +1,6 @@
 import { Minus, Plus, TriangleAlert } from 'lucide-react'
 import { cn } from '@/shared/lib'
-import type { GitStatus } from '../../model/explorer'
+import type { GitStatus } from './git-status'
 
 const icons = {
   added: Plus,
