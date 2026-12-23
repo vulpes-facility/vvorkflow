@@ -212,10 +212,24 @@ See the [README](../../README.md#install-the-pager-plugin) for installation and 
    An opened batch MUST NOT trigger a second notice when the turn ends.\
    After an inbox read, new mail MUST reach the registration process if no hook is waiting, even if the user has not acknowledged the first batch.\
    Pending subscribed items MUST wake a listener after registration resumes.\
-   The `SessionEnd` hooks of Claude Code and Codex remove their registrations.\
-   Like a command without `--session`, the hook sends its captured processes.\
-   If the engine identifies a different terminal, `SessionEnd` MUST leave the registration in place.\
-   If the engine cannot identify the caller's terminal, the hook still removes the registration.\
+   A `SessionEnd` hook sends its captured processes like a command without `--session`.\
+   If the engine identifies a different terminal, it MUST leave the registration in place.\
+   Otherwise, except for the handoff on `clear`, the engine asks the registration owner to verify the exit.\
+   The hook MUST return without waiting for this check.\
+   The owner ends the run by closing its socket.\
+   Claude Code and a Codex thread outside a reachable daemon close it at once.\
+   When the Codex owner starts, it checks whether a running daemon has the thread loaded.\
+   It uses `codex --disable plugins app-server proxy` to read the process ID and list loaded threads.\
+   This check MUST NOT start a daemon, load a thread or change settings.\
+   After a hook end, allow two seconds for the same daemon to unload the thread.\
+   If it has unloaded the thread, close the registration.\
+   If the daemon disappears or its process ID changes, allow up to 15 seconds from the hook end for the thread to return.\
+   Keep the run, rooms and pending mail during the check.\
+   When the thread returns, send one deferred notice if still needed, through the daemon queue.\
+   If the check expires, close the registration.\
+   An idle resume can omit `SessionStart` until the next turn.\
+   Until another registration or `UserPromptSubmit`, the owner checks again on `thread/closed` for this thread or loss of the proxy connection.\
+   Explicit removal and terminal shutdown MUST NOT wait for a daemon check.\
    Antigravity uses `PreToolUse` to insert the current conversation selector into a direct `vv` command.
    It MUST leave other tools, arguments and approval policy unchanged.
    The agent starts a background wait from the startup instructions.\

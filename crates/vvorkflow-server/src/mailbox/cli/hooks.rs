@@ -1,6 +1,7 @@
 //! The owner holds the registration socket until the run, terminal or engine
 //! ends. A Codex turn hook can also hold a single background wait.
 use super::*;
+mod daemon;
 mod prompts;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use std::io::{BufRead, BufReader, Read};
@@ -249,8 +250,33 @@ pub(in crate::mailbox) async fn own_until_end(
     id: &str,
 ) {
     let mut notices = queue::Queue::default();
+    let mut owner = daemon::Owner::start(native, agent == Agent::Codex).await;
     loop {
-        let needed = match read(&mut ws).await {
+        notices.use_proxy(owner.daemon());
+        if owner.ready() {
+            if !notices.handle(&mut ws, native, key, true).await {
+                break;
+            }
+            continue;
+        }
+        let event = tokio::select! {
+            event = read(&mut ws) => event,
+            alive = owner.advance() => {
+                if !alive { break; }
+                continue;
+            }
+        };
+        let needed = match event {
+            Ok(Response::Verify) => {
+                if !owner.verify() {
+                    break;
+                }
+                continue;
+            }
+            Ok(Response::Confirmed) if agent == Agent::Codex => {
+                owner.confirm().await;
+                continue;
+            }
             Ok(Response::Queue(thread)) if agent == Agent::Codex && thread == native => true,
             Ok(Response::Withdraw(thread)) if agent == Agent::Codex && thread == native => false,
             Ok(Response::Redirect { endpoint, seen }) => {
@@ -286,10 +312,11 @@ pub(in crate::mailbox) async fn own_until_end(
             }
             _ => break,
         };
-        if !notices.handle(&mut ws, native, key, needed).await {
+        if !owner.defer(needed) && !notices.handle(&mut ws, native, key, needed).await {
             break;
         }
     }
+    drop(ws);
     notices.close().await;
 }
 
@@ -491,8 +518,12 @@ pub(super) async fn hook(name: &str, parent: Option<&str>) -> Result<(), String>
         Some("SessionEnd") => {
             // The same conversation can start in a second terminal, which
             // refuses it. Its end there leaves the original registration.
-            let clear = (input["reason"] == "clear").then_some(Command::Clear);
-            let mut ws = call(Some((agent, native)), clear, true).await?;
+            let command = if input["reason"] == "clear" {
+                Command::Clear
+            } else {
+                Command::CheckExit
+            };
+            let mut ws = call(Some((agent, native)), Some(command), true).await?;
             match read(&mut ws).await {
                 Err(reason) if reason == registration::OTHER_TERMINAL => {}
                 result => {

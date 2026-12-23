@@ -73,6 +73,9 @@ impl Mail {
         else {
             return Answer::Once(Value::Null);
         };
+        if matches!(event, Event::Start) {
+            Signal::confirm(&member.signal);
+        }
         let state = &mut member.turn;
         match event {
             Event::Resume if state.active != Some(turn) || state.unread || state.drained => {
