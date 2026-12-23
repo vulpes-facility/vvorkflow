@@ -6,6 +6,7 @@ import {
   findWebLinks,
   lineAt,
   reportedFolder,
+  webLinkAt,
 } from '../src/shared/ui/terminal-links'
 
 // The file references that a program prints in a terminal, as Claude Code
@@ -283,6 +284,31 @@ describe('the text of a line of the terminal', () => {
     await write(terminal, 'abc de')
     expect(lineAt(terminal, 1).text.trimEnd()).toBe('abc de')
     terminal.dispose()
+  })
+  it('finds the web address on each of its cells, on each row of a wrapped line', async () => {
+    const terminal = new Terminal({ cols: 12, rows: 4, allowProposedApi: true })
+    // A wide character takes two cells before the address, which wraps.
+    await write(terminal, '한 see https://a.example/b, then')
+    const url = 'https://a.example/b'
+    // `한` takes columns 1 and 2. The address takes columns 8 to 12 of the
+    // first row, the whole second row, and columns 1 and 2 of the third.
+    expect(webLinkAt(terminal, 1, 1)).toBeUndefined()
+    expect(webLinkAt(terminal, 7, 1)).toBeUndefined()
+    expect(webLinkAt(terminal, 8, 1)).toBe(url)
+    expect(webLinkAt(terminal, 12, 1)).toBe(url)
+    expect(webLinkAt(terminal, 6, 2)).toBe(url)
+    expect(webLinkAt(terminal, 2, 3)).toBe(url)
+    // The comma after the address ends the sentence, not the address.
+    expect(webLinkAt(terminal, 3, 3)).toBeUndefined()
+    expect(webLinkAt(terminal, 1, 4)).toBeUndefined()
+    terminal.dispose()
+    // A wide character of the address covers both of its cells.
+    const wide = new Terminal({ cols: 20, rows: 2, allowProposedApi: true })
+    await write(wide, 'x https://a/한')
+    expect(webLinkAt(wide, 13, 1)).toBe('https://a/%ED%95%9C')
+    expect(webLinkAt(wide, 14, 1)).toBe('https://a/%ED%95%9C')
+    expect(webLinkAt(wide, 15, 1)).toBeUndefined()
+    wide.dispose()
   })
 })
 

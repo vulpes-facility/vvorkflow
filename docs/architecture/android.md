@@ -172,6 +172,11 @@ Tables and code blocks scroll horizontally inside the preview.
   So the terminal moves the focus out of its input and back, the browser ends the composition and the syllable goes once, and the keyboard starts the next syllable with no composition.\
   The program gets no focus report of this cycle.\
   The terminal gives the page this input as a narrow handle; the page does not write to the session directly.
+- **Clear terminal** in the top bar of a terminal clears it as on the desktop ([Clear terminal](terminals.md#clear-terminal)): the app core lets `session.clear` go to the PC (`pc_requests.rs`).\
+  It is off while the PC cannot be reached, while **End terminal** asks, and after the session ends.
+- A tap on a web address in the output opens the confirmation sheet of the web links of a Markdown preview ([Links](terminals.md#links), rule 14).\
+  The tap does not give the focus to the terminal, so the soft keyboard does not open behind the sheet.\
+  A touch on other text does not change, and a mouse or a hardware keyboard keeps the modifier of rule 1.
 - Back detaches the view.\
   Only a confirmed **End terminal** request from this view stops a shell.\
   Closing the app or switching workspaces MUST NOT end a session.
