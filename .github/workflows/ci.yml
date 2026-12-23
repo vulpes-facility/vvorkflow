@@ -348,11 +348,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
-      # In the image of API 37.2 (revision 8), SurfaceFlinger aborts on
-      # `!rcEnc->featureInfo()->hasReadColorBufferDma` in its region sampling
-      # with the renderers of the emulator, and the system restarts again and
-      # again. The app builds for platform 37.2 and runs on API 37.0.
-      AVD: system-images;android-37.0;google_apis;x86_64
+      AVD: system-images;android-37.2;google_apis;x86_64
       NDK: "28.2.13676358"
       SERIAL: emulator-5554
     steps:
@@ -433,9 +429,13 @@ jobs:
             --name check --package "$AVD"
           # The debug APK does not fit the default data partition.
           echo "disk.dataPartition.size=8G" >> "$ANDROID_AVD_HOME/check.avd/config.ini"
+          # SurfaceFlinger of the images of API 37 aborts in its region sampling
+          # on `!rcEnc->featureInfo()->hasReadColorBufferDma`, and the system
+          # restarts again and again. gfxstream offers that read when GLDirectMem
+          # and HasSharedSlotsHostMemoryAllocator are on (render_control.cpp).
           nohup "$ANDROID_HOME/emulator/emulator" -avd check -port 5554 -no-window \
-            -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 \
-            > "$RUNNER_TEMP/emulator.log" 2>&1 &
+            -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect \
+            -feature -GLDirectMem -memory 4096 > "$RUNNER_TEMP/emulator.log" 2>&1 &
           emulator=$!
           booted() {
             [ "$(adb -s "$SERIAL" shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')" = 1 ]
@@ -453,7 +453,7 @@ jobs:
             exit 1
           fi
           adb -s "$SERIAL" shell getprop ro.build.version.release_or_codename
-          df -h /
+          grep -i feature "$RUNNER_TEMP/emulator.log" || true
 
       - name: Install the debug APK
         run: |
