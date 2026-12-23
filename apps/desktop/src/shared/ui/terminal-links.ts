@@ -1,11 +1,12 @@
 import type { ILink, Terminal } from '@xterm/xterm'
 
 /**
- * The file references in the output of a terminal program
- * (docs/architecture/terminals.md, "Links"): absolute Windows and Unix
- * paths, paths relative to the current folder of the terminal, and file
- * URLs, each with an optional line and column. One rule set serves every
- * program; the engine decides later if a reference names a file.
+ * The links in the output of a terminal program
+ * (docs/architecture/terminals.md, "Links"): web addresses, and file
+ * references: absolute Windows and Unix paths, paths relative to the current
+ * folder of the terminal, and file URLs, each with an optional line and
+ * column. One rule set serves every program; the engine decides later if a
+ * reference names a file.
  */
 
 /** A file, and a place in it: the line and the column count from 1. */
@@ -15,20 +16,92 @@ export interface FileTarget {
   column?: number
 }
 
-/** A reference in a line of text: its text, its place, and its file. */
-export interface FileLink {
+/** A part of a line of text: its text and its place. */
+export interface TextSpan {
   text: string
-  /** The first and the end index of the reference in the line. */
+  /** The first and the end index of the part in the line. */
   start: number
   end: number
+}
+
+/** A reference in a line of text, and its file. */
+export interface FileLink extends TextSpan {
   target: FileTarget
+}
+
+/** A web address in a line of text, and the URL that it opens. */
+export interface WebLink extends TextSpan {
+  url: string
+}
+
+// A web address starts with its scheme after a character that cannot be part
+// of a scheme, so `myhttp://` is not one, and runs to a space, an angle
+// bracket, a double quote, a backtick, or a control character.
+const webAddress = /(?<![A-Za-z0-9+.-])https?:\/\/[^\s<>"`\p{Cc}]+/giu
+// The opening bracket of each closing bracket.
+const opening: Record<string, string> = { ')': '(', ']': '[', '}': '{' }
+
+/**
+ * The end of a web address in text, without the characters that end the
+ * text around it: a sentence can end right after the address, and quotes
+ * or brackets can enclose it. A closing bracket stays while it closes a
+ * bracket of the address, as in
+ * `https://en.wikipedia.org/wiki/Rust_(programming_language)` and
+ * `http://[::1]:8080/`. Each character counts once, so a long line takes
+ * linear time.
+ */
+function webAddressEnd(text: string): number {
+  const counts = new Map<string, number>()
+  for (const char of text)
+    if ("()[]{}'".includes(char)) counts.set(char, (counts.get(char) ?? 0) + 1)
+  const count = (char: string) => counts.get(char) ?? 0
+  let end = text.length
+  while (end > 0) {
+    const last = text[end - 1]
+    const open = opening[last]
+    const trailing =
+      '.,:;!?'.includes(last) ||
+      (last === "'" && (count(last) % 2 === 1 || text[end - 2] === "'")) ||
+      (open !== undefined && count(last) > count(open))
+    if (!trailing) break
+    if (counts.has(last)) counts.set(last, count(last) - 1)
+    end--
+  }
+  return end
+}
+
+/** The URL of a web address, or nothing for an address without a host. */
+function webUrl(text: string): string | undefined {
+  try {
+    const url = new URL(text)
+    return /^https?:$/.test(url.protocol) && url.hostname ? url.href : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Finds each web address in a line of terminal output, in order: an `http:`
+ * or `https:` URL with a host, as Windows Terminal, GNOME Terminal and
+ * Terminal.app find them.
+ */
+export function findWebLinks(text: string): WebLink[] {
+  const links: WebLink[] = []
+  for (const match of text.matchAll(webAddress)) {
+    const start = match.index ?? 0
+    const link = match[0].slice(0, webAddressEnd(match[0]))
+    const url = webUrl(link)
+    if (url) links.push({ text: link, start, end: start + link.length, url })
+  }
+  return links
 }
 
 // A name in a path: no space, no separator, and none of the characters that
 // end a path in text, such as quotes, brackets, and the colon of a line.
 const name = String.raw`[^\s\\/:*?"'<>|()[\]{},;]+`
 // A reference starts at the start of the text or after a character that
-// cannot be part of a path, so a part of a web link is never a reference.
+// cannot be part of a path, so a part of a URL, such as `ftp://host/path`,
+// is never a reference.
 const boundary = String.raw`(?<=^|[\s(\[{'"<>,;=])`
 const place = String.raw`(?::(?<line>\d+)(?::(?<column>\d+))?|\((?<pline>\d+)(?:,\s?(?<pcolumn>\d+))?\))?`
 const paths = [
@@ -48,8 +121,12 @@ const reference = new RegExp(
   'gu',
 )
 
-/** Finds each file reference in a line of terminal output, in order. */
+/**
+ * Finds each file reference in a line of terminal output, in order. A part of
+ * a web address, such as a path in its query, is not a reference.
+ */
 export function findFileLinks(text: string): FileLink[] {
+  const web = findWebLinks(text)
   const links: FileLink[] = []
   for (const match of text.matchAll(reference)) {
     const groups = match.groups ?? {}
@@ -76,8 +153,9 @@ export function findFileLinks(text: string): FileLink[] {
           ...(column && { column: Number(column) }),
         }
     }
-    if (target)
-      links.push({ text: link, start, end: start + link.length, target })
+    const end = start + link.length
+    if (target && !web.some((span) => start < span.end && span.start < end))
+      links.push({ text: link, start, end, target })
   }
   return links
 }
@@ -141,8 +219,14 @@ interface Cell {
  * The text of the line of the buffer row `y` (from 1), with the rows that
  * wrap into it, and the cell of each UTF-16 unit, so that a wide character
  * takes its two cells.
+ *
+ * The empty cells at the end of a row that wraps are not text: a wide
+ * character that does not fit at the end of a row goes to the next row and
+ * leaves one, and a terminal that grows without a reflow of the line, such
+ * as the line of the cursor, leaves the rest of the row. A space that the
+ * program writes is text.
  */
-function lineAt(terminal: Terminal, y: number) {
+export function lineAt(terminal: Pick<Terminal, 'buffer'>, y: number) {
   const buffer = terminal.buffer.active
   let first = y - 1
   while (first > 0 && buffer.getLine(first)?.isWrapped) first--
@@ -154,7 +238,13 @@ function lineAt(terminal: Terminal, y: number) {
   for (let row = first; row <= last; row++) {
     const line = buffer.getLine(row)
     if (!line) break
-    for (let x = 0; x < line.length; x++) {
+    let end = line.length
+    while (row < last && end > 0) {
+      line.getCell(end - 1, cell)
+      if (cell.getWidth() !== 1 || cell.getChars()) break
+      end--
+    }
+    for (let x = 0; x < end; x++) {
       line.getCell(x, cell)
       const width = cell.getWidth()
       if (width === 0) continue
@@ -176,6 +266,61 @@ export function reportedFolder(code: 7 | 9, data: string): string | undefined {
   if (code === 7) return fileUrl(data)?.path || undefined
   const path = /^9;(.+)$/.exec(data)?.[1]
   return path?.replace(/^"(.*)"$/, '$1')
+}
+
+/** Tells if a part of the text of `lineAt` has a cell on the buffer row `y`. */
+const onRow =
+  (cells: Cell[], y: number) =>
+  ({ start, end }: TextSpan) =>
+    cells[start].y <= y && cells[end - 1].y >= y
+
+/**
+ * The link of a part of the text of `lineAt`, with the pointer cursor and an
+ * underline: a click with the modifier of `activates` calls `open`.
+ */
+function outputLink(
+  cells: Cell[],
+  { text, start, end }: TextSpan,
+  activates: (event: MouseEvent) => boolean,
+  open: () => void,
+): ILink {
+  const last = cells[end - 1]
+  return {
+    range: {
+      start: { x: cells[start].x, y: cells[start].y },
+      end: { x: last.x + last.width - 1, y: last.y },
+    },
+    text,
+    decorations: { pointerCursor: true, underline: true },
+    activate(event) {
+      if (activates(event)) open()
+    },
+  }
+}
+
+/**
+ * Makes the web addresses in the output links of the terminal
+ * (docs/architecture/terminals.md, "Links"): a click with the modifier of
+ * `activates` gives the URL to the function of `opener`, which opens it
+ * outside the app. Without that function, a web address is no link.
+ */
+export function linkWebAddresses(
+  terminal: Terminal,
+  opener: () => ((url: string) => void) | undefined,
+  activates: (event: MouseEvent) => boolean,
+) {
+  return terminal.registerLinkProvider({
+    provideLinks(y, callback) {
+      if (!opener()) return callback(undefined)
+      const { text, cells } = lineAt(terminal, y)
+      const links = findWebLinks(text)
+        .filter(onRow(cells, y))
+        .map((link) =>
+          outputLink(cells, link, activates, () => opener()?.(link.url)),
+        )
+      callback(links.length > 0 ? links : undefined)
+    },
+  })
 }
 
 /**
@@ -204,30 +349,19 @@ export function linkFiles(
       const act = actions()
       if (!act) return callback(undefined)
       const { text, cells } = lineAt(terminal, y)
-      const found = findFileLinks(text).filter(
-        ({ start, end }) => cells[start].y <= y && cells[end - 1].y >= y,
-      )
+      const found = findFileLinks(text).filter(onRow(cells, y))
       if (found.length === 0) return callback(undefined)
       const place = current
       void Promise.all(
         found.map(({ target }) => act.check(target, place).catch(() => false)),
       ).then((accepted) => {
-        const links: ILink[] = found
+        const links = found
           .filter((_, index) => accepted[index])
-          .map(({ text: link, start, end, target }) => {
-            const last = cells[end - 1]
-            return {
-              range: {
-                start: { x: cells[start].x, y: cells[start].y },
-                end: { x: last.x + last.width - 1, y: last.y },
-              },
-              text: link,
-              decorations: { pointerCursor: true, underline: true },
-              activate(event) {
-                if (activates(event)) act.open(target, place)
-              },
-            }
-          })
+          .map((link) =>
+            outputLink(cells, link, activates, () =>
+              act.open(link.target, place),
+            ),
+          )
         callback(links.length > 0 ? links : undefined)
       })
     },

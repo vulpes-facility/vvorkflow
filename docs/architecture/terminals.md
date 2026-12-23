@@ -162,34 +162,51 @@ It has no rule for one program, such as Claude Code or Codex.
 1. A link opens on Command+click on macOS, as in iTerm2 and Terminal.app, and on Ctrl+click on Windows and Linux, as in Windows Terminal and GNOME Terminal.\
    A click without the modifier selects text or goes to the program, as before.\
    A link shows the pointer cursor and an underline while the pointer is on it.
-2. A hyperlink of the program (OSC 8) to `http:` or `https:` opens outside the app, such as in the browser.\
-   A hyperlink to `file:` is a file link (rule 3).\
+2. A link in plain text can continue on the next rows of a line that wraps, and the whole link opens from each of its rows.\
+   The empty cells at the end of a row that wraps are not text:\
+   a wide character that does not fit at the end of a row goes to the next row and leaves one,\
+   and a terminal that grows without a reflow of the line, such as the line of the cursor, leaves the rest of the row.\
+   A space that the program writes is text.
+3. A hyperlink of the program (OSC 8) to `http:` or `https:` opens outside the app, such as in the browser.\
+   A hyperlink to `file:` is a file link (rule 5).\
    A hyperlink with another scheme opens nothing.\
-   The terminal does not find a web address in plain text.
-3. A file link names a file or a folder on the computer of the engine, also for a remote engine.\
+   A hyperlink comes before a link in plain text at the same place.
+4. A web address in plain text is a web link, as in Windows Terminal, GNOME Terminal and Terminal.app, and opens outside the app, as a hyperlink does:
+   - It starts with `http://` or `https://`, in any case, after a character that cannot be part of a scheme, so `myhttp://example.com` is not a web link.\
+     An address without a scheme, such as `www.example.com`, and another scheme, such as `ftp:` or `mailto:`, are not web links.
+   - It ends before a space, `<`, `>`, `"`, a backtick or a control character.
+   - A `.`, `,`, `:`, `;`, `!` or `?` at its end is not part of it, because a sentence can end after it.\
+     A `'` at its end is not part of it when it has no pair in the address or comes after another `'`.\
+     A `)`, `]` or `}` at its end is not part of it when the address has no opening bracket for it:\
+     `(https://example.com)` gives `https://example.com`,\
+     and `https://en.wikipedia.org/wiki/Rust_(programming_language)` and `http://[::1]:8080/` stay whole.
+   - The text that remains MUST be a URL with a host, and the link opens that URL in its standard form, such as with the characters of a path that a URL encodes.
+   - The rules take linear time in the length of the line, so a long line does not stop the terminal.
+5. A file link names a file or a folder on the computer of the engine, also for a remote engine.\
    It is a `file:` hyperlink, such as `file:///C:/repo/src/main.rs` on Windows or `file://host/home/me/repo/src/main.rs` on Linux and macOS, or a path in plain text:
    - an absolute path: `C:\repo\src\main.rs`, `C:/repo/src/main.rs`, `\\server\share\notes.md` or `/home/me/repo/src/main.rs`;
    - a path relative to the current folder of the terminal: `src/main.rs`, `./build.rs`, `../shared/button.tsx` or `src\main.rs`;
    - a file name with an extension, such as `README.md`, only with a line.
-4. A line and a column can follow the path: `:12`, `:12:5`, `(12)` or `(12,5)`, and `#L12` or `#L12C5` after a `file:` URL.\
+6. A line and a column can follow the path: `:12`, `:12:5`, `(12)` or `(12,5)`, and `#L12` or `#L12C5` after a `file:` URL.\
    They count from 1.
-5. The host of a `file:` URL does not change the path, because the program that writes it runs on the computer of the engine.
-6. The current folder starts as the folder of the session.\
+7. The host of a `file:` URL does not change the path, because the program that writes it runs on the computer of the engine.
+8. The current folder starts as the folder of the session.\
    The shell can report a new folder with OSC 7 (`file://host/path`), as for Terminal.app and GNOME Terminal, or with OSC 9;9 (`path`), as for Windows Terminal.\
    The whole decoded path is the folder, also the root `/` and a name that ends with `:12`, because a folder has no line.\
    Known limit: a shell that does not report its folder keeps the folder of the session, so a relative path after a `cd` can name no file.\
    A terminal that opens again, such as after a reload, starts again from the folder of the session.
-7. On Windows, the paths of the engine compare without case, and the path takes the name of the entry on the disk.
-8. A path in plain text is a link only when it names a file or a folder of an open worktree.\
-   The terminal asks the engine through the same folder reads as the Explorer, while the pointer is on the line.\
-   A path outside the open worktrees is not a link, because the engine does not read outside them ([File access](files.md)).
-9. A click on a file link of an open worktree opens the file in an editor tab, at its line and column, and a click on a folder shows it in the Explorer, selected and with the focus.\
-   A click on a `file:` hyperlink that the workbench cannot open tells the reason in the status bar: a file outside the open worktrees, a file that is not there, or a relative path without a known folder.
-10. Links do not change the mouse reports that a program asks for, or the terminal menu.
-11. The engine MUST NOT set `FORCE_HYPERLINK` in the environment of a session, as the standard terminals do not.\
+9. On Windows, the paths of the engine compare without case, and the path takes the name of the entry on the disk.
+10. A path in plain text is a link only when it names a file or a folder of an open worktree.\
+    The terminal asks the engine through the same folder reads as the Explorer, while the pointer is on the line.\
+    A path outside the open worktrees is not a link, because the engine does not read outside them ([File access](files.md)).\
+    A path in a web link is a part of the web link, such as `src/app.ts` in `https://example.com/?p=src/app.ts`.
+11. A click on a file link of an open worktree opens the file in an editor tab, at its line and column, and a click on a folder shows it in the Explorer, selected and with the focus.\
+    A click on a `file:` hyperlink that the workbench cannot open tells the reason in the status bar: a file outside the open worktrees, a file that is not there, or a relative path without a known folder.
+12. Links do not change the mouse reports that a program asks for, or the terminal menu.
+13. The engine MUST NOT set `FORCE_HYPERLINK` in the environment of a session, as the standard terminals do not.\
     Each child process gets the variable, and the `supports-hyperlinks` package then writes OSC 8 also when its output is not a terminal.\
     So the commands that an agent runs with captured output, and the output that goes into a file, would get escape sequences.\
-    The paths in plain text (rule 3) and the `file:` hyperlinks cover Claude Code and Codex without it.
+    The paths in plain text (rule 5) and the `file:` hyperlinks cover Claude Code and Codex without it.
 
 ### Keyboard focus and the IME
 

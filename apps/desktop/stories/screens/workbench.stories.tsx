@@ -34,7 +34,7 @@ import { sampleUpdates } from '../../fixtures/updates'
 import {
   defaultTerminalProfile,
   externalTerminals,
-  fileLinkTerminal,
+  linkTerminal,
   lateSizeTerminal,
   launchedTerminal,
   windowsTerminal,
@@ -1034,17 +1034,24 @@ export const Terminal: Story = {
 }
 
 /**
- * A terminal whose program names files of the workspace, on an engine with
- * absolute paths: Command+click on macOS, or Ctrl+click elsewhere, opens a
- * file at its line, shows a folder in the Explorer, and tells in the status
- * bar why a file outside the open folders does not open.
+ * A terminal whose program names files of the workspace and web addresses,
+ * on an engine with absolute paths: Command+click on macOS, or Ctrl+click
+ * elsewhere, opens a file at its line, shows a folder in the Explorer, tells
+ * in the status bar why a file outside the open folders does not open, and
+ * opens a web address outside the app.
  */
-export const TerminalFileLinks: Story = {
-  args: { repositories: fileRepositories, onOpenSettings: undefined },
+export const TerminalLinks: Story = {
+  args: {
+    repositories: fileRepositories,
+    onOpenSettings: undefined,
+    onOpenLink: (url) => {
+      window.openedLinks = [...(window.openedLinks ?? []), url]
+    },
+  },
   render: function Render(args) {
     const windows = args.platform === 'windows'
     const [files] = useState(() => sampleFiles())
-    const [terminal] = useState(() => fileLinkTerminal(windows))
+    const [terminal] = useState(() => linkTerminal(windows))
     const absolute = useMemo(
       () =>
         args.repositories?.map((repository) => ({
