@@ -27,6 +27,27 @@ private val RELEASE_TAG = Regex("""v[0-9]+\.[0-9]+\.[0-9]+""")
 )
 class NetworkPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
+    fun openLink(invoke: Invoke) {
+        val args = invoke.getArgs()
+        val uri = Uri.parse(args.getString("url"))
+        // Android and the Rust URL parser must agree on the destination.
+        if ((uri.scheme != "http" && uri.scheme != "https") ||
+            uri.scheme != args.getString("scheme") ||
+            uri.host.isNullOrEmpty() || uri.host != args.getString("host") ||
+            uri.userInfo != null
+        ) {
+            invoke.reject("Invalid web link.")
+            return
+        }
+        try {
+            activity.startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
+            invoke.resolve()
+        } catch (_: ActivityNotFoundException) {
+            invoke.reject("No app can open this link.")
+        }
+    }
+
+    @Command
     fun openReleasePage(invoke: Invoke) {
         val args = invoke.getArgs()
         val tag = if (args.isNull("tag")) null else args.getString("tag")

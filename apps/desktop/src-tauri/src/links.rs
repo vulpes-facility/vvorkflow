@@ -23,9 +23,53 @@ pub fn checked(link: &str) -> Result<Url, String> {
     }
 }
 
+/// Android passes only this canonical web URL to the external browser.
+#[cfg(any(target_os = "android", test))]
+pub fn checked_web(link: &str) -> Result<Url, String> {
+    let url = checked(link)?;
+    if !matches!(url.scheme(), "http" | "https")
+        || !link
+            .split_once(':')
+            .is_some_and(|(_, rest)| rest.starts_with("//"))
+    {
+        return Err("Only absolute HTTP and HTTPS links can open.".into());
+    }
+    Ok(url)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::checked;
+    use super::{checked, checked_web};
+
+    #[test]
+    fn android_opens_only_web_links_without_credentials() {
+        for (input, expected) in [
+            ("HTTP://Example.com/a b", "http://example.com/a%20b"),
+            (
+                "https://bücher.example:443/",
+                "https://xn--bcher-kva.example/",
+            ),
+            ("https://[::1]:8080/?a#b", "https://[::1]:8080/?a#b"),
+        ] {
+            assert_eq!(checked_web(input).unwrap().as_str(), expected);
+        }
+        for input in [
+            "intent://example.com",
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "content://example.com",
+            "data:text/plain,hello",
+            "mailto:a@example.com",
+            "https://user:secret@example.com",
+            "https://user@example.com",
+            "//example.com",
+            "https:",
+            "http:example.com",
+            "https://",
+        ] {
+            assert!(checked_web(input).is_err(), "{input}");
+        }
+    }
 
     #[test]
     fn a_web_or_mail_link_opens_as_one_canonical_url() {

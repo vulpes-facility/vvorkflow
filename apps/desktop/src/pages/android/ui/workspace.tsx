@@ -10,6 +10,7 @@ import {
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import {
   listDirectory,
+  openLink,
   type DirectoryEntry,
   type SessionInfo,
 } from '@/shared/api'
@@ -19,6 +20,7 @@ import type { Checkout, Opened } from '../api/workspace'
 import { useSystemBack } from '../model/back'
 import { sameFile, type FileRef } from '../model/drafts'
 import { Failure, IconAction, Note, Row, Section, TopBar } from './controls'
+import { ExternalLinkSheet } from './external-link-sheet'
 import { FileEditor } from './file-editor'
 import { Shell, Terminals } from './terminals'
 
@@ -51,6 +53,7 @@ export function Workspace({
   const [folder, setFolder] = useState<
     { tree: Checkout; path: string } | undefined
   >(() => (trees.length === 1 ? { tree: trees[0], path: '' } : undefined))
+  const [link, setLink] = useState<string>()
   const [file, setFile] = useState<FileRef>()
   const [terminal, setTerminal] = useState(false)
   const [session, setSession] = useState<SessionInfo>()
@@ -109,6 +112,10 @@ export function Workspace({
     [hub, cache, workspace.key],
   )
   async function back() {
+    if (link) {
+      setLink(undefined)
+      return
+    }
     if (busy) return
     if (session) {
       setSession(undefined)
@@ -155,6 +162,13 @@ export function Workspace({
   const atTop = !folder || (trees.length === 1 && !path)
   return (
     <>
+      {link && (
+        <ExternalLinkSheet
+          url={link}
+          onOpen={openLink}
+          onClose={() => setLink(undefined)}
+        />
+      )}
       {failure && (
         <Failure
           error={failure}
@@ -185,6 +199,13 @@ export function Workspace({
         <FileEditor
           key={JSON.stringify(file)}
           file={file}
+          confirmLink={setLink}
+          openFile={(target) => {
+            if (busy) return
+            void drafts.flush().catch(() => {})
+            if (folder) setFolder({ ...folder, path: parent(target) })
+            setFile({ worktree: file.worktree, path: target })
+          }}
           book={drafts}
           readOnly={!canWrite}
           watch={watch}

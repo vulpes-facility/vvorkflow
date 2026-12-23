@@ -1,4 +1,5 @@
 mod drafts;
+mod links;
 mod stream;
 
 #[cfg(not(target_os = "android"))]

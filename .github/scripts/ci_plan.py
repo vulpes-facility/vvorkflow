@@ -30,7 +30,7 @@ ANDROID = [
         "src/app/android.tsx", "src/app/styles/**", "src/pages/android/**", "src/shared/**",
         "src-tauri/build.rs", "src-tauri/Cargo.toml", "src-tauri/tauri.conf.json",
         "src-tauri/tauri.android.conf.json", "src-tauri/capabilities/android.json",
-        "src-tauri/icons/**",
+        "src-tauri/icons/**", "src-tauri/src/links.rs",
         *(f"src-tauri/src/{name}.rs"
           for name in ("lib", "android", "pc", "drafts", "stream", "release_page")),
         "src-tauri/gen/android/**", "e2e-app/android.test.ts", "e2e-app/webdriver.ts",

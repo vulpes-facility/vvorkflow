@@ -3,9 +3,6 @@ import type { Text } from '@codemirror/state'
 import { createContext } from 'react'
 import type { TabParams } from './workspace-tabs'
 
-export const isMarkdown = (path: string) =>
-  /\.(md|markdown|mdown|mkd|mkdn)$/i.test(path)
-
 /**
  * The text of the open Markdown files, as their editors show it, for their
  * previews: the immutable document, with no copy of the text at each key.

@@ -30,6 +30,21 @@ impl Network {
 }
 
 #[tauri::command]
+async fn open_link(network: State<'_, Network>, url: String) -> Result<(), String> {
+    let url = crate::links::checked_web(&url)?;
+    let args = serde_json::json!({
+        "url": url.as_str(),
+        "scheme": url.scheme(),
+        "host": url.host_str(),
+    });
+    network
+        .0
+        .run_mobile_plugin_async::<()>("openLink", args)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn open_release_page(network: State<'_, Network>, tag: Option<String>) -> Result<(), String> {
     let tag = crate::release_page::checked_tag(tag.as_deref())?;
     network
@@ -141,6 +156,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             open_release_page,
+            open_link,
             pc_list,
             pc_pair,
             pc_decide,

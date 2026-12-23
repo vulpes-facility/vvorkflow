@@ -1,3 +1,9 @@
+import {
+  localImagePaths,
+  pathInWorktree,
+  MarkdownPreview,
+  useMarkdown,
+} from '@/shared/markdown'
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { FileX } from 'lucide-react'
 import { ChangesContext } from '../../model/changes'
@@ -13,11 +19,8 @@ import {
 import { useSettledValue } from '@/shared/lib'
 import { EmptyState } from '@/shared/ui'
 import type { FileSource } from '../../model/files'
-import { localImagePaths, pathInWorktree } from '../../model/markdown-urls'
 import { mediaKind } from '../../model/media'
 import { useViewer } from './use-viewer'
-import { MarkdownPreview } from '../markdown-preview/markdown-preview'
-import { useMarkdown } from '../markdown-preview/use-markdown'
 
 const idle = () => () => {}
 

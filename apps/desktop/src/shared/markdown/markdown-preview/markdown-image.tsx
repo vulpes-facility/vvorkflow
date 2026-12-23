@@ -1,6 +1,6 @@
 import { ImageOff } from 'lucide-react'
 import { useState } from 'react'
-import { classifyImageSource } from '../../model/markdown-urls'
+import { classifyImageSource } from '../markdown-urls'
 import { usePreview } from './preview-context'
 
 /**
@@ -11,7 +11,7 @@ import { usePreview } from './preview-context'
  * and the host (or the path, or the scheme) as data.
  */
 export function MarkdownImage({ src, alt }: { src?: string; alt?: string }) {
-  const { remoteImages, resolveImage } = usePreview()
+  const { touch, remoteImages, resolveImage } = usePreview()
   // The URL that failed, so that a new URL gets a new try.
   const [failedUrl, setFailedUrl] = useState<string>()
   if (!src) return null
@@ -23,6 +23,7 @@ export function MarkdownImage({ src, alt }: { src?: string; alt?: string }) {
     label = source.host
     if (remoteImages) url = source.url
   } else if (source.kind === 'local') {
+    if (touch) return <span>{alt || source.path}</span>
     label = source.path
     url = resolveImage?.(source.path)
   } else {
