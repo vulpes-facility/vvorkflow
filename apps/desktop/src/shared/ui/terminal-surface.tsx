@@ -4,7 +4,7 @@ import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { Terminal, type ITheme } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import type { TerminalSession, TerminalSink } from '@/shared/api'
 import {
   isWindowsPath,
@@ -14,6 +14,7 @@ import {
 } from '@/shared/lib'
 import { Button } from './button'
 import { bridgeHangulComposition } from './hangul-composition'
+import { terminalFind, type TerminalFind } from './terminal-find'
 import { holdKeyUps, windowsKeys } from './terminal-keyboard'
 import {
   fileUrlTarget,
@@ -86,6 +87,13 @@ export interface TerminalSurfaceProps {
    * (OSC 8) or a path in its output. Without it, neither is a link.
    */
   fileLinks?: FileLinkActions
+  /**
+   * Gets the find of the terminal after the terminal opens, and undefined
+   * when the terminal closes. Without it, the terminal has no find.
+   */
+  onFind?: (find: TerminalFind | undefined) => void
+  /** The content over the terminal, such as its find bar. */
+  children?: ReactNode
 }
 
 /**
@@ -108,6 +116,8 @@ export function TerminalSurface({
   cursorStyle = 'block',
   onOpenLink,
   fileLinks,
+  onFind,
+  children,
 }: TerminalSurfaceProps) {
   const [problem, setProblem] = useState<string>()
   const host = useRef<HTMLDivElement>(null)
@@ -163,6 +173,10 @@ export function TerminalSurface({
   const files = useRef(fileLinks)
   useEffect(() => {
     files.current = fileLinks
+  })
+  const findChange = useRef(onFind)
+  useEffect(() => {
+    findChange.current = onFind
   })
 
   useEffect(() => {
@@ -241,10 +255,13 @@ export function TerminalSurface({
       }),
     )
 
+    const find = findChange.current && terminalFind(terminal)
+
     const bindings = new AbortController()
     // The scheme changes the class of the root, so follow it.
     const scheme = new MutationObserver(() => {
       terminal.options.theme = terminalTheme()
+      find?.refresh()
     })
     scheme.observe(document.documentElement, { attributeFilter: ['class'] })
 
@@ -445,6 +462,7 @@ export function TerminalSurface({
       opened = true
       attached.disconnect()
       terminal.open(element)
+      if (find) findChange.current?.(find)
       // A paused terminal must let Tab reach the resume button.
       element.addEventListener('keydown', tabWhilePaused, true)
       loadRenderer()
@@ -538,6 +556,10 @@ export function TerminalSurface({
       attached.disconnect()
       user?.dispose()
       focusMode.dispose()
+      if (find) {
+        find.dispose()
+        findChange.current?.(undefined)
+      }
       links.dispose()
       input.dispose()
       binary.dispose()
@@ -555,6 +577,7 @@ export function TerminalSurface({
       className="relative h-full min-h-0 bg-terminal py-1 pl-3 font-mono"
     >
       <div ref={host} className="h-full" />
+      {children}
       {problem && (
         <div className="absolute inset-x-0 bottom-0 z-10 flex flex-wrap items-center gap-2 bg-chrome p-2 font-sans text-ui text-foreground">
           <span role="alert" className="min-w-0 flex-1">

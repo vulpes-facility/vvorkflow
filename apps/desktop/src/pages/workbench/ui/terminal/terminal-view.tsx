@@ -15,6 +15,7 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
   TerminalSurface,
+  type TerminalFind,
   type TerminalSurfaceProps,
 } from '@/shared/ui'
 import { shortcutOf } from '../../model/shortcuts'
@@ -24,6 +25,7 @@ import {
   type TerminalMenuRequest,
 } from './terminal-bindings'
 import { PasteWarningDialog } from './paste-warning-dialog'
+import { TerminalFindBar } from './terminal-find-bar'
 import { zoomedFontSize, zoomTerminal, type ZoomStep } from '../../model/zoom'
 
 /** The font size of the settings, or of the token when it has none. */
@@ -45,7 +47,10 @@ export function TerminalView({
   platform,
   onZoom,
   ...props
-}: Omit<TerminalSurfaceProps, 'mac' | 'webgl' | 'description' | 'bindInput'> & {
+}: Omit<
+  TerminalSurfaceProps,
+  'mac' | 'webgl' | 'description' | 'bindInput' | 'onFind' | 'children'
+> & {
   platform: Platform
   /** Gets the zoom of the terminal after each change, or none at the setting. */
   onZoom?: (zoom: TerminalZoom | undefined) => void
@@ -72,6 +77,18 @@ export function TerminalView({
     )
   }, [delta, fontSize, reset])
   useEffect(() => () => zoomChange.current?.(undefined), [])
+  // The find of the terminal, and a new number for each request to open
+  // its bar, or 0 while the bar is closed.
+  const [find, setFind] = useState<TerminalFind>()
+  const [findAsk, setFindAsk] = useState(0)
+  const openFind = useCallback(() => setFindAsk((ask) => ask + 1), [])
+  // The bar gives the focus back to the terminal before it leaves, so that
+  // the IME of WebView2 follows the input of the terminal.
+  const closeFind = () => {
+    find?.clear()
+    find?.focus()
+    setFindAsk(0)
+  }
   const trigger = useRef<HTMLDivElement>(null)
   const [menu, setMenu] = useState<TerminalMenuRequest>()
   const focusMenu = useCallback(
@@ -108,8 +125,9 @@ export function TerminalView({
             )
           }),
         zoom,
+        openFind,
       ),
-    [platform, close, zoom],
+    [platform, close, zoom, openFind],
   )
   useLayoutEffect(() => {
     if (!menu) return
@@ -132,7 +150,17 @@ export function TerminalView({
         webgl={mac || platform === 'windows'}
         bindInput={bindInput}
         description={`The terminal takes the Tab and F6 keys. Press ${formatShortcut(shortcutOf('show-explorer', platform) ?? '', platform)} to move the focus to the Explorer.`}
-      />
+        onFind={setFind}
+      >
+        {find && findAsk > 0 && (
+          <TerminalFindBar
+            find={find}
+            platform={platform}
+            ask={findAsk}
+            onClose={closeFind}
+          />
+        )}
+      </TerminalSurface>
       {menu && (
         <ContextMenu
           onOpenChangeComplete={(open) => {
@@ -142,7 +170,11 @@ export function TerminalView({
           <ContextMenuTrigger hidden ref={trigger} />
           <ContextMenuContent
             ref={focusMenu}
-            finalFocus={() => menu.target}
+            // Find gives the focus to its bar, which keeps it.
+            finalFocus={() =>
+              !document.activeElement?.closest('[data-terminal-find]') &&
+              menu.target
+            }
             // WebView2 sends another contextmenu to the popup on Menu keyup.
             onContextMenu={(event) => event.preventDefault()}
           >
@@ -162,6 +194,17 @@ export function TerminalView({
             <ContextMenuItem onClick={menu.selectAll}>
               Select all
             </ContextMenuItem>
+            {menu.find && (
+              <>
+                <ContextMenuSeparator />
+                <ContextMenuItem onClick={menu.find}>
+                  <span className="flex-1">Find</span>
+                  <span aria-hidden className="text-xs text-muted-foreground">
+                    {formatShortcut(modifier + '+f', platform)}
+                  </span>
+                </ContextMenuItem>
+              </>
+            )}
           </ContextMenuContent>
         </ContextMenu>
       )}

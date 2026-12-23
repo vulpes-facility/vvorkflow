@@ -37,7 +37,7 @@ describe('terminalKeyTarget', () => {
 
   it('gives the Ctrl+Shift letters to the workbench, and copies on Ctrl+Shift+C', () => {
     const shifted = { ctrlKey: true, shiftKey: true }
-    expect(terminalKeyTarget(key('F', shifted), 'windows')).toBe('workbench')
+    expect(terminalKeyTarget(key('E', shifted), 'windows')).toBe('workbench')
     expect(terminalKeyTarget(key('C', shifted), 'windows')).toBe('copy')
     expect(
       terminalKeyTarget(key('F', { ...shifted, altKey: true }), 'windows'),
@@ -50,6 +50,26 @@ describe('terminalKeyTarget', () => {
     }
     // Ctrl+Shift+= of a US layout gives +, a zoom key of the terminal.
     expect(terminalKeyTarget(key('+', shifted), 'windows')).toBe('workbench')
+  })
+
+  it('opens the find of the terminal on Ctrl+Shift+F on Windows and Linux, and gives Ctrl+F to the program', () => {
+    const shifted = { ctrlKey: true, shiftKey: true }
+    for (const platform of ['windows', 'linux'] as const) {
+      expect(terminalKeyTarget(key('F', shifted), platform)).toBe('find')
+      // Korean 2-set prints ㄹ on the position of F.
+      expect(
+        terminalKeyTarget({ ...key('ㄹ', shifted), code: 'KeyF' }, platform),
+      ).toBe('find')
+      expect(terminalKeyTarget(key('f', { ctrlKey: true }), platform)).toBe(
+        'terminal',
+      )
+    }
+    // On macOS, Command+F is the key of the window, and Ctrl stays with the
+    // program.
+    expect(terminalKeyTarget(key('F', shifted), 'macos')).toBe('terminal')
+    expect(terminalKeyTarget(key('f', { metaKey: true }), 'macos')).toBe(
+      'workbench',
+    )
   })
 
   it('gives Ctrl+Shift with a digit to the workbench on Windows and Linux, by the position of the digit', () => {

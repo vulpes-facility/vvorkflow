@@ -66,6 +66,10 @@ export function terminalKeyTarget(event: KeyPress, platform: Platform) {
       if (key === 'escape') return 'clear'
     }
   }
+  // Ctrl+Shift+F opens the find of the terminal, as in Windows Terminal and
+  // GNOME Terminal, and Ctrl+F stays with the program
+  // (docs/architecture/terminals.md, "Find").
+  if (ctrlKey && shiftKey && key === 'f') return 'find'
   // Ctrl+Shift with a digit is no key of a program in a standard terminal;
   // Windows Terminal keeps it for its tabs too. The layout does not change
   // the digit, which the position gives.

@@ -35,6 +35,7 @@ import {
   defaultTerminalProfile,
   externalTerminals,
   fileLinkTerminal,
+  findTerminal,
   lateSizeTerminal,
   launchedTerminal,
   windowsTerminal,
@@ -1068,6 +1069,14 @@ export const TerminalFileLinks: Story = {
       />
     )
   },
+}
+
+/**
+ * A terminal after a long test run, whose find bar opens on Command+F on
+ * macOS and on Ctrl+Shift+F on Windows and Linux.
+ */
+export const TerminalFind: Story = {
+  args: { repositories, expandedPaths, terminals: [findTerminal] },
 }
 
 /**

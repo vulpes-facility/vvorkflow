@@ -174,6 +174,7 @@ import { parseTabs, tabOf, type WorkspaceTabs } from '../model/workspace-tabs'
 import type { Reveal } from './editor/reveal'
 import type { TerminalZoom } from './terminal/terminal-view'
 import { zoomEvent, type ZoomStep } from '../model/zoom'
+import { terminalFindEvent } from '../model/terminal-find'
 const sideBarId = 'workbench-side-bar'
 
 /** The content of each panel kind of the editor area. */
@@ -884,9 +885,15 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     ...(platform === 'macos'
       ? command('close-window', closeWindow)
       : command('exit', closeWindow)),
+    // Find in a terminal tab opens the find of its terminal
+    // (docs/architecture/terminals.md, "Find").
     ...command(
       'find',
-      code || instruction ? inEditor(openSearchPanel) : undefined,
+      code || instruction
+        ? inEditor(openSearchPanel)
+        : active?.kind === 'terminal' && activePanel
+          ? () => findInTerminal(activePanel)
+          : undefined,
     ),
     ...command('replace', code ? inEditor(openReplacePanel) : undefined),
     ...command(
@@ -2045,6 +2052,13 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       </JournalContext.Provider>
     </PageProps.Provider>
   )
+}
+
+/** Opens the find of the terminal of a tab. */
+function findInTerminal(panel: IDockviewPanel) {
+  panel.view.content.element
+    .querySelector('[data-terminal]')
+    ?.dispatchEvent(new CustomEvent(terminalFindEvent))
 }
 
 /** A zoom step for the terminal with the focus, when the command runs. */
