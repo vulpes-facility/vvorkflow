@@ -1,12 +1,44 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
+import { useState } from 'react'
 import { fn } from 'storybook/test'
-import { AndroidApp, AndroidTerminal } from '../../src/pages/android'
+import {
+  AndroidApp,
+  AndroidTerminal,
+  ExternalLinkSheet,
+} from '../../src/pages/android'
+import {
+  openLink,
+  type SessionInfo,
+  type TerminalSession,
+} from '../../src/shared/api'
 import {
   phoneIPC,
   phoneSession,
   phoneTerminal,
   phoneWindowsSession,
 } from '../../fixtures/android'
+
+/** A terminal of the PC, whose web addresses open after the app asks. */
+function PhoneTerminal(props: { session: TerminalSession; info: SessionInfo }) {
+  const [link, setLink] = useState<string>()
+  return (
+    <>
+      {link && (
+        <ExternalLinkSheet
+          url={link}
+          onOpen={openLink}
+          onClose={() => setLink(undefined)}
+        />
+      )}
+      <AndroidTerminal
+        {...props}
+        back={fn()}
+        offline={false}
+        confirmLink={setLink}
+      />
+    </>
+  )
+}
 
 const meta = {
   title: 'Screens/Android',
@@ -147,23 +179,14 @@ export const ReadOnly: Story = {
   globals: { colorScheme: 'light' },
 }
 export const Terminal: Story = {
-  render: () => (
-    <AndroidTerminal
-      session={phoneSession}
-      info={phoneTerminal}
-      back={fn()}
-      offline={false}
-    />
-  ),
+  render: () => <PhoneTerminal session={phoneSession} info={phoneTerminal} />,
 }
 /** A terminal of a PC on Windows, whose shell asks for win32 input records. */
 export const TerminalWindows: Story = {
   render: () => (
-    <AndroidTerminal
+    <PhoneTerminal
       session={phoneWindowsSession}
       info={{ ...phoneTerminal, folder: 'C:\\Users\\alex\\atlas-api' }}
-      back={fn()}
-      offline={false}
     />
   ),
 }

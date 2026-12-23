@@ -225,6 +225,10 @@ It has no rule for one program, such as Claude Code or Codex.
     Each child process gets the variable, and the `supports-hyperlinks` package then writes OSC 8 also when its output is not a terminal.\
     So the commands that an agent runs with captured output, and the output that goes into a file, would get escape sequences.\
     The paths in plain text (rule 5) and the `file:` hyperlinks cover Claude Code and Codex without it.
+14. A touch screen has no modifier key, so a page can let a tap of a finger on a web address in plain text open it, as the [Android app](android.md#terminals-and-recovery) does.\
+    A tap ends in less than 700 ms and moves less than 30 px each way, as a tap of xterm.js, so a scroll and a long press open nothing.\
+    The press on the address makes no mouse events, so the terminal does not take the focus for it, and a touch on other text does not change.\
+    The desktop keeps the modifier of rule 1 also on a touch screen.
 
 ### Keyboard focus and the IME
 

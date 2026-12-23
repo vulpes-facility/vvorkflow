@@ -324,6 +324,95 @@ export function linkWebAddresses(
 }
 
 /**
+ * The URL of the web address on a cell of the terminal: the cell of the
+ * column `x` on the buffer row `y`, both from 1. A wide character covers
+ * both of its cells.
+ */
+export function webLinkAt(
+  terminal: Pick<Terminal, 'buffer'>,
+  x: number,
+  y: number,
+): string | undefined {
+  const { text, cells } = lineAt(terminal, y)
+  return findWebLinks(text).find(({ start, end }) =>
+    cells
+      .slice(start, end)
+      .some((cell) => cell.y === y && cell.x <= x && x < cell.x + cell.width),
+  )?.url
+}
+
+/**
+ * The cell of the terminal under a point of the window: its column and its
+ * buffer row, both from 1, or none outside the screen of the terminal.
+ */
+function cellAt(terminal: Terminal, clientX: number, clientY: number) {
+  const screen = terminal.element?.querySelector('.xterm-screen')
+  if (!screen) return
+  const box = screen.getBoundingClientRect()
+  const column = Math.floor(((clientX - box.left) / box.width) * terminal.cols)
+  const row = Math.floor(((clientY - box.top) / box.height) * terminal.rows)
+  if (column < 0 || column >= terminal.cols || row < 0 || row >= terminal.rows)
+    return
+  return { x: column + 1, y: terminal.buffer.active.viewportY + row + 1 }
+}
+
+/**
+ * Makes a tap of a finger on a web address in the output give its URL to
+ * the function of `opener` (docs/architecture/terminals.md, "Links"): a
+ * touch screen has no modifier key for a click. A tap is as the tap of
+ * xterm.js: it ends in 700 ms and moves less than 30 px each way, so a
+ * scroll and a long press are no taps. A press on a web address makes no
+ * mouse events, so the terminal does not take the focus for it, and a press
+ * on other text stays as it is. Without that function, a tap does nothing.
+ */
+export function tapWebLinks(
+  terminal: Terminal,
+  element: HTMLElement,
+  opener: () => ((url: string) => void) | undefined,
+  signal: AbortSignal,
+) {
+  let tap: { id: number; x: number; y: number; time: number } | undefined
+  const linkAt = (x: number, y: number) => {
+    const cell = cellAt(terminal, x, y)
+    return cell && webLinkAt(terminal, cell.x, cell.y)
+  }
+  const listen = <K extends keyof HTMLElementEventMap>(
+    type: K,
+    listener: (event: HTMLElementEventMap[K]) => void,
+  ) => element.addEventListener(type, listener, { capture: true, signal })
+  listen('pointerdown', (event) => {
+    tap = undefined
+    if (event.pointerType !== 'touch' || !event.isPrimary || !opener()) return
+    if (!linkAt(event.clientX, event.clientY)) return
+    event.preventDefault()
+    tap = {
+      id: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      time: event.timeStamp,
+    }
+  })
+  listen('pointermove', (event) => {
+    if (
+      tap?.id === event.pointerId &&
+      (Math.abs(event.clientX - tap.x) >= 30 ||
+        Math.abs(event.clientY - tap.y) >= 30)
+    )
+      tap = undefined
+  })
+  listen('pointercancel', () => (tap = undefined))
+  listen('pointerup', (event) => {
+    const start = tap
+    tap = undefined
+    if (start?.id !== event.pointerId || event.timeStamp - start.time >= 700)
+      return
+    const url = linkAt(start.x, start.y)
+    const open = opener()
+    if (url && open) open(url)
+  })
+}
+
+/**
  * Makes the files that the program names links of the terminal
  * (docs/architecture/terminals.md, "Links"): each reference in the
  * output that `actions` accepts, relative to the current folder, which
