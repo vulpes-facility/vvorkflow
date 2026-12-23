@@ -551,6 +551,7 @@ export function TerminalSurface({
   return (
     <div
       data-terminal
+      data-drop-zone="terminal"
       className="relative h-full min-h-0 bg-terminal py-1 pl-3 font-mono"
     >
       <div ref={host} className="h-full" />

@@ -435,6 +435,25 @@ export const Files: Story = {
 }
 
 /**
+ * Files that the user drags from the system over the editor area: the
+ * highlight of the zone, with the action of the drop, covers the layout and
+ * never moves it. The screen capture sends the drag (`window.dragFiles`).
+ */
+export const FileDrop: Story = { ...Files }
+
+/** The same drag in the light theme. */
+export const FileDropLight: Story = {
+  ...Files,
+  globals: { colorScheme: 'light' },
+}
+
+/** The drag over a folder of the Explorer, which copies into it. */
+export const FileDropRow: Story = { ...Files }
+
+/** The question before the copy of a drop into a folder of the Explorer. */
+export const FileDropCopy: Story = { ...Files }
+
+/**
  * The Search view with the matches of a query, which the screen capture
  * types, in the sample files.
  */

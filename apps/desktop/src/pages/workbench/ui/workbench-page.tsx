@@ -56,6 +56,7 @@ import {
 import { ActivityAction, ActivityBar } from './activity-bar/activity-bar'
 import { EditMenu } from './edit-menu'
 import { EditorArea } from './editor-area/editor-area'
+import { FileDrop } from './file-drop/file-drop'
 import {
   BrowserPanel,
   FilePanel,
@@ -127,6 +128,7 @@ import {
   firstNotice,
   PanelNotices,
   PanelNoticesContext,
+  type Notice,
 } from '../model/notices'
 import { MenuBar } from './title-bar/menu-bar'
 import { TitleBar } from './title-bar/title-bar'
@@ -208,6 +210,8 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   const journal = props.journal ?? ownJournal
   const [backupError, setBackupError] = useState<string>()
   const [actionError, setActionError] = useState<string>()
+  // The result of the last drop of files from the system.
+  const [dropNotice, setDropNotice] = useState<Notice>()
   // The last action of an agent, until the user shows or dismisses its tab.
   const [agentNotice, setAgentNotice] = useState<{
     message: string
@@ -227,6 +231,17 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     props.onOpenFolder && afterConfirm(guard, props.onOpenFolder)
   const onOpenWorkspace =
     props.onOpenWorkspace && afterConfirm(guard, props.onOpenWorkspace)
+  // A dropped folder opens as Open folder does, and with no workspace an
+  // added folder opens too: each one after the question for the edits.
+  const onOpenPath = props.onOpenPath && afterConfirm(guard, props.onOpenPath)
+  const addFolder = props.onAddFolder
+  const onAddFolder =
+    addFolder &&
+    (props.workspace
+      ? addFolder
+      : async (folder: string) => {
+          if (await guard.confirmAll()) await addFolder(folder)
+        })
   // The Welcome tab reads these two, so they keep their identity from one
   // render of the page to the next.
   const onOpenProject = useMemo(
@@ -522,6 +537,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
           level: 'action',
           dismiss: () => setActionError(undefined),
         },
+    dropNotice,
     agentNotice && {
       message: agentNotice.message,
       tone: 'info',
@@ -1586,6 +1602,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       title={activeView.label}
       actions={sideBarActions}
       contentFocusable={contentFocusable}
+      dropZone={view === 'explorer' ? 'explorer' : undefined}
       onWidth={(width) =>
         sideBarPanel.current?.resize(
           {
@@ -1609,6 +1626,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       title={activeView.label}
       actions={sideBarActions}
       contentFocusable={contentFocusable}
+      dropZone={view === 'explorer' ? 'explorer' : undefined}
     >
       {sideBarContent}
     </SideBar>
@@ -1946,6 +1964,37 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                     request={closeRequest}
                     onDone={() => setCloseRequest(undefined)}
                   />
+                  {props.fileDrops && (
+                    <FileDrop
+                      source={props.fileDrops}
+                      context={{
+                        local,
+                        worktrees,
+                        workspace: workspace !== undefined,
+                        windows: platform === 'windows',
+                      }}
+                      onOpenFiles={(files, at) =>
+                        openTab((api) => {
+                          // The files open in the group under the drop.
+                          api.groups
+                            .find((group) => group.element.contains(at))
+                            ?.api.setActive()
+                          for (const { worktree, path } of files)
+                            openFileTab(api, worktree, path, { preview: false })
+                        })
+                      }
+                      onOpenFolder={onOpenPath}
+                      onAddFolder={onAddFolder}
+                      onCopied={(worktree) =>
+                        void queryCache.invalidateQueries({
+                          predicate: ({ queryKey }) =>
+                            queryKey[0] === 'explorer' &&
+                            queryKey[3] === worktree,
+                        })
+                      }
+                      onNotice={setDropNotice}
+                    />
+                  )}
                 </EditorDocuments.Provider>
               </TabActions.Provider>
             </PanelNoticesContext.Provider>

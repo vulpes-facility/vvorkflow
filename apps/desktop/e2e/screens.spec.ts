@@ -69,6 +69,10 @@ const screens = [
   'screens-workbench--pinned-tabs-reflow-320',
   'screens-workbench--split-file',
   'screens-workbench--split-file-light',
+  'screens-workbench--file-drop',
+  'screens-workbench--file-drop-light',
+  'screens-workbench--file-drop-row',
+  'screens-workbench--file-drop-copy',
   'screens-workbench--macos-dark',
   'screens-workbench--macos-light',
   'screens-workbench--macos-full-screen',
@@ -677,6 +681,43 @@ for (const id of screens) {
           ),
         )
       }
+    }
+    if (id.startsWith('screens-workbench--file-drop')) {
+      const onRow = id.endsWith('-row') || id.endsWith('-copy')
+      const target = onRow
+        ? page.getByRole('treeitem', { name: /^apps\b/ })
+        : page.getByRole('main', { name: 'Editor' })
+      const box = (await target.boundingBox())!
+      await page.evaluate(
+        ({ x, y, paths, drop }) => {
+          const drag = (
+            window as unknown as { dragFiles: (drag: object) => void }
+          ).dragFiles
+          drag({ type: 'enter', paths, x, y })
+          if (drop) drag({ type: 'drop', paths, x, y })
+        },
+        {
+          x: box.x + box.width / 2,
+          y: box.y + box.height / 2,
+          paths: onRow
+            ? ['/home/kim/notes.txt']
+            : ['~/code/vvorkflow.terminal-tabs/README.md'],
+          drop: id.endsWith('-copy'),
+        },
+      )
+      if (id.endsWith('-copy'))
+        await page
+          .getByRole('dialog', { name: 'Copy 1 item into apps?' })
+          .waitFor()
+      else
+        await page
+          .getByText(onRow ? 'Copy into apps' : 'Open file', { exact: true })
+          .waitFor()
+      await page.evaluate(() =>
+        Promise.allSettled(
+          document.getAnimations().map((animation) => animation.finished),
+        ),
+      )
     }
     if (id.startsWith('screens-workbench--pinned-tabs')) {
       await page.getByRole('tab', { name: 'README.md, pinned' }).waitFor()

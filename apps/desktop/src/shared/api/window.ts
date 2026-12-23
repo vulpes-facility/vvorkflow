@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
+import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 
 // Linux has two independent selections. The browser exposes only CLIPBOARD.
@@ -137,4 +138,71 @@ export function currentWindowControls(): WindowControls | undefined {
     watchFullscreen: (listener) =>
       watchState(window, () => window.isFullscreen(), listener),
   }
+}
+
+/** A drag of files from the system over this window, in CSS pixels of the page. */
+export type SystemFileDrag =
+  | { type: 'enter'; paths: string[]; x: number; y: number }
+  | { type: 'over'; x: number; y: number }
+  | { type: 'drop'; paths: string[]; x: number; y: number }
+  | { type: 'leave' }
+
+/**
+ * Calls `listener` with each drag of files from the system over the webview
+ * of this window. The drop handler of Tauri gives each position in physical
+ * pixels from the corner of the webview, so it becomes a position of the
+ * page with the device pixel ratio, which holds the zoom of the page.
+ *
+ * @returns The end of the calls, also before the listener is ready.
+ */
+export function watchFileDrop(
+  listener: (drag: SystemFileDrag) => void,
+): () => void {
+  let ended = false
+  let stop: (() => void) | undefined
+  void getCurrentWebview()
+    .onDragDropEvent(({ payload }) => {
+      if (ended) return
+      if (payload.type === 'leave') return listener({ type: 'leave' })
+      const ratio = window.devicePixelRatio || 1
+      const x = payload.position.x / ratio
+      const y = payload.position.y / ratio
+      listener(
+        payload.type === 'over'
+          ? { type: 'over', x, y }
+          : { type: payload.type, paths: payload.paths, x, y },
+      )
+    })
+    .then((unlisten) => {
+      if (ended) unlisten()
+      else stop = unlisten
+    })
+  return () => {
+    ended = true
+    stop?.()
+  }
+}
+
+/** A dropped path, its real path, and its kind, from the app core. */
+export interface DroppedPath {
+  path: string
+  real: string
+  kind: 'file' | 'folder'
+}
+
+/** The real path and the kind of each dropped path. */
+export function inspectDroppedPaths(paths: string[]) {
+  return invoke<DroppedPath[]>('inspect_dropped_paths', { paths })
+}
+
+/**
+ * Copies dropped paths into a folder of an open worktree of the local engine
+ * of this window. It copies nothing when a name exists there.
+ */
+export function importDroppedEntries(
+  sources: string[],
+  worktree: string,
+  folder: string,
+) {
+  return invoke<void>('import_dropped_entries', { sources, worktree, folder })
 }
