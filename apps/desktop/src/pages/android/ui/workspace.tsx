@@ -7,6 +7,7 @@ import {
   RefreshCw,
   Search,
   SquareTerminal,
+  TextSearch as SearchText,
 } from 'lucide-react'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import {
@@ -22,9 +23,10 @@ import { useSystemBack } from '../model/back'
 import { sameFile, type FileRef } from '../model/drafts'
 import { Failure, IconAction, Note, Row, Section, TopBar } from './controls'
 import { ExternalLinkSheet } from './external-link-sheet'
-import { FileEditor } from './file-editor'
+import { FileEditor, type Place } from './file-editor'
 import { QuickOpen } from './quick-open'
 import { Shell, Terminals } from './terminals'
+import { TextSearch } from './text-search'
 
 function parent(path: string) {
   return path.split('/').slice(0, -1).join('/')
@@ -56,9 +58,11 @@ export function Workspace({
     { tree: Checkout; path: string } | undefined
   >(() => (trees.length === 1 ? { tree: trees[0], path: '' } : undefined))
   const [link, setLink] = useState<string>()
-  const [file, setFile] = useState<FileRef>()
+  // A file of a search opens at its match.
+  const [file, setFile] = useState<FileRef & { at?: Place }>()
   const [terminal, setTerminal] = useState(false)
   const [finding, setFinding] = useState(false)
+  const [searching, setSearching] = useState(false)
   const [session, setSession] = useState<SessionInfo>()
   const [busy, lock] = useState(false)
   const edits = useSyncExternalStore(drafts.subscribe, drafts.snapshot)
@@ -137,6 +141,10 @@ export function Workspace({
       void drafts.flush().catch(() => {})
       return
     }
+    if (searching) {
+      setSearching(false)
+      return
+    }
     if (folder && path) {
       setFolder({ ...folder, path: parent(path) })
       return
@@ -182,6 +190,21 @@ export function Workspace({
           retry={() => void drafts.flush().catch(() => {})}
         />
       )}
+      {searching && (
+        <TextSearch
+          source={connection.computer.id}
+          title={workspace.name}
+          trees={trees}
+          offline={offline}
+          hidden={!!file}
+          back={() => void back()}
+          open={(worktree, path, at) => {
+            const tree = trees.find((t) => t.worktree === worktree)
+            if (tree) setFolder({ tree, path: parent(path) })
+            setFile({ worktree, path, at })
+          }}
+        />
+      )}
       {terminal && canRun ? (
         session ? (
           <Shell
@@ -220,6 +243,7 @@ export function Workspace({
         <FileEditor
           key={JSON.stringify(file)}
           file={file}
+          reveal={file.at}
           confirmLink={setLink}
           openFile={(target) => {
             if (busy) return
@@ -235,7 +259,7 @@ export function Workspace({
           offline={offline}
           back={() => void back()}
         />
-      ) : (
+      ) : searching ? null : (
         <>
           <TopBar
             title={
@@ -249,6 +273,14 @@ export function Workspace({
                 label="Quick Open"
                 icon={Search}
                 action={() => setFinding(true)}
+                disabled={offline}
+              />
+            )}
+            {trees.length > 0 && (
+              <IconAction
+                label="Search"
+                icon={SearchText}
+                action={() => setSearching(true)}
                 disabled={offline}
               />
             )}
@@ -355,7 +387,7 @@ export function Workspace({
           </div>
         </>
       )}
-      {!session && !file && !finding && (
+      {!session && !file && !finding && !searching && (
         <nav
           aria-label="Workspace"
           className="flex shrink-0 gap-2 border-t border-hairline bg-chrome px-3 py-2"

@@ -243,5 +243,34 @@ describe('the stream of the engine', () => {
     expect(invoke).toHaveBeenLastCalledWith('request', {
       request: { method: 'search.cancel', params: { search: 5 } },
     })
+
+    // An abort stops the search while its next page is on its way, and the
+    // page that the stop answers ends it.
+    invoke.mockReset()
+    let more: (page: unknown) => void = () => {}
+    invoke
+      .mockResolvedValueOnce({
+        search: 6,
+        matches: [found('a.ts')],
+        done: false,
+        truncated: false,
+      })
+      .mockReturnValueOnce(new Promise((resolve) => (more = resolve)))
+      .mockResolvedValueOnce({})
+    const abort = new AbortController()
+    const seen: unknown[] = []
+    const search = (async () => {
+      for await (const page of searchText('/w', 'job', options, abort.signal))
+        seen.push(page)
+    })()
+    await vi.waitFor(() =>
+      expect(methods()).toEqual(['search.text', 'search.more']),
+    )
+    abort.abort()
+    expect(methods()).toEqual(['search.text', 'search.more', 'search.cancel'])
+    more({ search: 6, matches: [], done: true, truncated: true })
+    await search
+    expect(seen).toHaveLength(2)
+    expect(methods()).toEqual(['search.text', 'search.more', 'search.cancel'])
   })
 })

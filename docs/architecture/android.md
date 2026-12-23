@@ -93,8 +93,15 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
   With more than one worktree, one control limits the list to one worktree, and the list of all the worktrees shows the worktree of each file.\
   A new text replaces the list of the text before, which the PC stops.\
   Back closes Quick Open, and a list that comes after Back opens nothing.\
-  The input and the control keep their places, and the state of the list shows in the list.\
-  The app core sends the PC only the requests of these views (`pc_requests.rs`): `search.files`, but not the text search.
+  The input and the control keep their places, and the state of the list shows in the list.
+- **Search** in the top bar of the files finds a text in the files of the workspace, read-only, with the requests and the pages of the Search view of the desktop ([Tools](tools.md#search), rule 1).\
+  It has **Match case**, **Match whole word** and **Use regular expression**, and the worktree control of Quick Open, but no replacement and no filters of files.\
+  The query takes the text of the input after the IME commits it, as in Quick Open, and a search starts 300 ms after the last change, because each new search stops the search before it on the PC.\
+  The matches of each file come under its name as each page comes, and a status of one height tells the state, so the matches do not move.\
+  A press on a match opens the file at the line and the column of the match, in the middle of the editor, without the focus, so the soft keyboard stays closed.\
+  Back from that file goes to the matches as they were, and Back from the matches goes to the files.\
+  A new query, Back and the end of the view stop the search on the PC at once, also while a page is on its way.
+- The app core sends the PC only the requests of these views (`pc_requests.rs`): `search.files`, `search.text`, `search.more` and `search.cancel`, but not `search.replace`.
 - **Save** saves the text that the keyboard has delivered: the press on it takes the focus from the editor, which ends an open IME composition before the click.
 - Keep unsaved text and its base version in a [local backup](workspaces.md#workspace-backups) for the PC and workspace.\
   Start a backup 400 ms after the first edit and request a flush when the app goes into the background.\

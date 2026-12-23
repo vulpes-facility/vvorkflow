@@ -97,6 +97,21 @@ export const QuickOpenWorktrees: Story = {
     await context.canvas.findByRole('combobox', { name: 'Worktree' })
   },
 }
+/** The text search of the workspace, with the matches of two files. */
+export const Search: Story = {
+  play: async (context) => {
+    await Files.play!(context)
+    const { canvas, userEvent } = context
+    await userEvent.click(
+      await canvas.findByRole('button', { name: /^Search$/ }),
+    )
+    await userEvent.type(
+      await canvas.findByRole('searchbox', { name: 'Text to find' }),
+      'RETRY_DELAY_MS',
+    )
+    await canvas.findByText('3 results in 2 files.')
+  },
+}
 export const Markdown: Story = {
   play: async (context) => {
     await Files.play!(context)
@@ -155,6 +170,7 @@ export const ComputersUpdateLandscape: Story = { ...ComputersUpdate }
 export const WorkspacesLandscape: Story = { ...Workspaces }
 export const FilesLandscape: Story = { ...Files }
 export const QuickOpenLandscape: Story = { ...QuickOpen }
+export const SearchLandscape: Story = { ...Search }
 export const MarkdownLandscape: Story = { ...Markdown }
 export const EditorLandscape: Story = { ...Editor }
 export const ReadOnlyLandscape: Story = { ...ReadOnly }

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 
 declare global {
   interface Window {
@@ -15,6 +15,10 @@ declare global {
       searches: string[]
       hold: boolean
       answer: () => void
+      textSearches: string[]
+      holdMore: boolean
+      more: () => void
+      cancels: number[]
       back: () => void
       publish: (answer: string | null) => void
       opened: (string | null)[]
@@ -484,6 +488,167 @@ test('Quick Open asks only for whole Korean syllables, and Back closes it while 
   await page.evaluate(() => window.phoneLink!.answer())
   await expect(page.getByRole('button', { name: 'Quick Open' })).toBeVisible()
   await expect(page.getByRole('textbox', { name: 'worker.ts' })).toHaveCount(0)
+})
+
+// The text search of a workspace (docs/architecture/android.md, "Workspaces
+// and files"): the matches of the files of its worktrees, read-only.
+const searchbox = (page: Page) =>
+  page.getByRole('searchbox', { name: 'Text to find' })
+async function openSearch(page: Page) {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(files)
+  await page.getByRole('button', { name: 'Search', exact: true }).click()
+  await expect(searchbox(page)).toBeFocused()
+}
+
+test('Search finds a text page by page, opens a match at its line, and Back goes to the matches', async ({
+  page,
+}) => {
+  await openSearch(page)
+  await searchbox(page).fill('RETRY_DELAY_MS')
+  const status = page.getByRole('status')
+  await expect(status).toHaveText('3 results in 2 files.')
+  const results = page.getByRole('list', { name: 'Results' })
+  // Each file of a page comes under its name, in the order of the engine.
+  await expect(results.locator('li > span.font-medium')).toHaveText([
+    '한국어-안내.md',
+    'job-queue.ts',
+  ])
+  expect(await page.evaluate(() => window.phoneLink!.textSearches)).toEqual([
+    'RETRY_DELAY_MS',
+  ])
+  const line14 = results.getByRole('button', {
+    name: /^job-queue\.ts, line 14\b/,
+  })
+  await expect(line14).toContainText(
+    'const RETRY_DELAY_MS = 250 // doubled on each attempt',
+  )
+  await expect(line14.locator('mark')).toHaveText('RETRY_DELAY_MS')
+
+  // The match opens at its line, which the editor shows in the middle.
+  await results
+    .getByRole('button', { name: /^job-queue\.ts, line 66\b/ })
+    .click()
+  const editor = page.getByRole('textbox', { name: 'job-queue.ts' })
+  await expect(editor).toBeVisible()
+  const line = page.locator('.cm-line', {
+    hasText: 'await sleep(RETRY_DELAY_MS * 2 ** (job.attempts - 1))',
+  })
+  await expect(line).toBeInViewport()
+  await expect(
+    page.locator('.cm-line', {
+      hasText: "import { EventEmitter } from 'node:events'",
+    }),
+  ).not.toBeInViewport()
+  // The editor takes no focus, so the soft keyboard stays closed.
+  await expect(editor).not.toBeFocused()
+
+  // Back goes to the matches as they were, and then to the files.
+  await page.evaluate(() => window.phoneLink!.back())
+  await expect(status).toHaveText('3 results in 2 files.')
+  await expect(searchbox(page)).toHaveValue('RETRY_DELAY_MS')
+  expect(
+    await page.evaluate(() => window.phoneLink!.textSearches),
+  ).toHaveLength(1)
+  await page.evaluate(() => window.phoneLink!.back())
+  await expect(searchbox(page)).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'src' })).toBeVisible()
+})
+
+test('Search takes the case, whole words and regular expressions, and Clear empties it', async ({
+  page,
+}) => {
+  await openSearch(page)
+  const status = page.getByRole('status')
+  const toggle = (name: string) => page.getByRole('button', { name })
+  await searchbox(page).fill('retry_delay_ms')
+  await expect(status).toHaveText('3 results in 2 files.')
+  await toggle('Match case').click()
+  await expect(toggle('Match case')).toHaveAttribute('aria-pressed', 'true')
+  await expect(status).toHaveText('No results.')
+  await toggle('Match case').click()
+  await expect(status).toHaveText('3 results in 2 files.')
+
+  await searchbox(page).fill('MAX')
+  await expect(status).toHaveText('2 results in 1 file.')
+  await toggle('Match whole word').click()
+  await expect(status).toHaveText('No results.')
+  await toggle('Match whole word').click()
+
+  await toggle('Use regular expression').click()
+  await searchbox(page).fill('MAX_\\w+ \\* 2')
+  await expect(status).toHaveText('No results.')
+  await searchbox(page).fill('RETRY_\\w+ \\* 2')
+  await expect(status).toHaveText('1 result in 1 file.')
+  // The PC refuses an expression that is not valid, with the reason.
+  await searchbox(page).fill('RETRY_(')
+  await expect(
+    page.getByText('The query is not a valid expression: RETRY_('),
+  ).toBeVisible()
+
+  await toggle('Clear').click()
+  await expect(searchbox(page)).toHaveValue('')
+  await expect(status).toHaveText('')
+  await expect(
+    page.getByRole('list', { name: 'Results' }).getByRole('button'),
+  ).toHaveCount(0)
+})
+
+test('Search asks only for whole Korean syllables', async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== 'chromium', 'Android System WebView is Chromium.')
+  await openSearch(page)
+  // CDP gives Chromium the composition, as Android System WebView gets it
+  // from the soft keyboard.
+  const client = await page.context().newCDPSession(page)
+  const compose = (text: string) =>
+    client.send('Input.imeSetComposition', {
+      text,
+      selectionStart: text.length,
+      selectionEnd: text.length,
+    })
+  // The syllables stay open longer than the pause before a search.
+  const pause = () =>
+    page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 400)))
+  for (const step of ['ㄱ', '기', '긷', '기다']) {
+    await compose(step)
+    await pause()
+  }
+  await client.send('Input.insertText', { text: '기다' })
+  await expect(searchbox(page)).toHaveValue('기다')
+  await expect(page.getByRole('status')).toHaveText('1 result in 1 file.')
+  await expect(
+    page.getByRole('button', { name: /^한국어-안내\.md, line 3\b/ }),
+  ).toBeVisible()
+  expect(await page.evaluate(() => window.phoneLink!.textSearches)).toEqual([
+    '기다',
+  ])
+})
+
+test('a new query and Back stop the search on the PC while its page waits', async ({
+  page,
+}) => {
+  await openSearch(page)
+  await page.evaluate(() => (window.phoneLink!.holdMore = true))
+  await searchbox(page).fill('RETRY_DELAY_MS')
+  const results = page.getByRole('list', { name: 'Results' })
+  // The first page shows while the next one waits.
+  await expect(results.getByRole('button')).toHaveCount(1)
+  await expect(page.getByRole('status')).toHaveText('Searching…')
+  const cancels = () => page.evaluate(() => window.phoneLink!.cancels)
+  expect(await cancels()).toEqual([])
+  await searchbox(page).fill('MAX_ATTEMPTS')
+  await expect.poll(cancels).toEqual([1])
+  await expect(
+    results.getByRole('button', { name: /MAX_ATTEMPTS/ }).first(),
+  ).toBeVisible()
+  await searchbox(page).fill('RETRY_DELAY_MS')
+  await expect(results.getByRole('button')).toHaveCount(1)
+  await page.evaluate(() => window.phoneLink!.back())
+  await expect(searchbox(page)).toHaveCount(0)
+  await expect.poll(cancels).toEqual([1, 3])
 })
 
 const markdown =
