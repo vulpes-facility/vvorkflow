@@ -149,6 +149,7 @@ class AndroidTests(unittest.TestCase):
                      "apps/desktop/tsconfig.app.json", "apps/desktop/src-tauri/icons/icon.png",
                      "apps/desktop/src-tauri/src/links.rs",
                      "apps/desktop/src-tauri/src/release_page.rs",
+                     "apps/desktop/src-tauri/src/pc_requests.rs",
                      "apps/desktop/src-tauri/src/release_check.rs",
                      "crates/vvorkflow-engine/src/session.rs",
                      "crates/vvorkflow-protocol/src/lib.rs", "crates/vvorkflow-server/src/lib.rs",

@@ -1,0 +1,109 @@
+//! The requests that the Android app sends to a PC (docs/architecture/android.md).
+//! The PC checks the permissions of the device again for each request.
+use vvorkflow_protocol::{EngineError, ErrorCode, Request};
+
+/// Lets a request of the Android view go to the PC, or refuses it. A list of
+/// the sessions always tells their ends, so that an ended session leaves the
+/// list without polling.
+pub(crate) fn admit(request: &mut Request) -> Result<(), EngineError> {
+    use Request::*;
+    if let ListSessions(list) = request {
+        list.watch_ends = Some(true);
+    }
+    if let CreateSession(session) = &request
+        && session
+            .profile
+            .as_deref()
+            .is_some_and(|name| name.starts_with("vvorkflow/"))
+    {
+        return Err(EngineError {
+            code: ErrorCode::PermissionDenied,
+            message: "Choose a shell profile on the PC.".into(),
+        });
+    }
+    if !matches!(
+        request,
+        Hello(_)
+            | ListProjects(_)
+            | OpenFolder(_)
+            | ListDirectory(_)
+            | ReadFile(_)
+            | WriteFile(_)
+            | WatchWorktree(_)
+            | UnwatchWorktree(_)
+            | SearchFiles(_)
+            | OpenWorkspace(_)
+            | ListRecentWorkspaces(_)
+            | SaveWorkspaceState(_)
+            | ListProfiles(_)
+            | ListSessions(_)
+            | CreateSession(_)
+            | AttachSession(_)
+            | DetachSession(_)
+            | HideSession(_)
+            | WriteSession(_)
+            | ResizeSession(_)
+            | KillSession(_)
+    ) {
+        return Err(EngineError {
+            code: ErrorCode::PermissionDenied,
+            message: "This action is unavailable on Android.".into(),
+        });
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn request(method: &str, params: serde_json::Value) -> Request {
+        serde_json::from_value(json!({ "method": method, "params": params })).unwrap()
+    }
+
+    #[test]
+    fn quick_open_reaches_the_pc_and_the_text_search_does_not() {
+        let mut files = request(
+            "search.files",
+            json!({ "worktrees": ["/p"], "query": "main" }),
+        );
+        assert!(admit(&mut files).is_ok());
+        for (method, params) in [
+            (
+                "search.text",
+                json!({ "worktree": "/p", "query": "main", "matchCase": false,
+                        "wholeWord": false, "regex": false }),
+            ),
+            ("search.cancel", json!({ "search": 1 })),
+            ("session.clear", json!({ "session": "s" })),
+            ("shutdown", json!({})),
+        ] {
+            let error = admit(&mut request(method, params)).unwrap_err();
+            assert_eq!(error.code, ErrorCode::PermissionDenied, "{method}");
+        }
+    }
+
+    #[test]
+    fn a_session_list_tells_the_ends_and_an_agent_profile_stays_on_the_pc() {
+        let mut list = request("session.list", json!({}));
+        admit(&mut list).unwrap();
+        let Request::ListSessions(list) = list else {
+            unreachable!()
+        };
+        assert_eq!(list.watch_ends, Some(true));
+        let mut agent = request(
+            "session.create",
+            json!({ "columns": 80, "rows": 24, "profile": "vvorkflow/claude" }),
+        );
+        assert_eq!(
+            admit(&mut agent).unwrap_err().message,
+            "Choose a shell profile on the PC."
+        );
+        let mut shell = request(
+            "session.create",
+            json!({ "columns": 80, "rows": 24, "profile": "bash" }),
+        );
+        assert!(admit(&mut shell).is_ok());
+    }
+}
