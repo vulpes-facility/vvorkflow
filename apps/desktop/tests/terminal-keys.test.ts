@@ -246,7 +246,9 @@ describe('the control character of a character', () => {
         'linux',
       )
     expect(digit('1', 'Digit1')).toBe('1')
-    expect(digit('0', 'Digit0')).toBe('0')
+    expect(digit('9', 'Digit9')).toBe('9')
+    // Windows Terminal and GNOME Terminal keep Ctrl+0 for their zoom.
+    expect(digit('0', 'Digit0')).toBeUndefined()
     expect(digit('Unidentified', 'Digit1')).toBeUndefined()
     // Other keys with no control character go on to xterm.js and the window.
     expect(digit('-', 'Minus')).toBeUndefined()

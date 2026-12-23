@@ -80,12 +80,14 @@ export function controlCharacter(character: string): string | undefined {
  * the control character of the character that the keyboard rule gives, and
  * with Alt on Windows, ESC before it. A key of the number row with no control
  * character sends the character that the layout prints, as libX11 and
- * Windows Terminal do: Ctrl+1, Ctrl+9 and Ctrl+0 send `1`, `9` and `0`. A
+ * Windows Terminal do: Ctrl+1 and Ctrl+9 send `1` and `9`. Ctrl+0 sends
+ * nothing, because Windows Terminal and GNOME Terminal keep it for the reset
+ * of their zoom. A
  * character that is not ASCII counts only by the letter or the digit of its
  * position, as Windows Terminal falls back to the virtual key of a letter or
  * a digit: a letter of Korean, and a digit of French AZERTY. xterm.js reads
  * these keys by their key codes, and sends nothing for Ctrl+1, Ctrl+2,
- * Ctrl+9, Ctrl+0 and Ctrl+?. Another key with no control character, a named
+ * Ctrl+9 and Ctrl+?. Another key with no control character, a named
  * key, a dead key, a key of an IME and the text of AltGr give none, and
  * xterm.js takes them. Windows can give AltGr as Ctrl+Alt, so with Alt only
  * a letter makes a control character, as in `chord`.
@@ -102,7 +104,7 @@ export function controlKey(event: KeyPress, platform: Platform) {
     return
   const bytes =
     controlCharacter(key) ??
-    (/^Digit[0-9]$/.test(event.code ?? '') && [...event.key].length === 1
+    (/^Digit[1-9]$/.test(event.code ?? '') && [...event.key].length === 1
       ? event.key
       : undefined)
   return bytes && (event.altKey ? '\x1b' : '') + bytes

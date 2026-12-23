@@ -8,8 +8,8 @@ declare global {
 
 // The control characters of Ctrl and a key in a terminal with no keyboard
 // mode (docs/architecture/terminals.md, "Control keys"): Ctrl+2 to Ctrl+8
-// give NUL, ESC, FS, GS, RS, US and DEL, and Ctrl+1, Ctrl+9 and Ctrl+0 the
-// digit, as libX11, Windows Terminal and VTE do.
+// give NUL, ESC, FS, GS, RS, US and DEL, and Ctrl+1 and Ctrl+9 the digit,
+// as libX11, Windows Terminal and VTE do.
 
 type Platform = 'macos' | 'linux' | 'windows'
 
@@ -37,14 +37,15 @@ for (const platform of ['linux', 'windows', 'macos'] as const)
     page,
   }) => {
     await openTerminal(page, platform)
-    // Ctrl+1, Ctrl+9 and Ctrl+0 have no control character, and send the
-    // digit, as libX11 does.
+    // Ctrl+1 and Ctrl+9 have no control character, and send the digit, as
+    // libX11 does. Ctrl+0 sends nothing: the terminals of the systems keep
+    // it for their zoom.
     for (const digit of '1234567890')
       await page.keyboard.press(`Control+${digit}`)
     await page.keyboard.press('Control+a')
     await expect
       .poll(() => inputOf(page))
-      .toBe('1\x00\x1b\x1c\x1d\x1e\x1f\x7f90\x01')
+      .toBe('1\x00\x1b\x1c\x1d\x1e\x1f\x7f9\x01')
   })
 
 test('Ctrl+Shift+2 sends NUL on macOS, where Ctrl goes to the program', async ({
