@@ -360,7 +360,8 @@ export function SearchView({
   // Replaces one match, with no confirmation, and keeps the focus on the
   // match or the file after it (docs/architecture/tools.md, "Search").
   async function replaceOne(file: SearchFile, index: number) {
-    if (!replace || pending) return
+    // While pages still come, the files of this render are not the last ones.
+    if (!replace || pending || state === 'searching') return
     const { worktree, path, matches } = file
     if (dirty(worktree, path)) {
       setReport({
@@ -705,7 +706,7 @@ export function SearchView({
       {report && (
         <div role="status" className="grid min-w-0 gap-2 text-xs wrap-anywhere">
           <div className="flex flex-wrap gap-x-3 tabular-nums">
-            <span>Replaced {report.changed} matches.</span>
+            <span>Replaced {counted(report.changed, 'match', 'matches')}.</span>
             {report.errors.length > 0 && (
               <span>Skipped {report.errors.length}.</span>
             )}
@@ -884,7 +885,7 @@ export function SearchView({
                     label="Replace"
                     className="shrink-0"
                     tabIndex={row.id === tabStop ? 0 : -1}
-                    disabled={pending}
+                    disabled={pending || state === 'searching'}
                     onClick={(event) => {
                       event.stopPropagation()
                       void replaceOne(row.file, index)

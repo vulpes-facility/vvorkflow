@@ -290,7 +290,7 @@ test('the Replace button of a match replaces only that match, and the focus move
   await expect.poll(disk).toBe('Job queue A\nNew title B\n')
   await expect(matches).toHaveCount(1)
   await expect(matches.first()).toBeFocused()
-  await expect(panel.getByText('Replaced 1 matches.')).toBeVisible()
+  await expect(panel.getByText('Replaced 1 match.')).toBeVisible()
   // By the keyboard: Tab from the match goes to its button, and Enter
   // replaces; the file goes with its last match.
   await page.keyboard.press('Tab')

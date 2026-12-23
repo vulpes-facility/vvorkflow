@@ -1658,8 +1658,10 @@ pub struct ReplaceMatches {
     pub replacement: String,
     pub expected: String,
     pub count: u32,
-    /// The match to replace, from 0 among the `count` matches of the file,
-    /// or none to replace each of them. Since protocol 18.
+    /// The match to replace, from 0 among the first `count` matches of the
+    /// file, or none to replace each of them. With an index, the file needs
+    /// at least `count` matches, as a search that stops at its limit finds;
+    /// without one, exactly `count`. Since protocol 18.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub index: Option<u32>,
 }

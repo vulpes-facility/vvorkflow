@@ -53,7 +53,10 @@
    A failure leaves successful writes in place and the app reports the skipped files.\
    Since protocol 18, `search.replace` answers the matches of the file after the write, `{search: 0, matches, done: true, truncated}`, which the engine finds in the written text in memory, with no new walk of the worktree.
 7. While Replace is open, each match has a **Replace** button, which replaces that match with no confirmation: `search.replace` with `index`, the place of the match from 0 among the `count` matches of the file.\
-   The engine replaces only that match, keeps the line endings of the file, and still counts each match, so it refuses the request when the matches of the file changed (`invalidArgument`), and when the version changed (`conflict`).\
+   The engine replaces only that match and keeps the line endings of the file.\
+   It counts the matches of the file up to `count`, so it refuses the request when the file has fewer matches (`invalidArgument`), and when the version changed (`conflict`).\
+   A file with more matches, after a search that stopped at its limit, still takes the replacement; Replace All needs exactly `count` matches.\
+   While the pages of a search still come, the buttons are not available, because the results still change.\
    The view takes the matches of the answer in the place of those of the file, and leaves out a file with no match left; this also works when the search stopped at its limit.\
    The focus goes to the match at the same place in the file, or else to the file that takes its place, or the file before it, or else to the query.\
    A file with unsaved edits is skipped with **Unsaved edits.**, as in Replace All.\

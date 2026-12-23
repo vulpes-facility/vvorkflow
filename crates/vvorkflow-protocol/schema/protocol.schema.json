@@ -2583,7 +2583,7 @@
           "type": "string"
         },
         "index": {
-          "description": "The match to replace, from 0 among the `count` matches of the file,\nor none to replace each of them. Since protocol 18.",
+          "description": "The match to replace, from 0 among the first `count` matches of the\nfile, or none to replace each of them. With an index, the file needs\nat least `count` matches, as a search that stops at its limit finds;\nwithout one, exactly `count`. Since protocol 18.",
           "type": [
             "integer",
             "null"
@@ -4211,7 +4211,7 @@
                   "type": "string"
                 },
                 "index": {
-                  "description": "The match to replace, from 0 among the `count` matches of the file,\nor none to replace each of them. Since protocol 18.",
+                  "description": "The match to replace, from 0 among the first `count` matches of the\nfile, or none to replace each of them. With an index, the file needs\nat least `count` matches, as a search that stops at its limit finds;\nwithout one, exactly `count`. Since protocol 18.",
                   "type": [
                     "integer",
                     "null"

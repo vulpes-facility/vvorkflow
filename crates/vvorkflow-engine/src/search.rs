@@ -425,28 +425,32 @@ pub fn replace(
         if count > edit.count {
             break;
         }
-        if edit.index.is_some_and(|index| index + 1 != count) {
-            continue;
-        }
-        result.push_str(&original[last..raw(m.start())]);
-        last = raw(m.end());
-        let mut expanded = String::new();
-        let value = if edit.search.regex {
-            if refs.saturating_mul(m.len()) > crate::TEXT_LIMIT {
+        if edit.index.is_none_or(|index| index + 1 == count) {
+            result.push_str(&original[last..raw(m.start())]);
+            last = raw(m.end());
+            let mut expanded = String::new();
+            let value = if edit.search.regex {
+                if refs.saturating_mul(m.len()) > crate::TEXT_LIMIT {
+                    return Err(too_large());
+                }
+                captures.expand(replacement, &mut expanded);
+                &expanded
+            } else {
+                replacement
+            };
+            if crlf {
+                result.push_str(&value.replace('\n', "\r\n"));
+            } else {
+                result.push_str(value);
+            }
+            if result.len() > crate::TEXT_LIMIT {
                 return Err(too_large());
             }
-            captures.expand(replacement, &mut expanded);
-            &expanded
-        } else {
-            replacement
-        };
-        if crlf {
-            result.push_str(&value.replace('\n', "\r\n"));
-        } else {
-            result.push_str(value);
         }
-        if result.len() > crate::TEXT_LIMIT {
-            return Err(too_large());
+        // One match needs the matches of the search only up to its count,
+        // which stops at the limit of the matches; all of them need each one.
+        if edit.index.is_some() && count == edit.count {
+            break;
         }
     }
     if count != edit.count {

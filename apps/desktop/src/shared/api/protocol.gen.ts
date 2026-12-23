@@ -1645,16 +1645,16 @@ export const protocol = z.object({
             .int()
             .gte(0)
             .describe(
-              'The match to replace, from 0 among the `count` matches of the file,\nor none to replace each of them. Since protocol 18.',
+              'The match to replace, from 0 among the first `count` matches of the\nfile, or none to replace each of them. With an index, the file needs\nat least `count` matches, as a search that stops at its limit finds;\nwithout one, exactly `count`. Since protocol 18.',
             ),
           z
             .null()
             .describe(
-              'The match to replace, from 0 among the `count` matches of the file,\nor none to replace each of them. Since protocol 18.',
+              'The match to replace, from 0 among the first `count` matches of the\nfile, or none to replace each of them. With an index, the file needs\nat least `count` matches, as a search that stops at its limit finds;\nwithout one, exactly `count`. Since protocol 18.',
             ),
         ])
         .describe(
-          'The match to replace, from 0 among the `count` matches of the file,\nor none to replace each of them. Since protocol 18.',
+          'The match to replace, from 0 among the first `count` matches of the\nfile, or none to replace each of them. With an index, the file needs\nat least `count` matches, as a search that stops at its limit finds;\nwithout one, exactly `count`. Since protocol 18.',
         )
         .optional(),
       path: z.string(),
@@ -2663,16 +2663,16 @@ export const protocol = z.object({
                       .int()
                       .gte(0)
                       .describe(
-                        'The match to replace, from 0 among the `count` matches of the file,\nor none to replace each of them. Since protocol 18.',
+                        'The match to replace, from 0 among the first `count` matches of the\nfile, or none to replace each of them. With an index, the file needs\nat least `count` matches, as a search that stops at its limit finds;\nwithout one, exactly `count`. Since protocol 18.',
                       ),
                     z
                       .null()
                       .describe(
-                        'The match to replace, from 0 among the `count` matches of the file,\nor none to replace each of them. Since protocol 18.',
+                        'The match to replace, from 0 among the first `count` matches of the\nfile, or none to replace each of them. With an index, the file needs\nat least `count` matches, as a search that stops at its limit finds;\nwithout one, exactly `count`. Since protocol 18.',
                       ),
                   ])
                   .describe(
-                    'The match to replace, from 0 among the `count` matches of the file,\nor none to replace each of them. Since protocol 18.',
+                    'The match to replace, from 0 among the first `count` matches of the\nfile, or none to replace each of them. With an index, the file needs\nat least `count` matches, as a search that stops at its limit finds;\nwithout one, exactly `count`. Since protocol 18.',
                   )
                   .optional(),
                 path: z.string(),
