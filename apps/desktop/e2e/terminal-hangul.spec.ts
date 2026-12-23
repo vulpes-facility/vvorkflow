@@ -216,6 +216,23 @@ test.describe('WebKit', () => {
     await expect.poll(() => sent(page)).toBe('하\x03')
   })
 
+  test('Ctrl+2 in a syllable sends the syllable once, then NUL', async ({
+    page,
+  }) => {
+    await openTerminal(page)
+    await typeLikeWebKit(page, [
+      ['insert', 'ㅎ'],
+      ['key', 'ㅎ'],
+      ['replace', '하'],
+      ['key', 'ㅏ'],
+    ])
+    await page.keyboard.down('Control')
+    await typeLikeWebKit(page, [['replace', '하']])
+    await page.keyboard.press('2')
+    await page.keyboard.up('Control')
+    await expect.poll(() => sent(page)).toBe('하\x00')
+  })
+
   test('a syllable goes to the program when the terminal loses the focus', async ({
     page,
   }) => {
