@@ -227,7 +227,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
 
       - name: Build the app
-        run: pnpm --filter @vvorkflow/desktop tauri build --debug --no-bundle
+        run: pnpm --filter @vvorkflow/desktop tauri build --no-bundle
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -249,7 +249,7 @@ jobs:
 
       - name: Run the tests of the real app
         env:
-          VVORKFLOW_APP: ${{ github.workspace }}\target\debug\vvorkflow-desktop.exe
+          VVORKFLOW_APP: ${{ github.workspace }}\target\release\vvorkflow-desktop.exe
           VVORKFLOW_LONG_VIDEO: ${{ runner.temp }}\long.webm
           # The runner may show windows: observe the windows of the helpers.
           VVORKFLOW_OBSERVE_WINDOWS: "1"

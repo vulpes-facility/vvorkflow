@@ -1059,7 +1059,7 @@ function engineCpu(): number {
 }
 
 /** A text of the command of the flood test, in the list of processes. */
-const floodMarker = 'Buffer.alloc(1<<20'
+const floodMarker = 'flood.js'
 
 /** The end of a screen, with each long run of `x` as its count. */
 const screenTail = (text: string) =>
@@ -1131,6 +1131,60 @@ const statLines = (): string[] => {
   }
 }
 
+/**
+ * The flood of a round: 16 MiB, and then the processor time of the node
+ * process, in microseconds, as one line of JSON in the file of its argument.
+ */
+const floodScript = `const fs = require('fs')
+process.on('exit', () => fs.appendFileSync(process.argv[2], JSON.stringify(process.cpuUsage()) + '\\n'))
+const b = Buffer.alloc(1 << 20, 120)
+for (let i = 0; i < 16; i++) process.stdout.write(b)
+`
+
+/**
+ * Samples the processor time of each OpenConsole process every 250 ms on
+ * Windows, until `stop`: the console hosts of ConPTY exit with their
+ * terminal, so the last sample before the exit is their time.
+ */
+function sampleConsoles(): { stop: () => string } {
+  if (process.platform !== 'win32') return { stop: () => 'no OpenConsole' }
+  const seen = new Map<string, { first: number; last: number }>()
+  const sampler = spawn(
+    'pwsh',
+    [
+      '-NoProfile',
+      '-Command',
+      'while ($true) { Get-Process -Name OpenConsole -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Id) $([int]$_.TotalProcessorTime.TotalMilliseconds)" }; Start-Sleep -Milliseconds 250 }',
+    ],
+    { stdio: ['ignore', 'pipe', 'ignore'] },
+  )
+  let rest = ''
+  sampler.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+    const lines = (rest + chunk).split('\n')
+    rest = lines.pop() ?? ''
+    for (const line of lines) {
+      const [id, ms] = line.trim().split(' ')
+      if (!id || !ms) continue
+      const time = Number(ms)
+      const known = seen.get(id)
+      if (known) known.last = time
+      else seen.set(id, { first: time, last: time })
+    }
+  })
+  return {
+    stop: () => {
+      sampler.kill()
+      return (
+        [...seen]
+          .map(([id, { first, last }]) => ({ id, first, last }))
+          .filter(({ first, last }) => last - first > 50 || first > 50)
+          .map(({ id, first, last }) => `${id} ${first}->${last} ms`)
+          .join(', ') || 'none'
+      )
+    },
+  }
+}
+
 for (let repeat = 1; repeat <= 8; repeat++)
   test(
     `a terminal that closes during large output leaves the stream of the window going ${repeat}`,
@@ -1153,16 +1207,25 @@ for (let repeat = 1; repeat <= 8; repeat++)
             )
         // A file tab stays open when the terminal tabs close.
         await openFile(session, 'notes.md')
+        const script = join(folder, 'flood.js')
+        const cpuFile = join(folder, 'flood-cpu.txt')
+        writeFileSync(script, floodScript)
+        const nodeCpu = (): string[] => {
+          try {
+            return readFileSync(cpuFile, 'utf8').split('\n').filter(Boolean)
+          } catch {
+            return []
+          }
+        }
         // Each shell prints 16 MiB and ends, so that its tab closes while its
         // terminal has output that it did not take yet.
         for (let round = 1; round <= 2; round++) {
           await ready(session)
           mark(`round ${round} starts`)
+          const consoles = sampleConsoles()
+          const nodeLines = nodeCpu().length
           await session.keys([Key.control, Key.shift, 't'])
-          await typeInTerminal(
-            session,
-            `node -e "const b=Buffer.alloc(1<<20,120);for(let i=0;i<16;i++)process.stdout.write(b)" && exit`,
-          )
+          await typeInTerminal(session, `node "${script}" "${cpuFile}" && exit`)
           mark(`round ${round} typed`)
           const lines = statLines().length
           const cpu = engineCpu()
@@ -1187,6 +1250,18 @@ for (let repeat = 1; repeat <= 8; repeat++)
           ).catch(() => {})
           for (const line of statLines().slice(lines))
             console.log(`# flood ${repeat}: round ${round} ${line}`)
+          const used = nodeCpu()
+            .slice(nodeLines)
+            .map((line) => {
+              const { user, system } = JSON.parse(line) as {
+                user: number
+                system: number
+              }
+              return `user ${Math.round(user / 1000)} ms, system ${Math.round(system / 1000)} ms`
+            })
+          console.log(
+            `# flood ${repeat}: round ${round} node CPU ${used.join('; ') || 'none'}; OpenConsole CPU ${consoles.stop()}`,
+          )
         }
         // The stream still brings the answers and the output of a terminal.
         await runInNewTerminal(session, printLine('-after'), '42-after')
