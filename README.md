@@ -580,6 +580,8 @@ A workspace in the projects root is always visible, but its projects outside the
 The workspace that the app reopens at its start is not shared by that reopen.\
 A workspace stops being shared when you forget it, when it leaves the recent workspaces, or when another program changes its file.\
 Open it again to share it again.\
+**Settings** > **Engine** > **Shared workspaces** lists each recent workspace of this computer as **Shared**, **Hidden** or **Not shared**, with **Hide**, **Show** or **Share**, and the menu of a workspace in the Workspaces view has the same action.\
+A hidden workspace is hidden from each other device, also in the projects root, and a hide ends their connections at once.\
 On Windows, a workspace on a network drive is never shared, and a device never reaches a folder on a network drive, also one mounted in a shared folder.
 
 Keep your home folder, configuration folders and the folders of the engine state out of the workspaces that you share.\

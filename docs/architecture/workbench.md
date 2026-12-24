@@ -104,6 +104,8 @@ Status: done on Windows, with the test in `apps/desktop/e2e-app/app.test.ts`.
    When the app core cannot reach that engine, the window stays on its engine with its workspace.
 4. The menu of a row opens with a right click, the Menu key, or Shift+F10.\
    It has **Switch to workspace**, **Open in new window**, and **Remove from recent**.\
+   For a workspace of the local engine, it also has the action that changes what the other devices see of it: **Hide from other devices** for a shared workspace, **Show to other devices** for a hidden one, and **Share with other devices** for one that is not shared ([Shared workspaces](peers.md#shared-workspaces), rule 13).\
+   A hidden workspace tells **hidden from other devices** under its name.\
    **Open in new window** opens the workspace in a new window on its engine, or gives the focus to the window that shows it.\
    **Remove from recent** takes the workspace out of the recent workspaces of its engine, and the engine keeps its state ([Workspace](workspaces.md#workspace), rule 11).\
    When this action uses a temporary connection, the app waits up to 3 seconds for the answer.\

@@ -51,7 +51,8 @@ The owner decides which workspaces the other devices see, and which projects out
    For each open that the user asks for, the desktop app sends `approve` with `workspace.open`, and the engine then keeps an approval of the workspace with the projects outside the projects root that it shows then.\
    The read of the workspace, its approval and its place in the recent workspaces happen under one hold of the lock of the changes, and the approval takes the identity of the file that this read read: a file that changes during the open gives `conflict`.\
    The restore of the last workspace at the start of the app sends no `approve`, so recency alone never shares a workspace.\
-   The engine ignores `approve` from a remote client.
+   The engine ignores `approve` from a remote client.\
+   The owner can also share a recent workspace without an open, with **Share** in Settings or in the Workspaces view (rule 13): the engine reads it and approves it in the same way, and it stays where it is in the recent workspaces.
 3. A workspace in the projects root is visible with no approval, but its projects outside the projects root are in the reach only with an approval, as for a workspace outside the root.
 4. The engine keeps the approvals in `.vvorkflow/state/shared.json` of the projects root.\
    For each one, it keeps the identity of the file or folder of the workspace, and each of its projects outside the projects root with the identity of its folder.\
@@ -69,8 +70,11 @@ The owner decides which workspaces the other devices see, and which projects out
    A forget and an eviction remove the approval first, and then the recent workspace, under one hold of the lock of the changes.\
    The policy shares only a workspace that is in both files, and the engine removes each approval of a workspace that is not recent when it makes the policy, also at its start.\
    A file of the state that cannot be read shares nothing outside the projects root, and the next change of the approvals starts from an empty list.
-8. The engine process gives the engine the list of the hidden workspaces.\
-   A list that cannot be read hides each workspace, also each one in the projects root.\
+8. The engine process gives the engine the list of the hidden workspaces: `hidden-workspaces.json` beside the trust file of the device, one list of workspace keys for the engines of this user.\
+   The marker `.vvorkflow/access-initialized` in the projects root tells that a list was made, and it stays out of each remote request with the private folder.\
+   With no list and no marker, the engine writes an empty list and then the marker.\
+   With the marker, a list that is missing or that cannot be read hides each workspace, also each one in the projects root, until the owner resets the list in Settings after a question.\
+   With a valid list and no marker, the engine writes the marker again; a list that cannot be read never makes the marker.\
    The requests and the policy compare a key with the list in one way, so a hidden key in another letter case also takes the projects of its workspace out of the reach.
 9. The engine keeps one immutable policy with its generation, and replaces it under the lock of the changes.\
    A policy that reaches less than the one before it is a contraction, and has the next generation.\
@@ -93,11 +97,19 @@ The owner decides which workspaces the other devices see, and which projects out
     On Linux, the file system of an open entry MUST NOT be NFS, CIFS, SMB, SMB2, 9p (also the host drives of WSL), Ceph or AFS (`fstatfs`).\
     Known limit: on Linux, FUSE cannot tell a network file system such as sshfs or rclone from a local one, so the engine allows FUSE.\
     The engine does not check the volume of the projects root, which the owner chose.
+13. The owner changes the list of the hidden workspaces and shares a workspace only on the computer of the engine, with the actions `readSharing`, `hideWorkspace`, `showWorkspace`, `shareWorkspace` and `resetHidden` of the local access endpoint `/access/v1`, which no remote client reaches.\
+    The engine changes the list and makes the policy again under one hold of the lock of the changes, and a show takes out each spelling of the key that hides it.\
+    The answer of a change comes only after the remote connections that a contraction ends are gone, and it holds the recent workspaces of the engine with what the other devices see of each one: **Shared**, **Hidden** or **Not shared**.\
+    A workspace in the projects root is **Shared** when it lists no project outside the root or when its approval holds, and a workspace outside the root is **Shared** only when its approval holds.\
+    The **Engine** category of Settings lists them with the action that changes each one, **Hide**, **Show** or **Share**, and tells the problem of a list that cannot be read with **Reset list**.\
+    The menu of a row of the local engine in the Workspaces view has the same action ([Workspaces view](workbench.md#workspaces-view), rule 4).
 
 Status: testing.\
 The engine tests in `crates/vvorkflow-engine/tests/sharing.rs` cover the rules above with real folders, also a write, a read and a handover that a contraction comes during, past their admission.\
 The unit tests in `crates/vvorkflow-engine/src/sharing.rs` cover the commit after a contraction, a watch that a contraction comes during, the spellings of a hidden key and the Windows volumes, and the unit test in `crates/vvorkflow-server/src/connection.rs` covers a watch that a worker registers while its connection ends.\
-Not done yet: the store of the hidden workspaces with its Settings and menus, an explicit **Share** action, the CLI, and the volume probes of macOS and Linux, which plug into the same check: until then each volume counts as local there.
+The unit tests in `crates/vvorkflow-server/src/hidden.rs` cover the rules of the list and its marker, the unit test in `crates/vvorkflow-server/src/sharing.rs` covers the wait for the connections that a change ends, and `crates/vvorkflow-server/tests/server.rs` covers a hide and a show on the local access endpoint with a remote client.\
+The screen tests in `apps/desktop/e2e/engines.spec.ts` and `apps/desktop/e2e/workbench.spec.ts` cover Settings and the menu of the Workspaces view.\
+Not done yet: the CLI, and the volume probes of macOS and Linux, which plug into the same check: until then each volume counts as local there.
 
 ### Connection manager
 
