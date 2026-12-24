@@ -177,6 +177,40 @@ test('an update of the IME after a key of the toolbar starts a composition at th
   expect(await sent(page)).toBe('한\r가')
 })
 
+test('a terminal keeps the IME open and discards an offline composition before the next key', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(story('files'))
+  await page.getByRole('button', { name: 'Terminal', exact: true }).click()
+  await page.getByRole('button', { name: /\/atlas-api$/ }).click()
+  const input = page.getByRole('textbox', { name: 'Terminal input' })
+  await input.focus()
+  const writes = () => page.evaluate(() => window.phoneLink!.inputs)
+  const before = await writes()
+  await page.evaluate(() => {
+    window.phoneLink!.unreachable = Infinity
+    window.phoneLink!.close()
+  })
+  const note = page.getByText('Reconnecting…')
+  await expect(note).toBeVisible()
+  await expect(input).toBeFocused()
+  await expect(input).toBeEditable()
+  const { compose } = await composer(page)
+  await compose('한')
+  const composition = page.locator('.composition-view.active')
+  await expect(composition).toContainText('한')
+  expect(await writes()).toEqual(before)
+  await page.evaluate(() => {
+    window.phoneLink!.unreachable = 0
+  })
+  await expect(note).toHaveCount(0)
+  await expect(composition).toHaveCount(0)
+  await expect(input).toBeFocused()
+  await page.keyboard.type('x')
+  await expect.poll(writes).toEqual([...before, 'x'])
+})
+
 test('a terminal of a PC on Windows takes no win32 input mode from the soft keyboard', async ({
   page,
 }) => {
@@ -208,7 +242,7 @@ for (const [name, userAgent] of [
       const text = page.getByRole('textbox', { name: 'job-queue.ts' })
       await expect(text).toBeVisible()
       await text.click()
-      await page.keyboard.press('Control+End')
+      await page.keyboard.press('ControlOrMeta+End')
       const { compose } = await composer(page)
       await compose('하')
       await compose('한')

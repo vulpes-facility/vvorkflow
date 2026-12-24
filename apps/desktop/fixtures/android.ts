@@ -84,6 +84,11 @@ declare global {
       openedLinks: string[]
       /** The worktree of each terminal that the app started. */
       started: string[]
+      resizes: { columns: number; rows: number }[]
+      inputs: string[]
+      attachments: number
+      failWatch: boolean
+      legacy: boolean
       /** The local backup of the workspace, which `workspace.open` gives. */
       state?: unknown
       /** The text of each save of the app. */
@@ -240,6 +245,11 @@ export function phoneIPC(
     },
     openedLinks: [] as string[],
     started: [] as string[],
+    resizes: [] as { columns: number; rows: number }[],
+    inputs: [] as string[],
+    attachments: 0,
+    failWatch: false,
+    legacy: false,
     state: undefined as unknown,
     written: [] as string[],
     searches: [] as string[],
@@ -357,12 +367,17 @@ export function phoneIPC(
           git: true,
         }))
       case 'workspace.open':
+        if (link.failWatch && (request.params as { watch?: boolean }).watch)
+          throw {
+            code: 'failedPrecondition',
+            message: 'Cannot read the workspace.',
+          }
         return {
           key: path,
           name: 'atlas-api',
           projects,
           settings: {},
-          file: null,
+          file: link.legacy ? path + '.vvorkflow-workspace' : null,
           state: link.state,
         }
       case 'folder.open': {
@@ -501,11 +516,42 @@ export function phoneIPC(
       case 'worktree.unwatch':
         link.watches.push(request.method + ' ' + request.params.worktree)
         return {}
+      case 'session.attach': {
+        // The PC restores its current grid in a screen frame on each attach.
+        const { session } = request.params as { session: string }
+        const size = link.resizes.at(-1) ?? phoneTerminal
+        const frame = new Uint8Array(21)
+        frame[0] = 1
+        frame.set(new TextEncoder().encode(session), 1)
+        const view = new DataView(frame.buffer)
+        view.setUint16(17, size.columns)
+        view.setUint16(19, size.rows)
+        stream?.onmessage(frame.buffer)
+        link.attachments += 1
+        return {
+          ...phoneTerminal,
+          id: session,
+          columns: size.columns,
+          rows: size.rows,
+        }
+      }
+      case 'session.resize': {
+        const { columns, rows } = request.params as {
+          columns: number
+          rows: number
+        }
+        link.resizes.push({ columns, rows })
+        send('session.resized', request.params)
+        return {}
+      }
+      case 'session.write':
+        link.inputs.push(atob((request.params as { data: string }).data))
+        return {}
       case 'session.list':
         return [phoneTerminal]
       case 'session.create':
         link.started.push(request.params.worktree ?? '')
-        return { ...phoneTerminal, id: 'phone-new' }
+        return { ...phoneTerminal, id: '0000000000000003' }
       default:
         return {}
     }
