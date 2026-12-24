@@ -94,6 +94,18 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
   A new text replaces the list of the text before, which the PC stops.\
   Back closes Quick Open, and a list that comes after Back opens nothing.\
   The input and the control keep their places, and the state of the list shows in the list.
+- **Search** in the top bar of the files finds a text in the files of the workspace, read-only, with the requests and the pages of the Search view of the desktop ([Tools](tools.md#search), rule 1).\
+  It has **Match case**, **Match whole word** and **Use regular expression**, and the worktree control of Quick Open, but no replacement and no filters of files.\
+  A search of a large workspace takes the processor of the PC for seconds, so a search starts on the submit of the form of the input, and not while the user types.\
+  The submit comes from Enter or from the Search key of the soft keyboard, as on the desktop (the implicit submission of HTML), and each submit searches again.\
+  A submit during a composition, such as from the Search key of Gboard, which comes before the end of the composition, waits for that end, and searches the committed word once.\
+  An Enter that only ends a composition, as on a desktop, gives no submit and does not search.\
+  After a search, a toggle or the worktree control runs the query again.\
+  The matches of each file come under its name as each page comes, and a status of one height tells the state, so the matches do not move.\
+  A press on a match opens the file at the line and the column of the match, in the middle of the editor, without the focus, so the soft keyboard stays closed.\
+  Back from that file goes to the matches as they were, and Back from the matches goes to the files.\
+  A new search, Back and the end of the view stop the search on the PC at once, also while a page is on its way, and no later worktree starts.\
+  While the PC cannot be reached, the matches so far stay, and the search starts again when the PC comes back.
 - The files and **Changes** show the git status of each file with the mark and the color of the desktop Explorer.\
   A screen reader hears the status after the name, such as "modified", or "contains modified files" for a folder.\
   **Changes** in the top bar lists the changed files of each worktree, without the ignored files.\
@@ -109,8 +121,8 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
   The diff makes a small chunk of each group of changed lines, as on the desktop ([Design](../conventions/design.md), "Editor", rule 5).\
   The editor draws all the removed lines of a chunk when a part of the chunk is in sight, so the phone also shows at most 2,000 removed lines.\
   A larger diff shows a message with its size, and stays on the PC.
-- The app core sends the PC only the requests of these views (`pc_requests.rs`), such as `search.files`, `git.status` and `git.show`.\
-  It refuses the text search and each request that changes git.
+- The app core sends the PC only the requests of these views (`pc_requests.rs`), such as `search.files`, `search.text`, `search.more`, `search.cancel`, `git.status` and `git.show`.\
+  It refuses `search.replace` and each request that changes git.
 - **Save** saves the text that the keyboard has delivered: the press on it takes the focus from the editor, which ends an open IME composition before the click.
 - Keep unsaved text and its base version in a [local backup](workspaces.md#workspace-backups) for the PC and workspace.\
   Start a backup 400 ms after the first edit and request a flush when the app goes into the background.\
@@ -174,6 +186,7 @@ Tables and code blocks scroll horizontally inside the preview.
   While the PC cannot be reached, the page shows only **Reconnecting…**, and keeps the draft.\
   When a probe reaches the PC, the page attaches the terminal again, restores the file watches and the workspace, takes the permissions of the answer, and reads the lists and the files again, with no action of the user.\
   A probe that the PC refuses, for example after it revoked the trust of the device, shows its failure with **Retry**, which opens the connection again.\
+  **Reconnecting…** and that failure show over the page, above the bar of the workspace and the soft keyboard, so they never move the page or change the size of a terminal.\
   The client MUST NOT replay a file write or terminal input after a disconnect.
 
 ## Checks

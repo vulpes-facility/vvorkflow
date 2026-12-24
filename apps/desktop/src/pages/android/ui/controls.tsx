@@ -14,26 +14,38 @@ import {
 import { Button } from '@/shared/ui'
 import { EngineRequestError } from '@/shared/api'
 import { cn, errorText } from '@/shared/lib'
+import type { Checkout } from '../api/workspace'
 
 export function IconAction({
   label,
   icon: Icon,
   action,
   disabled,
+  pressed,
 }: {
   label: string
   icon: LucideIcon
   action: () => void
   disabled?: boolean
+  /**
+   * For a toggle: true draws the button with an outline, as the toggles of
+   * the desktop, so that the state is not only a color, and sets
+   * `aria-pressed`.
+   */
+  pressed?: boolean
 }) {
   return (
     <Button
       type="button"
       variant="ghost"
       size="icon"
-      className="size-12"
+      className={cn(
+        'size-12',
+        pressed && 'bg-selection text-foreground ring-1 ring-input ring-inset',
+      )}
       title={label}
       aria-label={label}
+      aria-pressed={pressed}
       onClick={action}
       disabled={disabled}
     >
@@ -184,5 +196,38 @@ export function Note({ children }: { children: ReactNode }) {
     <p role="status" className="px-4 py-3 text-sm text-muted-foreground">
       {children}
     </p>
+  )
+}
+
+/**
+ * The worktree that a view of the workspace limits its list to, or all of
+ * them: one control of one height for any number of worktrees. Android
+ * shows its choices in a dialog of the system.
+ */
+export function WorktreeSelect({
+  trees,
+  value,
+  choose,
+}: {
+  trees: Checkout[]
+  value: string | undefined
+  choose: (worktree: string | undefined) => void
+}) {
+  return (
+    <label className="flex shrink-0 items-center gap-3 border-b border-hairline px-3 py-2 text-sm font-medium">
+      Worktree
+      <select
+        value={value ?? ''}
+        onChange={(event) => choose(event.target.value || undefined)}
+        className="h-12 min-w-0 flex-1 rounded-md border border-input bg-background px-3 text-base text-foreground"
+      >
+        <option value="">All worktrees</option>
+        {trees.map((tree) => (
+          <option key={tree.worktree} value={tree.worktree}>
+            {[tree.name, tree.branch].filter(Boolean).join(' · ')}
+          </option>
+        ))}
+      </select>
+    </label>
   )
 }

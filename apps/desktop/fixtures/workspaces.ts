@@ -26,6 +26,9 @@ declare global {
     layerProfiles?: Record<string, string | null>
     /** Each action of the Workspaces view: its name, engine and key. */
     workspaceActions?: [string, string | null, string][]
+    /** The number of requests to read the workspace list again. */
+    workspaceRefreshes?: number
+    refuseWorkspaceSwitch?: string
     /**
      * Gives the local engine of the sample workspace list these workspaces,
      * in this order, as a new read of the list would.
@@ -154,11 +157,15 @@ export function sampleWorkspaceList(): WorkspaceList {
         ...(window.workspaceActions ?? []),
         [name, group.engine, entry.key],
       ]
+      if (name === 'switch' && window.refuseWorkspaceSwitch)
+        return Promise.reject(new Error(window.refuseWorkspaceSwitch))
       return Promise.resolve()
     }
   return {
     groups,
-    refresh: () => {},
+    refresh: () => {
+      window.workspaceRefreshes = (window.workspaceRefreshes ?? 0) + 1
+    },
     switchTo: record('switch'),
     openInWindow: record('window'),
     forget: record('forget'),

@@ -96,6 +96,14 @@ declare global {
       hold: boolean
       /** Answers each `search.files` that waits. */
       answer: () => void
+      /** The query of each `search.text`. */
+      textSearches: string[]
+      /** Whether `search.more` waits for `more`, or for `search.cancel`. */
+      holdMore: boolean
+      /** Answers each `search.more` that waits. */
+      more: () => void
+      /** The search of each `search.cancel`. */
+      cancels: number[]
       /** The worktrees whose `git.status` waits for `reply`. */
       statusHeld: string[]
       /** Stops holding the `git.status` of `worktree`, and answers each that waits. */
@@ -110,6 +118,46 @@ declare global {
       refusal?: string
     }
   }
+}
+
+// A guide in Korean, for a search of whole Korean syllables.
+const koreanGuide = [
+  '# 작업 큐 안내',
+  '',
+  '실패한 작업은 RETRY_DELAY_MS만큼 기다린 뒤 다시 실행합니다.',
+  '',
+].join('\n')
+
+/** The matches of `query` in a text, as the engine gives them, by line. */
+function matchesIn(
+  path: string,
+  text: string,
+  version: string,
+  query: string,
+  { matchCase, wholeWord, regex }: Record<string, boolean>,
+) {
+  let source = regex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  if (wholeWord) source = `\\b(?:${source})\\b`
+  let pattern: RegExp
+  try {
+    pattern = new RegExp(source, matchCase ? 'gu' : 'giu')
+  } catch {
+    throw {
+      code: 'invalidArgument',
+      message: 'The query is not a valid expression: ' + query,
+    }
+  }
+  return text.split('\n').flatMap((line, index) =>
+    [...line.matchAll(pattern)].map((match) => ({
+      version,
+      path,
+      line: index + 1,
+      column: match.index,
+      preview: line,
+      start: match.index,
+      length: match[0].length,
+    })),
+  )
 }
 
 // The git status of each worktree of the sample PC, for the marks of the
@@ -166,6 +214,9 @@ export function phoneIPC(
       new TextEncoder().encode(JSON.stringify({ event, params })).buffer,
     )
   const waiting: (() => void)[] = []
+  // The search of the connection: its pages after the first, one file each.
+  let search = { id: 0, pages: [] as unknown[][] }
+  const moreWaiting: ((stopped: boolean) => void)[] = []
   const statusWaiting: { worktree: string; answer: () => void }[] = []
   // The handlers of the Back button of Android, by channel.
   const backs = new Map<number, Channel<unknown>>()
@@ -197,6 +248,12 @@ export function phoneIPC(
     answer: () => {
       for (const answer of waiting.splice(0)) answer()
     },
+    textSearches: [] as string[],
+    holdMore: false,
+    more: () => {
+      for (const answer of moreWaiting.splice(0)) answer(false)
+    },
+    cancels: [] as number[],
     statusHeld: [] as string[],
     reply: (worktree: string) => {
       link.statusHeld = link.statusHeld.filter((held) => held !== worktree)
@@ -338,6 +395,8 @@ export function phoneIPC(
             ]
       case 'file.read': {
         const file = request.params.path
+        if (file === 'docs/한국어-안내.md')
+          return { text: koreanGuide, version: '1' }
         if (file === 'docs/old-guide.md') throw missing(file)
         if (file === 'src/worker.ts') return { text: workerText, version: '1' }
         if (file === 'data/events.ndjson')
@@ -387,6 +446,56 @@ export function phoneIPC(
         )
         if (!link.hold) return { files }
         return new Promise((resolve) => waiting.push(() => resolve({ files })))
+      }
+      case 'search.text': {
+        const { query = '', ...options } = request.params as {
+          query?: string
+        } & Record<string, boolean>
+        link.textSearches.push(query)
+        const files: [string, string, string][] = [
+          ['README.md', readme, String(version)],
+          ['docs/한국어-안내.md', koreanGuide, '1'],
+          ['src/job-queue.ts', text, String(version)],
+        ]
+        const pages = files
+          .map(([file, content, at]) =>
+            matchesIn(file, content, at, query, options),
+          )
+          .filter((matches) => matches.length > 0)
+        // A new search stops the one before it, whose page that waits ends.
+        for (const answer of moreWaiting.splice(0)) answer(true)
+        search = { id: search.id + 1, pages: pages.slice(1) }
+        return {
+          search: search.id,
+          matches: pages[0] ?? [],
+          done: pages.length <= 1,
+          truncated: false,
+        }
+      }
+      case 'search.more': {
+        const { search: id } = request.params as { search: number }
+        if (id !== search.id)
+          throw { code: 'notFound', message: 'The search ended.' }
+        const page = (stopped: boolean) => {
+          const matches = stopped ? [] : (search.pages.shift() ?? [])
+          return {
+            search: id,
+            matches,
+            done: stopped || search.pages.length === 0,
+            truncated: stopped,
+          }
+        }
+        if (!link.holdMore) return page(false)
+        return new Promise((resolve) =>
+          moreWaiting.push((stopped) => resolve(page(stopped))),
+        )
+      }
+      case 'search.cancel': {
+        const { search: id } = request.params as { search: number }
+        link.cancels.push(id)
+        if (id === search.id)
+          for (const answer of moreWaiting.splice(0)) answer(true)
+        return {}
       }
       case 'worktree.watch':
       case 'worktree.unwatch':

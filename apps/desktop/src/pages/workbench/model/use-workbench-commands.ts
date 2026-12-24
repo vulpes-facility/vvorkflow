@@ -79,7 +79,7 @@ export function useWorkbenchCommands(
     [panel, workspace, runCommand],
   )
   const commands: Command[] = table.flatMap((entry) =>
-    entry.run ? [{ ...entry, run: action(entry.id) }] : [],
+    entry.run && !entry.menuOnly ? [{ ...entry, run: action(entry.id) }] : [],
   )
 
   const press = useEffectEvent((event: KeyboardEvent) => {
