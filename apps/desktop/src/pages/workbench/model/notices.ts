@@ -16,7 +16,7 @@ export interface Notice {
    */
   level: 'edits' | 'action' | 'state'
   /** An action with a name, such as Use disk version. */
-  action?: { label: string; run: () => void }
+  action?: { label: string; run: (trigger: HTMLButtonElement) => void }
   retry?: () => void
   dismiss?: () => void
 }

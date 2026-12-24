@@ -82,11 +82,9 @@ export function SharingSettings({
         level: 'state',
         action: {
           label: 'Reset list',
-          run: () => {
-            opener.current =
-              document.activeElement instanceof HTMLElement
-                ? document.activeElement
-                : null
+          run: (trigger) => {
+            // A pointer click in WebKit leaves focus outside the button.
+            opener.current = trigger
             setResetting(true)
           },
         },

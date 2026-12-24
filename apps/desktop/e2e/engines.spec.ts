@@ -665,10 +665,14 @@ test('a list of hidden workspaces that cannot be read resets from the status bar
     shared.getByRole('button', { name: 'Show notes' }),
   ).toBeDisabled()
   const before = await shared.getByRole('listitem').first().boundingBox()
-  await notice.getByRole('button', { name: 'Reset list' }).click()
+  const reset = notice.getByRole('button', { name: 'Reset list' })
+  await reset.click()
   const question = page.getByRole('dialog', {
     name: 'Reset the list of hidden workspaces',
   })
+  await question.getByRole('button', { name: 'Cancel' }).click()
+  await expect(reset).toBeFocused()
+  await reset.click()
   await question.getByRole('button', { name: 'Reset list' }).click()
   await expect(question).toHaveCount(0)
   await expect(notice.getByRole('alert')).toHaveText('')
