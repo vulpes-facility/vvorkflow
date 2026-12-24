@@ -47,7 +47,7 @@ Changing the target branch selects the checks again.
   The first push of `develop` has no previous commit to select from, so it also skips the browser tests.
 
 - The two Linux engine jobs build and check the [server packages](release.md#linux-engine-packages) on native x64 and ARM64 runners.
-  They run in the full suite, for a change to the crates, Cargo files, Rust toolchain, engine packaging scripts or action, CI workflow or planner, and when the base is unknown.
+  They run in the full suite, for a change to the crates, Cargo files, Rust toolchain, `tauri.bundle.json`, engine packaging scripts or action, CI workflow or planner, and when the base is unknown.
   Both jobs MUST pass for a full run to count as evidence for another commit with the same tree.
 - The Android job builds the Android app and runs its check on an emulator ([Android](../architecture/android.md#checks)).
   It runs in the full suite, and in a pull request into `develop` or a push to `develop` when a changed file reaches the Android app.

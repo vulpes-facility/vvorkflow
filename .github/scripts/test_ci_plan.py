@@ -139,7 +139,8 @@ class EngineTests(unittest.TestCase):
     def test_both_native_builds_follow_their_inputs(self):
         for mode in ("native", "changed"):
             self.assertTrue(ci.engine(mode, None))
-            for path in ("crates/vvorkflow-engine/src/lib.rs", "crates/vvorkflow-protocol/src/lib.rs",
+            for path in ("apps/desktop/src-tauri/tauri.bundle.json",
+                         "crates/vvorkflow-engine/src/lib.rs", "crates/vvorkflow-protocol/src/lib.rs",
                          "crates/vvorkflow-server/vvorkflow-engine@.service", "Cargo.toml",
                          "Cargo.lock", "rust-toolchain.toml", ".github/actions/engine/action.yml",
                          ".github/scripts/engine_packages.py", ".github/scripts/test_engine_packages.py",

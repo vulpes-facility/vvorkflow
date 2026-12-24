@@ -622,6 +622,29 @@ For logs, use `journalctl --user -u "vvorkflow-engine@$version.service"`.
 To remove automatic startup and stop this instance, close its terminals and run `"$server" service uninstall`.
 The command keeps the binary, shared unit template, settings, projects and paired devices.
 
+#### Update the Linux user service
+
+Use the installed server path and the same login account and projects root as the service.
+
+```sh
+"$server" update check
+"$server" update apply
+```
+
+The first command checks the signed release and compares its protocol range with each running engine.
+It does not change the installation.
+The engine never checks for updates in the background.\
+The second command installs the release and switches the service after its readiness checks.
+Live terminals stay on the earlier engine until they end.
+Keep its files in place.
+
+For Debian, the second command first saves both verified packages and prints the installation commands.
+Review and run those commands, then repeat `"$server" update apply` as your login user.
+The updater never runs `sudo`.\
+If an update stops, check the service status and journal.
+Repeat `update apply` with the same account, projects root and installation format to resume the signed release.
+After the switch, set `server` to the new versioned path and use the matching desktop release.
+
 ### Pair two computers
 
 On both computers, open **Settings > Engine**.\
