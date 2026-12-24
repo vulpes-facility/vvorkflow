@@ -5,7 +5,7 @@ edition = "2024"
 
 [features]
 default = ["host"]
-host = ["dep:ring", "dep:vvorkflow-engine", "dep:dirs", "dep:snow", "dep:cap-std", "dep:if-addrs", "dep:notify", "dep:semver", "dep:toml_edit", "dep:subtle", "tokio/process", "dep:time", "dep:hostname"]
+host = ["dep:ring", "dep:vvorkflow-engine", "dep:dirs", "dep:snow", "dep:cap-std", "dep:if-addrs", "dep:notify", "dep:semver", "dep:toml_edit", "dep:subtle", "tokio/process", "tokio/signal", "dep:time", "dep:hostname"]
 
 [[bin]]
 name = "vvorkflow-server"

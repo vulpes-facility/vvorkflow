@@ -5,9 +5,12 @@
 //! `VVORKFLOW_REMOTE_PORT` and a token in `VVORKFLOW_TOKEN`, it also serves
 //! remote clients on 127.0.0.1. `VVORKFLOW_DIRECT_ADDR` enables a separate
 //! listener for mutual TLS. Either disables idle shutdown. It writes each
-//! error to stderr and stops with exit code 1.
+//! error to stderr. The Linux service reserves exit codes 73 and 78 for
+//! an occupied endpoint and invalid startup settings.
 
 mod admin;
+#[cfg(target_os = "linux")]
+mod service;
 
 use std::io::Write;
 use std::process::ExitCode;
@@ -19,17 +22,18 @@ use vvorkflow_server::{
 };
 
 fn main() -> ExitCode {
-    match run() {
+    let mut failure = ExitCode::FAILURE;
+    match run(&mut failure) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             // Stderr can be a closed pipe; the process stops in any case.
             let _ = writeln!(std::io::stderr(), "{message}");
-            ExitCode::FAILURE
+            failure
         }
     }
 }
 
-fn run() -> Result<(), String> {
+fn run(_failure: &mut ExitCode) -> Result<(), String> {
     let mut args = std::env::args_os();
     let is_vv = args.next().is_some_and(|path| {
         std::path::Path::new(&path)
@@ -64,6 +68,10 @@ fn run() -> Result<(), String> {
     }
     if is_vv {
         return Err("Unknown command. Use vv help.".into());
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(group @ ("service" | "--service")) = command.as_deref().and_then(|s| s.to_str()) {
+        return service::run(group, args.collect(), _failure).map_err(|e| admin::display(&e));
     }
     if command.as_deref() == Some(std::ffi::OsStr::new("device")) {
         let device = Device::load()?;

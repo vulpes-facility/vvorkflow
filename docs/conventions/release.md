@@ -67,6 +67,14 @@ The label MUST stay out of the version files.\
 Engine endpoints, handover order, profile selection, updates and package versions MUST continue to use the configured release.\
 The label MUST NOT change protocol checks.
 
+## Linux service files
+
+Keep the Linux engine and its Pager command in a folder named for the configured release.
+A service instance MUST always start the binary of that release.\
+The [unit template](../../crates/vvorkflow-server/vvorkflow-engine@.service) is shared by the user installations.
+A package MUST leave service activation and removal to the user.
+An update MUST keep the earlier binary until the [previous service](../architecture/engine.md#linux-user-service) has no sessions and exits.
+
 ## Android signing key
 
 The owner MUST keep the [app signing key](https://developer.android.com/studio/publish/app-signing) for each update of `io.github.vulpesfacility.vvorkflow`.\
