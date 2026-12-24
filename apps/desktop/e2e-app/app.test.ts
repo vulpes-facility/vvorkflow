@@ -1668,6 +1668,7 @@ test(
       // The first start of a new profile makes its WebView2 data.
       await opened(session, 'tray', 60_000)
       await runInNewTerminal(session, printLine('-tray'), '42-tray')
+      assert.equal(await windowShown(started.pid!, true, 5_000), true)
       // The close button of the title bar, as a user closes the window.
       await (
         await session.wait(

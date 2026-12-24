@@ -104,8 +104,45 @@ export function exited(app: ChildProcess) {
 }
 
 /**
+ * A PowerShell type `AppWindows` whose `Shown(pid)` tells whether the process
+ * `pid` has a window that the user sees, as the taskbar shows it: a visible
+ * top-level window with no owner, which is not a tool window. The main window
+ * of .NET (`MainWindowHandle`) does not tell it: the event loop of tao keeps
+ * a tool window with `WS_VISIBLE` and no size in each app, which becomes the
+ * main window after the last window of the app closes.
+ */
+const appWindows = `Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class AppWindows {
+  delegate bool Visit(IntPtr window, IntPtr data);
+  [DllImport("user32.dll")] static extern bool EnumWindows(Visit visit, IntPtr data);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+  [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr window, uint command);
+  [DllImport("user32.dll")] static extern IntPtr GetWindowLongPtrW(IntPtr window, int index);
+  const uint GW_OWNER = 4;
+  const int GWL_EXSTYLE = -20;
+  const long WS_EX_TOOLWINDOW = 0x80;
+  public static bool Shown(uint id) {
+    bool shown = false;
+    EnumWindows((window, data) => {
+      uint process;
+      GetWindowThreadProcessId(window, out process);
+      shown = process == id && IsWindowVisible(window) &&
+        GetWindow(window, GW_OWNER) == IntPtr.Zero &&
+        (GetWindowLongPtrW(window, GWL_EXSTYLE).ToInt64() & WS_EX_TOOLWINDOW) == 0;
+      return !shown;
+    }, IntPtr.Zero);
+    return shown;
+  }
+}
+'@`
+
+/**
  * Waits until the app with the process id `pid` has a window (`shown`), or
- * has none, or ends, for at most `ms` milliseconds, on Windows.
+ * has none, or ends, for at most `ms` milliseconds, on Windows
+ * (`appWindows`).
  *
  * @returns Whether the app has a window at the end.
  */
@@ -114,14 +151,19 @@ export function windowShown(
   shown: boolean,
   ms: number,
 ): Promise<boolean> {
-  const waiting = shown ? '-eq' : '-ne'
+  const script = `${appWindows}
+$p = Get-Process -Id ${pid} -ErrorAction SilentlyContinue
+$end = (Get-Date).AddMilliseconds(${ms})
+while ($p -and -not $p.HasExited -and [AppWindows]::Shown(${pid}) -ne $${shown} -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 200 }
+[bool]($p -and -not $p.HasExited -and [AppWindows]::Shown(${pid}))`
   return new Promise((resolve) => {
     const probe = spawn(
       'pwsh',
       [
         '-NoProfile',
-        '-Command',
-        `$p = Get-Process -Id ${pid} -ErrorAction SilentlyContinue; $end = (Get-Date).AddMilliseconds(${ms}); while ($p -and -not $p.HasExited -and $p.MainWindowHandle ${waiting} 0 -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 200; $p.Refresh() }; [bool]($p -and -not $p.HasExited -and $p.MainWindowHandle -ne 0)`,
+        '-NonInteractive',
+        '-EncodedCommand',
+        Buffer.from(script, 'utf16le').toString('base64'),
       ],
       { stdio: ['ignore', 'pipe', 'ignore'] },
     )
