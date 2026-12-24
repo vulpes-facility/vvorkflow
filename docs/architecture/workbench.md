@@ -83,9 +83,13 @@ Status: done on Windows, with the test in `apps/desktop/e2e-app/app.test.ts`.
 ## Workspaces view
 
 1. **Workspaces** in the activity bar, after **Explorer**, and **Show Workspaces** in the command palette open the view.\
-   The view shows the recent workspaces of each engine that a window of the app uses, in one section for each engine, with the local engine first.\
-   An engine that no window uses has no section, so the view starts no engine, and the idle stop of the engine stays.\
-   The app core asks the engines at the same time.\
+   The view shows one section per engine, with the local engine first.\
+   The local engine has a section only when a window uses it, so the view cannot start it or prevent its idle stop.\
+   When the view opens or becomes visible, the app core asks the engines of open windows and, when remote connections are on, each saved remote engine at the same time.\
+   The app reuses the connection of an open window and makes one temporary connection for each other remote engine.\
+   The remote engine checks the **Read files** permission of this device before it lists its recent workspaces.\
+   If it refuses access, its section shows the reason.\
+   The app MUST NOT poll the engines or connect to additional engines while the view is hidden.\
    An engine that does not answer in 3 seconds shows its error in its section, and the other sections stay.
 2. A row shows the name and the path of a workspace.\
    Under them, the row tells in words the running terminals of the workspace, the unsaved edits of its last backup, and the window that shows it: this window or another window of the app.\

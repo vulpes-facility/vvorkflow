@@ -1,5 +1,5 @@
 import { Folder, Layers } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { cn, errorText } from '@/shared/lib'
 import {
   ContextMenu,
@@ -29,7 +29,7 @@ interface WorkspacesViewProps {
 
 /**
  * The Workspaces view (`docs/architecture/workbench.md`, "Workspaces view"):
- * the recent workspaces of each engine that a window of the app uses, in
+ * the recent workspaces of open windows and saved remote engines, in
  * one section for each engine, the local engine first. A click or Enter
  * shows a workspace, with no question.
  */
@@ -38,9 +38,6 @@ export function WorkspacesView({
   engineName,
   onError,
 }: WorkspacesViewProps) {
-  // The view reads the list again each time it opens.
-  const { refresh } = list
-  useEffect(() => refresh(), [refresh])
   if (list.groups.length === 0)
     return <EmptyState icon={Layers} title="No recent workspaces" />
   return (

@@ -23,7 +23,7 @@ export interface WorkspaceEntry {
   window?: WorkspaceWindow
 }
 
-/** The recent workspaces of one engine that a window of the app uses. */
+/** The recent workspaces of one local or remote engine. */
 export interface WorkspaceGroup {
   /** The id of a remote engine, or `null` for the local engine. */
   engine: string | null
@@ -40,7 +40,7 @@ export type WorkspaceAction = (
   entry: WorkspaceEntry,
 ) => Promise<void>
 
-/** The workspaces of the engines of the windows, and what the user can do. */
+/** The workspace sections and the actions on their rows. */
 export interface WorkspaceList {
   /** The local engine first. */
   groups: WorkspaceGroup[]
