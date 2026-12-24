@@ -184,8 +184,8 @@ export function startApp(
 
 /**
  * What a failed attach can tell: whether the app runs, each browser process
- * of WebView2 with whether it has the port of remote debugging, and the end
- * of the log of the app.
+ * of WebView2 with whether it has the port of remote debugging, the TCP
+ * connections of the computer by state, and the end of the log of the app.
  */
 function attachState(app: ChildProcess | undefined, log: string | undefined) {
   const browsers = spawnSync(
@@ -197,6 +197,20 @@ function attachState(app: ChildProcess | undefined, log: string | undefined) {
     ],
     { encoding: 'utf8' },
   ).stdout?.trim()
+  // A connection that fails with no buffer space (10055) tells of a lack of
+  // ports.
+  const connections = spawnSync(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-Command',
+      "Get-NetTCPConnection | Group-Object State | ForEach-Object { $_.Name + ' ' + $_.Count }",
+    ],
+    { encoding: 'utf8' },
+  )
+    .stdout?.trim()
+    .split(/\r?\n/)
+    .join(', ')
   const tail =
     log && existsSync(log)
       ? readFileSync(log, 'utf8').trimEnd().split('\n').slice(-20).join('\n')
@@ -204,6 +218,7 @@ function attachState(app: ChildProcess | undefined, log: string | undefined) {
   return [
     `app: ${app ? (exited(app) ? `exited (${app.signalCode ?? app.exitCode})` : `runs (${app.pid})`) : 'not started by the test'}`,
     `browser processes of WebView2: ${browsers || 'none'}`,
+    `TCP connections: ${connections || 'unknown'}`,
     `end of the log of the app:\n${tail || '(empty)'}`,
   ].join('\n')
 }
@@ -281,31 +296,87 @@ export async function warmWebView(
 }
 
 /**
+ * Waits until the WebView2 processes that the app with the process id `pid`
+ * started, and each process that they started, have ended, for at most `ms`
+ * milliseconds, on Windows. Windows keeps the id of the parent of a process
+ * after the parent ends, so the processes of an app that ended still show.
+ *
+ * @returns The ids of the processes that still run at the end.
+ */
+function webViewEnded(pid: number, ms: number): Promise<number[]> {
+  const script = `$end = (Get-Date).AddMilliseconds(${ms})
+do {
+  $all = @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'")
+  $tree = @{ [uint32]${pid} = $true }
+  do {
+    $grew = $false
+    foreach ($p in $all) {
+      if (-not $tree[$p.ProcessId] -and $tree[$p.ParentProcessId]) { $tree[$p.ProcessId] = $true; $grew = $true }
+    }
+  } while ($grew)
+  $left = @($all | Where-Object { $tree[$_.ProcessId] } | ForEach-Object { $_.ProcessId })
+  if ($left.Count -eq 0) { break }
+  Start-Sleep -Milliseconds 250
+} while ((Get-Date) -lt $end)
+$left -join ' '`
+  return new Promise((resolve) => {
+    const probe = spawn(
+      'pwsh',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-EncodedCommand',
+        Buffer.from(script, 'utf16le').toString('base64'),
+      ],
+      { stdio: ['ignore', 'pipe', 'ignore'] },
+    )
+    let out = ''
+    probe.stdout.on('data', (chunk: Buffer) => (out += chunk.toString()))
+    probe.once('exit', () =>
+      resolve(out.trim().split(/\s+/).filter(Boolean).map(Number)),
+    )
+    probe.once('error', () => resolve([]))
+  })
+}
+
+/**
  * Closes the windows of an app that the test started, as a user does, and
  * then ends it, as Quit does: an app whose engine runs stays in the tray
  * with no window (docs/architecture/workbench.md, "Tray"). An app whose
  * windows stay after 20 seconds ends by force too. Only the app ends: its
  * engine is another process, and keeps its sessions.
+ *
+ * It returns when the WebView2 processes of the app have ended too: they
+ * outlive the app for a moment, and a later start with the same WebView2
+ * data would join their browser process as it ends. It throws when they
+ * still run 20 seconds after the app.
  */
 export async function closeApp(app: ChildProcess): Promise<void> {
   const pid = app.pid
-  if (pid === undefined || exited(app)) return
-  const ended = new Promise<boolean>((resolve) =>
-    app.once('exit', () => resolve(true)),
-  )
-  spawnSync('taskkill', ['/PID', String(pid)])
-  await Promise.race([ended, windowShown(pid, false, 20_000)])
-  // An app with no engine ends by itself after its last window.
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const late = new Promise<boolean>((resolve) => {
-    timer = setTimeout(() => resolve(false), 2_000)
-  })
-  const done = await Promise.race([ended, late])
-  clearTimeout(timer)
-  if (!done && !exited(app)) {
-    spawnSync('taskkill', ['/F', '/PID', String(pid)])
-    await ended
+  if (pid === undefined) return
+  if (!exited(app)) {
+    const ended = new Promise<boolean>((resolve) =>
+      app.once('exit', () => resolve(true)),
+    )
+    spawnSync('taskkill', ['/PID', String(pid)])
+    await Promise.race([ended, windowShown(pid, false, 20_000)])
+    // An app with no engine ends by itself after its last window.
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), 2_000)
+    })
+    const done = await Promise.race([ended, late])
+    clearTimeout(timer)
+    if (!done && !exited(app)) {
+      spawnSync('taskkill', ['/F', '/PID', String(pid)])
+      await ended
+    }
   }
+  const left = await webViewEnded(pid, 20_000)
+  if (left.length > 0)
+    throw new Error(
+      `The WebView2 processes ${left.join(', ')} of the app ${pid} still run 20 seconds after the app ended.`,
+    )
 }
 
 /** A session of WebDriver: one start of the app, until `close`. */
@@ -392,7 +463,9 @@ export class Session {
           },
         },
       },
-    )
+    ).catch((thrown: unknown) => {
+      throw new Error(`${String(thrown)}\n${attachState(app, log)}`)
+    })
     return new Session(`${driver}/session/${started.sessionId}`, app)
   }
 
