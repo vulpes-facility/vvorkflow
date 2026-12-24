@@ -6,6 +6,9 @@ use std::{
 
 pub(super) const FIRST: Duration = Duration::from_millis(250);
 pub(super) const MAX: Duration = Duration::from_secs(60);
+/// The longest wait between dials while the runs of a lost route stay
+/// present for notices, so that a link back within the grace keeps them.
+pub(super) const IN_GRACE: Duration = Duration::from_secs(10);
 const PERIOD: Duration = Duration::from_secs(5);
 type Addresses = Vec<(String, IpAddr)>;
 

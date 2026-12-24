@@ -5,6 +5,7 @@ declare global {
   interface Window {
     openedFolders?: string[]
     externalEntries?: string[][]
+    handlerRequests?: number
   }
 }
 
@@ -109,9 +110,12 @@ test('the Mac submenu opens a listed app or asks for another app', async ({
   for (const name of ['TextEdit', 'Other…']) {
     const menu = await menuOf(page, /^scratch\.md/)
     const trigger = menu.getByRole('menuitem', { name: 'Open with' })
+    const before = name === 'TextEdit' ? 0 : 1
+    expect(await page.evaluate(() => window.handlerRequests ?? 0)).toBe(before)
     await trigger.focus()
     await page.keyboard.press('ArrowRight')
     await page.getByRole('menuitem', { name }).click()
+    expect(await page.evaluate(() => window.handlerRequests)).toBe(before + 1)
     await expect(row(page, /^scratch\.md/)).toBeFocused()
   }
   expect(await page.evaluate(() => window.externalEntries)).toEqual([
@@ -122,6 +126,22 @@ test('the Mac submenu opens a listed app or asks for another app', async ({
     ],
     ['~/code/vvorkflow.terminal-tabs', 'scratch.md', 'openWith'],
   ])
+})
+
+test('Escape leaves the app submenu and returns focus to the file', async ({
+  page,
+}) => {
+  await page.goto(story('open-with-apps'))
+  const menu = await menuOf(page, /^scratch\.md/)
+  const trigger = menu.getByRole('menuitem', { name: 'Open with' })
+  await trigger.focus()
+  await page.keyboard.press('ArrowRight')
+  await page.getByRole('menuitem', { name: 'TextEdit' }).waitFor()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('menuitem', { name: 'TextEdit' })).toBeHidden()
+  if (await menu.isVisible()) await page.keyboard.press('Escape')
+  await expect(row(page, /^scratch\.md/)).toBeFocused()
+  expect(await page.evaluate(() => window.externalEntries)).toBeUndefined()
 })
 
 test('Linux requires a portal with the app chooser', async ({ page }) => {

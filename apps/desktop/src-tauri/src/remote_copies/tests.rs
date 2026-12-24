@@ -227,6 +227,37 @@ async fn a_copy_keeps_its_name_and_its_mark_in_a_private_folder() {
     assert_eq!(reserved(&setup.copies), 0);
 }
 
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_handler_lookup_gets_only_a_private_empty_file_for_the_call() {
+    use std::os::unix::fs::PermissionsExt;
+    let setup = setup(Limits::DEFAULT);
+    let remote = Remote::new("Q1: plan.pdf", &[42; 1024]);
+    let probe = setup.copies.probe_with(&remote).await.unwrap();
+    let folder = probe
+        .with_empty_file(|path| {
+            let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(path.file_name().unwrap(), "Q1_ plan.pdf");
+            assert_eq!(std::fs::metadata(path).unwrap().len(), 0);
+            let folder = path.parent().unwrap();
+            assert_eq!(mode(folder), 0o700);
+            assert_eq!(mode(path), 0o600);
+            Ok(folder.to_owned())
+        })
+        .unwrap();
+    assert!(!folder.exists());
+    assert_eq!(remote.probes.load(Ordering::SeqCst), 1);
+    assert_eq!(remote.parts.load(Ordering::SeqCst), 0);
+    assert!(files(&setup.folder).is_empty());
+    let program = Remote::new("notes.txt", b"#!");
+    let probe = setup.copies.probe_with(&program).await.unwrap();
+    assert!(
+        probe
+            .with_empty_file::<()>(|_| panic!("program listed"))
+            .is_err()
+    );
+}
+
 #[tokio::test]
 async fn a_probe_tells_the_reason_before_a_download() {
     let setup = setup(LIMITS);
