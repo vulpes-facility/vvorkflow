@@ -1,81 +1,12 @@
 import { errorText } from '@/shared/lib'
+import type {
+  SearchFile,
+  SearchMatch,
+  SearchOptions,
+  SearchResult,
+} from '@/shared/search'
 
-/** The options of a search. */
-export interface SearchOptions {
-  matchCase: boolean
-  wholeWord: boolean
-  regex: boolean
-  include?: string
-  exclude?: string
-  folder?: string
-  includeIgnored?: boolean
-}
-
-/** One match. Each column, start, and length counts UTF-16 code units. */
-export interface SearchMatch {
-  version: string
-  /** The file, relative to its worktree. */
-  path: string
-  /** The line, from 1. */
-  line: number
-  /** The column of the match in the line, from 0. */
-  column: number
-  /** A part of the line around the match. */
-  preview: string
-  /** The match in `preview`. */
-  start: number
-  length: number
-}
-
-/**
- * A page of the matches of a worktree, and whether the search stopped
- * before the end, at the limit of the engine.
- */
-export interface SearchResult {
-  matches: SearchMatch[]
-  truncated: boolean
-}
-
-/** The matches of one file of one worktree. */
-export interface SearchFile {
-  worktree: string
-  path: string
-  matches: SearchMatch[]
-}
-
-/**
- * The files of a result with the matches of a page of `worktree`, by file,
- * in the order of the engine. The files before stay as they were.
- */
-export function withPage(
-  files: SearchFile[],
-  worktree: string,
-  matches: SearchMatch[],
-): SearchFile[] {
-  if (!matches.length) return files
-  const next = [...files]
-  for (const match of matches) {
-    const last = next.at(-1)
-    if (last?.worktree === worktree && last.path === match.path)
-      next[next.length - 1] = {
-        ...last,
-        matches: [...last.matches, match],
-      }
-    else next.push({ worktree, path: match.path, matches: [match] })
-  }
-  return next
-}
-
-/**
- * Gives each page of a search to `take` while it returns true. Leaving the
- * pages before the last one stops the search.
- */
-export async function eachPage(
-  pages: AsyncIterable<SearchResult>,
-  take: (page: SearchResult) => boolean,
-) {
-  for await (const page of pages) if (!take(page)) return
-}
+export type { SearchFile, SearchMatch, SearchOptions, SearchResult }
 
 /**
  * Replaces the matches of a search in one file, or only the match `index`

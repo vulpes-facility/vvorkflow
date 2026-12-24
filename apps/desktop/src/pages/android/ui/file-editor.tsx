@@ -49,6 +49,7 @@ function Source({
   version,
   readOnly,
   change,
+  reveal,
 }: {
   name: string
   hidden: boolean
@@ -57,6 +58,8 @@ function Source({
   version: string
   readOnly: boolean
   change: (text: string, base: string) => void
+  /** The place that the editor opens at, such as a match of a search. */
+  reveal?: Place
 }) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | undefined>(undefined)
@@ -65,10 +68,10 @@ function Source({
   const base = useRef(version)
   const [access] = useState(() => new Compartment())
   const edit = useEffectEvent(change)
-  const initial = useEffectEvent(() => ({ text, version }))
+  const initial = useEffectEvent(() => ({ text, version, reveal }))
   useEffect(() => {
     if (!host.current) return
-    const { text: doc, version: from } = initial()
+    const { text: doc, version: from, reveal: place } = initial()
     displayed.current = doc
     base.current = from
     const syntax = new Compartment()
@@ -106,6 +109,17 @@ function Source({
       ],
     })
     view.current = editor
+    if (place) {
+      // The cursor goes to the place, in the middle of the view; the editor
+      // takes no focus, so the soft keyboard stays closed.
+      const { doc } = editor.state
+      const line = doc.line(Math.min(Math.max(place.line, 1), doc.lines))
+      const at = line.from + Math.min(place.column, line.length)
+      editor.dispatch({
+        selection: { anchor: at },
+        effects: EditorView.scrollIntoView(at, { y: 'center' }),
+      })
+    }
     const language = LanguageDescription.matchFilename(languages, name)
     void language
       ?.load()
@@ -150,8 +164,15 @@ function Source({
   )
 }
 
+/** A place in a file: the line from 1, and the column in UTF-16 code units from 0. */
+export interface Place {
+  line: number
+  column: number
+}
+
 export function FileEditor({
   file,
+  reveal,
   openFile,
   confirmLink,
   book,
@@ -163,6 +184,8 @@ export function FileEditor({
   offline,
 }: {
   file: FileRef
+  /** The place that the editor opens at. */
+  reveal?: Place
   openFile: (path: string) => void
   confirmLink: (url: string) => void
   book: DraftBook
@@ -328,6 +351,7 @@ export function FileEditor({
           version={version}
           readOnly={readOnly}
           change={change}
+          reveal={reveal}
         />
       )}
       {preview && text !== undefined && (

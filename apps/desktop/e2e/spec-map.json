@@ -279,6 +279,15 @@
       ]
     },
     {
+      "sources": ["src/shared/search/**"],
+      "specs": [
+        "e2e/android.spec.ts",
+        "e2e/search.spec.ts",
+        "e2e/edit-menu.spec.ts",
+        "e2e/preview-tabs.spec.ts"
+      ]
+    },
+    {
       "sources": [
         "src/pages/workbench/ui/settings/**",
         "src/pages/workbench/api/app-settings.ts",

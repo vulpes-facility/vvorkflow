@@ -34,6 +34,9 @@ pub(crate) fn admit(request: &mut Request) -> Result<(), EngineError> {
             | WatchWorktree(_)
             | UnwatchWorktree(_)
             | SearchFiles(_)
+            | SearchText(_)
+            | SearchMore(_)
+            | CancelSearch(_)
             | OpenWorkspace(_)
             | ListRecentWorkspaces(_)
             | SaveWorkspaceState(_)
@@ -66,19 +69,26 @@ mod tests {
     }
 
     #[test]
-    fn quick_open_reaches_the_pc_and_the_text_search_does_not() {
-        let mut files = request(
-            "search.files",
-            json!({ "worktrees": ["/p"], "query": "main" }),
-        );
-        assert!(admit(&mut files).is_ok());
+    fn the_searches_reach_the_pc_and_a_replace_does_not() {
+        let text = json!({ "worktree": "/p", "query": "main", "matchCase": false,
+                           "wholeWord": false, "regex": false });
         for (method, params) in [
             (
-                "search.text",
-                json!({ "worktree": "/p", "query": "main", "matchCase": false,
-                        "wholeWord": false, "regex": false }),
+                "search.files",
+                json!({ "worktrees": ["/p"], "query": "main" }),
             ),
+            ("search.text", text.clone()),
+            ("search.more", json!({ "search": 1 })),
             ("search.cancel", json!({ "search": 1 })),
+        ] {
+            assert!(admit(&mut request(method, params)).is_ok(), "{method}");
+        }
+        for (method, params) in [
+            (
+                "search.replace",
+                json!({ "search": text, "path": "a.ts", "replacement": "b",
+                        "expected": "v1", "count": 1 }),
+            ),
             ("shutdown", json!({})),
         ] {
             let error = admit(&mut request(method, params)).unwrap_err();

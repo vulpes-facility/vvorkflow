@@ -16,6 +16,10 @@ declare global {
       watches: string[]
       hold: boolean
       answer: () => void
+      textSearches: string[]
+      holdMore: boolean
+      more: () => void
+      cancels: number[]
       statusHeld: string[]
       reply: (worktree: string) => void
       back: () => void
@@ -706,6 +710,269 @@ test('Quick Open asks only for whole Korean syllables, and Back closes it while 
   await page.evaluate(() => window.phoneLink!.answer())
   await expect(page.getByRole('button', { name: 'Quick Open' })).toBeVisible()
   await expect(page.getByRole('textbox', { name: 'worker.ts' })).toHaveCount(0)
+})
+
+// The text search of a workspace (docs/architecture/android.md, "Workspaces
+// and files"): the matches of the files of its worktrees, read-only.
+const searchbox = (page: Page) =>
+  page.getByRole('searchbox', { name: 'Text to find' })
+async function openSearch(page: Page) {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(files)
+  await page.getByRole('button', { name: 'Search', exact: true }).click()
+  await expect(searchbox(page)).toBeFocused()
+}
+/** Types `text` and presses Enter, as the Search key of a soft keyboard. */
+async function searchFor(page: Page, text: string) {
+  await searchbox(page).fill(text)
+  await searchbox(page).press('Enter')
+}
+
+test('Search finds a text page by page, opens a match at its line, and Back goes to the matches', async ({
+  page,
+}) => {
+  await openSearch(page)
+  const status = page.getByRole('status')
+  // Typing does not search: a search of a large workspace takes the PC
+  // seconds, so it starts on Enter.
+  await searchbox(page).fill('RETRY_DELAY_MS')
+  await page.waitForTimeout(500)
+  expect(await page.evaluate(() => window.phoneLink!.textSearches)).toEqual([])
+  await expect(status).toHaveText('')
+  await searchbox(page).press('Enter')
+  await expect(status).toHaveText('3 results in 2 files.')
+  const results = page.getByRole('list', { name: 'Results' })
+  // Each file of a page comes under its name, in the order of the engine.
+  await expect(results.locator('li > span.font-medium')).toHaveText([
+    '한국어-안내.md',
+    'job-queue.ts',
+  ])
+  expect(await page.evaluate(() => window.phoneLink!.textSearches)).toEqual([
+    'RETRY_DELAY_MS',
+  ])
+  const line14 = results.getByRole('button', {
+    name: /^job-queue\.ts, line 14\b/,
+  })
+  await expect(line14).toContainText(
+    'const RETRY_DELAY_MS = 250 // doubled on each attempt',
+  )
+  await expect(line14.locator('mark')).toHaveText('RETRY_DELAY_MS')
+
+  // The match opens at its line, which the editor shows in the middle.
+  await results
+    .getByRole('button', { name: /^job-queue\.ts, line 66\b/ })
+    .click()
+  const editor = page.getByRole('textbox', { name: 'job-queue.ts' })
+  await expect(editor).toBeVisible()
+  const line = page.locator('.cm-line', {
+    hasText: 'await sleep(RETRY_DELAY_MS * 2 ** (job.attempts - 1))',
+  })
+  await expect(line).toBeInViewport()
+  await expect(
+    page.locator('.cm-line', {
+      hasText: "import { EventEmitter } from 'node:events'",
+    }),
+  ).not.toBeInViewport()
+  // The editor takes no focus, so the soft keyboard stays closed.
+  await expect(editor).not.toBeFocused()
+
+  // Back goes to the matches as they were, and then to the files.
+  await page.evaluate(() => window.phoneLink!.back())
+  await expect(status).toHaveText('3 results in 2 files.')
+  await expect(searchbox(page)).toHaveValue('RETRY_DELAY_MS')
+  expect(
+    await page.evaluate(() => window.phoneLink!.textSearches),
+  ).toHaveLength(1)
+  await page.evaluate(() => window.phoneLink!.back())
+  await expect(searchbox(page)).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'src' })).toBeVisible()
+})
+
+test('Search takes the case, whole words and regular expressions, and Clear empties it', async ({
+  page,
+}) => {
+  await openSearch(page)
+  const status = page.getByRole('status')
+  const toggle = (name: string) => page.getByRole('button', { name })
+  // A toggle runs the query again only after a search.
+  await toggle('Match case').click()
+  await toggle('Match case').click()
+  await searchFor(page, 'retry_delay_ms')
+  await expect(status).toHaveText('3 results in 2 files.')
+  expect(await page.evaluate(() => window.phoneLink!.textSearches)).toEqual([
+    'retry_delay_ms',
+  ])
+  await toggle('Match case').click()
+  await expect(toggle('Match case')).toHaveAttribute('aria-pressed', 'true')
+  await expect(status).toHaveText('No results.')
+  await toggle('Match case').click()
+  await expect(status).toHaveText('3 results in 2 files.')
+
+  await searchFor(page, 'MAX')
+  await expect(status).toHaveText('2 results in 1 file.')
+  await toggle('Match whole word').click()
+  await expect(status).toHaveText('No results.')
+  await toggle('Match whole word').click()
+
+  await toggle('Use regular expression').click()
+  await searchFor(page, 'MAX_\\w+ \\* 2')
+  await expect(status).toHaveText('No results.')
+  await searchFor(page, 'RETRY_\\w+ \\* 2')
+  await expect(status).toHaveText('1 result in 1 file.')
+  // The PC refuses an expression that is not valid, with the reason.
+  await searchFor(page, 'RETRY_(')
+  await expect(
+    page.getByText('The query is not a valid expression: RETRY_('),
+  ).toBeVisible()
+
+  await toggle('Clear').click()
+  await expect(searchbox(page)).toHaveValue('')
+  await expect(status).toHaveText('')
+  await expect(
+    page.getByRole('list', { name: 'Results' }).getByRole('button'),
+  ).toHaveCount(0)
+})
+
+test('Search takes the Korean text that the IME commits, on Enter', async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== 'chromium', 'Android System WebView is Chromium.')
+  await openSearch(page)
+  // CDP gives Chromium the composition, as Android System WebView gets it
+  // from the soft keyboard.
+  const client = await page.context().newCDPSession(page)
+  const compose = (text: string) =>
+    client.send('Input.imeSetComposition', {
+      text,
+      selectionStart: text.length,
+      selectionEnd: text.length,
+    })
+  for (const step of ['ㄱ', '기', '긷', '기다']) await compose(step)
+  await client.send('Input.insertText', { text: '기다' })
+  await expect(searchbox(page)).toHaveValue('기다')
+  expect(await page.evaluate(() => window.phoneLink!.textSearches)).toEqual([])
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('status')).toHaveText('1 result in 1 file.')
+  await expect(
+    page.getByRole('button', { name: /^한국어-안내\.md, line 3\b/ }),
+  ).toBeVisible()
+  expect(await page.evaluate(() => window.phoneLink!.textSearches)).toEqual([
+    '기다',
+  ])
+})
+
+// The events of one tap of the Search key of Gboard in a Korean
+// composition, in the order of Android System WebView: the submit comes
+// before the end of the composition.
+test('the Search key in a composition searches the committed word once, and an IME Enter does not search', async ({
+  page,
+}) => {
+  await openSearch(page)
+  const searches = () => page.evaluate(() => window.phoneLink!.textSearches)
+  // Each step is an event type and its data: `compose` sets the composed
+  // text, as the IME does, and `submit` submits the form, as the implicit
+  // submit of the Search key does.
+  const fire = (steps: [string, string?][]) =>
+    page.evaluate((steps) => {
+      const field = document.querySelector<HTMLInputElement>(
+        'input[aria-label="Text to find"]',
+      )!
+      const setValue = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        'value',
+      )!.set!
+      for (const [type, data = ''] of steps) {
+        if (type === 'compose') {
+          setValue.call(field, data)
+          field.dispatchEvent(
+            new InputEvent('input', {
+              bubbles: true,
+              isComposing: true,
+              inputType: 'insertCompositionText',
+              data,
+            }),
+          )
+        } else if (type.startsWith('composition'))
+          field.dispatchEvent(
+            new CompositionEvent(type, { bubbles: true, data }),
+          )
+        else if (type.startsWith('key'))
+          field.dispatchEvent(
+            new KeyboardEvent(type, {
+              bubbles: true,
+              key: data,
+              isComposing: true,
+            }),
+          )
+        else if (type === 'beforeinput')
+          field.dispatchEvent(
+            new InputEvent(type, {
+              bubbles: true,
+              cancelable: true,
+              inputType: data,
+            }),
+          )
+        else if (type === 'submit') field.form!.requestSubmit()
+      }
+    }, steps)
+  await fire([
+    ['compositionstart'],
+    ...['ㅅ', '시', '실', '실ㅎ', '실해', '실행'].map(
+      (text): [string, string] => ['compose', text],
+    ),
+    ['keydown', 'Enter'],
+    ['beforeinput', 'insertLineBreak'],
+    ['keyup', 'Enter'],
+    ['submit'],
+    ['keydown', 'Process'],
+  ])
+  // The submit waits for the end of the composition.
+  await page.waitForTimeout(300)
+  expect(await searches()).toEqual([])
+  await fire([['compositionend', '실행']])
+  await expect(page.getByRole('status')).toHaveText('1 result in 1 file.')
+  await page.waitForTimeout(300)
+  expect(await searches()).toEqual(['실행'])
+
+  // An Enter that ends a composition, as on a desktop, sends no submit.
+  await fire([
+    ['compositionstart'],
+    ['compose', '다시'],
+    ['keydown', 'Enter'],
+    ['compositionend', '다시'],
+  ])
+  await page.waitForTimeout(300)
+  expect(await searches()).toEqual(['실행'])
+  // A plain Enter searches, and each Enter searches again.
+  await searchbox(page).press('Enter')
+  await expect.poll(searches).toEqual(['실행', '다시'])
+  await searchbox(page).press('Enter')
+  await expect.poll(searches).toEqual(['실행', '다시', '다시'])
+})
+
+test('a new search and Back stop the search on the PC while its page waits', async ({
+  page,
+}) => {
+  await openSearch(page)
+  await page.evaluate(() => (window.phoneLink!.holdMore = true))
+  await searchFor(page, 'RETRY_DELAY_MS')
+  const results = page.getByRole('list', { name: 'Results' })
+  // The first page shows while the next one waits.
+  await expect(results.getByRole('button')).toHaveCount(1)
+  await expect(page.getByRole('status')).toHaveText('Searching…')
+  const cancels = () => page.evaluate(() => window.phoneLink!.cancels)
+  expect(await cancels()).toEqual([])
+  await searchFor(page, 'MAX_ATTEMPTS')
+  await expect.poll(cancels).toEqual([1])
+  await expect(
+    results.getByRole('button', { name: /MAX_ATTEMPTS/ }).first(),
+  ).toBeVisible()
+  await searchFor(page, 'RETRY_DELAY_MS')
+  await expect(results.getByRole('button')).toHaveCount(1)
+  await page.evaluate(() => window.phoneLink!.back())
+  await expect(searchbox(page)).toHaveCount(0)
+  await expect.poll(cancels).toEqual([1, 3])
 })
 
 // The git status and the changes of a workspace (docs/architecture/android.md,
