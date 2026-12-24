@@ -1,0 +1,1058 @@
+//! What a remote client may reach and name (`docs/architecture/peers.md`,
+//! "Shared workspaces"): the projects root, and the projects outside it of
+//! each recent workspace that the owner shared from this computer, unless the
+//! owner hid it.
+//!
+//! The engine keeps one immutable [`Policy`] and replaces it under the lock
+//! of the changes. A policy that reaches less than the one before it is a
+//! contraction: its generation is one more, each remote write that the engine
+//! admitted before it fails at its commit, and the engine process ends each
+//! remote connection.
+//!
+//! A remote request is admitted under the generation of the policy then, as
+//! a thread-local value that each special worker of the engine process takes
+//! along ([`Engine::admitted`]). Each entry that such a request opens in a
+//! root, and the folder of each entry that it makes, passes the check of the
+//! volumes ([`check_volume`]).
+
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, RwLock, RwLockWriteGuard};
+
+use serde::{Deserialize, Serialize};
+use vvorkflow_protocol::{EngineError, ErrorCode, Workspace};
+
+use crate::{Engine, RealPath, error, is_private_folder, not_shared, starts_with_any_case};
+
+/// The file of the shared workspaces in the state folder of the engine.
+const SHARED: &str = "shared.json";
+
+/// The lock of the changes, held.
+pub(crate) type Held<'a> = RwLockWriteGuard<'a, ()>;
+
+/// The keys of the workspaces that the owner hid from other devices. An
+/// error hides each workspace, also each one in the projects root.
+pub trait HiddenWorkspaces: Send + Sync {
+    fn hidden(&self) -> Result<BTreeSet<String>, String>;
+}
+
+/// A borrowed handle of an open entry.
+#[cfg(windows)]
+pub type Handle<'a> = std::os::windows::io::BorrowedHandle<'a>;
+/// A borrowed handle of an open entry.
+#[cfg(unix)]
+pub type Handle<'a> = std::os::fd::BorrowedFd<'a>;
+
+/// Whether an entry is on a volume of this computer, not on a network share
+/// or a device. A probe that fails answers false.
+pub trait Volumes: Send + Sync {
+    /// A shared project or a workspace file, by its path.
+    fn local(&self, path: &RealPath) -> bool;
+    /// An entry that a remote request opened in a root, or the folder of an
+    /// entry that it makes, by its handle: a mount in a root can lead to
+    /// another volume.
+    fn local_handle(&self, handle: Handle<'_>) -> bool;
+}
+
+/// No hidden workspace, until the engine process gives its list.
+struct NoneHidden;
+
+impl HiddenWorkspaces for NoneHidden {
+    fn hidden(&self) -> Result<BTreeSet<String>, String> {
+        Ok(BTreeSet::new())
+    }
+}
+
+/// The volumes of the system ([`volume`]).
+pub struct SystemVolumes;
+
+impl Volumes for SystemVolumes {
+    fn local(&self, path: &RealPath) -> bool {
+        volume::local(path)
+    }
+
+    fn local_handle(&self, handle: Handle<'_>) -> bool {
+        volume::local_handle(handle)
+    }
+}
+
+/// The shared workspaces, as the state folder keeps them.
+#[derive(Default, Serialize, Deserialize)]
+struct Store {
+    workspaces: Vec<Approval>,
+}
+
+/// One workspace that the owner shared: its key, the identity of its file or
+/// folder as the open of the owner read it, and each of its projects outside
+/// the projects root, with its identity. A workspace in the projects root is
+/// visible anyway; its approval gives only its projects outside the root.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Approval {
+    key: String,
+    identity: String,
+    projects: Vec<Project>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Project {
+    path: String,
+    identity: String,
+}
+
+/// What remote clients reach now.
+#[derive(Debug)]
+pub(crate) struct Policy {
+    /// The count of the contractions until this policy.
+    generation: u64,
+    hidden: Result<BTreeSet<String>, String>,
+    /// The approvals of the recent workspaces that are not hidden, whose
+    /// entries and volumes passed when the policy was made.
+    shared: Vec<Approval>,
+}
+
+/// Whether two keys are the same, in any letter case and with or without
+/// the verbatim prefix of Windows: a check that refuses more never lets more
+/// through.
+fn same_key(a: &Path, b: &Path) -> bool {
+    starts_with_any_case(a, b) && a.components().count() == b.components().count()
+}
+
+impl Policy {
+    fn empty() -> Policy {
+        Policy {
+            generation: 0,
+            hidden: Ok(BTreeSet::new()),
+            shared: Vec::new(),
+        }
+    }
+
+    /// Whether the owner hid the workspace `key`, or the list of the hidden
+    /// workspaces cannot be read.
+    pub(crate) fn hides(&self, key: &Path) -> bool {
+        let key = plain(key);
+        self.hidden.as_ref().map_or(true, |keys| {
+            keys.iter()
+                .any(|hidden| same_key(&key, &plain(Path::new(hidden))))
+        })
+    }
+
+    fn shared(&self, key: &str) -> Option<&Approval> {
+        self.shared.iter().find(|approval| approval.key == key)
+    }
+
+    /// The shared project that `path` is in, the deepest first, with the
+    /// workspace that shares it.
+    fn project(&self, path: &RealPath) -> Option<(&Approval, &Project)> {
+        self.shared
+            .iter()
+            .flat_map(|approval| approval.projects.iter().map(move |p| (approval, p)))
+            .filter(|(_, project)| {
+                RealPath::issued(&project.path).is_some_and(|base| path.starts_with(&base))
+            })
+            .max_by_key(|(_, project)| project.path.len())
+    }
+
+    /// Whether this policy reaches less than `before`: a workspace or a
+    /// project that `before` shared is gone, or the owner hid a workspace. A
+    /// workspace file that the engine wrote has a new identity, but reaches
+    /// the same projects.
+    fn narrower_than(&self, before: &Policy) -> bool {
+        let hides_more = match (&self.hidden, &before.hidden) {
+            (Err(_), Ok(_)) => true,
+            (Ok(now), Ok(then)) => !now.is_subset(then),
+            (_, Err(_)) => false,
+        };
+        hides_more
+            || before.shared.iter().any(|then| {
+                self.shared(&then.key).is_none_or(|now| {
+                    then.projects
+                        .iter()
+                        .any(|project| !now.projects.contains(project))
+                })
+            })
+    }
+}
+
+/// The generation of the policy that admitted a remote request, which its
+/// workers take along and its commit compares under the lock of the changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Admission(u64);
+
+/// The admission of the remote request of this thread, with the volumes to
+/// check its entries.
+#[derive(Clone)]
+struct Admitted {
+    generation: u64,
+    volumes: Arc<dyn Volumes>,
+}
+
+thread_local! {
+    static ADMITTED: RefCell<Option<Admitted>> = const { RefCell::new(None) };
+}
+
+/// Whether this thread runs a remote request.
+pub(crate) fn remote_request() -> bool {
+    ADMITTED.with_borrow(Option::is_some)
+}
+
+/// The admission of this thread, for the threads that its request starts.
+#[derive(Clone)]
+pub(crate) struct Carried(Option<Admitted>);
+
+/// The admission of this thread, which [`Carried::enter`] gives to another.
+pub(crate) fn carry() -> Carried {
+    Carried(ADMITTED.with_borrow(Clone::clone))
+}
+
+impl Carried {
+    /// Runs `run` on this thread under the carried admission.
+    pub(crate) fn enter<T>(&self, run: impl FnOnce() -> T) -> T {
+        let _restore = Restore(ADMITTED.replace(self.0.clone()));
+        run()
+    }
+}
+
+/// Puts the admission of a thread back when it drops.
+struct Restore(Option<Admitted>);
+
+impl Drop for Restore {
+    fn drop(&mut self) {
+        ADMITTED.set(self.0.take());
+    }
+}
+
+/// Refuses an entry that a remote request opened on a volume that is not of
+/// this computer, or the folder of an entry that it makes there
+/// (`permissionDenied`, the answer of a path that is not shared). A local
+/// request passes.
+#[cfg(windows)]
+pub(crate) fn check_volume(
+    entry: &impl std::os::windows::io::AsHandle,
+    shown: &str,
+) -> Result<(), EngineError> {
+    check_handle(entry.as_handle(), shown)
+}
+
+/// Refuses an entry that a remote request opened on a volume that is not of
+/// this computer, or the folder of an entry that it makes there
+/// (`permissionDenied`, the answer of a path that is not shared). A local
+/// request passes.
+#[cfg(unix)]
+pub(crate) fn check_volume(entry: &impl std::os::fd::AsFd, shown: &str) -> Result<(), EngineError> {
+    check_handle(entry.as_fd(), shown)
+}
+
+fn check_handle(handle: Handle<'_>, shown: &str) -> Result<(), EngineError> {
+    ADMITTED.with_borrow(|admitted| match admitted {
+        Some(admitted) if !admitted.volumes.local_handle(handle) => Err(not_shared(shown)),
+        _ => Ok(()),
+    })
+}
+
+/// The sharing state of an engine.
+pub(crate) struct Sharing {
+    policy: RwLock<Arc<Policy>>,
+    /// A check found a shared entry that changed: the engine process makes
+    /// the policy again, and so does the next admission.
+    stale: AtomicBool,
+    hidden: RwLock<Arc<dyn HiddenWorkspaces>>,
+    volumes: RwLock<Arc<dyn Volumes>>,
+    contracted: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    on_stale: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+}
+
+impl Default for Sharing {
+    fn default() -> Self {
+        Sharing {
+            policy: RwLock::new(Arc::new(Policy::empty())),
+            stale: AtomicBool::new(false),
+            hidden: RwLock::new(Arc::new(NoneHidden)),
+            volumes: RwLock::new(Arc::new(SystemVolumes)),
+            contracted: Mutex::default(),
+            on_stale: Mutex::default(),
+        }
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn read<T: ?Sized>(lock: &RwLock<Arc<T>>) -> Arc<T> {
+    Arc::clone(&lock.read().unwrap_or_else(|poisoned| poisoned.into_inner()))
+}
+
+fn put<T: ?Sized>(lock: &RwLock<Arc<T>>, value: Arc<T>) {
+    *lock
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = value;
+}
+
+/// The plain form of a path for a check by its text, before any lookup:
+/// `.` and `..` resolved by their text, and on Windows with no verbatim
+/// prefix where a plain path names the same entry.
+fn plain(path: &Path) -> PathBuf {
+    let plain = crate::workspaces::plain(path);
+    #[cfg(windows)]
+    {
+        dunce::simplified(&plain).to_path_buf()
+    }
+    #[cfg(not(windows))]
+    {
+        plain
+    }
+}
+
+/// The identity of an entry: the volume and the index of a folder, and also
+/// the size and the time of the last change of a file, so that a file that
+/// another program changed or replaced is a new entry. None when the entry
+/// cannot be read.
+pub(crate) fn identity(path: &RealPath) -> Option<String> {
+    use cap_fs_ext::MetadataExt;
+    let authority = cap_std::ambient_authority();
+    let data = if path.as_path().is_dir() {
+        cap_std::fs::Dir::open_ambient_dir(path.as_path(), authority)
+            .ok()?
+            .dir_metadata()
+            .ok()?
+    } else {
+        let parent = path.parent()?;
+        let name = path.as_path().file_name()?;
+        cap_std::fs::Dir::open_ambient_dir(parent.as_path(), authority)
+            .ok()?
+            .symlink_metadata(name)
+            .ok()?
+    };
+    let entry = format!("{:x}-{:x}", data.dev(), data.ino());
+    if data.is_dir() {
+        return Some(entry);
+    }
+    if !data.is_file() {
+        return None;
+    }
+    let changed = data
+        .modified()
+        .ok()?
+        .into_std()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |time| time.as_nanos());
+    Some(format!("{entry}-{:x}-{changed:x}", data.len()))
+}
+
+impl Engine {
+    /// The list of the workspaces that the owner hid: the engine makes its
+    /// policy again with it now and on each [`Engine::refresh_sharing`].
+    pub fn set_hidden_workspaces(&self, hidden: Arc<dyn HiddenWorkspaces>) {
+        put(&self.sharing.hidden, hidden);
+        self.refresh_sharing();
+    }
+
+    /// The check of the volumes, for a test.
+    pub fn set_volumes(&self, volumes: Arc<dyn Volumes>) {
+        put(&self.sharing.volumes, volumes);
+        self.refresh_sharing();
+    }
+
+    /// Calls `contracted` after each policy that reaches less than the one
+    /// before it, after the engine released the lock of the changes.
+    pub fn on_sharing_contracted(&self, contracted: impl Fn() + Send + Sync + 'static) {
+        *lock(&self.sharing.contracted) = Some(Arc::new(contracted));
+    }
+
+    /// Calls `stale` when a check finds a shared entry that changed, maybe
+    /// with the lock of the changes held: the engine process then calls
+    /// [`Engine::refresh_sharing`] at once, on another thread.
+    pub fn on_sharing_stale(&self, stale: impl Fn() + Send + Sync + 'static) {
+        *lock(&self.sharing.on_stale) = Some(Arc::new(stale));
+    }
+
+    /// Makes the policy again: after the owner hid or showed a workspace,
+    /// after an engine of this computer took over, or when a file of the
+    /// state may have changed.
+    pub fn refresh_sharing(&self) {
+        self.sharing.stale.store(false, Ordering::Release);
+        let held = self.changes_unchecked();
+        self.publish_sharing(held);
+    }
+
+    /// The policy now.
+    pub(crate) fn sharing_policy(&self) -> Arc<Policy> {
+        read(&self.sharing.policy)
+    }
+
+    /// The admission of a remote request now, which makes a stale policy
+    /// again first.
+    pub fn admission(&self) -> Admission {
+        if self.sharing.stale.swap(false, Ordering::AcqRel) {
+            self.refresh_sharing();
+        }
+        Admission(self.sharing_policy().generation)
+    }
+
+    /// Runs `run` as the remote request of `admission` on this thread: its
+    /// commit fails after a contraction, and its entries pass the check of
+    /// the volumes.
+    pub fn admitted<T>(&self, admission: Admission, run: impl FnOnce() -> T) -> T {
+        Carried(Some(Admitted {
+            generation: admission.0,
+            volumes: read(&self.sharing.volumes),
+        }))
+        .enter(run)
+    }
+
+    /// Whether no contraction came after `admission`: a connection delivers
+    /// nothing more after one.
+    pub fn admission_holds(&self, admission: Admission) -> bool {
+        self.sharing_policy().generation == admission.0
+    }
+
+    /// Refuses the commit of a remote request that a contraction came after
+    /// (`permissionDenied`). Call it with the lock of the changes held: the
+    /// policy changes only under it.
+    pub(crate) fn check_admission(&self) -> Result<(), EngineError> {
+        let generation = self.sharing_policy().generation;
+        ADMITTED.with_borrow(|admitted| match admitted {
+            Some(admitted) if admitted.generation != generation => Err(error(
+                ErrorCode::PermissionDenied,
+                "The owner changed what this computer shares. Open the workspace again.".to_owned(),
+            )),
+            _ => Ok(()),
+        })
+    }
+
+    /// Makes the policy from the store, the recent workspaces, the hidden
+    /// list and the volumes, and puts it in place under `held`. An approval
+    /// of a workspace that is no longer recent leaves the store. Releases
+    /// `held`, and then tells of a contraction.
+    pub(crate) fn publish_sharing(&self, held: Held<'_>) {
+        let recent = self.recent_keys();
+        let store = self.shared_store();
+        if let (Ok(keys), Ok(store)) = (&recent, &store)
+            && store
+                .workspaces
+                .iter()
+                .any(|approval| !keys.contains(&approval.key))
+        {
+            let kept = Store {
+                workspaces: store
+                    .workspaces
+                    .iter()
+                    .filter(|approval| keys.contains(&approval.key))
+                    .cloned()
+                    .collect(),
+            };
+            // The policy leaves them out also when the write fails.
+            let _ = self.write_shared(&kept);
+        }
+        let hidden = read(&self.sharing.hidden).hidden();
+        let volumes = read(&self.sharing.volumes);
+        let shared = match (recent, store, &hidden) {
+            (Ok(keys), Ok(store), Ok(hidden)) => store
+                .workspaces
+                .into_iter()
+                .filter(|approval| keys.contains(&approval.key))
+                .filter(|approval| !hidden.contains(&approval.key))
+                .filter_map(|approval| self.approval_holds(approval, volumes.as_ref()))
+                .collect(),
+            // A state that cannot be read shares nothing outside the root.
+            _ => Vec::new(),
+        };
+        let before = self.sharing_policy();
+        let mut next = Policy {
+            generation: before.generation,
+            hidden,
+            shared,
+        };
+        let narrower = next.narrower_than(&before);
+        if narrower {
+            next.generation += 1;
+        }
+        put(&self.sharing.policy, Arc::new(next));
+        drop(held);
+        let contracted = lock(&self.sharing.contracted).clone();
+        if narrower && let Some(contracted) = contracted {
+            contracted();
+        }
+    }
+
+    /// The shared workspace, when its file or folder is still the entry
+    /// that the owner shared, on a volume of this computer, with each of its
+    /// projects that still is. A project that changed leaves the reach, and
+    /// the workspace stays shared with the others.
+    fn approval_holds(&self, approval: Approval, volumes: &dyn Volumes) -> Option<Approval> {
+        let entry_holds = |text: &str, identity: &str| {
+            RealPath::issued(text).is_some_and(|path| {
+                volumes.local(&path) && crate::sharing::identity(&path).as_deref() == Some(identity)
+            })
+        };
+        if !entry_holds(&approval.key, &approval.identity) {
+            return None;
+        }
+        let projects = approval
+            .projects
+            .into_iter()
+            .filter(|project| entry_holds(&project.path, &project.identity))
+            .collect();
+        Some(Approval {
+            projects,
+            ..approval
+        })
+    }
+
+    /// The store, an empty one when there is none, or an error when it
+    /// cannot be read.
+    fn shared_store(&self) -> Result<Store, ()> {
+        match self.read_in_state_checked(SHARED)? {
+            Some(text) => serde_json::from_str(&text).map_err(drop),
+            None => Ok(Store::default()),
+        }
+    }
+
+    fn write_shared(&self, store: &Store) -> Result<(), EngineError> {
+        let text = serde_json::to_string(store)
+            .map_err(|failure| error(ErrorCode::InvalidArgument, failure.to_string()))?;
+        self.write_in_state(SHARED, &text)
+    }
+
+    /// The store, for a change. A store that cannot be read shares nothing
+    /// already, so a change starts from an empty one: the owner shares its
+    /// workspaces again, and nothing is shared that the owner did not share.
+    fn store_for_change(&self) -> Store {
+        self.shared_store().unwrap_or_default()
+    }
+
+    /// The approval of the workspace `key` with `identity`, as the open of
+    /// the owner read it, and each of its `projects` outside the projects
+    /// root that exists. None when it gives nothing to share, or when a
+    /// project cannot be read.
+    pub(crate) fn approval_of(
+        &self,
+        key: &RealPath,
+        identity: String,
+        projects: &[String],
+    ) -> Option<Approval> {
+        let projects = projects
+            .iter()
+            .filter_map(|project| RealPath::resolve(project).ok())
+            .filter(|project| !self.in_projects_root(project))
+            .map(|project| {
+                Some(Project {
+                    identity: crate::sharing::identity(&project)?,
+                    path: project.as_str().to_owned(),
+                })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        if self.in_projects_root(key) && projects.is_empty() {
+            return None;
+        }
+        Some(Approval {
+            key: key.as_str().to_owned(),
+            identity,
+            projects,
+        })
+    }
+
+    /// Writes the store with `approval` for `key` in place of the one before,
+    /// or with none, and without the workspaces `gone`. Call it with the lock
+    /// of the changes held; the caller makes the policy again.
+    pub(crate) fn store_shared(
+        &self,
+        _held: &Held<'_>,
+        key: Option<&str>,
+        approval: Option<Approval>,
+        gone: &[String],
+    ) -> Result<(), EngineError> {
+        let mut store = self.store_for_change();
+        let before = store.workspaces.clone();
+        store
+            .workspaces
+            .retain(|known| !gone.contains(&known.key) && Some(known.key.as_str()) != key);
+        store.workspaces.extend(approval);
+        if store.workspaces == before {
+            return Ok(());
+        }
+        self.write_shared(&store)
+    }
+
+    /// Keeps a shared workspace shared after the engine wrote its file: a
+    /// local client shares what it wrote; a remote client keeps only the
+    /// shared projects that the file still lists. Call it with the lock of
+    /// the changes held, which it releases.
+    pub(crate) fn rebind_shared(
+        &self,
+        held: Held<'_>,
+        key: &RealPath,
+        projects: &[String],
+        remote: bool,
+    ) -> Result<(), EngineError> {
+        let store = self.store_for_change();
+        let Some(before) = store
+            .workspaces
+            .iter()
+            .find(|known| known.key == key.as_str())
+        else {
+            return Ok(());
+        };
+        let approval = identity(key)
+            .and_then(|identity| self.approval_of(key, identity, projects))
+            .map(|mut approval| {
+                if remote {
+                    approval
+                        .projects
+                        .retain(|project| before.projects.contains(project));
+                }
+                approval
+            });
+        self.store_shared(&held, Some(key.as_str()), approval, &[])?;
+        self.publish_sharing(held);
+        Ok(())
+    }
+
+    /// Checks again, under the lock of the changes and before a remote write
+    /// of the workspace file `key` persists, the files that the policy came
+    /// from: the hidden list must be readable and not hold the key, and a
+    /// key outside the projects root must still be in a readable store and
+    /// in the recent workspaces. Each failure is the one answer of a
+    /// workspace that is not shared.
+    pub(crate) fn check_sharing_now(
+        &self,
+        _held: &Held<'_>,
+        key: &RealPath,
+        shown: &str,
+    ) -> Result<(), EngineError> {
+        let refused = || Err(not_shared(shown));
+        let Ok(hidden) = read(&self.sharing.hidden).hidden() else {
+            return refused();
+        };
+        let plain_key = plain(key.as_path());
+        if hidden
+            .iter()
+            .any(|known| same_key(&plain_key, &plain(Path::new(known))))
+        {
+            return refused();
+        }
+        if self.in_projects_root(key) {
+            return Ok(());
+        }
+        let (Ok(store), Ok(recent)) = (self.shared_store(), self.recent_keys()) else {
+            return refused();
+        };
+        if recent.contains(key.as_str())
+            && store
+                .workspaces
+                .iter()
+                .any(|approval| approval.key == key.as_str())
+        {
+            Ok(())
+        } else {
+            refused()
+        }
+    }
+
+    /// Whether a path is in the projects root and not in its private folder.
+    pub(crate) fn in_projects_root(&self, path: &RealPath) -> bool {
+        path.relative_to(&self.projects.canonical)
+            .is_some_and(|relative| !is_private_folder(relative))
+    }
+
+    /// Whether the text of `path` is in the projects root, as the engine has
+    /// it or as the engine process gave it, and out of its private folder.
+    fn lexically_in_root(&self, path: &Path) -> bool {
+        [
+            self.projects.canonical.as_path(),
+            self.projects.path.as_path(),
+        ]
+        .into_iter()
+        .map(plain)
+        .any(|root| {
+            starts_with_any_case(path, &root)
+                && !starts_with_any_case(path, &root.join(".vvorkflow"))
+        })
+    }
+
+    /// Whether the text of a path that a remote request names lets the
+    /// engine look it up: it is in the projects root, not in the private
+    /// folder, or in a shared project. The engine then checks the entry that
+    /// the path leads to, after its links.
+    pub(crate) fn lexically_reached(&self, path: &Path) -> bool {
+        let path = plain(path);
+        self.lexically_in_root(&path)
+            || self.sharing_policy().shared.iter().any(|approval| {
+                approval
+                    .projects
+                    .iter()
+                    .any(|project| starts_with_any_case(&path, &plain(Path::new(&project.path))))
+            })
+    }
+
+    /// Whether the text of a workspace key that a remote request names lets
+    /// the engine look it up: no hidden workspace has it, the hidden list can
+    /// be read, and it is in the projects root, not in the private folder, or
+    /// the key of a shared workspace.
+    pub(crate) fn lexically_named(&self, path: &Path) -> bool {
+        let policy = self.sharing_policy();
+        if policy.hides(path) {
+            return false;
+        }
+        let path = plain(path);
+        self.lexically_in_root(&path)
+            || policy
+                .shared
+                .iter()
+                .any(|approval| same_key(&path, &plain(Path::new(&approval.key))))
+    }
+
+    /// Whether a remote client reaches `path`: the projects root, or a
+    /// shared project whose entry and workspace are still the ones that the
+    /// owner shared.
+    pub(crate) fn reaches(&self, path: &RealPath) -> bool {
+        if let Some(relative) = path.relative_to(&self.projects.canonical) {
+            return !is_private_folder(relative);
+        }
+        let policy = self.sharing_policy();
+        let Some((approval, project)) = policy.project(path) else {
+            return false;
+        };
+        if !self.still_shared(approval) {
+            return false;
+        }
+        let holds = RealPath::issued(&project.path)
+            .is_some_and(|base| identity(&base).as_deref() == Some(&project.identity));
+        if !holds {
+            self.mark_stale();
+        }
+        holds
+    }
+
+    /// Whether a remote client may name the workspace `key` in a workspace
+    /// request: it is not hidden, and it is in the projects root or shared.
+    pub(crate) fn shows_workspace(&self, key: &RealPath) -> bool {
+        let policy = self.sharing_policy();
+        if policy.hides(key.as_path()) {
+            return false;
+        }
+        if self.in_projects_root(key) {
+            return true;
+        }
+        policy
+            .shared(key.as_str())
+            .is_some_and(|approval| self.still_shared(approval))
+    }
+
+    /// Whether the file or the folder of a shared workspace is still the
+    /// entry that the owner shared. A file that changed is no longer shared:
+    /// the engine makes the policy again, and so ends the connections of the
+    /// remote clients.
+    fn still_shared(&self, approval: &Approval) -> bool {
+        let holds = RealPath::issued(&approval.key)
+            .is_some_and(|key| identity(&key).as_deref() == Some(&approval.identity));
+        if !holds {
+            self.mark_stale();
+        }
+        holds
+    }
+
+    /// A check can run with the lock of the changes held, so it does not make
+    /// the policy itself: the engine process does at once, on another
+    /// thread, and the next admission does too.
+    fn mark_stale(&self) {
+        self.sharing.stale.store(true, Ordering::Release);
+        let stale = lock(&self.sharing.on_stale).clone();
+        if let Some(stale) = stale {
+            stale();
+        }
+    }
+
+    /// Shares `workspace`, as the open of the owner read it with `identity`,
+    /// and drops the approvals of the workspaces `gone`. Call it with the
+    /// lock of the changes held.
+    pub(crate) fn share_read(
+        &self,
+        held: &Held<'_>,
+        key: &RealPath,
+        identity: String,
+        workspace: &Workspace,
+        gone: &[String],
+    ) -> Result<(), EngineError> {
+        let approval = self.approval_of(key, identity, &workspace.projects);
+        self.store_shared(held, Some(key.as_str()), approval, gone)
+    }
+}
+
+#[cfg(windows)]
+mod volume {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use std::os::windows::io::AsRawHandle;
+    use std::path::{Component, Prefix};
+
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetDriveTypeW, GetFinalPathNameByHandleW, GetVolumePathNameW, VOLUME_NAME_DOS,
+    };
+
+    use super::Handle;
+    use crate::RealPath;
+
+    /// `DRIVE_REMOVABLE`, `DRIVE_FIXED`, `DRIVE_CDROM` and `DRIVE_RAMDISK`.
+    const LOCAL: [u32; 4] = [2, 3, 5, 6];
+
+    /// Whether a path is on a drive of this computer: a path with a drive
+    /// letter, whose volume, also one mounted in a folder, is not a network
+    /// drive. Each other form, such as a share (`\\server\share`), a device
+    /// (`\\.\`) or a volume with no letter, answers false.
+    pub(super) fn local(path: &RealPath) -> bool {
+        on_local_drive(path.as_path())
+    }
+
+    fn on_local_drive(path: &std::path::Path) -> bool {
+        let Some(Component::Prefix(prefix)) = path.components().next() else {
+            return false;
+        };
+        if !matches!(prefix.kind(), Prefix::VerbatimDisk(_) | Prefix::Disk(_)) {
+            return false;
+        }
+        let wide: Vec<u16> = path
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let mut volume = vec![0u16; wide.len() + 1];
+        // SAFETY: both buffers are valid, the path ends with a zero, and the
+        // length is the length of `volume`.
+        if unsafe { GetVolumePathNameW(wide.as_ptr(), volume.as_mut_ptr(), volume.len() as u32) }
+            == 0
+        {
+            return false;
+        }
+        // SAFETY: `volume` holds a text that ends with a zero.
+        LOCAL.contains(&unsafe { GetDriveTypeW(volume.as_ptr()) })
+    }
+
+    /// Whether an open entry is on a drive of this computer, by the final
+    /// path of its handle and the rule of [`local`].
+    pub(super) fn local_handle(handle: Handle<'_>) -> bool {
+        let mut buffer = vec![0u16; 1024];
+        loop {
+            // SAFETY: the handle is open for the call, and the length is the
+            // length of `buffer`.
+            let length = unsafe {
+                GetFinalPathNameByHandleW(
+                    handle.as_raw_handle(),
+                    buffer.as_mut_ptr(),
+                    buffer.len() as u32,
+                    VOLUME_NAME_DOS,
+                )
+            } as usize;
+            if length == 0 {
+                return false;
+            }
+            if length < buffer.len() {
+                buffer.truncate(length);
+                let path = std::path::PathBuf::from(std::ffi::OsString::from_wide(&buffer));
+                return on_local_drive(&path);
+            }
+            if length > 32 * 1024 {
+                return false;
+            }
+            buffer.resize(length + 1, 0);
+        }
+    }
+}
+
+/// The rules of macOS and Linux come with their own change: until then each
+/// volume counts as local.
+#[cfg(not(windows))]
+mod volume {
+    use super::Handle;
+    use crate::RealPath;
+
+    pub(super) fn local(_path: &RealPath) -> bool {
+        true
+    }
+
+    pub(super) fn local_handle(_handle: Handle<'_>) -> bool {
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A remote write that a contraction came after fails at its commit,
+    /// under the lock of the changes; a local write does not.
+    #[test]
+    fn a_contraction_fails_the_commit_of_a_remote_write_admitted_before_it() {
+        let base = tempfile::tempdir().unwrap();
+        let root = base.path().canonicalize().unwrap().join("projects");
+        let outside = root.parent().unwrap().join("outside");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let engine = Engine::new(&root).unwrap();
+        let workspace = engine
+            .open_workspace(vvorkflow_protocol::OpenWorkspace {
+                approve: Some(true),
+                watch: None,
+                path: outside.to_str().unwrap().to_owned(),
+            })
+            .unwrap();
+        assert!(engine.changes().is_ok());
+        let admission = engine.admission();
+        engine.admitted(admission, || {
+            assert!(engine.changes().is_ok());
+            let held = engine.changes_unchecked();
+            engine
+                .store_shared(&held, None, None, std::slice::from_ref(&workspace.key))
+                .unwrap();
+            engine.publish_sharing(held);
+            let refused = engine.changes().unwrap_err();
+            assert_eq!(refused.code, ErrorCode::PermissionDenied);
+        });
+        assert!(engine.changes().is_ok());
+        assert!(!engine.admission_holds(admission));
+        assert!(engine.admission_holds(engine.admission()));
+    }
+
+    /// Local volumes that stop the next check of an open entry until the
+    /// test lets it go on.
+    struct Gate {
+        armed: AtomicBool,
+        reached: std::sync::Barrier,
+    }
+
+    impl Volumes for Gate {
+        fn local(&self, _path: &RealPath) -> bool {
+            true
+        }
+
+        fn local_handle(&self, _handle: Handle<'_>) -> bool {
+            if self.armed.swap(false, Ordering::SeqCst) {
+                self.reached.wait();
+                self.reached.wait();
+            }
+            true
+        }
+    }
+
+    /// A remote watch that a contraction comes during, past its admission,
+    /// does not stay.
+    #[test]
+    fn a_remote_watch_past_its_admission_does_not_stay_after_a_contraction() {
+        let base = tempfile::tempdir().unwrap();
+        let root = base.path().canonicalize().unwrap().join("projects");
+        let outside = root.parent().unwrap().join("outside");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let engine = Engine::new(&root).unwrap();
+        let gate = Arc::new(Gate {
+            armed: AtomicBool::new(false),
+            reached: std::sync::Barrier::new(2),
+        });
+        engine.set_volumes(gate.clone());
+        let workspace = engine
+            .open_workspace(vvorkflow_protocol::OpenWorkspace {
+                approve: Some(true),
+                watch: None,
+                path: outside.to_str().unwrap().to_owned(),
+            })
+            .unwrap();
+        let worktree = match engine
+            .handle_remote(
+                vvorkflow_protocol::Request::OpenFolder(vvorkflow_protocol::OpenFolder {
+                    path: outside.to_str().unwrap().to_owned(),
+                    worktree_root: None,
+                    approved: Vec::new(),
+                }),
+                &[7; 32],
+            )
+            .unwrap()
+        {
+            vvorkflow_protocol::Response::Repository(repository) => {
+                repository.worktrees[0].path.clone()
+            }
+            other => panic!("{other:?}"),
+        };
+        let wake: crate::watch::Waker = Arc::new(|| {});
+        // A watch with no contraction stays.
+        let admission = engine.admission();
+        engine
+            .admitted(admission, || {
+                engine.watch_worktree(&worktree, 1, wake.clone())
+            })
+            .unwrap();
+        assert!(engine.watches.generation(&worktree).is_some());
+        engine.unwatch_worktree(&worktree, 1);
+
+        gate.armed.store(true, Ordering::SeqCst);
+        std::thread::scope(|scope| {
+            let watching = scope.spawn(|| {
+                engine.admitted(admission, || {
+                    engine.watch_worktree(&worktree, 2, wake.clone())
+                })
+            });
+            gate.reached.wait();
+            engine
+                .forget_workspace(vvorkflow_protocol::ForgetWorkspace {
+                    key: workspace.key.clone(),
+                })
+                .unwrap();
+            gate.reached.wait();
+            let refused = watching.join().unwrap().unwrap_err();
+            assert_eq!(refused.code, ErrorCode::PermissionDenied);
+        });
+        assert!(engine.watches.generation(&worktree).is_none());
+    }
+
+    /// A share and a volume with no letter are not local volumes; an open
+    /// file of a local drive is.
+    #[cfg(windows)]
+    #[test]
+    fn a_share_or_a_volume_with_no_letter_is_not_a_local_volume() {
+        use std::os::windows::io::AsHandle;
+        let temp = RealPath::resolve(std::env::temp_dir()).unwrap();
+        assert!(volume::local(&temp));
+        for text in [
+            r"\\?\UNC\server\share\folder",
+            r"\\?\Volume{00000000-0000-0000-0000-000000000000}\folder",
+        ] {
+            let path = RealPath::issued(text).unwrap();
+            assert!(!volume::local(&path), "{text}");
+        }
+        let file = tempfile::tempfile().unwrap();
+        assert!(volume::local_handle(file.as_handle()));
+    }
+
+    /// A key matches a hidden key in any letter case and with or without the
+    /// verbatim prefix, so a missing file never gets another answer.
+    #[test]
+    fn a_hidden_key_matches_in_any_spelling() {
+        let base = std::env::temp_dir().join("Team.vvorkflow-workspace");
+        let policy = Policy {
+            generation: 0,
+            hidden: Ok(BTreeSet::from([base.to_str().unwrap().to_owned()])),
+            shared: Vec::new(),
+        };
+        let upper = base.to_str().unwrap().to_uppercase();
+        assert!(policy.hides(&base));
+        assert!(policy.hides(Path::new(&upper)));
+        assert!(
+            policy.hides(
+                &base
+                    .parent()
+                    .unwrap()
+                    .join(".")
+                    .join("Team.vvorkflow-workspace")
+            )
+        );
+        assert!(!policy.hides(&base.with_file_name("other.vvorkflow-workspace")));
+        let unreadable = Policy {
+            generation: 0,
+            hidden: Err("unreadable".to_owned()),
+            shared: Vec::new(),
+        };
+        assert!(unreadable.hides(&base));
+    }
+}

@@ -1133,6 +1133,7 @@ async fn workspace_watches_share_definitions_and_keep_access_checks() {
         let local = EngineClient::new(host.ep.clone(), || panic!("engine stopped"));
         let open = |watch| {
             Request::OpenWorkspace(OpenWorkspace {
+                approve: None,
                 path: path.clone(),
                 watch,
             })
@@ -1164,6 +1165,7 @@ async fn workspace_watches_share_definitions_and_keep_access_checks() {
         assert_eq!(
             reader
                 .request(Request::OpenWorkspace(OpenWorkspace {
+                    approve: None,
                     path: outside.to_string_lossy().into_owned(),
                     watch: Some(true),
                 }))
@@ -1282,6 +1284,7 @@ async fn android_pc_fixture() {
     // keys that the desktop receives instead of the caller's spelling.
     let workspace = local
         .request(Request::OpenWorkspace(vvorkflow_protocol::OpenWorkspace {
+            approve: None,
             watch: None,
             path: path(&project),
         }))
@@ -1330,6 +1333,7 @@ async fn android_pc_fixture() {
         .unwrap();
     local
         .request(Request::OpenWorkspace(vvorkflow_protocol::OpenWorkspace {
+            approve: None,
             watch: None,
             path: path(&private),
         }))

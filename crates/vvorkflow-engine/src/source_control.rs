@@ -173,7 +173,7 @@ impl Engine {
 
     pub fn git_update(&self, edit: GitUpdate) -> Result<(), EngineError> {
         let root = self.root(&edit.worktree)?;
-        let _changes = self.changes();
+        let _changes = self.changes()?;
         let state = root.state()?;
         if let Some(rows) = edit.rows {
             let staged = match edit.action {
