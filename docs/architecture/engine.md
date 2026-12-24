@@ -203,6 +203,26 @@ Status: done, in `crates/vvorkflow-server/src/local_engines.rs` (`vvorkflow_serv
 
 Status: done, in `crates/vvorkflow-server/src/service.rs` and `crates/vvorkflow-server/src/host.rs`.
 
+### Linux engine updates
+
+The [update commands](../../README.md#update-the-linux-user-service) run only in the server CLI.
+Each command checks the signed release against the current binary, the release folders of both installation formats, the user record and each running engine.
+The CLI requests a fresh greeting from every local host.
+The target protocol MUST reach the first session protocol of the CLI.
+Its supported range MUST include the protocol of every host, including those with earlier sessions.
+
+1. The installer holds the service lock during the download and checks the versions again before publication.
+   It records the highest accepted release and any pending update in `%E/vvorkflow/engine-update.json` with mode 0600.
+   Only a pending release can resume at the same version.
+   Its signed manifest and checksums, account, projects root and installation format MUST match.
+2. An archive goes into a private folder beside the destination.
+   After verification the installer synchronizes the files and publishes the folder with one rename that cannot replace an existing entry.\
+   For Debian, it stages both packages and prints the commands for the user.
+   On the next run it checks the installed status, architecture and version of both packages and the owner of the executable path.
+3. The installer checks the binary digest and starts the verified file through its open descriptor.
+   The candidate acquires the service lock again and verifies the pending record, its own release, protocols, file and the running hosts.
+   It runs the same [service switch](#linux-user-service) under this lock and clears the pending record only after success.
+
 ## Child processes
 
 1. The app and the engine start each program through one module, `vvorkflow_engine::process` (`crates/vvorkflow-engine/src/process.rs`).\

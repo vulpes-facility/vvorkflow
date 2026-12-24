@@ -56,6 +56,15 @@ An agent launches a terminal only through `vv ide`, on the local mail endpoint o
    At most 4 launched sessions run at once, whatever the policy says, and an accepted launch comes at least 3 seconds after the last one.\
    A terminal of the user does not count as a launch, but each session counts toward the limit of 64 sessions.
 
+## Linux engine update limits
+
+The CLI accepts a manifest of at most 64 KiB, checksums and individual signatures of at most 8 KiB each and packages of at most 64 MiB each.
+The archive expands to at most 128 MiB including headers and padding.
+Only the three expected regular files can occur, each once.
+The installer sets mode 0755 on the executable and 0644 on the template and license.\
+Each HTTPS request has a ten-second connection limit and a two-minute total limit.
+The client follows at most five redirects on port 443 among `github.com`, `release-assets.githubusercontent.com` and `objects.githubusercontent.com`.
+
 ## Security
 
 | Subject       | Rule                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | Status                   |
@@ -70,4 +79,4 @@ An agent launches a terminal only through `vv ide`, on the local mail endpoint o
 | Drops         | The app core takes the dropped paths of the system only in a window of the local engine. It copies them only into a folder that the engine resolves in an open worktree, through a handle of that folder, and never replaces an entry. It copies only files and folders: never a link, a special file or a `.git` entry, and at most 100,000 entries, 64 folders deep.                                                                                                             | Done                     |
 | Sessions      | A session runs as the OS user of the engine. Local owner access, a loopback token or a direct grant for `terminal` gives a shell as that user. The projects root limits file requests and the starting directory of a session. The OS controls shell commands.                                                                                                                                                                                                                     | Done (M4)                |
 | Mail history  | The mail history is on disk only in shards that ChaCha20-Poly1305 encrypts. The key is in Windows Credential Manager, or in a private file on macOS and Linux. An agent cannot read a room log, or change or delete the history ([Pager](mail.md#history)).                                                                                                                                                                                                                        | Done                     |
-| Updates       | The [standalone engine packages](../conventions/release.md#linux-engine-packages) use the same signing key and require manual installation. The app installs only an update that comes over HTTPS from GitHub Releases, and whose signature the public key in the app verifies. Without that key, the app does not check for updates ([`release.md`](../conventions/release.md)).                                                                                                  | Done (M8)                |
+| Updates       | The [standalone engine packages](../conventions/release.md#linux-engine-packages) use the desktop signing key. The Linux CLI verifies each update on request. Debian packages require manual installation. The app installs only an update that comes over HTTPS from GitHub Releases, and whose signature the public key in the app verifies. Without that key, the app does not check for updates ([`release.md`](../conventions/release.md)).                                   | Done (M8)                |

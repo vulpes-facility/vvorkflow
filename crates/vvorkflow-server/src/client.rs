@@ -498,6 +498,13 @@ impl EngineClient {
         matches!(answer, Ok(Some(ServerMessage::Result { .. })))
     }
 
+    /// Negotiate a session protocol without starting a host or opening a session.
+    #[cfg(all(feature = "host", target_os = "linux"))]
+    pub async fn local_hello(endpoint: Endpoint) -> Option<vvorkflow_protocol::Welcome> {
+        let (_, welcome) = Self::of_user(endpoint).say_hello().await.ok()?;
+        serde_json::from_value(welcome).ok()
+    }
+
     /// Check the profile header before sending hello. Session routing also
     /// supports engines without this header, but administration requires it.
     #[cfg(feature = "host")]

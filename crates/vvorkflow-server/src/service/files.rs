@@ -14,7 +14,7 @@ const OVERRIDE: &str = "[Service]\nExecStart=\nExecStart=/usr/lib/vvorkflow/%i/v
 
 pub(super) struct Layout {
     units: PathBuf,
-    data: PathBuf,
+    pub(super) data: PathBuf,
     home: PathBuf,
 }
 
@@ -128,7 +128,7 @@ impl Layout {
             .join(format!("{}.d/10-binary.conf", instance(version)))
     }
 
-    fn binary(&self, version: &str, deb: bool) -> PathBuf {
+    pub(super) fn binary(&self, version: &str, deb: bool) -> PathBuf {
         let base = if deb {
             PathBuf::from("/usr/lib")
         } else {
@@ -150,7 +150,7 @@ impl Layout {
             }
         }
         Err(format!(
-            "Run service install from {} or the versioned package binary.",
+            "Run this command from {} or the versioned package binary.",
             self.binary(ENGINE_VERSION, false).display()
         ))
     }
@@ -287,10 +287,14 @@ impl Layout {
     }
 
     pub fn save(&self, step: &Switch) -> Result<(), String> {
+        self.persist(&self.phase(), step)
+    }
+
+    pub(super) fn persist(&self, path: &Path, step: &impl Serialize) -> Result<(), String> {
         let mut file = NamedTempFile::new_in(&self.data).map_err(error)?;
         serde_json::to_writer(&mut file, step).map_err(error)?;
         file.as_file().sync_all().map_err(error)?;
-        file.persist(self.phase()).map_err(error)?;
+        file.persist(path).map_err(error)?;
         self.sync_data()
     }
 

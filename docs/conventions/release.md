@@ -103,6 +103,13 @@ It verifies each signature against the desktop updater key and checks the signed
 The job uploads the packages and checksums with their signatures, then `engine.json.sig`, then `engine.json`.
 A missing manifest means that this release has no published engine update yet.
 
+The [Linux updater](../architecture/engine.md#linux-engine-updates) embeds the public key from `plugins.updater.pubkey` in `tauri.bundle.json`.
+It verifies the original bytes of the latest manifest before it reads any release fields.
+The release MUST use a stable semantic version.
+Each URL MUST identify the corresponding file under the exact release tag.
+The signed checksums MUST list all six packages in manifest order.
+The client verifies the size, signature, signed name and version, and digest of each selected download.
+
 For a manual check, set `file` to the package name and download its matching `.sig` file.
 Use the public key from a trusted checkout.
 From the repository root on Linux, run these commands for each file before you install it.

@@ -1,6 +1,7 @@
 //! Linux service entry points. Only the CLI talks to the service manager.
 mod files;
 mod systemd;
+mod update;
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -16,7 +17,8 @@ use crate::admin::{check_environment, display, settings_path};
 use files::Layout;
 use systemd::{Manager, Systemd, Unit, instance};
 
-const USAGE: &str = "Use vvorkflow-server service install|status|uninstall.";
+const USAGE: &str =
+    "Use vvorkflow-server service install|status|uninstall or vvorkflow-server update check|apply.";
 const WAIT: Duration = Duration::from_secs(30);
 
 fn error(e: impl std::fmt::Display) -> String {
@@ -24,7 +26,7 @@ fn error(e: impl std::fmt::Display) -> String {
 }
 
 pub(super) fn run(group: &str, args: Vec<OsString>, failure: &mut ExitCode) -> Result<(), String> {
-    if group == "service" && (args.is_empty() || args == ["--help"] || args == ["-h"]) {
+    if group != "--service" && (args.is_empty() || args == ["--help"] || args == ["-h"]) {
         println!("{USAGE}");
         return Ok(());
     }
@@ -71,8 +73,10 @@ pub(super) fn run(group: &str, args: Vec<OsString>, failure: &mut ExitCode) -> R
     let [command] = args.as_slice() else {
         return Err(USAGE.into());
     };
-    let Some(action @ ("install" | "status" | "uninstall")) = command.to_str() else {
-        return Err(USAGE.into());
+    let action = match (group, command.to_str()) {
+        ("service", Some(action @ ("install" | "status" | "uninstall")))
+        | ("update", Some(action @ ("check" | "apply"))) => action,
+        _ => return Err(USAGE.into()),
     };
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -225,6 +229,15 @@ async fn previous(
 async fn install(manager: &impl Manager, profile: &Profile, layout: &Layout) -> Result<(), String> {
     let deb = layout.candidate()?;
     let _lock = layout.lock()?;
+    install_locked(manager, profile, layout, deb).await
+}
+
+async fn install_locked(
+    manager: &impl Manager,
+    profile: &Profile,
+    layout: &Layout,
+    deb: bool,
+) -> Result<(), String> {
     let unit = manager.unit(ENGINE_VERSION).await?;
     if unit.load != "not-found" {
         layout.check_loaded(&unit, ENGINE_VERSION)?;
@@ -321,10 +334,6 @@ async fn manage(
     settings: PathBuf,
     action: &str,
 ) -> Result<(), String> {
-    let name = instance(ENGINE_VERSION);
-    println!("Unit: {name}\nLog: journalctl --user -u {name}");
-    systemd::linger(uid).await;
-    manager.environment().await?;
     let layout = Layout::new()?;
     let root =
         RealPath::resolve(projects_root_from_env().map_err(|e| e.message)?).map_err(error)?;
@@ -333,6 +342,13 @@ async fn manage(
         settings,
         root,
     };
+    if matches!(action, "check" | "apply") {
+        return update::run(manager, &profile, &layout, uid, action == "apply").await;
+    }
+    let name = instance(ENGINE_VERSION);
+    println!("Unit: {name}\nLog: journalctl --user -u {name}");
+    systemd::linger(uid).await;
+    manager.environment().await?;
     match action {
         "install" => install(manager, &profile, &layout).await,
         "uninstall" => uninstall(manager, &profile, &layout).await,
