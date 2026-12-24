@@ -3,13 +3,15 @@
 // with only Node.js and cargo-about can run it.
 //
 //   node third-party/notices.mjs desktop [--target <triple>]
-//   node third-party/notices.mjs android
+//   node third-party/notices.mjs android [--gradle <report> --libraries <list>]
 //   node third-party/notices.mjs engine --target <triple>
 //   node third-party/notices.mjs check
 //   node third-party/notices.mjs install
 //
 // The desktop app and Android also need the web notices, which the build of
-// their web bundle writes first (apps/desktop/scripts/notices.ts).
+// their web bundle writes first (apps/desktop/scripts/notices.ts). The build
+// of the APK runs `android` again with the Licensee report of its libraries
+// and the file of each library (gen/android/buildSrc, ThirdPartyNotices.kt).
 import { spawnSync } from "node:child_process";
 import {
   copyFileSync,
@@ -21,6 +23,8 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { acceptedLicenses } from "./accepted.mjs";
+import { libraryNotices, refusedLibraries } from "./android-libraries.mjs";
 
 const repository = join(dirname(fileURLToPath(import.meta.url)), "..");
 const desktop = join(repository, "apps/desktop");
@@ -28,6 +32,11 @@ const output = join(repository, "target/notices");
 const config = join(repository, "third-party/about.toml");
 const template = join(repository, "third-party/about.hbs");
 const cargoAboutVersion = "0.9.3";
+// The Tauri CLI puts this release of its GStreamer plugin in each Linux
+// package (third-party/gst-plugin-tauri/README.md). A new CLI MUST name the
+// release of its plugin here, and that folder MUST hold its manifest.
+const gstPlugin = { cli: "2.13.0", release: "0.0.2" };
+const gstManifest = "third-party/gst-plugin-tauri/Cargo.toml";
 
 /** Runs a command and gives its result, with its output as text. */
 function run(command, args) {
@@ -91,10 +100,40 @@ function rustNotices(manifest, target) {
 }
 
 /**
+ * The GStreamer plugin of the Tauri CLI in the Linux packages: the plugin
+ * and the crates that it includes, from its manifest and its lock file.
+ */
+function gstPluginNotices(target) {
+  const cli = JSON.parse(
+    readFileSync(
+      join(desktop, "node_modules/@tauri-apps/cli/package.json"),
+      "utf8",
+    ),
+  ).version;
+  const manifest = readFileSync(join(repository, gstManifest), "utf8");
+  if (
+    cli !== gstPlugin.cli ||
+    !manifest.includes(`\nversion = "${gstPlugin.release}"\n`)
+  )
+    fail(
+      `the Tauri CLI ${cli} needs the notices of its GStreamer plugin: see third-party/gst-plugin-tauri/README.md`,
+    );
+  return [
+    "-".repeat(80),
+    `GStreamer plugin of Tauri (usr/lib/vvorkflow/gstreamer-1.0/libgsttauriasset.so), gst-plugin-tauri ${gstPlugin.release}, with the crates that it includes`,
+    "",
+    rustNotices(gstManifest, target),
+  ].join("\n");
+}
+
+/**
  * The components that a product ships outside its Rust graph: the ConPTY
- * binaries of Windows come from a build dependency of the desktop app.
+ * binaries of Windows come from a build dependency of the desktop app, and
+ * the Tauri CLI adds its GStreamer plugin to the Linux packages.
  */
 function otherNotices(product, target) {
+  if (product === "desktop" && target.includes("linux"))
+    return gstPluginNotices(target);
   if (product !== "desktop" || !target.includes("windows")) return "";
   const metadata = JSON.parse(
     run("cargo", [
@@ -150,8 +189,47 @@ function section(title, body) {
     : "";
 }
 
+/** The standard text of an SPDX license, from the pinned spdx-license-list. */
+function standardText(id) {
+  return JSON.parse(
+    readFileSync(
+      join(desktop, "node_modules/spdx-license-list/licenses", `${id}.json`),
+      "utf8",
+    ),
+  ).licenseText;
+}
+
+/**
+ * The Licensee report of the Android libraries and the file of each one,
+ * from `--gradle` and `--libraries`, after the license gate; none for the
+ * build of the web bundle, which comes before Gradle.
+ */
+function androidLibraries(report, list, accepted) {
+  if (!report) return undefined;
+  const artifacts = JSON.parse(readFileSync(report, "utf8"));
+  const refused = refusedLibraries(artifacts, accepted);
+  if (refused.length > 0)
+    fail(
+      `these Android libraries have a license outside third-party/about.toml: ${refused.join(", ")}`,
+    );
+  const libraries = new Map(
+    readFileSync(list, "utf8")
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => line.split("\t")),
+  );
+  // Each library in the APK has the license data of the report.
+  const known = new Set(
+    artifacts.map((a) => `${a.groupId}:${a.artifactId}:${a.version}`),
+  );
+  const missing = [...libraries.keys()].filter((id) => !known.has(id));
+  if (missing.length > 0)
+    fail(`the Licensee report has no license of ${missing.join(", ")}`);
+  return { artifacts, libraries };
+}
+
 /** The notices of one product for one target, as one text. */
-function notices(name, target) {
+function notices(name, target, android) {
   const product = products[name];
   const version = JSON.parse(
     readFileSync(join(desktop, "src-tauri/tauri.conf.json"), "utf8"),
@@ -173,6 +251,16 @@ function notices(name, target) {
     "",
     section("Web interface", web),
     section("Rust crates", rustNotices(product.manifest, target)),
+    section(
+      "Android libraries",
+      android &&
+        libraryNotices(
+          android.artifacts,
+          android.libraries,
+          acceptedLicenses(),
+          standardText,
+        ),
+    ),
     section("Other components", otherNotices(name, target)),
   ]
     .join("\n")
@@ -216,11 +304,36 @@ function check() {
   ];
   const rust = ["- tauri ", "- tokio "];
   const cases = [
-    ["desktop", "x86_64-pc-windows-msvc", [...web, ...rust, "ConPTY"], []],
-    ["desktop", "aarch64-apple-darwin", [...web, ...rust], ["ConPTY"]],
-    ["desktop", "x86_64-apple-darwin", [...web, ...rust], ["ConPTY"]],
-    ["desktop", "x86_64-unknown-linux-gnu", [...web, ...rust], ["ConPTY"]],
-    ["android", "aarch64-linux-android", [...web, ...rust], ["ConPTY"]],
+    [
+      "desktop",
+      "x86_64-pc-windows-msvc",
+      [...web, ...rust, "ConPTY"],
+      ["gst-plugin-tauri"],
+    ],
+    [
+      "desktop",
+      "aarch64-apple-darwin",
+      [...web, ...rust],
+      ["ConPTY", "gst-plugin-tauri"],
+    ],
+    [
+      "desktop",
+      "x86_64-apple-darwin",
+      [...web, ...rust],
+      ["ConPTY", "gst-plugin-tauri"],
+    ],
+    [
+      "desktop",
+      "x86_64-unknown-linux-gnu",
+      [...web, ...rust, "- gst-plugin-tauri 0.0.2", "- gstreamer 0.25"],
+      ["ConPTY"],
+    ],
+    [
+      "android",
+      "aarch64-linux-android",
+      [...web, ...rust],
+      ["ConPTY", "gst-plugin-tauri"],
+    ],
     [
       "engine",
       "x86_64-unknown-linux-musl",
@@ -263,11 +376,31 @@ function check() {
   if (gate.status === 0 || !gate.stderr.includes("gpl-part"))
     fail(`the gate did not refuse the GPL fixture:\n${gate.stderr}`);
   console.log("notices: the gate refuses the GPL fixture");
+  // The gate of the Android libraries, on a Licensee report with a library
+  // of each kind: an accepted license, a refused one, and an unknown one.
+  const refused = refusedLibraries(
+    JSON.parse(
+      readFileSync(
+        join(repository, "third-party/fixtures/gradle-gate/artifacts.json"),
+        "utf8",
+      ),
+    ),
+    acceptedLicenses(),
+  );
+  if (
+    refused.join("\n") !==
+    "org.example:gpl-part 1.0 (GPL-3.0-only)\norg.example:unknown-part 1.0 (Example License)"
+  )
+    fail(`the gate of the Android libraries refused: ${refused.join(", ")}`);
+  console.log(
+    "notices: the gate refuses the GPL and unknown Android libraries",
+  );
 }
 
 const [name, ...rest] = process.argv.slice(2);
-const flag = rest.indexOf("--target");
-const target = flag >= 0 ? rest[flag + 1] : undefined;
+const option = (flag) =>
+  rest.includes(flag) ? rest[rest.indexOf(flag) + 1] : undefined;
+const target = option("--target");
 const install = [
   "install",
   "--locked",
@@ -287,6 +420,12 @@ if (name !== "check" && !products[name])
     "usage: notices.mjs desktop|android|engine|check|install [--target <triple>]",
   );
 if (name === "engine" && !target) fail("the engine needs --target <triple>");
+// The gate of the Android libraries needs no cargo-about.
+const android = androidLibraries(
+  option("--gradle"),
+  option("--libraries"),
+  acceptedLicenses(),
+);
 if (!cargoAbout()) {
   const message = `cargo-about ${cargoAboutVersion} is not installed (cargo ${install.join(" ")})`;
   // A development build has a short note in place of the notices. A release
@@ -306,7 +445,19 @@ if (!cargoAbout()) {
   fail(message);
 }
 // --offline needs the crates of every target, also those of another system.
-if (run("cargo", ["fetch", "--locked"]).status !== 0)
-  fail("cargo fetch failed");
+const triple =
+  name === "check"
+    ? undefined
+    : (target ?? products[name].target ?? hostTarget());
+const manifests =
+  name === "check" || (name === "desktop" && triple.includes("linux"))
+    ? ["Cargo.toml", gstManifest]
+    : ["Cargo.toml"];
+for (const manifest of manifests)
+  if (
+    run("cargo", ["fetch", "--locked", "--manifest-path", manifest]).status !==
+    0
+  )
+    fail(`cargo fetch failed for ${manifest}`);
 if (name === "check") check();
-else save(name, notices(name, target ?? products[name].target ?? hostTarget()));
+else save(name, notices(name, triple, android));

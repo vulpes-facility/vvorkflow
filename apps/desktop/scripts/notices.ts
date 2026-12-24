@@ -15,17 +15,13 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import license, { type Dependency } from 'rollup-plugin-license'
 import type { Plugin } from 'vite'
+import { acceptedLicenses } from '../../../third-party/accepted.mjs'
 
 const desktop = join(dirname(fileURLToPath(import.meta.url)), '..')
 const repository = join(desktop, '../..')
 const require = createRequire(join(desktop, 'package.json'))
 
-/** The licenses that may ship, from the list that cargo-about also reads. */
-export function acceptedLicenses(): string[] {
-  const toml = readFileSync(join(repository, 'third-party/about.toml'), 'utf8')
-  const list = /^accepted\s*=\s*\[([\s\S]*?)^\]/m.exec(toml)?.[1] ?? ''
-  return [...list.matchAll(/^\s*"([^"]+)"/gm)].map(([, id]) => id)
-}
+export { acceptedLicenses }
 
 /**
  * Whether an SPDX license expression lets a package ship: an accepted license

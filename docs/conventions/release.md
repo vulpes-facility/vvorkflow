@@ -60,11 +60,17 @@ The notices are not in the repository.
 2. `third-party/notices.mjs` adds the notices of the Rust crates of the product for its target, from the pinned cargo-about.\
    These are the normal dependencies for that target.\
    Build scripts, test crates and the crates of this repository (`publish = false`) are not in the notices.\
-   For Windows, the notices also include the license of the ConPTY binaries.
-3. `third-party/about.toml` lists the licenses that MAY ship, for the crates and for the web packages.\
+   For Windows, the notices also include the license of the ConPTY binaries.\
+   For Linux, they include the GStreamer plugin that the Tauri CLI puts in the package, with the crates that it includes, from its manifest and lock file in `third-party/gst-plugin-tauri/`.\
+   The script stops when the Tauri CLI changes, until that folder holds the plugin of the new CLI.
+3. The build of the APK adds the Android libraries of the runtime classpath of the app.\
+   The pinned Licensee plugin of Gradle reports the license of each library from its POM, and fails the build on a license outside the list.\
+   The `ThirdPartyNoticesTask` of `gen/android/buildSrc` gives that report and the file of each library to `third-party/notices.mjs`, before Gradle builds the Rust library, which embeds the notices again.\
+   The script checks the report against the list again, stops on a library without a report, and adds the text of each license and each license or notice file inside the libraries.
+4. `third-party/about.toml` lists the licenses that MAY ship, for the crates, the web packages and the Android libraries.\
    A crate or a package with a different license, or with no license, stops the build, which gives its name.\
    Only the owner adds a license to the list, with a reason of one line.
-4. Each product has one plain-text file, `third-party-notices.txt`, in the places of this table.\
+5. Each product has one plain-text file, `third-party-notices.txt`, in the places of this table.\
    The desktop app shows it from **Help > About vvorkflow** ([Menus](../architecture/workbench.md#menus), rule 6), and Android from the [screen of the PCs](../architecture/android.md#version-and-licenses).
 
 | Product                                | Packages                | Places of the notices                                                                                                      |
@@ -73,14 +79,15 @@ The notices are not in the repository.
 | Android app                            | APK                     | In the web UI of the app, and in `assets/` of the APK                                                                      |
 | [Linux engine](#linux-engine-packages) | tar.gz and `.deb`       | In `LICENSE`, after the project license, and the same text in `/usr/share/doc/<package>/copyright` of both Debian packages |
 
-5. The Linux updater accepts only the three files of the engine archive.\
+6. The Linux updater accepts only the three files of the engine archive.\
    Thus the engine has its notices in `LICENSE`, and not in a file of their own.
-6. The release workflow sets `VVORKFLOW_NOTICES=required`, so a build without cargo-about fails.\
+7. The release workflow sets `VVORKFLOW_NOTICES=required`, so a build without cargo-about fails.\
    A development build without cargo-about writes a short note in place of the notices, and its log tells this.\
    About then tells that the build has no third-party notices.\
    The engine packages always need cargo-about.
-7. The `notices` job of CI writes the notices of each product for each target, and checks known entries, such as React, Tauri, tokio and the Geist fonts.\
-   It also checks that the gate refuses the GPL crate of `third-party/fixtures/gpl-gate`.\
+8. The `notices` job of CI writes the notices of each product for each target, and checks known entries, such as React, Tauri, tokio, the Geist fonts and the GStreamer plugin on Linux.\
+   It also checks that the gate refuses the GPL crate of `third-party/fixtures/gpl-gate` and the GPL and unknown libraries of the Licensee report in `third-party/fixtures/gradle-gate`.\
+   The Android job builds the APK with cargo-about, and checks that its notices have known entries and an entry for each library of the runtime classpath.\
    A Vitest test checks the gate of the web packages with licenses that it MUST accept and refuse.
 
 ## Version labels

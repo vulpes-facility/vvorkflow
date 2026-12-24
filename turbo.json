@@ -13,6 +13,11 @@
       "outputs": [
         "dist/**"
       ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/third-party/**",
+        "$TURBO_ROOT$/crates/*/Cargo.toml"
+      ],
       "env": [
         "VITE_*",
         "TAURI_ENV_*",
