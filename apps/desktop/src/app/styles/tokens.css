@@ -55,6 +55,13 @@
   --vv-teal-400: oklch(0.78 0.1 190);
   --vv-teal-600: oklch(0.5 0.1 195);
   --vv-teal-700: oklch(0.43 0.09 195);
+  /* File icons: the hues of the languages and the tools that the other families do not give. */
+  --vv-blue-400: oklch(0.72 0.13 250);
+  --vv-blue-600: oklch(0.53 0.16 255);
+  --vv-orange-400: oklch(0.74 0.14 50);
+  --vv-orange-600: oklch(0.56 0.16 45);
+  --vv-purple-400: oklch(0.72 0.14 300);
+  --vv-purple-600: oklch(0.53 0.19 300);
   /* Editor tints: the surfaces of a diff and a search match; text on them keeps 4.5:1. */
   --vv-green-100: oklch(0.95 0.04 150);
   --vv-green-200: oklch(0.925 0.055 150);
@@ -241,6 +248,15 @@
   --git-untracked: var(--vv-green-600);
   --git-conflict: var(--vv-red-600);
   --git-ignored: var(--vv-gray-600);
+  /* The tones of the file icons: decoration beside the name of a file, so 3:1. */
+  --file-blue: var(--vv-blue-600);
+  --file-teal: var(--vv-teal-600);
+  --file-green: var(--vv-green-600);
+  --file-yellow: var(--vv-amber-600);
+  --file-orange: var(--vv-orange-600);
+  --file-red: var(--vv-red-600);
+  --file-purple: var(--vv-purple-600);
+  --file-magenta: var(--vv-magenta-600);
   --window-close-hover: var(--vv-red-600);
   --window-close-hover-foreground: var(--vv-gray-0);
 
@@ -343,6 +359,14 @@
   --git-untracked: var(--vv-green-400);
   --git-conflict: var(--vv-red-400);
   --git-ignored: var(--vv-gray-400);
+  --file-blue: var(--vv-blue-400);
+  --file-teal: var(--vv-teal-400);
+  --file-green: var(--vv-green-400);
+  --file-yellow: var(--vv-amber-400);
+  --file-orange: var(--vv-orange-400);
+  --file-red: var(--vv-red-400);
+  --file-purple: var(--vv-purple-400);
+  --file-magenta: var(--vv-magenta-400);
   --window-close-hover: var(--vv-red-600);
   --window-close-hover-foreground: var(--vv-gray-0);
 

@@ -84,6 +84,8 @@ const screens = [
   'screens-workbench--many-tabs',
   'screens-workbench--many-tabs-light',
   'screens-workbench--many-tabs-reflow-320',
+  'screens-workbench--file-icons',
+  'screens-workbench--file-icons-light',
   'screens-workbench--pinned-tabs',
   'screens-workbench--pinned-tabs-light',
   'screens-workbench--pinned-tabs-menu',
@@ -510,7 +512,10 @@ for (const id of screens) {
         .hover()
       await tooltipShown(page)
     }
-    if (id.startsWith('screens-workbench--many-tabs'))
+    if (
+      id.startsWith('screens-workbench--many-tabs') ||
+      id.startsWith('screens-workbench--file-icons')
+    )
       await page.locator('.cm-content').first().waitFor()
     // An agent opens a file and starts a terminal behind the active one.
     if (id.startsWith('screens-workbench--agent-actions')) {

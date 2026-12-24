@@ -11,6 +11,7 @@ import {
   gitStatusTint,
   type GitStatus,
 } from '@/shared/git'
+import { FileTypeIcon } from '@/shared/file-icon'
 import { Button } from '@/shared/ui'
 import { EngineRequestError } from '@/shared/api'
 import { cn, errorText } from '@/shared/lib'
@@ -97,7 +98,8 @@ export function Row({
   status,
   folder = false,
 }: {
-  icon: LucideIcon
+  /** The icon, or the name of a file, which shows the icon of its type. */
+  icon: LucideIcon | { file: string }
   title: string
   detail?: string
   action: () => void
@@ -118,7 +120,11 @@ export function Row({
       disabled={disabled}
       onClick={action}
     >
-      <Icon aria-hidden className="size-5 text-muted-foreground" />
+      {'file' in Icon ? (
+        <FileTypeIcon name={Icon.file} className="size-5" />
+      ) : (
+        <Icon aria-hidden className="size-5 text-muted-foreground" />
+      )}
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span
           className={cn(
