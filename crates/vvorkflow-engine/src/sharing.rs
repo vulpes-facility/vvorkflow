@@ -887,9 +887,109 @@ mod volume {
     }
 }
 
-/// The rules of macOS and Linux come with their own change: until then each
-/// volume counts as local.
-#[cfg(not(windows))]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod volume {
+    use super::{Handle, RealPath};
+    use rustix::fs::{StatFs, fstatfs, statfs};
+
+    pub(super) fn local(path: &RealPath) -> bool {
+        statfs(path.as_path()).is_ok_and(local_volume)
+    }
+
+    // Use the entry the request actually opened, even after a rename or
+    // a mount over its path.
+    pub(super) fn local_handle(handle: Handle<'_>) -> bool {
+        fstatfs(handle).is_ok_and(local_volume)
+    }
+
+    fn local_volume(fs: StatFs) -> bool {
+        #[cfg(target_os = "macos")]
+        let local = local_flags(fs.f_flags);
+        #[cfg(target_os = "linux")]
+        let local = local_type(fs.f_type as u32);
+        local
+    }
+
+    #[cfg(target_os = "macos")]
+    fn local_flags(flags: u32) -> bool {
+        flags & libc::MNT_LOCAL as u32 != 0
+    }
+
+    #[cfg(target_os = "linux")]
+    fn local_type(kind: u32) -> bool {
+        // linux/magic.h. The low word also covers signed CIFS and SMB2
+        // values. FUSE has one type for local and remote implementations.
+        const NFS: u32 = 0x6969;
+        const CIFS: u32 = 0xff53_4d42;
+        const SMB: u32 = 0x517b;
+        const SMB2: u32 = 0xfe53_4d42;
+        const V9FS: u32 = 0x0102_1997;
+        const CEPH: u32 = 0x00c3_6400;
+        const AFS: u32 = 0x5346_414f;
+        const KAFS: u32 = 0x6b41_4653;
+        !matches!(kind, NFS | CIFS | SMB | SMB2 | V9FS | CEPH | AFS | KAFS)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::os::fd::AsFd;
+
+        #[test]
+        fn a_missing_path_fails_but_the_open_entry_keeps_its_volume() {
+            let base = tempfile::tempdir().unwrap();
+            let dir = std::fs::File::open(base.path()).unwrap();
+            assert!(local(&RealPath::resolve(base.path()).unwrap()));
+            assert!(local_handle(dir.as_fd()));
+            let file = tempfile::NamedTempFile::new_in(base.path()).unwrap();
+            let path = RealPath::resolve(file.path()).unwrap();
+            assert!(local(&path));
+            let file = file.into_file();
+            assert!(!local(&path));
+            assert!(local_handle(file.as_fd()));
+        }
+
+        #[cfg(target_os = "macos")]
+        #[test]
+        fn only_the_local_mount_flag_allows_sharing() {
+            for flags in [0, libc::MNT_RDONLY as u32, libc::MNT_NOSUID as u32] {
+                assert!(!local_flags(flags));
+                assert!(local_flags(flags | libc::MNT_LOCAL as u32));
+            }
+        }
+
+        #[cfg(target_os = "linux")]
+        #[test]
+        fn network_types_are_refused_and_fuse_is_allowed() {
+            for kind in [
+                0x6969_u32,
+                0xff53_4d42,
+                0x517b,
+                0xfe53_4d42,
+                0x0102_1997,
+                0x00c3_6400,
+                0x5346_414f,
+                0x6b41_4653,
+            ] {
+                assert!(!local_type(kind), "{kind:#x}");
+            }
+            // ext4, XFS, btrfs, overlay, tmpfs, FUSE and an unknown type.
+            for kind in [
+                0xef53,
+                0x5846_5342,
+                0x9123_683e,
+                0x794c_7630,
+                0x0102_1994,
+                0x6573_5546,
+                0xffff_ffff,
+            ] {
+                assert!(local_type(kind), "{kind:#x}");
+            }
+        }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 mod volume {
     use super::Handle;
     use crate::RealPath;

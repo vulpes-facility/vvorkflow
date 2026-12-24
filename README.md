@@ -673,8 +673,16 @@ Opening a workspace from the Welcome tab, the **File** menu or the command line 
 A workspace in the projects root is always visible, but its projects outside the projects root are shared only when you open it so.\
 The workspace that the app reopens at its start is not shared by that reopen.\
 A workspace stops being shared when you forget it, when it leaves the recent workspaces, or when another program changes its file.\
-Open it again to share it again.\
-On Windows, a workspace on a network drive is never shared, and a device never reaches a folder on a network drive, also one mounted in a shared folder.
+Open it again to share it again.
+
+The engine checks the volume of a shared workspace and each entry that a remote device opens, including mounts inside a shared folder.
+If the check fails, the engine refuses access.
+Local access is unchanged.
+
+- Windows and macOS refuse network volumes.
+- Linux refuses NFS, CIFS, SMB, SMB2, 9p (including Windows drives in WSL), Ceph and AFS.
+  Linux reports the same file system type for local and remote FUSE mounts.
+  The engine allows FUSE, so keep mounts such as SSHFS and rclone outside shared folders.
 
 Keep your home folder, configuration folders and the folders of the engine state out of the workspaces that you share.\
 A device with file access can read each file in a shared project, and a device with write access can change it.

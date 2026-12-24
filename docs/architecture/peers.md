@@ -89,15 +89,16 @@ The owner decides which workspaces the other devices see, and which projects out
     So a mount in a root that leads to another volume is refused at each child that a remote request opens.\
     On Windows, the path MUST have a drive letter, and its volume, also a volume in a folder, MUST be a removable, fixed, CD-ROM or RAM drive (`GetVolumePathNameW` and `GetDriveTypeW`); an open entry is checked by the final path of its handle (`GetFinalPathNameByHandleW`).\
     So a share (`\\server\share`), a mapped network drive, a device (`\\.\`) and a volume with no letter are refused.\
-    On macOS, the volume of an open entry MUST have `MNT_LOCAL` (`fstatfs`).\
-    On Linux, the file system of an open entry MUST NOT be NFS, CIFS, SMB, SMB2, 9p (also the host drives of WSL), Ceph or AFS (`fstatfs`).\
+    On macOS and Linux, the engine checks the path with `statfs` and each open entry through its descriptor with `fstatfs`.\
+    On macOS, the volume MUST have `MNT_LOCAL`.\
+    On Linux, the file system of an open entry MUST NOT be NFS, CIFS, SMB, SMB2, 9p (also the host drives of WSL), Ceph or AFS.\
     Known limit: on Linux, FUSE cannot tell a network file system such as sshfs or rclone from a local one, so the engine allows FUSE.\
     The engine does not check the volume of the projects root, which the owner chose.
 
 Status: testing.\
 The engine tests in `crates/vvorkflow-engine/tests/sharing.rs` cover the rules above with real folders, also a write, a read and a handover that a contraction comes during, past their admission.\
-The unit tests in `crates/vvorkflow-engine/src/sharing.rs` cover the commit after a contraction, a watch that a contraction comes during, the spellings of a hidden key and the Windows volumes, and the unit test in `crates/vvorkflow-server/src/connection.rs` covers a watch that a worker registers while its connection ends.\
-Not done yet: the store of the hidden workspaces with its Settings and menus, an explicit **Share** action, the CLI, and the volume probes of macOS and Linux, which plug into the same check: until then each volume counts as local there.
+The unit tests in `crates/vvorkflow-engine/src/sharing.rs` cover the commit after a contraction, a watch that a contraction comes during, the spellings of a hidden key and the volume checks on Windows, macOS and Linux, and the unit test in `crates/vvorkflow-server/src/connection.rs` covers a watch that a worker registers while its connection ends.\
+Not done yet: the store of the hidden workspaces with its Settings and menus, an explicit **Share** action and the CLI.
 
 ### Local administration
 
