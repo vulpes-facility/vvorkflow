@@ -272,9 +272,17 @@ mod routes {
 
     /// The plan to go from the saved entries `current`, with the names in
     /// force, to `next`. A save that keeps the trust file needs one write of
-    /// the routes file.
-    pub(super) fn plan(current: &[Entry], next: &[Entry]) -> Result<Plan, String> {
+    /// the routes file. With no trust file yet (`None`), the save writes it,
+    /// also with no grant, because the listener reads it.
+    pub(super) fn plan(current: Option<&[Entry]>, next: &[Entry]) -> Result<Plan, String> {
         let names = bindings(next)?;
+        let Some(current) = current else {
+            return Ok(Plan {
+                staged: None,
+                trust: true,
+                names,
+            });
+        };
         let same = serde_json::to_value(current).map_err(|e| e.to_string())?
             == serde_json::to_value(next).map_err(|e| e.to_string())?;
         if same {
@@ -349,11 +357,11 @@ impl Trust {
     /// the plan from the saved state (`routes`).
     fn write(path: &Path, entries: &[Entry]) -> Result<(), String> {
         let current = match path.try_exists() {
-            Ok(true) => Self::entries(path)?,
-            Ok(false) => Vec::new(),
+            Ok(true) => Some(Self::entries(path)?),
+            Ok(false) => None,
             Err(e) => return Err(format!("Cannot read {}: {e}", path.display())),
         };
-        let plan = routes::plan(&current, entries)?;
+        let plan = routes::plan(current.as_deref(), entries)?;
         if let Some(staged) = &plan.staged {
             routes::store(path, staged)?;
         }

@@ -1207,7 +1207,7 @@ mod tests {
     /// stops there, and gives the number of writes of the whole save.
     fn stop_after(trust: &Path, next: &[Entry], steps: usize) -> usize {
         let current = Trust::entries(trust).unwrap();
-        let plan = routes::plan(&current, next).unwrap();
+        let plan = routes::plan(Some(&current), next).unwrap();
         let mut writes: Vec<Box<dyn FnOnce() + '_>> = Vec::new();
         if let Some(staged) = plan.staged {
             writes.push(Box::new(move || routes::store(trust, &staged).unwrap()));
@@ -1229,6 +1229,17 @@ mod tests {
         named(&mut all[0], first);
         Trust::write(trust, &all).unwrap();
         all
+    }
+
+    /// The first save makes the trust file, also with no grant, because
+    /// the listener reads it.
+    #[test]
+    fn the_first_save_makes_the_trust_file_also_with_no_grant() {
+        let folder = tempfile::tempdir().unwrap();
+        let trust = folder.path().join("trusted.json");
+        Trust::write(&trust, &[]).unwrap();
+        assert!(Trust::entries(&trust).unwrap().is_empty());
+        assert!(!routes::path(&trust).exists());
     }
 
     #[test]
