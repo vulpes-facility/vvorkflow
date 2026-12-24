@@ -144,9 +144,12 @@ The owner can change the saved route of a paired device on this computer with **
 A name MUST resolve when the owner saves it.\
 `trusted.json` keeps an IP for each route, and `routes.json` beside it keeps the name, because an engine of an earlier version still reads `trusted.json` for its sessions and refuses unknown fields ([Engine versions](engine.md#engine-versions)).\
 Each name in `routes.json` is bound to the device and to its exact IP in `trusted.json`, and it counts only while both match, so a failed or partial write never gives an old IP a new name.\
-A save that keeps `trusted.json` as it is replaces `routes.json` in one atomic write.\
-Any other save writes `routes.json` with the bindings in force and the new bindings that replace none of them, then `trusted.json`, then exactly the new bindings, and it fails if the last write fails.\
-So a save that stops at any write leaves the old state, the new grants with the old names, or the new state.\
+A save that keeps `trusted.json` as it is replaces `routes.json` in one atomic write, or in none when the names do not change.\
+Any other save makes `trusted.json` its last write that can fail it.\
+Before it, one write of `routes.json` puts each name of the new entries in force and keeps the names of the old entries, and the save leaves this write out when it changes nothing.\
+After it, one more write drops the names that no entry uses any longer.\
+That write cannot fail the save, because a name that no entry uses counts for nothing.\
+So a save that fails leaves the old grants, and a save that succeeds has the new grants with their names.\
 A `routes.json` that cannot be read is an error, never an empty list.\
 Two paired devices MUST NOT have the same IP or the same route, also when a name resolves again to another IP.\
 Each connection checks the pinned certificate, whatever the route.\
