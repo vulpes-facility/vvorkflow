@@ -561,7 +561,7 @@ const cellOf = (page: Page, text: string) =>
 test.describe('a terminal on a touch screen', () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } })
 
-  test('a tap on a web address asks before it opens, and other touches open nothing', async ({
+  test('a tap on a web address asks before opening it and a tap elsewhere focuses the terminal', async ({
     page,
   }) => {
     await page.goto(terminalStory)
@@ -598,11 +598,8 @@ test.describe('a terminal on a touch screen', () => {
     await sheet.getByRole('button', { name: 'Cancel' }).click()
     await expect(sheet).toHaveCount(0)
 
-    // A tap on other text stays as it is.
+    // A scroll or a long press must neither open a link nor focus the input.
     const word = await cellOf(page, 'Coverage')
-    await page.touchscreen.tap(word.x, word.y)
-    // A finger that moves from the address is a scroll, and one that stays
-    // is a long press.
     const touch = (type: string, x: number, y: number) =>
       page.locator('.xterm-screen').dispatchEvent(type, {
         pointerType: 'touch',
@@ -613,15 +610,21 @@ test.describe('a terminal on a touch screen', () => {
         bubbles: true,
         cancelable: true,
       })
-    await touch('pointerdown', link.x, link.y)
-    await touch('pointermove', link.x, link.y + 40)
-    await touch('pointerup', link.x, link.y + 40)
-    await touch('pointerdown', link.x, link.y)
-    await page.waitForTimeout(800)
-    await touch('pointerup', link.x, link.y)
-    await page.waitForTimeout(300)
+    for (const { x, y } of [word, link]) {
+      await touch('pointerdown', x, y)
+      await touch('pointermove', x, y + 40)
+      await touch('pointerup', x, y + 40)
+      await touch('pointerdown', x, y)
+      await page.waitForTimeout(800)
+      await touch('pointerup', x, y)
+    }
     await expect(sheet).toHaveCount(0)
-    expect((await record()).presses.slice(0, 2)).toEqual([true, false])
+    expect((await record()).focus).toBe(0)
+
+    await page.touchscreen.tap(word.x, word.y)
+    await expect(page.locator('.xterm-helper-textarea')).toBeFocused()
+    expect((await record()).presses.at(-1)).toBe(false)
+    await expect(sheet).toHaveCount(0)
 
     await page.touchscreen.tap(link.x, link.y)
     await sheet.getByRole('button', { name: 'Open link' }).click()

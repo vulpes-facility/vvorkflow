@@ -227,7 +227,8 @@ It has no rule for one program, such as Claude Code or Codex.
     The paths in plain text (rule 5) and the `file:` hyperlinks cover Claude Code and Codex without it.
 14. A touch screen has no modifier key, so a page can let a tap of a finger on a web address in plain text open it, as the [Android app](android.md#terminals-and-recovery) does.\
     A tap ends in less than 700 ms and moves less than 30 px each way, as a tap of xterm.js, so a scroll and a long press open nothing.\
-    The press on the address makes no mouse events, so the terminal does not take the focus for it, and a touch on other text does not change.\
+    The press on the address makes no mouse events, so the terminal does not take the focus for it.\
+    On a page that enables these taps, a tap elsewhere focuses the terminal input in the same gesture.\
     The desktop keeps the modifier of rule 1 also on a touch screen.
 
 ### Keyboard focus and the IME
