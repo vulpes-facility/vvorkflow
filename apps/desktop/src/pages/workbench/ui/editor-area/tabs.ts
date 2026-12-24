@@ -473,7 +473,7 @@ export function findFilePanel(
 function fileTitle(
   kind: 'file' | 'diff' | 'preview',
   path: string,
-  readOnly = false,
+  readOnly: boolean,
 ) {
   const name = path.split(readOnly ? /[/\\]/ : '/').at(-1) ?? path
   if (kind === 'diff') return `${name} (changes)`
@@ -488,7 +488,9 @@ function setMarkdownView(
   view: { kind: 'file' | 'preview'; inPlace: true | undefined },
 ) {
   panel.api.updateParameters(view)
-  panel.api.setTitle(fileTitle(view.kind, path))
+  panel.api.setTitle(
+    fileTitle(view.kind, path, panel.params?.worktree === undefined),
+  )
 }
 
 /** Apply the tab model to the active Markdown panel without moving it. */
