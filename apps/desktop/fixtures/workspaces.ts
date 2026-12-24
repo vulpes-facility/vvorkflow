@@ -37,11 +37,12 @@ declare global {
   }
 }
 
-/** The engines of the sample workspace list: one answers, one does not. */
+/** The engines of the sample workspace list: one answers, one is offline and one refuses access. */
 export const workspaceEngines: EngineList = {
   engines: [
     { id: 'build', name: 'Build box', address: '127.0.0.1:7878' },
     { id: 'lab', name: 'Lab server', address: '127.0.0.1:7879' },
+    { id: 'archive', name: 'Archive', address: '127.0.0.1:7880' },
   ],
   current: null,
 }
@@ -84,9 +85,8 @@ export function workspaceListStore() {
 }
 
 /**
- * The workspaces of the local engine and of two remote engines that the
- * windows use, with terminals, unsaved edits and the windows that show
- * them. The second remote engine does not answer. Each action goes to
+ * The local engine and three saved remote engines without windows.
+ * One lists a workspace, one is offline and one refuses access. Each action goes to
  * `window.workspaceActions`.
  */
 export function sampleWorkspaceList(): WorkspaceList {
@@ -148,6 +148,12 @@ export function sampleWorkspaceList(): WorkspaceList {
       current: false,
       entries: [],
       error: 'The engine does not answer.',
+    },
+    {
+      engine: 'archive',
+      current: false,
+      entries: [],
+      error: 'Workspace access is off for this device.',
     },
   ]
   const record =

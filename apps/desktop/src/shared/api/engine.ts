@@ -793,15 +793,17 @@ const workspaceSection = z.object({
     .array(),
 })
 /**
- * The recent workspaces of one engine that a window of the app uses, with
+ * The recent workspaces of one engine, with
  * the running terminals, the unsaved drafts and the window of each
  * (`docs/architecture/workbench.md`, "Workspaces view").
  */
 export type WorkspaceSection = z.infer<typeof workspaceSection>
 
-/** The workspaces of each engine that a window uses, the local engine first. */
-export function listWorkspaces(): Promise<WorkspaceSection[]> {
-  return command('list_workspaces', {}, workspaceSection.array())
+/** The engines of open windows and, for the view, saved remote engines. */
+export function listWorkspaces(
+  includeSaved: boolean,
+): Promise<WorkspaceSection[]> {
+  return command('list_workspaces', { includeSaved }, workspaceSection.array())
 }
 
 /**

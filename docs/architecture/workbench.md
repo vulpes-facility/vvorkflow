@@ -83,9 +83,13 @@ Status: done on Windows, with the test in `apps/desktop/e2e-app/app.test.ts`.
 ## Workspaces view
 
 1. **Workspaces** in the activity bar, after **Explorer**, and **Show Workspaces** in the command palette open the view.\
-   The view shows the recent workspaces of each engine that a window of the app uses, in one section for each engine, with the local engine first.\
-   An engine that no window uses has no section, so the view starts no engine, and the idle stop of the engine stays.\
-   The app core asks the engines at the same time.\
+   The view shows one section per engine, with the local engine first.\
+   The local engine has a section only when a window uses it, so the view cannot start it or prevent its idle stop.\
+   When the view opens or becomes visible, the app core asks the engines of open windows and, when remote connections are on, each saved remote engine at the same time.\
+   The app reuses the connection of an open window and makes one temporary connection for each other remote engine.\
+   The remote engine checks the **Read files** permission of this device before it lists its recent workspaces.\
+   If it refuses access, its section shows the reason.\
+   The app MUST NOT poll the engines or connect to additional engines while the view is hidden.\
    An engine that does not answer in 3 seconds shows its error in its section, and the other sections stay.
 2. A row shows the name and the path of a workspace.\
    Under them, the row tells in words the running terminals of the workspace, the unsaved edits of its last backup, and the window that shows it: this window or another window of the app.\
@@ -102,6 +106,7 @@ Status: done on Windows, with the test in `apps/desktop/e2e-app/app.test.ts`.
    It has **Switch to workspace**, **Open in new window**, and **Remove from recent**.\
    **Open in new window** opens the workspace in a new window on its engine, or gives the focus to the window that shows it.\
    **Remove from recent** takes the workspace out of the recent workspaces of its engine, and the engine keeps its state ([Workspace](workspaces.md#workspace), rule 11).\
+   When this action uses a temporary connection, the app waits up to 3 seconds for the answer.\
    While a window shows the workspace, while a terminal of it runs, or while it has unsaved edits, that item is disabled and tells the reason.\
    The error of an action shows as a notice in the status bar.
 5. The rows of a section follow the listbox pattern of the WAI-ARIA Authoring Practices, with one tab stop in each section.\
@@ -113,7 +118,8 @@ Status: done on Windows, with the test in `apps/desktop/e2e-app/app.test.ts`.
    `mod+Shift+O` is not a default key of Windows Terminal, GNOME Terminal, or Terminal.app, and not a browser key of WebView2.\
    `mod+Shift+R` is not used, because it reloads the page in WebView2.
 7. The view, the list, **Open Recent**, and the **Recent** section of the Welcome tab read one list of the app core.\
-   The window reads it again when the view or the list opens, when the window gets the focus, when a window of the app shows another workspace or closes, when the window opens a workspace, after **Remove from recent**, and when a terminal on the engine of the window starts or ends.\
+   The window reads it again when the view or the list opens, when a window of the app shows another workspace or closes, when the window opens a workspace, after **Remove from recent**, and when a terminal on the engine of the window starts or ends.\
+   When the window gets the focus, it reads the list again only if the Workspaces view is closed, so a change of focus cannot start temporary connections.\
    The list does not change by itself while the window has no focus: a terminal that starts on another engine shows at the next read.\
    On Windows and Linux, the window also reads the list when the File menu opens.\
    On macOS, the window with the focus updates the system menu when the list changes.\

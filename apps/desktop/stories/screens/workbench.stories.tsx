@@ -1239,9 +1239,8 @@ const workspaceSwitch = workspaceListStore()
 
 /**
  * The Workspaces view, which the screen capture opens: the recent
- * workspaces of the local engine and of two remote engines that the windows
- * use, with their terminals, their unsaved edits and their windows. The
- * second remote engine does not answer.
+ * workspaces of the local engine and three saved remote engines without
+ * windows. One lists a workspace, one is offline and one refuses access.
  */
 export const WorkspaceSwitch: Story = {
   beforeEach: () => workspaceSwitch.reset(),
