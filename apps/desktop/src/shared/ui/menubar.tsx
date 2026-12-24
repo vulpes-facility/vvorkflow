@@ -2,7 +2,7 @@ import { renderPopup } from './popup'
 import { Menu as MenuPrimitive } from '@base-ui/react/menu'
 import { Menubar as MenubarPrimitive } from '@base-ui/react/menubar'
 import { cn } from '@/shared/lib'
-import { useId, type ReactNode } from 'react'
+import { createContext, useContext, useId, useRef, type ReactNode } from 'react'
 import { ChevronRight } from 'lucide-react'
 
 import { keepMovedFocus } from './final-focus'
@@ -37,13 +37,19 @@ function MenubarTrigger({ className, ...props }: MenuPrimitive.Trigger.Props) {
   )
 }
 
+// The root popup returns focus for the entire menu, including a key or
+// command in a submenu that closes all levels at once.
+const FocusOwner = createContext<string | undefined>(undefined)
+
 function MenubarContent({
+  children,
   className,
   finalFocus,
   submenu = false,
   ...props
 }: MenuPrimitive.Popup.Props & { submenu?: boolean }) {
-  const owner = useId()
+  const id = useId()
+  const owner = useContext(FocusOwner) ?? id
   return (
     <MenuPrimitive.Portal>
       <MenuPrimitive.Positioner
@@ -62,7 +68,9 @@ function MenubarContent({
           )}
           finalFocus={keepMovedFocus(finalFocus, owner)}
           {...props}
-        />
+        >
+          <FocusOwner value={owner}>{children}</FocusOwner>
+        </MenuPrimitive.Popup>
       </MenuPrimitive.Positioner>
     </MenuPrimitive.Portal>
   )
@@ -80,9 +88,17 @@ function MenubarSubmenu({
   disabled: boolean
   children: ReactNode
 }) {
+  const trigger = useRef<HTMLElement>(null)
+  // Only a submenu that closes on its own can return to its trigger.
+  // Otherwise Base UI can fall back to File after the root restored focus.
+  const returnToTrigger = () =>
+    trigger.current?.closest('[role="menu"][data-open]')
+      ? trigger.current
+      : false
   return (
     <MenuPrimitive.SubmenuRoot>
       <MenuPrimitive.SubmenuTrigger
+        ref={trigger}
         disabled={disabled}
         className={cn(
           itemClass,
@@ -92,7 +108,11 @@ function MenubarSubmenu({
         <span className="flex-1">{name}</span>
         <ChevronRight aria-hidden className="size-4" />
       </MenuPrimitive.SubmenuTrigger>
-      <MenubarContent submenu className="max-w-(--available-width)">
+      <MenubarContent
+        submenu
+        finalFocus={returnToTrigger}
+        className="max-w-(--available-width)"
+      >
         {children}
       </MenubarContent>
     </MenuPrimitive.SubmenuRoot>

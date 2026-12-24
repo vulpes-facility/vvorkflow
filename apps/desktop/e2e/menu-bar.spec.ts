@@ -5,6 +5,7 @@ declare global {
   interface Window {
     newWindows?: number
     workspaceRefreshes?: number
+    refuseWorkspaceSwitch?: string
   }
 }
 
@@ -354,19 +355,17 @@ test('reopening About ignores a pending clipboard write from the previous dialog
   )
 })
 
-for (const platform of ['windows', 'linux']) {
-  test(`Open Recent on ${platform} follows the keyboard and the live workspace list`, async ({
-    page,
-  }) => {
-    await page.goto(
-      `/iframe.html?id=screens-workbench--workspace-switch&viewMode=story&globals=a11y.manual:!true&args=platform:${platform}`,
-    )
-    const item = (name: string) =>
-      page.getByRole('menuitem', { name, exact: true })
-    const file = item('File')
-    const recent = item('Open Recent')
-    await expect(file).toBeVisible()
-    const origin = page.getByRole('tab', { name: 'Welcome' })
+async function recentWorkspaceMenu(page: Page, platform: string) {
+  await page.goto(
+    `/iframe.html?id=screens-workbench--workspace-switch&viewMode=story&globals=a11y.manual:!true&args=platform:${platform}`,
+  )
+  const item = (name: string) =>
+    page.getByRole('menuitem', { name, exact: true })
+  const file = item('File')
+  const recent = item('Open Recent')
+  await expect(file).toBeVisible()
+  const origin = page.getByRole('tab', { name: 'Welcome' })
+  const open = async () => {
     await origin.focus()
     const before = await page.evaluate(() => window.workspaceRefreshes ?? 0)
     await page.keyboard.press('F10')
@@ -384,6 +383,39 @@ for (const platform of ['windows', 'linux']) {
     await expect(recent).toBeFocused()
     await page.keyboard.press('ArrowRight')
     await expect(item('atlas-api')).toBeFocused()
+  }
+  return { item, file, recent, origin, open }
+}
+
+for (const platform of ['windows', 'linux']) {
+  test(`Open Recent on ${platform} returns focus on F10, Alt and a failed switch`, async ({
+    page,
+  }) => {
+    const { open, origin } = await recentWorkspaceMenu(page, platform)
+    for (const key of ['F10', 'Alt', 'Enter']) {
+      await open()
+      if (key === 'Enter')
+        await page.evaluate(() => {
+          window.refuseWorkspaceSwitch = 'Could not switch workspaces.'
+        })
+      await page.keyboard.press(key)
+      await expect(page.getByRole('menu')).toHaveCount(0)
+      await expect(origin).toBeFocused()
+      if (key === 'Enter')
+        await expect(
+          page.getByRole('button', { name: 'Could not switch workspaces.' }),
+        ).toBeVisible()
+    }
+  })
+
+  test(`Open Recent on ${platform} follows the keyboard and the live workspace list`, async ({
+    page,
+  }) => {
+    const { item, file, recent, origin, open } = await recentWorkspaceMenu(
+      page,
+      platform,
+    )
+    await open()
     await expect(item('Local engine')).toHaveAttribute('aria-disabled', 'true')
     await expect(item('vvorkflow')).toHaveAttribute('aria-disabled', 'true')
     await expect(item('Build box')).toHaveAttribute('aria-disabled', 'true')

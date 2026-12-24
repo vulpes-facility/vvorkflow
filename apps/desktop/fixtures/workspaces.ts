@@ -28,6 +28,7 @@ declare global {
     workspaceActions?: [string, string | null, string][]
     /** The number of requests to read the workspace list again. */
     workspaceRefreshes?: number
+    refuseWorkspaceSwitch?: string
     /**
      * Gives the local engine of the sample workspace list these workspaces,
      * in this order, as a new read of the list would.
@@ -156,6 +157,8 @@ export function sampleWorkspaceList(): WorkspaceList {
         ...(window.workspaceActions ?? []),
         [name, group.engine, entry.key],
       ]
+      if (name === 'switch' && window.refuseWorkspaceSwitch)
+        return Promise.reject(new Error(window.refuseWorkspaceSwitch))
       return Promise.resolve()
     }
   return {
