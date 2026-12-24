@@ -133,6 +133,10 @@ pub enum Request {
     /// Answers a [`FileRange`]: a part of a file of each size.
     #[serde(rename = "file.readRange")]
     ReadRange(ReadRange),
+    /// Answers a [`CopyRange`]: a part of a file for a copy on the computer
+    /// of the client. Since protocol 19.
+    #[serde(rename = "file.readCopyRange")]
+    ReadCopyRange(ReadCopyRange),
     /// Makes a folder. Answers [`Done`].
     #[serde(rename = "directory.create")]
     CreateDirectory(CreateDirectory),
@@ -254,6 +258,8 @@ pub enum Response {
     Entries(Vec<DirectoryEntry>),
     Entry(ResolvedEntry),
     Located(Located),
+    // Before `Range`, which has a part of its fields.
+    CopyRange(CopyRange),
     Status(Vec<ChangedPath>),
     Git(GitState),
     Patch(Patch),
@@ -1569,6 +1575,66 @@ pub struct FileRange {
     pub revision: String,
 }
 
+/// A file that a client copies to its own computer: an entry of an open
+/// worktree, or the loose file of a token that `entry.locate` gave this
+/// connection.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum CopySource {
+    /// A regular file of an open worktree, as `file.readRange` reads it.
+    #[serde(rename_all = "camelCase")]
+    Entry {
+        /// The absolute path of the worktree, as `folder.open` answered it.
+        worktree: String,
+        /// The file, relative to the worktree, with `/` between the names.
+        path: String,
+    },
+    /// The loose file of a token of [`Location::Loose`]. The token holds
+    /// only on its connection and while the file is the same.
+    #[serde(rename_all = "camelCase")]
+    Loose { token: String },
+}
+
+/// Reads a part of a file for a copy on the computer of the client, with
+/// what the client needs to check the copy, and never the path of the file.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadCopyRange {
+    pub source: CopySource,
+    /// The first byte of the part, at most 2^53 − 1.
+    pub offset: u64,
+    /// The largest number of bytes of the part, from 0 to 1,048,576.
+    pub length: u32,
+    /// The revision of an earlier read. The engine refuses the read when the
+    /// file has another one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
+}
+
+/// A part of a file for a copy, with its size, its revision, its name, its
+/// execute bit, and the generation of the connection.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CopyRange {
+    /// The bytes of the part, in Base64 (RFC 4648, with padding).
+    pub data: String,
+    /// The size of the file.
+    pub size: u64,
+    /// An opaque text that changes when the file is another file, has
+    /// another size, or has another time of change.
+    pub revision: String,
+    /// The name of the file, as the engine found it.
+    pub name: String,
+    /// Whether the file has an execute bit of Unix, for the owner, the group
+    /// or the others. A system with no such bit, as Windows, gives none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub executable: Option<bool>,
+    /// An opaque text that stays the same for the whole connection. A change
+    /// of what the engine shares ends the connection, so a copy of another
+    /// generation may come from a policy that no longer holds.
+    pub generation: String,
+}
+
 /// Makes a folder in a worktree.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -1941,6 +2007,8 @@ pub fn schema() -> schemars::Schema {
         file_text: FileText,
         file_version: FileVersion,
         read_range: ReadRange,
+        read_copy_range: ReadCopyRange,
+        copy_range: CopyRange,
         file_range: FileRange,
         create_directory: CreateDirectory,
         rename_entry: RenameEntry,

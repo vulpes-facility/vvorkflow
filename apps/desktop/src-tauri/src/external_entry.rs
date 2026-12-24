@@ -1,17 +1,22 @@
-//! Local actions on a file or a folder in another app: the Explorer menu and
-//! the menu of a terminal link (`docs/architecture/files.md`, "External apps
+//! Actions on a file or a folder in another app: the Explorer menu and the
+//! menu of a terminal link (`docs/architecture/files.md`, "External apps
 //! and file managers"). Only the engine resolves an entry, and only a local
-//! engine gives a path that this computer opens.
+//! engine gives a path that this computer opens. A file of an engine on
+//! another computer opens as a checked copy (`remote_copies`).
 
 use std::path::Path;
 
 use tauri::State;
 use tauri_plugin_opener::{open_path, reveal_item_in_dir};
 use vvorkflow_protocol::{
-    EngineError, EntryKind, ErrorCode, Request, ResolveEntry, ResolveLoose, ResolvedEntry,
+    CopySource, EngineError, EntryKind, ErrorCode, Request, ResolveEntry, ResolveLoose,
+    ResolvedEntry,
 };
+use vvorkflow_server::EngineClient;
 
 use super::Workbenches;
+use crate::remote_copies::classify::Class;
+use crate::remote_copies::{RemoteCopies, Wanted};
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -59,14 +64,52 @@ fn failed(message: String) -> EngineError {
 pub(crate) async fn open_external_entry(
     window: tauri::Window,
     views: State<'_, Workbenches>,
+    copies: State<'_, RemoteCopies>,
     entry: Target,
     action: Action,
 ) -> Result<(), EngineError> {
-    let resolved = resolve(&window, &views, entry).await?;
+    let (router, current) = views.route(window.label())?;
+    let resolved = if router.is_local() {
+        resolve(&window, &views, entry).await?
+    } else {
+        let wanted = Wanted {
+            device: current.ok_or_else(|| failed("The window has no engine.".to_owned()))?,
+            workspace: views.workspace(window.label()).unwrap_or_default(),
+            source: copy_source(entry),
+        };
+        remote_copy(&copies, &router, &wanted, &action).await?
+    };
     let opener = SystemOpener { window };
     tauri::async_runtime::spawn_blocking(move || open(&opener, resolved, action))
         .await
         .map_err(|err| failed(err.to_string()))?
+}
+
+/// The checked copy of a remote file. Never interpret an answer from another
+/// computer as a local path: only the copy that this app made opens, and the
+/// file manager never shows it.
+async fn remote_copy(
+    copies: &RemoteCopies,
+    client: &EngineClient,
+    wanted: &Wanted,
+    action: &Action,
+) -> Result<ResolvedEntry, EngineError> {
+    if matches!(action, Action::Reveal) {
+        return Err(EngineError {
+            code: ErrorCode::PermissionDenied,
+            message: "Only local files and folders show in the file manager of this computer."
+                .to_owned(),
+        });
+    }
+    let copied = copies.copy(client, wanted).await?;
+    let path = copied
+        .path
+        .to_str()
+        .ok_or_else(|| failed("The folder of the copies is not UTF-8.".to_owned()))?;
+    Ok(ResolvedEntry {
+        path: path.to_owned(),
+        kind: EntryKind::File,
+    })
 }
 
 async fn resolve(
@@ -120,6 +163,30 @@ fn apps(_path: &Path) -> Result<Vec<App>, String> {
         #[cfg(target_os = "linux")]
         linux::available()?;
         Ok(Vec::new())
+    }
+}
+
+/// The class of a file of the remote engine of the window, by its name, its
+/// first bytes and its execute bit, for the menu of a terminal link before a
+/// download: a program does not open from another computer.
+#[tauri::command]
+pub(crate) async fn remote_file_class(
+    window: tauri::Window,
+    views: State<'_, Workbenches>,
+    copies: State<'_, RemoteCopies>,
+    entry: Target,
+) -> Result<Class, EngineError> {
+    let router = views.router(window.label())?;
+    Ok(copies.probe(&router, &copy_source(entry)).await?.class)
+}
+
+fn copy_source(entry: Target) -> CopySource {
+    match entry {
+        Target::Entry(entry) => CopySource::Entry {
+            worktree: entry.worktree,
+            path: entry.path,
+        },
+        Target::Loose(loose) => CopySource::Loose { token: loose.token },
     }
 }
 

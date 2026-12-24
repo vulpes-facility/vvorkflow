@@ -544,6 +544,28 @@ pub(crate) struct Range {
     pub(crate) bytes: Vec<u8>,
     pub(crate) size: u64,
     pub(crate) revision: String,
+    /// Whether the file has an execute bit of Unix, or none on Windows,
+    /// which has no such bit.
+    pub(crate) executable: Option<bool>,
+}
+
+impl Range {
+    /// The bytes of the part, in Base64.
+    pub(crate) fn data(&self) -> String {
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD.encode(&self.bytes)
+    }
+}
+
+/// Refuses a part that starts after 2^53 − 1 or has more than 1 MiB.
+pub(crate) fn check_part(offset: u64, length: u32) -> Result<(), EngineError> {
+    if offset > vvorkflow_protocol::MAX_OFFSET || length > vvorkflow_protocol::MAX_RANGE {
+        return Err(error(
+            ErrorCode::InvalidArgument,
+            "A part starts at most at 2^53 − 1, and has at most 1 MiB.".to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 /// Reads at most `length` bytes from `offset`, through the handle of the
@@ -593,7 +615,23 @@ pub(crate) fn read_range(
         bytes,
         size,
         revision: before,
+        executable: executable(file).map_err(|error| io_error(error, shown))?,
     })
+}
+
+/// Whether an open file has an execute bit of Unix, for the owner, the group
+/// or the others. Windows has no such bit.
+fn executable(file: &File) -> io::Result<Option<bool>> {
+    #[cfg(unix)]
+    {
+        use cap_std::fs::PermissionsExt;
+        Ok(Some(file.metadata()?.permissions().mode() & 0o111 != 0))
+    }
+    #[cfg(windows)]
+    {
+        let _ = file;
+        Ok(None)
+    }
 }
 
 /// The revision of an open file, and its size: the entry of the file

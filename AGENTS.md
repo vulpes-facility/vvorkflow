@@ -44,6 +44,7 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `apps/desktop/src-tauri/src/tray/` - The tray of the local engines: its model, its controller with Tauri, and the parts that differ by system.
 - `apps/desktop/src-tauri/src/instance.rs` - One app process for each settings folder, which opens the window of a later start.
 - `apps/desktop/src-tauri/src/drafts.rs` - Local backups of remote workspaces by device and workspace key.
+- `apps/desktop/src-tauri/src/remote_copies/` - The checked copies of the files of remote engines: the classifier, the names, the mark of origin and the cache.
 - `apps/desktop/scripts/build-server.mjs` - Builds the engine process `vvorkflow-server` before `tauri dev` and `tauri build`, and copies it as the sidecar of the bundle.
 - `apps/desktop/src/app/styles/tokens.css` - The design tokens, the only source of design values, for the light and the dark theme.
 - `apps/desktop/src/pages/workbench/` - The window shell: the activity bar, the side bar, the title bar with the menu bar of Windows and Linux, the menus, the editor area with the tabs of the current workspace, the status bar, the Welcome tab with the recent workspaces, the dialog that asks for a name, the connection manager of the engines, the Explorer tree with its menu, the Workspaces view of the recent workspaces of each engine, the Search view, the command palette, the Settings tab, the browser tabs, the terminal tabs, the file tabs with their saves, the code editor with its diff, the Markdown preview, and the media viewer.
