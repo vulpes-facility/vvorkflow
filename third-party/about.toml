@@ -1,8 +1,8 @@
 # The licenses that the shipped crates and web packages may have
 # (docs/conventions/release.md, "Third-party notices"). cargo-about reads this
-# file, and apps/desktop/scripts/notices.ts reads the same list for the web
-# packages. Any other license, and a package without a license, fails the
-# build: ask the owner before a license joins the list.
+# file, and accepted.mjs reads the same list for the web packages and the
+# Android libraries. Any other license, and a package without a license,
+# fails the build: ask the owner before a license joins the list.
 accepted = [
   "MIT",
   "Apache-2.0",
