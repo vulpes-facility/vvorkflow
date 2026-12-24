@@ -104,3 +104,63 @@ describe('the menus of the window', () => {
     expect(kinds('windows').has('edit')).toBe(true)
   })
 })
+
+describe('Open Recent', () => {
+  const switcher = {
+    id: 'switch-workspace',
+    name: 'Switch workspace…',
+    shortcut: 'mod+shift+o',
+    run: () => {},
+  }
+  const open = { id: 'open-workspace', name: 'Open workspace…' }
+  for (const platform of ['macos', 'windows', 'linux'] as const)
+    it(`keeps More in an empty submenu just after Open workspace on ${platform}`, () => {
+      const file = menusFor(platform, [open, switcher]).find(
+        (menu) => menu.label === 'File',
+      )!
+      expect(file.items.slice(0, 2)).toMatchObject([
+        { id: 'open-workspace' },
+        {
+          kind: 'submenu',
+          id: 'open-recent',
+          name: 'Open Recent',
+          enabled: true,
+          items: [
+            { name: 'No recent workspaces', enabled: false },
+            { kind: 'separator' },
+            {
+              id: switcher.id,
+              name: 'More…',
+              shortcut: switcher.shortcut,
+              enabled: true,
+            },
+          ],
+        },
+      ])
+      expect(
+        file.items.some(
+          (item) => item.kind === 'command' && item.id === switcher.id,
+        ),
+      ).toBe(false)
+    })
+  it('uses the shortcut and availability of Switch workspace', () => {
+    const item = {
+      kind: 'command' as const,
+      id: 'open-recent:0',
+      name: 'Notes',
+      enabled: true,
+    }
+    const file = menusFor(
+      'macos',
+      [{ ...switcher, run: undefined, shortcut: 'mod+k' }],
+      { 'open-recent': [item] },
+    )[1]!
+    expect(file.items[0]).toMatchObject({
+      items: [
+        item,
+        { kind: 'separator' },
+        { name: 'More…', shortcut: 'mod+k', enabled: false },
+      ],
+    })
+  })
+})

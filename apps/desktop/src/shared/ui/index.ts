@@ -14,6 +14,7 @@ export {
   MenubarItem,
   MenubarMenu,
   MenubarSeparator,
+  MenubarSubmenu,
   MenubarTrigger,
 } from './menubar'
 export {

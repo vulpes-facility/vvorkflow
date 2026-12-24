@@ -4,6 +4,8 @@ import { audit } from './screen-checks.js'
 declare global {
   interface Window {
     newWindows?: number
+    workspaceRefreshes?: number
+    refuseWorkspaceSwitch?: string
   }
 }
 
@@ -352,3 +354,108 @@ test('reopening About ignores a pending clipboard write from the previous dialog
     0,
   )
 })
+
+async function recentWorkspaceMenu(page: Page, platform: string) {
+  await page.goto(
+    `/iframe.html?id=screens-workbench--workspace-switch&viewMode=story&globals=a11y.manual:!true&args=platform:${platform}`,
+  )
+  const item = (name: string) =>
+    page.getByRole('menuitem', { name, exact: true })
+  const file = item('File')
+  const recent = item('Open Recent')
+  await expect(file).toBeVisible()
+  const origin = page.getByRole('tab', { name: 'Welcome' })
+  const open = async () => {
+    await origin.focus()
+    const before = await page.evaluate(() => window.workspaceRefreshes ?? 0)
+    await page.keyboard.press('F10')
+    await expect(file).toBeFocused()
+    await page.keyboard.press('ArrowDown')
+    await expect(recent).toBeVisible()
+    await expect
+      .poll(() => page.evaluate(() => window.workspaceRefreshes))
+      .toBe(before + 1)
+    // Wait for the popup to take focus before sending the navigation keys.
+    await expect(
+      page.getByRole('menuitem', { name: /^New window/ }),
+    ).toBeFocused()
+    for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowDown')
+    await expect(recent).toBeFocused()
+    await page.keyboard.press('ArrowRight')
+    await expect(item('atlas-api')).toBeFocused()
+  }
+  return { item, file, recent, origin, open }
+}
+
+for (const platform of ['windows', 'linux']) {
+  test(`Open Recent on ${platform} returns focus on F10, Alt and a failed switch`, async ({
+    page,
+  }) => {
+    const { open, origin } = await recentWorkspaceMenu(page, platform)
+    for (const key of ['F10', 'Alt', 'Enter']) {
+      await open()
+      if (key === 'Enter')
+        await page.evaluate(() => {
+          window.refuseWorkspaceSwitch = 'Could not switch workspaces.'
+        })
+      await page.keyboard.press(key)
+      await expect(page.getByRole('menu')).toHaveCount(0)
+      await expect(origin).toBeFocused()
+      if (key === 'Enter')
+        await expect(
+          page.getByRole('button', { name: 'Could not switch workspaces.' }),
+        ).toBeVisible()
+    }
+  })
+
+  test(`Open Recent on ${platform} follows the keyboard and the live workspace list`, async ({
+    page,
+  }) => {
+    const { item, file, recent, origin, open } = await recentWorkspaceMenu(
+      page,
+      platform,
+    )
+    await open()
+    await expect(item('Local engine')).toHaveAttribute('aria-disabled', 'true')
+    await expect(item('vvorkflow')).toHaveAttribute('aria-disabled', 'true')
+    await expect(item('Build box')).toHaveAttribute('aria-disabled', 'true')
+    await expect(page.getByRole('menuitem', { name: /^More…/ })).toContainText(
+      'Ctrl+Shift+O',
+    )
+    await page.evaluate(() =>
+      Promise.allSettled(document.getAnimations().map((a) => a.finished)),
+    )
+    // File has its own audit above. While the submenu is open its WebKit
+    // focus guards are direct children of File, as for the bar itself.
+    expect(
+      (
+        await audit(page).include('[role="menu"][data-side="right"]').analyze()
+      ).violations.map((v) => v.id),
+    ).toEqual([])
+    await page.keyboard.press('Escape')
+    await expect(item('runner')).toBeHidden()
+    await expect(recent).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(file).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(origin).toBeFocused()
+    await file.click()
+    await recent.hover()
+    await expect(item('atlas-api')).toBeVisible()
+    const bounds = await file.boundingBox()
+    await page.evaluate(() =>
+      window.reorderWorkspaces!(['~/code/notes', '~/code/atlas-web']),
+    )
+    await expect(item('atlas-api')).toBeHidden()
+    await expect(item('notes')).toBeVisible()
+    expect(await file.boundingBox()).toEqual(bounds)
+    await item('notes').click()
+    await expect
+      .poll(() => page.evaluate(() => window.workspaceActions))
+      .toEqual([['switch', null, '~/code/notes']])
+    await file.click()
+    await recent.click()
+    await page.getByRole('menuitem', { name: /^More…/ }).click()
+    await expect(page.getByRole('option', { name: /runner/ })).toBeVisible()
+  })
+}
