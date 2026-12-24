@@ -1207,7 +1207,8 @@ mod tests {
     /// stops there, and gives the number of writes of the whole save.
     fn stop_after(trust: &Path, next: &[Entry], steps: usize) -> usize {
         let current = Trust::entries(trust).unwrap();
-        let plan = routes::plan(Some(&current), next).unwrap();
+        let disk = routes::load(trust).unwrap();
+        let plan = routes::plan(Some(&current), &disk, next).unwrap();
         let mut done = 0;
         let _ = plan.run(|step| {
             if done == steps {
@@ -1337,6 +1338,42 @@ mod tests {
         assert_eq!(shown(&trust), [Some("second:7879".to_string())]);
     }
 
+    /// A name that a save staged and that then stopped before the trust
+    /// file never comes back with a later literal of the same IP.
+    #[test]
+    fn a_name_of_a_stopped_save_never_comes_back_with_a_later_literal() {
+        let folder = tempfile::tempdir().unwrap();
+        let trust = folder.path().join("trusted.json");
+        let all = vec![device("box", Some("127.0.0.1:7879"), false)];
+        Trust::write(&trust, &all).unwrap();
+        let mut staged = all.clone();
+        staged[0].address = Some("127.0.0.1:8000".parse().unwrap());
+        named(&mut staged[0], "second:8000");
+        stop_after(&trust, &staged, 1);
+        assert_eq!(shown(&trust), [Some("127.0.0.1:7879".to_string())]);
+        let mut literal = all.clone();
+        literal[0].address = Some("127.0.0.1:8000".parse().unwrap());
+        Trust::write(&trust, &literal).unwrap();
+        assert_eq!(shown(&trust), [Some("127.0.0.1:8000".to_string())]);
+    }
+
+    /// A name that the failed cleanup of a forget left never comes back
+    /// when the same device pairs again with a literal of the same IP.
+    #[test]
+    fn a_name_of_a_failed_cleanup_never_comes_back_with_the_same_device() {
+        let folder = tempfile::tempdir().unwrap();
+        let trust = folder.path().join("trusted.json");
+        let all = committed(&trust, "first:7879");
+        // The forget writes the trust file, and its cleanup stops.
+        assert_eq!(stop_after(&trust, &[], 1), 2);
+        assert!(Trust::entries(&trust).unwrap().is_empty());
+        assert!(!routes::load(&trust).unwrap().is_empty());
+        let mut again = all.clone();
+        again[0].name_route = None;
+        Trust::write(&trust, &again).unwrap();
+        assert_eq!(shown(&trust), [Some("127.0.0.1:7879".to_string())]);
+    }
+
     /// A save that fails at any write leaves the old grants, and a save that
     /// returns success has the new ones: a new device after a named one,
     /// as a pairing adds it, a forget, a new IP with a new name, and new
@@ -1361,11 +1398,13 @@ mod tests {
                 .collect()
         };
         for next in [paired, Vec::new(), moved, granted] {
-            let count = routes::plan(Some(&all), &next).unwrap().writes();
+            let disk = routes::load(&trust).unwrap();
+            let count = routes::plan(Some(&all), &disk, &next).unwrap().writes();
             for failing in 0..=count {
                 Trust::write(&trust, &all).unwrap();
                 let before = Trust::entries(&trust).unwrap();
-                let plan = routes::plan(Some(&before), &next).unwrap();
+                let disk = routes::load(&trust).unwrap();
+                let plan = routes::plan(Some(&before), &disk, &next).unwrap();
                 let mut made = 0;
                 let result = plan.run(|step| {
                     made += 1;

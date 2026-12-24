@@ -302,13 +302,21 @@ mod routes {
     }
 
     /// The plan to go from the saved entries `current`, with the names in
-    /// force, to `next`. With no trust file yet (`None`), the save writes
-    /// it, also with no grant, because the listener reads it.
-    pub(super) fn plan(current: Option<&[Entry]>, next: &[Entry]) -> Result<Plan, String> {
+    /// force, to `next`. `disk` is the whole routes file: also a name that
+    /// no entry uses now, which a stopped save or a failed cleanup left, and
+    /// which a new trust file could put in force again; so the routes file
+    /// that the trust file meets is always the staged one. With no trust
+    /// file yet (`None`), the save writes it, also with no grant, because
+    /// the listener reads it.
+    pub(super) fn plan(
+        current: Option<&[Entry]>,
+        disk: &Names,
+        next: &[Entry],
+    ) -> Result<Plan, String> {
         let names = bindings(next)?;
         let Some(current) = current else {
             let mut steps = Vec::new();
-            if !names.is_empty() {
+            if &names != disk {
                 steps.push(Some(names));
             }
             steps.push(None);
@@ -350,7 +358,7 @@ mod routes {
                 .extend(bound.iter().cloned());
         }
         let mut steps = Vec::new();
-        if staged != in_force {
+        if staged != in_force || &staged != disk {
             steps.push(Some(staged.clone()));
         }
         steps.push(None);
@@ -413,7 +421,8 @@ impl Trust {
             Ok(false) => None,
             Err(e) => return Err(format!("Cannot read {}: {e}", path.display())),
         };
-        routes::plan(current.as_deref(), entries)?.run(|step| match step {
+        let disk = routes::load(path)?;
+        routes::plan(current.as_deref(), &disk, entries)?.run(|step| match step {
             routes::Step::Routes(names) => routes::store(path, names),
             routes::Step::Trust => access::write(path, &entries),
         })

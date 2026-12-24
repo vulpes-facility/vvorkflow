@@ -146,7 +146,8 @@ A name MUST resolve when the owner saves it.\
 Each name in `routes.json` is bound to the device and to its exact IP in `trusted.json`, and it counts only while both match, so a failed or partial write never gives an old IP a new name.\
 A save that keeps `trusted.json` as it is replaces `routes.json` in one atomic write, or in none when the names do not change.\
 Any other save makes `trusted.json` its last write that can fail it.\
-Before it, one write of `routes.json` puts each name of the new entries in force and keeps the names of the old entries, and the save leaves this write out when it changes nothing.\
+Before it, one write of `routes.json` puts each name of the new entries in force and keeps the names of the old entries.\
+The save leaves this write out only when the names in force and the whole file are already these names, so a name that a stopped save or a failed cleanup left never meets the new trust file.\
 After it, one more write drops the names that no entry uses any longer.\
 That write cannot fail the save, because a name that no entry uses counts for nothing.\
 So a save that fails leaves the old grants, and a save that succeeds has the new grants with their names.\
