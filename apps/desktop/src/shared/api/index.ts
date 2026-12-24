@@ -70,6 +70,8 @@ export {
   mediaUrl,
   openFolder,
   openExternalEntry,
+  type ExternalAction,
+  type ExternalTarget,
   openExternalTerminal,
   openLink,
   openStream,

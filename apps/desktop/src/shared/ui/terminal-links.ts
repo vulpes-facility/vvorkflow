@@ -203,12 +203,55 @@ export function fileUrlTarget(uri: string): FileTarget | undefined {
   }
 }
 
+/**
+ * An item of the menu of a file link, such as an open in another app. An
+ * item with no `run` is off, and its label tells why.
+ */
+export interface FileLinkItem {
+  label: string
+  run?: () => void
+}
+
+/** A path in the output that names a file or a folder to open. */
+export interface CheckedFileLink {
+  /** The items that the menu of the terminal shows first for this link. */
+  menu: readonly FileLinkItem[]
+}
+
 /** What a terminal does with the files that its program names. */
 export interface FileLinkActions {
-  /** Tells whether a path in the output names a file or a folder to open. */
-  check: (target: FileTarget, folder: string) => Promise<boolean>
+  /** The link of a path in the output, or none when it names nothing. */
+  check: (
+    target: FileTarget,
+    folder: string,
+  ) => Promise<CheckedFileLink | undefined>
   /** Opens a file or a folder, or tells why it cannot. */
   open: (target: FileTarget, folder: string) => void
+}
+
+/** The menu items of the file link under the pointer of each terminal. */
+const pointed = new WeakMap<Terminal, readonly FileLinkItem[]>()
+
+/**
+ * The menu items of the file link under the pointer, for a menu that the
+ * pointer opens, or none.
+ */
+export function pointedFileLink(
+  terminal: Terminal,
+): readonly FileLinkItem[] | undefined {
+  return pointed.get(terminal)
+}
+
+/**
+ * Keeps the menu items of a link while the pointer is on it, as xterm.js
+ * tells with the hover and the leave of the link.
+ */
+export function pointAt(
+  terminal: Terminal,
+  menu: readonly FileLinkItem[] | undefined,
+) {
+  if (menu) pointed.set(terminal, menu)
+  else pointed.delete(terminal)
 }
 
 interface Cell {
@@ -285,6 +328,7 @@ function outputLink(
   { text, start, end }: TextSpan,
   activates: (event: MouseEvent) => boolean,
   open: () => void,
+  point?: (on: boolean) => void,
 ): ILink {
   const last = cells[end - 1]
   return {
@@ -297,6 +341,10 @@ function outputLink(
     activate(event) {
       if (activates(event)) open()
     },
+    ...(point && {
+      hover: () => point(true),
+      leave: () => point(false),
+    }),
   }
 }
 
@@ -446,15 +494,23 @@ export function linkFiles(
       if (found.length === 0) return callback(undefined)
       const place = current
       void Promise.all(
-        found.map(({ target }) => act.check(target, place).catch(() => false)),
-      ).then((accepted) => {
-        const links = found
-          .filter((_, index) => accepted[index])
-          .map((link) =>
-            outputLink(cells, link, activates, () =>
-              act.open(link.target, place),
+        found.map(({ target }) =>
+          act.check(target, place).catch(() => undefined),
+        ),
+      ).then((checked) => {
+        const links = found.flatMap((link, index) => {
+          const accepted = checked[index]
+          if (!accepted) return []
+          return [
+            outputLink(
+              cells,
+              link,
+              activates,
+              () => act.open(link.target, place),
+              (on) => pointAt(terminal, on ? accepted.menu : undefined),
             ),
-          )
+          ]
+        })
         callback(links.length > 0 ? links : undefined)
       })
     },

@@ -4,6 +4,7 @@ import { useQueries, useQueryClient } from '@tanstack/react-query'
 import { JournalContext } from '../../model/workspace-journal'
 import { useContext, useRef, useState, useEffect } from 'react'
 import type { Platform } from '@/shared/lib'
+import type { ExternalAction } from '@/shared/api'
 import {
   Button,
   DialogFooter,
@@ -19,6 +20,7 @@ import {
   directoryQuery,
   entryNodeId,
   folderOf,
+  hasOpenWith,
   joinPath,
   repositoryNodeId,
   worktreeNodeId,
@@ -214,17 +216,16 @@ export function ExplorerView({
   const [asked, setAsked] = useState<Asked>()
   const [openError, setOpenError] = useState<string>()
   const target = useRef<string | undefined>(undefined)
-  const external = (action: 'open' | 'reveal') =>
+  const external = (action: ExternalAction) =>
     onOpenExternalEntry &&
     ((place: RowPlace) => {
-      void onOpenExternalEntry(place.worktree, place.path, action).catch(
-        (error: unknown) => {
-          target.current = place.path
-            ? entryNodeId(place.worktree, place.path)
-            : worktreeNodeId(place.worktree)
-          setOpenError(errorText(error))
-        },
-      )
+      const entry = { worktree: place.worktree, path: place.path }
+      void onOpenExternalEntry(entry, action).catch((error: unknown) => {
+        target.current = place.path
+          ? entryNodeId(place.worktree, place.path)
+          : worktreeNodeId(place.worktree)
+        setOpenError(errorText(error))
+      })
     })
   const paths = useClipboardCopy()
   const [clipboard, setClipboard] = useState<{
@@ -287,6 +288,7 @@ export function ExplorerView({
     rename: source.renameEntry && ask('rename'),
     trash: source.deleteEntry && ask('trash'),
     openInApp: external('open'),
+    openWith: hasOpenWith(platform) ? external('openWith') : undefined,
     reveal: external('reveal'),
     openInTerminal:
       onOpenInTerminal &&

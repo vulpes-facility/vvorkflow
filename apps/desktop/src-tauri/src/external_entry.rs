@@ -1,17 +1,36 @@
-//! Local Explorer actions. Only the engine resolves a worktree entry.
+//! Local actions on a file or a folder in another app: the Explorer menu and
+//! the menu of a terminal link (`docs/architecture/files.md`, "External apps
+//! and file managers"). Only the engine resolves an entry, and only a local
+//! engine gives a path that this computer opens.
 
 use std::path::Path;
 
 use tauri::State;
 use tauri_plugin_opener::{open_path, reveal_item_in_dir};
-use vvorkflow_protocol::{EngineError, EntryKind, ErrorCode, Request, ResolveEntry, ResolvedEntry};
+use vvorkflow_protocol::{
+    EngineError, EntryKind, ErrorCode, Request, ResolveEntry, ResolveLoose, ResolvedEntry,
+};
 
 use super::Workbenches;
 
+/// What the action opens: an entry of an open worktree, or the loose file of
+/// a token that `entry.locate` gave the connection of the window.
 #[derive(serde::Deserialize)]
+#[serde(untagged)]
+pub(crate) enum Target {
+    Entry(ResolveEntry),
+    Loose(ResolveLoose),
+}
+
+#[derive(Clone, Copy, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum Action {
+    /// The app that the system assigns to the type of the file.
     Open,
+    /// The chooser of the system, which opens the file with the app that
+    /// the user picks.
+    OpenWith,
+    /// The file manager, with the entry selected in its folder.
     Reveal,
 }
 
@@ -26,7 +45,7 @@ fn failed(message: String) -> EngineError {
 pub(crate) async fn open_external_entry(
     window: tauri::Window,
     views: State<'_, Workbenches>,
-    entry: ResolveEntry,
+    entry: Target,
     action: Action,
 ) -> Result<(), EngineError> {
     let router = views.router(window.label())?;
@@ -37,55 +56,190 @@ pub(crate) async fn open_external_entry(
             message: "Only local files and folders can open on this computer.".to_owned(),
         });
     }
-    let value = router.request(Request::ResolveEntry(entry)).await?;
+    let request = match entry {
+        Target::Entry(entry) => Request::ResolveEntry(entry),
+        Target::Loose(loose) => Request::ResolveLoose(loose),
+    };
+    let value = router.request(request).await?;
     let resolved: ResolvedEntry = serde_json::from_value(value).map_err(|err| {
         failed(format!(
             "The engine did not return a file or folder: {err}."
         ))
     })?;
-    tauri::async_runtime::spawn_blocking(move || open(resolved, action))
+    let opener = SystemOpener { window };
+    tauri::async_runtime::spawn_blocking(move || open(&opener, resolved, action))
         .await
         .map_err(|err| failed(err.to_string()))?
 }
 
-fn open(entry: ResolvedEntry, action: Action) -> Result<(), EngineError> {
+/// The apps of the system that open a file or show it.
+trait Opener {
+    fn open(&self, path: &Path) -> Result<(), String>;
+    fn open_with(&self, path: &Path) -> Result<(), String>;
+    fn reveal(&self, path: &Path) -> Result<(), String>;
+}
+
+struct SystemOpener {
+    window: tauri::Window,
+}
+
+impl Opener for SystemOpener {
+    fn open(&self, path: &Path) -> Result<(), String> {
+        open_path(path, None::<&str>).map_err(|err| err.to_string())
+    }
+
+    fn open_with(&self, path: &Path) -> Result<(), String> {
+        open_with(&self.window, path)
+    }
+
+    fn reveal(&self, path: &Path) -> Result<(), String> {
+        reveal_item_in_dir(path)
+            .or_else(|err| match path.parent() {
+                Some(parent) if path.exists() => open_path(parent, None::<&str>),
+                _ => Err(err),
+            })
+            .map_err(|err| err.to_string())
+    }
+}
+
+fn open(opener: &impl Opener, entry: ResolvedEntry, action: Action) -> Result<(), EngineError> {
     let path = Path::new(&entry.path);
-    if !path.is_absolute() || (matches!(action, Action::Open) && entry.kind != EntryKind::File) {
+    let file_only = matches!(action, Action::Open | Action::OpenWith);
+    if !path.is_absolute() || (file_only && entry.kind != EntryKind::File) {
         return Err(EngineError {
             code: ErrorCode::InvalidArgument,
             message: format!("Cannot open {} with this action.", entry.path),
         });
     }
     match action {
-        Action::Open => open_path(path, None::<&str>),
-        Action::Reveal => reveal_item_in_dir(path).or_else(|err| match path.parent() {
-            Some(parent) if path.exists() => open_path(parent, None::<&str>),
-            _ => Err(err),
-        }),
+        Action::Open => opener.open(path),
+        Action::OpenWith => opener.open_with(path),
+        Action::Reveal => opener.reveal(path),
     }
     .map_err(|err| failed(format!("The system could not open {}: {err}.", entry.path)))
+}
+
+/// The "Open with" chooser of Windows (`SHOpenWithDialog`), which opens the
+/// file with the app that the user picks (`OAIF_EXEC`). Windows 10 and later
+/// ignore the flags that would change the default app, so the chooser never
+/// changes it. The chooser runs on a thread of its own with COM in a single
+/// thread apartment, over the window, and a cancel is no error.
+#[cfg(windows)]
+fn open_with(window: &tauri::Window, path: &Path) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::{ERROR_CANCELLED, HWND};
+    use windows_sys::Win32::System::Com::{
+        COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
+    };
+    use windows_sys::Win32::UI::Shell::{OAIF_EXEC, OPENASINFO, SHOpenWithDialog};
+    let parent = window.hwnd().map_err(|err| err.to_string())?.0 as usize;
+    let file: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let result = std::thread::spawn(move || {
+        // SAFETY: the thread starts COM once and ends it after the chooser,
+        // and the strings live until the call returns.
+        unsafe {
+            let started = CoInitializeEx(
+                std::ptr::null(),
+                (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
+            );
+            let info = OPENASINFO {
+                pcszFile: file.as_ptr(),
+                pcszClass: std::ptr::null(),
+                oaifInFlags: OAIF_EXEC,
+            };
+            let result = SHOpenWithDialog(parent as HWND, &info);
+            if started >= 0 {
+                CoUninitialize();
+            }
+            result
+        }
+    })
+    .join()
+    .map_err(|_| "The chooser stopped.".to_owned())?;
+    // HRESULT_FROM_WIN32(ERROR_CANCELLED): the user closed the chooser.
+    let cancelled = (0x8007_0000 | ERROR_CANCELLED) as i32;
+    if result >= 0 || result == cancelled {
+        Ok(())
+    } else {
+        Err(format!("the chooser failed with 0x{:08X}", result as u32))
+    }
+}
+
+#[cfg(not(windows))]
+fn open_with(_window: &tauri::Window, _path: &Path) -> Result<(), String> {
+    Err("this system has no chooser in vvorkflow".to_owned())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::RefCell;
+
+    /// The calls of the actions, in place of the apps of the system.
+    #[derive(Default)]
+    struct Calls(RefCell<Vec<&'static str>>);
+
+    impl Opener for Calls {
+        fn open(&self, _path: &Path) -> Result<(), String> {
+            self.0.borrow_mut().push("open");
+            Ok(())
+        }
+
+        fn open_with(&self, _path: &Path) -> Result<(), String> {
+            self.0.borrow_mut().push("openWith");
+            Ok(())
+        }
+
+        fn reveal(&self, _path: &Path) -> Result<(), String> {
+            self.0.borrow_mut().push("reveal");
+            Ok(())
+        }
+    }
+
+    fn entry(path: String, kind: EntryKind) -> ResolvedEntry {
+        ResolvedEntry { path, kind }
+    }
 
     #[test]
-    fn the_default_app_requires_an_absolute_file_path() {
-        for entry in [
-            ResolvedEntry {
-                path: "relative.txt".to_owned(),
-                kind: EntryKind::File,
-            },
-            ResolvedEntry {
-                path: std::env::temp_dir().display().to_string(),
-                kind: EntryKind::Folder,
-            },
-        ] {
-            assert_eq!(
-                open(entry, Action::Open).unwrap_err().code,
-                ErrorCode::InvalidArgument
-            );
+    fn an_app_opens_only_an_absolute_file_path() {
+        let calls = Calls::default();
+        let folder = std::env::temp_dir().display().to_string();
+        for action in [Action::Open, Action::OpenWith] {
+            for refused in [
+                entry("relative.txt".to_owned(), EntryKind::File),
+                entry(folder.clone(), EntryKind::Folder),
+            ] {
+                assert_eq!(
+                    open(&calls, refused, action).unwrap_err().code,
+                    ErrorCode::InvalidArgument
+                );
+            }
         }
+        assert!(calls.0.borrow().is_empty());
+    }
+
+    #[test]
+    fn each_action_reaches_its_app() {
+        let calls = Calls::default();
+        let file = std::env::temp_dir().join("notes.md").display().to_string();
+        for action in [Action::Open, Action::OpenWith, Action::Reveal] {
+            open(&calls, entry(file.clone(), EntryKind::File), action).unwrap();
+        }
+        let folder = std::env::temp_dir().display().to_string();
+        open(&calls, entry(folder, EntryKind::Folder), Action::Reveal).unwrap();
+        assert_eq!(*calls.0.borrow(), ["open", "openWith", "reveal", "reveal"]);
+    }
+
+    #[test]
+    fn a_target_is_an_entry_or_the_token_of_a_loose_file() {
+        let entry: Target =
+            serde_json::from_value(serde_json::json!({"worktree": "/w", "path": "a.md"})).unwrap();
+        assert!(matches!(entry, Target::Entry(_)));
+        let loose: Target = serde_json::from_value(serde_json::json!({"token": "t1"})).unwrap();
+        assert!(matches!(loose, Target::Loose(_)));
     }
 }

@@ -3,6 +3,7 @@ import { expect, test, type Page } from '@playwright/test'
 declare global {
   interface Window {
     openedLinks?: string[]
+    externalEntries?: string[][]
   }
 }
 
@@ -113,6 +114,61 @@ for (const [platform, modifier] of [
     const row = page.getByRole('treeitem', { name: /^src\b/ })
     await expect(row).toBeFocused()
     await expect(row).toHaveAttribute('aria-selected', 'true')
+  })
+
+  test(`on ${platform}, the menu of a file link opens it in another app, and the menu of a folder link shows it in the file manager`, async ({
+    page,
+  }) => {
+    await openTerminal(page, platform)
+    const reveal = {
+      macos: 'Reveal in Finder',
+      linux: 'Show in File Manager',
+      windows: 'Show in File Explorer',
+    }[platform]
+    const items = async () =>
+      (await page.getByRole('menu').getByRole('menuitem').allTextContents())
+        .slice(0, 4)
+        .map((text) => text.replace(/(Copy|Paste).*/, '$1'))
+    const reference = path(
+      'apps/desktop/src/pages/workbench/editor-area.tsx:3:5',
+    )
+    await hover(page, reference)
+    await expect(pointer(page)).toHaveCount(1)
+    await line(page, reference).click({
+      force: true,
+      button: 'right',
+      position: { x: 12, y: 6 },
+    })
+    await expect(page.getByRole('menu')).toBeVisible()
+    expect(await items()).toEqual(
+      windows
+        ? ['Open in default app', 'Open with…', reveal, 'Copy']
+        : ['Open in default app', reveal, 'Copy', 'Paste'],
+    )
+    const action = windows ? 'Open with…' : 'Open in default app'
+    await page.getByRole('menuitem', { name: action }).click()
+    await expect
+      .poll(() => page.evaluate(() => window.externalEntries?.at(-1)?.slice(1)))
+      .toEqual([
+        'apps/desktop/src/pages/workbench/editor-area.tsx',
+        windows ? 'openWith' : 'open',
+      ])
+
+    const folder = path('/apps/desktop/src')
+    await hover(page, folder)
+    await expect(pointer(page)).toHaveCount(1)
+    await line(page, folder).click({
+      force: true,
+      button: 'right',
+      position: { x: 12, y: 6 },
+    })
+    await expect(page.getByRole('menu')).toBeVisible()
+    expect((await items()).slice(0, 2)).toEqual([reveal, 'Copy'])
+    await page.keyboard.press('Escape')
+    // A menu from the keyboard has no link.
+    await page.keyboard.press('Shift+F10')
+    await expect(page.getByRole('menu')).toBeVisible()
+    expect((await items())[0]).toBe('Copy')
   })
 
   test(`on ${platform}, a file outside the open folders tells why it does not open, and a missing file is no link`, async ({

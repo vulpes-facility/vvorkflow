@@ -14,6 +14,7 @@ import { refocus, terminalInput, type TerminalInput } from './terminal-input'
 import { holdKeyUps, windowsKeys } from './terminal-keyboard'
 import {
   fileUrlTarget,
+  pointAt,
   linkFiles,
   linkWebAddresses,
   tapWebLinks,
@@ -242,6 +243,8 @@ export function TerminalSurface({
         scrollback: next.scrollback,
       }
     }
+    // The latest hover of a hyperlink, whose check may answer late.
+    let pointing = 0
     const terminal = new Terminal({
       ...options(),
       // Raise the contrast of each color that a program picks (WCAG 2.2 SC 1.4.3).
@@ -263,6 +266,23 @@ export function TerminalSurface({
           const file = fileUrlTarget(uri)
           if (file) files.current?.open(file, links.folder())
           else if (/^https?:/i.test(uri)) openLink.current?.(uri)
+        },
+        // The menu of a `file:` hyperlink, as of a file link in plain text.
+        hover(_event, uri) {
+          const file = fileUrlTarget(uri)
+          const act = files.current
+          const ask = ++pointing
+          if (!file || !act) return
+          void act
+            .check(file, links.folder())
+            .catch(() => undefined)
+            .then((checked) => {
+              if (ask === pointing) pointAt(terminal, checked?.menu)
+            })
+        },
+        leave() {
+          pointing++
+          pointAt(terminal, undefined)
         },
       },
     })

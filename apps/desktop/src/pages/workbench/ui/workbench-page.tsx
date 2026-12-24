@@ -713,7 +713,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     () =>
       openExternalEntry &&
       ((worktree: string, path: string) =>
-        void openExternalEntry(worktree, path, 'reveal').catch(
+        void openExternalEntry({ worktree, path }, 'reveal').catch(
           (error: unknown) => setActionError(errorText(error)),
         )),
     [openExternalEntry],
@@ -1470,6 +1470,14 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
             setRevealed({ worktree, path, at: Date.now() })
           },
           refuse: setActionError,
+          external:
+            openExternalEntry &&
+            ((target, action) =>
+              void openExternalEntry(target, action).catch((error: unknown) =>
+                setActionError(errorText(error)),
+              )),
+          remote: !local,
+          platform,
         }
       : undefined
   // The Agents view needs the settings and, with engines, the current engine.

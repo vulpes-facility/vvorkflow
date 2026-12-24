@@ -370,17 +370,26 @@ export async function openExternalTerminal(folder: string): Promise<void> {
   await command('open_external_terminal', { folder }, z.null())
 }
 
+/**
+ * What an action in another app opens: an entry of an open worktree, or the
+ * loose file of a token that `entry.locate` gave the window.
+ */
+export type ExternalTarget =
+  { worktree: string; path: string } | { token: string }
+
+/**
+ * Opens a file in the app that the system assigns to its type, or with the
+ * app that the user picks in the chooser of the system, or shows a file or a
+ * folder in the file manager.
+ */
+export type ExternalAction = 'open' | 'openWith' | 'reveal'
+
 /** The app core asks the local engine for the system path of this entry. */
 export async function openExternalEntry(
-  worktree: string,
-  path: string,
-  action: 'open' | 'reveal',
+  target: ExternalTarget,
+  action: ExternalAction,
 ): Promise<void> {
-  await command(
-    'open_external_entry',
-    { entry: { worktree, path }, action },
-    z.null(),
-  )
+  await command('open_external_entry', { entry: target, action }, z.null())
 }
 
 /** Read only the public certificate. Create the identity on first use. */

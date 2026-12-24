@@ -189,6 +189,17 @@ export function TerminalView({
             // WebView2 sends another contextmenu to the popup on Menu keyup.
             onContextMenu={(event) => event.preventDefault()}
           >
+            {/* The file link under the pointer comes first, as its menu (docs/architecture/terminals.md, "Links"). */}
+            {menu.link?.map((item) => (
+              <ContextMenuItem
+                key={item.label}
+                disabled={!item.run}
+                onClick={item.run}
+              >
+                {item.label}
+              </ContextMenuItem>
+            ))}
+            {!!menu.link?.length && <ContextMenuSeparator />}
             <ContextMenuItem disabled={!menu.copy} onClick={menu.copy}>
               <span className="flex-1">Copy</span>
               <span aria-hidden className="text-xs text-muted-foreground">

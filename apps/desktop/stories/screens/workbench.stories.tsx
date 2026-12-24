@@ -117,7 +117,10 @@ const meta = {
     onNewTerminalWith: startProfile,
     externalTerminals,
     onOpenExternalTerminal: openInTerminal,
-    onOpenExternalEntry: (worktree, path, action) => {
+    onOpenExternalEntry: (target, action) => {
+      // A loose file outside the worktrees comes with its token.
+      const [worktree, path] =
+        'token' in target ? ['', target.token] : [target.worktree, target.path]
       if (path.endsWith('/old-shell.tsx'))
         return Promise.reject(new Error('old-shell.tsx does not exist.'))
       window.externalEntries = [

@@ -1,3 +1,4 @@
+import type { ExternalAction, ExternalTarget } from '@/shared/api'
 import type { Platform } from '@/shared/lib'
 import type { ChangeSource } from './changes'
 import { displayPath } from './display-path'
@@ -123,10 +124,16 @@ export interface RowPlace {
 
 /** A local file in its default app, or an entry in the file manager. */
 export type OpenExternalEntry = (
-  worktree: string,
-  path: string,
-  action: 'open' | 'reveal',
+  target: ExternalTarget,
+  action: ExternalAction,
 ) => Promise<void>
+
+/**
+ * Whether the system has a chooser of the app that opens a file: the "Open
+ * with" dialog of Windows. The choosers of macOS and Linux come with their
+ * own openers.
+ */
+export const hasOpenWith = (platform: Platform) => platform === 'windows'
 
 /**
  * The name of the action that shows a file or a folder in the file manager

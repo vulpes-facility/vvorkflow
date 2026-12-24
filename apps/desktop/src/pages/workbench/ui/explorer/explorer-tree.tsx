@@ -73,6 +73,8 @@ export interface RowActions {
   rename?: (place: RowPlace) => void
   trash?: (place: RowPlace) => void
   openInApp?: (place: RowPlace) => void
+  /** Opens a file with the app that the user picks in the chooser. */
+  openWith?: (place: RowPlace) => void
   reveal?: (place: RowPlace) => void
   /** Opens a worktree or a folder in the external terminal. */
   openInTerminal?: (place: RowPlace) => void
@@ -609,6 +611,11 @@ export function ExplorerTree({
             {place.kind === 'file'
               ? 'Open in default app'
               : 'Open in external terminal'}
+          </ContextMenuItem>
+        )}
+        {place?.kind === 'file' && actions.openWith && (
+          <ContextMenuItem onClick={() => actions.openWith?.(place)}>
+            Open with…
           </ContextMenuItem>
         )}
         {canReveal && place && (

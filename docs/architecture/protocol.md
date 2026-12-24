@@ -141,6 +141,7 @@ Protocol 18 has two changes, and a client MUST greet an engine of protocol 18 wi
 ### Terminal paths
 
 Protocol 19 adds `entry.locate`, which finds where a path that a terminal names is, also a path in the home folder of the engine computer, among the worktrees that the client knows ([Links](terminals.md#links), rule 15).\
+`entry.resolveLoose`, of the same protocol, gives a client on the computer of the engine the path of the loose file of a token of `entry.locate`, for an open in another app ([External apps and file managers](files.md#external-apps-and-file-managers)).\
 A client MUST greet an engine of protocol 19 with protocol 19.\
 The primary engine does not send `entry.locate` to an earlier engine, because an earlier engine takes only the session requests ([Engine versions](engine.md#engine-versions)).
 

@@ -101,6 +101,28 @@ test('local actions send the selected entry and worktree to the app core', async
   ])
 })
 
+// The chooser of Windows opens a file with the app that the user picks
+// (docs/architecture/files.md, "External apps and file managers").
+test('on Windows, Open with… sends a file to the chooser, and a folder has no such item', async ({
+  page,
+}) => {
+  await page.goto(`${story('explorer')}&args=platform:windows`)
+  const menu = await menuOf(page, /^scratch\.md/)
+  await expect(
+    menu.getByRole('menuitem').filter({ hasText: /^Open|^Show/ }),
+  ).toHaveText(['Open in default app', 'Open with…', 'Show in File Explorer'])
+  await menu.getByRole('menuitem', { name: 'Open with…' }).click()
+  await expect(menu).toBeHidden()
+  await expect(row(page, /^scratch\.md/)).toBeFocused()
+  expect(await page.evaluate(() => window.externalEntries)).toEqual([
+    ['~/code/vvorkflow.terminal-tabs', 'scratch.md', 'openWith'],
+  ])
+  const folder = await menuOf(page, /^desktop\b/)
+  await expect(
+    folder.getByRole('menuitem', { name: 'Open with…' }),
+  ).toHaveCount(0)
+})
+
 test('a failed open shows the reason and returns focus to the file', async ({
   page,
 }) => {
