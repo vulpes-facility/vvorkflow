@@ -1031,7 +1031,7 @@ const REPORT_TIME = 10_000
  * The output of a program, with a deadline and a small limit, or none when
  * it fails in any way.
  */
-const capture = (file: string, args: string[]) =>
+const capture = (file: string, args: string[], stop: AbortSignal) =>
   new Promise<string | undefined>((resolve) => {
     execFile(
       file,
@@ -1041,6 +1041,7 @@ const capture = (file: string, args: string[]) =>
         maxBuffer: 64 * 1024,
         encoding: 'utf8',
         windowsHide: true,
+        signal: stop,
       },
       (failed, stdout) => resolve(failed ? undefined : stdout),
     )
@@ -1061,18 +1062,24 @@ function role(program: string): string {
  * The processes that tell where a flood stopped: each engine of the run and
  * each process under it, at most 40, with its parent, its role and its start.
  * The report never gives the arguments of a process, which can hold a token.
+ * It targets Windows, where the flood failed: `engineIds` reads the pipe
+ * records of Windows, so on another system the report says "no engine".
  */
-async function floodProcesses(): Promise<string> {
+async function floodProcesses(stop: AbortSignal): Promise<string> {
   const engines = engineIds(base)
   if (!engines.length) return 'no engine'
   const output =
     process.platform === 'win32'
-      ? await capture('pwsh', [
-          '-NoProfile',
-          '-Command',
-          "Get-CimInstance Win32_Process | ForEach-Object { '{0} {1} {2:HH:mm:ss} {3}' -f $_.ProcessId, $_.ParentProcessId, $_.CreationDate, $_.Name }",
-        ])
-      : await capture('ps', ['-eo', 'pid=,ppid=,etimes=,comm='])
+      ? await capture(
+          'pwsh',
+          [
+            '-NoProfile',
+            '-Command',
+            "Get-CimInstance Win32_Process | ForEach-Object { '{0} {1} {2:HH:mm:ss} {3}' -f $_.ProcessId, $_.ParentProcessId, $_.CreationDate, $_.Name }",
+          ],
+          stop,
+        )
+      : await capture('ps', ['-eo', 'pid=,ppid=,etimes=,comm='], stop)
   if (output === undefined) return 'the list of processes is not available'
   const rows = output
     .split('\n')
@@ -1138,13 +1145,15 @@ async function floodState(session: Session): Promise<string> {
     ])
     const later = await read<Screen>(SCREEN_COUNTS)
     const tabs = await read<{ tabs: number; terminals: number }>(TAB_COUNTS)
-    const processes =
-      (await Promise.race([floodProcesses(), ended])) ??
-      'not listed in the time of the report'
+    // The list starts only within the time of the report, and the abort
+    // ends a list on its way.
+    const processes = stop.signal.aborted
+      ? undefined
+      : await Promise.race([floodProcesses(stop.signal), ended])
     return [
       `screen: ${shown(first)}; 2 s later: ${shown(later)}`,
       `tabs: ${tabs ? `${tabs.tabs}, terminals ${tabs.terminals}` : 'unknown'}`,
-      `processes at ${new Date().toISOString()}:\n${processes}`,
+      `processes at ${new Date().toISOString()}:\n${processes ?? 'not listed in the time of the report'}`,
       engineLogFacts(base),
     ].join('\n')
   } finally {
@@ -1160,6 +1169,7 @@ test(
     const folder = project('flood')
     const session = await Session.start(driver, app!, [folder], environment())
     const input = '.dv-active-group textarea[aria-label="Terminal input"]'
+    let passed = false
     try {
       // A file tab stays open when the terminal tabs close.
       await openFile(session, 'notes.md')
@@ -1188,8 +1198,13 @@ test(
       }
       // The stream still brings the answers and the output of a terminal.
       await runInNewTerminal(session, printLine('-after'), '42-after')
+      passed = true
     } finally {
-      await session.close()
+      // A failure of the close fails a test that passed, and never takes the
+      // place of the first failure of a test that failed.
+      await session.close().catch((thrown: unknown) => {
+        if (passed) throw thrown
+      })
     }
   },
 )
