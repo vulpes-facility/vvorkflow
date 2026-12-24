@@ -403,6 +403,10 @@ impl Engine {
             Request::ForgetWorkspace(forget) => return self.check_remote_workspace(&forget.key),
             Request::WriteWorkspace(write) => {
                 let path = absolute(&write.path)?;
+                // The text first: the engine looks up no path out of the reach.
+                if !self.lexically_named(&path) {
+                    return Err(not_shared(&write.path));
+                }
                 let file = match RealPath::resolve(&path) {
                     Ok(file) => file,
                     // A new workspace file, whose folder is in the reach.
@@ -884,6 +888,8 @@ impl Engine {
                 format!("{} is no longer the projects root.", root.path.display()),
             ));
         }
+        // A remote request that a contraction came after makes nothing.
+        let _changes = self.changes()?;
         // The handle makes the folder in the root that the engine opened at
         // start, also when its path changes in this moment.
         match root.dir.create_dir(name) {
@@ -940,6 +946,8 @@ impl Engine {
         files::refuse_git_name(folder.as_path(), &request.path)?;
         if remote {
             self.remote_project(&folder, &request.path)?;
+            // The volume of the folder before git reads it.
+            sharing::check_folder(folder.as_path(), &request.path)?;
         }
         let (repository, roots) = match git::toplevel(folder.as_path()) {
             Some(top) => {
@@ -997,6 +1005,7 @@ impl Engine {
                     // A stale registration can now point at a different checkout.
                     let open = || -> Result<Root, EngineError> {
                         let dir = open_dir(path.as_path())?;
+                        sharing::check_volume(&dir, &shown)?;
                         let git_dir = git::git_dir(path.as_path())?;
                         if path != top
                             && (git::toplevel(path.as_path()).as_ref() != Some(&path)
@@ -1039,10 +1048,12 @@ impl Engine {
                 (repository, roots)
             }
             None => {
+                let dir = open_dir(folder.as_path())?;
+                sharing::check_volume(&dir, &request.path)?;
                 let root = Root {
                     private: self.private_in(&folder),
                     nested: Vec::new(),
-                    dir: open_dir(folder.as_path())?,
+                    dir,
                     git_dir: None,
                     path: folder.clone(),
                 };
@@ -1495,6 +1506,8 @@ impl Engine {
         }
         root.check_folder_volume(path, shown)?;
         let _changes = self.changes()?;
+        // Again under the lock: a folder can change in between.
+        root.check_folder_volume(path, shown)?;
         root.check_entry(path, shown)?;
         match &request.expected {
             Some(expected) => {
@@ -1604,6 +1617,7 @@ impl Engine {
         let path = files::file_path(shown)?;
         root.check_folder_volume(path, shown)?;
         let _changes = self.changes()?;
+        root.check_folder_volume(path, shown)?;
         root.check_entry(path, shown)?;
         entries::create_directory(&root.dir, path, shown)
     }
@@ -1617,6 +1631,7 @@ impl Engine {
         root.check_folder_volume(to, &request.to)?;
         let _changes = self.changes()?;
         for (path, shown) in [(from, &request.from), (to, &request.to)] {
+            root.check_folder_volume(path, shown)?;
             root.protect_worktrees(path)?;
             root.check_entry(path, shown)?;
         }
@@ -1638,6 +1653,8 @@ impl Engine {
         root.check_folder_volume(from, &request.from)?;
         root.check_folder_volume(to, &request.to)?;
         let _changes = self.changes()?;
+        root.check_folder_volume(from, &request.from)?;
+        root.check_folder_volume(to, &request.to)?;
         root.protect_worktrees(from)?;
         root.protect_worktrees(to)?;
         root.check_entry_itself(from, &request.from)?;
@@ -1664,6 +1681,7 @@ impl Engine {
         let path = files::file_path(shown)?;
         root.check_folder_volume(path, shown)?;
         let _changes = self.changes()?;
+        root.check_folder_volume(path, shown)?;
         root.check_entry_itself(path, shown)?;
         root.protect_worktrees(path)?;
         entries::delete(&root.dir, root.path.as_path(), path, shown)
