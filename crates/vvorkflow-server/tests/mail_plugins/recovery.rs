@@ -44,6 +44,82 @@ async fn remote(token: &Token) -> (Terminal, u16) {
     (right, port)
 }
 
+async fn roster(terminal: &Terminal, count: usize) -> Value {
+    let viewer = EngineClient::new(terminal.endpoint.clone(), || panic!("already running"));
+    timeout(Duration::from_secs(3), async {
+        loop {
+            let value = viewer
+                .request(Request::ReadMail(ReadMail {}))
+                .await
+                .unwrap();
+            if value["runs"].as_array().unwrap().len() == count {
+                break value;
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_reconnected_mail_link_does_not_announce_the_same_agents_again() {
+    check_presence(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+#[ignore = "Wait for macOS idle sleep with --nocapture, then wake the computer"]
+async fn the_same_agents_return_after_idle_sleep_without_notices() {
+    check_presence(true).await;
+}
+
+async fn check_presence(wait_for_sleep: bool) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let token = Token::new(&Uuid::new_v4().to_string()).unwrap();
+    let (remote, port) = remote_listener(&token).await;
+    let left = Terminal::new("local", None).await;
+    let right = Terminal::new("remote", Some(remote)).await;
+    let a = Uuid::new_v4().to_string();
+    let b = Uuid::new_v4().to_string();
+    left.hook(&a, "SessionStart");
+    right.hook(&b, "SessionStart");
+    configure_mail(&left.endpoint, vec![(address, token)])
+        .await
+        .unwrap();
+    let connect = || {
+        timeout(
+            Duration::from_secs(5),
+            relay(&listener, port, Arc::default()),
+        )
+    };
+    let link = connect().await.unwrap();
+    let agents = [(&left, &a), (&right, &b)];
+    for (engine, id) in agents {
+        roster(engine, 2).await;
+        execute(engine.event(id), &["sub", "agent.*", "--all"], None);
+    }
+
+    // The workbench sees the loss on both ends. ReadMail does not dial.
+    if wait_for_sleep {
+        println!("The link is ready for idle sleep.");
+        link.await.unwrap();
+    } else {
+        link.abort();
+        let _ = link.await;
+    }
+    for (engine, _) in agents {
+        roster(engine, 1).await;
+    }
+    let next = connect().await.unwrap();
+    for (engine, id) in agents {
+        roster(engine, 2).await;
+        assert_eq!(execute(engine.agent(id), &["inbox"], None), json!([]));
+    }
+    configure_mail(&left.endpoint, vec![]).await.unwrap();
+    next.abort();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 async fn idle_engine_recovers_after_loss_and_restart_without_discovery() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -51,24 +127,7 @@ async fn idle_engine_recovers_after_loss_and_restart_without_discovery() {
     let token = Token::new(&Uuid::new_v4().to_string()).unwrap();
     let left = Terminal::new("local", None).await;
     let (right, port) = remote(&token).await;
-    let viewer = EngineClient::new(left.endpoint.clone(), || panic!("already running"));
-    let viewer = &viewer;
-    let roster = |count: usize| async move {
-        timeout(Duration::from_secs(3), async {
-            loop {
-                let value = viewer
-                    .request(Request::ReadMail(ReadMail {}))
-                    .await
-                    .unwrap();
-                if value["runs"].as_array().unwrap().len() == count {
-                    break value;
-                }
-                sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .unwrap()
-    };
+    let roster = |count| roster(&left, count);
     let a = Uuid::new_v4().to_string();
     let other = Uuid::new_v4().to_string();
     for agent in [&a, &other] {

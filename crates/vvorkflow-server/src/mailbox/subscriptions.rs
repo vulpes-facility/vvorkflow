@@ -349,15 +349,32 @@ impl Subscriptions {
         Ok(())
     }
 
-    /// Keeps `visible` as the agents of the last refresh, and gives the
-    /// agents of the refresh before it, also from an earlier engine.
-    fn seen(&mut self, visible: Arc<BTreeMap<Uuid, Facts>>) -> Option<Arc<BTreeMap<Uuid, Facts>>> {
+    /// Keeps the agents of this refresh, and gives the agents of the refresh
+    /// before it, also from an earlier engine. `live` has the facts of the
+    /// local runs and of the runs of live routes, and `lost` the agents that
+    /// only the presence of a lost route keeps: each one keeps its facts of
+    /// the refresh before.
+    fn seen(
+        &mut self,
+        live: &Arc<BTreeMap<Uuid, Facts>>,
+        lost: &[Uuid],
+    ) -> Option<Arc<BTreeMap<Uuid, Facts>>> {
         if self.seen.is_none()
             && let Some(ids) = self.agents.take()
         {
             let earlier = ids.into_iter().map(|id| (id, Facts::default())).collect();
             self.seen = Some(Arc::new(earlier));
         }
+        let visible = if lost.is_empty() {
+            Arc::clone(live)
+        } else {
+            let mut visible = BTreeMap::clone(live);
+            for id in lost {
+                let facts = self.seen.as_ref().and_then(|before| before.get(id));
+                visible.insert(*id, facts.cloned().unwrap_or_default());
+            }
+            Arc::new(visible)
+        };
         self.seen.replace(visible)
     }
 }
@@ -404,9 +421,9 @@ impl Mail {
         if !members.values().any(|m| m.subscriptions.watches_agents()) {
             return;
         }
-        let mut visible = BTreeMap::<Uuid, Facts>::new();
+        let mut live = BTreeMap::<Uuid, Facts>::new();
         for member in members.values() {
-            let facts = visible.entry(member.address).or_default();
+            let facts = live.entry(member.address).or_default();
             facts.rooms.extend(member.rooms.keys().cloned());
             if facts.local.is_none() {
                 facts.local = Some(member.workspace.clone());
@@ -414,20 +431,30 @@ impl Mail {
             }
         }
         self.peers.each_run(|address, rooms, workspace| {
-            let facts = visible.entry(address).or_default();
+            let facts = live.entry(address).or_default();
             facts.rooms.extend(rooms.keys().cloned());
             if facts.workspace.is_empty() {
                 facts.workspace = workspace.to_owned();
             }
         });
-        let visible = Arc::new(visible);
+        // The runs of a lost route stay present for notices only, without
+        // facts of their own (docs/architecture/mail.md, "Pager between
+        // engines", rule 4).
+        let lost: Vec<_> = self
+            .peers
+            .presence()
+            .into_iter()
+            .filter(|id| !live.contains_key(id))
+            .collect();
+        let live = Arc::new(live);
         for member in members
             .values_mut()
             .filter(|m| m.subscriptions.watches_agents())
         {
-            let Some(before) = member.subscriptions.seen(Arc::clone(&visible)) else {
+            let Some(before) = member.subscriptions.seen(&live, &lost) else {
                 continue;
             };
+            let visible = Arc::clone(member.subscriptions.seen.as_ref().unwrap());
             let viewer = Viewer {
                 workspace: &member.workspace,
                 rooms: &member.rooms,

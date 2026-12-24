@@ -16,7 +16,7 @@ async fn mismatched_keys_and_self_connections_publish_nothing() {
             Link::open(other, server, &key, None, None)
         );
         assert!(outgoing.is_err() && incoming.is_err());
-        assert!(a.peers.routes().is_empty() && b.peers.routes().is_empty());
+        assert!(a.peers.routes().live.is_empty() && b.peers.routes().live.is_empty());
     }
 }
 
@@ -30,9 +30,10 @@ fn delivery(queued: Option<Queued>) -> Outgoing {
 fn route(mail: &Mail, peer: Uuid) -> Link<'_> {
     let id = Uuid::new_v4();
     let (tx, outgoing) = mpsc::channel(1);
-    mail.peers.routes().insert(
+    mail.peers.routes().live.insert(
         id,
         Route {
+            destination: None,
             ready: true,
             address: None,
             engine: Uuid::new_v4(),
@@ -284,7 +285,7 @@ fn direct_peers_cannot_relay_to_another_engine_or_a_revoked_link() {
         left.deliver(to, letter.clone()),
         Ok(Delivery::Gone)
     ));
-    b.peers.routes().remove(&left.id);
+    b.peers.routes().live.remove(&left.id);
     assert!(left.deliver(to, letter).is_err());
     assert!(b.members()[&to].pending.is_empty());
 }
@@ -411,6 +412,167 @@ async fn accept_engine(
     (link, channel, remote)
 }
 
+fn watch_agents(mail: &Mail) -> Uuid {
+    let (id, access, _) = mail.join("viewer".into(), Agent::Codex);
+    // Each visible agent: the remote runs are no contacts of the viewer.
+    mail.call(
+        access,
+        Command::SubscribeScoped {
+            topic: "agent.*".into(),
+            scopes: vec![subscriptions::Scope::All],
+            enabled: true,
+        },
+    )
+    .unwrap();
+    id
+}
+
+fn departures(mail: &Mail, viewer: Uuid) -> Vec<Uuid> {
+    let changes = serde_json::to_value(&mail.members()[&viewer].changes).unwrap();
+    changes
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|change| {
+            assert_eq!(change["event"], "agent.offline");
+            serde_json::from_value(change["agent"].clone()).unwrap()
+        })
+        .collect()
+}
+
+fn publish(link: &Link<'_>, runs: HashMap<Uuid, Run>) {
+    link.mail.peers.routes().publish(link.id, runs).unwrap();
+    link.mail.merge_descriptions(&rooms::Rooms::new());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_missing_run_leaves_only_with_the_complete_roster_after_a_drop() {
+    let mail = Mail::default();
+    let remote = Mail::default();
+    let (a, _, _) = remote.join("a".into(), Agent::Claude);
+    let (b, _, _) = remote.join("b".into(), Agent::Claude);
+    let saved = "127.0.0.1:7879".parse().unwrap();
+    let (old, _, _) = accept_engine(&mail, Uuid::new_v4(), saved).await;
+    publish(&old, remote.roster());
+    let viewer = watch_agents(&mail);
+    drop(old);
+    assert!(mail.peers.visible_runs().is_empty());
+    assert!(mail.peers.describe(a).is_none());
+    assert!(departures(&mail, viewer).is_empty());
+
+    tokio::time::advance(Duration::from_secs(59)).await;
+    let (link, channel, mut peer) = accept_engine(&mail, Uuid::new_v4(), saved).await;
+    remote.unregister(&mut remote.members(), b);
+    let (ready, mut complete) = watch::channel(false);
+    tokio::select! {
+        biased;
+        result = link.exchange(channel, Some(&ready)) => panic!("{result:?}"),
+        () = async {
+            peer.send(&Packet::RosterPart(remote.roster())).await.unwrap();
+            tokio::task::yield_now().await;
+            assert!(departures(&mail, viewer).is_empty());
+            assert!(mail.peers.visible_runs().is_empty());
+            peer.send(&Packet::Roster(HashMap::new())).await.unwrap();
+            complete.changed().await.unwrap();
+            assert_eq!(departures(&mail, viewer), [b]);
+            assert!(mail.peers.describe(a).is_some());
+        } => {}
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_lost_peer_expires_after_sixty_seconds_without_a_packet() {
+    let mail = Mail::default();
+    let (run, public) = (Uuid::new_v4(), Uuid::new_v4());
+    let link = route(&mail, run);
+    mail.peers
+        .routes()
+        .live
+        .get_mut(&link.id)
+        .unwrap()
+        .runs
+        .get_mut(&run)
+        .unwrap()
+        .address = Some(public);
+    let viewer = watch_agents(&mail);
+    let timer = mail.expire_presence();
+    tokio::pin!(timer);
+    tokio::select! {
+        biased;
+        () = &mut timer => panic!("no lost peer yet"),
+        () = tokio::task::yield_now() => {}
+    }
+    drop(link);
+    assert!(timeout(Duration::from_secs(59), &mut timer).await.is_err());
+    assert!(departures(&mail, viewer).is_empty());
+    timeout(Duration::from_secs(1), timer).await.unwrap();
+    assert_eq!(departures(&mail, viewer), [public]);
+    assert!(mail.peers.presence().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reconnection_cancels_only_its_own_deadline() {
+    let mail = Mail::default();
+    let first = Mail::default();
+    let second = Mail::default();
+    let (a, _, _) = first.join("a".into(), Agent::Claude);
+    let (b, _, _) = second.join("b".into(), Agent::Claude);
+    let saved = "127.0.0.1:7879".parse().unwrap();
+    let (left, _, _) = accept_engine(&mail, Uuid::new_v4(), saved).await;
+    let (right, _, _) =
+        accept_engine(&mail, Uuid::new_v4(), "127.0.0.1:7880".parse().unwrap()).await;
+    publish(&left, first.roster());
+    publish(&right, second.roster());
+    let viewer = watch_agents(&mail);
+    drop(left);
+    tokio::time::advance(Duration::from_secs(10)).await;
+    drop(right);
+    tokio::time::advance(Duration::from_secs(10)).await;
+    let (again, _, _) = accept_engine(&mail, Uuid::new_v4(), saved).await;
+    publish(&again, first.roster());
+    assert!(departures(&mail, viewer).is_empty());
+    drop(again);
+    let start = Instant::now();
+    mail.expire_presence().await;
+    assert_eq!(start.elapsed(), Duration::from_secs(50));
+    assert_eq!(departures(&mail, viewer), [b]);
+    mail.expire_presence().await;
+    assert_eq!(start.elapsed(), Duration::from_secs(60));
+    assert_eq!(departures(&mail, viewer), [b, a]);
+}
+
+#[tokio::test]
+async fn a_half_open_link_and_a_local_handover_preserve_the_runs_for_notices() {
+    let mail = Mail::default();
+    let remote = Mail::default();
+    let (id, _, _) = remote.join("a".into(), Agent::Claude);
+    let saved = "127.0.0.1:7879".parse().unwrap();
+    let (old, _, _) = accept_engine(&mail, Uuid::new_v4(), saved).await;
+    publish(&old, remote.roster());
+    let viewer = watch_agents(&mail);
+    let (new, _, _) = accept_engine(&mail, Uuid::new_v4(), saved).await;
+    drop(old);
+    assert!(mail.peers.visible_runs().is_empty());
+    mail.refresh_subscriptions(&mut mail.members(), None);
+    assert!(departures(&mail, viewer).is_empty());
+    publish(&new, remote.roster());
+    assert!(departures(&mail, viewer).is_empty());
+
+    let snapshot = handover::MailboxSnapshot::parse(&mail.freeze().await.unwrap()).unwrap();
+    let next = Mail::default();
+    snapshot.restore_test_runs(&next);
+    next.refresh_subscriptions(&mut next.members(), None);
+    assert!(next.peers.visible_runs().is_empty());
+    assert!(departures(&next, viewer).is_empty());
+    let (link, _, _) = accept_engine(&next, Uuid::new_v4(), saved).await;
+    publish(&link, remote.roster());
+    assert!(departures(&next, viewer).is_empty());
+    publish(&link, HashMap::new());
+    assert_eq!(departures(&next, viewer), [id]);
+    drop(link);
+    assert_eq!(departures(&next, viewer), [id]);
+}
+
 #[tokio::test]
 async fn a_restarted_engine_replaces_the_runs_of_its_previous_instance() {
     let mail = Mail::default();
@@ -500,7 +662,7 @@ async fn a_replaced_instance_cannot_take_the_address_back_while_its_replacement_
     // A failed handover: the replacement ends, and the previous engine takes
     // the address back.
     drop(newer_again);
-    assert!(mail.peers.routes().is_empty());
+    assert!(mail.peers.routes().live.is_empty());
     assert!(try_accept_engine(&mail, first, saved).await.0.is_ok());
 }
 
@@ -513,6 +675,7 @@ async fn ambiguous_addresses_and_replaced_runs_cannot_redirect_a_send() {
         let link = route(&mail, id);
         mail.peers
             .routes()
+            .live
             .get_mut(&link.id)
             .unwrap()
             .runs
