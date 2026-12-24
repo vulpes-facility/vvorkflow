@@ -2,10 +2,14 @@
 //! route. Both sides also check the certificate chain and proof of possession.
 #[cfg(feature = "host")]
 pub mod access;
+mod address;
 mod device;
 mod pairing;
 #[cfg(feature = "host")]
 mod permissions;
+pub use address::DirectAddress;
+#[cfg(feature = "host")]
+pub(crate) use address::first_answer;
 pub use device::Device;
 pub use pairing::{Pair, Prompt};
 #[cfg(feature = "host")]
@@ -42,7 +46,13 @@ use tokio_rustls::{
 
 const MAIL_LABEL: &[u8] = b"EXPORTER-vvorkflow-mail-v1";
 
-pub fn direct_address(value: &str) -> Result<SocketAddr, String> {
+/// The route to another engine (`DirectAddress`).
+pub fn direct_address(value: &str) -> Result<DirectAddress, String> {
+    value.parse()
+}
+
+/// The address of a listener: one IP of this computer and a port.
+pub fn listen_address(value: &str) -> Result<SocketAddr, String> {
     value
         .parse::<SocketAddr>()
         .ok()
@@ -67,13 +77,16 @@ pub fn validate_certificate(text: &str) -> Result<(), String> {
 
 #[derive(Clone)]
 pub struct DirectClient {
-    address: SocketAddr,
+    address: DirectAddress,
+    // The addresses of one lookup that a caller already checked, for the
+    // next connection only. Each later connection looks the name up again.
+    primed: Arc<std::sync::Mutex<Option<Vec<SocketAddr>>>>,
     expected: CertificateDer<'static>,
     tls: TlsConnector,
 }
 
 impl DirectClient {
-    pub fn new(device: &Device, address: SocketAddr, peer: &str) -> Result<Self, String> {
+    pub fn new(device: &Device, address: DirectAddress, peer: &str) -> Result<Self, String> {
         let mut roots = RootCertStore::empty();
         let expected = certificate(peer, &mut roots)?;
         let config = ClientConfig::builder_with_protocol_versions(&[&TLS13])
@@ -82,21 +95,32 @@ impl DirectClient {
             .map_err(|e| e.to_string())?;
         Ok(Self {
             address,
+            primed: Arc::default(),
             expected,
             tls: TlsConnector::from(Arc::new(config)),
         })
     }
 
-    pub(crate) fn address(&self) -> SocketAddr {
-        self.address
+    pub fn address(&self) -> &DirectAddress {
+        &self.address
+    }
+
+    /// Gives the next connection these addresses of this route, from a
+    /// lookup that the caller made and checked, so that the check and the
+    /// connection use one answer.
+    pub fn prime(&self, addresses: Vec<SocketAddr>) {
+        *self.primed.lock().unwrap_or_else(|p| p.into_inner()) = Some(addresses);
     }
 
     pub(crate) async fn connect(
         &self,
     ) -> Result<(tokio_rustls::client::TlsStream<TcpStream>, [u8; 32]), String> {
-        let stream = TcpStream::connect(self.address)
-            .await
-            .map_err(|e| e.to_string())?;
+        let primed = self.primed.lock().unwrap_or_else(|p| p.into_inner()).take();
+        let addresses = match primed {
+            Some(addresses) => addresses,
+            None => self.address.lookup().await?,
+        };
+        let stream = address::connect_to(addresses).await?;
         self.handshake(stream, MAIL_LABEL).await
     }
 
@@ -135,15 +159,227 @@ struct Entry {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     name: String,
     certificate: String,
-    // Legacy grants and mobile clients have no return endpoint.
+    // Legacy grants and mobile clients have no return endpoint. The file
+    // keeps an IP, so an earlier engine of the same profile reads it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     address: Option<SocketAddr>,
     permissions: Permissions,
+    /// A host name for the return endpoint, which the routes file keeps
+    /// beside the trust file (`routes`).
+    #[serde(skip)]
+    name_route: Option<DirectAddress>,
+}
+
+#[cfg(feature = "host")]
+impl Entry {
+    /// The return endpoint: the host name, or else the IP. A saved IP that
+    /// cannot be a route makes the trust file invalid, as before.
+    fn route(&self) -> Result<Option<DirectAddress>, String> {
+        let Some(socket) = self.address else {
+            return Ok(None);
+        };
+        let ip = DirectAddress::try_from(socket)?;
+        Ok(Some(self.name_route.clone().unwrap_or(ip)))
+    }
+}
+
+/// The host names of the return endpoints, in `routes.json` beside the trust
+/// file. An earlier engine refuses each unknown field of the trust file, so a
+/// name stays out of it, and the trust file keeps an IP of the same endpoint.
+/// Each name is bound to the device and to its exact IP: it counts only while
+/// the trust file has the same device with the same IP.
+///
+/// A save is a [`Plan`] of atomic writes. A save fails only before the
+/// trust file changes, and each prefix of it leaves a state that the trust
+/// file and the routes file agree on.
+#[cfg(feature = "host")]
+mod routes {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[derive(Clone, PartialEq, Serialize, Deserialize)]
+    pub(super) struct Binding {
+        address: SocketAddr,
+        name: DirectAddress,
+    }
+
+    /// The bindings of each device fingerprint.
+    pub(super) type Names = BTreeMap<String, Vec<Binding>>;
+
+    pub(super) fn path(trust: &Path) -> PathBuf {
+        trust.with_file_name("routes.json")
+    }
+
+    /// The bindings in the routes file. A file that cannot be read is an
+    /// error, never an empty map.
+    pub(super) fn load(trust: &Path) -> Result<Names, String> {
+        let file = path(trust);
+        match std::fs::read(&file) {
+            Ok(data) => serde_json::from_slice(&data)
+                .map_err(|e| format!("Cannot read {}: {e}", file.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Names::new()),
+            Err(e) => Err(format!("Cannot read {}: {e}", file.display())),
+        }
+    }
+
+    /// The entries of a trust file with the names that are bound to their
+    /// exact IPs.
+    pub(super) fn read(trust: &Path, mut entries: Vec<Entry>) -> Result<Vec<Entry>, String> {
+        let names = load(trust)?;
+        if names.is_empty() {
+            return Ok(entries);
+        }
+        for entry in &mut entries {
+            let Some(address) = entry.address else {
+                continue;
+            };
+            entry.name_route = names
+                .get(&access::fingerprint(entry)?)
+                .and_then(|bound| bound.iter().find(|b| b.address == address))
+                .map(|b| b.name.clone());
+        }
+        Ok(entries)
+    }
+
+    /// The binding of each entry that has a name and an IP.
+    fn bindings(entries: &[Entry]) -> Result<Names, String> {
+        let mut names = Names::new();
+        for entry in entries {
+            if let (Some(name), Some(address)) = (&entry.name_route, entry.address) {
+                names.insert(
+                    access::fingerprint(entry)?,
+                    vec![Binding {
+                        address,
+                        name: name.clone(),
+                    }],
+                );
+            }
+        }
+        Ok(names)
+    }
+
+    /// The writes of one save, in order.
+    /// One write of a save.
+    pub(super) enum Step<'a> {
+        Routes(&'a Names),
+        Trust,
+    }
+
+    /// The writes of a save. A save that changes the grants makes the trust
+    /// file its last write that can fail it: before it, one write of the
+    /// routes file puts each name of the new entries in force, and keeps
+    /// each name of the old entries, so that the old trust and the new trust
+    /// both read their names. After it, one more write drops the names that
+    /// no entry uses any longer; that write cannot fail the save, because a
+    /// name counts only for the same device with the same IP. A save that
+    /// keeps the trust file is one write of the routes file, or none.
+    pub(super) struct Plan {
+        steps: Vec<Option<Names>>,
+        cleanup: Option<Names>,
+    }
+
+    impl Plan {
+        /// The number of writes, the cleanup included.
+        #[cfg(test)]
+        pub(super) fn writes(&self) -> usize {
+            self.steps.len() + usize::from(self.cleanup.is_some())
+        }
+
+        /// Makes each write in order with `write`, and stops at the first
+        /// one that fails. A cleanup that fails leaves the saved state.
+        pub(super) fn run(
+            &self,
+            mut write: impl FnMut(Step<'_>) -> Result<(), String>,
+        ) -> Result<(), String> {
+            for step in &self.steps {
+                write(step.as_ref().map_or(Step::Trust, Step::Routes))?;
+            }
+            if let Some(cleanup) = &self.cleanup {
+                let _ = write(Step::Routes(cleanup));
+            }
+            Ok(())
+        }
+    }
+
+    /// The plan to go from the saved entries `current`, with the names in
+    /// force, to `next`. `disk` is the whole routes file: also a name that
+    /// no entry uses now, which a stopped save or a failed cleanup left, and
+    /// which a new trust file could put in force again; so the routes file
+    /// that the trust file meets is always the staged one. With no trust
+    /// file yet (`None`), the save writes it, also with no grant, because
+    /// the listener reads it.
+    pub(super) fn plan(
+        current: Option<&[Entry]>,
+        disk: &Names,
+        next: &[Entry],
+    ) -> Result<Plan, String> {
+        let names = bindings(next)?;
+        let Some(current) = current else {
+            let mut steps = Vec::new();
+            if &names != disk {
+                steps.push(Some(names));
+            }
+            steps.push(None);
+            return Ok(Plan {
+                steps,
+                cleanup: None,
+            });
+        };
+        let in_force = bindings(current)?;
+        let same = serde_json::to_value(current).map_err(|e| e.to_string())?
+            == serde_json::to_value(next).map_err(|e| e.to_string())?;
+        if same {
+            // A change of names only: one write, which can fail the save.
+            return Ok(Plan {
+                steps: if names == in_force {
+                    Vec::new()
+                } else {
+                    vec![Some(names)]
+                },
+                cleanup: None,
+            });
+        }
+        // The names in force, without each one whose device keeps its IP
+        // with no name or a new name, and then each name of the new entries.
+        let mut staged = in_force.clone();
+        for entry in next {
+            let Some(address) = entry.address else {
+                continue;
+            };
+            if let Some(list) = staged.get_mut(&access::fingerprint(entry)?) {
+                list.retain(|binding| binding.address != address);
+            }
+        }
+        staged.retain(|_, list| !list.is_empty());
+        for (device, bound) in &names {
+            staged
+                .entry(device.clone())
+                .or_default()
+                .extend(bound.iter().cloned());
+        }
+        let mut steps = Vec::new();
+        if staged != in_force || &staged != disk {
+            steps.push(Some(staged.clone()));
+        }
+        steps.push(None);
+        Ok(Plan {
+            steps,
+            cleanup: (staged != names).then_some(names),
+        })
+    }
+
+    pub(super) fn store(trust: &Path, names: &Names) -> Result<(), String> {
+        let file = path(trust);
+        if names.is_empty() && !file.try_exists().map_err(|e| e.to_string())? {
+            return Ok(());
+        }
+        access::write(&file, names)
+    }
 }
 
 #[cfg(feature = "host")]
 struct Grant {
-    address: Option<SocketAddr>,
+    route: Option<DirectAddress>,
     permissions: Permissions,
     // Removal closes the channel, even if the same device is added back.
     active: watch::Sender<()>,
@@ -167,11 +403,29 @@ struct Trust {
 // another handle reads.
 #[cfg(feature = "host")]
 impl Trust {
-    /// The grants of a trust file.
+    /// The grants of a trust file, with the names of their routes.
     fn entries(path: &Path) -> Result<Vec<Entry>, String> {
         let data =
             std::fs::read(path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
-        serde_json::from_slice(&data).map_err(|e| e.to_string())
+        routes::read(
+            path,
+            serde_json::from_slice(&data).map_err(|e| e.to_string())?,
+        )
+    }
+
+    /// Writes the grants of a trust file and the names of their routes, by
+    /// the plan from the saved state (`routes`).
+    fn write(path: &Path, entries: &[Entry]) -> Result<(), String> {
+        let current = match path.try_exists() {
+            Ok(true) => Some(Self::entries(path)?),
+            Ok(false) => None,
+            Err(e) => return Err(format!("Cannot read {}: {e}", path.display())),
+        };
+        let disk = routes::load(path)?;
+        routes::plan(current.as_deref(), &disk, entries)?.run(|step| match step {
+            routes::Step::Routes(names) => routes::store(path, names),
+            routes::Step::Trust => access::write(path, &entries),
+        })
     }
     /// The trust of `entries`. A grant that does not change keeps its state.
     fn next(&self, entries: Vec<Entry>, device: &Device) -> Result<Self, String> {
@@ -191,14 +445,14 @@ impl Trust {
                     return Err("A client cannot have a return address.".into());
                 }
             }
+            let route = entry.route()?;
             let Entry {
                 certificate: text,
-                address,
                 permissions,
                 ..
             } = entry;
             let der = certificate(&text, &mut roots)?;
-            if grants.contains_key(&der) || (permissions.is_empty() && address.is_none()) {
+            if grants.contains_key(&der) || (permissions.is_empty() && route.is_none()) {
                 return Err(
                     "Check for duplicate devices and empty grants without a return address.".into(),
                 );
@@ -206,13 +460,13 @@ impl Trust {
             let active = self
                 .grants
                 .get(&der)
-                .filter(|old| old.permissions == permissions && old.address == address)
+                .filter(|old| old.permissions == permissions && old.route == route)
                 .map(|old| old.active.clone())
                 .unwrap_or_else(|| watch::channel(()).0);
             grants.insert(
                 der,
                 Grant {
-                    address,
+                    route,
                     permissions,
                     active,
                 },
@@ -298,7 +552,7 @@ impl DirectListener {
         else {
             return Ok(None);
         };
-        let address = direct_address(&address.to_string_lossy())?;
+        let address = listen_address(&address.to_string_lossy())?;
         Self::open(projects, address, false).await.map(Some)
     }
 
@@ -322,7 +576,7 @@ impl DirectListener {
             return Err("Keep the device configuration outside the projects root.".into());
         }
         if initialize && !path.try_exists().map_err(|e| e.to_string())? {
-            access::write(&path, &Vec::<Entry>::new())?;
+            Trust::write(&path, &[])?;
         }
         Self::new(listener, Device::load()?, path)
     }
@@ -442,7 +696,7 @@ impl Incoming {
                 mail_key,
                 device,
                 active: grant.active.subscribe(),
-                address: grant.address,
+                address: grant.route.clone(),
             }
         };
         crate::connection::serve(stream, shared, client, origin).await;

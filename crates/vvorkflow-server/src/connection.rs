@@ -71,7 +71,7 @@ pub(crate) enum Origin {
         /// The SHA-256 of the device certificate, the same on each connection.
         device: [u8; 32],
         active: tokio::sync::watch::Receiver<()>,
-        address: Option<std::net::SocketAddr>,
+        address: Option<crate::DirectAddress>,
     },
 }
 
@@ -376,7 +376,7 @@ where
                 address,
                 ..
             } if request.uri().path() == crate::mailbox::peers::PATH && permissions.mail() => {
-                peer = Some((*mail_key, *address));
+                peer = Some((*mail_key, address.clone()));
                 Ok(response)
             }
             Origin::Direct { permissions, .. }
@@ -630,6 +630,7 @@ async fn read<S>(
             Request::Hello(hello) => match shared.engine.hello(hello) {
                 Ok(mut welcome) => {
                     welcome.engine_version = Some(crate::ENGINE_VERSION.into());
+                    welcome.build_label = Some(crate::BUILD_LABEL.into());
                     welcome.permissions = attached
                         .permissions
                         .as_ref()

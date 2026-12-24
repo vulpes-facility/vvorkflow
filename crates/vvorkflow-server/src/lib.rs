@@ -9,7 +9,10 @@ mod direct;
 mod secret;
 
 pub use client::{EngineClient, STREAM_LIMIT, StreamSink};
-pub use direct::{Device, DirectClient, Pair, Prompt, direct_address, validate_certificate};
+pub use direct::{
+    Device, DirectAddress, DirectClient, Pair, Prompt, direct_address, listen_address,
+    validate_certificate,
+};
 #[cfg(feature = "host")]
 pub mod agent_tools;
 #[cfg(feature = "host")]
@@ -56,6 +59,9 @@ pub use vvorkflow_engine::PROFILE_DIR;
 /// The version of the release of this engine, which names its endpoint
 /// (`docs/architecture.md`, "Engine versions").
 pub const ENGINE_VERSION: &str = env!("VVORKFLOW_ENGINE_VERSION");
+
+/// The build label for display only. Use ENGINE_VERSION for comparisons.
+pub const BUILD_LABEL: &str = env!("VVORKFLOW_BUILD_LABEL");
 
 /// The largest message that each reader of a connection takes, the engine
 /// and the app core: 32 MiB, because the JSON of a text of 4 MiB, in

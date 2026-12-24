@@ -708,6 +708,7 @@ mod tests {
             certificate: Device::generate().unwrap().certificate().into(),
             address: Some(address.parse().unwrap()),
             permissions: Permissions([Permission::Read].into()),
+            name_route: None,
         }
     }
 

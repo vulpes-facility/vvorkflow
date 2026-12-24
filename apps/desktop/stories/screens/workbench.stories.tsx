@@ -166,7 +166,7 @@ export const About: Story = {
     platform: 'windows',
     windowControls,
     about: sampleAbout,
-    engineVersion: '0.16.0',
+    engineVersion: '0.17.0-dev.10+123abcd',
     engineProtocol: 15,
   },
 }
@@ -290,7 +290,6 @@ export const Engines: Story = {
         engines={engines}
         settings={settings}
         onOpenSettings={undefined}
-        engineVersion="0.8.0"
       />
     )
   },
@@ -1240,9 +1239,8 @@ const workspaceSwitch = workspaceListStore()
 
 /**
  * The Workspaces view, which the screen capture opens: the recent
- * workspaces of the local engine and of two remote engines that the windows
- * use, with their terminals, their unsaved edits and their windows. The
- * second remote engine does not answer.
+ * workspaces of the local engine and three saved remote engines without
+ * windows. One lists a workspace, one is offline and one refuses access.
  */
 export const WorkspaceSwitch: Story = {
   beforeEach: () => workspaceSwitch.reset(),

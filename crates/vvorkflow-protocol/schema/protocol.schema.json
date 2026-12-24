@@ -5296,6 +5296,13 @@
       "description": "The answer to [`Hello`] when the engine speaks the protocol of the client.",
       "type": "object",
       "properties": {
+        "buildLabel": {
+          "description": "Display only. Older engines report only their numeric release.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "engineVersion": {
           "description": "The serving process reports its release. Earlier engines omit this field.",
           "type": [

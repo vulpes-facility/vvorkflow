@@ -50,6 +50,14 @@ fn engine_name() -> String {
     }
 }
 
+#[test]
+fn development_builds_still_yield_to_the_next_patch_release() {
+    let current = Endpoint::in_folder(std::path::PathBuf::new());
+    let mut patch = semver::Version::parse(crate::ENGINE_VERSION).unwrap();
+    patch.patch += 1;
+    assert!(current.earlier_than(&current.of_version(&patch.to_string())));
+}
+
 impl Endpoint {
     /// The endpoint of the user that runs this process.
     ///

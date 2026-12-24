@@ -1,5 +1,5 @@
-import { queryOptions, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useCallback, useEffect, useMemo } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react'
 import {
   focusWorkspace,
   forgetWorkspace,
@@ -10,16 +10,15 @@ import {
   switchWorkspace,
   type WorkspaceSection,
 } from '@/shared/api'
+import { useLayout } from '../model/layout'
 import type { WorkspaceGroup, WorkspaceList } from '../model/workspace-list'
 
-/**
- * The workspaces of the engines that the windows use. An open of a
- * workspace reads them again with the prefix `['engine', 'workspaces']`.
- */
-export const workspaceSections = queryOptions({
-  queryKey: ['engine', 'workspaces', 'sections'],
-  queryFn: listWorkspaces,
-})
+const sectionsKey = ['engine', 'workspaces', 'sections'] as const
+
+function onVisibilityChange(refresh: () => void) {
+  document.addEventListener('visibilitychange', refresh)
+  return () => document.removeEventListener('visibilitychange', refresh)
+}
 
 function group(section: WorkspaceSection): WorkspaceGroup {
   return {
@@ -41,9 +40,10 @@ function group(section: WorkspaceSection): WorkspaceGroup {
 /**
  * The list of the workspaces for the Workspaces view, the Switch workspace
  * list and the Welcome tab (`docs/architecture/workbench.md`, "Workspaces
- * view"). It reads the app core again when the window gets the focus, when
- * a window shows another workspace or closes, and when a terminal of this
- * window's engine starts or ends (`sessions` changes).
+ * view"). It reads the app core again when a window shows another workspace
+ * or closes and when a terminal of this window's engine starts or ends
+ * (`sessions` changes). Focus also refreshes the list of open windows
+ * when the Workspaces view is closed.
  *
  * @param openPath - Opens a path of this window's engine in this window.
  */
@@ -53,11 +53,27 @@ export function useEngineWorkspaces(
 ): WorkspaceList | undefined {
   const tauri = isTauri()
   const queryClient = useQueryClient()
-  const sections = useQuery({ ...workspaceSections, enabled: tauri })
+  const includeSaved = useLayout(
+    (layout) => layout.sideBarOpen && layout.view === 'workspaces',
+  )
+  const visible = useSyncExternalStore(
+    onVisibilityChange,
+    () => !document.hidden,
+  )
+  // Welcome needs the windows even with the side bar closed. Keep the
+  // expanded list separate so a late answer cannot replace that list.
+  const sections = useQuery({
+    queryKey: [...sectionsKey, includeSaved],
+    queryFn: () => listWorkspaces(includeSaved),
+    enabled: tauri && visible,
+    refetchOnWindowFocus: !includeSaved,
+    placeholderData: includeSaved ? (windows) => windows : undefined,
+    gcTime: includeSaved ? 0 : undefined,
+  })
   const refresh = useCallback(
     () =>
       void queryClient.invalidateQueries({
-        queryKey: workspaceSections.queryKey,
+        queryKey: sectionsKey,
       }),
     [queryClient],
   )

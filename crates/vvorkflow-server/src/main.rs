@@ -38,7 +38,7 @@ fn run() -> Result<(), String> {
     });
     let command = args.next().or_else(|| is_vv.then(|| "help".into()));
     if command.as_deref() == Some(std::ffi::OsStr::new("--version")) {
-        println!("vvorkflow-server {}", vvorkflow_server::ENGINE_VERSION);
+        println!("vvorkflow-server {}", vvorkflow_server::BUILD_LABEL);
         return Ok(());
     }
     if command.as_deref() == Some(std::ffi::OsStr::new("plugin")) {

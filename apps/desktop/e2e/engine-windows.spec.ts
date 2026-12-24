@@ -312,3 +312,57 @@ test('a change of the workspace during a slow start leaves no terminal in the pr
     .toEqual([])
   await expect(terminalTab(page, 'T1')).toHaveCount(0)
 })
+// The Welcome tab still asks for its own recent workspaces. Saved
+// connections are only needed while the Workspaces view is visible.
+test('only a visible Workspaces view asks saved engines and switches to a remote row', async ({
+  context,
+}) => {
+  const engine = new FakeEngine([api], [api])
+  engine.startup.set('main', [])
+  const page = await openWindow(context, engine, 'main')
+  await expect(project(page, 'atlas-api')).toBeVisible()
+  expect(engine.savedReads).toBe(0)
+  const view = page.getByRole('tab', { name: 'Workspaces' })
+  const remote = page.getByRole('listbox', { name: 'Build box' })
+  await view.click()
+  await expect(remote).toBeVisible()
+  expect(engine.savedReads).toBe(1)
+  // Storybook's Query client listens for visibilitychange on the window.
+  // Signal focus without hiding the document or reopening the view.
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('visibilitychange'))
+  })
+  await view.click()
+  await expect(remote).toBeHidden()
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('blur'))
+    window.dispatchEvent(new Event('focus'))
+  })
+  await view.click()
+  await expect(remote).toBeVisible()
+  expect(engine.savedReads).toBe(2)
+  // A hidden webview can still receive focus notifications.
+  const hide = (hidden: boolean) =>
+    page.evaluate((hidden) => {
+      Object.defineProperty(document, 'hidden', {
+        configurable: true,
+        value: hidden,
+      })
+      document.dispatchEvent(new Event('visibilitychange'))
+    }, hidden)
+  await hide(true)
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('blur'))
+    window.dispatchEvent(new Event('focus'))
+  })
+  await hide(false)
+  await expect.poll(() => engine.savedReads).toBe(3)
+  await remote.getByRole('option', { name: /^runner/ }).click()
+  await expect
+    .poll(() => engine.switched)
+    .toEqual({
+      engine: 'build',
+      key: '/srv/ci/runner',
+      path: '/srv/ci/runner',
+    })
+})

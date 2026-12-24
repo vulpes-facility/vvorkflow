@@ -5,9 +5,9 @@ use std::collections::BTreeSet;
 
 const GRACE: Duration = Duration::from_secs(60);
 
-#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 enum Peer {
-    Destination(SocketAddr),
+    Destination(crate::DirectAddress),
     // An incoming link without a return address can only identify the engine.
     Engine(Uuid),
 }
@@ -15,11 +15,12 @@ enum Peer {
 impl Route {
     fn peer(&self) -> Peer {
         self.destination
+            .clone()
             .map_or(Peer::Engine(self.engine), Peer::Destination)
     }
 }
 
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Seen {
     peer: Peer,
     address: Uuid,
@@ -48,7 +49,7 @@ impl Routes {
         for (&id, run) in &route.runs {
             if !self.live.values().any(|r| r.runs.contains_key(&id)) {
                 let seen = Seen {
-                    peer,
+                    peer: peer.clone(),
                     address: run.address.unwrap_or(id),
                 };
                 self.lost.insert(id, (seen, until));
@@ -113,15 +114,15 @@ impl Peers {
                 saved.push((
                     id,
                     Seen {
-                        peer,
+                        peer: peer.clone(),
                         address: run.address.unwrap_or(id),
                     },
                     GRACE,
                 ));
             }
         }
-        for (&id, &(seen, until)) in &routes.lost {
-            saved.push((id, seen, until.saturating_duration_since(now)));
+        for (&id, (seen, until)) in &routes.lost {
+            saved.push((id, seen.clone(), until.saturating_duration_since(now)));
         }
         Presence(saved)
     }

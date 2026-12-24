@@ -8,6 +8,57 @@
 
 use std::path::Path;
 
+mod build_label;
+
+/// Cargo can reuse a build after a commit that changed no Rust files.
+/// Watch the worktree HEAD, its branch and the shared tag references.
+fn describe(root: &Path) -> Option<String> {
+    if !root.join(".git").exists() {
+        return None;
+    }
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .current_dir(root)
+            .args(args)
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        Some(String::from_utf8(output.stdout).ok()?.trim().to_owned())
+    };
+    let branch = git(&["symbolic-ref", "-q", "HEAD"]);
+    for name in ["HEAD", "refs/tags", "packed-refs", "shallow"]
+        .into_iter()
+        .chain(branch.as_deref())
+    {
+        let path = git(&["rev-parse", "--git-path", name])?;
+        let path = root.join(path);
+        if path.exists() {
+            println!("cargo:rerun-if-changed={}", path.display());
+        } else if Some(name) == branch.as_deref() {
+            // The next commit can create a loose ref for a packed branch.
+            println!(
+                "cargo:rerun-if-changed={}",
+                root.join(git(&["rev-parse", "--git-path", "refs/heads"])?)
+                    .display()
+            );
+        }
+    }
+    git(&[
+        "describe",
+        "--long",
+        "--tags",
+        "--abbrev=7",
+        "--match",
+        "v[0-9]*.[0-9]*.[0-9]*",
+        "--exclude",
+        "v*-*",
+        "--exclude",
+        "v*+*",
+    ])
+}
+
 fn main() {
     let config =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/desktop/src-tauri/tauri.conf.json");
@@ -28,6 +79,11 @@ fn main() {
         "the version {version:?} is not a plain name"
     );
     println!("cargo:rustc-env=VVORKFLOW_ENGINE_VERSION={version}");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    println!("cargo:rerun-if-env-changed=VVORKFLOW_RELEASE_TAG");
+    let tag = std::env::var("VVORKFLOW_RELEASE_TAG").ok();
+    let label = build_label::for_build(&version, tag.as_deref(), || describe(&root));
+    println!("cargo:rustc-env=VVORKFLOW_BUILD_LABEL={label}");
     if std::env::var_os("CARGO_FEATURE_HOST").is_some() {
         println!("cargo:rerun-if-changed=mail");
         let read = |name: &str| -> serde_json::Value {

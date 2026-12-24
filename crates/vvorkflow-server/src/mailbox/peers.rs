@@ -4,10 +4,10 @@ mod presence;
 mod recovery;
 mod wire;
 use super::*;
+use crate::DirectAddress;
 use crate::{Endpoint, Token};
 pub(super) use presence::Presence;
 use presence::Routes;
-use std::net::SocketAddr;
 use tokio::sync::{mpsc, oneshot};
 
 pub(crate) const PATH: &str = "/mailbox/peers/v1";
@@ -31,7 +31,7 @@ enum MailKey {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Destination {
-    address: SocketAddr,
+    address: DirectAddress,
     key: MailKey,
 }
 
@@ -58,7 +58,7 @@ pub async fn configure_connections(
     for (address, credential) in engines {
         let (address, key) = match credential {
             Credential::Loopback(token) => (
-                crate::loopback_endpoint(&address)?,
+                DirectAddress::try_from(crate::loopback_endpoint(&address)?)?,
                 MailKey::Loopback(token.mail_key()),
             ),
             Credential::Direct(cert) => {
@@ -152,9 +152,9 @@ struct Outgoing {
 }
 
 struct Route {
-    address: Option<SocketAddr>,
+    address: Option<DirectAddress>,
     // Also identify a dialed loopback destination, without making it a direct route.
-    destination: Option<SocketAddr>,
+    destination: Option<DirectAddress>,
     ready: bool,
     engine: Uuid,
     platform: String,
@@ -214,7 +214,7 @@ impl Sources {
             .iter()
             .filter(|peer| peer.permissions.mail())
             .map(|peer| Destination {
-                address: peer.address,
+                address: peer.address.clone(),
                 key: MailKey::Direct(peer.certificate.clone()),
             })
             .collect::<Vec<_>>();
@@ -237,7 +237,7 @@ pub(super) struct Peers {
     sources: Mutex<Sources>,
     instance: Uuid,
     pub(super) machine: Option<String>,
-    workers: Mutex<HashMap<SocketAddr, Worker>>,
+    workers: Mutex<HashMap<DirectAddress, Worker>>,
     routes: Mutex<Routes>,
     roster: watch::Sender<()>,
     dial: watch::Sender<()>,
@@ -291,7 +291,7 @@ impl Peers {
             .live
             .values()
             .filter(|r| r.ready)
-            .filter_map(|r| r.address)
+            .filter_map(|r| r.address.clone())
             .collect::<std::collections::HashSet<_>>();
         let mut attempts: Vec<_> = self
             .workers
@@ -426,7 +426,7 @@ impl Mail {
             })
             .collect::<std::collections::BTreeSet<_>>();
         for route in self.peers.routes().live.values().filter(|r| r.ready) {
-            if let Some(address) = route.address {
+            if let Some(address) = &route.address {
                 connected.insert(format!("wss://{address}"));
             }
         }
@@ -467,7 +467,7 @@ impl Mail {
             routes.retain(|r| {
                 r.owner
                     .is_none_or(|id| workers.values().any(|w| w.id == id))
-                    && r.address.is_none_or(|a| workers.contains_key(&a))
+                    && r.address.as_ref().is_none_or(|a| workers.contains_key(a))
             });
             if routes.live.len() != before {
                 drop(routes);
@@ -477,9 +477,10 @@ impl Mail {
         }
         for dest in targets.into_iter().filter(|d| {
             d.address.port() != 0
-                && (matches!(d.key, MailKey::Direct(_)) || d.address.ip().is_loopback())
+                && (matches!(d.key, MailKey::Direct(_))
+                    || d.address.socket().is_some_and(|a| a.ip().is_loopback()))
         }) {
-            workers.entry(dest.address).or_insert_with(|| {
+            workers.entry(dest.address.clone()).or_insert_with(|| {
                 let (stop, closed) = oneshot::channel();
                 let (notify, ready) = watch::channel(false);
                 let id = Uuid::new_v4();
@@ -513,7 +514,7 @@ impl Mail {
                 .routes()
                 .live
                 .values()
-                .any(|r| r.address == Some(dest.address));
+                .any(|r| r.address.as_ref() == Some(&dest.address));
             if !connected && !self.frozen() && !self.members().is_empty() {
                 let open = async {
                     let (socket, key) = wire::connect(&dest, self.device.clone()).await?;
@@ -522,7 +523,7 @@ impl Mail {
                         socket,
                         &key,
                         Some(owner),
-                        matches!(dest.key, MailKey::Direct(_)).then_some(dest.address),
+                        matches!(dest.key, MailKey::Direct(_)).then(|| dest.address.clone()),
                     )
                     .await
                 };
@@ -553,7 +554,7 @@ impl Mail {
                     .routes()
                     .live
                     .values()
-                    .any(|r| r.address == Some(dest.address));
+                    .any(|r| r.address.as_ref() == Some(&dest.address));
             tokio::select! {
                 result = wake.changed() => {
                     if result.is_err() {break;}
@@ -589,7 +590,7 @@ pub(crate) async fn accept<S: AsyncRead + AsyncWrite + Unpin>(
     ws: WebSocketStream<S>,
     mail: &Mail,
     key: [u8; 32],
-    address: Option<SocketAddr>,
+    address: Option<DirectAddress>,
     deadline: Instant,
 ) {
     if let Ok(Ok((link, channel))) =
@@ -640,7 +641,7 @@ impl<'a> Link<'a> {
         ws: WebSocketStream<S>,
         key: &[u8; 32],
         owner: Option<Uuid>,
-        address: Option<SocketAddr>,
+        address: Option<DirectAddress>,
     ) -> Result<(Self, wire::Channel<S>), ()> {
         let mut channel = wire::Channel::open(ws, key, owner.is_some()).await?;
         channel
@@ -667,19 +668,26 @@ impl<'a> Link<'a> {
         let (tx, outgoing) = mpsc::channel(MAX_PENDING);
         let workers = mail.peers.workers.lock().unwrap_or_else(|p| p.into_inner());
         let destination = match owner {
-            Some(id) => Some(*workers.iter().find(|(_, w)| w.id == id).ok_or(())?.0),
-            None => address,
+            Some(id) => Some(
+                workers
+                    .iter()
+                    .find(|(_, w)| w.id == id)
+                    .ok_or(())?
+                    .0
+                    .clone(),
+            ),
+            None => address.clone(),
         };
         let mut routes = mail.peers.routes();
         let mut replaced = VecDeque::new();
-        if let Some(peer) = address {
+        if let Some(peer) = &address {
             // Keep one full-duplex link. For simultaneous dials between the
             // same instances both ends prefer the same direction. A replaced
             // instance cannot take the address back while its replacement
             // lives, so two engines with one device identity cannot loop.
             let prefer_dial = mail.peers.instance < engine;
             if routes.live.values().any(|r| {
-                r.address == Some(peer)
+                r.address.as_ref() == Some(peer)
                     && (r.replaced.contains(&engine)
                         || r.engine == engine
                             && r.owner.is_some() != owner.is_some()
@@ -693,7 +701,7 @@ impl<'a> Link<'a> {
             // restarted or handed over without a close. Dropping a route
             // drops its sender, which also ends its link.
             routes.retain(|r| {
-                if r.address != Some(peer) {
+                if r.address.as_ref() != Some(peer) {
                     return true;
                 }
                 replaced.append(&mut r.replaced);

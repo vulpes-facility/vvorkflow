@@ -577,7 +577,9 @@ Select the engine name in the status bar to go directly to this category.
    Select **Custom address…** to enter a different port.
 2. On either computer, select **Allow pairing**.\
    The engine waits up to two minutes for a new device.\
-   On the other computer, select **Pair a device**, enter a name and the displayed address, such as `wss://100.64.0.2:7879`, and select **Pair**.
+   On the other computer, select **Pair a device**, enter a name and the displayed address, such as `wss://100.64.0.2:7879`, and select **Pair**.\
+   You can also enter a host name of the computer instead of its IP, such as `wss://build-box:7879` or a Tailscale MagicDNS name.\
+   The app finds the IP of the name again at each connection.
 3. Compare all eight digits on both computers.\
    If the codes differ or you did not start the request, select **Reject**.\
    On each computer, select what to share from that computer.\
@@ -594,6 +596,7 @@ Select the engine name in the status bar to go directly to this category.
 Older engines can show **Pager status unavailable**.
 
 Use **Manage permissions** to change what this computer shares.\
+Use **Change address** to give a paired device a host name or a new IP on this computer.\
 Use **Forget device** to remove the local pairing and revoke its access.\
 If the saved address is busy or unavailable, **Remote connections** stays on.\
 The engine retries automatically.\
@@ -616,7 +619,7 @@ Keep the configuration folder outside the projects root.
    From a source checkout, run `cargo run --locked -p vvorkflow-server -- device`.\
    This prints the public certificate, its SHA-256 fingerprint and the path to `trusted.json`.
 2. On the app computer, turn on **Remote connections** in **Settings > Engine** and select **Advanced > Device certificate**.\
-   Enter a name and an address such as `wss://100.64.0.2:7879`.\
+   Enter a name and an address such as `wss://build-box:7879`, `wss://100.64.0.2:7879` or `wss://[fd7a:115c:a1e0::1]:7879`.\
    Select **Show this computer’s certificate**.\
    Copy the public certificate from each computer to the other through a trusted channel.\
    Verify both values before accepting them.\
@@ -635,6 +638,7 @@ Keep the configuration folder outside the projects root.
    ```
 
 4. Start the engine with its own IP address and port.\
+   The engine listens on an IP address, never on a name.\
    Replace the example IP with an address on the selected interface.
 
    ```sh
@@ -707,6 +711,10 @@ Enter the engine name, the address `127.0.0.1:7878` and the token, then select *
 The app keeps the token in the credential store of your computer.
 
 ## Release
+
+**Help > About vvorkflow** and `vvorkflow-server --version` show the [build label](docs/conventions/release.md#version-labels).\
+A development build can show `0.18.0-dev.12+a1b2c3d`.\
+A release shows its version without a suffix.
 
 After a release or hotfix branch merges into `main`, release-please prepares a release pull request there.\
 Its merge makes the tag `v<version>` and the release, and the release workflow puts the packages of each system in it: `.dmg`, NSIS, and `.deb` ([`docs/conventions/release.md`](docs/conventions/release.md)).\

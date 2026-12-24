@@ -16,6 +16,7 @@ const state = z.object({
   peers: z.boolean().default(false),
   preferredAddress: z.string().nullish(),
   version: z.string().nullish(),
+  buildLabel: z.string().nullish(),
   mail: z
     .object({ active: z.boolean(), connected: z.array(z.string()) })
     .nullish(),
@@ -46,6 +47,7 @@ type Action =
   | { action: 'bind'; address: string | null }
   | { action: 'forget'; id: string }
   | { action: 'update'; id: string; permissions: Permission[] }
+  | { action: 'route'; id: string; address: string }
 
 export interface DeviceAccess {
   subscribe?: (changed: () => void) => () => void

@@ -13,6 +13,7 @@ export function sampleAccess(
   add: (target: PairTarget) => void,
   remove: (id: string) => void,
   devices: AccessState['devices'] = [],
+  move: (id: string, address: string) => void = () => {},
 ): DeviceAccess {
   const data: AccessState = {
     managed: true,
@@ -20,6 +21,7 @@ export function sampleAccess(
     retrying: enabled === 'waiting',
     peers: true,
     version: '0.8.0',
+    buildLabel: '0.9.0-dev.14+123abcd',
     mail:
       enabled === 'waiting'
         ? { active: false, connected: [] }
@@ -67,6 +69,16 @@ export function sampleAccess(
         data.devices = data.devices.map((d) =>
           d.id === action.id ? { ...d, permissions: action.permissions } : d,
         )
+      if (action.action === 'route') {
+        const address = action.address
+          .trim()
+          .replace(/^wss:\/\//, '')
+          .toLowerCase()
+        data.devices = data.devices.map((d) =>
+          d.id === action.id ? { ...d, address } : d,
+        )
+        move('peer-' + action.id, 'wss://' + address)
+      }
       return structuredClone(data)
     },
     pair: (id, target, show) =>

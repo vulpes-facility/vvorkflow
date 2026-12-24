@@ -1293,13 +1293,15 @@ test(
   'Help > About vvorkflow shows the version of the build',
   { skip: !app, timeout },
   async () => {
-    const config = join(
-      dirname(fileURLToPath(import.meta.url)),
-      '../src-tauri/tauri.conf.json',
-    )
-    const { version } = JSON.parse(readFileSync(config, 'utf8')) as {
-      version: string
-    }
+    const server =
+      process.platform === 'win32' ? 'vvorkflow-server.exe' : 'vvorkflow-server'
+    const result = spawnSync(join(dirname(app!), server), ['--version'], {
+      encoding: 'utf8',
+    })
+    assert.equal(result.status, 0, result.stderr)
+    const output = /^vvorkflow-server (\S+)$/.exec(result.stdout.trim())
+    assert.ok(output, result.stdout)
+    const label = output[1]
     const session = await Session.start(
       driver,
       app!,
@@ -1326,11 +1328,8 @@ test(
       const text = await session.run<string>(
         `return document.querySelector('[role="dialog"][data-open]').innerText`,
       )
-      assert.match(
-        text,
-        new RegExp(`Version\\s+${version.replaceAll('.', '\\.')}\\b`),
-      )
-      assert.match(text, /Engine\s+\S+, protocol \d+/)
+      assert.equal(/Version\s+(\S+)/.exec(text)?.[1], label, text)
+      assert.equal(/Engine\s+(\S+), protocol \d+/.exec(text)?.[1], label, text)
       assert.match(
         text,
         process.platform === 'win32' ? /WebView2 \d/ : /WebKitGTK/,
