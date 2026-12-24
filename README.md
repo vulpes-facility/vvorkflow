@@ -490,7 +490,10 @@ On macOS, select an app in the **Open with** submenu or select **Other…**.\
 On Linux, the chooser needs a desktop portal with OpenURI version 3 or later.\
 You can also right-click a file link in terminal output, even for a local file outside the open folders.\
 To see a file or folder in its parent folder, select **Reveal in Finder** on macOS, **Show in File Explorer** on Windows, or **Show in File Manager** on Linux.\
-These actions are available only with the local engine.
+In the Explorer, these actions are available only with the local engine.\
+With a remote engine, right-click a file link in terminal output to open a checked copy of the file with **Open in default app**, or with **Open with…** on Windows.\
+Programs and folders from another computer do not open, and the file manager does not show a copy.\
+On macOS, copies do not open yet.
 
 ## Pager between engines
 
