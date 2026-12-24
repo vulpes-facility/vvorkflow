@@ -2212,13 +2212,18 @@ async fn a_service_stays_up_without_remote_access_until_shutdown() {
         .unwrap();
 }
 
-/// A token of a loose file reads that one file in parts, with its name,
-/// only on its connection and only while the file is the same.
+/// A copy reads an entry or the loose file of a token in parts, with its
+/// name, its execute bit and the generation of the connection, and never its
+/// path: a loose file only on its connection and while the file is the same,
+/// an entry in the reach of the client.
 #[tokio::test]
-async fn a_token_reads_its_loose_file_in_parts() {
+async fn a_copy_reads_an_entry_or_a_loose_file_in_parts() {
     let place = place();
     let notes = place.root.parent().unwrap().join("loose-notes.md");
     std::fs::write(&notes, "one").unwrap();
+    let inside = place.root.join("app");
+    std::fs::create_dir(&inside).unwrap();
+    std::fs::write(inside.join("plan.md"), "plan").unwrap();
     let engine = Arc::new(Engine::new(&place.root).unwrap());
     let endpoint = place.endpoint.clone();
     let (remote, port) = remote_listener().await;
@@ -2237,33 +2242,64 @@ async fn a_token_reads_its_loose_file_in_parts() {
     )
     .await;
     let token = located["result"]["located"]["token"].clone();
-    let part = |offset: u64, length: u32, revision: Option<&str>| json!({"token": token, "offset": offset, "length": length, "revision": revision});
-    let probe = local(&mut socket, 3, "file.readLoose", part(0, 0, None)).await;
-    assert_eq!(probe["result"]["size"], 3, "{probe}");
-    assert_eq!(probe["result"]["data"], "", "{probe}");
-    assert_eq!(probe["result"]["name"], "loose-notes.md", "{probe}");
-    assert_eq!(probe["result"]["executable"], false, "{probe}");
-    let revision = probe["result"]["revision"].as_str().unwrap().to_owned();
+    let loose = json!({"kind": "loose", "token": token});
+    let part = |source: &Value, offset: u64, length: u32, revision: Option<&str>| json!({"source": source, "offset": offset, "length": length, "revision": revision});
+    let probe = local(
+        &mut socket,
+        3,
+        "file.readCopyRange",
+        part(&loose, 0, 0, None),
+    )
+    .await;
+    let result = &probe["result"];
+    assert_eq!(result["size"], 3, "{probe}");
+    assert_eq!(result["data"], "", "{probe}");
+    assert_eq!(result["name"], "loose-notes.md", "{probe}");
+    // Windows has no execute bit.
+    assert_eq!(
+        result.get("executable"),
+        cfg!(unix).then_some(&json!(false)),
+        "{probe}"
+    );
+    let folder = place.root.parent().unwrap().file_name().unwrap();
+    assert!(
+        !probe.to_string().contains(&*folder.to_string_lossy()),
+        "no path: {probe}"
+    );
+    let generation = result["generation"].as_str().unwrap().to_owned();
+    let revision = result["revision"].as_str().unwrap().to_owned();
     let whole = local(
         &mut socket,
         4,
-        "file.readLoose",
-        part(0, 1 << 20, Some(&revision)),
+        "file.readCopyRange",
+        part(&loose, 0, 1 << 20, Some(&revision)),
     )
     .await;
     assert_eq!(whole["result"]["data"], "b25l", "{whole}");
-    let other = local(&mut socket, 5, "file.readLoose", part(0, 1, Some("other"))).await;
+    assert_eq!(
+        whole["result"]["generation"],
+        generation.as_str(),
+        "{whole}"
+    );
+    let other = local(
+        &mut socket,
+        5,
+        "file.readCopyRange",
+        part(&loose, 0, 1, Some("other")),
+    )
+    .await;
     assert_eq!(other["error"]["code"], "conflict", "{other}");
     let wide = local(
         &mut socket,
         6,
-        "file.readLoose",
-        part(0, (1 << 20) + 1, None),
+        "file.readCopyRange",
+        part(&loose, 0, (1 << 20) + 1, None),
     )
     .await;
     assert_eq!(wide["error"]["code"], "invalidArgument", "{wide}");
 
-    // The token of one connection reads nothing on another.
+    // A remote client reads an entry of a worktree in its reach, with
+    // another generation, and the token of another connection reads nothing.
     let header = format!("Bearer {TOKEN}");
     let mut stranger = connect_remote(port, Some(&header)).await.unwrap();
     request(
@@ -2273,11 +2309,51 @@ async fn a_token_reads_its_loose_file_in_parts() {
         json!({"protocol": PROTOCOL_VERSION}),
     )
     .await;
-    let foreign = request(&mut stranger, 2, "file.readLoose", part(0, 1, None)).await;
+    let foreign = request(
+        &mut stranger,
+        2,
+        "file.readCopyRange",
+        part(&loose, 0, 1, None),
+    )
+    .await;
     assert_eq!(foreign["error"]["code"], "notFound", "{foreign}");
+    let opened = request(
+        &mut stranger,
+        3,
+        "folder.open",
+        json!({"path": inside.to_string_lossy()}),
+    )
+    .await;
+    let worktree = opened["result"]["worktrees"][0]["path"].clone();
+    let entry = json!({"kind": "entry", "worktree": worktree, "path": "plan.md"});
+    let read = request(
+        &mut stranger,
+        4,
+        "file.readCopyRange",
+        part(&entry, 0, 1 << 20, None),
+    )
+    .await;
+    assert_eq!(read["result"]["data"], "cGxhbg==", "{opened} {read}");
+    assert_eq!(read["result"]["name"], "plan.md", "{read}");
+    assert_ne!(read["result"]["generation"], generation.as_str(), "{read}");
+    let outside = json!({"kind": "entry", "worktree": notes.parent().unwrap().to_string_lossy(), "path": "loose-notes.md"});
+    let refused = request(
+        &mut stranger,
+        5,
+        "file.readCopyRange",
+        part(&outside, 0, 1, None),
+    )
+    .await;
+    assert_eq!(refused["error"]["code"], "permissionDenied", "{refused}");
 
     std::fs::write(&notes, "two, longer").unwrap();
-    let changed = local(&mut socket, 7, "file.readLoose", part(0, 1, None)).await;
+    let changed = local(
+        &mut socket,
+        7,
+        "file.readCopyRange",
+        part(&loose, 0, 1, None),
+    )
+    .await;
     assert_eq!(changed["error"]["code"], "notFound", "{changed}");
     send(
         &mut socket,

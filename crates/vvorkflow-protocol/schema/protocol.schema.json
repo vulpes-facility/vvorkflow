@@ -542,6 +542,48 @@
         }
       }
     },
+    "copy_range": {
+      "description": "A part of a file for a copy, with its size, its revision, its name, its\nexecute bit, and the generation of the connection.",
+      "type": "object",
+      "properties": {
+        "data": {
+          "description": "The bytes of the part, in Base64 (RFC 4648, with padding).",
+          "type": "string"
+        },
+        "executable": {
+          "description": "Whether the file has an execute bit of Unix, for the owner, the group\nor the others. A system with no such bit, as Windows, gives none.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "generation": {
+          "description": "An opaque text that stays the same for the whole connection. A change\nof what the engine shares ends the connection, so a copy of another\ngeneration may come from a policy that no longer holds.",
+          "type": "string"
+        },
+        "name": {
+          "description": "The name of the file, as the engine found it.",
+          "type": "string"
+        },
+        "revision": {
+          "description": "An opaque text that changes when the file is another file, has\nanother size, or has another time of change.",
+          "type": "string"
+        },
+        "size": {
+          "description": "The size of the file.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "data",
+        "size",
+        "revision",
+        "name",
+        "generation"
+      ]
+    },
     "create_directory": {
       "description": "Makes a folder in a worktree.",
       "type": "object",
@@ -1195,20 +1237,6 @@
         "data": {
           "description": "The bytes of the part, in Base64 (RFC 4648, with padding).",
           "type": "string"
-        },
-        "executable": {
-          "description": "Whether the file has an execute bit of Unix, which a file on Windows\nnever has. Since protocol 19.",
-          "type": [
-            "boolean",
-            "null"
-          ]
-        },
-        "name": {
-          "description": "The name of the file, for `file.readLoose`, whose client knows no\npath of it. Since protocol 19.",
-          "type": [
-            "string",
-            "null"
-          ]
         },
         "revision": {
           "description": "An opaque text that changes when the file is another file, has\nanother size, or has another time of change.",
@@ -2509,30 +2537,8 @@
         "agent"
       ]
     },
-    "read_file": {
-      "description": "Reads a text file of a worktree.",
-      "type": "object",
-      "properties": {
-        "path": {
-          "description": "The file, relative to the worktree, with `/` between the names.",
-          "type": "string"
-        },
-        "worktree": {
-          "description": "The absolute path of the worktree, as `folder.open` answered it.",
-          "type": "string"
-        }
-      },
-      "required": [
-        "worktree",
-        "path"
-      ]
-    },
-    "read_launch_policy": {
-      "description": "Reads the launch policy of the engine.",
-      "type": "object"
-    },
-    "read_loose": {
-      "description": "Reads a part of the loose file of a token that `entry.locate` gave this\nconnection, as `file.readRange` reads a file of a worktree, for a copy on\nthe computer of the client. The token holds only while the file is the\nsame, so each part has the revision of the first.",
+    "read_copy_range": {
+      "description": "Reads a part of a file for a copy on the computer of the client, with\nwhat the client needs to check the copy, and never the path of the file.",
       "type": "object",
       "properties": {
         "length": {
@@ -2554,15 +2560,79 @@
             "null"
           ]
         },
-        "token": {
+        "source": {
+          "description": "A file that a client copies to its own computer: an entry of an open\nworktree, or the loose file of a token that `entry.locate` gave this\nconnection.",
+          "oneOf": [
+            {
+              "description": "A regular file of an open worktree, as `file.readRange` reads it.",
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "entry"
+                },
+                "path": {
+                  "description": "The file, relative to the worktree, with `/` between the names.",
+                  "type": "string"
+                },
+                "worktree": {
+                  "description": "The absolute path of the worktree, as `folder.open` answered it.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "worktree",
+                "path"
+              ]
+            },
+            {
+              "description": "The loose file of a token of [`Location::Loose`]. The token holds\nonly on its connection and while the file is the same.",
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "loose"
+                },
+                "token": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "token"
+              ]
+            }
+          ]
+        }
+      },
+      "required": [
+        "source",
+        "offset",
+        "length"
+      ]
+    },
+    "read_file": {
+      "description": "Reads a text file of a worktree.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "The file, relative to the worktree, with `/` between the names.",
+          "type": "string"
+        },
+        "worktree": {
+          "description": "The absolute path of the worktree, as `folder.open` answered it.",
           "type": "string"
         }
       },
       "required": [
-        "token",
-        "offset",
-        "length"
+        "worktree",
+        "path"
       ]
+    },
+    "read_launch_policy": {
+      "description": "Reads the launch policy of the engine.",
+      "type": "object"
     },
     "read_mail": {
       "description": "Reads the live state of the mail on the engine: the runs and the rooms.\nThe messages are in the history (`mail.history`).",
@@ -4085,15 +4155,15 @@
           ]
         },
         {
-          "description": "Answers a [`FileRange`] of the loose file of a token of\n[`Location::Loose`], with the name of the file. Since protocol 19.",
+          "description": "Answers a [`CopyRange`]: a part of a file for a copy on the computer\nof the client. Since protocol 19.",
           "type": "object",
           "properties": {
             "method": {
               "type": "string",
-              "const": "file.readLoose"
+              "const": "file.readCopyRange"
             },
             "params": {
-              "description": "Reads a part of the loose file of a token that `entry.locate` gave this\nconnection, as `file.readRange` reads a file of a worktree, for a copy on\nthe computer of the client. The token holds only while the file is the\nsame, so each part has the revision of the first.",
+              "description": "Reads a part of a file for a copy on the computer of the client, with\nwhat the client needs to check the copy, and never the path of the file.",
               "type": "object",
               "properties": {
                 "length": {
@@ -4115,12 +4185,54 @@
                     "null"
                   ]
                 },
-                "token": {
-                  "type": "string"
+                "source": {
+                  "description": "A file that a client copies to its own computer: an entry of an open\nworktree, or the loose file of a token that `entry.locate` gave this\nconnection.",
+                  "oneOf": [
+                    {
+                      "description": "A regular file of an open worktree, as `file.readRange` reads it.",
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "entry"
+                        },
+                        "path": {
+                          "description": "The file, relative to the worktree, with `/` between the names.",
+                          "type": "string"
+                        },
+                        "worktree": {
+                          "description": "The absolute path of the worktree, as `folder.open` answered it.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "worktree",
+                        "path"
+                      ]
+                    },
+                    {
+                      "description": "The loose file of a token of [`Location::Loose`]. The token holds\nonly on its connection and while the file is the same.",
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "loose"
+                        },
+                        "token": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "token"
+                      ]
+                    }
+                  ]
                 }
               },
               "required": [
-                "token",
+                "source",
                 "offset",
                 "length"
               ]
@@ -5942,7 +6054,8 @@
     "file_text",
     "file_version",
     "read_range",
-    "read_loose",
+    "read_copy_range",
+    "copy_range",
     "file_range",
     "create_directory",
     "rename_entry",

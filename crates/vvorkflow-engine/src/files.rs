@@ -544,22 +544,16 @@ pub(crate) struct Range {
     pub(crate) bytes: Vec<u8>,
     pub(crate) size: u64,
     pub(crate) revision: String,
-    /// Whether the file has an execute bit of Unix, which a file on Windows
-    /// never has.
-    pub(crate) executable: bool,
+    /// Whether the file has an execute bit of Unix, or none on Windows,
+    /// which has no such bit.
+    pub(crate) executable: Option<bool>,
 }
 
 impl Range {
-    /// The answer of a read of this part, with the name of a loose file.
-    pub(crate) fn answer(self, name: Option<String>) -> vvorkflow_protocol::FileRange {
+    /// The bytes of the part, in Base64.
+    pub(crate) fn data(&self) -> String {
         use base64::Engine as _;
-        vvorkflow_protocol::FileRange {
-            data: base64::engine::general_purpose::STANDARD.encode(self.bytes),
-            size: self.size,
-            revision: self.revision,
-            executable: Some(self.executable),
-            name,
-        }
+        base64::engine::general_purpose::STANDARD.encode(&self.bytes)
     }
 }
 
@@ -626,17 +620,17 @@ pub(crate) fn read_range(
 }
 
 /// Whether an open file has an execute bit of Unix, for the owner, the group
-/// or the others. A file on Windows has none.
-fn executable(file: &File) -> io::Result<bool> {
+/// or the others. Windows has no such bit.
+fn executable(file: &File) -> io::Result<Option<bool>> {
     #[cfg(unix)]
     {
         use cap_std::fs::PermissionsExt;
-        Ok(file.metadata()?.permissions().mode() & 0o111 != 0)
+        Ok(Some(file.metadata()?.permissions().mode() & 0o111 != 0))
     }
     #[cfg(windows)]
     {
         let _ = file;
-        Ok(false)
+        Ok(None)
     }
 }
 

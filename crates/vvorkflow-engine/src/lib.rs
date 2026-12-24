@@ -5,6 +5,7 @@
 //! Each method takes a request of `vvorkflow-protocol` and returns its value
 //! or an [`EngineError`].
 
+pub mod copy;
 mod entries;
 mod file_lists;
 mod files;
@@ -41,12 +42,12 @@ use std::time::Instant;
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
 use vvorkflow_protocol::{
-    ChangedPath, CreateDirectory, CreateProject, CreateSession, DeleteEntry, DirectoryEntry, Done,
-    EngineError, EntryKind, ErrorCode, FileRange, FileText, FileVersion, Hello, ListDirectory,
-    ListProfiles, ListProjects, ListSessions, OpenFolder, PROTOCOL_VERSION, Project, ReadFile,
-    ReadRange, ReadStatus, RenameEntry, Repository, Request, ResolveEntry, ResolvedEntry, Response,
-    SearchMatch, SearchResult, SearchText, SessionInfo, SessionRef, ShowFile, TerminalProfile,
-    Welcome, Worktree, WorktreeRef, WriteFile,
+    ChangedPath, CopySource, CreateDirectory, CreateProject, CreateSession, DeleteEntry,
+    DirectoryEntry, Done, EngineError, EntryKind, ErrorCode, FileRange, FileText, FileVersion,
+    Hello, ListDirectory, ListProfiles, ListProjects, ListSessions, OpenFolder, PROTOCOL_VERSION,
+    Project, ReadCopyRange, ReadFile, ReadRange, ReadStatus, RenameEntry, Repository, Request,
+    ResolveEntry, ResolvedEntry, Response, SearchMatch, SearchResult, SearchText, SessionInfo,
+    SessionRef, ShowFile, TerminalProfile, Welcome, Worktree, WorktreeRef, WriteFile,
 };
 
 pub use files::TEXT_LIMIT;
@@ -386,6 +387,10 @@ impl Engine {
             | Request::WriteFile(WriteFile { worktree, .. })
             | Request::ShowFile(ShowFile { worktree, .. })
             | Request::ReadRange(ReadRange { worktree, .. })
+            | Request::ReadCopyRange(ReadCopyRange {
+                source: CopySource::Entry { worktree, .. },
+                ..
+            })
             | Request::CreateDirectory(CreateDirectory { worktree, .. })
             | Request::CopyEntry(RenameEntry { worktree, .. })
             | Request::RenameEntry(RenameEntry { worktree, .. })
@@ -456,7 +461,11 @@ impl Engine {
             // The engine checks the reach of the located path itself, and
             // tells nothing of a path out of it (`locate.rs`). A token of a
             // loose file holds only in that reach.
-            Request::LocateEntry(_) | Request::ReadLoose(_) => return Ok(()),
+            Request::LocateEntry(_)
+            | Request::ReadCopyRange(ReadCopyRange {
+                source: CopySource::Loose { .. },
+                ..
+            }) => return Ok(()),
             // The events of a workspace carry the paths of its worktrees.
             Request::WatchIde(watch) => {
                 return match &watch.workspace {
@@ -732,7 +741,7 @@ impl Engine {
             // The connection keeps the tokens of the loose files.
             | Request::LocateEntry(_)
             | Request::ResolveLoose(_)
-            | Request::ReadLoose(_) => {
+            | Request::ReadCopyRange(_) => {
                 return Err(error(
                     ErrorCode::FailedPrecondition,
                     "Only the engine process does this request.".to_owned(),
@@ -1600,7 +1609,11 @@ impl Engine {
             request.revision.as_deref(),
             shown,
         )?;
-        Ok(range.answer(None))
+        Ok(FileRange {
+            data: range.data(),
+            size: range.size,
+            revision: range.revision,
+        })
     }
 
     /// Makes a folder in an opened worktree.

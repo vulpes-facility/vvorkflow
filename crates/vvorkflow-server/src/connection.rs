@@ -145,6 +145,8 @@ struct Attached {
     wake: Arc<Notify>,
     /// The loose files that `entry.locate` found for this connection.
     loose: Arc<crate::loose::LooseFiles>,
+    /// The generation of the connection, which `file.readCopyRange` gives.
+    generation: String,
 }
 
 /// Whether a connection is open, for the work that a blocking thread does
@@ -564,6 +566,7 @@ where
         sessions: Mutex::default(),
         wake,
         loose: Arc::default(),
+        generation: uuid::Uuid::new_v4().simple().to_string(),
     });
     let mut writer = tokio::spawn(write(sink, outbox, Arc::clone(&attached), progress));
     let mut requests = JoinSet::new();
@@ -1189,36 +1192,30 @@ async fn read<S>(
                     });
                     continue;
                 }
-                if let Request::ReadLoose(read) = request {
+                if let Request::ReadCopyRange(read) = request {
+                    // The worktree of an entry is in the reach of a remote
+                    // client, as for each request of a worktree.
+                    if attached.remote.is_some()
+                        && let Err(error) = shared
+                            .engine
+                            .refuse_outside_projects(&Request::ReadCopyRange(read.clone()))
+                    {
+                        answer(send, id, Err(error)).await;
+                        continue;
+                    }
                     let engine = Arc::clone(&shared.engine);
                     let workers = Arc::clone(&shared.workers);
                     let (send, loose) = (send.clone(), Arc::clone(&attached.loose));
                     let (lifetime, admission) = (attached.lifetime.clone(), attached.admission);
+                    let generation = attached.generation.clone();
                     requests.spawn(async move {
                         let Ok(worker) = workers.acquire_owned().await else {
                             return;
                         };
                         let value = tokio::task::spawn_blocking(move || {
                             let _worker = worker;
-                            // Each part commits only while the connection is
-                            // active, under its admission, as an open does.
-                            let now = std::time::Instant::now();
-                            lifetime
-                                .while_open(|| {
-                                    let file = loose
-                                        .file(&read.token, &engine, now)
-                                        .ok_or_else(loose_gone)?;
-                                    admitted(&engine, admission, || {
-                                        engine.read_loose(
-                                            &file,
-                                            read.offset,
-                                            read.length,
-                                            read.revision.as_deref(),
-                                        )
-                                    })
-                                })
-                                .unwrap_or_else(|| Err(loose_gone()))
-                                .map(Response::Range)
+                            copy_range(&engine, &loose, &lifetime, admission, &read, &generation)
+                                .map(Response::CopyRange)
                         })
                         .await
                         .map_err(|error| {
@@ -1615,6 +1612,45 @@ fn loose_entry(file: Option<vvorkflow_engine::locate::LooseFile>) -> Result<Resp
         path: path.to_owned(),
         kind: vvorkflow_protocol::EntryKind::File,
     }))
+}
+
+/// A part of a file for a copy on the computer of the client. Each part
+/// commits only while the connection is active, under its admission, as an
+/// open does; a loose file only while its token holds.
+fn copy_range(
+    engine: &Engine,
+    loose: &crate::loose::LooseFiles,
+    lifetime: &Lifetime,
+    admission: Option<vvorkflow_engine::Admission>,
+    read: &vvorkflow_protocol::ReadCopyRange,
+    generation: &str,
+) -> Result<vvorkflow_protocol::CopyRange, EngineError> {
+    use vvorkflow_engine::copy::{CopyFile, Part};
+    let part = || Part {
+        offset: read.offset,
+        length: read.length,
+        revision: read.revision.as_deref(),
+    };
+    let now = std::time::Instant::now();
+    lifetime
+        .while_open(|| match &read.source {
+            vvorkflow_protocol::CopySource::Entry { worktree, path } => {
+                admitted(engine, admission, || {
+                    let file = CopyFile::Entry { worktree, path };
+                    engine.read_copy_range(file, part(), generation)
+                })
+            }
+            vvorkflow_protocol::CopySource::Loose { token } => {
+                let file = loose.file(token, engine, now).ok_or_else(loose_gone)?;
+                admitted(engine, admission, || {
+                    engine.read_copy_range(CopyFile::Loose(&file), part(), generation)
+                })
+            }
+        })
+        .unwrap_or_else(|| {
+            let message = "The connection ended.".to_owned();
+            Err(refusal(ErrorCode::FailedPrecondition, message))
+        })
 }
 
 /// The error of a token of a loose file that no longer holds.
