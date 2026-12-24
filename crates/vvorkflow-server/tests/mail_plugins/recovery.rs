@@ -97,7 +97,7 @@ async fn check_presence(wait_for_sleep: bool) {
     let agents = [(&left, &a), (&right, &b)];
     for (engine, id) in agents {
         roster(engine, 2).await;
-        execute(engine.event(id), &["sub", "agent.*"], None);
+        execute(engine.event(id), &["sub", "agent.*", "--all"], None);
     }
 
     // The workbench sees the loss on both ends. ReadMail does not dial.

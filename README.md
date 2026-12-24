@@ -391,6 +391,15 @@ vv event list
 ```
 
 A change in agent visibility can mean a run started or ended, or a connection changed.\
+The agent topics cover your contacts: the agents of your workspace, the agents in your rooms and your last 64 distinct DM partners.\
+Add or remove scopes with `--agent <id>`, `--room <room>`, `--workspace <name>`, `--contacts` or `--all`.\
+The room topics take `--room`. An `unsub` with scopes removes only those scopes.
+
+```sh
+vv event sub agent.offline --room vvorkflow-team
+vv event unsub agent.offline --contacts
+```
+
 Use `vv agent list` or `vv room list <id>` for current details.\
 Muting a message topic stops future notifications. Messages still reach the inbox.\
 `vv event wait` ends after one notice. `vv event listen` continues until stopped.\
