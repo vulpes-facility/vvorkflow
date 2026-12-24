@@ -234,6 +234,9 @@ pub async fn serve_configured(
     };
     let mut starting_session = false;
     let mut retire_at = None;
+    // Keep the same local deadline across unrelated work on the listener.
+    let presence = shared.mail.expire_presence();
+    tokio::pin!(presence);
     loop {
         status.update(crate::EngineStatus {
             version: crate::ENGINE_VERSION.to_owned(),
@@ -292,6 +295,7 @@ pub async fn serve_configured(
             }
             () = stop.done.notified() => return Ok(()),
             () = sessions_changed.notified() => starting_session = false,
+            () = &mut presence => presence.set(shared.mail.expire_presence()),
             () = idle_delay(settings.as_deref(), can_stop_now, delay), if idle => {
                 // Reserve the gate against a session starting on a worker
                 // after its client disconnected.
