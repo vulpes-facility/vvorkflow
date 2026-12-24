@@ -509,6 +509,62 @@ async fn a_lost_peer_expires_after_sixty_seconds_without_a_packet() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn restored_presence_wakes_an_idle_timer_and_can_shorten_an_existing_wait() {
+    for already_waiting in [false, true] {
+        let old = Mail::default();
+        let run = Uuid::new_v4();
+        drop(route(&old, run));
+        tokio::time::advance(Duration::from_secs(50)).await;
+        let next = Mail::default();
+        let other = Uuid::new_v4();
+        if already_waiting {
+            drop(route(&next, other));
+        }
+        let timer = next.expire_presence();
+        tokio::pin!(timer);
+        tokio::select! {
+            biased;
+            () = &mut timer => panic!("no run is due yet"),
+            () = tokio::task::yield_now() => {}
+        }
+
+        next.peers.restore_presence(old.peers.transfer_presence());
+        let viewer = watch_agents(&next);
+        let start = Instant::now();
+        timeout(Duration::from_secs(11), timer).await.unwrap();
+        assert_eq!(start.elapsed(), Duration::from_secs(10));
+        assert_eq!(departures(&next, viewer), [run]);
+        assert_eq!(next.peers.presence().contains(&other), already_waiting);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_new_engine_without_a_return_address_only_settles_matching_runs() {
+    let mail = Mail::default();
+    let remote = Mail::default();
+    let (back, _, _) = remote.join("back".into(), Agent::Claude);
+    let (missing, _, _) = remote.join("missing".into(), Agent::Claude);
+    let old = route(&mail, back);
+    publish(&old, remote.roster());
+    let viewer = watch_agents(&mail);
+    drop(old);
+    let start = Instant::now();
+    tokio::time::advance(Duration::from_secs(15)).await;
+
+    remote.unregister(&mut remote.members(), missing);
+    let new = route(&mail, back);
+    publish(&new, remote.roster());
+    assert!(departures(&mail, viewer).is_empty());
+    publish(&new, HashMap::new());
+    assert_eq!(departures(&mail, viewer), [back]);
+    timeout(Duration::from_secs(46), mail.expire_presence())
+        .await
+        .unwrap();
+    assert_eq!(start.elapsed(), Duration::from_secs(60));
+    assert_eq!(departures(&mail, viewer), [back, missing]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_reconnection_cancels_only_its_own_deadline() {
     let mail = Mail::default();
     let first = Mail::default();
