@@ -32,13 +32,17 @@ import {
 } from './profile.ts'
 import { activePanel, activeTitle, screen, typeInTerminal } from './terminal.ts'
 import {
+  closeApp,
+  exited,
   Key,
   listens,
   Session,
   startDriver,
   stopDriver,
+  startApp,
   until,
   warmWebView,
+  windowShown,
 } from './webdriver.ts'
 
 /** The app of this commit, built without a bundle. */
@@ -1641,6 +1645,71 @@ test(
       }
     } finally {
       if (engine.pid !== undefined) await endProcess(engine.pid)
+    }
+  },
+)
+
+// The tray of the engines (docs/architecture/workbench.md, "Tray"): the app
+// stays with no window while its engine runs, and ends when the engine
+// stops. The test has its own folders, so that it stops only its own
+// engine, and no engine that an earlier test picked is current.
+test(
+  'the app stays in the tray after its last window while its engine runs, and ends when the engine stops',
+  { skip: !app || process.platform !== 'win32', timeout },
+  async () => {
+    const own = mkdtempSync(join(tmpdir(), 'vv-app-'))
+    const folder = join(own, 'projects', 'tray')
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(join(folder, 'notes.md'), '# tray\n')
+    const ownEnvironment = runEnvironment(own)
+    const session = await Session.start(driver, app!, [folder], ownEnvironment)
+    const started = session.app!
+    try {
+      // The first start of a new profile makes its WebView2 data.
+      await opened(session, 'tray', 60_000)
+      await runInNewTerminal(session, printLine('-tray'), '42-tray')
+      assert.equal(await windowShown(started.pid!, true, 5_000), true)
+      // The close button of the title bar, as a user closes the window.
+      await (
+        await session.wait(
+          '[role="group"][aria-label="Window"] [aria-label="Close"]',
+        )
+      ).click()
+      assert.equal(await windowShown(started.pid!, false, 20_000), false)
+      await pause(5_000)
+      assert.equal(exited(started), false, 'the app stays for its tray')
+      // A later start of the app opens a window in the app of the tray, and
+      // the close of that window keeps the tray again.
+      const later = startApp(app!, [], ownEnvironment)
+      await new Promise((resolve) => later.once('exit', resolve))
+      assert.equal(
+        await windowShown(started.pid!, true, 60_000),
+        true,
+        'a later start opens a window',
+      )
+      spawnSync('taskkill', ['/PID', String(started.pid)])
+      assert.equal(await windowShown(started.pid!, false, 20_000), false)
+      await pause(3_000)
+      assert.equal(exited(started), false, 'the app stays for its tray again')
+      const engine = join(dirname(app!), 'vvorkflow-server.exe')
+      assert.ok(
+        running(engineIds(own), [engine]).length > 0,
+        'the engine keeps its session',
+      )
+      // With its engine stopped, the app ends by itself.
+      const end = new Promise<number | null>((resolve) =>
+        started.once('exit', (code) => resolve(code)),
+      )
+      stopRun([], own, app!)
+      assert.equal(
+        await Promise.race([end, pause(15_000).then(() => 'late')]),
+        0,
+        'the app ends when its engine stops',
+      )
+    } finally {
+      await session.close().catch(() => undefined)
+      await closeApp(started)
+      stopRun([], own, app!)
     }
   },
 )

@@ -106,7 +106,15 @@ pub async fn serve_configured(
     endpoint.prepare()?;
     // The lock stays held until this function returns, after the listener
     // removes the socket.
-    let _lock = endpoint.lock()?;
+    let _lock = take_lock(endpoint).await?;
+    // The status file goes before the lock, when this function returns. A
+    // status that a crashed engine left goes at once.
+    let mut status = crate::local_engines::StatusFile::new(endpoint).map_err(|error| {
+        format!(
+            "The engine cannot use {}: {error}.",
+            endpoint.folder().display()
+        )
+    })?;
     let listener = endpoint.bind().map_err(|error| {
         format!(
             "The engine cannot listen in {}: {error}.",
@@ -164,20 +172,24 @@ pub async fn serve_configured(
     // client reaches an engine that stops.
     let mut listener = Some(listener);
     let stop = Arc::new(Stop::default());
-    let empty = Arc::new(Notify::new());
+    // Each start and end of a shell wakes the engine, also without a client,
+    // for its status and its idle stop.
+    let sessions_changed = Arc::new(Notify::new());
     {
-        let wake = empty.clone();
+        let wake = sessions_changed.clone();
         engine
             .sessions()
-            .on_empty(Arc::new(move || wake.notify_one()));
+            .on_ended(Arc::new(move || wake.notify_one()));
     }
     let ide = Arc::new(crate::ide::Ide::default());
     {
         let ide = Arc::clone(&ide);
+        let wake = sessions_changed.clone();
         engine.sessions().on_created(Arc::new(move |info| {
             ide.send(crate::ide::IdeEvent::session_created(
                 vvorkflow_engine::session_info(info),
             ));
+            wake.notify_one();
         }));
     }
     // The private files of the agent tools are beside `listener.json`, so an
@@ -223,6 +235,11 @@ pub async fn serve_configured(
     let mut starting_session = false;
     let mut retire_at = None;
     loop {
+        status.update(crate::EngineStatus {
+            version: crate::ENGINE_VERSION.to_owned(),
+            primary: !manager.secondary(),
+            sessions: shared.engine.sessions().count(),
+        });
         let alone = *count.borrow_and_update() == 0;
         let draining = manager.secondary() && !manager.pending();
         let idle = (alone || draining)
@@ -274,7 +291,7 @@ pub async fn serve_configured(
                 stop.closed.notify_one();
             }
             () = stop.done.notified() => return Ok(()),
-            () = empty.notified() => starting_session = false,
+            () = sessions_changed.notified() => starting_session = false,
             () = idle_delay(settings.as_deref(), can_stop_now, delay), if idle => {
                 // Reserve the gate against a session starting on a worker
                 // after its client disconnected.
@@ -288,6 +305,19 @@ pub async fn serve_configured(
             }
         }
     }
+}
+
+/// Takes the lock of the endpoint, as [`Endpoint::lock`] does. A reader
+/// that probes the lock ([`Endpoint::is_running`]) holds it for a moment, so
+/// a busy lock gets a few short waits before the engine gives up.
+async fn take_lock(endpoint: &Endpoint) -> Result<std::fs::File, String> {
+    for _ in 0..4 {
+        if let Some(lock) = endpoint.try_take()? {
+            return Ok(lock);
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    endpoint.lock()
 }
 
 /// Read the latest saved choice only on transition to idle. A new

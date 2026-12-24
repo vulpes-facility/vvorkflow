@@ -32,6 +32,41 @@ While the window restores its connection to the engine ([Protocol](protocol.md#p
 A first probe that reaches the engine shows no notice.\
 The notice follows the rule of the notices ([Design](../conventions/design.md), "Shell", item 8), so it never moves the layout.
 
+## Tray
+
+1. On Windows, the app shows an icon in the notification area while at least one local engine of the runtime folder of the user runs ([Engine status](engine.md#engine-status)), and hides the icon when no engine runs.\
+   The icon is the color icon of the app.\
+   Its tooltip tells the release and the sessions of the engine, such as `vvorkflow · Engine v0.9.0 · 2 sessions`, or the count of the engines and of their sessions when more than one engine runs.\
+   macOS and Linux have no tray yet: there the app ends when its last window closes.
+2. The tray reads the lock and the status file of each engine every 2 seconds, and again when the system asks the app to exit.\
+   It never keeps a connection to an engine or polls it, and it never starts an engine.
+3. When the last window closes while the tray shows, the app stays, with the tray and no window.\
+   The engines keep their sessions, and stop by the idle rule ([Engine process](engine.md#engine-process), rule 8).\
+   Only a window that opens ends this stay, by any path, such as the tray or a later start of the app: a window that fails to open keeps the stay.\
+   When no local engine runs and no window is open, the app hides the tray and ends.
+4. A left click on the icon gives the focus to the window that had it last, or opens a window as a start of the app does when no window is open.\
+   A right click opens the menu:
+   - **Open window**, which opens a window as a start of the app does; while a window is open, the row is **New window**, and opens a new window.
+   - A row for each engine, which only tells its release and its sessions, such as **Engine v0.9.0 · 2 sessions**.\
+     When more than one engine runs, each row also tells **(primary)** or **(earlier)** ([Engine versions](engine.md#engine-versions)).\
+     An engine of a release before the status files shows only its release.
+   - **Stop engine…**, or **Stop all engines…** when more than one engine runs.
+   - **Quit**.
+5. A stop reads the sessions of each engine, from its status file, or through one connection for an engine of an earlier release.\
+   When no engine has a session, the app sends `shutdown` without `force`, and asks nothing.\
+   Else a dialog of the system asks first, with the count of the sessions, such as "The engine has 2 terminal sessions. Stopping it ends each session."\
+   Only **Stop engine** or **Stop all engines** in that dialog sends `shutdown` with `force` ([Engine stop with sessions](terminals.md#engine-stop-with-sessions)).\
+   An engine where a session starts after the read refuses `shutdown` without `force`, and the app shows its message.\
+   An open window whose engine stops starts that engine again with its next request.
+6. **Quit** in the tray, **Quit vvorkflow** on macOS, and **File > Exit** on Windows and Linux close each window, with the question about its unsaved edits, and end the app after the last window.\
+   When a window stays after its question, the quit stops there, and a later close of the last window keeps the app for the tray again.\
+   The engines and their sessions keep running.\
+   An update also ends the app with no tray, from the end of its download, because the installer closes the windows; an update that fails keeps the tray again.
+7. The model of the tray has the rules of the rows, the question and the exit, with no Tauri (`apps/desktop/src-tauri/src/tray/model.rs`).\
+   The controller runs them with Tauri, and each system adds its icon and its behavior in `apps/desktop/src-tauri/src/tray/platform.rs`.
+
+Status: done on Windows, with the test in `apps/desktop/e2e-app/app.test.ts`.
+
 ## Workspaces view
 
 1. **Workspaces** in the activity bar, after **Explorer**, and **Show Workspaces** in the command palette open the view.\

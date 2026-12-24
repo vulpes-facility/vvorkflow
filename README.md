@@ -34,6 +34,7 @@ pnpm dev
 The local engine waits 5 minutes after its last client disconnects and all terminal sessions end.\
 To skip this wait, turn on **Settings → Engine → Stop the local engine when idle**.\
 A running terminal keeps the engine alive even after you close the app.\
+On Windows, the app then stays in the notification area while a local engine runs: select its icon to open a window, or open its menu to stop the engine or to quit.\
 An engine that accepts remote connections stays available even with no clients.\
 The engine keeps the projects in `~/vvorkflow`.\
 To use a different folder, set `VVORKFLOW_ROOT` to its absolute path, as `.env.example` shows.\

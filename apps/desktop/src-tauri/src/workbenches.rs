@@ -354,6 +354,25 @@ pub fn open_first(app: &AppHandle, (engine, current): Picked) -> Result<String, 
     build(app, true, engine, current, None)
 }
 
+/// Opens the window of a start of the app, on the engine that it picks on a
+/// thread of its own ([`first`]). `failed` gets the error of a window that
+/// does not open.
+pub fn open_picked(
+    app: &AppHandle,
+    failed: impl FnOnce(&AppHandle, EngineError) + Send + 'static,
+) -> std::io::Result<()> {
+    let (reader, handle) = (app.clone(), app.clone());
+    let settings = app.state::<Workbenches>().settings.clone();
+    first(
+        move || picked(&reader.state::<Engines>(), &settings),
+        move |picked| {
+            if let Err(error) = open_first(&handle, picked) {
+                failed(&handle, error);
+            }
+        },
+    )
+}
+
 /// Opens another window, on the local engine, with the folders that a later
 /// start of the app handed over.
 pub fn open(app: &AppHandle, startup: Option<Vec<String>>) -> Result<String, EngineError> {
@@ -412,6 +431,7 @@ fn build(
             #[cfg(target_os = "linux")]
             prevent_pinch_zoom(&window);
             let _ = window.set_zoom(app.state::<SettingsFile>().zoom_factor());
+            super::tray::window_opened(app);
             Ok(label)
         }
         Err(error) => {

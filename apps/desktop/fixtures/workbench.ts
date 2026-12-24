@@ -53,6 +53,7 @@ export const status: { start: StatusItem[]; end: StatusItem[] } = {
 declare global {
   interface Window {
     newWindows?: number
+    quits?: number
   }
 }
 
@@ -64,6 +65,9 @@ export const windowControls: WindowControls = {
   minimize: fn(),
   toggleMaximize: fn(),
   close: fn(),
+  quit: fn(() => {
+    window.quits = (window.quits ?? 0) + 1
+  }),
   watchMaximized: (listener) => {
     listener(false)
     return () => {}

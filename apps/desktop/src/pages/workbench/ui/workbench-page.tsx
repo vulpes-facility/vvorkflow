@@ -968,7 +968,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     ...command('focus-previous-group', dock && (() => stepGroup(dock, -1))),
     ...(platform === 'macos'
       ? command('close-window', closeWindow)
-      : command('exit', closeWindow)),
+      : command('exit', windowControls?.quit)),
     // Find in a terminal tab opens the find of its terminal
     // (docs/architecture/terminals.md, "Find").
     ...command(

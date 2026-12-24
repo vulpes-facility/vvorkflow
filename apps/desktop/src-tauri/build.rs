@@ -165,6 +165,8 @@ fn main() {
             "browser_close",
             "check_update",
             "install_update",
+            "quit_app",
+            "cancel_quit",
             "about_app",
         ]),
     ))

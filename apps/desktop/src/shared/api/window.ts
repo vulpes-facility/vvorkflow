@@ -15,6 +15,12 @@ export interface WindowControls {
   toggleMaximize: () => void
   close: () => void
   /**
+   * Quits the app: each window asks about its unsaved edits as it closes,
+   * and the app ends after the last one. The engines and their terminal
+   * sessions keep running.
+   */
+  quit: () => void
+  /**
    * Calls `listener` with the maximized state now, and again after each resize.
    *
    * @returns A function that stops the calls.
@@ -128,9 +134,13 @@ export function currentWindowControls(): WindowControls | undefined {
     minimize: () => void window.minimize(),
     toggleMaximize: () => void window.toggleMaximize(),
     close: () => void window.close(),
+    quit: () => void invoke('quit_app'),
     guardClose: (canClose) => {
       const unlisten = window.onCloseRequested(async (event) => {
-        if (!(await canClose())) event.preventDefault()
+        if (await canClose()) return
+        event.preventDefault()
+        // A Quit stops at the window that stays.
+        void invoke('cancel_quit').catch(() => {})
       })
       return () => void unlisten.then((stop) => stop())
     },

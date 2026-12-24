@@ -4,6 +4,7 @@ import { audit } from './screen-checks.js'
 declare global {
   interface Window {
     newWindows?: number
+    quits?: number
     workspaceRefreshes?: number
     refuseWorkspaceSwitch?: string
   }
@@ -176,6 +177,15 @@ test('New window runs once from File, the palette and its shortcut and respects 
   await page.keyboard.press('Control+Shift+n')
   await expect(dialog).toBeVisible()
   expect(await count()).toBe(3)
+})
+
+// The app core closes each window, with the question about its unsaved
+// edits, and ends the app after the last one (docs/architecture/workbench.md,
+// "Tray").
+test('File > Exit quits the app', async ({ page }) => {
+  await page.getByRole('menuitem', { name: 'File' }).click()
+  await page.getByRole('menuitem', { name: 'Exit' }).click()
+  await expect.poll(() => page.evaluate(() => window.quits)).toBe(1)
 })
 
 test('New window uses Command on macOS', async ({ page }) => {
