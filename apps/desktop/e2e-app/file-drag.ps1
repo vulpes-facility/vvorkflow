@@ -2,9 +2,9 @@
 # (system-input.test.ts), only on a runner of CI. A small window of Windows
 # Forms starts a drag of the file -Path with DoDragDrop, as File Explorer
 # does, while a thread of the script moves the mouse from it to the point
-# -X, -Y in CSS pixels of the page of the main window of the process -App,
-# and releases the button there. -Scale is the device pixels of one CSS
-# pixel. The process is per-monitor DPI aware, as the app is, so a display
+# -X, -Y in CSS pixels of the page of the window of the process -App
+# (app-window.ps1), and releases the button there. -Scale is the device
+# pixels of one CSS pixel. The process is per-monitor DPI aware, as the app is, so a display
 # with a scale other than 100% gets no virtualized coordinates. The window
 # is on the half of the screen away from the point, so it never covers the
 # point, and closes after the drop, or after 30 seconds with no drop. Run it
@@ -124,8 +124,9 @@ if ([Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') {
   throw 'A drag needs a single-threaded apartment: run pwsh with -STA.'
 }
 [FileDrag]::DpiAware()
-$window = (Get-Process -Id $App).MainWindowHandle
-if ($window -eq [IntPtr]::Zero) { throw "The process $App has no main window." }
+. (Join-Path $PSScriptRoot 'app-window.ps1')
+$window = [AppWindows]::Find($App)
+if ($window -eq [IntPtr]::Zero) { throw "The process $App has no window." }
 [FileDrag]::Top($window)
 $target = [FileDrag]::Screen($window, $X * $Scale, $Y * $Scale)
 
