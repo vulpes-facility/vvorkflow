@@ -20,7 +20,7 @@ import {
 } from 'node:fs'
 import { createServer as createWebServer } from 'node:http'
 import { createServer, type AddressInfo } from 'node:net'
-import { tmpdir } from 'node:os'
+import { availableParallelism, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -1082,26 +1082,38 @@ async function floodState(session: Session): Promise<string> {
   ].join('\n')
 }
 
-for (let repeat = 1; repeat <= 12; repeat++)
+for (let repeat = 1; repeat <= 24; repeat++)
   test(
     `a terminal that closes during large output leaves the stream of the window going ${repeat}`,
     { skip: !app, timeout },
     async () => {
       const folder = project(`flood-${repeat}`)
+      const started = Date.now()
+      const mark = (what: string) =>
+        console.log(`# flood ${repeat}: ${what} at ${Date.now() - started} ms`)
       const session = await Session.start(driver, app!, [folder], environment())
       const input = '.dv-active-group textarea[aria-label="Terminal input"]'
+      const burners: ChildProcess[] = []
       try {
+        // Every second repeat runs with each processor busy, as a slow runner.
+        if (repeat % 2 === 0)
+          for (let i = 0; i < availableParallelism(); i++)
+            burners.push(
+              spawn(process.execPath, ['-e', 'for(;;){}'], { stdio: 'ignore' }),
+            )
         // A file tab stays open when the terminal tabs close.
         await openFile(session, 'notes.md')
         // Each shell prints 16 MiB and ends, so that its tab closes while its
         // terminal has output that it did not take yet.
         for (let round = 1; round <= 2; round++) {
           await ready(session)
+          mark(`round ${round} starts`)
           await session.keys([Key.control, Key.shift, 't'])
           await typeInTerminal(
             session,
             `node -e "const b=Buffer.alloc(1<<20,120);for(let i=0;i<16;i++)process.stdout.write(b)" && exit`,
           )
+          mark(`round ${round} typed`)
           await until(
             async () => !(await session.find(input)),
             `the terminal of round ${round} closes`,
@@ -1109,10 +1121,12 @@ for (let repeat = 1; repeat <= 12; repeat++)
           ).catch(async (thrown: unknown) => {
             throw new Error(`${String(thrown)}\n${await floodState(session)}`)
           })
+          mark(`round ${round} closed`)
         }
         // The stream still brings the answers and the output of a terminal.
         await runInNewTerminal(session, printLine('-after'), '42-after')
       } finally {
+        for (const burner of burners) burner.kill()
         await session.close()
       }
     },
