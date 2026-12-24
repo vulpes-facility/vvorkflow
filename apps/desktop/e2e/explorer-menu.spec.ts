@@ -28,6 +28,15 @@ async function menuOf(page: Page, name: RegExp) {
   return menu
 }
 
+// A command can take effect while the menu is still closing. Wait for the
+// menu to return focus to its row before sending keys to another row.
+async function chooseAndReturn(page: Page, name: RegExp, command: string) {
+  const menu = await menuOf(page, name)
+  await menu.getByRole('menuitem', { name: command, exact: true }).click()
+  await expect(menu).toBeHidden()
+  await expect(row(page, name)).toBeFocused()
+}
+
 test('a right click on a file opens its menu, which renames the file', async ({
   page,
 }, testInfo) => {
@@ -82,9 +91,7 @@ test('local actions send the selected entry and worktree to the app core', async
     [/^desktop\b/, 'Reveal in Finder'],
     [/^feat\/terminal-tabs/, 'Reveal in Finder'],
   ] as const) {
-    const menu = await menuOf(page, rowName)
-    await menu.getByRole('menuitem', { name: command }).click()
-    await expect(menu).toBeHidden()
+    await chooseAndReturn(page, rowName, command)
   }
   expect(await page.evaluate(() => window.externalEntries)).toEqual([
     [worktree, 'apps/desktop/src/pages/workbench/editor-area.tsx', 'open'],
@@ -283,11 +290,7 @@ for (const platform of ['macos', 'windows', 'linux']) {
       await expect(file).toHaveAccessibleName(/, cut/)
       await file.press('Escape')
       await expect(file).not.toHaveAccessibleName(/, cut/)
-      await (
-        await menuOf(page, /^scratch\.md/)
-      )
-        .getByRole('menuitem', { name: 'Cut', exact: true })
-        .click()
+      await chooseAndReturn(page, /^scratch\.md/, 'Cut')
       await expect(file).toHaveAccessibleName(/, cut/)
       await folder.press(mod + '+v')
       await expect(dialog).toHaveAccessibleName(
@@ -321,8 +324,7 @@ test('Explorer copies paths and reports a clipboard refusal', async ({
     ['Copy path', '~/code/vvorkflow.terminal-tabs/apps/desktop'],
     ['Copy relative path', 'apps/desktop'],
   ]) {
-    const menu = await menuOf(page, /^desktop\b/)
-    await menu.getByRole('menuitem', { name: command, exact: true }).click()
+    await chooseAndReturn(page, /^desktop\b/, command)
     await expect(page.locator('body')).toHaveAttribute('data-copied', path)
   }
   const menu = await menuOf(page, /^scratch\.md/)
