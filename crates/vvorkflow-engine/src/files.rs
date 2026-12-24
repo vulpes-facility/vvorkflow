@@ -599,7 +599,7 @@ pub(crate) fn read_range(
 /// The revision of an open file, and its size: the entry of the file
 /// system, the size, and the time of the last change. It is not a hash, so
 /// the first part of a large file comes at once.
-fn revision(file: &File) -> io::Result<(String, u64)> {
+pub(crate) fn revision(file: &File) -> io::Result<(String, u64)> {
     let data = file.metadata()?;
     let size = data.len();
     let changed = data

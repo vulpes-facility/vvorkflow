@@ -26,6 +26,8 @@ mod ide;
 #[cfg(feature = "host")]
 mod local_engines;
 #[cfg(feature = "host")]
+mod loose;
+#[cfg(feature = "host")]
 mod mailbox;
 #[cfg(feature = "host")]
 mod remote;

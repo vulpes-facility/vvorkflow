@@ -1,4 +1,5 @@
 import type { DirectoryItem } from './explorer'
+import type { Location } from '@/shared/api'
 import { displayPath, errorText, isWindowsPath } from '@/shared/lib'
 import type { FileLinkActions, FileTarget } from '@/shared/ui'
 
@@ -74,6 +75,11 @@ export function placeOf(
 /** What the workbench does with the files that a terminal names. */
 export interface TerminalFileHost {
   worktrees: readonly string[]
+  /**
+   * Finds where a path in the home folder of the engine computer is, among
+   * `worktrees`. A host with none, such as a story, makes no such link.
+   */
+  locate?: (path: string, worktrees: readonly string[]) => Promise<Location>
   listDirectory: (worktree: string, path: string) => Promise<DirectoryItem[]>
   /** Opens a file in an editor tab, at a line and a column from 1. */
   openFile: (
@@ -116,21 +122,67 @@ async function entryAt(
   )
 }
 
+/** Whether a path names a place in the home folder: `~/` or `~\`. */
+export const inHome = (path: string) => /^~[\\/]/.test(path)
+
+/**
+ * Where a path in the home folder is, as the engine finds it among the
+ * worktrees of the host, or undefined for an error. An entry of a worktree
+ * that the host does not have is no link.
+ */
+async function located(
+  host: TerminalFileHost,
+  path: string,
+): Promise<Location | undefined> {
+  if (!host.locate) return undefined
+  const location = await host
+    .locate(path, host.worktrees)
+    .catch(() => undefined)
+  if (
+    location?.kind === 'worktree' &&
+    !host.worktrees.includes(location.worktree)
+  )
+    return { kind: 'none' }
+  return location
+}
+
 /**
  * The file links of the terminals (docs/architecture/terminals.md,
  * "Links"). A path in the output is a link when it names an entry of an open
- * worktree. A click opens a file at its line and column, shows a folder in
- * the Explorer, and tells why it opens nothing else, such as a file outside
- * the open worktrees, which the engine does not read.
+ * worktree; the engine finds a path in its home folder. A click opens a file
+ * at its line and column, shows a folder in the Explorer, and tells why it
+ * opens nothing else, such as a file outside the open worktrees.
  */
 export function terminalFileLinks(host: TerminalFileHost): FileLinkActions {
   return {
     async check(target, folder) {
+      if (inHome(target.path))
+        return (await located(host, target.path))?.kind === 'worktree'
       const place = placeOf(target.path, folder, host.worktrees)
       if (!place || 'outside' in place) return false
       return (await entryAt(host, place)) !== undefined
     },
     open(target: FileTarget, folder: string) {
+      if (inHome(target.path)) {
+        void located(host, target.path).then((location) => {
+          if (location?.kind !== 'worktree')
+            host.refuse(
+              location?.kind === 'loose'
+                ? `${target.path} is not in an open folder of the workspace.`
+                : `${target.path} does not exist on the engine computer, or the engine does not share it.`,
+            )
+          else if (location.entry === 'folder')
+            host.showFolder(location.worktree, location.path)
+          else
+            host.openFile(
+              location.worktree,
+              location.path,
+              target.line,
+              target.column,
+            )
+        })
+        return
+      }
       const place = placeOf(target.path, folder, host.worktrees)
       if (!place) {
         host.refuse(
