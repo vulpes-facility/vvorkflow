@@ -2,6 +2,23 @@
 //! Keep this separate from the release used for engine addresses and updates.
 use semver::Version;
 
+/// Release jobs supply the tag directly, even in a checkout without Git.
+pub fn for_build(
+    version: &str,
+    release_tag: Option<&str>,
+    describe: impl FnOnce() -> Option<String>,
+) -> String {
+    if let Some(tag) = release_tag {
+        assert_eq!(
+            tag.strip_prefix('v'),
+            Some(version),
+            "The release tag must match the configured version"
+        );
+        return version.to_owned();
+    }
+    label(version, describe().as_deref())
+}
+
 pub fn label(version: &str, description: Option<&str>) -> String {
     description
         .and_then(|text| from_tag(version, text))

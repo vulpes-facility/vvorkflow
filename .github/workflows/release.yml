@@ -45,11 +45,12 @@ jobs:
       matrix:
         os: [macos-15, windows-2025, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
+    env:
+      VVORKFLOW_RELEASE_TAG: ${{ needs.release-please.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.release-please.outputs.tag }}
-          fetch-depth: 0
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
@@ -66,6 +67,14 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - run: pnpm install --frozen-lockfile
+
+      - name: Check the engine version before publishing the packages
+        shell: bash
+        run: |
+          cargo build --locked --release -p vvorkflow-server
+          actual=$(target/release/vvorkflow-server --version)
+          echo "$actual"
+          test "$actual" = "vvorkflow-server ${VVORKFLOW_RELEASE_TAG#v}"
 
       # The updater signatures need the private key of the secrets; the
       # public key in tauri.bundle.json verifies them in the app.
@@ -98,13 +107,13 @@ jobs:
     permissions:
       contents: write
     env:
+      VVORKFLOW_RELEASE_TAG: ${{ needs.release-please.outputs.tag }}
       APK: apps/desktop/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
     steps:
       # The build runs the Gradle plugins, so the checkout keeps no token.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.release-please.outputs.tag }}
-          fetch-depth: 0
           persist-credentials: false
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1

@@ -3,7 +3,22 @@
 #[path = "../build_label.rs"]
 mod build_label;
 
-use build_label::label;
+use build_label::{for_build, label};
+
+#[test]
+fn a_release_job_uses_the_tag_without_calling_git() {
+    assert_eq!(
+        for_build("1.2.3", Some("v1.2.3"), || panic!("unexpected Git lookup")),
+        "1.2.3"
+    );
+    assert_eq!(for_build("1.2.3", None, || None), "1.2.3-dev");
+}
+
+#[test]
+#[should_panic(expected = "The release tag must match the configured version")]
+fn a_wrong_release_tag_stops_the_build() {
+    for_build("1.2.3", Some("v1.2.4"), || None);
+}
 
 #[test]
 fn the_next_minor_counts_commits_since_the_release_tag() {

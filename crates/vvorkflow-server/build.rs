@@ -80,7 +80,9 @@ fn main() {
     );
     println!("cargo:rustc-env=VVORKFLOW_ENGINE_VERSION={version}");
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let label = build_label::label(&version, describe(&root).as_deref());
+    println!("cargo:rerun-if-env-changed=VVORKFLOW_RELEASE_TAG");
+    let tag = std::env::var("VVORKFLOW_RELEASE_TAG").ok();
+    let label = build_label::for_build(&version, tag.as_deref(), || describe(&root));
     println!("cargo:rustc-env=VVORKFLOW_BUILD_LABEL={label}");
     if std::env::var_os("CARGO_FEATURE_HOST").is_some() {
         println!("cargo:rerun-if-changed=mail");

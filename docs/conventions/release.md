@@ -50,7 +50,10 @@ Keep the `vvorkflow-mail` marketplace entry and source folder at the version in 
 ## Version labels
 
 The server build script computes the display label for the app and the engine.\
-At the matching release tag it shows the version in the Tauri configuration.\
+Each release job that builds the app or engine MUST set `VVORKFLOW_RELEASE_TAG` to the tag from release-please.\
+The build checks this tag against the version in the Tauri configuration and uses that version without calling Git.\
+Before publishing the desktop packages, the job checks the exact output of `vvorkflow-server --version`.\
+A local build at the matching release tag also shows the configured version.\
 For other commits, `git describe` supplies the last release tag, the number of commits since that tag and the short commit ID.\
 For example, 12 commits after `v0.17.0` the label can be `0.18.0-dev.12+a1b2c3d`.\
 The label uses the next minor version with patch zero.\
