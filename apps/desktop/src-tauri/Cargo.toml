@@ -65,7 +65,8 @@ core-foundation = "0.10.1"
 block2 = "0.6.2"
 objc2 = "0.6.5"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSWorkspace", "NSRunningApplication", "NSOpenPanel", "NSPanel", "NSSavePanel", "NSResponder", "NSApplication", "NSWindow", "block2"] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSProcessInfo", "NSArray", "NSBundle", "NSURL", "NSString", "NSError"] }
+objc2-core-services = { version = "0.3.2", default-features = false, features = ["std", "LaunchServices", "LSQuarantine"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSProcessInfo", "NSArray", "NSBundle", "NSURL", "NSString", "NSError", "NSDictionary", "NSObject", "objc2-core-foundation"] }
 security-framework = "3.7.0"
 
 [target.'cfg(target_os = "linux")'.dependencies]
