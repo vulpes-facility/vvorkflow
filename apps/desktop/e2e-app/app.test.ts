@@ -5,7 +5,12 @@
 // `tauri-driver`. Windows uses the WebDriver of Edge for WebView2, whose path is in
 // `VVORKFLOW_NATIVE_DRIVER`. Without `VVORKFLOW_APP`, the tests do nothing.
 import assert from 'node:assert/strict'
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import {
+  execFile,
+  spawn,
+  spawnSync,
+  type ChildProcess,
+} from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import {
   copyFileSync,
@@ -26,6 +31,7 @@ import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
   engineIds,
+  engineLogFacts,
   engineLogs,
   running,
   runEnvironment,
@@ -1018,68 +1024,133 @@ test(
   },
 )
 
-/** A text of the command of the flood test, in the list of processes. */
-const floodMarker = 'Buffer.alloc(1<<20'
-
-/** The end of a screen, with each long run of `x` as its count. */
-const screenTail = (text: string) =>
-  text
-    .replace(/x{16,}/g, (run) => `[x * ${run.length}]`)
-    .slice(-600)
-    .trim()
+/** The longest time of the report of a flood that did not end. */
+const REPORT_TIME = 10_000
 
 /**
- * The processes that tell where a flood stopped: each engine of the run,
- * the shells and the consoles that it started, and each process of the
- * flood command, with its parent and its start time.
+ * The output of a program, with a deadline and a small limit, or none when
+ * it fails in any way.
  */
-function floodProcesses(): string {
-  if (process.platform === 'win32') {
-    const engines = engineIds(base)
-    const result = spawnSync(
-      'pwsh',
-      [
-        '-NoProfile',
-        '-Command',
-        `$engines = @(${engines.join(',')}); Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and ($engines -contains $_.ProcessId -or $engines -contains $_.ParentProcessId -or $_.CommandLine -like '*${floodMarker}*') } | ForEach-Object { '{0} < {1} {2} {3:HH:mm:ss} {4}' -f $_.ProcessId, $_.ParentProcessId, $_.Name, $_.CreationDate, $_.CommandLine }`,
-      ],
-      { encoding: 'utf8' },
+const capture = (file: string, args: string[]) =>
+  new Promise<string | undefined>((resolve) => {
+    execFile(
+      file,
+      args,
+      {
+        timeout: 5_000,
+        maxBuffer: 64 * 1024,
+        encoding: 'utf8',
+        windowsHide: true,
+      },
+      (failed, stdout) => resolve(failed ? undefined : stdout),
     )
-    return `${result.stdout.trim()}${result.stderr.trim()}` || 'none'
-  }
-  const result = spawnSync('ps', ['-eo', 'pid,ppid,etimes,args'], {
-    encoding: 'utf8',
   })
+
+/** The role of a process by the name of its program. */
+function role(program: string): string {
+  const name = program.toLowerCase().replace(/\.exe$/, '')
+  if (name.startsWith('vvorkflow-serve')) return 'engine'
+  if (name === 'openconsole' || name === 'conhost') return 'console host'
+  if (['cmd', 'pwsh', 'powershell', 'bash', 'sh', 'dash', 'zsh'].includes(name))
+    return 'shell'
+  if (name === 'node') return 'node'
+  return 'other'
+}
+
+/**
+ * The processes that tell where a flood stopped: each engine of the run and
+ * each process under it, at most 40, with its parent, its role and its start.
+ * The report never gives the arguments of a process, which can hold a token.
+ */
+async function floodProcesses(): Promise<string> {
+  const engines = engineIds(base)
+  if (!engines.length) return 'no engine'
+  const output =
+    process.platform === 'win32'
+      ? await capture('pwsh', [
+          '-NoProfile',
+          '-Command',
+          "Get-CimInstance Win32_Process | ForEach-Object { '{0} {1} {2:HH:mm:ss} {3}' -f $_.ProcessId, $_.ParentProcessId, $_.CreationDate, $_.Name }",
+        ])
+      : await capture('ps', ['-eo', 'pid=,ppid=,etimes=,comm='])
+  if (output === undefined) return 'the list of processes is not available'
+  const rows = output
+    .split('\n')
+    .map((line) => line.trim().split(/\s+/))
+    .filter((parts) => parts.length >= 4)
+    .map(([id, parent, start, ...program]) => ({
+      id: Number(id),
+      parent: Number(parent),
+      start: process.platform === 'win32' ? `at ${start}` : `${start} s ago`,
+      role: role(program.join(' ')),
+    }))
+  const run = new Set(engines)
+  for (let more = true; more;) {
+    more = false
+    for (const row of rows)
+      if (!run.has(row.id) && run.has(row.parent)) {
+        run.add(row.id)
+        more = true
+      }
+  }
   return (
-    result.stdout
-      .split('\n')
-      .filter(
-        (line) =>
-          line.includes(floodMarker) || line.includes('vvorkflow-server'),
-      )
+    rows
+      .filter((row) => run.has(row.id))
+      .slice(0, 40)
+      .map((row) => `${row.id} < ${row.parent} ${row.role}, ${row.start}`)
       .join('\n') || 'none'
   )
 }
 
+/** The counts of the active terminal: never its text. */
+const SCREEN_COUNTS = `const text = document.querySelector('.dv-active-group .xterm-rows')?.textContent ?? ''
+return { characters: text.length, x: (text.match(/x/g) ?? []).length }`
+
+/** The count of the tabs and of the terminals of the window. */
+const TAB_COUNTS = `return {
+  tabs: document.querySelectorAll('[role="tab"]').length,
+  terminals: document.querySelectorAll('textarea[aria-label="Terminal input"]').length,
+}`
+
 /**
- * Why a terminal of the flood test stays: its screen, and again 2 s later,
- * to tell output that still comes; its title; the tabs; the processes of
- * the flood; and the end of the engine logs.
+ * Why a terminal of the flood test stays, in at most `REPORT_TIME`: the
+ * counts of its screen, and again 2 s later, to tell output that still
+ * comes; the counts of the tabs; the processes of the run; and facts of the
+ * engine logs. The report holds counts, roles and times only, so no token
+ * or text of a terminal reaches the log of the run.
  */
 async function floodState(session: Session): Promise<string> {
-  const read = (what: () => Promise<string>) =>
-    what().catch((thrown: unknown) => `(${String(thrown)})`)
-  const first = await read(() => screen(session))
-  await new Promise((resolve) => setTimeout(resolve, 2000))
-  const later = await read(() => screen(session))
-  return [
-    `title: ${await read(() => activeTitle(session))}`,
-    `tabs: ${await read(() => describe(session))}`,
-    `screen: ${screenTail(first)}`,
-    `screen 2 s later: ${later === first ? 'the same' : screenTail(later)}`,
-    `processes at ${new Date().toISOString()}:\n${floodProcesses()}`,
-    engineLogs(base),
-  ].join('\n')
+  const stop = new AbortController()
+  const timer = setTimeout(() => stop.abort(), REPORT_TIME)
+  const ended = new Promise<undefined>((resolve) =>
+    stop.signal.addEventListener('abort', () => resolve(undefined)),
+  )
+  const read = <T>(script: string) =>
+    session.runUntil<T>(stop.signal, script).catch(() => undefined)
+  type Screen = { characters: number; x: number }
+  const shown = (screen: Screen | undefined) =>
+    screen ? `${screen.characters} characters, ${screen.x} x` : 'unknown'
+  try {
+    const first = await read<Screen>(SCREEN_COUNTS)
+    await Promise.race([
+      new Promise((resolve) => setTimeout(resolve, 2_000)),
+      ended,
+    ])
+    const later = await read<Screen>(SCREEN_COUNTS)
+    const tabs = await read<{ tabs: number; terminals: number }>(TAB_COUNTS)
+    const processes =
+      (await Promise.race([floodProcesses(), ended])) ??
+      'not listed in the time of the report'
+    return [
+      `screen: ${shown(first)}; 2 s later: ${shown(later)}`,
+      `tabs: ${tabs ? `${tabs.tabs}, terminals ${tabs.terminals}` : 'unknown'}`,
+      `processes at ${new Date().toISOString()}:\n${processes}`,
+      engineLogFacts(base),
+    ].join('\n')
+  } finally {
+    clearTimeout(timer)
+    stop.abort()
+  }
 }
 
 test(
@@ -1106,7 +1177,13 @@ test(
           `the terminal of round ${round} closes`,
           60_000,
         ).catch(async (thrown: unknown) => {
-          throw new Error(`${String(thrown)}\n${await floodState(session)}`)
+          // The report goes to the output of the test; the timeout stays
+          // the error, with its stack, also when the report fails.
+          const report = await floodState(session).catch(
+            () => 'the report failed',
+          )
+          console.log(`# the terminal of round ${round} stays:\n${report}`)
+          throw thrown
         })
       }
       // The stream still brings the answers and the output of a terminal.
