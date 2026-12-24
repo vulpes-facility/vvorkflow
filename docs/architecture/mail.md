@@ -461,7 +461,11 @@ The history survives a restart, a handover, an update and a reboot within a day.
    Only for agent notices, the engine keeps these runs present for up to 60 seconds.\
    The first complete roster from the same address ends the wait.\
    A run that remains present gives no notice. A missing run gives one `agent.offline` notice.\
-   Without a new roster, the local timer ends the wait and gives the same notice without sending a packet.\
+   For an incoming link without a return address, the receiver uses the engine ID to match the roster.\
+   After a restart, the remote engine has a new ID.\
+   Only a matching run ID can then end the wait early.\
+   For each missing run, the wait ends 60 seconds after the original loss of the link.\
+   When the timer ends the wait, the receiver gives the offline notice without sending a packet.\
    A local run that ends or a run that leaves a live roster gives its notice immediately.\
    A managed handover keeps the run IDs and the presence of the peers.\
    A new registration, a listener, a list request or a change to the saved engines can retry a failed connection.\

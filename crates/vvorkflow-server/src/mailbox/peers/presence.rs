@@ -36,7 +36,7 @@ pub(in crate::mailbox) struct Presence(Vec<(Uuid, Seen, Duration)>);
 pub(super) struct Routes {
     pub(super) live: HashMap<Uuid, Route>,
     lost: HashMap<Uuid, (Seen, Instant)>,
-    first_loss: Arc<Notify>,
+    wake_expiry: Arc<Notify>,
 }
 
 impl Routes {
@@ -55,7 +55,7 @@ impl Routes {
             }
         }
         if empty && !self.lost.is_empty() {
-            self.first_loss.notify_one();
+            self.wake_expiry.notify_one();
         }
         Some(route)
     }
@@ -76,6 +76,8 @@ impl Routes {
     pub(super) fn publish(&mut self, id: Uuid, runs: HashMap<Uuid, Run>) -> Result<(), ()> {
         let route = self.live.get_mut(&id).ok_or(())?;
         let peer = route.peer();
+        // Without a return address a restart changes the peer key. Only
+        // matching run IDs settle early. Missing runs wait for the timer.
         self.lost
             .retain(|id, (seen, _)| seen.peer != peer && !runs.contains_key(id));
         route.runs = runs;
@@ -127,29 +129,37 @@ impl Peers {
     pub(in crate::mailbox) fn restore_presence(&self, saved: Presence) {
         let mut routes = self.routes();
         let now = Instant::now();
+        let mut restored = false;
         for (id, seen, left) in saved.0 {
             if !left.is_zero() {
                 routes.lost.insert(id, (seen, now + left.min(GRACE)));
+                restored = true;
             }
+        }
+        if restored {
+            routes.wake_expiry.notify_one();
         }
     }
 }
 
 impl Mail {
     /// The engine waits here even with no peer traffic or subscribers.
-    /// Each new loss gets the same grace, so it cannot shorten an existing wait.
+    /// A restored run can have less grace left than the current wait.
     pub(crate) async fn expire_presence(&self) {
         loop {
             let (next, wake) = {
                 let routes = self.peers.routes();
                 let next = routes.lost.values().map(|(_, until)| *until).min();
-                (next, Arc::clone(&routes.first_loss))
+                (next, Arc::clone(&routes.wake_expiry))
             };
             let Some(next) = next else {
                 wake.notified().await;
                 continue;
             };
-            tokio::time::sleep_until(next).await;
+            tokio::select! {
+                () = wake.notified() => continue,
+                () = tokio::time::sleep_until(next) => {}
+            }
             let mut members = self.members();
             let now = Instant::now();
             let mut routes = self.peers.routes();
