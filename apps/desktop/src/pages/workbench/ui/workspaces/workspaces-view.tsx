@@ -248,6 +248,21 @@ function WorkspaceRows({
             >
               Open in new window
             </ContextMenuItem>
+            {menu.sharing === 'shared' && list.hide && (
+              <ContextMenuItem onClick={() => run(list.hide!, menu)}>
+                Hide from other devices
+              </ContextMenuItem>
+            )}
+            {menu.sharing === 'hidden' && list.show && (
+              <ContextMenuItem onClick={() => run(list.show!, menu)}>
+                Show to other devices
+              </ContextMenuItem>
+            )}
+            {menu.sharing === 'notShared' && list.share && (
+              <ContextMenuItem onClick={() => run(list.share!, menu)}>
+                Share with other devices
+              </ContextMenuItem>
+            )}
             <ContextMenuItem
               disabled={blocked !== undefined}
               onClick={() => run(list.forget, menu)}

@@ -103,6 +103,7 @@ export function sampleWorkspaceList(): WorkspaceList {
           terminals: 2,
           drafts: 0,
           window: 'this',
+          sharing: 'shared',
         },
         {
           key: '~/code/atlas-api',
@@ -111,6 +112,7 @@ export function sampleWorkspaceList(): WorkspaceList {
           file: false,
           terminals: 1,
           drafts: 1,
+          sharing: 'shared',
         },
         {
           key: '~/code/atlas-web',
@@ -119,6 +121,7 @@ export function sampleWorkspaceList(): WorkspaceList {
           file: false,
           terminals: 0,
           window: 'other',
+          sharing: 'notShared',
         },
         {
           key: '~/code/notes',
@@ -127,6 +130,7 @@ export function sampleWorkspaceList(): WorkspaceList {
           file: false,
           terminals: 0,
           drafts: 0,
+          sharing: 'hidden',
         },
       ],
     },
@@ -175,6 +179,9 @@ export function sampleWorkspaceList(): WorkspaceList {
     switchTo: record('switch'),
     openInWindow: record('window'),
     forget: record('forget'),
+    hide: record('hide'),
+    show: record('show'),
+    share: record('share'),
   }
 }
 

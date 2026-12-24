@@ -12,6 +12,7 @@ import { draftWarning, errorText } from '@/shared/lib'
 import { Button, DialogDescription, IconButton, Input } from '@/shared/ui'
 import { CloseGuardContext } from '../../model/close-guard'
 import { AccessSettings } from './access-settings'
+import { SharingSettings } from './sharing-settings'
 import { EngineDialog } from './engine-dialog'
 import { Grants, PermissionNames } from './pairing'
 import { AddEngine, type Method } from './add-engine'
@@ -303,6 +304,11 @@ export function EngineSettings({
             )
           )}
         </section>
+      )}
+      {!receiving && source.sharing && (
+        <div className="border-b border-hairline pb-3">
+          <SharingSettings sharing={source.sharing} disabled={busy} />
+        </div>
       )}
       {!receiving && current && !enabled && (
         <p role="status" className="text-xs">

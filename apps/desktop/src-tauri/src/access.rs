@@ -103,6 +103,36 @@ pub async fn local_access(app: AppHandle, action: Action) -> Result<access::Stat
     Ok(state)
 }
 
+/// Reads or changes what the local engine shares with the other devices
+/// (`docs/architecture/peers.md`, "Shared workspaces"). Each window hears of
+/// a change.
+#[tauri::command]
+pub async fn local_sharing(
+    app: AppHandle,
+    action: access::SharingAction,
+) -> Result<access::SharingState, String> {
+    let reading = matches!(action, access::SharingAction::ReadSharing);
+    let engine = app.state::<super::EngineState>();
+    let router = engine
+        .inner()
+        .as_ref()
+        .map_err(|error| error.message.clone())?;
+    // The hello starts the local engine when it does not run.
+    router
+        .request(Request::Hello(Hello {
+            protocol: PROTOCOL_VERSION,
+        }))
+        .await
+        .map_err(|e| e.message)?;
+    let state = access::sharing(&Endpoint::of_user()?, action).await?;
+    if !reading {
+        for label in app.windows().keys() {
+            let _ = app.emit_to(label.as_str(), "sharing-changed", ());
+        }
+    }
+    Ok(state)
+}
+
 #[derive(Deserialize)]
 pub struct Target {
     name: String,

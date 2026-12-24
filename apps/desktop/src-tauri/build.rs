@@ -144,6 +144,7 @@ fn main() {
             "check_mail_plugin",
             "read_agent_instruction",
             "local_access",
+            "local_sharing",
             "pair_device",
             "pairing_decision",
             "add_engine",

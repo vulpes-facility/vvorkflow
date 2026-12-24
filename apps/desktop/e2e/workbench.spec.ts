@@ -610,3 +610,50 @@ test('a deep branch that opens again shows at once, without an error', async ({
   await expect(page.getByRole('treeitem', { name: 'leaf.txt' })).toBeVisible()
   expect(errors).toEqual([])
 })
+
+// The menu of a workspace of the local engine hides it from the other
+// devices, shows it again, or shares it (docs/architecture/peers.md,
+// "Shared workspaces").
+test('the Workspaces view hides, shows and shares a workspace of this computer', async ({
+  page,
+}) => {
+  await page.goto(
+    '/iframe.html?id=screens-workbench--workspace-switch&viewMode=story&globals=a11y.manual:!true',
+  )
+  await page.getByRole('tab', { name: 'Workspaces' }).click()
+  const local = page.getByRole('listbox', { name: 'Local engine' })
+  const row = (name: string) =>
+    local.getByRole('option', { name: new RegExp(`^${name}`) })
+  await expect(row('notes')).toContainText('hidden from other devices')
+  await row('atlas-api').click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Hide from other devices' }).click()
+  await row('notes').click({ button: 'right' })
+  await expect(
+    page.getByRole('menuitem', { name: 'Hide from other devices' }),
+  ).toHaveCount(0)
+  await page.getByRole('menuitem', { name: 'Show to other devices' }).click()
+  await row('atlas-web').click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Share with other devices' }).click()
+  // A workspace of a remote engine has no such item.
+  await page
+    .getByRole('listbox', { name: 'Build box' })
+    .getByRole('option')
+    .click({ button: 'right' })
+  await expect(
+    page.getByRole('menuitem', { name: /other devices$/ }),
+  ).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        window.workspaceActions?.filter(([name]) =>
+          ['hide', 'show', 'share'].includes(name),
+        ),
+      ),
+    )
+    .toEqual([
+      ['hide', null, '~/code/atlas-api'],
+      ['show', null, '~/code/notes'],
+      ['share', null, '~/code/atlas-web'],
+    ])
+})
