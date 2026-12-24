@@ -82,7 +82,7 @@ fn run(_failure: &mut ExitCode) -> Result<(), String> {
         println!("Trust file: {}", Device::trust_path()?.display());
         return Ok(());
     }
-    if let Some(group @ ("remote" | "devices" | "pair")) =
+    if let Some(group @ ("remote" | "devices" | "pair" | "workspaces")) =
         command.as_deref().and_then(|s| s.to_str())
     {
         return tokio::runtime::Builder::new_current_thread()
