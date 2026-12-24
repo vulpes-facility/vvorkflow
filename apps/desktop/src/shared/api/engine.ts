@@ -8,7 +8,7 @@ import { errorText } from '../lib/error-text'
 const types = protocol.shape
 
 /** The protocol version of this client, which `hello` sends to the engine. */
-export const PROTOCOL_VERSION = 18
+export const PROTOCOL_VERSION = 19
 
 /**
  * The params and the value of each method of the engine. The generator types
@@ -108,6 +108,7 @@ export const methods = {
     params: types.resolve_entry,
     result: types.resolved_entry,
   },
+  'entry.locate': { params: types.locate_entry, result: types.located },
   'worktree.watch': { params: types.worktree_ref, result: types.done },
   'worktree.unwatch': { params: types.worktree_ref, result: types.done },
   'search.files': { params: types.search_files, result: types.file_matches },
@@ -139,6 +140,7 @@ export type Welcome = z.infer<typeof welcomeSchema>
 export type Project = z.infer<typeof types.project>
 export type Repository = z.infer<typeof types.repository>
 export type DirectoryEntry = z.infer<typeof types.directory_entry>
+export type Location = z.infer<typeof types.located>['located']
 export type ChangedPath = z.infer<typeof types.changed_path>
 export type FileText = z.infer<typeof types.file_text>
 export type EngineErrorCode = z.infer<typeof types.engine_error>['code']
@@ -481,6 +483,21 @@ export function createProject(name: string): Promise<Project> {
  */
 export function openFolder(path: string): Promise<Repository> {
   return request('folder.open', { path })
+}
+
+/**
+ * Finds where a path that a terminal names is, on the computer of the engine
+ * (docs/architecture/terminals.md, "Links"): an entry of one of `worktrees`,
+ * the worktrees that the client knows, a file outside them by an opaque
+ * token, or no link. The engine expands `~/` and `~\` itself, and its answer
+ * never holds the absolute path. Since protocol 19.
+ */
+export async function locateEntry(
+  path: string,
+  worktrees: readonly string[],
+): Promise<Location> {
+  return (await request('entry.locate', { path, worktrees: [...worktrees] }))
+    .located
 }
 
 /**
@@ -1022,14 +1039,22 @@ export function createSession(
  * `.vvorkflow-workspace`, or a folder, which is a workspace of one project.
  * The engine makes it the first of its recent workspaces.
  *
+ * `approve` tells that the user asked for this open, so that the engine on
+ * this computer shares the workspace with the devices that reach it; the
+ * restore of the last workspace leaves it out, and a remote engine ignores
+ * it.
+ *
  * @returns The workspace with its projects, its settings, and the state of
  *   its tabs. Throws `invalidArgument` for a path that is not a workspace
  *   file or a folder, `notFound` for a path that does not exist, and
- *   `permissionDenied` for a remote engine and a path outside its projects
- *   root.
+ *   `permissionDenied` for a remote engine and a workspace that its owner
+ *   did not share.
  */
-export function openWorkspace(path: string): Promise<Workspace> {
-  return request('workspace.open', { path })
+export function openWorkspace(
+  path: string,
+  approve = false,
+): Promise<Workspace> {
+  return request('workspace.open', approve ? { path, approve } : { path })
 }
 
 export function watchWorkspace(path: string): Promise<Workspace> {

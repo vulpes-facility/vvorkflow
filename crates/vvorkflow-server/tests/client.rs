@@ -932,6 +932,7 @@ async fn a_direct_device_reads_its_workspace_state_after_it_reconnects() {
     };
     let open = || {
         Request::OpenWorkspace(OpenWorkspace {
+            approve: None,
             path: place.root.join("demo").display().to_string(),
             watch: None,
         })

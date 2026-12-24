@@ -223,11 +223,16 @@ export function useEngineWorkspace(
 
   useEffect(() => () => switcher.close(), [switcher])
 
+  /**
+   * Opens a workspace. Each open that the user asks for shares it with the
+   * devices that reach the engine of this computer; the restore of the last
+   * workspace passes `restore`, which shares nothing.
+   */
   const openPath = useCallback(
-    async (path: string) => {
+    async (path: string, restore = false) => {
       const request = switcher.next()
       await Promise.resolve()
-        .then(() => openWorkspace(path))
+        .then(() => openWorkspace(path, !restore))
         .then((next) => switcher.show(next, false, request))
         .catch((thrown: unknown) => {
           if (switcher.isCurrent(request))
@@ -247,7 +252,7 @@ export function useEngineWorkspace(
       return listRecentWorkspaces().then(
         ([last]) => {
           const path = last?.file ?? last?.key
-          if (path && wanted()) return openPath(path)
+          if (path && wanted()) return openPath(path, true)
         },
         (thrown: unknown) => {
           if (wanted())

@@ -192,6 +192,9 @@ async fn run_host(
         &mut direct,
     )
     .await?;
+    // An earlier engine served until this one took over, and may have
+    // changed what this computer shares since this engine read it.
+    refresh_sharing(&engine).await;
     if !manager.secondary() {
         let key = manager.profile.as_ref().map(|p| p.key.as_str());
         if manager.cold
@@ -242,6 +245,23 @@ async fn run_host(
             wake.notify_one();
         }));
     }
+    // A contraction of what the engine shares ends each remote connection.
+    let contracted = Arc::new(watch::channel(0_u64).0);
+    {
+        let contracted = Arc::clone(&contracted);
+        engine.on_sharing_contracted(move || contracted.send_modify(|count| *count += 1));
+    }
+    // A check that finds a shared entry that changed makes the policy again
+    // at once, on a blocking thread: the check may hold the lock of it.
+    {
+        let weak = Arc::downgrade(&engine);
+        let runtime = tokio::runtime::Handle::current();
+        engine.on_sharing_stale(move || {
+            if let Some(engine) = weak.upgrade() {
+                runtime.spawn_blocking(move || engine.refresh_sharing());
+            }
+        });
+    }
     // The private files of the agent tools are beside `listener.json`, so an
     // isolated endpoint keeps its own copy.
     let beside = |name: &str| settings.as_ref().map(|path| path.with_file_name(name));
@@ -268,6 +288,7 @@ async fn run_host(
                 .with_history(endpoint),
         ),
         engine,
+        contracted,
         workers: Arc::new(Semaphore::new(limits.workers)),
         places: connection::Places::new(&limits),
         hello: limits.hello,
@@ -318,6 +339,7 @@ async fn run_host(
             () = manager.retry_due(), if listener.is_some() => {
                 let work = manager.restore(&mut direct);
                 accepting(work, &mut listener, &remote, &clients, &shared).await;
+                refresh_sharing(&shared.engine).await;
                 manager.sync(&direct, &shared.mail);
             }
             Some(cmd) = commands.recv(), if listener.is_some() => {
@@ -359,6 +381,13 @@ async fn run_host(
             }
         }
     }
+}
+
+/// Makes the sharing policy of the engine again from the files of the
+/// state, on a blocking thread.
+async fn refresh_sharing(engine: &Arc<Engine>) {
+    let engine = Arc::clone(engine);
+    let _ = tokio::task::spawn_blocking(move || engine.refresh_sharing()).await;
 }
 
 /// Takes the lock of the endpoint, as [`Endpoint::lock`] does. A reader

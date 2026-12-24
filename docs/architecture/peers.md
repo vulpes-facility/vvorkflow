@@ -31,11 +31,73 @@ app core ──WebSocket──► 127.0.0.1:7878 ══secure forwarding══�
    No app request, including `hello` or `shutdown`, can run before the check.\
    The separate [Pager path](mail.md#pager-between-engines) uses mutual authentication and accepts no app requests.
 4. A remote client has the limits of a local client ([Engine process](engine.md#engine-process), rule 7), and the pools of the clients and of the mail connections are for all listeners.
-5. A remote client can open and reach only the folders in the projects root, also after a symbolic link (`permissionDenied`).\
-   For a path outside the projects root, also through a symbolic link, the answer is the same whether or not the path exists.\
-   The engine tells that a path is missing only when the part of it that exists is in the projects root.\
+5. A remote client can open and reach only the projects root and the projects of the [shared workspaces](#shared-workspaces), also after a symbolic link (`permissionDenied`).\
+   For a path out of that reach, also through a symbolic link, the answer is the same whether or not the path exists.\
+   The engine tells that a path is missing only when the part of it that exists is in the reach.\
    A local client can open each folder of its computer, as in VS Code.
 6. With remote access on, the engine does not stop when no client is connected, because no app can start an engine on another machine: only `shutdown` stops it.
+
+### Shared workspaces
+
+The owner decides which workspaces the other devices see, and which projects outside the projects root they reach.
+
+1. A remote client can name a workspace in `workspace.open`, `workspace.write`, `workspace.saveState`, `workspace.forget` and `ide.watch` only when the workspace is visible: the owner did not hide it, and its key is in the projects root or the owner shared it.\
+   `workspace.recent` lists only the visible workspaces.\
+   A workspace that the client cannot name, a path out of the reach, a folder that is not open out of the reach and a path that does not exist give one answer (`permissionDenied`).\
+   The engine decides that answer from the text of the path before it looks up an entry or a link: a hidden key matches in any letter case and with or without the `\\?\` prefix of Windows, and the engine looks up a path only when its text is in the projects root, out of its private folder, or in a shared project, or when it is the key of a shared workspace.\
+   The same holds for the file of a `workspace.write` and for each project that a workspace file lists: a project whose text is out of the reach is left out of the remote list with no lookup, also when a link would lead into the reach, and the list then has no version.\
+   `notFound` comes only for a path in the reach.
+2. The owner shares a workspace on the computer of the engine.\
+   For each open that the user asks for, the desktop app sends `approve` with `workspace.open`, and the engine then keeps an approval of the workspace with the projects outside the projects root that it shows then.\
+   The read of the workspace, its approval and its place in the recent workspaces happen under one hold of the lock of the changes, and the approval takes the identity of the file that this read read: a file that changes during the open gives `conflict`.\
+   The restore of the last workspace at the start of the app sends no `approve`, so recency alone never shares a workspace.\
+   The engine ignores `approve` from a remote client.
+3. A workspace in the projects root is visible with no approval, but its projects outside the projects root are in the reach only with an approval, as for a workspace outside the root.
+4. The engine keeps the approvals in `.vvorkflow/state/shared.json` of the projects root.\
+   For each one, it keeps the identity of the file or folder of the workspace, and each of its projects outside the projects root with the identity of its folder.\
+   The identity of a folder is its volume and its file index, and the identity of a file also has its size and the time of its last change.\
+   So a workspace file that another program changes or replaces is no longer shared, and a project folder that another folder replaces at the same path leaves the reach while the workspace stays shared, until the owner opens the workspace again.
+5. The reach of a remote client is the projects root, except its private folder `.vvorkflow`, and the approved projects of the visible workspaces.\
+   Hiding hides the workspace, not the files: a folder of the projects root stays in the reach when the owner hides its workspace.\
+   A workspace file outside the reach is usable only through the requests of rule 1, and its watch reports only that file, never its folder.\
+   A shared folder that holds the projects root keeps the private folder of the root out of each request, also through a link, and refuses a copy, a move or a delete of a folder that holds it.
+6. A remote `workspace.write` can list only projects in the reach, and it never adds an approved project: the engine keeps only the approved projects that the file still lists.\
+   Under the lock of the changes, just before the write lands, the engine reads the hidden list, the approvals and the recent workspaces again, and refuses the write when the workspace is no longer visible.\
+   A write of a client on the computer of the engine approves what the owner wrote.\
+   A new workspace file of a remote client goes only in the projects root.
+7. A workspace stops being shared when the owner forgets it, when it leaves the recent workspaces, when its file or folder changes as rule 4 says, or when the owner hides it.\
+   A forget and an eviction remove the approval first, and then the recent workspace, under one hold of the lock of the changes.\
+   The policy shares only a workspace that is in both files, and the engine removes each approval of a workspace that is not recent when it makes the policy, also at its start.\
+   A file of the state that cannot be read shares nothing outside the projects root, and the next change of the approvals starts from an empty list.
+8. The engine process gives the engine the list of the hidden workspaces.\
+   A list that cannot be read hides each workspace, also each one in the projects root.\
+   The requests and the policy compare a key with the list in one way, so a hidden key in another letter case also takes the projects of its workspace out of the reach.
+9. The engine keeps one immutable policy with its generation, and replaces it under the lock of the changes.\
+   A policy that reaches less than the one before it is a contraction, and has the next generation.\
+   After a contraction, the engine process ends each remote connection, as the removal of a grant does.
+10. The engine process admits each remote connection once, under the generation of the policy then, after it subscribes to the contractions.\
+    Each request of the connection runs under that admission, also on the threads that a search, a watch and a forget use.\
+    A remote write fails at its commit under the lock of the changes when a contraction came after its admission (`permissionDenied`), so such a write lands before the contraction, and then its connection ends, or it never lands.\
+    Each remote change, also `project.create`, checks the admission under the lock before it changes anything, because a check after it cannot undo it.\
+    A remote request that a contraction came during gives `permissionDenied` in place of its answer, a remote watch that a contraction came during does not stay, and the connection delivers no answer, page or event after a contraction.\
+    A watch that a worker registers after the end of its connection never comes.
+11. A check that finds a shared entry that changed makes the policy again at once, on another thread.\
+    An engine that takes over from an earlier engine on the same computer makes its policy again after the claim, because the earlier engine served until then.
+12. The engine refuses each shared project and workspace file that is not on a volume of its computer, each entry that a remote request opens in a root, and the folder of each entry that a remote request makes, moves or reads, and a probe that fails is a refusal.\
+    For a remote request, it also checks each folder that `folder.open` opens before git reads it, each workspace file and folder that `workspace.open` reads, and the folder of a workspace file before `workspace.write` makes anything in it.\
+    It checks the folder of a new entry again under the lock of the changes, because a folder can change in between.\
+    So a mount in a root that leads to another volume is refused at each child that a remote request opens.\
+    On Windows, the path MUST have a drive letter, and its volume, also a volume in a folder, MUST be a removable, fixed, CD-ROM or RAM drive (`GetVolumePathNameW` and `GetDriveTypeW`); an open entry is checked by the final path of its handle (`GetFinalPathNameByHandleW`).\
+    So a share (`\\server\share`), a mapped network drive, a device (`\\.\`) and a volume with no letter are refused.\
+    On macOS, the volume of an open entry MUST have `MNT_LOCAL` (`fstatfs`).\
+    On Linux, the file system of an open entry MUST NOT be NFS, CIFS, SMB, SMB2, 9p (also the host drives of WSL), Ceph or AFS (`fstatfs`).\
+    Known limit: on Linux, FUSE cannot tell a network file system such as sshfs or rclone from a local one, so the engine allows FUSE.\
+    The engine does not check the volume of the projects root, which the owner chose.
+
+Status: testing.\
+The engine tests in `crates/vvorkflow-engine/tests/sharing.rs` cover the rules above with real folders, also a write, a read and a handover that a contraction comes during, past their admission.\
+The unit tests in `crates/vvorkflow-engine/src/sharing.rs` cover the commit after a contraction, a watch that a contraction comes during, the spellings of a hidden key and the Windows volumes, and the unit test in `crates/vvorkflow-server/src/connection.rs` covers a watch that a worker registers while its connection ends.\
+Not done yet: the store of the hidden workspaces with its Settings and menus, an explicit **Share** action, the CLI, and the volume probes of macOS and Linux, which plug into the same check: until then each volume counts as local there.
 
 ### Local administration
 
