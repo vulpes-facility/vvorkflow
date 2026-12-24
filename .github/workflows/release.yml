@@ -16,6 +16,9 @@ concurrency:
 
 env:
   TURBO_TELEMETRY_DISABLED: "1"
+  # Each package carries its third-party notices, so a build without them
+  # fails (docs/conventions/release.md, "Third-party notices").
+  VVORKFLOW_NOTICES: required
 
 jobs:
   release-please:
@@ -67,6 +70,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - run: pnpm install --frozen-lockfile
+      - run: node third-party/notices.mjs install
 
       - name: Check the engine version before publishing the packages
         shell: bash
@@ -193,6 +197,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - run: pnpm install --frozen-lockfile
+      - run: node third-party/notices.mjs install
 
       - name: Write the keystore
         env:

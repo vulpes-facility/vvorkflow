@@ -13,7 +13,7 @@ CHANGELOG = "CHANGELOG.md"
 VERSION_FILES = {APP, MANIFEST, CHANGELOG}
 # The branch of the release pull request of release-please.
 RELEASE_PLEASE = "release-please--branches--main--components--vvorkflow"
-JOBS = {"plan", "checks", "video", "app", "app-windows", "app-macos",
+JOBS = {"plan", "checks", "notices", "video", "app", "app-windows", "app-macos",
         "engine (ubuntu-24.04)", "engine (ubuntu-24.04-arm)",
         "crates (macos-15)", "crates (windows-2025)", "screens", "android"}
 DESKTOP = "apps/desktop/"
@@ -44,10 +44,11 @@ ANDROID = [
     ".github/workflows/ci.yml", ".github/actions/android/**", ".github/scripts/ci_plan.py",
 ]
 
-# The unit template and the embedded plugin are in the server crate.
+# The unit template and the embedded plugin are in the server crate, and the
+# license of each package carries the notices of `third-party/`.
 ENGINE = [
     "apps/desktop/src-tauri/tauri.bundle.json",
-    "crates/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml",
+    "crates/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "third-party/**",
     ".github/actions/engine/**", ".github/workflows/ci.yml",
     *(f".github/scripts/{name}" for name in (
         "ci_plan.py", "engine_packages.py", "test_engine_packages.py",

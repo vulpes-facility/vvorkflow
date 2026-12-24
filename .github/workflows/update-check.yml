@@ -87,8 +87,12 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - run: pnpm install --frozen-lockfile
+      - run: node third-party/notices.mjs install
 
+      # The bundle carries the third-party notices, as a release does.
       - name: Build the installer of this commit
+        env:
+          VVORKFLOW_NOTICES: required
         run: pnpm --filter @vvorkflow/desktop tauri build --config src-tauri/tauri.bundle.json --bundles nsis
 
       - name: Run the installer over the app of the latest release while its engine runs

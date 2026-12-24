@@ -147,6 +147,39 @@ jobs:
               -- --exact --nocapture
           '
 
+  # The third-party notices of each product and target, and the license gate
+  # that refuses a crate outside third-party/about.toml
+  # (docs/conventions/release.md, "Third-party notices").
+  notices:
+    needs: plan
+    if: contains(fromJSON('["full","changed","native"]'), needs.plan.outputs.mode)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Install the Rust toolchain of rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - run: pnpm install --frozen-lockfile
+      - run: node third-party/notices.mjs install
+
+      # Each web build writes the notices of its packages, and fails on a
+      # license outside the list.
+      - name: Build the web bundles of the desktop app and of Android
+        working-directory: apps/desktop
+        run: |
+          pnpm exec vite build
+          pnpm exec vite build --mode android --outDir dist-android
+
+      - run: node third-party/notices.mjs check
+
   # A video of more than one part of 1 MiB, for the media tests of the real
   # app on each system.
   video:
