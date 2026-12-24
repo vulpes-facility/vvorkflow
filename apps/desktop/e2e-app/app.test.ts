@@ -1032,7 +1032,8 @@ function engineCpu(): number {
       [
         '-NoProfile',
         '-Command',
-        `(Get-Process -Id ${ids.join(',')} -ErrorAction SilentlyContinue | Measure-Object -Property TotalProcessorTime -Sum).Sum.TotalMilliseconds`,
+        // Measure-Object cannot add TimeSpan values, so add milliseconds.
+        `(Get-Process -Id ${ids.join(',')} -ErrorAction SilentlyContinue | ForEach-Object { $_.TotalProcessorTime.TotalMilliseconds } | Measure-Object -Sum).Sum`,
       ],
       { encoding: 'utf8' },
     )
