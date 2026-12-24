@@ -26,6 +26,7 @@ const screens = [
   'screens-android--computers',
   'screens-android--computers-forget',
   'screens-android--computers-update',
+  'screens-android--computers-licenses',
   'screens-android--computers-old-app',
   'screens-android--workspaces',
   'screens-android--files',
@@ -43,6 +44,7 @@ const screens = [
   'screens-android--computers-landscape',
   'screens-android--computers-forget-landscape',
   'screens-android--computers-update-landscape',
+  'screens-android--computers-licenses-landscape',
   'screens-android--workspaces-landscape',
   'screens-android--files-landscape',
   'screens-android--open-copy-landscape',
@@ -135,6 +137,10 @@ const screens = [
   'screens-workbench--about',
   'screens-workbench--about-light',
   'screens-workbench--about-reflow-320',
+  'screens-workbench--third-party-licenses',
+  'screens-workbench--third-party-licenses-light',
+  'screens-workbench--third-party-licenses-reflow-320',
+  'screens-workbench--third-party-licenses-dev-build',
   'screens-workbench--close-terminal',
   'screens-workbench--close-terminal-light',
   'screens-workbench--close-terminal-reflow-320',
@@ -238,6 +244,7 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-android--computers': { width: 390, height: 844 },
   'screens-android--computers-forget': { width: 320, height: 640 },
   'screens-android--computers-update': { width: 320, height: 640 },
+  'screens-android--computers-licenses': { width: 320, height: 640 },
   'screens-android--computers-old-app': { width: 320, height: 640 },
   'screens-android--workspaces': { width: 390, height: 844 },
   'screens-android--open-copy': { width: 390, height: 844 },
@@ -257,6 +264,7 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-android--computers-landscape': { width: 844, height: 390 },
   'screens-android--computers-forget-landscape': { width: 640, height: 320 },
   'screens-android--computers-update-landscape': { width: 640, height: 320 },
+  'screens-android--computers-licenses-landscape': { width: 640, height: 320 },
   'screens-android--workspaces-landscape': { width: 844, height: 390 },
   'screens-android--files-landscape': { width: 844, height: 390 },
   'screens-android--quick-open-landscape': { width: 844, height: 390 },
@@ -296,6 +304,10 @@ const viewports: Record<string, { width: number; height: number }> = {
     height: 640,
   },
   'screens-workbench--about-reflow-320': { width: 320, height: 640 },
+  'screens-workbench--third-party-licenses-reflow-320': {
+    width: 320,
+    height: 640,
+  },
   'screens-workbench--close-terminal-reflow-320': { width: 320, height: 640 },
   'screens-workbench--close-terminal-light-reflow-320': {
     width: 320,
@@ -359,6 +371,7 @@ for (const id of screens) {
           'This also deletes 3 unsaved drafts that this device keeps for this PC.',
         'computers-update': 'Update available',
         'computers-old-app': 'Update this app',
+        'computers-licenses': 'Third-party licenses',
         workspaces: 'Workspaces',
         files: 'README.md',
         'open-copy': 'Open copy',
@@ -388,6 +401,14 @@ for (const id of screens) {
       }
       if (screen === 'terminal')
         await page.locator('.xterm-screen').first().waitFor()
+      if (screen === 'computers-licenses') {
+        await page.getByRole('region', { name: 'License texts' }).waitFor()
+        await page.evaluate(() =>
+          Promise.allSettled(
+            document.getAnimations().map((animation) => animation.finished),
+          ),
+        )
+      }
       // The screen fits the window in portrait and in landscape: the page
       // does not scroll, each control outside a scroll area is in the window,
       // and the editor and the terminal keep three lines or more in view.
@@ -752,11 +773,23 @@ for (const id of screens) {
         await page.getByText('Workspace and project profiles').click()
       }
     }
-    if (id.startsWith('screens-workbench--about')) {
+    if (
+      id.startsWith('screens-workbench--about') ||
+      id.startsWith('screens-workbench--third-party-licenses')
+    ) {
       await page.locator('body').press('F1')
       await page.getByRole('combobox', { name: 'Command' }).fill('About')
       await page.keyboard.press('Enter')
-      await page.getByRole('dialog', { name: 'About vvorkflow' }).waitFor()
+      const about = page.getByRole('dialog', { name: 'About vvorkflow' })
+      await about.waitFor()
+      if (id.startsWith('screens-workbench--third-party-licenses')) {
+        await about
+          .getByRole('button', { name: 'Third-party licenses' })
+          .click()
+        await page
+          .getByRole('dialog', { name: 'Third-party licenses' })
+          .waitFor()
+      }
       await page.evaluate(() =>
         Promise.allSettled(
           document.getAnimations().map((animation) => animation.finished),

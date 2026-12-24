@@ -70,6 +70,8 @@ export interface WorkbenchPageProps {
    * About vvorkflow shows them.
    */
   about?: () => Promise<import('../model/about').AppAbout>
+  /** The third-party notices of the build, which About opens, or `null` for none. */
+  notices?: () => Promise<string | null>
   status?: { start?: StatusItem[]; end?: StatusItem[] }
   /** The open repositories of the Explorer. Without them, the view shows its empty state. */
   repositories?: ExplorerRepository[]

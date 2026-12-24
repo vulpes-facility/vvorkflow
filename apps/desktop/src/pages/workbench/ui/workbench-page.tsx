@@ -2076,6 +2076,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                           setAboutOpen({ ...aboutOpen, open: false })
                         }
                         read={about}
+                        notices={props.notices}
                         engine={
                           props.engineProtocol === undefined
                             ? undefined

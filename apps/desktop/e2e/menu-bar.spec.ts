@@ -268,6 +268,56 @@ async function openAbout(page: Page) {
   await page.keyboard.press('Enter')
 }
 
+test('Third-party licenses opens over About, scrolls by keyboard, and Escape gives the focus back to its button', async ({
+  page,
+}) => {
+  await page.goto(
+    '/iframe.html?id=screens-workbench--about&viewMode=story&globals=a11y.manual:!true',
+  )
+  await openAbout(page)
+  const about = page.getByRole('dialog', { name: 'About vvorkflow' })
+  await expect(about.getByRole('button', { name: 'OK' })).toBeFocused()
+  const button = about.getByRole('button', { name: 'Third-party licenses' })
+  await page.keyboard.press('Shift+Tab')
+  await page.keyboard.press('Shift+Tab')
+  await expect(button).toBeFocused()
+  await page.keyboard.press('Enter')
+
+  const licenses = page.getByRole('dialog', { name: 'Third-party licenses' })
+  await expect(licenses.getByRole('button', { name: 'Close' })).toBeFocused()
+  const text = licenses.getByRole('region', { name: 'License texts' })
+  await expect(text).toContainText('Third-party software in vvorkflow 0.18.0')
+  await page.keyboard.press('Shift+Tab')
+  await expect(text).toBeFocused()
+  await page.keyboard.press('PageDown')
+  await expect
+    .poll(() => text.evaluate((box) => box.scrollTop))
+    .toBeGreaterThan(0)
+
+  await page.keyboard.press('Escape')
+  await expect(licenses).toBeHidden()
+  await expect(about).toBeVisible()
+  await expect(button).toBeFocused()
+})
+
+test('a development build tells that it has no third-party notices', async ({
+  page,
+}) => {
+  await page.goto(
+    '/iframe.html?id=screens-workbench--third-party-licenses-dev-build&viewMode=story&globals=a11y.manual:!true',
+  )
+  await openAbout(page)
+  await page
+    .getByRole('dialog', { name: 'About vvorkflow' })
+    .getByRole('button', { name: 'Third-party licenses' })
+    .click()
+  const licenses = page.getByRole('dialog', { name: 'Third-party licenses' })
+  await expect(licenses.getByRole('status')).toHaveText(
+    /This development build has no third-party notices\./,
+  )
+  await expect(licenses.getByRole('region')).toHaveCount(0)
+})
+
 test('a Copy of About that the clipboard refuses after a copy shows its error, and no longer the copy before it', async ({
   page,
 }) => {

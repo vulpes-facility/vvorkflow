@@ -8,6 +8,7 @@ import {
 } from 'react'
 import {
   aboutApp,
+  thirdPartyNotices,
   agentHome,
   gitSource,
   listAgents,
@@ -196,6 +197,7 @@ export function Workbench({ platform, windowControls }: WorkbenchProps) {
       engineVersion={engineVersion}
       engineProtocol={engineProtocol}
       about={isTauri() ? aboutApp : undefined}
+      notices={isTauri() ? thirdPartyNotices : undefined}
       onOpenProject={(project) => openPath(project.id)}
       onCreateProject={
         createProject &&

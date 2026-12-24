@@ -407,7 +407,9 @@
       "sources": [
         "src/pages/workbench/ui/about/**",
         "src/pages/workbench/model/about.ts",
-        "fixtures/about.ts"
+        "src/shared/licenses/**",
+        "fixtures/about.ts",
+        "fixtures/third-party-notices.ts"
       ],
       "specs": ["e2e/menu-bar.spec.ts"]
     },

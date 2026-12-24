@@ -3,6 +3,7 @@ import { clearMocks, mockIPC } from '@tauri-apps/api/mocks'
 import { typeScriptFile, typeScriptOriginal } from './editor'
 import type { TerminalSession } from '../src/shared/api'
 import { terminals } from './terminals'
+import { sampleNoticesText } from './third-party-notices'
 
 const markdownFile = [
   '# Atlas API',
@@ -344,6 +345,8 @@ export function phoneIPC(
       return welcome
     }
     if (command === 'check_release') return check
+    if (command === 'plugin:app|version') return '0.16.0'
+    if (command === 'third_party_notices') return sampleNoticesText
     if (command === 'open_release_page') {
       link.opened.push((args as { tag?: string }).tag ?? null)
       return null

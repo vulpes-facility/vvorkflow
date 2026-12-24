@@ -1,0 +1,65 @@
+/** The MIT License text of a sample package, with its copyright line. */
+const mit = (holder: string) => `MIT License
+
+Copyright (c) ${holder}
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+`
+
+const packages = [
+  ['@base-ui/react 1.9.0', 'MIT', '2025 Base UI contributors'],
+  [
+    '@codemirror/view 6.39.1',
+    'MIT',
+    '2018-2021 by Marijn Haverbeke and others',
+  ],
+  ['@tanstack/react-query 5.90.12', 'MIT', '2021-present Tanner Linsley'],
+  ['@xterm/xterm 6.0.0', 'MIT', '2017-2019, The xterm.js authors'],
+  ['react 19.3.1', 'MIT', 'Meta Platforms, Inc. and affiliates.'],
+  ['zod 4.1.13', 'MIT', '2025 Colin McDonnell'],
+]
+
+/**
+ * A short sample of the notices of a release, in the format of
+ * `third-party/notices.mjs`, long enough to scroll.
+ */
+export const sampleNoticesText = [
+  'Third-party software in vvorkflow 0.18.0, desktop app, with its engine',
+  '',
+  'vvorkflow is under the MIT License. This file lists the third-party',
+  'software that this product includes, with the license of each.',
+  '',
+  '='.repeat(80),
+  'Web interface',
+  '='.repeat(80),
+  '',
+  ...packages.flatMap(([name, license, holder]) => [
+    '-'.repeat(80),
+    name,
+    `License: ${license}`,
+    '',
+    mit(holder),
+  ]),
+].join('\n')
+
+/** The reader of a release build. */
+export const sampleNotices = async (): Promise<string | null> =>
+  sampleNoticesText
+/** The reader of a development build, which has no notices. */
+export const noNotices = async (): Promise<string | null> => null

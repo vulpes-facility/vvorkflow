@@ -15,6 +15,7 @@ import {
 } from '../api/computers'
 import { useSystemBack } from '../model/back'
 import { Failure, IconAction, Note, Row } from './controls'
+import { AboutRow } from './about-row'
 import { UpdateNotice } from './update-notice'
 
 const queryKey = ['computers']
@@ -297,6 +298,7 @@ export function Computers({
           </section>
         )}
         <UpdateNotice failure={error} />
+        <AboutRow />
       </div>
     </main>
   )
