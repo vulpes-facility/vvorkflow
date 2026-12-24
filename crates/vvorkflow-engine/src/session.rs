@@ -146,6 +146,34 @@ pub struct Launch {
     pub env: Vec<(String, Option<String>)>,
 }
 
+/// The opens of a pseudo terminal before its error goes to the caller.
+const PTY_OPENS: usize = 3;
+
+/// Opens a pseudo terminal. On macOS, two opens of `/dev/ptmx` at once can
+/// pick the same minor number, and the kernel tries the losing open again.
+/// After ten such tries, it returns its internal `EREDRIVEOPEN` (-6) to the
+/// caller, and the open fails with "Unknown error: -6" while other terminals
+/// open. The condition passes, and a later open picks another number.
+fn open_pty(size: PtySize) -> Result<portable_pty::PtyPair, impl std::fmt::Display> {
+    let system = native_pty_system();
+    let mut opens = 1;
+    loop {
+        match system.openpty(size) {
+            Err(error) if cfg!(target_os = "macos") && opens < PTY_OPENS && redriven(&error) => {
+                opens += 1;
+            }
+            result => return result,
+        }
+    }
+}
+
+/// Whether an open of a pseudo terminal failed with `EREDRIVEOPEN`.
+/// portable-pty keeps the OS error only in the text of its error, as the
+/// `Debug` form of [`std::io::Error`].
+fn redriven(error: &impl std::fmt::Display) -> bool {
+    error.to_string().contains("code: -6,")
+}
+
 /// Admits a launch when fewer than `max` launched sessions, at most
 /// [`MAX_LAUNCHED`], run over this engine (`live`) and the earlier engines
 /// (`earlier`), and [`LAUNCH_GAP`] passed since the last accepted launch.
@@ -1166,14 +1194,13 @@ impl Sessions {
         // The folder of a session has the form of the folders of the engine,
         // so the hooks of agents compare it with no call to the file system.
         let folder = RealPath::resolve(folder).map_err(|error| failed(&error))?;
-        let pair = native_pty_system()
-            .openpty(PtySize {
-                rows,
-                cols: columns,
-                pixel_width: 0,
-                pixel_height: 0,
-            })
-            .map_err(|error| failed(&error))?;
+        let pair = open_pty(PtySize {
+            rows,
+            cols: columns,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .map_err(|error| failed(&error))?;
         let program = &profile.program;
         let mut command = CommandBuilder::new(program);
         command.args(&profile.arguments);
@@ -1393,6 +1420,22 @@ fn a_client_can_set_the_pixel_extent_without_changing_the_grid() {
     let legacy = size();
     assert_eq!((legacy.pixel_width, legacy.pixel_height), (0, 0));
     sessions.end_all();
+}
+
+// The error that the kernel of macOS returns when an open of /dev/ptmx lost
+// the race for a minor number ten times, as portable-pty reports it.
+#[test]
+fn only_a_redriven_open_of_a_pseudo_terminal_opens_again() {
+    let error = |code| {
+        format!(
+            "failed to openpty: {:?}",
+            std::io::Error::from_raw_os_error(code)
+        )
+    };
+    assert!(redriven(&error(-6)));
+    // ENXIO, out of pseudo terminals, and another negative code.
+    assert!(!redriven(&error(6)));
+    assert!(!redriven(&error(-60)));
 }
 
 // The launched sessions: at most the policy's count at once over this
