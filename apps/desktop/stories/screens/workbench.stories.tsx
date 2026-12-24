@@ -8,6 +8,7 @@ import {
 } from 'react'
 import { fn } from 'storybook/test'
 import { WorkbenchPage, type WorkspaceTabs } from '../../src/pages/workbench'
+import { CloseDialog } from '../../src/pages/workbench/ui/editor-area/close-dialog'
 import { MacTrafficLights } from '../../fixtures/mac-traffic-lights'
 import {
   expandedPaths,
@@ -47,6 +48,9 @@ import {
   twentyTerminals,
 } from '../../fixtures/terminals'
 import {
+  closeFile,
+  closeFiles,
+  closeTerminal,
   createProject,
   projects,
   refuseProject,
@@ -171,6 +175,40 @@ export const AboutLight: Story = {
   globals: { colorScheme: 'light' },
 }
 export const AboutReflow320: Story = { ...AboutLight }
+
+function closeStory(request: typeof closeTerminal | typeof closeFile): Story {
+  return {
+    render: (args) => (
+      <>
+        <SampleWorkbench {...args} />
+        <CloseDialog request={request} onDone={fn()} />
+      </>
+    ),
+  }
+}
+
+/** Initial focus on Cancel must keep the start of each long question visible. */
+export const CloseTerminal = closeStory(closeTerminal)
+export const CloseTerminalLight: Story = {
+  ...CloseTerminal,
+  globals: { colorScheme: 'light' },
+}
+export const CloseTerminalReflow320: Story = { ...CloseTerminal }
+export const CloseTerminalLightReflow320: Story = { ...CloseTerminalLight }
+export const CloseFile = closeStory(closeFile)
+export const CloseFileLight: Story = {
+  ...CloseFile,
+  globals: { colorScheme: 'light' },
+}
+export const CloseFileReflow320: Story = { ...CloseFile }
+export const CloseFileLightReflow320: Story = { ...CloseFileLight }
+export const CloseFiles = closeStory(closeFiles)
+export const CloseFilesLight: Story = {
+  ...CloseFiles,
+  globals: { colorScheme: 'light' },
+}
+export const CloseFilesReflow320: Story = { ...CloseFiles }
+export const CloseFilesLightReflow320: Story = { ...CloseFilesLight }
 
 /** The first start: an empty projects root, and no status. */
 export const FirstRun: Story = {
