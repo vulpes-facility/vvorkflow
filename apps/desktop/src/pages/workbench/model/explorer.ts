@@ -72,9 +72,13 @@ export interface ExplorerSource {
   listDirectory: (worktree: string, path: string) => Promise<DirectoryItem[]>
   /**
    * Finds where a path that starts with `~/` or `~\` is, by the rules of
-   * the engine computer (docs/architecture/terminals.md, "Links").
+   * the engine computer, among the worktrees that the client knows
+   * (docs/architecture/terminals.md, "Links").
    */
-  locateEntry?: (path: string) => Promise<import('@/shared/api').Location>
+  locateEntry?: (
+    path: string,
+    worktrees: readonly string[],
+  ) => Promise<import('@/shared/api').Location>
   replaceMatches?: import('./search').ReplaceMatches
   /**
    * The best files of the worktrees for the text of Quick Open, the best

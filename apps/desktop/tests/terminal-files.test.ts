@@ -163,7 +163,7 @@ describe('the file links of a terminal', () => {
 })
 
 // The engine finds a path in its home folder by the rules of its computer,
-// and an engine of an earlier version makes such a path no link.
+// among the worktrees of the workbench.
 describe('the home folder paths of a terminal', () => {
   const answers: Record<string, Location> = {
     '~/repo/src/a.rs': {
@@ -180,14 +180,18 @@ describe('the home folder paths of a terminal', () => {
     },
     '~/notes.md': { kind: 'loose', token: 't', name: 'notes.md' },
   }
-  const host = (locate?: (path: string) => Promise<Location>) => {
+  const worktrees = ['/home/me/repo', 'C:\\Users\\me\\repo']
+  const host = (
+    locate?: (path: string, known: readonly string[]) => Promise<Location>,
+    known: readonly string[] = worktrees,
+  ) => {
     const calls = {
       openFile: vi.fn(),
       showFolder: vi.fn(),
       refuse: vi.fn(),
     }
     const actions = terminalFileLinks({
-      worktrees: [],
+      worktrees: known,
       listDirectory: () => Promise.reject(new Error('not listed')),
       locate,
       ...calls,
@@ -229,13 +233,29 @@ describe('the home folder paths of a terminal', () => {
     })
   })
 
-  it('makes no link with an engine that cannot locate', async () => {
+  it('asks among the worktrees of the workbench, and links no other worktree', async () => {
+    const asked = vi.fn(engine)
+    const { actions, openFile, refuse } = host(asked, ['/home/me/repo'])
+    expect(await actions.check({ path: '~/repo/src/a.rs' }, '/tmp')).toBe(true)
+    expect(asked).toHaveBeenCalledWith('~/repo/src/a.rs', ['/home/me/repo'])
+    // An answer of a worktree that the workbench does not have is no link.
+    expect(await actions.check({ path: '~\\repo\\src' }, 'C:\\')).toBe(false)
+    actions.open({ path: '~\\repo\\src' }, 'C:\\')
+    await vi.waitFor(() =>
+      expect(refuse).toHaveBeenCalledWith(
+        '~\\repo\\src does not exist on the engine computer, or the engine does not share it.',
+      ),
+    )
+    expect(openFile).not.toHaveBeenCalled()
+  })
+
+  it('makes no link with no locate or with an error', async () => {
     expect(
       await host().actions.check({ path: '~/repo/src/a.rs' }, '/tmp'),
     ).toBe(false)
-    const refusing = host(() => Promise.reject(new Error('unknown method')))
+    const failing = host(() => Promise.reject(new Error('stopped')))
     expect(
-      await refusing.actions.check({ path: '~/repo/src/a.rs' }, '/tmp'),
+      await failing.actions.check({ path: '~/repo/src/a.rs' }, '/tmp'),
     ).toBe(false)
   })
 })

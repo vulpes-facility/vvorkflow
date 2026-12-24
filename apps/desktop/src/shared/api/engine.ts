@@ -8,7 +8,7 @@ import { errorText } from '../lib/error-text'
 const types = protocol.shape
 
 /** The protocol version of this client, which `hello` sends to the engine. */
-export const PROTOCOL_VERSION = 18
+export const PROTOCOL_VERSION = 19
 
 /**
  * The params and the value of each method of the engine. The generator types
@@ -487,13 +487,17 @@ export function openFolder(path: string): Promise<Repository> {
 
 /**
  * Finds where a path that a terminal names is, on the computer of the engine
- * (docs/architecture/terminals.md, "Links"): an entry of an open worktree, a
- * file outside them by an opaque token, or no link. The engine expands `~/`
- * and `~\` itself, and its answer never holds the absolute path. An engine
- * of an earlier version refuses the method.
+ * (docs/architecture/terminals.md, "Links"): an entry of one of `worktrees`,
+ * the worktrees that the client knows, a file outside them by an opaque
+ * token, or no link. The engine expands `~/` and `~\` itself, and its answer
+ * never holds the absolute path. Since protocol 19.
  */
-export async function locateEntry(path: string): Promise<Location> {
-  return (await request('entry.locate', { path })).located
+export async function locateEntry(
+  path: string,
+  worktrees: readonly string[],
+): Promise<Location> {
+  return (await request('entry.locate', { path, worktrees: [...worktrees] }))
+    .located
 }
 
 /**

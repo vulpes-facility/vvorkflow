@@ -1070,6 +1070,11 @@ export const protocol = z.object({
         .describe(
           'An absolute path, or a path that starts with `~/` or `~\\`.',
         ),
+      worktrees: z
+        .array(z.string())
+        .describe(
+          'The worktrees that the client knows, as `folder.open` answered them:\nthe engine finds an entry only in an open one of these, and each\nother path is outside the worktrees of the client.',
+        ),
     })
     .describe(
       'Finds where a path that a terminal names is, on the computer of the\nengine (`docs/architecture/terminals.md`, "Links"). The engine expands a\npath that starts with `~/`, or `~\\` on Windows, to the home folder of its\nuser by its own rules. It answers only an authenticated workbench client\nwith `files.read`.',
@@ -1959,13 +1964,18 @@ export const protocol = z.object({
                   .describe(
                     'An absolute path, or a path that starts with `~/` or `~\\`.',
                   ),
+                worktrees: z
+                  .array(z.string())
+                  .describe(
+                    'The worktrees that the client knows, as `folder.open` answered them:\nthe engine finds an entry only in an open one of these, and each\nother path is outside the worktrees of the client.',
+                  ),
               })
               .describe(
                 'Finds where a path that a terminal names is, on the computer of the\nengine (`docs/architecture/terminals.md`, "Links"). The engine expands a\npath that starts with `~/`, or `~\\` on Windows, to the home folder of its\nuser by its own rules. It answers only an authenticated workbench client\nwith `files.read`.',
               ),
           })
           .describe(
-            'Finds where a path that a terminal names is. Answers a [`Located`].',
+            'Finds where a path that a terminal names is. Answers a [`Located`].\nSince protocol 19.',
           ),
         z
           .object({

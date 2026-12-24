@@ -76,11 +76,10 @@ export function placeOf(
 export interface TerminalFileHost {
   worktrees: readonly string[]
   /**
-   * Finds where a path in the home folder of the engine computer is. An
-   * engine of an earlier version has none, or refuses it: such a path is
-   * then no link.
+   * Finds where a path in the home folder of the engine computer is, among
+   * `worktrees`. A host with none, such as a story, makes no such link.
    */
-  locate?: (path: string) => Promise<Location>
+  locate?: (path: string, worktrees: readonly string[]) => Promise<Location>
   listDirectory: (worktree: string, path: string) => Promise<DirectoryItem[]>
   /** Opens a file in an editor tab, at a line and a column from 1. */
   openFile: (
@@ -127,16 +126,24 @@ async function entryAt(
 export const inHome = (path: string) => /^~[\\/]/.test(path)
 
 /**
- * The entry of an open worktree that a path in the home folder names, as
- * the engine finds it, or undefined for any other answer, also a refusal of
- * an engine of an earlier version.
+ * Where a path in the home folder is, as the engine finds it among the
+ * worktrees of the host, or undefined for an error. An entry of a worktree
+ * that the host does not have is no link.
  */
 async function located(
   host: TerminalFileHost,
   path: string,
 ): Promise<Location | undefined> {
   if (!host.locate) return undefined
-  return host.locate(path).catch(() => undefined)
+  const location = await host
+    .locate(path, host.worktrees)
+    .catch(() => undefined)
+  if (
+    location?.kind === 'worktree' &&
+    !host.worktrees.includes(location.worktree)
+  )
+    return { kind: 'none' }
+  return location
 }
 
 /**
