@@ -352,7 +352,7 @@ impl Engine {
     /// that reaches no folder.
     pub fn refuse_outside_projects(&self, request: &Request) -> Result<(), EngineError> {
         let worktree = match request {
-            Request::ResolveEntry(_) => {
+            Request::ResolveEntry(_) | Request::ResolveLoose(_) => {
                 return Err(error(
                     ErrorCode::PermissionDenied,
                     "Only the local app can ask for a system path.".to_owned(),
@@ -726,7 +726,8 @@ impl Engine {
             | Request::SearchMore(_)
             | Request::CancelSearch(_)
             // The connection keeps the tokens of the loose files.
-            | Request::LocateEntry(_) => {
+            | Request::LocateEntry(_)
+            | Request::ResolveLoose(_) => {
                 return Err(error(
                     ErrorCode::FailedPrecondition,
                     "Only the engine process does this request.".to_owned(),

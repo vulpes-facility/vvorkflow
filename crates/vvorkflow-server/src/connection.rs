@@ -1113,6 +1113,41 @@ async fn read<S>(
                     });
                     continue;
                 }
+                if let Request::ResolveLoose(resolve) = request {
+                    if attached.remote.is_some() {
+                        let request = Request::ResolveLoose(resolve);
+                        let value = shared.engine.refuse_outside_projects(&request);
+                        answer(&send, id, value.map(|()| Response::Done(Done {}))).await;
+                        continue;
+                    }
+                    let engine = Arc::clone(&shared.engine);
+                    let workers = Arc::clone(&shared.workers);
+                    let (send, loose) = (send.clone(), Arc::clone(&attached.loose));
+                    let lifetime = attached.lifetime.clone();
+                    requests.spawn(async move {
+                        let Ok(worker) = workers.acquire_owned().await else {
+                            return;
+                        };
+                        let value = tokio::task::spawn_blocking(move || {
+                            let _worker = worker;
+                            // The open commits only while the connection is
+                            // active: its cleanup runs after its end.
+                            let now = std::time::Instant::now();
+                            let file = lifetime
+                                .while_open(|| loose.file(&resolve.token, &engine, now))
+                                .flatten();
+                            loose_entry(file)
+                        })
+                        .await
+                        .map_err(|error| {
+                            let message = format!("The request stopped: {error}");
+                            refusal(ErrorCode::FailedPrecondition, message)
+                        })
+                        .and_then(|value| value);
+                        answer(&send, id, value).await;
+                    });
+                    continue;
+                }
                 if let Request::ForgetWorkspace(forget) = request {
                     let earlier = crate::router::SessionRouter::earlier(shared);
                     let (engine, ide) = (Arc::clone(&shared.engine), Arc::clone(&shared.ide));
@@ -1482,6 +1517,28 @@ async fn close(send: &mpsc::Sender<Message>, code: CloseCode, reason: &'static s
         reason: reason.into(),
     };
     let _ = send.send(Message::Close(Some(frame))).await;
+}
+
+/// The answer of `entry.resolveLoose` for the loose file of a token, or
+/// the error of a token that no longer holds.
+fn loose_entry(file: Option<vvorkflow_engine::locate::LooseFile>) -> Result<Response, EngineError> {
+    let file = file.ok_or_else(|| {
+        refusal(
+            ErrorCode::NotFound,
+            "The file of this link changed, or the link is too old. Point at the link again."
+                .to_owned(),
+        )
+    })?;
+    let path = file.path.as_path().to_str().ok_or_else(|| {
+        refusal(
+            ErrorCode::InvalidArgument,
+            "The path is not UTF-8.".to_owned(),
+        )
+    })?;
+    Ok(Response::Entry(vvorkflow_protocol::ResolvedEntry {
+        path: path.to_owned(),
+        kind: vvorkflow_protocol::EntryKind::File,
+    }))
 }
 
 fn refusal(code: ErrorCode, message: String) -> EngineError {

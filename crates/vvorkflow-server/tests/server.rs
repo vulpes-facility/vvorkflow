@@ -2085,3 +2085,63 @@ echo '{"command":{"data":{"groups":[{"name":"test","buckets":[{"window":"5h","re
         "read\nread\n"
     );
 }
+
+/// A loose file that `entry.locate` gave a local client opens through its
+/// token while the file stays the same; a remote client never gets a path.
+#[tokio::test]
+async fn only_a_local_client_gets_the_path_of_a_loose_file() {
+    let place = place();
+    let notes = place.root.parent().unwrap().join("notes.md");
+    std::fs::write(&notes, "one").unwrap();
+    let engine = Arc::new(Engine::new(&place.root).unwrap());
+    let endpoint = place.endpoint.clone();
+    let (remote, port) = remote_listener().await;
+    let server = {
+        let engine = Arc::clone(&engine);
+        tokio::spawn(async move { serve(&endpoint, engine, limits(), Some(remote)).await })
+    };
+    let mut socket = connect(&place.endpoint).await;
+    hello(&mut socket, PROTOCOL_VERSION).await;
+    let path = notes.to_string_lossy();
+    send(
+        &mut socket,
+        json!({"id": 2, "method": "entry.locate", "params": {"path": path, "worktrees": []}}),
+    )
+    .await;
+    let located = receive(&mut socket).await.unwrap();
+    assert_eq!(located["result"]["located"]["kind"], "loose", "{located}");
+    let token = located["result"]["located"]["token"].clone();
+    let resolve =
+        |id: u64| json!({"id": id, "method": "entry.resolveLoose", "params": {"token": token}});
+    send(&mut socket, resolve(3)).await;
+    let entry = receive(&mut socket).await.unwrap();
+    assert_eq!(entry["result"]["kind"], "file", "{entry}");
+    let answered = std::path::Path::new(entry["result"]["path"].as_str().unwrap());
+    assert_eq!(
+        answered.canonicalize().unwrap(),
+        notes.canonicalize().unwrap()
+    );
+    std::fs::write(&notes, "two, longer").unwrap();
+    send(&mut socket, resolve(4)).await;
+    let changed = receive(&mut socket).await.unwrap();
+    assert_eq!(changed["error"]["code"], "notFound", "{changed}");
+
+    let header = format!("Bearer {TOKEN}");
+    let mut other = connect_remote(port, Some(&header)).await.unwrap();
+    request(
+        &mut other,
+        1,
+        "hello",
+        json!({"protocol": PROTOCOL_VERSION}),
+    )
+    .await;
+    let refused = request(&mut other, 2, "entry.resolveLoose", json!({"token": token})).await;
+    assert_eq!(refused["error"]["code"], "permissionDenied", "{refused}");
+    send(
+        &mut socket,
+        json!({"id": 5, "method": "shutdown", "params": {}}),
+    )
+    .await;
+    receive(&mut socket).await;
+    server.await.unwrap().unwrap();
+}

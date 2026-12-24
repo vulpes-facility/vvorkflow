@@ -3036,6 +3036,32 @@
           ]
         },
         {
+          "description": "Checks the loose file of a token of [`Location::Loose`] for a local\ndesktop action. Answers a [`ResolvedEntry`]. Since protocol 19.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "entry.resolveLoose"
+            },
+            "params": {
+              "description": "The loose file of a token that `entry.locate` gave this connection, for\na local desktop action, such as an open in another app. Only a client on\nthe computer of the engine gets its path.",
+              "type": "object",
+              "properties": {
+                "token": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "token"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
           "description": "Answers each [`ChangedPath`] of the worktree.",
           "type": "object",
           "properties": {
@@ -5029,6 +5055,18 @@
         "path"
       ]
     },
+    "resolve_loose": {
+      "description": "The loose file of a token that `entry.locate` gave this connection, for\na local desktop action, such as an open in another app. Only a client on\nthe computer of the engine gets its path.",
+      "type": "object",
+      "properties": {
+        "token": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "token"
+      ]
+    },
     "resolved_entry": {
       "description": "The absolute path and kind of the entry after the engine checked it.",
       "type": "object",
@@ -5772,6 +5810,7 @@
     "resolved_entry",
     "locate_entry",
     "located",
+    "resolve_loose",
     "read_status",
     "git_state",
     "git_update",
