@@ -27,6 +27,8 @@ use vvorkflow_protocol::{EngineError, ErrorCode, TerminalPixels, TerminalProfile
 use crate::RealPath;
 use crate::terminal::{COLUMNS, ROWS, Terminal};
 
+mod flood;
+
 /// The most sessions of an engine.
 pub const MAX_SESSIONS: usize = 64;
 /// The most sessions that agents launched, which run at once over this engine
@@ -257,6 +259,7 @@ struct State {
     #[cfg(windows)]
     shell_output: bool,
     ended: bool,
+    stats: flood::Counts,
 }
 
 impl State {
@@ -325,7 +328,9 @@ impl State {
     /// Returns the answers to the queries in the part, and the answers that no
     /// client gives, for the input of the program.
     fn read(&mut self, part: &[u8], continues: bool) -> (bool, Vec<u8>) {
+        let parsing = Instant::now();
         let replies = self.terminal.write(part);
+        self.stats.parse(part.len(), parsing.elapsed());
         let queries = self.terminal.queries();
         // Decide once for this part, before the connections drain their
         // queues. An old terminal always answers, so give it priority.
@@ -355,6 +360,7 @@ impl State {
             queue.bytes += part.len();
             queue.changed = true;
             if queue.bytes > OUTPUT_LIMIT {
+                self.stats.fall_behind(queue.bytes);
                 queue.items.clear();
                 queue.bytes = 0;
                 queue.behind = true;
@@ -362,6 +368,7 @@ impl State {
                 continue;
             }
             let passive = queue.accepts_passive && responder != Some(queue.client);
+            self.stats.store(part.len());
             match queue.items.back_mut() {
                 Some(Delivery::Output {
                     bytes,
@@ -596,20 +603,10 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// that each other thread gets before the next part. The lock of the standard
 /// library is not fair: without the turns, the reader could take it again at
 /// once after each part.
-///
-/// The reader sleeps until those threads have the value. A spin with
-/// `yield_now` gives the processor to any other program that waits for it:
-/// on a busy computer, each yield could cost the reader a whole time slice,
-/// and a flood of output took several times longer than the work.
 struct Turns<T> {
     value: Mutex<T>,
     /// The threads that wait for the value, except the reader.
     waiting: AtomicUsize,
-    /// Held between the check of the reader and its sleep, so that the wake
-    /// of the last waiting thread cannot come between them.
-    turn: Mutex<()>,
-    /// Wakes the reader when no other thread waits for the value.
-    turned: Condvar,
 }
 
 impl<T> Turns<T> {
@@ -617,8 +614,6 @@ impl<T> Turns<T> {
         Turns {
             value: Mutex::new(value),
             waiting: AtomicUsize::new(0),
-            turn: Mutex::new(()),
-            turned: Condvar::new(),
         }
     }
 
@@ -626,24 +621,15 @@ impl<T> Turns<T> {
     fn lock(&self) -> MutexGuard<'_, T> {
         self.waiting.fetch_add(1, Ordering::AcqRel);
         let value = lock(&self.value);
-        if self.waiting.fetch_sub(1, Ordering::AcqRel) == 1 {
-            drop(lock(&self.turn));
-            self.turned.notify_all();
-        }
+        self.waiting.fetch_sub(1, Ordering::AcqRel);
         value
     }
 
     /// The value, for the next part of the reader, after each thread that
     /// waits for it.
     fn lock_part(&self) -> MutexGuard<'_, T> {
-        if self.waiting.load(Ordering::Acquire) > 0 {
-            let mut turn = lock(&self.turn);
-            while self.waiting.load(Ordering::Acquire) > 0 {
-                turn = self
-                    .turned
-                    .wait(turn)
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-            }
+        while self.waiting.load(Ordering::Acquire) > 0 {
+            std::thread::yield_now();
         }
         lock(&self.value)
     }
@@ -704,12 +690,15 @@ impl Session {
     /// [`OUTPUT_PART`] bytes, each in one hold of the lock of the state. While
     /// no client is attached, the engine answers the queries for the cursor
     /// position and the device attributes.
-    fn output(&self, bytes: &[u8]) {
+    fn output(&self, bytes: &[u8], stats: &mut flood::Reader) {
         let parts = bytes.chunks(OUTPUT_PART);
         let last = parts.len().saturating_sub(1);
         let mut answered = false;
         for (index, part) in parts.enumerate() {
+            let waiting = Instant::now();
             let mut state = self.state.lock_part();
+            let held = Instant::now();
+            stats.lock_wait += held - waiting;
             // Nothing of the session comes after its end.
             if state.ended {
                 return;
@@ -722,6 +711,8 @@ impl Session {
                     state.note_shell_output();
                 }
             }
+            drop(state);
+            stats.held += held.elapsed();
             if !replies.is_empty() {
                 let mut queue = lock(&self.input.queue);
                 if queue.0.len() + replies.len() <= INPUT_LIMIT {
@@ -824,7 +815,13 @@ impl Session {
     /// full screen. After [`Delivery::Ended`], the client is no longer
     /// attached.
     pub fn take(&self, client: ClientId) -> Vec<Delivery> {
-        self.state.lock().take(client, Instant::now())
+        let start = Instant::now();
+        let mut state = self.state.lock();
+        let held = Instant::now();
+        let out = state.take(client, held);
+        let wait = held - start;
+        state.stats.take(wait, held.elapsed(), &out);
+        out
     }
 
     /// The time at which a delivery for a client waits, if one waits for a
@@ -1280,6 +1277,7 @@ impl Sessions {
                 #[cfg(windows)]
                 shell_output: false,
                 ended: false,
+                stats: Default::default(),
             }),
             input: Arc::new(Input {
                 queue: Mutex::new((VecDeque::new(), false)),
@@ -1302,8 +1300,19 @@ impl Sessions {
         let (drained, drain) = mpsc::channel::<()>();
         let reading = Arc::clone(&session);
         std::thread::spawn(move || {
-            reader.read(|bytes| reading.output(bytes));
+            let mut stats = flood::Reader::start();
+            reader.read(|bytes| {
+                let started = stats.read(bytes);
+                reading.output(bytes, &mut stats);
+                stats.done(started);
+            });
             let _ = drained.send(());
+            let (columns, rows, counts) = {
+                let mut state = reading.state.lock();
+                let size = (state.terminal.columns(), state.terminal.rows());
+                (size.0, size.1, std::mem::take(&mut state.stats))
+            };
+            stats.report(&reading.id, columns, rows, &counts);
         });
 
         // The writer of the input, in order.
@@ -1752,6 +1761,7 @@ mod tests {
             #[cfg(windows)]
             shell_output: false,
             ended: false,
+            stats: Default::default(),
         };
         (state, wakes)
     }
@@ -2178,35 +2188,5 @@ mod tests {
         turns.lock_part().push("next part");
         other.join().unwrap();
         assert_eq!(*turns.lock(), ["other", "next part"]);
-    }
-
-    /// The reader sleeps until each thread that waited had the lock, also
-    /// when one of them keeps it for a while.
-    #[test]
-    fn the_reader_sleeps_until_each_waiting_thread_had_the_lock() {
-        let turns = Arc::new(Turns::new(Vec::new()));
-        let part = turns.lock_part();
-        let others: Vec<_> = ["first", "second"]
-            .into_iter()
-            .map(|name| {
-                let turns = Arc::clone(&turns);
-                std::thread::spawn(move || {
-                    let mut value = turns.lock();
-                    std::thread::sleep(Duration::from_millis(20));
-                    value.push(name);
-                })
-            })
-            .collect();
-        while turns.waiting.load(Ordering::Acquire) < 2 {
-            std::thread::yield_now();
-        }
-        drop(part);
-        turns.lock_part().push("next part");
-        for other in others {
-            other.join().unwrap();
-        }
-        let value = turns.lock();
-        assert_eq!(value.len(), 3);
-        assert_eq!(value[2], "next part");
     }
 }

@@ -227,7 +227,8 @@ It has no rule for one program, such as Claude Code or Codex.
     The paths in plain text (rule 5) and the `file:` hyperlinks cover Claude Code and Codex without it.
 14. A touch screen has no modifier key, so a page can let a tap of a finger on a web address in plain text open it, as the [Android app](android.md#terminals-and-recovery) does.\
     A tap ends in less than 700 ms and moves less than 30 px each way, as a tap of xterm.js, so a scroll and a long press open nothing.\
-    The press on the address makes no mouse events, so the terminal does not take the focus for it, and a touch on other text does not change.\
+    The press on the address makes no mouse events, so the terminal does not take the focus for it.\
+    On a page that enables these taps, a tap elsewhere focuses the terminal input in the same gesture.\
     The desktop keeps the modifier of rule 1 also on a touch screen.
 
 ### Keyboard focus and the IME
@@ -517,8 +518,6 @@ An existing shell keeps its host until the session ends.
    The thread that reads the pseudo-terminal never waits for a client.\
    It reads each read into the state in parts of at most 64 bytes, each in one hold of the lock of the session, and each other thread that waits for the lock gets it before the next part.\
    So the writer of a connection and the requests of the session wait for at most one part: about 20 ms on a current desktop computer for the output that makes the most work for its size, such as RIS, ED, or REP.\
-   The reader sleeps while these threads wait, and does not spin with a yield of its thread.\
-   A yield gives the processor to each other program that waits for it, so on a busy computer each one can cost a whole time slice: with each processor busy, a shell that printed 16 MiB took more than 50 seconds on Windows, about seven times as long as on an idle computer.\
    The parts of one read go to a client as one output frame, unless the writer of the connection takes the frame before the last part.\
    When a queue is full, the client falls behind: the engine discards the queue, and the frames that the writer of the connection already took stay in their order.\
    While a client is behind, the output and the size changes change only the state, and the client gets overload snapshots: screen frames of the visible rows, with no line of the scrollback.\

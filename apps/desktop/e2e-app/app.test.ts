@@ -93,11 +93,11 @@ const pathKey =
  * test runs. On Linux, the apps get it from the driver; on Windows, from the
  * test.
  */
-/** The pipe size of the pseudo console of the engine, for an experiment. */
-const pipeFile = join(base, 'pipe-size')
+/** The lines of the output measure of the engine, for an experiment. */
+const statsFile = join(base, 'flood-stats.txt')
 const environment = () => ({
   ...runEnvironment(base),
-  VVORKFLOW_PIPE_FILE: pipeFile,
+  VVORKFLOW_FLOOD_STATS: statsFile,
   ...(shapes && { [pathKey]: `${shapes};${process.env[pathKey]}` }),
 })
 
@@ -1122,18 +1122,22 @@ async function floodState(session: Session): Promise<string> {
   ].join('\n')
 }
 
+/** The lines of the output measure that the engines wrote. */
+const statLines = (): string[] => {
+  try {
+    return readFileSync(statsFile, 'utf8').split('\n').filter(Boolean)
+  } catch {
+    return []
+  }
+}
+
 for (let repeat = 1; repeat <= 8; repeat++)
   test(
     `a terminal that closes during large output leaves the stream of the window going ${repeat}`,
     { skip: !app, timeout },
     async () => {
       const folder = project(`flood-${repeat}`)
-      // Repeats 3, 4, 7 and 8 use a pipe of 1 MiB, the others the default.
-      const pipe = (repeat - 1) % 4 >= 2 ? 1 << 20 : 0
-      writeFileSync(pipeFile, String(pipe))
-      console.log(
-        `# flood ${repeat}: pipe ${pipe}, ${repeat % 2 === 0 ? 'busy' : 'idle'}`,
-      )
+      console.log(`# flood ${repeat}: ${repeat % 2 === 0 ? 'busy' : 'idle'}`)
       const started = Date.now()
       const mark = (what: string) =>
         console.log(`# flood ${repeat}: ${what} at ${Date.now() - started} ms`)
@@ -1160,6 +1164,7 @@ for (let repeat = 1; repeat <= 8; repeat++)
             `node -e "const b=Buffer.alloc(1<<20,120);for(let i=0;i<16;i++)process.stdout.write(b)" && exit`,
           )
           mark(`round ${round} typed`)
+          const lines = statLines().length
           const cpu = engineCpu()
           const typed = Date.now()
           await until(
@@ -1173,6 +1178,15 @@ for (let repeat = 1; repeat <= 8; repeat++)
           console.log(
             `# flood ${repeat}: round ${round} engine CPU ${engineCpu() - cpu} ms in ${Date.now() - typed} ms`,
           )
+          // The engine writes the line of the session at the end of its
+          // reader, which can come after the tab closes.
+          await until(
+            async () => statLines().length > lines,
+            `the measure of round ${round}`,
+            10_000,
+          ).catch(() => {})
+          for (const line of statLines().slice(lines))
+            console.log(`# flood ${repeat}: round ${round} ${line}`)
         }
         // The stream still brings the answers and the output of a terminal.
         await runInNewTerminal(session, printLine('-after'), '42-after')
