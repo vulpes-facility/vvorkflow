@@ -43,6 +43,19 @@ The screen of the PCs shows one update notice or none.
 5. The notice has a row below the list of PCs, and below the pairing form.\
    The row keeps its height when it has no notice, so a notice MUST NOT move other content.
 
+## Version and licenses
+
+The screen of the PCs ends with one static row below the [update notice](#update-notice).
+
+1. The row shows `vvorkflow <version>`, with the version of the app from the package information of the app core.
+2. **Third-party licenses** opens the [third-party notices](../conventions/release.md#third-party-notices) of the APK as a sheet of the full height of the window.\
+   The app core reads them from the web bundle in the APK, with no network.\
+   The notices are read-only text in a scroll area.\
+   A build without notices, such as a development build, shows a note in their place.
+3. Back or **Close** closes the sheet.
+4. The row keeps its height while the version comes, so it MUST NOT move other content.\
+   It stays in the safe areas of the window and fits a width of 320 CSS pixels.
+
 ## PC preview
 
 The macOS [preview build](../../README.md#android-preview) uses a separate Tauri identifier.\

@@ -455,6 +455,12 @@ Known limit: CI does not check a real drag of the system on macOS and Linux.
    It shows the name, the version and the architecture of the system, and the web view and its version (WebView2 on Windows, WebKitGTK on Linux).\
    It shows the license with its copyright line.\
    The app core reads these facts on the computer, with no network.\
+   **Third-party licenses** opens a second modal dialog over About, with the [third-party notices](../conventions/release.md#third-party-notices) of the build.\
+   The app core reads them from the web bundle in its executable, with no network.\
+   That dialog has a fixed size, so it keeps its size while it reads.\
+   The notices are read-only text in a scroll area, which Tab focuses and the keys scroll.\
+   A build without notices, such as a development build, shows a note in their place.\
+   **Close** or Escape closes that dialog, gives the focus back to **Third-party licenses**, and keeps About open.\
    **Copy** copies them as plain text for a bug report, and **OK** or Escape closes the dialog.\
    **Copy** MUST start the clipboard write in the handler for the press because WebKit can refuse a later write.\
    When the dialog closes, it MUST discard the result of each pending copy, even if the copy ends after the dialog opens again.\
