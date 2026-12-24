@@ -49,6 +49,8 @@ pub struct State {
     // Older engines omit the release and the connection snapshot.
     #[serde(default)]
     pub version: Option<String>,
+    #[serde(default, rename = "buildLabel")]
+    pub build_label: Option<String>,
     #[serde(default)]
     pub mail: Option<MailStatus>,
     /// The local engine must support symmetric pairing before a new app
@@ -635,6 +637,7 @@ impl<M: MailHandover> Manager<M> {
             enabled: Some(self.enabled),
             retrying: self.retry.is_some(),
             version: Some(crate::ENGINE_VERSION.to_owned()),
+            build_label: Some(crate::BUILD_LABEL.to_owned()),
             mail: None,
             peers: true,
             waiting: direct.as_ref().is_some_and(|d| d.pairing.waiting()),

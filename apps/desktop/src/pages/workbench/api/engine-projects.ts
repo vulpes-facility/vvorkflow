@@ -44,7 +44,8 @@ export function useEngineProjects(): {
       git,
     })),
     engineError: error?.message,
-    engineVersion: welcome.data?.engineVersion ?? undefined,
+    engineVersion:
+      welcome.data?.buildLabel ?? welcome.data?.engineVersion ?? undefined,
     engineProtocol: welcome.data?.protocol,
     createProject: welcome.isSuccess
       ? async (name) => {

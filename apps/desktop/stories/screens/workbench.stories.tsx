@@ -166,7 +166,7 @@ export const About: Story = {
     platform: 'windows',
     windowControls,
     about: sampleAbout,
-    engineVersion: '0.16.0',
+    engineVersion: '0.17.0-dev.10+123abcd',
     engineProtocol: 15,
   },
 }
@@ -290,7 +290,6 @@ export const Engines: Story = {
         engines={engines}
         settings={settings}
         onOpenSettings={undefined}
-        engineVersion="0.8.0"
       />
     )
   },

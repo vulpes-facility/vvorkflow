@@ -323,7 +323,9 @@ export function EngineSettings({
                   engine.id !== null &&
                   list.data?.unavailableCredentials?.includes(engine.id)
                 const localVersion =
-                  engine.id === null ? localState?.version : undefined
+                  engine.id === null
+                    ? (localState?.buildLabel ?? localState?.version)
+                    : undefined
                 const release = (selected ? version : undefined) ?? localVersion
                 const incomingOnly = !!device && !device.address
                 function ask(button: HTMLElement, action: EngineAction) {

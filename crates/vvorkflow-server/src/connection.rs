@@ -630,6 +630,7 @@ async fn read<S>(
             Request::Hello(hello) => match shared.engine.hello(hello) {
                 Ok(mut welcome) => {
                     welcome.engine_version = Some(crate::ENGINE_VERSION.into());
+                    welcome.build_label = Some(crate::BUILD_LABEL.into());
                     welcome.permissions = attached
                         .permissions
                         .as_ref()

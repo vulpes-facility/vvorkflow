@@ -57,6 +57,9 @@ pub use vvorkflow_engine::PROFILE_DIR;
 /// (`docs/architecture.md`, "Engine versions").
 pub const ENGINE_VERSION: &str = env!("VVORKFLOW_ENGINE_VERSION");
 
+/// The build label for display only. Use ENGINE_VERSION for comparisons.
+pub const BUILD_LABEL: &str = env!("VVORKFLOW_BUILD_LABEL");
+
 /// The largest message that each reader of a connection takes, the engine
 /// and the app core: 32 MiB, because the JSON of a text of 4 MiB, in
 /// `file.write` and in the answer of `file.read`, can have 24 MiB.

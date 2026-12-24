@@ -47,6 +47,26 @@ Keep the `vvorkflow-mail` marketplace entry and source folder at the version in 
    With no Developer ID and no notarization, macOS refuses the first open of a downloaded app, until the user selects Open Anyway in System Settings > Privacy & Security.\
    With no code signature on Windows, SmartScreen warns at the first install.
 
+## Version labels
+
+The server build script computes the display label for the app and the engine.\
+Each release job that builds the app or engine MUST set `VVORKFLOW_RELEASE_TAG` to the tag from release-please.\
+The build checks this tag against the version in the Tauri configuration and uses that version without calling Git.\
+Before publishing the desktop packages, the job checks the exact output of `vvorkflow-server --version`.\
+A local build at the matching release tag also shows the configured version.\
+For other commits, `git describe` supplies the last release tag, the number of commits since that tag and the short commit ID.\
+For example, 12 commits after `v0.17.0` the label can be `0.18.0-dev.12+a1b2c3d`.\
+The label uses the next minor version with patch zero.\
+Without Git or a reachable release tag, the label is the configured version followed by `-dev`.
+
+**About vvorkflow** and its **Copy** action show the labels of the app and the connected engine separately.\
+**Settings > Engine** and `vvorkflow-server --version` show the engine label.\
+An older engine can supply only its release number.
+
+The label MUST stay out of the version files.\
+Engine endpoints, handover order, profile selection, updates and package versions MUST continue to use the configured release.\
+The label MUST NOT change protocol checks.
+
 ## Android signing key
 
 The owner MUST keep the [app signing key](https://developer.android.com/studio/publish/app-signing) for each update of `io.github.vulpesfacility.vvorkflow`.\

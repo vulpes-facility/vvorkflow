@@ -681,6 +681,7 @@ impl Engine {
         }
         Ok(Welcome {
             engine_version: None,
+            build_label: None,
             permissions: None,
             protocol: PROTOCOL_VERSION,
             root: display(&self.projects.path),

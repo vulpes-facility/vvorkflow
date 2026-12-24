@@ -671,6 +671,10 @@ The app keeps the token in the credential store of your computer.
 
 ## Release
 
+**Help > About vvorkflow** and `vvorkflow-server --version` show the [build label](docs/conventions/release.md#version-labels).\
+A development build can show `0.18.0-dev.12+a1b2c3d`.\
+A release shows its version without a suffix.
+
 After a release or hotfix branch merges into `main`, release-please prepares a release pull request there.\
 Its merge makes the tag `v<version>` and the release, and the release workflow puts the packages of each system in it: `.dmg`, NSIS, and `.deb` ([`docs/conventions/release.md`](docs/conventions/release.md)).\
 The private updater key is in the secrets of the repository, and its public key is in `tauri.bundle.json`, as rule 3 of that file tells.\

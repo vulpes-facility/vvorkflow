@@ -13,6 +13,7 @@ const LICENSE: &str = include_str!("../../../../LICENSE");
 pub struct AboutApp {
     /// The release of the app.
     version: String,
+    build_label: &'static str,
     /// A build without optimizations, such as `tauri dev`.
     debug: bool,
     /// The name and the version of the system.
@@ -34,6 +35,7 @@ pub fn about_app(app: AppHandle) -> AboutApp {
     let (license, copyright) = license_lines(LICENSE);
     AboutApp {
         version: app.package_info().version.to_string(),
+        build_label: vvorkflow_server::BUILD_LABEL,
         debug: cfg!(debug_assertions),
         system: system(),
         arch: std::env::consts::ARCH,
