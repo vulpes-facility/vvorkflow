@@ -96,9 +96,9 @@ fn view(engine: &LocalEngine) -> model::Engine {
 
 /// A host can appear and disappear while the app runs. Check it off the UI
 /// thread on each poll. Keep the file read independent of the engine IPC.
-fn engines(tray: &Tray) -> Vec<model::Engine> {
+fn engines(tray: &Tray, host_available: fn() -> bool) -> Vec<model::Engine> {
     let running = tray.running();
-    if running.is_empty() || !platform::available() {
+    if running.is_empty() || !host_available() {
         return Vec::new();
     }
     running.iter().map(view).collect()
@@ -114,8 +114,10 @@ fn next_read(app: &AppHandle) -> u64 {
 async fn refresh(app: &AppHandle) {
     let revision = next_read(app);
     let reader = app.clone();
-    let Ok(running) =
-        tauri::async_runtime::spawn_blocking(move || engines(&reader.state::<Tray>())).await
+    let Ok(running) = tauri::async_runtime::spawn_blocking(move || {
+        engines(&reader.state::<Tray>(), platform::poll)
+    })
+    .await
     else {
         return;
     };
@@ -332,7 +334,7 @@ pub fn stays(app: &AppHandle, code: Option<i32>) -> bool {
     // This event runs on the main thread. The engine or the desktop host
     // may have changed since the poll, or the first poll may still be due.
     next_read(app);
-    let visible = present(app, &engines(&tray), 0);
+    let visible = present(app, &engines(&tray, platform::available), 0);
     let stays = tray.state().lifecycle.exit_requested(code, visible);
     if stays {
         platform::stayed(app, true);

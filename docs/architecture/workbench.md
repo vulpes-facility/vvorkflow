@@ -39,8 +39,12 @@ The notice follows the rule of the notices ([Design](../conventions/design.md), 
      Its tooltip tells the release and the sessions of the engine, such as `vvorkflow · Engine v0.9.0 · 2 sessions`, or the count of the engines and their sessions.
    - On macOS, the menu bar shows a monochrome template of the app mark.\
      The app uses the Accessory activation policy while it stays with no window.\
-     Opening a window restores the Regular policy and the Dock icon, including a window from a later start or a Dock reopen.
+     The Dock icon is hidden until a window opens and the app restores the Regular policy.\
+     To open a window during this time, use the menu bar icon or start the app again from Finder or Spotlight.
    - On Linux, the app uses AppIndicator only when the session D-Bus watcher `org.kde.StatusNotifierWatcher` reports `IsStatusNotifierHostRegistered` as true.\
+     A background poll connects to the session bus.\
+     When the last window closes, the app checks the host again with this connection.\
+     If the connection is not ready, the app exits.\
      GNOME can require the AppIndicator extension.\
      If the host or indicator library is missing, or the icon cannot be created, the last window MUST close the app.\
      If the host goes away while the app has no window, the app ends at the next check.
