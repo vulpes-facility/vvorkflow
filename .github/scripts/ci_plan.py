@@ -23,7 +23,8 @@ SPEC = re.compile(r"e2e/[^/]+\.spec\.ts")
 # The files that the Android app and its emulator check read: the web entry
 # and the code that it imports, the TypeScript configurations, the Rust files
 # of its app core and its icons, the Gradle project, the crates of the app
-# core and of the PC engine, the workspace manifests, the locks, and CI itself
+# core and of the PC engine, the third-party notices that the APK carries,
+# the workspace manifests, the locks, and CI itself
 # with the setup of the Android toolchain (docs/conventions/git.md).
 ANDROID = [
     *(DESKTOP + path for path in (
@@ -39,7 +40,7 @@ ANDROID = [
         "src-tauri/gen/android/**", "e2e-app/android.test.ts", "e2e-app/webdriver.ts",
     )),
     "crates/vvorkflow-engine/**", "crates/vvorkflow-protocol/**", "crates/vvorkflow-server/**",
-    "Cargo.toml", "package.json", "pnpm-workspace.yaml",
+    "third-party/**", "Cargo.toml", "package.json", "pnpm-workspace.yaml",
     "pnpm-lock.yaml", "Cargo.lock", "rust-toolchain.toml",
     ".github/workflows/ci.yml", ".github/actions/android/**", ".github/scripts/ci_plan.py",
 ]
