@@ -39,14 +39,16 @@ async function command<T>(
   url: string,
   method: 'GET' | 'POST' | 'DELETE',
   body?: unknown,
+  stop?: AbortSignal,
 ): Promise<T> {
+  // A command that the driver never answers fails the test, and does not
+  // hold it; `stop` ends it earlier.
+  const limit = AbortSignal.timeout(60_000)
   const response = await fetch(url, {
     method,
     headers: { 'content-type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
-    // A command that the driver never answers fails the test, and does not
-    // hold it.
-    signal: AbortSignal.timeout(60_000),
+    signal: stop ? AbortSignal.any([limit, stop]) : limit,
   })
   const answer = (await response.json()) as Answer<T>
   // A WebDriver error has a status out of 2xx; a value of a script can have
@@ -482,6 +484,16 @@ export class Session {
   /** Runs `script` in the page, with `args`, and gives its value back. */
   run<T>(script: string, ...args: unknown[]): Promise<T> {
     return command(`${this.url}/execute/sync`, 'POST', { script, args })
+  }
+
+  /** Runs `script` in the page, as `run` does, until `stop` aborts it. */
+  runUntil<T>(stop: AbortSignal, script: string): Promise<T> {
+    return command(
+      `${this.url}/execute/sync`,
+      'POST',
+      { script, args: [] },
+      stop,
+    )
   }
 
   /** Runs an async `script`, which calls its last argument with its value. */

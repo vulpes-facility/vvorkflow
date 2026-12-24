@@ -15,6 +15,7 @@ use tokio_tungstenite::{WebSocketStream, tungstenite::Message};
 use uuid::Uuid;
 use vvorkflow_engine::RealPath;
 mod primary;
+pub use primary::managed;
 pub(crate) use primary::{Profile, SECONDARY};
 
 pub(crate) const PATH: &str = "/access/v1";
