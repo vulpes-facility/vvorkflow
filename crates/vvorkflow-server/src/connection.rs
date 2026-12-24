@@ -1158,7 +1158,7 @@ async fn read<S>(
                     if attached.remote.is_some() {
                         let request = Request::ResolveLoose(resolve);
                         let value = shared.engine.refuse_outside_projects(&request);
-                        answer(&send, id, value.map(|()| Response::Done(Done {}))).await;
+                        answer(send, id, value.map(|()| Response::Done(Done {}))).await;
                         continue;
                     }
                     let engine = Arc::clone(&shared.engine);
