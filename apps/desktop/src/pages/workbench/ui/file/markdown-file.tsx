@@ -29,6 +29,7 @@ const previewPause = 300
 
 interface MarkdownFileProps {
   panel: import('dockview-react').DockviewPanelApi
+  inPlace?: boolean
   initial?: import('../../model/workspace-tabs').ViewerSnapshot
   source: FileSource
   worktree: string
@@ -48,6 +49,7 @@ interface MarkdownFileProps {
  */
 export function MarkdownFile({
   initial,
+  inPlace,
   panel,
   source,
   worktree,
@@ -59,6 +61,8 @@ export function MarkdownFile({
   const changes = useContext(ChangesContext)
   const file = useQuery({
     queryKey: ['file', source.id, worktree, path],
+    // An editor in the same panel already watches and reads this query.
+    enabled: !inPlace,
     queryFn: async () => {
       await changes?.watch(worktree)
       return source.read(worktree, path)

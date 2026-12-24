@@ -86,6 +86,8 @@ export interface EditorTabParams {
   language?: string
   viewer?: ViewerSnapshot
   editor?: EditorSnapshot
+  /** The Markdown preview occupies the panel of its editor. */
+  inPlace?: boolean
   /** A match to select in a file panel, such as a match of the search. */
   reveal?: Reveal
   /**
@@ -180,7 +182,11 @@ export function EditorTab({
     if (panel) guard.close([panel])
   }
   // Dockview names the tab with its title, so the state is its description.
-  const description = [unsaved && 'Unsaved changes', notice?.message]
+  const description = [
+    params.inPlace && 'Markdown preview',
+    unsaved && 'Unsaved changes',
+    notice?.message,
+  ]
     .filter(Boolean)
     .join('. ')
   useEffect(() => {

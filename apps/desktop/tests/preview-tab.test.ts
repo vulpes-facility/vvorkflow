@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  markdownToggle,
   normalizeGroupPreviews,
   replaceTarget,
 } from '../src/pages/workbench/model/preview-tab.ts'
@@ -78,5 +79,21 @@ describe('normalizeGroupPreviews', () => {
   it('keeps a group with no preview tab as it is', () => {
     const tabs = [file('a.ts'), file('b.ts')]
     expect(normalizeGroupPreviews(tabs)).toEqual(tabs)
+  })
+})
+
+describe('the Markdown view of a tab', () => {
+  it('switches a saved file both ways without replacing its panel', () => {
+    const preview = markdownToggle({ kind: 'file' }, false)
+    expect(preview).toEqual({ kind: 'preview', inPlace: true })
+    expect(markdownToggle({ kind: 'preview', inPlace: true }, false)).toEqual({
+      kind: 'file',
+      inPlace: undefined,
+    })
+  })
+
+  it('keeps an unsaved editor open and returns to it from the separate preview', () => {
+    expect(markdownToggle({ kind: 'file' }, true)).toBe('open-preview')
+    expect(markdownToggle({ kind: 'preview' }, false)).toBe('return-to-file')
   })
 })

@@ -20,6 +20,23 @@ const page = {
 }
 
 describe('the tabs of a workspace', () => {
+  it('keeps the editor and the replaceable tab while showing Markdown in place', () => {
+    const editor = { anchor: 7, head: 13, top: 92, left: 0 }
+    const params = {
+      ...readme.params,
+      kind: 'preview',
+      inPlace: true,
+      preview: true,
+      editor,
+    }
+    const pane = { params }
+    const saved = captureTabs([{ panels: [pane, diff], activePanel: pane }])
+    expect(parseTabs(saved)?.groups[0]).toEqual({
+      tabs: [params, diff.params],
+      active: 0,
+    })
+  })
+
   it('restores distinct working, staged and committed comparisons of the same file', () => {
     const reviews = ['working', 'staged', 'a'.repeat(40)].map((comparison) => ({
       params: { ...readme.params, kind: 'review', comparison },

@@ -86,6 +86,34 @@ test('the tabs of a workspace come back with it, and the tabs of no workspace st
   await expect(scratch(page)).toHaveAttribute('aria-selected', 'true')
 })
 
+test('a workspace restores the current Markdown view of the same tab', async ({
+  page,
+}) => {
+  await readme(page).click()
+  const editor = page.getByRole('textbox', { name: 'README.md' })
+  const preview = page.getByRole('region', { name: 'Markdown preview' })
+  const kind = () =>
+    page.evaluate(
+      (key) =>
+        window.savedWorkspaces?.[key]?.groups[0]?.tabs.find(
+          (tab) => tab.path === 'README.md',
+        )?.kind,
+      vvorkflow,
+    )
+  await expect.poll(kind).toBe('file')
+  await editor.press('Control+Shift+v')
+  await expect(preview).toBeFocused()
+  await expect.poll(kind).toBe('preview')
+  await openRecent(page, 'atlas-api')
+  await expect(tab(page, 'README.md (preview)')).toHaveCount(0)
+  await openRecent(page, 'vvorkflow')
+  await expect(tab(page, 'README.md (preview)')).toBeVisible()
+  await expect(preview).toContainText('Job queue')
+  await preview.press('Control+Shift+v')
+  await expect(editor).toBeFocused()
+  await expect.poll(kind).toBe('file')
+})
+
 test('a draft comes back with its workspace without changing the file', async ({
   page,
 }) => {

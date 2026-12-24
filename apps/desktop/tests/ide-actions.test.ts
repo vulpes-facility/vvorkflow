@@ -6,7 +6,11 @@ import type { IdeEvent, SessionInfo, TerminalSession } from '@/shared/api'
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(), Channel: class {} }))
 const { IdeWatch, Recovery, routeStream, SessionHub, WorktreeWatch } =
   await import('@/shared/api')
-const { openForAgent, openTerminals } =
+// The fake editor area has no DOM to focus.
+vi.mock('../src/pages/workbench/ui/editor-area/focus-tab', () => ({
+  focusTab: vi.fn(),
+}))
+const { openFile, openForAgent, openTerminals } =
   await import('../src/pages/workbench/ui/editor-area/tabs')
 const { agentActionMessage } =
   await import('../src/pages/workbench/model/ide-actions')
@@ -196,6 +200,7 @@ interface FakePanel {
   activations: number
   api: {
     setActive: () => void
+    setTitle: (title: string) => void
     updateParameters: (params: Record<string, unknown>) => void
   }
 }
@@ -221,6 +226,9 @@ function editorArea() {
           setActive: () => {
             panel.activations += 1
           },
+          setTitle: (title) => {
+            panel.title = title
+          },
           updateParameters: (params) => Object.assign(panel.params, params),
         },
       }
@@ -240,6 +248,24 @@ const session = (info: SessionInfo): TerminalSession => ({
 })
 
 describe('the tabs that agents open', () => {
+  it('keeps the read-only title when a Windows Markdown panel returns to its file', () => {
+    const { api, panels } = editorArea()
+    const path = String.raw`C:\Users\example\.codex\AGENTS.md`
+    openFile(api, undefined, path)
+    const panel = [...panels.values()][0]!
+    expect(panel.title).toBe('AGENTS.md (read-only)')
+
+    // Simulate an in-place preview. User instructions have no toggle command.
+    panel.api.updateParameters({ kind: 'preview', inPlace: true })
+    panel.api.setTitle('AGENTS.md (preview)')
+    openFile(api, undefined, path)
+    expect(panels.size).toBe(1)
+    expect(panel).toMatchObject({
+      title: 'AGENTS.md (read-only)',
+      params: { kind: 'file', inPlace: undefined },
+    })
+  })
+
   it('opens a file in a background tab at the line and the column of the agent', () => {
     const { api, panels } = editorArea()
     const event = open('/a', { line: 12, column: 4 })
