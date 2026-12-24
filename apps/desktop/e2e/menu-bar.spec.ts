@@ -17,9 +17,10 @@ const windowsStory =
   '/iframe.html?id=screens-workbench--windows-dark&viewMode=story&globals=a11y.manual:!true'
 
 /**
- * Waits for the end of the animations. A menu opens a submenu on hover only
- * after the pointer moves over it once it is open (`allowMouseEnter` of Base
- * UI), so a test that moves the pointer once waits for the menu to open.
+ * Waits for the end of the animations that run now. A menu opens a submenu
+ * on hover only after the pointer moves over it once it is open
+ * (`allowMouseEnter` of Base UI), so a test that moves the pointer once
+ * first waits for the open popup and then for its animation.
  */
 const settled = (page: Page) =>
   page.evaluate(() =>
@@ -457,8 +458,16 @@ for (const platform of ['windows', 'linux']) {
     await expect(file).toBeFocused()
     await page.keyboard.press('Escape')
     await expect(origin).toBeFocused()
+    // The open File menu, not the File menu of the step before, which can
+    // still run its exit animation.
+    const fileOpened = async () => {
+      await expect(
+        page.locator('[role="menu"][data-open]').filter({ has: recent }),
+      ).toBeVisible()
+      await settled(page)
+    }
     await file.click()
-    await settled(page)
+    await fileOpened()
     await recent.hover()
     await expect(item('atlas-api')).toBeVisible()
     const bounds = await file.boundingBox()
@@ -473,7 +482,7 @@ for (const platform of ['windows', 'linux']) {
       .poll(() => page.evaluate(() => window.workspaceActions))
       .toEqual([['switch', null, '~/code/notes']])
     await file.click()
-    await settled(page)
+    await fileOpened()
     await recent.click()
     await page.getByRole('menuitem', { name: /^More…/ }).click()
     await expect(page.getByRole('option', { name: /runner/ })).toBeVisible()
