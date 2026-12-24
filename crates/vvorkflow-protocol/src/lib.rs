@@ -44,6 +44,10 @@ pub enum Request {
     /// Since protocol 19.
     #[serde(rename = "entry.locate")]
     LocateEntry(LocateEntry),
+    /// Checks the loose file of a token of [`Location::Loose`] for a local
+    /// desktop action. Answers a [`ResolvedEntry`]. Since protocol 19.
+    #[serde(rename = "entry.resolveLoose")]
+    ResolveLoose(ResolveLoose),
     /// Answers each [`ChangedPath`] of the worktree.
     #[serde(rename = "git.status")]
     ReadStatus(ReadStatus),
@@ -458,6 +462,15 @@ pub struct LocateEntry {
     /// the engine finds an entry only in an open one of these, and each
     /// other path is outside the worktrees of the client.
     pub worktrees: Vec<String>,
+}
+
+/// The loose file of a token that `entry.locate` gave this connection, for
+/// a local desktop action, such as an open in another app. Only a client on
+/// the computer of the engine gets its path.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ResolveLoose {
+    pub token: String,
 }
 
 /// Where a path of [`LocateEntry`] is. The answer never holds the absolute
@@ -1890,6 +1903,7 @@ pub fn schema() -> schemars::Schema {
         resolved_entry: ResolvedEntry,
         locate_entry: LocateEntry,
         located: Located,
+        resolve_loose: ResolveLoose,
         read_status: ReadStatus,
         git_state: GitState,
         git_update: GitUpdate,

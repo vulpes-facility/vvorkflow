@@ -217,6 +217,7 @@ export interface WorkbenchPageProps {
    * Explorer offer it only while the app uses the local engine.
    */
   onOpenExternalTerminal?: (folder?: string) => void
+  externalEntryApps?: TerminalFileHost['apps']
   onOpenExternalEntry?: OpenExternalEntry
   /** Ends a terminal session, as the close of a terminal window does. */
   onKillTerminal?: (sessionId: string) => void | Promise<void>

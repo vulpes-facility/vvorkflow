@@ -485,6 +485,10 @@ You can still recover files and drafts from the workspace backup.
 
 In the Explorer, right-click a file or press Shift+F10 to open its menu.\
 **Open in default app** opens the file on disk and keeps unsaved edits in vvorkflow.\
+To choose another app, select **Open with…**.\
+On macOS, select an app in the **Open with** submenu or select **Other…**.\
+On Linux, the chooser needs a desktop portal with OpenURI version 3 or later.\
+You can also right-click a file link in terminal output, even for a local file outside the open folders.\
 To see a file or folder in its parent folder, select **Reveal in Finder** on macOS, **Show in File Explorer** on Windows, or **Show in File Manager** on Linux.\
 These actions are available only with the local engine.
 

@@ -59,6 +59,7 @@ impl Permissions {
             | OpenFolder(_)
             | ListDirectory(_)
             | ResolveEntry(_)
+            | ResolveLoose(_)
             | LocateEntry(_)
             | ReadStatus(_)
             | GitState(_)

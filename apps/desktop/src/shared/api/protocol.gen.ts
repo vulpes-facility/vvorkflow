@@ -1979,6 +1979,18 @@ export const protocol = z.object({
           ),
         z
           .object({
+            method: z.literal('entry.resolveLoose'),
+            params: z
+              .object({ token: z.string() })
+              .describe(
+                'The loose file of a token that `entry.locate` gave this connection, for\na local desktop action, such as an open in another app. Only a client on\nthe computer of the engine gets its path.',
+              ),
+          })
+          .describe(
+            'Checks the loose file of a token of [`Location::Loose`] for a local\ndesktop action. Answers a [`ResolvedEntry`]. Since protocol 19.',
+          ),
+        z
+          .object({
             method: z.literal('git.status'),
             params: z
               .object({
@@ -3284,6 +3296,11 @@ export const protocol = z.object({
     .object({ path: z.string(), worktree: z.string() })
     .describe(
       'An entry of an open worktree, or the worktree itself for an empty path.',
+    ),
+  resolve_loose: z
+    .object({ token: z.string() })
+    .describe(
+      'The loose file of a token that `entry.locate` gave this connection, for\na local desktop action, such as an open in another app. Only a client on\nthe computer of the engine gets its path.',
     ),
   resolved_entry: z
     .object({ kind: z.enum(['file', 'folder']), path: z.string() })

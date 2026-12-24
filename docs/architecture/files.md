@@ -195,22 +195,32 @@ The `app-macos` job checks a video of one part and a video of more than one part
 
 ### External apps and file managers
 
-The [roadmap](../roadmap.md#roadmap) includes two actions in the Explorer menu for local worktrees (M10).
+The [roadmap](../roadmap.md#roadmap) includes these actions in the Explorer menu for local worktrees (M10), and the menu of a terminal link has them too ([Links](terminals.md#links), rule 16).
 
 1. **Open in default app** MUST open the selected file with the app that the operating system assigns to its file type.\
    The action MUST use the file on disk and leave unsaved edits in the editor.
-2. **Reveal in Finder** on macOS, **Show in File Explorer** on Windows, and **Show in File Manager** on Linux MUST show the selected file or folder in its parent folder.\
+2. **Open with…** MUST show the chooser of the system, which opens the selected file with the app that the user picks.\
+   On Windows it is the "Open with" dialog (`SHOpenWithDialog` with `OAIF_EXEC`) over the window of the app, on a thread of its own with COM in a single thread apartment.\
+   Windows 10 and later ignore the flags that would change the default app, so the chooser never changes it, and a cancel of the chooser is no error.\
+   On macOS, **Open with** MUST list the application bundles from `NSWorkspace.URLsForApplicationsToOpenURL`.\
+   The app core MUST check the selected URL against a new list for the file.\
+   **Other…** MUST accept only the bundle that the user selects in `NSOpenPanel`.\
+   On Linux, the app core MUST pass a file descriptor and `ask=true` to [OpenURI.OpenFile](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.OpenURI.html).\
+   If the portal is unavailable or its OpenURI version is below 3, the menu MUST disable the action and show the reason.
+3. **Reveal in Finder** on macOS, **Show in File Explorer** on Windows, and **Show in File Manager** on Linux MUST show the selected file or folder in its parent folder.\
    If the file manager cannot select the entry, the action MUST open the parent folder.
 
-The app core MUST check that the entry belongs to an open local worktree before it asks the operating system to open or show it.\
-The Explorer MUST hide both actions for remote worktrees.
+The actions open each type of local file as the operating system does.\
+The app core MUST check that the entry belongs to an open local worktree, or that the token of a loose file holds, before it asks the operating system to open or show it.\
+The Explorer MUST hide the actions for remote worktrees.
 
-The app core sends `entry.resolve` (protocol 6) to the local engine.\
+The app core sends `entry.resolve` (protocol 6) to the local engine, or `entry.resolveLoose` (protocol 19) with the token of a loose file of a terminal link.\
+The engine answers `entry.resolveLoose` only for a client on its computer, on the connection that got the token, while the token holds and the connection is open ([Links](terminals.md#links), rule 15).\
 An empty path selects the worktree itself.\
 The engine resolves symbolic links through the handle of the worktree and checks that the root still names that folder.\
 It refuses remote requests, paths outside the worktree, and paths in the git data.\
 The operating system takes a path, so the time between the check and the operation has the same limit as a move to the trash ([Engine rules](../conventions/engine.md), rule 8).
 
-Status: done (M10).\
+The `external_entry_apps` command lists the apps on macOS and checks the portal on Linux.\
 The `open_external_entry` command in `apps/desktop/src-tauri/src/external_entry.rs` calls the system opener.\
 The web UI has no direct permission to start an external app.
