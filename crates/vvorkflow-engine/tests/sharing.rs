@@ -364,8 +364,12 @@ fn a_project_folder_that_another_folder_replaces_leaves_the_reach_alone() {
     open_here(&place, &file, true);
     // An open root holds its folder on Windows, so the folder changes before
     // a remote client opens it.
+    // The new folder exists before the old one goes, so that it never
+    // reuses the identity of the old one.
+    let new = place.one.join("extra-new");
+    std::fs::create_dir(&new).unwrap();
     std::fs::remove_dir(&extra).unwrap();
-    std::fs::create_dir(&extra).unwrap();
+    std::fs::rename(&new, &extra).unwrap();
     denied(remote_folder(&place, &extra));
     // The next request makes the policy again: the workspace and its other
     // project stay shared.
