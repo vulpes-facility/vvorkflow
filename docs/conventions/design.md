@@ -225,6 +225,8 @@ These rules apply to each kind of tab in each group of the editor area: a file, 
    A pinned tab keeps the width rule of item 1, so that its title stays readable.
 8. The menu of a tab has, in this order: **Pin tab** or **Unpin tab** and **Keep open**; the close actions; the split and the moves; the paths of a file; and the actions of a file, such as **Open changes**.\
    A separator divides the parts, and the menu shows only the actions that apply.
+9. A file tab shows the icon of the type of its file ([File icons](#file-icons)).\
+   A diff, a review and a preview keep the icon of their kind.
 
 ## Settings
 
@@ -326,6 +328,33 @@ These rules apply to each kind of tab in each group of the editor area: a file, 
    The palette list shows the engine and the window of each choice after its name, and marks the workspace of the window.
 4. The status bar shows the name of the workspace of the window after the engine, with the icon of a workspace file.
 
+## File icons
+
+1. Each list of files shows the icon of the type of each file before its name: the Explorer, the editor tabs, Quick Open, the Search results, the changes of Source Control, and the file lists on Android.\
+   `FileTypeIcon` of `apps/desktop/src/shared/file-icon/` draws the icon, and `fileIcon(name)` gives its icon and its tone.\
+   A view gives only the name of the file, and does not keep its own map of the types.
+2. `fileIcon` reads the name in this order, without regard to case on each system:\
+   the whole name, such as `Cargo.toml` or `.gitignore`;\
+   the longest known extension, such as `d.ts` or `test.ts` before `ts`;\
+   the category of an extension;\
+   and then the generic file icon.\
+   The leading dot of a dotfile does not start an extension, so `.bashrc` has the extension `bashrc`.\
+   A lock file, such as `Cargo.lock` or `pnpm-lock.yaml`, shows the lock, and a Cargo manifest shows Rust.
+3. A language or a tool has the icon of the [Material Icon Theme](https://github.com/material-extensions/vscode-material-icon-theme), in one color.\
+   `pnpm --filter @vvorkflow/desktop generate:file-icons` writes the outlines of the icons from the version of the package that `package.json` pins to `material-icons.gen.ts`, with the MIT license of the icons in its header and in `material-icon-theme.LICENSE` beside it.\
+   The app does not fetch icons at run time and does not import the package.\
+   Use only an icon that stays clear in one color.\
+   A type whose icon needs its colors, such as pnpm or Dart, gets the icon of its category.\
+   `apps/desktop/tests/file-icons.test.ts` checks that the generated file is the output of the generator.
+4. A type with no icon of its own has the lucide icon of its category: code, configuration, document, image, video, audio, archive, spreadsheet, font, key, or binary.\
+   An unknown type has the generic file icon.
+5. The tone of an icon is one of the eight `--file-*` colors, blue, teal, green, yellow, orange, red, purple and magenta, or `--subtle-foreground` for code, configuration, documents, binaries and unknown types.\
+   A tone follows the usual color of the language or the tool, so that languages of one hue share a tone.\
+   Each tone has 3:1 or more on each surface that lists files, in both themes: the side bar, the tabs, the palette and its active option, the hover and the selection.
+6. The icon is decoration (`aria-hidden`).\
+   The name beside it shows the extension, so the color is never the only sign.\
+   A git status colors only the name, and a cut entry keeps the scissors.
+
 ## Explorer
 
 The Explorer follows value 4 of the [core values](../core-values.md).
@@ -346,6 +375,8 @@ The Explorer follows value 4 of the [core values](../core-values.md).
 5. Each level moves in by `--vv-tree-indent`, through the `tree-inset` utility.\
    An empty folder has no expanded state.\
    When an update takes away the focused row, the focus and the selection move to its next sibling, its previous sibling, or its nearest visible ancestor, in this order.
+6. A file shows the icon of its type ([File icons](#file-icons)).\
+   A repository, a worktree and a folder keep their own icons.
 
 ## Search view
 
@@ -356,6 +387,7 @@ The Explorer follows value 4 of the [core values](../core-values.md).
 2. Group the match options together and keep **Replace** and **Filters** on the same row when space permits.\
    Show the number of active filters even when the filter fields are hidden.
 3. Group matches by file.\
+   Each file shows the icon of its type before its name ([File icons](#file-icons)).\
    Align the counts and line numbers in separate columns.\
    A long line MUST show the match before the surrounding text.\
    The full line preview and file path SHOULD be available on hover.
