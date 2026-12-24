@@ -208,6 +208,73 @@ test('a probe that the PC refuses shows its failure, and Retry opens the connect
   await expect(failure).toHaveCount(0)
 })
 
+// The state of the connection covers the page, above the bar of the
+// workspace: no row moves and no terminal changes its size when it shows
+// or goes (docs/architecture/android.md, "Terminals and recovery").
+test('Reconnecting and a refused probe cover the page and move nothing', async ({
+  page,
+}) => {
+  await page.clock.install()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(
+    '/iframe.html?id=screens-android--files&viewMode=story&globals=a11y.manual:!true',
+  )
+  const row = page.getByText('README.md')
+  await expect(row).toBeVisible()
+  const nav = page.getByRole('navigation', { name: 'Workspace' })
+  const places = async () => ({
+    row: (await row.boundingBox())?.y,
+    nav: await nav.boundingBox(),
+  })
+  const before = await places()
+  await page.evaluate(() => {
+    window.phoneLink!.unreachable = Infinity
+    window.phoneLink!.close()
+  })
+  const reconnecting = page.getByText('Reconnecting…')
+  await expect(reconnecting).toBeVisible()
+  expect(await places()).toEqual(before)
+  // It shows above the bar of the workspace.
+  const pill = (await reconnecting.boundingBox())!
+  expect(pill.y + pill.height).toBeLessThanOrEqual(before.nav!.y)
+
+  // A probe that the PC refuses shows its failure in the same place.
+  await page.evaluate(() => {
+    window.phoneLink!.unreachable = 0
+    window.phoneLink!.refused = true
+  })
+  await page.clock.runFor(10_000)
+  const failure = page.getByRole('alert')
+  await expect(failure).toContainText('Access denied.')
+  expect(await places()).toEqual(before)
+  await page.evaluate(() => (window.phoneLink!.refused = false))
+  await failure.getByRole('button', { name: 'Retry' }).click()
+  await expect(failure).toHaveCount(0)
+  await expect(reconnecting).toHaveCount(0)
+  expect(await places()).toEqual(before)
+
+  // A terminal keeps its size.
+  await nav.getByRole('button', { name: 'Terminal', exact: true }).click()
+  await page.getByRole('button', { name: 'New terminal' }).click()
+  const screen = page.locator('.xterm-screen')
+  const size = async () => {
+    const box = await screen.boundingBox()
+    return box && { width: box.width, height: box.height }
+  }
+  await expect(screen).toBeVisible()
+  const terminal = await size()
+  await page.evaluate(() => {
+    window.phoneLink!.unreachable = Infinity
+    window.phoneLink!.close()
+  })
+  await expect(reconnecting).toBeVisible()
+  expect(await size()).toEqual(terminal)
+  await page.evaluate(() => (window.phoneLink!.unreachable = 0))
+  await page.clock.runFor(10_000)
+  await expect(reconnecting).toHaveCount(0)
+  expect(await size()).toEqual(terminal)
+})
+
 // An open composition is an unsaved edit, as in the editor of the desktop
 // (docs/conventions/design.md, "Editor", rule 8): a new text of the PC does
 // not replace the content, which becomes a draft of the version it came from.

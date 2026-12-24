@@ -15,6 +15,7 @@ import {
   listProjects,
   listRecentWorkspaces,
 } from '@/shared/api'
+import { cn } from '@/shared/lib'
 import { disconnect, resume, type Connection } from '../api/computers'
 import { loadProjects, openProjects, type Opened } from '../api/workspace'
 import { useSystemBack } from '../model/back'
@@ -112,12 +113,7 @@ function Connected({
     }
   }, [])
   return (
-    <main className="flex h-full min-h-0 flex-col bg-background">
-      {reconnecting ? (
-        <Note>Reconnecting…</Note>
-      ) : (
-        refused != null && <Failure error={refused} retry={resume} />
-      )}
+    <main className="relative flex h-full min-h-0 flex-col bg-background">
       {legacy && <Note>{legacyWorkspaceMessage}</Note>}
       {notice && <Note>{notice}</Note>}
       {problem != null && (
@@ -139,7 +135,42 @@ function Connected({
       ) : (
         <Projects connection={connection} open={setOpened} leave={leave} />
       )}
+      <ConnectionState reconnecting={reconnecting} refused={refused} />
     </main>
+  )
+}
+
+/**
+ * The state of the connection to the PC, over the page, above the bar of
+ * the workspace and the soft keyboard: it never moves the page or resizes a
+ * terminal (docs/architecture/android.md, "Terminals and recovery").
+ */
+function ConnectionState({
+  reconnecting,
+  refused,
+}: {
+  reconnecting: boolean
+  refused: unknown
+}) {
+  return (
+    <div className="pointer-events-none absolute inset-x-0 bottom-20 flex flex-col items-center px-3">
+      {/* The live region stays, so that each new state is heard. */}
+      <p
+        role="status"
+        className={cn(
+          'pointer-events-auto text-sm',
+          reconnecting &&
+            'rounded-full border border-hairline bg-popover px-4 py-2 text-popover-foreground shadow-md',
+        )}
+      >
+        {reconnecting && 'Reconnecting…'}
+      </p>
+      {!reconnecting && refused != null && (
+        <div className="pointer-events-auto w-full max-w-md rounded-lg border border-hairline bg-popover shadow-md">
+          <Failure error={refused} retry={resume} />
+        </div>
+      )}
+    </div>
   )
 }
 
