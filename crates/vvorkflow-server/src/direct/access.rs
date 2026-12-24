@@ -1203,68 +1203,136 @@ mod tests {
         assert_eq!(shown(&trust)[0].as_deref(), Some("100.64.0.2:7879"));
     }
 
-    #[test]
-    fn a_name_counts_only_with_the_same_device_and_the_same_ip() {
-        let folder = tempfile::tempdir().unwrap();
-        let trust = folder.path().join("trusted.json");
+    /// Makes the first `steps` writes of the save of `next`, as a save that
+    /// stops there, and gives the number of writes of the whole save.
+    fn stop_after(trust: &Path, next: &[Entry], steps: usize) -> usize {
+        let current = Trust::entries(trust).unwrap();
+        let plan = routes::plan(&current, next).unwrap();
+        let mut writes: Vec<Box<dyn FnOnce() + '_>> = Vec::new();
+        if let Some(staged) = plan.staged {
+            writes.push(Box::new(move || routes::store(trust, &staged).unwrap()));
+        }
+        if plan.trust {
+            writes.push(Box::new(move || write(trust, &next).unwrap()));
+        }
+        let names = plan.names;
+        writes.push(Box::new(move || routes::store(trust, &names).unwrap()));
+        let count = writes.len();
+        for write in writes.into_iter().take(steps) {
+            write();
+        }
+        count
+    }
+
+    fn committed(trust: &Path, first: &str) -> Vec<Entry> {
         let mut all = vec![device("box", Some("127.0.0.1:7879"), false)];
-        Trust::write(&trust, &all).unwrap();
-        // An edit whose trust file write failed: the routes file already has
-        // the new binding, and the trust file still the old IP.
-        let mut edited = all.clone();
-        edited[0].address = Some("127.0.0.1:8888".parse().unwrap());
-        named(&mut edited[0], "new-name:8888");
-        routes::store(&trust, &routes::bindings(&edited).unwrap()).unwrap();
-        assert_eq!(shown(&trust), [Some("127.0.0.1:7879".to_string())]);
-        // A device that the trust file lacks has no name either.
-        std::fs::write(&trust, "[]").unwrap();
-        assert!(shown(&trust).is_empty());
-        all[0].address = None;
-        write(&trust, &all).unwrap();
-        assert_eq!(shown(&trust), [None]);
+        named(&mut all[0], first);
+        Trust::write(trust, &all).unwrap();
+        all
     }
 
     #[test]
-    fn a_failed_edit_or_removal_keeps_the_earlier_name_of_the_earlier_ip() {
+    fn a_new_name_of_the_same_ip_commits_with_one_write() {
         let folder = tempfile::tempdir().unwrap();
         let trust = folder.path().join("trusted.json");
-        let mut all = vec![
-            device("box", Some("100.64.0.2:7879"), false),
-            device("other", Some("100.64.0.3:7879"), false),
-        ];
-        named(&mut all[0], "build-box:7879");
+        let mut all = committed(&trust, "first:7879");
+        named(&mut all[0], "second:7879");
+        assert_eq!(stop_after(&trust, &all, 0), 1);
+        assert_eq!(shown(&trust), [Some("first:7879".to_string())]);
+        stop_after(&trust, &all, 1);
+        assert_eq!(shown(&trust), [Some("second:7879".to_string())]);
+    }
+
+    #[test]
+    fn a_literal_of_the_same_ip_drops_the_name_only_at_its_commit() {
+        let folder = tempfile::tempdir().unwrap();
+        let trust = folder.path().join("trusted.json");
+        let mut all = committed(&trust, "first:7879");
+        all[0].name_route = None;
+        assert_eq!(stop_after(&trust, &all, 0), 1);
+        assert_eq!(shown(&trust), [Some("first:7879".to_string())]);
+        stop_after(&trust, &all, 1);
+        assert_eq!(shown(&trust), [Some("127.0.0.1:7879".to_string())]);
+    }
+
+    #[test]
+    fn interrupted_edits_never_drop_the_name_in_force() {
+        let folder = tempfile::tempdir().unwrap();
+        let trust = folder.path().join("trusted.json");
+        let all = committed(&trust, "first:7879");
+        for port in 8000..8006 {
+            let mut edited = all.clone();
+            edited[0].address = Some(format!("127.0.0.1:{port}").parse().unwrap());
+            named(&mut edited[0], &format!("second:{port}"));
+            stop_after(&trust, &edited, 1);
+            assert_eq!(shown(&trust), [Some("first:7879".to_string())], "{port}");
+            // The staged file has the binding in force and the new one only.
+            let staged = routes::load(&trust).unwrap();
+            assert_eq!(staged.values().map(Vec::len).sum::<usize>(), 2);
+        }
+    }
+
+    #[test]
+    fn a_save_stopped_at_any_write_gives_the_old_or_the_new_state() {
+        let folder = tempfile::tempdir().unwrap();
+        let trust = folder.path().join("trusted.json");
+        let other = device("other", Some("127.0.0.1:7880"), false);
+        let mut all = committed(&trust, "first:7879");
+        all.push(other.clone());
         Trust::write(&trust, &all).unwrap();
-        let saved = std::fs::read(&trust).unwrap();
-        // An edit to another name and IP, and a removal, each stopped after
-        // the first write of the routes file.
+        let old = shown(&trust);
+        // A new IP with a new name: in force once the trust file has it.
         let mut edited = all.clone();
-        edited[0].address = Some("100.64.0.9:7879".parse().unwrap());
-        named(&mut edited[0], "new-box:7879");
-        let removed = vec![all[1].clone()];
-        for next in [&edited, &removed] {
-            let new = routes::bindings(next).unwrap();
-            let old = routes::load(&trust).unwrap();
-            routes::store(&trust, &routes::merge(&new, &old)).unwrap();
-            assert_eq!(std::fs::read(&trust).unwrap(), saved);
+        edited[0].address = Some("127.0.0.1:8000".parse().unwrap());
+        named(&mut edited[0], "second:8000");
+        let new = vec![Some("second:8000".to_string()), old[1].clone()];
+        for steps in 0..=3 {
+            Trust::write(&trust, &all).unwrap();
+            assert_eq!(stop_after(&trust, &edited, steps), 3);
+            let state = shown(&trust);
             assert_eq!(
-                shown(&trust),
-                [
-                    Some("build-box:7879".to_string()),
-                    Some("100.64.0.3:7879".to_string())
-                ]
+                state,
+                if steps < 2 { old.clone() } else { new.clone() },
+                "{steps}"
             );
         }
-        // A whole edit then gives the new name, and keeps no earlier one.
-        Trust::write(&trust, &edited).unwrap();
-        assert_eq!(
-            shown(&trust),
-            [
-                Some("new-box:7879".to_string()),
-                Some("100.64.0.3:7879".to_string())
-            ]
-        );
-        let names = routes::load(&trust).unwrap();
-        assert_eq!(names.values().map(Vec::len).sum::<usize>(), 1);
+        // A removal.
+        for steps in 0..=3 {
+            Trust::write(&trust, &all).unwrap();
+            stop_after(&trust, std::slice::from_ref(&other), steps);
+            let state = shown(&trust);
+            let expected = if steps < 2 {
+                old.clone()
+            } else {
+                vec![old[1].clone()]
+            };
+            assert_eq!(state, expected, "{steps}");
+        }
+    }
+
+    #[test]
+    fn a_new_name_of_the_same_ip_with_new_grants_comes_after_the_grants() {
+        let folder = tempfile::tempdir().unwrap();
+        let trust = folder.path().join("trusted.json");
+        let mut all = committed(&trust, "first:7879");
+        all[0].permissions = Permissions([Permission::Read, Permission::Mail].into());
+        named(&mut all[0], "second:7879");
+        assert_eq!(stop_after(&trust, &all, 2), 3);
+        let read = Trust::entries(&trust).unwrap();
+        assert!(read[0].permissions.mail());
+        assert_eq!(shown(&trust), [Some("first:7879".to_string())]);
+        stop_after(&trust, &all, 3);
+        assert_eq!(shown(&trust), [Some("second:7879".to_string())]);
+    }
+
+    #[test]
+    fn an_unreadable_routes_file_fails_the_read_and_the_save() {
+        let folder = tempfile::tempdir().unwrap();
+        let trust = folder.path().join("trusted.json");
+        let all = committed(&trust, "first:7879");
+        std::fs::write(routes::path(&trust), "not json").unwrap();
+        assert!(Trust::entries(&trust).is_err());
+        assert!(Trust::write(&trust, &all).is_err());
     }
 
     #[test]

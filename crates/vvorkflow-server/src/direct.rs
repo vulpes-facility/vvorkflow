@@ -186,9 +186,12 @@ impl Entry {
 /// The host names of the return endpoints, in `routes.json` beside the trust
 /// file. An earlier engine refuses each unknown field of the trust file, so a
 /// name stays out of it, and the trust file keeps an IP of the same endpoint.
-/// Each name is bound to that exact IP: a name counts only while the trust
-/// file has the same device with the same IP, so a failed or partial write
-/// never pairs a new name with an old address.
+/// Each name is bound to the device and to its exact IP: it counts only while
+/// the trust file has the same device with the same IP.
+///
+/// A save is a [`Plan`] of at most three atomic writes, and each prefix of it
+/// leaves a state that the trust file and the routes file agree on: the old
+/// state, or the new trust with the old names, or the whole new state.
 #[cfg(feature = "host")]
 mod routes {
     use super::*;
@@ -203,14 +206,12 @@ mod routes {
     /// The bindings of each device fingerprint.
     pub(super) type Names = BTreeMap<String, Vec<Binding>>;
 
-    // A device keeps its current binding and the ones of a write that did
-    // not finish.
-    const KEPT: usize = 4;
-
     pub(super) fn path(trust: &Path) -> PathBuf {
         trust.with_file_name("routes.json")
     }
 
+    /// The bindings in the routes file. A file that cannot be read is an
+    /// error, never an empty map.
     pub(super) fn load(trust: &Path) -> Result<Names, String> {
         let file = path(trust);
         match std::fs::read(&file) {
@@ -240,7 +241,8 @@ mod routes {
         Ok(entries)
     }
 
-    pub(super) fn bindings(entries: &[Entry]) -> Result<Names, String> {
+    /// The binding of each entry that has a name and an IP.
+    fn bindings(entries: &[Entry]) -> Result<Names, String> {
         let mut names = Names::new();
         for entry in entries {
             if let (Some(name), Some(address)) = (&entry.name_route, entry.address) {
@@ -256,18 +258,46 @@ mod routes {
         Ok(names)
     }
 
-    /// The new bindings first, then the earlier ones of the same devices.
-    pub(super) fn merge(new: &Names, old: &Names) -> Names {
-        let mut all = new.clone();
-        for (device, bound) in old {
-            let list = all.entry(device.clone()).or_default();
+    /// The writes of one save, in order.
+    pub(super) struct Plan {
+        /// Before a new trust file: the bindings in force now, and each new
+        /// binding that does not take the place of one of them.
+        pub(super) staged: Option<Names>,
+        /// Whether the trust file changes.
+        pub(super) trust: bool,
+        /// Last: exactly the bindings of the new entries. This write commits
+        /// a new name of an unchanged IP, so the save fails if it fails.
+        pub(super) names: Names,
+    }
+
+    /// The plan to go from the saved entries `current`, with the names in
+    /// force, to `next`. A save that keeps the trust file needs one write of
+    /// the routes file.
+    pub(super) fn plan(current: &[Entry], next: &[Entry]) -> Result<Plan, String> {
+        let names = bindings(next)?;
+        let same = serde_json::to_value(current).map_err(|e| e.to_string())?
+            == serde_json::to_value(next).map_err(|e| e.to_string())?;
+        if same {
+            return Ok(Plan {
+                staged: None,
+                trust: false,
+                names,
+            });
+        }
+        let mut staged = bindings(current)?;
+        for (device, bound) in &names {
+            let list = staged.entry(device.clone()).or_default();
             for binding in bound {
-                if list.len() < KEPT && !list.iter().any(|b| b.address == binding.address) {
+                if !list.iter().any(|b| b.address == binding.address) {
                     list.push(binding.clone());
                 }
             }
         }
-        all
+        Ok(Plan {
+            staged: Some(staged),
+            trust: true,
+            names,
+        })
     }
 
     pub(super) fn store(trust: &Path, names: &Names) -> Result<(), String> {
@@ -315,20 +345,22 @@ impl Trust {
         )
     }
 
-    /// Writes the grants of a trust file and the names of their routes. The
-    /// routes file first keeps the earlier bindings too, so a reader of
-    /// either trust file finds the name of its IP; after the trust file, it
-    /// keeps only the new ones.
+    /// Writes the grants of a trust file and the names of their routes, by
+    /// the plan from the saved state (`routes`).
     fn write(path: &Path, entries: &[Entry]) -> Result<(), String> {
-        let new = routes::bindings(entries)?;
-        let old = routes::load(path).unwrap_or_default();
-        routes::store(path, &routes::merge(&new, &old))?;
-        access::write(path, &entries)?;
-        if let Err(e) = routes::store(path, &new) {
-            // An earlier binding that stays has no IP in the trust file.
-            eprintln!("Cannot prune the routes file: {e}");
+        let current = match path.try_exists() {
+            Ok(true) => Self::entries(path)?,
+            Ok(false) => Vec::new(),
+            Err(e) => return Err(format!("Cannot read {}: {e}", path.display())),
+        };
+        let plan = routes::plan(&current, entries)?;
+        if let Some(staged) = &plan.staged {
+            routes::store(path, staged)?;
         }
-        Ok(())
+        if plan.trust {
+            access::write(path, &entries)?;
+        }
+        routes::store(path, &plan.names)
     }
     /// The trust of `entries`. A grant that does not change keeps its state.
     fn next(&self, entries: Vec<Entry>, device: &Device) -> Result<Self, String> {
