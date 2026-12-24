@@ -560,7 +560,7 @@ impl Mail {
                     if result.is_err() {break;}
                     delay = recovery::FIRST;
                 }
-                _ = tokio::time::sleep(delay), if retry => {
+                _ = tokio::time::sleep(self.peers.redial_wait(&dest.address, delay)), if retry => {
                     delay = (delay*2).min(recovery::MAX);
                 }
             }

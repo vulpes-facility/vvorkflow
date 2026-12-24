@@ -727,6 +727,62 @@ async fn a_new_engine_without_a_return_address_only_settles_matching_runs() {
     assert_eq!(departures(&mail, viewer), [back, missing]);
 }
 
+/// The agent notices of a viewer, in order.
+fn notices(mail: &Mail, viewer: Uuid) -> Vec<(String, Uuid)> {
+    let changes = serde_json::to_value(&mail.members()[&viewer].changes).unwrap();
+    changes
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|change| {
+            let event = change["event"].as_str().unwrap().to_owned();
+            (
+                event,
+                serde_json::from_value(change["agent"].clone()).unwrap(),
+            )
+        })
+        .collect()
+}
+
+// While the runs of a lost route stay present, a redial of its address comes
+// at most ten seconds apart, so a link back within the grace gives no notice.
+// After the grace, the backoff applies again, and the run goes and comes back.
+#[tokio::test(start_paused = true)]
+async fn a_redial_lands_inside_the_grace_and_a_later_link_gives_offline_then_online() {
+    let backoff = Duration::from_secs(32);
+    for (after, expired) in [(40, false), (61, true)] {
+        let mail = Mail::default();
+        let remote = Mail::default();
+        let (run, _, _) = remote.join("a".into(), Agent::Claude);
+        let saved: SocketAddr = "127.0.0.1:7879".parse().unwrap();
+        let address = DirectAddress::try_from(saved).unwrap();
+        let (old, _, _) = accept_engine(&mail, Uuid::new_v4(), saved).await;
+        publish(&old, remote.roster());
+        let viewer = watch_agents(&mail);
+        assert_eq!(mail.peers.redial_wait(&address, backoff), backoff);
+        drop(old);
+        assert_eq!(
+            mail.peers.redial_wait(&address, backoff),
+            recovery::IN_GRACE
+        );
+        let start = Instant::now();
+        if expired {
+            mail.expire_presence().await;
+            assert_eq!(start.elapsed(), Duration::from_secs(60));
+            assert_eq!(mail.peers.redial_wait(&address, backoff), backoff);
+        }
+        tokio::time::advance(Duration::from_secs(after) - start.elapsed()).await;
+        let (again, _, _) = accept_engine(&mail, Uuid::new_v4(), saved).await;
+        publish(&again, remote.roster());
+        let expected = if expired {
+            vec![("agent.offline".into(), run), ("agent.online".into(), run)]
+        } else {
+            vec![]
+        };
+        assert_eq!(notices(&mail, viewer), expected, "after {after} s");
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_reconnection_cancels_only_its_own_deadline() {
     let mail = Mail::default();
