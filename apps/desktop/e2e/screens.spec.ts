@@ -57,6 +57,9 @@ const screens = [
   'screens-workbench--reflow-320',
   'screens-workbench--explorer',
   'screens-workbench--explorer-cut',
+  'screens-workbench--open-with-apps',
+  'screens-workbench--open-with-windows',
+  'screens-workbench--open-with-unavailable',
   'screens-workbench--remote-explorer',
   'screens-workbench--explorer-light',
   'screens-workbench--recent-workspaces',
@@ -67,6 +70,7 @@ const screens = [
   'screens-workbench--workspace-switch-reflow-320',
   'screens-workbench--workspace-switch-palette',
   'screens-workbench--terminal',
+  'screens-workbench--terminal-link-menu',
   'screens-workbench--agent-actions',
   'screens-workbench--agent-actions-light',
   'screens-workbench--agent-actions-reflow-320',
@@ -447,6 +451,23 @@ for (const id of screens) {
         .locator('visible=true')
         .first()
         .waitFor()
+    }
+    if (id === 'screens-workbench--terminal-link-menu') {
+      const file = page
+        .locator('.xterm-rows > div')
+        .filter({ visible: true, hasText: 'editor-area.tsx:3:5' })
+      const position = { x: 12, y: 6 }
+      await file.hover({ force: true, position })
+      await page.locator('.xterm-screen.xterm-cursor-pointer').waitFor()
+      await file.click({ force: true, position, button: 'right' })
+      await expect(
+        page.getByRole('menuitem', { name: 'Open with…' }),
+      ).toBeEnabled()
+      await page.evaluate(() =>
+        Promise.allSettled(
+          document.getAnimations().map((animation) => animation.finished),
+        ),
+      )
     }
     if (id === 'screens-workbench--terminal-paste-warning') {
       await page.getByRole('textbox', { name: 'Terminal input' }).focus()
@@ -866,6 +887,26 @@ for (const id of screens) {
             .getByRole('menuitem', { name: /^Remove from recent/ })
             .waitFor()
         }
+      }
+      await page.evaluate(() =>
+        Promise.allSettled(
+          document.getAnimations().map((animation) => animation.finished),
+        ),
+      )
+    }
+    if (id.startsWith('screens-workbench--open-with-')) {
+      await page
+        .getByRole('treeitem', { name: /^scratch\.md/ })
+        .click({ button: 'right' })
+      if (id.endsWith('-apps')) {
+        await page.getByRole('menuitem', { name: 'Open with' }).hover()
+        await page.getByRole('menuitem', { name: 'TextEdit' }).waitFor()
+      } else {
+        await page
+          .getByRole('menuitem', {
+            name: id.endsWith('-windows') ? 'Open with…' : /portal unavailable/,
+          })
+          .waitFor()
       }
       await page.evaluate(() =>
         Promise.allSettled(

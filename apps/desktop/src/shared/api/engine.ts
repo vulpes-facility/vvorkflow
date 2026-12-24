@@ -108,6 +108,10 @@ export const methods = {
     params: types.resolve_entry,
     result: types.resolved_entry,
   },
+  'entry.resolveLoose': {
+    params: types.resolve_loose,
+    result: types.resolved_entry,
+  },
   'entry.locate': { params: types.locate_entry, result: types.located },
   'worktree.watch': { params: types.worktree_ref, result: types.done },
   'worktree.unwatch': { params: types.worktree_ref, result: types.done },
@@ -382,7 +386,15 @@ export type ExternalTarget =
  * app that the user picks in the chooser of the system, or shows a file or a
  * folder in the file manager.
  */
-export type ExternalAction = 'open' | 'openWith' | 'reveal'
+export type ExternalAction =
+  'open' | 'openWith' | 'reveal' | { openWithApp: { app: string } }
+
+const externalApps = z.array(z.object({ name: z.string(), app: z.string() }))
+
+export function externalEntryApps(entry: ExternalTarget) {
+  return command('external_entry_apps', { entry }, externalApps)
+}
+export type ExternalEntryApps = typeof externalEntryApps
 
 /** The app core asks the local engine for the system path of this entry. */
 export async function openExternalEntry(

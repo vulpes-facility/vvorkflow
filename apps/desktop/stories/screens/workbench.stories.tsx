@@ -118,6 +118,11 @@ const meta = {
     onNewTerminalWith: startProfile,
     externalTerminals,
     onOpenExternalTerminal: openInTerminal,
+    externalEntryApps: () =>
+      Promise.resolve([
+        { name: 'Notes', app: 'file:///Applications/Notes.app/' },
+        { name: 'TextEdit', app: 'file:///System/Applications/TextEdit.app/' },
+      ]),
     onOpenExternalEntry: (target, action) => {
       // A loose file outside the worktrees comes with its token.
       const [worktree, path] =
@@ -126,7 +131,11 @@ const meta = {
         return Promise.reject(new Error('old-shell.tsx does not exist.'))
       window.externalEntries = [
         ...(window.externalEntries ?? []),
-        [worktree, path, action],
+        [
+          worktree,
+          path,
+          typeof action === 'string' ? action : action.openWithApp.app,
+        ],
       ]
       return Promise.resolve()
     },
@@ -417,6 +426,19 @@ export const Explorer: Story = { args: { repositories, expandedPaths } }
 
 /** A file ready to move. The screen check cuts it in the tree. */
 export const ExplorerCut: Story = { ...Explorer }
+
+export const OpenWithApps: Story = { ...Explorer }
+export const OpenWithWindows: Story = {
+  args: { ...Explorer.args, platform: 'windows', windowControls },
+}
+export const OpenWithUnavailable: Story = {
+  args: {
+    ...Explorer.args,
+    platform: 'linux',
+    windowControls,
+    externalEntryApps: () => Promise.reject(new Error('No portal.')),
+  },
+}
 
 /** A folder of 2,000 files, closed: the Explorer renders only the rows near its scroll area. */
 export const LargeFolder: Story = {
@@ -1147,6 +1169,11 @@ export const TerminalLinks: Story = {
       />
     )
   },
+}
+
+export const TerminalLinkMenu: Story = {
+  ...TerminalLinks,
+  args: { ...TerminalLinks.args, platform: 'linux', windowControls },
 }
 
 /**

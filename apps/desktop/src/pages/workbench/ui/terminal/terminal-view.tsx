@@ -12,6 +12,7 @@ import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
+  FileMenuItem,
   ContextMenuSeparator,
   ContextMenuTrigger,
   TerminalSurface,
@@ -191,13 +192,7 @@ export function TerminalView({
           >
             {/* The file link under the pointer comes first, as its menu (docs/architecture/terminals.md, "Links"). */}
             {menu.link?.map((item) => (
-              <ContextMenuItem
-                key={item.label}
-                disabled={!item.run}
-                onClick={item.run}
-              >
-                {item.label}
-              </ContextMenuItem>
+              <FileMenuItem key={item.label} item={item} />
             ))}
             {!!menu.link?.length && <ContextMenuSeparator />}
             <ContextMenuItem disabled={!menu.copy} onClick={menu.copy}>

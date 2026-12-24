@@ -244,7 +244,7 @@ export function TerminalSurface({
       }
     }
     // The latest hover of a hyperlink, whose check may answer late.
-    let pointing = 0
+    const pointing = { current: 0 }
     const terminal = new Terminal({
       ...options(),
       // Raise the contrast of each color that a program picks (WCAG 2.2 SC 1.4.3).
@@ -271,17 +271,17 @@ export function TerminalSurface({
         hover(_event, uri) {
           const file = fileUrlTarget(uri)
           const act = files.current
-          const ask = ++pointing
+          const ask = ++pointing.current
           if (!file || !act) return
           void act
             .check(file, links.folder())
             .catch(() => undefined)
             .then((checked) => {
-              if (ask === pointing) pointAt(terminal, checked?.menu)
+              if (ask === pointing.current) pointAt(terminal, checked?.menu)
             })
         },
         leave() {
-          pointing++
+          pointing.current++
           pointAt(terminal, undefined)
         },
       },

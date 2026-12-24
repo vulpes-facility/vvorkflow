@@ -1470,6 +1470,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
             setRevealed({ worktree, path, at: Date.now() })
           },
           refuse: setActionError,
+          apps: local ? props.externalEntryApps : undefined,
           external:
             openExternalEntry &&
             ((target, action) =>
@@ -1510,6 +1511,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
               <ExplorerView
                 label="Explorer"
                 platform={platform}
+                externalEntryApps={local ? props.externalEntryApps : undefined}
                 onOpenExternalEntry={
                   local ? props.onOpenExternalEntry : undefined
                 }

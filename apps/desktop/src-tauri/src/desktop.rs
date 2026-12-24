@@ -824,6 +824,7 @@ pub fn run() {
             read_terminal_selection,
             open_link,
             external_entry::open_external_entry,
+            external_entry::external_entry_apps,
             dropped::inspect_dropped_paths,
             dropped::import_dropped_entries,
             external_terminals,

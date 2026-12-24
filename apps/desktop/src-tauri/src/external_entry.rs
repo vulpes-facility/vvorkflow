@@ -13,6 +13,17 @@ use vvorkflow_protocol::{
 
 use super::Workbenches;
 
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
+
+#[derive(serde::Serialize)]
+pub(crate) struct App {
+    name: String,
+    app: String,
+}
+
 /// What the action opens: an entry of an open worktree, or the loose file of
 /// a token that `entry.locate` gave the connection of the window.
 #[derive(serde::Deserialize)]
@@ -22,7 +33,7 @@ pub(crate) enum Target {
     Loose(ResolveLoose),
 }
 
-#[derive(Clone, Copy, serde::Deserialize)]
+#[derive(Clone, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum Action {
     /// The app that the system assigns to the type of the file.
@@ -30,6 +41,9 @@ pub(crate) enum Action {
     /// The chooser of the system, which opens the file with the app that
     /// the user picks.
     OpenWith,
+    OpenWithApp {
+        app: String,
+    },
     /// The file manager, with the entry selected in its folder.
     Reveal,
 }
@@ -48,6 +62,18 @@ pub(crate) async fn open_external_entry(
     entry: Target,
     action: Action,
 ) -> Result<(), EngineError> {
+    let resolved = resolve(&window, &views, entry).await?;
+    let opener = SystemOpener { window };
+    tauri::async_runtime::spawn_blocking(move || open(&opener, resolved, action))
+        .await
+        .map_err(|err| failed(err.to_string()))?
+}
+
+async fn resolve(
+    window: &tauri::Window,
+    views: &Workbenches,
+    entry: Target,
+) -> Result<ResolvedEntry, EngineError> {
     let router = views.router(window.label())?;
     // Never interpret an answer from another computer as a local path.
     if !router.is_local() {
@@ -66,16 +92,41 @@ pub(crate) async fn open_external_entry(
             "The engine did not return a file or folder: {err}."
         ))
     })?;
-    let opener = SystemOpener { window };
-    tauri::async_runtime::spawn_blocking(move || open(&opener, resolved, action))
-        .await
-        .map_err(|err| failed(err.to_string()))?
+    Ok(resolved)
+}
+
+#[tauri::command]
+pub(crate) async fn external_entry_apps(
+    window: tauri::Window,
+    views: State<'_, Workbenches>,
+    entry: Target,
+) -> Result<Vec<App>, EngineError> {
+    let resolved = resolve(&window, &views, entry).await?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = validate(&resolved, true)?;
+        apps(path).map_err(failed)
+    })
+    .await
+    .map_err(|err| failed(err.to_string()))?
+}
+
+fn apps(_path: &Path) -> Result<Vec<App>, String> {
+    #[cfg(target_os = "macos")]
+    {
+        macos::apps(_path)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        #[cfg(target_os = "linux")]
+        linux::available()?;
+        Ok(Vec::new())
+    }
 }
 
 /// The apps of the system that open a file or show it.
 trait Opener {
     fn open(&self, path: &Path) -> Result<(), String>;
-    fn open_with(&self, path: &Path) -> Result<(), String>;
+    fn open_with(&self, path: &Path, app: Option<&str>) -> Result<(), String>;
     fn reveal(&self, path: &Path) -> Result<(), String>;
 }
 
@@ -88,8 +139,18 @@ impl Opener for SystemOpener {
         open_path(path, None::<&str>).map_err(|err| err.to_string())
     }
 
-    fn open_with(&self, path: &Path) -> Result<(), String> {
-        open_with(&self.window, path)
+    fn open_with(&self, path: &Path, app: Option<&str>) -> Result<(), String> {
+        #[cfg(target_os = "macos")]
+        {
+            macos::open_with(&self.window, path, app)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            if app.is_some() {
+                return Err("Select an app in the system chooser.".into());
+            }
+            open_with(&self.window, path)
+        }
     }
 
     fn reveal(&self, path: &Path) -> Result<(), String> {
@@ -102,18 +163,23 @@ impl Opener for SystemOpener {
     }
 }
 
-fn open(opener: &impl Opener, entry: ResolvedEntry, action: Action) -> Result<(), EngineError> {
+fn validate(entry: &ResolvedEntry, file_only: bool) -> Result<&Path, EngineError> {
     let path = Path::new(&entry.path);
-    let file_only = matches!(action, Action::Open | Action::OpenWith);
     if !path.is_absolute() || (file_only && entry.kind != EntryKind::File) {
         return Err(EngineError {
             code: ErrorCode::InvalidArgument,
             message: format!("Cannot open {} with this action.", entry.path),
         });
     }
+    Ok(path)
+}
+
+fn open(opener: &impl Opener, entry: ResolvedEntry, action: Action) -> Result<(), EngineError> {
+    let path = validate(&entry, !matches!(action, Action::Reveal))?;
     match action {
         Action::Open => opener.open(path),
-        Action::OpenWith => opener.open_with(path),
+        Action::OpenWith => opener.open_with(path, None),
+        Action::OpenWithApp { app } => opener.open_with(path, Some(&app)),
         Action::Reveal => opener.reveal(path),
     }
     .map_err(|err| failed(format!("The system could not open {}: {err}.", entry.path)))
@@ -146,15 +212,16 @@ fn open_with(window: &tauri::Window, path: &Path) -> Result<(), String> {
                 std::ptr::null(),
                 (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
             );
+            if started < 0 {
+                return started;
+            }
             let info = OPENASINFO {
                 pcszFile: file.as_ptr(),
                 pcszClass: std::ptr::null(),
                 oaifInFlags: OAIF_EXEC,
             };
             let result = SHOpenWithDialog(parent as HWND, &info);
-            if started >= 0 {
-                CoUninitialize();
-            }
+            CoUninitialize();
             result
         }
     })
@@ -169,7 +236,12 @@ fn open_with(window: &tauri::Window, path: &Path) -> Result<(), String> {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+fn open_with(_window: &tauri::Window, path: &Path) -> Result<(), String> {
+    linux::open(path)
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 fn open_with(_window: &tauri::Window, _path: &Path) -> Result<(), String> {
     Err("this system has no chooser in vvorkflow".to_owned())
 }
@@ -189,7 +261,7 @@ mod tests {
             Ok(())
         }
 
-        fn open_with(&self, _path: &Path) -> Result<(), String> {
+        fn open_with(&self, _path: &Path, _app: Option<&str>) -> Result<(), String> {
             self.0.borrow_mut().push("openWith");
             Ok(())
         }
@@ -208,13 +280,17 @@ mod tests {
     fn an_app_opens_only_an_absolute_file_path() {
         let calls = Calls::default();
         let folder = std::env::temp_dir().display().to_string();
-        for action in [Action::Open, Action::OpenWith] {
+        for action in [
+            Action::Open,
+            Action::OpenWith,
+            Action::OpenWithApp { app: String::new() },
+        ] {
             for refused in [
                 entry("relative.txt".to_owned(), EntryKind::File),
                 entry(folder.clone(), EntryKind::Folder),
             ] {
                 assert_eq!(
-                    open(&calls, refused, action).unwrap_err().code,
+                    open(&calls, refused, action.clone()).unwrap_err().code,
                     ErrorCode::InvalidArgument
                 );
             }

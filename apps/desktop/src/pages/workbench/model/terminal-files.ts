@@ -1,5 +1,10 @@
-import { hasOpenWith, revealName, type DirectoryItem } from './explorer'
-import type { ExternalAction, ExternalTarget, Location } from '@/shared/api'
+import { openWithItem, revealName, type DirectoryItem } from './explorer'
+import type {
+  ExternalEntryApps,
+  ExternalAction,
+  ExternalTarget,
+  Location,
+} from '@/shared/api'
 import {
   displayPath,
   errorText,
@@ -107,6 +112,7 @@ export interface TerminalFileHost {
    * Opens a file or a folder of an engine on this computer in another app.
    * A host with none, such as a story, has no such menu items.
    */
+  apps?: ExternalEntryApps
   external?: (target: ExternalTarget, action: ExternalAction) => void
   /** Whether the engine runs on another computer. */
   remote?: boolean
@@ -176,7 +182,7 @@ async function located(
 export function linkMenu(
   kind: 'file' | 'folder',
   target: ExternalTarget,
-  host: Pick<TerminalFileHost, 'external' | 'remote' | 'platform'>,
+  host: Pick<TerminalFileHost, 'external' | 'apps' | 'remote' | 'platform'>,
 ): FileLinkItem[] {
   if (host.remote)
     return [
@@ -196,7 +202,9 @@ export function linkMenu(
   return kind === 'file'
     ? [
         item('Open in default app', 'open'),
-        ...(hasOpenWith(host.platform) ? [item('Open with…', 'openWith')] : []),
+        openWithItem(host.platform, target, host.apps, (action) =>
+          external(target, action),
+        ),
         item(revealName(host.platform), 'reveal'),
       ]
     : [item(revealName(host.platform), 'reveal')]

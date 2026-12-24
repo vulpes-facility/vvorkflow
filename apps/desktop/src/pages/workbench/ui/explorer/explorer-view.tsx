@@ -4,7 +4,7 @@ import { useQueries, useQueryClient } from '@tanstack/react-query'
 import { JournalContext } from '../../model/workspace-journal'
 import { useContext, useRef, useState, useEffect } from 'react'
 import type { Platform } from '@/shared/lib'
-import type { ExternalAction } from '@/shared/api'
+import type { ExternalAction, ExternalEntryApps } from '@/shared/api'
 import {
   Button,
   DialogFooter,
@@ -20,7 +20,7 @@ import {
   directoryQuery,
   entryNodeId,
   folderOf,
-  hasOpenWith,
+  openWithItem,
   joinPath,
   repositoryNodeId,
   worktreeNodeId,
@@ -39,6 +39,7 @@ import { errorText, useClipboardCopy } from '@/shared/lib'
 
 interface ExplorerViewProps {
   platform: Platform
+  externalEntryApps?: ExternalEntryApps
   onOpenExternalEntry?: OpenExternalEntry
   /** The accessible name of the tree. */
   label: string
@@ -107,6 +108,7 @@ function oneName(name: string) {
 export function ExplorerView({
   label,
   platform,
+  externalEntryApps,
   onOpenExternalEntry,
   repositories,
   source,
@@ -288,7 +290,15 @@ export function ExplorerView({
     rename: source.renameEntry && ask('rename'),
     trash: source.deleteEntry && ask('trash'),
     openInApp: external('open'),
-    openWith: hasOpenWith(platform) ? external('openWith') : undefined,
+    openWith:
+      onOpenExternalEntry &&
+      ((place) =>
+        openWithItem(
+          platform,
+          { worktree: place.worktree, path: place.path },
+          externalEntryApps,
+          (action) => external(action)?.(place),
+        )),
     reveal: external('reveal'),
     openInTerminal:
       onOpenInTerminal &&
