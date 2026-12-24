@@ -1334,12 +1334,17 @@ impl Sessions {
     /// Ends each session, as [`Session::kill`] does, with one limit of
     /// [`KILL_TIME`] for all of them, and takes no new session.
     pub fn end_all(&self) {
+        self.end_all_until(Instant::now() + KILL_TIME);
+    }
+
+    /// Closes this engine to new sessions, hangs up its own sessions and
+    /// forces the remaining ones at the caller's single shutdown deadline.
+    pub fn end_all_until(&self, deadline: Instant) {
         *lock(&self.closed) = true;
         let sessions: Vec<Arc<Session>> = lock(&self.list).clone();
         for session in &sessions {
             session.hang_up();
         }
-        let deadline = Instant::now() + KILL_TIME;
         let mut list = lock(&self.list);
         while !list.is_empty() {
             let left = deadline.saturating_duration_since(Instant::now());

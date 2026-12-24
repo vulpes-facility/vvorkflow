@@ -2167,3 +2167,36 @@ async fn a_hide_of_the_owner_ends_the_remote_connections_before_its_answer() {
     request(&mut second, 4, "shutdown", json!({})).await;
     server.await.unwrap().unwrap();
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_service_stays_up_without_remote_access_until_shutdown() {
+    let place = place();
+    let engine = Arc::new(Engine::new(&place.root).unwrap());
+    let endpoint = place.endpoint.clone();
+    let settings = place._base.path().join("settings.json");
+    std::fs::write(&settings, r#"{"stopEngineWhenIdle":true}"#).unwrap();
+    let mut server = tokio::spawn(async move {
+        let limits = Limits {
+            idle: Duration::from_millis(10),
+            ..limits()
+        };
+        vvorkflow_server::serve_service(&endpoint, engine, limits, settings).await
+    });
+    let mut first = connect(&place.endpoint).await;
+    hello(&mut first, PROTOCOL_VERSION).await;
+    drop(first);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(150), &mut server)
+            .await
+            .is_err()
+    );
+    let mut socket = connect(&place.endpoint).await;
+    hello(&mut socket, PROTOCOL_VERSION).await;
+    send(&mut socket, json!({"id":2,"method":"shutdown","params":{}})).await;
+    tokio::time::timeout(Duration::from_secs(5), server)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+}

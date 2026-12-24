@@ -568,6 +568,36 @@ Run `vvorkflow-server remote off` to disconnect peers and stop the listener.\
 The engine keeps the saved address and pairings.\
 Use the full program name for these commands. The `vv` command in agent terminals is for Pager.
 
+#### Run the engine as a user service
+
+To keep the engine running without a desktop or a remote connection, use the [Linux service](docs/architecture/engine.md#linux-user-service).\
+Close the foreground engine of this release first.\
+Use your login account and the same `VVORKFLOW_ROOT`, home, configuration and runtime folders as the service.\
+For a local installation, put the server in the folder of its release.\
+Set `version` to the release number of your binary.
+
+```sh
+server="$HOME/.local/lib/vvorkflow/$version/vvorkflow-server"
+install -D -m 755 ./vvorkflow-server "$server"
+"$server" service install
+"$server" service status
+```
+
+For a package installation, use `/usr/lib/vvorkflow/<version>/vvorkflow-server` as the server path.\
+Run the commands once for each new release.
+Keep the earlier binary while its unit has sessions.\
+The service uses the saved listener settings.
+To allow the first connection, use `remote on` and pair the device as above.
+
+Check **Linger** in the status report.
+If it is off, run `loginctl enable-linger` to start the user manager at boot and keep it after logout.
+If the system refuses, ask an administrator to enable it for your account.
+If the status is unknown, check your login session and user bus.\
+For logs, use `journalctl --user -u "vvorkflow-engine@$version.service"`.
+
+To remove automatic startup and stop this instance, close its terminals and run `"$server" service uninstall`.
+The command keeps the binary, shared unit template, settings, projects and paired devices.
+
 ### Pair two computers
 
 On both computers, open **Settings > Engine**.\

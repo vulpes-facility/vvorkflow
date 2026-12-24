@@ -1,0 +1,20 @@
+[Unit]
+Description=vvorkflow engine %i
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=exec
+EnvironmentFile=%E/vvorkflow/engine.env
+UnsetEnvironment=VVORKFLOW_DIRECT_ADDR VVORKFLOW_REMOTE_PORT VVORKFLOW_TOKEN
+ExecStart="%h/.local/lib/vvorkflow/%i/vvorkflow-server" --service --app-settings "%E/io.github.vulpes-facility.vvorkflow/settings.json"
+Restart=on-failure
+RestartSec=2
+RestartPreventExitStatus=73 78
+KillMode=mixed
+TimeoutStopSec=10
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target
