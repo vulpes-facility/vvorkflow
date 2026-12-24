@@ -133,11 +133,69 @@ struct Attached {
     remote: Option<[u8; 32]>,
     permissions: Option<crate::direct::Permissions>,
     engine: Arc<Engine>,
+    /// The admission of a remote connection (`sharing.rs` of the engine):
+    /// each request of it runs under it, and the connection delivers nothing
+    /// after a contraction.
+    admission: Option<vvorkflow_engine::Admission>,
+    /// The lifetime of the connection, for a watch that a worker registers.
+    lifetime: Lifetime,
     sessions: Mutex<HashMap<String, Arc<Session>>>,
     wake: Arc<Notify>,
 }
 
+/// Whether a connection is open, for the work that a blocking thread does
+/// for it: work that would outlive the cleanup of the connection runs only
+/// while it is open, and the cleanup waits for work that runs.
+#[derive(Clone, Default)]
+struct Lifetime(Arc<Mutex<bool>>);
+
+impl Lifetime {
+    fn open() -> Lifetime {
+        Lifetime(Arc::new(Mutex::new(true)))
+    }
+
+    /// Runs `run` when the connection is still open, and keeps the cleanup
+    /// waiting until it ends.
+    fn while_open<T>(&self, run: impl FnOnce() -> T) -> Option<T> {
+        let open = self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        open.then(run)
+    }
+
+    /// Ends the connection for its workers, and then runs `cleanup`.
+    fn close(&self, cleanup: impl FnOnce()) {
+        let mut open = self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *open = false;
+        cleanup();
+    }
+}
+
+/// Runs `run` as a request of a connection with `admission`: a remote one
+/// runs under it.
+fn admitted<T>(
+    engine: &Engine,
+    admission: Option<vvorkflow_engine::Admission>,
+    run: impl FnOnce() -> T,
+) -> T {
+    match admission {
+        Some(admission) => engine.admitted(admission, run),
+        None => run(),
+    }
+}
+
 impl Attached {
+    /// Whether the connection may still deliver: a remote one only while no
+    /// contraction came after its admission.
+    fn holds(&self) -> bool {
+        self.admission
+            .is_none_or(|admission| self.engine.admission_holds(admission))
+    }
+
     fn sessions(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<Session>>> {
         self.sessions
             .lock()
@@ -449,6 +507,18 @@ where
         return;
     }
     let (sink, mut source) = socket.split();
+    // The subscription comes before the admission, so that each contraction
+    // after the admission ends the connection.
+    let mut contracted = shared.contracted.subscribe();
+    let admission = match origin {
+        Origin::Local => None,
+        _ => {
+            let engine = Arc::clone(&shared.engine);
+            tokio::task::spawn_blocking(move || engine.admission())
+                .await
+                .ok()
+        }
+    };
     let (send, outbox) = mpsc::channel::<Message>(64);
     let wake = Arc::new(Notify::new());
     let router = (workbench && shared.profile.as_ref().is_none_or(|p| p.active())).then(|| {
@@ -474,6 +544,8 @@ where
             _ => None,
         },
         engine: Arc::clone(&shared.engine),
+        admission,
+        lifetime: Lifetime::open(),
         sessions: Mutex::default(),
         wake,
     });
@@ -482,9 +554,12 @@ where
     let greeted = AtomicBool::new(false);
     let stopping = AtomicBool::new(false);
 
-    // A local client keeps its connection when the sharing contracts.
-    let mut contracted = shared.contracted.subscribe();
+    // A local client keeps its connection when the sharing contracts. A
+    // remote one with no admission ends at once.
     let remote = !matches!(origin, Origin::Local);
+    if remote && admission.is_none() {
+        contracted.mark_changed();
+    }
     let writer_ended = tokio::select! {
         biased;
         () = origin.revoked() => { writer.abort(); true },
@@ -499,7 +574,10 @@ where
     for (_, session) in attached.sessions().drain() {
         session.detach(attached.client);
     }
-    shared.engine.forget_watches(attached.client);
+    // A watch that a worker registers after this never comes.
+    attached
+        .lifetime
+        .close(|| shared.engine.forget_watches(attached.client));
     drop(send);
     if !writer_ended && tokio::time::timeout(CLOSE_TIME, &mut writer).await.is_err() {
         writer.abort();
@@ -867,17 +945,20 @@ async fn read<S>(
                     let engine = Arc::clone(&shared.engine);
                     let workers = Arc::clone(&shared.workers);
                     let (send, remote) = (send.clone(), attached.remote.is_some());
+                    let admission = attached.admission;
                     requests.spawn(async move {
                         let Ok(worker) = workers.acquire_owned().await else {
                             return;
                         };
                         let value = tokio::task::spawn_blocking(move || {
                             let _worker = worker;
-                            if remote {
-                                let request = Request::SearchFiles(files.clone());
-                                engine.refuse_outside_projects(&request)?;
-                            }
-                            engine.search_files(&files, &stop)
+                            admitted(&engine, admission, || {
+                                if remote {
+                                    let request = Request::SearchFiles(files.clone());
+                                    engine.refuse_outside_projects(&request)?;
+                                }
+                                engine.search_files(&files, &stop)
+                            })
                         })
                         .await
                         .unwrap_or_else(|error| {
@@ -999,9 +1080,10 @@ async fn read<S>(
                 if let Request::ForgetWorkspace(forget) = request {
                     let earlier = crate::router::SessionRouter::earlier(shared);
                     let (engine, ide) = (Arc::clone(&shared.engine), Arc::clone(&shared.ide));
-                    let (send, remote) = (send.clone(), attached.remote.is_some());
+                    let (send, admission) = (send.clone(), attached.admission);
                     requests.spawn(async move {
-                        let value = forget_workspace(engine, &ide, earlier, forget, remote).await;
+                        let value =
+                            forget_workspace(engine, &ide, earlier, forget, admission).await;
                         answer(&send, id, value).await;
                     });
                     continue;
@@ -1018,7 +1100,8 @@ async fn read<S>(
                 let last_open = Arc::clone(&last_open);
                 let workspace = Arc::clone(&workspace);
                 let changed = Arc::clone(&changed);
-                let remote = attached.remote;
+                let (remote, admission) = (attached.remote, attached.admission);
+                let lifetime = attached.lifetime.clone();
                 requests.spawn(async move {
                     let Ok(worker) = workers.acquire_owned().await else {
                         return;
@@ -1029,23 +1112,36 @@ async fn read<S>(
                             (Request::OpenWorkspace(target), remote)
                                 if target.watch == Some(true) =>
                             {
-                                workspace
-                                    .lock()
-                                    .unwrap()
-                                    .read(&engine, target, remote.is_some(), move || {
-                                        changed.notify_one()
-                                    })
-                                    .map(Response::Workspace)
+                                admitted(&engine, admission, || {
+                                    workspace
+                                        .lock()
+                                        .unwrap()
+                                        .read(&engine, target, remote.is_some(), move || {
+                                            changed.notify_one()
+                                        })
+                                        .map(Response::Workspace)
+                                })
                             }
                             (Request::WatchWorktree(target), remote) => {
-                                if remote.is_some() {
-                                    engine.refuse_outside_projects(&Request::WatchWorktree(
-                                        target.clone(),
-                                    ))?;
-                                }
-                                engine
-                                    .watch_worktree(&target.worktree, client, wake)
-                                    .map(|()| Response::Done(Done {}))
+                                admitted(&engine, admission, || {
+                                    if remote.is_some() {
+                                        engine.refuse_outside_projects(&Request::WatchWorktree(
+                                            target.clone(),
+                                        ))?;
+                                    }
+                                    // A watch registers only while the
+                                    // connection is open; the engine
+                                    // refuses one after a contraction.
+                                    lifetime
+                                        .while_open(|| {
+                                            engine.watch_worktree(&target.worktree, client, wake)
+                                        })
+                                        .unwrap_or_else(|| {
+                                            let message = "The connection ended.".to_owned();
+                                            Err(refusal(ErrorCode::FailedPrecondition, message))
+                                        })
+                                        .map(|()| Response::Done(Done {}))
+                                })
                             }
                             (
                                 mut request @ (Request::OpenWorkspace(_)
@@ -1060,16 +1156,24 @@ async fn read<S>(
                                 {
                                     write.expected_version.clone_from(version);
                                 }
-                                let response = match peer {
-                                    Some(peer) => engine.handle_remote(request, &peer),
-                                    None => engine.handle(request),
+                                let response = match (peer, admission) {
+                                    (Some(peer), Some(admission)) => {
+                                        engine.handle_admitted(request, &peer, admission)
+                                    }
+                                    (Some(peer), None) => engine.handle_remote(request, &peer),
+                                    (None, _) => engine.handle(request),
                                 }?;
                                 if let Response::Workspace(current) = &response {
                                     *last = Some((current.key.clone(), current.version.clone()));
                                 }
                                 Ok(response)
                             }
-                            (request, Some(peer)) => engine.handle_remote(request, &peer),
+                            (request, Some(peer)) => match admission {
+                                Some(admission) => {
+                                    engine.handle_admitted(request, &peer, admission)
+                                }
+                                None => engine.handle_remote(request, &peer),
+                            },
                             (request, None) => engine.handle(request),
                         }
                     })
@@ -1085,6 +1189,9 @@ async fn read<S>(
     }
 }
 
+/// A part of a request that a blocking thread runs on the engine.
+type EngineWork = dyn FnOnce(&Engine) -> Result<(), EngineError> + Send;
+
 /// Takes a workspace out of the recent workspaces of the engine, after the
 /// checks that only the engine process can do: no workbench shows it, and no
 /// terminal of an earlier engine runs in it. The engine checks its own
@@ -1095,22 +1202,27 @@ async fn forget_workspace(
     ide: &crate::ide::Ide,
     earlier: Option<crate::router::SessionRouter>,
     forget: vvorkflow_protocol::ForgetWorkspace,
-    remote: bool,
+    admission: Option<vvorkflow_engine::Admission>,
 ) -> Result<Response, EngineError> {
-    let blocking = |work: Box<dyn FnOnce() -> Result<(), EngineError> + Send>| async move {
-        tokio::task::spawn_blocking(work)
-            .await
-            .unwrap_or_else(|error| {
-                let message = format!("The request stopped: {error}");
-                Err(refusal(ErrorCode::FailedPrecondition, message))
-            })
+    // The check and the commit run on their threads under the admission of
+    // the connection.
+    let blocking = |work: Box<EngineWork>| {
+        let engine = Arc::clone(&engine);
+        async move {
+            tokio::task::spawn_blocking(move || admitted(&engine, admission, || work(&engine)))
+                .await
+                .unwrap_or_else(|error| {
+                    let message = format!("The request stopped: {error}");
+                    Err(refusal(ErrorCode::FailedPrecondition, message))
+                })
+        }
     };
-    if remote {
-        let (engine, request) = (
-            Arc::clone(&engine),
-            Request::ForgetWorkspace(forget.clone()),
-        );
-        blocking(Box::new(move || engine.refuse_outside_projects(&request))).await?;
+    if admission.is_some() {
+        let request = Request::ForgetWorkspace(forget.clone());
+        blocking(Box::new(move |engine| {
+            engine.refuse_outside_projects(&request)
+        }))
+        .await?;
     }
     let refused = |message: &str| Err(refusal(ErrorCode::FailedPrecondition, message.into()));
     if ide.watched(&forget.key) {
@@ -1125,7 +1237,7 @@ async fn forget_workspace(
     {
         return refused("A terminal of this workspace runs.");
     }
-    blocking(Box::new(move || engine.forget_workspace(forget))).await?;
+    blocking(Box::new(move |engine| engine.forget_workspace(forget))).await?;
     Ok(Response::Done(Done {}))
 }
 
@@ -1140,7 +1252,7 @@ fn run_search(
     search: &Arc<crate::search::TextSearch>,
 ) {
     let (engine, workers) = (Arc::clone(engine), Arc::clone(workers));
-    let remote = attached.remote.is_some();
+    let (remote, admission) = (attached.remote.is_some(), attached.admission);
     let search = Arc::clone(search);
     tokio::spawn(crate::search::TextSearch::stop_when_idle(Arc::downgrade(
         &search,
@@ -1154,11 +1266,13 @@ fn run_search(
         let searching = Arc::clone(&search);
         let end = tokio::task::spawn_blocking(move || {
             let _worker = worker;
-            if remote {
-                let request = Request::SearchText(text.clone());
-                engine.refuse_outside_projects(&request)?;
-            }
-            engine.search_text(&text, &searching.stop, |found| searching.found(found))
+            admitted(&engine, admission, || {
+                if remote {
+                    let request = Request::SearchText(text.clone());
+                    engine.refuse_outside_projects(&request)?;
+                }
+                engine.search_text(&text, &searching.stop, |found| searching.found(found))
+            })
         })
         .await
         .unwrap_or_else(|error| {
@@ -1288,6 +1402,11 @@ async fn write<S>(
             }
         };
         for message in messages {
+            // A remote connection delivers nothing after a contraction, also
+            // a page or an event that waited for it.
+            if !attached.holds() {
+                break 'frames;
+            }
             let close = matches!(message, Message::Close(_));
             match send_frame(&mut sink, message, &progress).await {
                 Sent::Done if !close => {}
@@ -1331,4 +1450,43 @@ async fn close(send: &mpsc::Sender<Message>, code: CloseCode, reason: &'static s
 
 fn refusal(code: ErrorCode, message: String) -> EngineError {
     EngineError { code, message }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Barrier};
+
+    use super::Lifetime;
+
+    /// A watch that a worker registers while the connection ends either
+    /// lands before the cleanup, which then removes it, or never runs.
+    #[test]
+    fn a_late_watch_never_outlives_the_cleanup_of_its_connection() {
+        let lifetime = Lifetime::open();
+        let (inside, go) = (Arc::new(Barrier::new(2)), Arc::new(Barrier::new(2)));
+        let registered = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let worker = {
+            let (lifetime, inside, go) = (lifetime.clone(), inside.clone(), go.clone());
+            let registered = Arc::clone(&registered);
+            std::thread::spawn(move || {
+                lifetime.while_open(|| {
+                    inside.wait();
+                    go.wait();
+                    registered.lock().unwrap().push("watch");
+                })
+            })
+        };
+        inside.wait();
+        let closing = {
+            let (lifetime, registered) = (lifetime.clone(), Arc::clone(&registered));
+            std::thread::spawn(move || {
+                lifetime.close(|| registered.lock().unwrap().push("cleanup"));
+            })
+        };
+        go.wait();
+        assert!(worker.join().unwrap().is_some());
+        closing.join().unwrap();
+        assert_eq!(*registered.lock().unwrap(), ["watch", "cleanup"]);
+        assert!(lifetime.while_open(|| ()).is_none());
+    }
 }

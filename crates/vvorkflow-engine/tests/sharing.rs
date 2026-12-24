@@ -5,13 +5,14 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Barrier};
 
-use vvorkflow_engine::{Engine, HiddenWorkspaces, RealPath, Volumes};
+use vvorkflow_engine::{Engine, Handle, HiddenWorkspaces, RealPath, Volumes};
 use vvorkflow_protocol::{
-    EngineError, ErrorCode, ForgetWorkspace, ListDirectory, ListRecentWorkspaces, OpenFolder,
-    OpenWorkspace, ReadFile, Request, Response, Workspace, WorkspaceSettings, WriteWorkspace,
+    DeleteEntry, EngineError, ErrorCode, ForgetWorkspace, ListDirectory, ListRecentWorkspaces,
+    OpenFolder, OpenWorkspace, ReadFile, RenameEntry, Request, Response, Workspace,
+    WorkspaceSettings, WriteFile, WriteWorkspace,
 };
 
 const PEER: [u8; 32] = [7; 32];
@@ -311,6 +312,10 @@ impl Volumes for Network {
     fn local(&self, _path: &RealPath) -> bool {
         false
     }
+
+    fn local_handle(&self, _handle: Handle<'_>) -> bool {
+        false
+    }
 }
 
 #[test]
@@ -353,6 +358,34 @@ fn a_shared_folder_that_holds_the_projects_root_keeps_the_private_folder() {
             }),
         ));
     }
+    // A copy, a move or a delete of a folder that holds the private folder
+    // never takes it along.
+    let entry = |from: &str, to: &str| RenameEntry {
+        worktree: worktree.clone(),
+        from: from.to_owned(),
+        to: to.to_owned(),
+    };
+    denied(remote(
+        &place,
+        Request::CopyEntry(entry("projects", "copy")),
+    ));
+    denied(remote(
+        &place,
+        Request::CopyEntry(entry("projects/.vvorkflow", "copy")),
+    ));
+    denied(remote(
+        &place,
+        Request::RenameEntry(entry("projects", "moved")),
+    ));
+    denied(remote(
+        &place,
+        Request::DeleteEntry(DeleteEntry {
+            worktree: worktree.clone(),
+            path: "projects".to_owned(),
+        }),
+    ));
+    assert!(!base.join("copy").exists() && !base.join("moved").exists());
+    assert!(place.root.join(".vvorkflow").exists());
 }
 
 #[test]
@@ -377,4 +410,262 @@ fn a_project_folder_that_another_folder_replaces_leaves_the_reach_alone() {
     assert!(place.contractions.load(Ordering::SeqCst) >= 1);
     remote_open(&place, &file).unwrap();
     denied(remote_folder(&place, &extra));
+}
+
+/// A file of the state folder of the projects root.
+fn state_file(place: &Place, name: &str) -> PathBuf {
+    place.root.join(".vvorkflow").join("state").join(name)
+}
+
+/// The path of the first worktree of a folder that a remote client opens.
+fn remote_worktree(place: &Place, path: &Path) -> String {
+    match remote_folder(place, path).unwrap() {
+        Response::Repository(repository) => repository.worktrees[0].path.clone(),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_hidden_or_missing_workspace_gives_one_answer_before_any_lookup() {
+    let place = place();
+    let gone = place.root.join("gone.vvorkflow-workspace");
+    let hidden = BTreeSet::from([text(&gone)]);
+    place
+        .engine
+        .set_hidden_workspaces(Arc::new(Hidden(Ok(hidden))));
+    // A hidden key that does not exist gets the answer of a hidden one.
+    denied(remote_open(&place, &gone));
+    let missing = place.root.join("missing.vvorkflow-workspace");
+    let refused = remote_open(&place, &missing).unwrap_err();
+    assert_eq!(refused.code, ErrorCode::NotFound, "{refused:?}");
+    // Out of the reach, a missing key gets the answer of an unshared one.
+    denied(remote_open(
+        &place,
+        &place.one.join("missing.vvorkflow-workspace"),
+    ));
+    // A folder that is not open has that answer too out of the reach.
+    let list = |worktree: &Path| {
+        remote(
+            &place,
+            Request::ListDirectory(ListDirectory {
+                worktree: text(worktree),
+                path: String::new(),
+            }),
+        )
+        .unwrap_err()
+        .message
+    };
+    assert!(list(&place.two).contains("is not shared"));
+    assert!(list(&place.root.join("api")).contains("is not an open folder"));
+}
+
+#[test]
+fn a_hidden_list_that_cannot_be_read_refuses_a_new_workspace_file_in_the_root() {
+    let place = place();
+    place
+        .engine
+        .set_hidden_workspaces(Arc::new(Hidden(Err("unreadable".to_owned()))));
+    let file = place.root.join("new.vvorkflow-workspace");
+    denied(remote(
+        &place,
+        Request::WriteWorkspace(WriteWorkspace {
+            expected_version: None,
+            path: text(&file),
+            projects: vec![key(&place.root.join("api"))],
+            settings: WorkspaceSettings::default(),
+        }),
+    ));
+    assert!(!file.exists());
+}
+
+/// An approval of a workspace that is no longer recent never shares it,
+/// also when a change stopped between the two files before a restart.
+#[test]
+fn an_approval_of_a_workspace_that_is_not_recent_shares_nothing_after_a_restart() {
+    let place = place();
+    open_here(&place, &place.one, true);
+    remote_open(&place, &place.one).unwrap();
+    std::fs::write(state_file(&place, "recent.json"), r#"{"workspaces":[]}"#).unwrap();
+    let again = Engine::new(&place.root).unwrap();
+    let opened = again.handle_remote(
+        Request::OpenWorkspace(open_request(&place.one, None)),
+        &PEER,
+    );
+    denied(opened);
+    let store = std::fs::read_to_string(state_file(&place, "shared.json")).unwrap();
+    assert!(!store.contains("one"), "{store}");
+}
+
+#[test]
+fn a_store_that_cannot_be_read_shares_nothing_until_the_owner_shares_again() {
+    let place = place();
+    open_here(&place, &place.one, true);
+    remote_folder(&place, &place.one).unwrap();
+    std::fs::write(state_file(&place, "shared.json"), "not json").unwrap();
+    place.engine.refresh_sharing();
+    denied(remote_folder(&place, &place.one));
+    open_here(&place, &place.one, true);
+    remote_folder(&place, &place.one).unwrap();
+}
+
+/// A workspace in the projects root is visible, but its projects outside
+/// the root are in the reach only after the owner shares them.
+#[test]
+fn the_projects_outside_the_root_of_a_root_workspace_need_an_approval() {
+    let place = place();
+    let file = workspace_file(&place.root, &[&place.one]);
+    open_here(&place, &file, false);
+    assert!(remote_open(&place, &file).unwrap().projects.is_empty());
+    denied(remote_folder(&place, &place.one));
+
+    open_here(&place, &file, true);
+    assert_eq!(
+        remote_open(&place, &file).unwrap().projects,
+        vec![key(&place.one)]
+    );
+    remote_folder(&place, &place.one).unwrap();
+}
+
+/// Local volumes that stop the next check of an open entry, after
+/// [`Gate::arm`], until the test lets it go on: the request is then past
+/// its admission.
+struct Gate {
+    armed: AtomicBool,
+    reached: Barrier,
+}
+
+impl Gate {
+    fn new() -> Arc<Gate> {
+        Arc::new(Gate {
+            armed: AtomicBool::new(false),
+            reached: Barrier::new(2),
+        })
+    }
+
+    fn arm(&self) {
+        self.armed.store(true, Ordering::SeqCst);
+    }
+
+    /// Waits until the request and the test both reach this point.
+    fn meet(&self) {
+        self.reached.wait();
+    }
+}
+
+impl Volumes for Gate {
+    fn local(&self, _path: &RealPath) -> bool {
+        true
+    }
+
+    fn local_handle(&self, _handle: Handle<'_>) -> bool {
+        if self.armed.swap(false, Ordering::SeqCst) {
+            self.meet();
+            self.meet();
+        }
+        true
+    }
+}
+
+/// Runs `request` as a remote request that a forget of the workspace comes
+/// after, while the request is past its admission, and gives its answer.
+fn race_with_forget(
+    place: &Place,
+    gate: &Gate,
+    key: &str,
+    request: Request,
+) -> Result<Response, EngineError> {
+    gate.arm();
+    std::thread::scope(|scope| {
+        let worker = scope.spawn(|| remote(place, request));
+        gate.meet();
+        place
+            .engine
+            .forget_workspace(ForgetWorkspace {
+                key: key.to_owned(),
+            })
+            .unwrap();
+        gate.meet();
+        worker.join().unwrap()
+    })
+}
+
+#[test]
+fn a_remote_write_past_its_admission_never_lands_after_a_contraction() {
+    let place = place();
+    let gate = Gate::new();
+    place.engine.set_volumes(gate.clone());
+    let opened = open_here(&place, &place.one, true);
+    let worktree = remote_worktree(&place, &place.one);
+    let write = Request::WriteFile(WriteFile {
+        worktree,
+        path: "new.md".to_owned(),
+        text: "late\n".to_owned(),
+        expected: None,
+    });
+    denied(race_with_forget(&place, &gate, &opened.key, write));
+    assert!(!place.one.join("new.md").exists());
+}
+
+#[test]
+fn a_remote_read_past_its_admission_gives_no_answer_after_a_contraction() {
+    let place = place();
+    let gate = Gate::new();
+    place.engine.set_volumes(gate.clone());
+    let opened = open_here(&place, &place.one, true);
+    let worktree = remote_worktree(&place, &place.one);
+    let list = Request::ListDirectory(ListDirectory {
+        worktree,
+        path: String::new(),
+    });
+    denied(race_with_forget(&place, &gate, &opened.key, list));
+}
+
+/// An engine that takes over makes its policy again, so a remote request
+/// that it admitted before fails when the engine before it ended a share.
+#[test]
+fn a_handover_makes_the_policy_again_and_fails_a_request_past_its_admission() {
+    let place = place();
+    let opened = open_here(&place, &place.one, true);
+    let next = Engine::new(&place.root).unwrap();
+    let gate = Gate::new();
+    next.set_volumes(gate.clone());
+    let worktree = match next
+        .handle_remote(
+            Request::OpenFolder(OpenFolder {
+                path: text(&place.one),
+                worktree_root: None,
+                approved: Vec::new(),
+            }),
+            &PEER,
+        )
+        .unwrap()
+    {
+        Response::Repository(repository) => repository.worktrees[0].path.clone(),
+        other => panic!("{other:?}"),
+    };
+    gate.arm();
+    std::thread::scope(|scope| {
+        let worker = scope.spawn(|| {
+            next.handle_remote(
+                Request::WriteFile(WriteFile {
+                    worktree,
+                    path: "new.md".to_owned(),
+                    text: "late\n".to_owned(),
+                    expected: None,
+                }),
+                &PEER,
+            )
+        });
+        gate.meet();
+        // The engine before it ends the share; the claim makes the policy
+        // of the next engine again.
+        place
+            .engine
+            .forget_workspace(ForgetWorkspace { key: opened.key })
+            .unwrap();
+        next.refresh_sharing();
+        gate.meet();
+        denied(worker.join().unwrap());
+    });
+    assert!(!place.one.join("new.md").exists());
 }

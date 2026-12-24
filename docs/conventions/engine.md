@@ -38,8 +38,9 @@ These rules keep each request of the protocol inside the folders that the user o
    The engine then makes the path of the entry from the folders that the handle of the root reaches, with no link in them, just after it checked that the path of the root still leads to its handle.\
    Known limit: between that check and the operation, another process that runs as the user can replace a folder, as rule 5 says.
 9. The engine also reaches the workspace files that the user opens, and `.vvorkflow/state/` in the projects root, only to read and write the workspaces and their state.\
-   A remote client reaches only the workspace files in the projects root and the files of the workspaces that the owner shared, and the projects root and the projects of those workspaces ([Shared workspaces](../architecture/peers.md#shared-workspaces)).\
-   The private folder `.vvorkflow` of the projects root stays out of each root that holds it, also a shared folder above the projects root.\
+   A remote client reaches only the workspace files in the projects root and the files of the workspaces that the owner shared, and the projects root and the approved projects of the visible workspaces ([Shared workspaces](../architecture/peers.md#shared-workspaces)).\
+   The private folder `.vvorkflow` of the projects root stays out of each root that holds it, also a shared folder above the projects root, and no copy, move or delete takes it along.\
+   A remote request runs under its admission, also on the threads that it starts, and each entry that it opens in a root and the folder of each entry that it makes pass the check of the volumes.\
    [Projects and workspaces](../architecture/workspaces.md#workspaces) gives the rules of the workspaces.
 10. Each reader of a search of the text of a worktree checks each folder once for git data, and keeps the result until the search ends.\
     So a file costs only the check of its own entry, not a check of each folder above it.\

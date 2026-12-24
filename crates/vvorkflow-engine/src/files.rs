@@ -127,6 +127,7 @@ impl<'a> GitChecks<'a> {
         let mut options = options(false);
         options.follow(FollowSymlinks::No);
         let file = self.dir.open_with(path, &options).ok()?;
+        crate::sharing::check_volume(&file, shown).ok()?;
         let metadata = file.metadata().ok()?;
         if !metadata.is_file() || self.refuse_file(path, &file, shown).is_err() {
             return None;
@@ -413,6 +414,7 @@ pub(crate) fn open_file(
     if !regular {
         return Err(not_regular());
     }
+    crate::sharing::check_volume(&file, shown)?;
     Ok(file)
 }
 

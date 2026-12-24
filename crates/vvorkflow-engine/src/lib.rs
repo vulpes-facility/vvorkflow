@@ -21,7 +21,7 @@ mod search;
 mod search_trace;
 pub mod session;
 mod sharing;
-pub use sharing::{HiddenWorkspaces, SystemVolumes, Volumes};
+pub use sharing::{Admission, Handle, HiddenWorkspaces, SystemVolumes, Volumes};
 mod source_control;
 pub mod terminal;
 pub mod watch;
@@ -236,7 +236,18 @@ impl Root {
         self.refuse_nested(path)
     }
 
+    /// Refuses a copy, a move or a delete of an entry that is in another
+    /// worktree or in the private folder of the engine, or that holds one.
     fn protect_worktrees(&self, path: &Path) -> Result<(), EngineError> {
+        let private = self.private.as_ref().is_some_and(|private| {
+            starts_with_any_case(path, private) || starts_with_any_case(private, path)
+        });
+        if private {
+            return Err(error(
+                ErrorCode::PermissionDenied,
+                "This entry contains or belongs to the private folder of the engine.".into(),
+            ));
+        }
         if self
             .nested
             .iter()
@@ -248,6 +259,25 @@ impl Root {
             ));
         }
         Ok(())
+    }
+
+    /// Refuses, for a remote request, an entry whose folder is not on a
+    /// volume of this computer (`sharing.rs`): the folder of an entry that
+    /// the request makes, moves or reads. A folder that is not there makes
+    /// nothing, and the request then gives its own answer.
+    fn check_folder_volume(&self, path: &Path, shown: &str) -> Result<(), EngineError> {
+        if !sharing::remote_request() {
+            return Ok(());
+        }
+        let folder = match path.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => self.dir.open_dir(parent),
+            _ => self.dir.try_clone(),
+        };
+        match folder {
+            Ok(folder) => sharing::check_volume(&folder, shown),
+            Err(missing) if missing.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(failed) => Err(io_error(failed, shown)),
+        }
     }
 }
 
@@ -334,7 +364,7 @@ impl Engine {
             }
             Request::SearchFiles(files) => {
                 for worktree in &files.worktrees {
-                    let root = self.root(worktree)?;
+                    let root = self.remote_root(worktree)?;
                     self.remote_project(&root.path, worktree)?;
                 }
                 return Ok(());
@@ -426,8 +456,21 @@ impl Engine {
                 };
             }
         };
-        let root = self.root(worktree)?;
+        let root = self.remote_root(worktree)?;
         self.remote_project(&root.path, worktree)
+    }
+
+    /// The open folder of a worktree that a remote request names. A folder
+    /// that is not open has the one answer of a path that is not shared,
+    /// unless its text is in the reach.
+    fn remote_root(&self, worktree: &str) -> Result<Arc<Root>, EngineError> {
+        self.root(worktree).map_err(|failed| {
+            if absolute(worktree).is_ok_and(|path| self.lexically_reached(&path)) {
+                failed
+            } else {
+                not_shared(worktree)
+            }
+        })
     }
 
     /// Refuses a workspace that a remote client may not name: one that the
@@ -436,6 +479,10 @@ impl Engine {
     /// where the part of its path that exists is in the reach.
     fn check_remote_workspace(&self, name: &str) -> Result<(), EngineError> {
         let path = absolute(name)?;
+        // The text first: the engine looks up no path out of the reach.
+        if !self.lexically_named(&path) {
+            return Err(not_shared(name));
+        }
         match RealPath::resolve(&path) {
             Ok(real) if self.shows_workspace(&real) => Ok(()),
             Ok(_) => Err(not_shared(name)),
@@ -447,6 +494,9 @@ impl Engine {
     /// must be one that the client may name, and a new file goes only in the
     /// projects root.
     fn check_remote_workspace_file(&self, file: &RealPath, name: &str) -> Result<(), EngineError> {
+        if !self.lexically_named(file.as_path()) {
+            return Err(not_shared(name));
+        }
         let allowed = match file.as_path().symlink_metadata() {
             Ok(_) => RealPath::resolve(file.as_path())
                 .is_ok_and(|real| real == *file && self.shows_workspace(&real)),
@@ -475,6 +525,10 @@ impl Engine {
     /// tells that a path is missing only when the part that exists is in the
     /// root.
     fn remote_real(&self, path: &Path, name: &str) -> Result<RealPath, EngineError> {
+        // The text first: the engine looks up no path out of the reach.
+        if !self.lexically_reached(path) {
+            return Err(not_shared(name));
+        }
         match RealPath::resolve(path) {
             Ok(real) => {
                 self.remote_project(&real, name)?;
@@ -512,12 +566,36 @@ impl Engine {
 
     /// Route workspace requests under the identity that authenticated this
     /// connection. Older clients still use the engine to store their drafts.
+    /// It is admitted now ([`Engine::handle_admitted`]).
     pub fn handle_remote(
         &self,
         request: Request,
         peer: &[u8; 32],
     ) -> Result<Response, EngineError> {
-        let _admitted = self.admit_remote();
+        self.handle_admitted(request, peer, self.admission())
+    }
+
+    /// Does a request of a remote client under `admission` (`sharing.rs`): a
+    /// commit after a contraction fails, and so does the answer of a request
+    /// that a contraction came during.
+    pub fn handle_admitted(
+        &self,
+        request: Request,
+        peer: &[u8; 32],
+        admission: sharing::Admission,
+    ) -> Result<Response, EngineError> {
+        self.admitted(admission, || {
+            let response = self.handle_remote_admitted(request, peer);
+            self.check_admission()?;
+            response
+        })
+    }
+
+    fn handle_remote_admitted(
+        &self,
+        request: Request,
+        peer: &[u8; 32],
+    ) -> Result<Response, EngineError> {
         self.refuse_outside_projects(&request)?;
         match request {
             Request::OpenFolder(open) => self.open_remote_folder(open).map(Response::Repository),
@@ -1007,6 +1085,7 @@ impl Engine {
             }
             .map_err(|error| io_error(error, &request.path))?
         };
+        sharing::check_volume(&folder, &request.path)?;
         let entries = folder
             .entries()
             .map_err(|error| io_error(error, &request.path))?;
@@ -1184,6 +1263,7 @@ impl Engine {
                     root.dir
                         .symlink_metadata(path)
                         .is_ok_and(|metadata| metadata.is_file())
+                        && root.check_folder_volume(path, &file.path).is_ok()
                 });
                 if !regular {
                     left_out.insert(file.path.clone());
@@ -1407,6 +1487,7 @@ impl Engine {
         if text.len() > TEXT_LIMIT {
             return Err(files::too_large("The text"));
         }
+        root.check_folder_volume(path, shown)?;
         let _changes = self.changes()?;
         root.check_entry(path, shown)?;
         match &request.expected {
@@ -1515,6 +1596,7 @@ impl Engine {
         let root = self.root(&request.worktree)?;
         let shown = &request.path;
         let path = files::file_path(shown)?;
+        root.check_folder_volume(path, shown)?;
         let _changes = self.changes()?;
         root.check_entry(path, shown)?;
         entries::create_directory(&root.dir, path, shown)
@@ -1525,6 +1607,8 @@ impl Engine {
         let root = self.root(&request.worktree)?;
         let from = files::file_path(&request.from)?;
         let to = files::file_path(&request.to)?;
+        root.check_folder_volume(from, &request.from)?;
+        root.check_folder_volume(to, &request.to)?;
         let _changes = self.changes()?;
         for (path, shown) in [(from, &request.from), (to, &request.to)] {
             root.protect_worktrees(path)?;
@@ -1545,6 +1629,8 @@ impl Engine {
         let root = self.root(&request.worktree)?;
         let from = files::file_path(&request.from)?;
         let to = files::file_path(&request.to)?;
+        root.check_folder_volume(from, &request.from)?;
+        root.check_folder_volume(to, &request.to)?;
         let _changes = self.changes()?;
         root.protect_worktrees(from)?;
         root.protect_worktrees(to)?;
@@ -1570,6 +1656,7 @@ impl Engine {
         let root = self.root(&request.worktree)?;
         let shown = &request.path;
         let path = files::file_path(shown)?;
+        root.check_folder_volume(path, shown)?;
         let _changes = self.changes()?;
         root.check_entry_itself(path, shown)?;
         root.protect_worktrees(path)?;
@@ -1604,7 +1691,13 @@ impl Engine {
                 .map_err(|error| io_error(error, worktree))?,
             git,
         };
+        sharing::check_volume(&spot.dir, worktree)?;
         self.watches.watch(spot, client, wake);
+        // A remote watch that a contraction came during does not stay.
+        if let Err(refused) = self.check_admission() {
+            self.watches.unwatch(root.path.as_str(), client);
+            return Err(refused);
+        }
         Ok(())
     }
 
