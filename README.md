@@ -492,8 +492,7 @@ You can also right-click a file link in terminal output, even for a local file o
 To see a file or folder in its parent folder, select **Reveal in Finder** on macOS, **Show in File Explorer** on Windows, or **Show in File Manager** on Linux.\
 In the Explorer, these actions are available only with the local engine.\
 With a remote engine, right-click a file link in terminal output to open a checked copy of the file with **Open in default app**, or with **Open with…** on Windows.\
-Programs and folders from another computer do not open, and the file manager does not show a copy.\
-On macOS, copies do not open yet.
+Programs and folders from another computer do not open, and the file manager does not show a copy.
 
 ## Pager between engines
 
