@@ -283,6 +283,17 @@ impl Computers {
         check(&client).await
     }
 
+    /// A pending operation must never follow the user to a different PC.
+    pub(crate) fn copy_client(&self, id: &str) -> Result<Arc<EngineClient>, String> {
+        self.current
+            .lock()
+            .unwrap()
+            .as_ref()
+            .filter(|(current, ..)| current == id)
+            .map(|(_, client, _)| client.clone())
+            .ok_or_else(|| offline().message)
+    }
+
     pub fn client(&self) -> Result<Arc<EngineClient>, EngineError> {
         self.current
             .lock()

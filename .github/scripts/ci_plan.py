@@ -31,10 +31,11 @@ ANDROID = [
         "src/app/android.tsx", "src/app/styles/**", "src/pages/android/**", "src/shared/**",
         "src-tauri/build.rs", "src-tauri/Cargo.toml", "src-tauri/tauri.conf.json",
         "src-tauri/tauri.android.conf.json", "src-tauri/capabilities/android.json",
-        "src-tauri/icons/**", "src-tauri/src/links.rs",
+        "src-tauri/icons/**", "src-tauri/src/links.rs", "src-tauri/src/remote_copies/**",
+        "src-tauri/src/android/**", "src-tauri/src/pc_transfers.rs",
         *(f"src-tauri/src/{name}.rs"
           for name in ("lib", "android", "pc", "pc_pins", "pc_requests", "drafts", "stream",
-                       "release_page", "release_check")),
+                       "remote_copies", "release_page", "release_check")),
         "src-tauri/gen/android/**", "e2e-app/android.test.ts", "e2e-app/webdriver.ts",
     )),
     "crates/vvorkflow-engine/**", "crates/vvorkflow-protocol/**", "crates/vvorkflow-server/**",

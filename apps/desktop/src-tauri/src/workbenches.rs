@@ -100,6 +100,14 @@ impl Workbenches {
             .get(label)
             .and_then(|v| v.startup.clone())
     }
+    /// The key of the workspace that the window shows, if it shows one.
+    pub fn workspace(&self, label: &str) -> Option<String> {
+        self.views
+            .lock()
+            .unwrap()
+            .get(label)
+            .and_then(|v| v.workspaces.first().cloned())
+    }
     pub fn current(&self, label: &str) -> Option<String> {
         self.views
             .lock()

@@ -1,5 +1,10 @@
 import { createContext } from 'react'
-import type { TerminalSession, WindowControls } from '@/shared/api'
+import type {
+  ExternalTarget,
+  RemoteFileClass,
+  TerminalSession,
+  WindowControls,
+} from '@/shared/api'
 import type { Platform } from '@/shared/lib'
 import type { BrowserSource } from '../model/browser'
 import type { ChangeSource } from '../model/changes'
@@ -218,7 +223,14 @@ export interface WorkbenchPageProps {
    */
   onOpenExternalTerminal?: (folder?: string) => void
   externalEntryApps?: TerminalFileHost['apps']
+  /**
+   * Opens a file or a folder in another app. The Explorer offers it only
+   * while the app uses the local engine; a terminal link of another
+   * computer opens a copy of a file through it.
+   */
   onOpenExternalEntry?: OpenExternalEntry
+  /** The class of a file of another computer, for the menu of a link. */
+  onRemoteFileClass?: (target: ExternalTarget) => Promise<RemoteFileClass>
   /** Ends a terminal session, as the close of a terminal window does. */
   onKillTerminal?: (sessionId: string) => void | Promise<void>
   onOpenProject?: (project: WelcomeProject) => void

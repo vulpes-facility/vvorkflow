@@ -91,6 +91,14 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
   A clean editor takes the new text and line endings.\
   An open IME composition is an unsaved edit, as in the [editor](../conventions/design.md#editor) of the desktop: a new text of the PC does not replace the content, which becomes a draft of the version it came from, and the conflict shows.\
   An edit MUST keep its original version until the PC accepts a save.
+- In **Files**, the button beside a file MUST ask before it opens a copy of the saved file in another app.\
+  The app core checks the file on the connected PC before it enables **Open copy** and again at launch.\
+  The desktop and Android clients share the file classification, size limits and cache policy.\
+  Android MUST refuse programs and MAY open macro-capable office files without a provenance mark.\
+  Only the private folder for remote copies under the app cache is in the [FileProvider](https://developer.android.com/reference/androidx/core/content/FileProvider) paths.\
+  The app sends `ACTION_VIEW` with a content URI, the MIME type and a temporary read grant.\
+  A change of access prevents a new open from using a stale copy.\
+  Revocation cannot recall bytes that a viewer already read.
 - **Quick Open** in the top bar of the files finds a file of the workspace by its name or path, with the request and the order of the desktop ([Tools](tools.md), rule 9).\
   A press on a file opens it in the editor, and Back from the editor goes to the folder of the file.\
   The query takes the text of the input only after the IME commits it, so a Korean syllable counts only when it is whole.\

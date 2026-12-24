@@ -100,6 +100,10 @@ export const methods = {
   'file.write': { params: types.write_file, result: types.file_version },
   'git.show': { params: types.show_file, result: types.file_text },
   'file.readRange': { params: types.read_range, result: types.file_range },
+  'file.readCopyRange': {
+    params: types.read_copy_range,
+    result: types.copy_range,
+  },
   'directory.create': { params: types.create_directory, result: types.done },
   'entry.copy': { params: types.rename_entry, result: types.done },
   'entry.rename': { params: types.rename_entry, result: types.done },
@@ -396,12 +400,33 @@ export function externalEntryApps(entry: ExternalTarget) {
 }
 export type ExternalEntryApps = typeof externalEntryApps
 
-/** The app core asks the local engine for the system path of this entry. */
+/**
+ * The app core asks the local engine for the system path of this entry, or
+ * opens a checked copy of a file of an engine on another computer.
+ */
 export async function openExternalEntry(
   target: ExternalTarget,
   action: ExternalAction,
 ): Promise<void> {
   await command('open_external_entry', { entry: target, action }, z.null())
+}
+
+const remoteFileClassSchema = z.enum(['executable', 'macroOffice', 'other'])
+
+/**
+ * What a file of another computer is by its name: a program, which never
+ * opens here, an office document that can hold macros, or another file.
+ */
+export type RemoteFileClass = z.infer<typeof remoteFileClassSchema>
+
+/**
+ * The class of a file of the remote engine of the window, by its name, its
+ * first bytes and its execute bit, from the app core.
+ */
+export function remoteFileClass(
+  target: ExternalTarget,
+): Promise<RemoteFileClass> {
+  return command('remote_file_class', { entry: target }, remoteFileClassSchema)
 }
 
 /** Read only the public certificate. Create the identity on first use. */

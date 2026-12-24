@@ -105,6 +105,16 @@ export const Files: Story = {
     await context.canvas.findByText('README.md')
   },
 }
+export const OpenCopy: Story = {
+  play: async (context) => {
+    await Files.play!(context)
+    await context.userEvent.click(
+      await context.canvas.findByRole('button', {
+        name: 'Open a copy of README.md',
+      }),
+    )
+  },
+}
 /** Quick Open lists the files of the workspace before a text. */
 export const QuickOpen: Story = {
   play: async (context) => {
@@ -213,6 +223,7 @@ export const ComputersLandscape: Story = { ...Computers }
 export const ComputersForgetLandscape: Story = { ...ComputersForget }
 export const ComputersUpdateLandscape: Story = { ...ComputersUpdate }
 export const WorkspacesLandscape: Story = { ...Workspaces }
+export const OpenCopyLandscape: Story = { ...OpenCopy }
 export const FilesLandscape: Story = { ...Files }
 export const QuickOpenLandscape: Story = { ...QuickOpen }
 export const SearchLandscape: Story = { ...Search }

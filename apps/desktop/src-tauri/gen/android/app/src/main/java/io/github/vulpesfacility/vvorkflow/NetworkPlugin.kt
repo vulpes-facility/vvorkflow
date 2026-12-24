@@ -49,6 +49,22 @@ class NetworkPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     @Command
+    fun openCopy(invoke: Invoke) {
+        val path = invoke.getArgs().getString("path", null)
+            ?: return invoke.reject("Missing file copy.")
+        val mime = invoke.getArgs().getString("mime", null)
+            ?: return invoke.reject("Missing file type.")
+        try {
+            activity.startActivity(CopyProvider.view(activity, path, mime))
+            invoke.resolve()
+        } catch (_: ActivityNotFoundException) {
+            invoke.reject("No app can open this file type.")
+        } catch (_: Exception) {
+            invoke.reject("Android could not open the file copy.")
+        }
+    }
+
+    @Command
     fun openReleasePage(invoke: Invoke) {
         val args = invoke.getArgs()
         val tag = if (args.isNull("tag")) null else args.getString("tag")

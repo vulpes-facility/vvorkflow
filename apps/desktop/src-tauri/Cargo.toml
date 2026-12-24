@@ -26,8 +26,9 @@ serde = { version = "1.0", features = ["derive"] }
 tauri = { version = "2.13.0", features = ["unstable"] }
 vvorkflow-protocol = { version = "0.1.0", path = "../../../crates/vvorkflow-protocol" }
 vvorkflow-server = { version = "0.1.0", path = "../../../crates/vvorkflow-server", default-features = false }
-tokio = { version = "1.54.1", features = ["time", "sync", "macros"] }
+tokio = { version = "1.54.1", features = ["time", "sync", "macros", "rt"] }
 tempfile = "3.27.0"
+base64 = "0.23.1"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
 semver = { version = "1.0.28", features = ["serde"] }
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
@@ -47,7 +48,6 @@ tauri-plugin-dialog = "2"
 keyring = "4.2.0"
 tauri-plugin-updater = "2"
 tauri-plugin-log = "2"
-base64 = "0.23.1"
 getrandom = "0.3.4"
 log = "0.4"
 
@@ -57,6 +57,7 @@ muda = { version = "0.22.2", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 windows-version = "0.1.7"
+windows = { version = "0.62.2", features = ["Win32_System_Com", "Win32_UI_Shell"] }
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -64,7 +65,8 @@ core-foundation = "0.10.1"
 block2 = "0.6.2"
 objc2 = "0.6.5"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSWorkspace", "NSRunningApplication", "NSOpenPanel", "NSPanel", "NSSavePanel", "NSResponder", "NSApplication", "NSWindow", "block2"] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSProcessInfo", "NSArray", "NSBundle", "NSURL", "NSString", "NSError"] }
+objc2-core-services = { version = "0.3.2", default-features = false, features = ["std", "LaunchServices", "LSQuarantine"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSProcessInfo", "NSArray", "NSBundle", "NSURL", "NSString", "NSError", "NSDictionary", "NSObject", "objc2-core-foundation"] }
 security-framework = "3.7.0"
 
 [target.'cfg(target_os = "linux")'.dependencies]

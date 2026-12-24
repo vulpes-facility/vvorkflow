@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { Location } from '../src/shared/api'
+import type {
+  ExternalTarget,
+  Location,
+  RemoteFileClass,
+} from '../src/shared/api'
 import type { DirectoryItem } from '../src/pages/workbench/model/explorer'
 import {
   linkMenu,
@@ -326,10 +330,68 @@ describe('the menu of a file link', () => {
     )
   })
 
-  it('tells that a file of another computer does not open here', () => {
-    const items = linkMenu('file', { token: 't' }, { ...local, remote: true })
-    expect(items).toEqual([{ label: 'This file is on another computer' }])
+  it('opens a copy of a file of another computer, and never a program or a folder', () => {
+    const remote = { ...local, remote: true }
+    const labels = (items: ReturnType<typeof linkMenu>) =>
+      items.map((item) => item.label)
+    // A copy has no file manager.
+    expect(labels(linkMenu('file', { token: 't' }, remote))).toEqual([
+      'Open in default app',
+      'Open with…',
+    ])
+    expect(linkMenu('file', { token: 't' }, remote, true)).toEqual([
+      { label: 'Programs from another computer do not open here' },
+    ])
+    expect(linkMenu('folder', { worktree: '/w', path: 'src' }, remote)).toEqual(
+      [{ label: 'This folder is on another computer' }],
+    )
     expect(linkMenu('file', { token: 't' }, { platform: 'linux' })).toEqual([])
+  })
+
+  it('asks the app core whether a link of another computer is a program', async () => {
+    // The app core reads the name and the first bytes of the file.
+    const classify = vi.fn((target: ExternalTarget) =>
+      Promise.resolve(
+        'token' in target && target.token.endsWith('.exe')
+          ? 'executable'
+          : 'other',
+      ),
+    ) as (target: ExternalTarget) => Promise<RemoteFileClass>
+    const locate = (path: string) =>
+      Promise.resolve<Location>({
+        kind: 'loose',
+        token: path,
+        name: path.split('/').pop() ?? '',
+      })
+    const host = {
+      worktrees: ['/repo'],
+      listDirectory: () => Promise.resolve([]),
+      openFile: vi.fn(),
+      showFolder: vi.fn(),
+      refuse: vi.fn(),
+      locate,
+      ...local,
+      remote: true,
+    }
+    const labels = async (path: string, extra = {}) =>
+      (
+        await terminalFileLinks({ ...host, ...extra }).check({ path }, '/repo')
+      )?.menu.map((item) => item.label)
+    expect(await labels('/home/me/report.pdf.exe', { classify })).toEqual([
+      'Programs from another computer do not open here',
+    ])
+    expect(await labels('/home/me/report.pdf', { classify })).toEqual([
+      'Open in default app',
+      'Open with…',
+    ])
+    // A host that cannot tell the class opens no file of another computer.
+    expect(await labels('/home/me/report.pdf')).toEqual([
+      'Programs from another computer do not open here',
+    ])
+    const failing = () => Promise.reject(new Error('no app core'))
+    expect(await labels('/home/me/report.pdf', { classify: failing })).toEqual([
+      'Programs from another computer do not open here',
+    ])
   })
 
   it('opens a file outside the worktrees by its token, and an absolute path finds it', async () => {

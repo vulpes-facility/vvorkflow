@@ -224,3 +224,42 @@ The operating system takes a path, so the time between the check and the operati
 The `external_entry_apps` command lists the apps on macOS and checks the portal on Linux.\
 The `open_external_entry` command in `apps/desktop/src-tauri/src/external_entry.rs` calls the system opener.\
 The web UI has no direct permission to start an external app.
+
+### Copies of remote files
+
+A file of an engine on another computer opens in an app of this computer only as a copy that the app core makes and checks: on the desktop from the menu of a terminal link ([Links](terminals.md#links), rule 16), and on Android from its sheet.\
+The Explorer keeps its actions for local worktrees, and the file manager never shows a copy.\
+The desktop and Android share the classifier, the names, the cache and the checks of each launch; only the mark of origin (rule 4) and the openers are of each system.
+
+1. The app core MUST read a copy only through the engine, by the parts of `file.readCopyRange`, for an entry of an open worktree or the loose file of a token ([Terminal paths](protocol.md#terminal-paths)).\
+   A probe reads the first 64 bytes, with the name, the size, the revision, the execute bit and the generation of the connection; each part of at most 1 MiB of a download then has that revision and that generation, and only a `conflict` or another generation starts the read once more.\
+   The engine gives no path.\
+   The menu of a link and the Android sheet run the probe before a download, so they tell why a file does not open before the user picks it.
+2. One classifier decides from the original remote name, before any change of it, from the first bytes, and from the execute bit:
+   - a **program** never opens from another computer: the last extension of a program, a script, a shortcut, an installer or a package of Windows, macOS or Linux, in any case, so `report.pdf.exe` is a program; the first bytes of a Windows program (`MZ`), of an ELF file, of a Mach-O file, of a universal Mach-O file with a plausible count of architectures, or of a script (`#!`); an execute bit of Unix; and a folder; a system with no execute bit, as Windows, leaves the name and the first bytes to decide;
+   - an **office document that can hold macros**, such as `docm`, `xls` or `odt`, opens as each other file, with the mark of its origin on Windows and macOS (rule 4);
+   - each **other file** opens as a copy.
+3. The copy keeps the original extension exactly: the part after the last dot of the name, also after a dot at its start, as Windows reads it, so `.bashrc` copies as `file.bashrc` and `.exe` is a program.\
+   The classifier reads a name with no trailing dots and spaces, as Windows runs `evil.exe.` as `evil.exe`.\
+   In the part before the extension, the characters that no system allows in a name become `_`, a name of a Windows device and a leading dot get a `_` before them, trailing dots and spaces go, and an empty part becomes `file`.\
+   A name whose extension would change, as one with a space or a character out of `[A-Za-z0-9]` in it or one longer than 16 characters, gets no copy, so a copy never opens as another type than the one that the classifier saw.
+4. Each copy MUST get the mark of its origin before it opens, and a mark that fails blocks the launch:
+   - Windows: `IAttachmentExecute::Save`, which writes the Internet zone (`Zone.Identifier`) and can run the virus scanner; the source is `about:internet`, because an engine has no HTTP or HTTPS URL, and a name with no dot maps to the Local intranet zone;
+   - macOS: the quarantine (`NSURLQuarantinePropertiesKey`) of a download, which the app core reads back through a new file URL to verify it;
+   - Linux and Android have no such mark.
+5. The copies are in the cache folder of the app, in a folder for each engine and workspace key, and each copy is in a new private folder of its own, created exclusively, with its file created exclusively in it.\
+   On Unix the folders are 0700 and the files 0600; on Windows they keep the access of the local app data folder of the user.\
+   The copies of an earlier run of the app go at its start.
+6. A remote file gets a copy only up to 256 MiB, which the app core checks before the read and with each part.\
+   All copies and running reads together keep under 1 GiB: a read reserves the size of its file, and the copies that were used least recently go first when the total needs their place.\
+   A cancel or an error frees the reservation and deletes the folder, and a read that finds a new size reserves again.
+7. A copy opens again for 24 hours after its read, only for the same engine, workspace, place and revision of the file, on the same connection to the engine.\
+   Each launch, also of a copy that the app has, probes the remote file again after the mark of the copy (rule 1), under the current policy of the engine: the name, the revision, the size, the execute bit, the class of the first bytes and the generation MUST be those of the copy.\
+   Then the app core checks that the app did not remove the engine since the start of the open, that the copy has the size and the time of change of its read, and that its first bytes give its class, which is not a program; a check that fails reads the file again or refuses.
+8. A removal of the engine deletes its copies, and a read that runs during the removal keeps no copy.\
+   A revocation of the access refuses the next read, and a change of what the engine shares ends the connection, so no old copy opens after either.\
+   A copy cannot recall the bytes that an app of this computer already read, and neither can a revocation.
+
+Status: done on Windows, macOS and Linux, with the copies in `apps/desktop/src-tauri/src/remote_copies/`, which Android also compiles, and the quarantine of macOS in `remote_copies/provenance/macos.rs`.\
+The media type of a copy comes from a table of extensions, for the intent of Android.\
+The [Android confirmation sheet](android.md#workspaces-and-files) shows the refusal before a download and sends a checked copy to the viewer with a temporary read grant.

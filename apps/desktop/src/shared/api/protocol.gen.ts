@@ -293,6 +293,46 @@ export const protocol = z.object({
     .describe(
       'Clears one ledger or room log, or without a target the whole history.',
     ),
+  copy_range: z
+    .object({
+      data: z
+        .string()
+        .describe('The bytes of the part, in Base64 (RFC 4648, with padding).'),
+      executable: z
+        .union([
+          z
+            .boolean()
+            .describe(
+              'Whether the file has an execute bit of Unix, for the owner, the group\nor the others. A system with no such bit, as Windows, gives none.',
+            ),
+          z
+            .null()
+            .describe(
+              'Whether the file has an execute bit of Unix, for the owner, the group\nor the others. A system with no such bit, as Windows, gives none.',
+            ),
+        ])
+        .describe(
+          'Whether the file has an execute bit of Unix, for the owner, the group\nor the others. A system with no such bit, as Windows, gives none.',
+        )
+        .optional(),
+      generation: z
+        .string()
+        .describe(
+          'An opaque text that stays the same for the whole connection. A change\nof what the engine shares ends the connection, so a copy of another\ngeneration may come from a policy that no longer holds.',
+        ),
+      name: z
+        .string()
+        .describe('The name of the file, as the engine found it.'),
+      revision: z
+        .string()
+        .describe(
+          'An opaque text that changes when the file is another file, has\nanother size, or has another time of change.',
+        ),
+      size: z.number().int().gte(0).describe('The size of the file.'),
+    })
+    .describe(
+      'A part of a file for a copy, with its size, its revision, its name, its\nexecute bit, and the generation of the connection.',
+    ),
   create_directory: z
     .object({
       path: z
@@ -1566,6 +1606,108 @@ export const protocol = z.object({
       .describe('Read a pull provider even when the engine has a fresh report.')
       .optional(),
   }),
+  read_copy_range: z
+    .object({
+      length: z
+        .number()
+        .int()
+        .gte(0)
+        .describe(
+          'The largest number of bytes of the part, from 0 to 1,048,576.',
+        ),
+      offset: z
+        .number()
+        .int()
+        .gte(0)
+        .describe('The first byte of the part, at most 2^53 − 1.'),
+      revision: z
+        .union([
+          z
+            .string()
+            .describe(
+              'The revision of an earlier read. The engine refuses the read when the\nfile has another one.',
+            ),
+          z
+            .null()
+            .describe(
+              'The revision of an earlier read. The engine refuses the read when the\nfile has another one.',
+            ),
+        ])
+        .describe(
+          'The revision of an earlier read. The engine refuses the read when the\nfile has another one.',
+        )
+        .optional(),
+      source: z
+        .any()
+        .superRefine((x, ctx) => {
+          const schemas = [
+            z
+              .object({
+                kind: z.literal('entry'),
+                path: z
+                  .string()
+                  .describe(
+                    'The file, relative to the worktree, with `/` between the names.',
+                  ),
+                worktree: z
+                  .string()
+                  .describe(
+                    'The absolute path of the worktree, as `folder.open` answered it.',
+                  ),
+              })
+              .describe(
+                'A regular file of an open worktree, as `file.readRange` reads it.',
+              ),
+            z
+              .object({ kind: z.literal('loose'), token: z.string() })
+              .describe(
+                'The loose file of a token of [`Location::Loose`]. The token holds\nonly on its connection and while the file is the same.',
+              ),
+          ]
+          const { errors, failed } = schemas.reduce<{
+            errors: z.core.$ZodIssue[]
+            failed: number
+          }>(
+            ({ errors, failed }, schema) =>
+              ((result) =>
+                result.error
+                  ? {
+                      errors: [...errors, ...result.error.issues],
+                      failed: failed + 1,
+                    }
+                  : { errors, failed })(schema.safeParse(x)),
+            { errors: [], failed: 0 },
+          )
+          const passed = schemas.length - failed
+          if (passed !== 1) {
+            ctx.addIssue(
+              errors.length
+                ? {
+                    path: [],
+                    code: 'invalid_union',
+                    errors: [errors],
+                    message:
+                      'Invalid input: Should pass single schema. Passed ' +
+                      passed,
+                  }
+                : {
+                    path: [],
+                    code: 'custom',
+                    errors: [errors],
+                    message:
+                      'Invalid input: Should pass single schema. Passed ' +
+                      passed,
+                  },
+            )
+          }
+        })
+        .describe(
+          'A file that a client copies to its own computer: an entry of an open\nworktree, or the loose file of a token that `entry.locate` gave this\nconnection.',
+        ),
+    })
+    .describe(
+      'Reads a part of a file for a copy on the computer of the client, with\nwhat the client needs to check the copy, and never the path of the file.',
+    ),
   read_file: z
     .object({
       path: z
@@ -2608,6 +2750,115 @@ export const protocol = z.object({
               ),
           })
           .describe('Answers a [`FileRange`]: a part of a file of each size.'),
+        z
+          .object({
+            method: z.literal('file.readCopyRange'),
+            params: z
+              .object({
+                length: z
+                  .number()
+                  .int()
+                  .gte(0)
+                  .describe(
+                    'The largest number of bytes of the part, from 0 to 1,048,576.',
+                  ),
+                offset: z
+                  .number()
+                  .int()
+                  .gte(0)
+                  .describe('The first byte of the part, at most 2^53 − 1.'),
+                revision: z
+                  .union([
+                    z
+                      .string()
+                      .describe(
+                        'The revision of an earlier read. The engine refuses the read when the\nfile has another one.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'The revision of an earlier read. The engine refuses the read when the\nfile has another one.',
+                      ),
+                  ])
+                  .describe(
+                    'The revision of an earlier read. The engine refuses the read when the\nfile has another one.',
+                  )
+                  .optional(),
+                source: z
+                  .any()
+                  .superRefine((x, ctx) => {
+                    const schemas = [
+                      z
+                        .object({
+                          kind: z.literal('entry'),
+                          path: z
+                            .string()
+                            .describe(
+                              'The file, relative to the worktree, with `/` between the names.',
+                            ),
+                          worktree: z
+                            .string()
+                            .describe(
+                              'The absolute path of the worktree, as `folder.open` answered it.',
+                            ),
+                        })
+                        .describe(
+                          'A regular file of an open worktree, as `file.readRange` reads it.',
+                        ),
+                      z
+                        .object({ kind: z.literal('loose'), token: z.string() })
+                        .describe(
+                          'The loose file of a token of [`Location::Loose`]. The token holds\nonly on its connection and while the file is the same.',
+                        ),
+                    ]
+                    const { errors, failed } = schemas.reduce<{
+                      errors: z.core.$ZodIssue[]
+                      failed: number
+                    }>(
+                      ({ errors, failed }, schema) =>
+                        ((result) =>
+                          result.error
+                            ? {
+                                errors: [...errors, ...result.error.issues],
+                                failed: failed + 1,
+                              }
+                            : { errors, failed })(schema.safeParse(x)),
+                      { errors: [], failed: 0 },
+                    )
+                    const passed = schemas.length - failed
+                    if (passed !== 1) {
+                      ctx.addIssue(
+                        errors.length
+                          ? {
+                              path: [],
+                              code: 'invalid_union',
+                              errors: [errors],
+                              message:
+                                'Invalid input: Should pass single schema. Passed ' +
+                                passed,
+                            }
+                          : {
+                              path: [],
+                              code: 'custom',
+                              errors: [errors],
+                              message:
+                                'Invalid input: Should pass single schema. Passed ' +
+                                passed,
+                            },
+                      )
+                    }
+                  })
+                  .describe(
+                    'A file that a client copies to its own computer: an entry of an open\nworktree, or the loose file of a token that `entry.locate` gave this\nconnection.',
+                  ),
+              })
+              .describe(
+                'Reads a part of a file for a copy on the computer of the client, with\nwhat the client needs to check the copy, and never the path of the file.',
+              ),
+          })
+          .describe(
+            'Answers a [`CopyRange`]: a part of a file for a copy on the computer\nof the client. Since protocol 19.',
+          ),
         z
           .object({
             method: z.literal('directory.create'),
