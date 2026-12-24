@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { normalizeGroupPreviews } from './preview-tab'
+import { normalizeGroupPreviews, paneKind } from './preview-tab'
 import { pinnedFirst } from './tab-order'
 
 const editorState = z.object({
@@ -30,6 +30,8 @@ const tab = z.union([
     language: z.string().optional(),
     viewer: viewerState.optional(),
     editor: editorState.optional(),
+    /** A Markdown preview in the panel of its editor. */
+    inPlace: z.boolean().optional(),
     /** The preview tab of its group: a file tab, with no draft. */
     preview: z.boolean().optional(),
     pinned,
@@ -126,6 +128,7 @@ export interface TabParams {
   language?: string
   viewer?: ViewerSnapshot
   editor?: EditorSnapshot
+  inPlace?: boolean
   /** Whether the file tab is the preview tab of its group. */
   preview?: boolean
   /** Whether the tab is pinned at the start of its group. */
@@ -190,11 +193,12 @@ export function tabOf(params: TabParams | undefined): WorkspaceTab | undefined {
       kind,
       worktree,
       path,
+      ...(kind === 'preview' && params?.inPlace && { inPlace: true }),
       ...(params?.viewer && { viewer: params.viewer }),
       ...(params?.language && { language: params.language }),
       ...(params?.editor && { editor: params.editor }),
       // A preview tab with a draft has edits, so it is a normal tab.
-      ...(kind === 'file' &&
+      ...(paneKind({ kind, inPlace: params?.inPlace }) === 'file' &&
         params?.preview &&
         !params.pinned &&
         !params.editor?.draft && { preview: true }),

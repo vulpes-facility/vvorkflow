@@ -74,6 +74,7 @@ import {
   openForAgent,
   openReview,
   showPreview,
+  toggleMarkdown,
   showTab,
   stepTab,
   moveTab,
@@ -457,7 +458,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   const listFiles =
     props.files && worktrees.length ? props.explorer?.searchFiles : undefined
   // The parameters of the active tab, as they were when it became active or
-  // when the page changed its language.
+  // when its view or language changed.
   const [active, setActive] = useState<{
     panel: IDockviewPanel
     dock: DockviewApi
@@ -568,6 +569,23 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     })
     return () => guard.recordClosesWith(undefined)
   }, [guard, journal, closedTabs])
+  // Changing the view of a panel leaves the active panel itself unchanged.
+  useLayoutEffect(() => {
+    if (!activePanel) return
+    const subscription = activePanel.api.onDidParametersChange((change) => {
+      if (!('kind' in change || 'language' in change)) return
+      setActive((current) =>
+        current?.panel === activePanel
+          ? {
+              ...current,
+              kind: activePanel.params?.kind,
+              params: activePanel.params,
+            }
+          : current,
+      )
+    })
+    return () => subscription.dispose()
+  }, [activePanel])
   const activeId = activePanel?.id
   const activeUnsaved = useSyncExternalStore(guard.subscribe, () =>
     activeId === undefined ? false : guard.has(activeId),
@@ -621,16 +639,10 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     isMarkdown(file.path)
       ? file
       : undefined
-  const togglePreview = markdown
-    ? () => {
-        const api = active?.dock
-        if (!api) return
-        if (markdown.kind === 'preview') {
-          openFile(api, markdown.worktree, markdown.path)
-          guard.release(activePanel, 'preview-hidden')
-        } else showPreview(api, markdown.worktree, markdown.path)
-      }
-    : undefined
+  const togglePreview =
+    markdown && active
+      ? () => toggleMarkdown(active.dock, active.panel, guard)
+      : undefined
   const associations = settings.data?.associations
   // Preview tabs (docs/architecture/workbench.md, "Tabs"), a setting that is
   // on by default. A preview tab with unsaved edits is a normal tab, and with
@@ -1721,9 +1733,6 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         ],
         choose: (language) => {
           activePanel.api.updateParameters({ language })
-          setActive(
-            (current) => current && { ...current, params: activePanel.params },
-          )
           journal.changed()
           focusTab(activePanel)
         },

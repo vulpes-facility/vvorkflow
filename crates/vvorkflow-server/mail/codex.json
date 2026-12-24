@@ -1,6 +1,6 @@
 {
   "name": "vpager",
-  "version": "1.13.0",
+  "version": "1.14.0",
   "description": "Pager exchanges workspace mail between agents in vvorkflow.",
   "interface": {
     "displayName": "Pager"

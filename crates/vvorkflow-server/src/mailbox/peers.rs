@@ -927,13 +927,14 @@ impl<'a> Link<'a> {
             Delivery::Gone => history::Delivery::Gone,
         };
         let now = self.mail.history.now();
+        let recipient = history::Recipient::new(
+            history::Party::of(&out.recipient),
+            delivery,
+            out.letter.group.map(|_| out.letter.id),
+        );
         self.mail.history.record(
             &history::Entry::new(&out.letter, party, out.letter.from, now),
-            &history::Recipient::new(
-                history::Party::of(&out.recipient),
-                delivery,
-                out.letter.group.map(|_| out.letter.id),
-            ),
+            &recipient,
             Some(&owner),
             None,
         );
@@ -941,6 +942,9 @@ impl<'a> Link<'a> {
             Delivery::Accepted | Delivery::Duplicate => {
                 receipt.pending = None;
                 let id = receipt.id;
+                if out.letter.room.is_none() {
+                    sender.confirmed_dm(recipient.party.id);
+                }
                 Ok(json!({"id":id,"duplicate":matches!(result,Delivery::Duplicate)}))
             }
             Delivery::Gone | Delivery::Full => {

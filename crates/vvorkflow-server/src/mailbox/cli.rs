@@ -37,9 +37,9 @@ const ROOM_HELP: &str = "room     Shared rooms
     leave <room>                                Leave a room";
 
 const EVENT_HELP: &str = "event    Notifications
-    list                                        Show active subscriptions
-    sub <topic>                                 Enable notifications
-    unsub <topic>                               Disable notifications
+    list                                        Show active subscriptions and scopes
+    sub <topic> [scopes]                        Enable notifications, or add scopes
+    unsub <topic> [scopes]                      Disable notifications, or remove scopes
     wait                                        Wait for one batch
     listen                                      Stream notices until stopped";
 
@@ -85,6 +85,11 @@ Use vv help <group> [command] for details.");
         Some("event") => (EVENT_HELP, "Default topics: dm.received, room.message
 Other topics: room.join, room.leave, room.describe, agent.online, agent.offline
 Use a topic or a quoted group wildcard, e.g. vv event sub \"room.*\".
+agent.online and agent.offline cover your contacts by default: the agents of your
+workspace, the agents in your rooms and your last 64 distinct DM partners.
+Scopes: --contacts, --agent <id>, --room <room>, --workspace <name> or --all, e.g.
+vv event sub agent.offline --room vvorkflow-team. room.join, room.leave and
+room.describe take --room. unsub with scopes removes only those scopes.
 Read vv inbox after a notice. Muted messages remain available.
 Stopping listen with Ctrl+C leaves subscriptions unchanged."),
         Some("agent") => (AGENT_HELP, "Startup normally registers the conversation. A repeat preserves the ID and inbox.
@@ -245,13 +250,40 @@ fn env_id(name: &str) -> Result<Uuid, String> {
 fn parse_event(args: &[&str]) -> Result<Command, String> {
     match args {
         ["list"] => Ok(Command::Subscriptions),
+        // An earlier engine knows only the subscription without scopes.
         [op @ ("sub" | "unsub"), topic] => Ok(Command::Subscribe {
             topic: topic.to_string(),
+            enabled: *op == "sub",
+        }),
+        [op @ ("sub" | "unsub"), topic, flags @ ..] => Ok(Command::SubscribeScoped {
+            topic: topic.to_string(),
+            scopes: scopes(flags)?,
             enabled: *op == "sub",
         }),
         ["wait" | "listen"] => Ok(Command::Listen),
         _ => Err(EVENT_HELP.into()),
     }
+}
+
+// The scopes of a subscription.
+fn scopes(flags: &[&str]) -> Result<Vec<subscriptions::Scope<String>>, String> {
+    use subscriptions::Scope;
+    let mut scopes = Vec::new();
+    let mut at = 0;
+    while let Some(flag) = flags.get(at) {
+        let value = flags.get(at + 1).map(|value| value.to_string());
+        let (scope, used) = match (*flag, value) {
+            ("--all", _) => (Scope::All, 1),
+            ("--contacts", _) => (Scope::Contacts, 1),
+            ("--agent", Some(id)) => (Scope::Agent(id), 2),
+            ("--room", Some(room)) => (Scope::Room(room), 2),
+            ("--workspace", Some(name)) => (Scope::Workspace(name), 2),
+            _ => return Err(EVENT_HELP.into()),
+        };
+        scopes.push(scope);
+        at += used;
+    }
+    Ok(scopes)
 }
 
 fn parse_room(args: &[&str]) -> Result<Command, String> {
@@ -517,5 +549,54 @@ mod tests {
         assert!(parse_room(&["messages", "abc", "--limit"]).is_err());
         assert!(parse_room(&["send", "abc", "hello", "--key", "key"]).is_ok());
         assert!(parse(&["send", "abc", "key", "hello"]).is_err());
+    }
+
+    #[test]
+    fn a_subscription_with_scopes_is_a_new_command() {
+        use super::*;
+        use subscriptions::Scope;
+        // Without scopes, the command of an earlier engine.
+        assert!(matches!(
+            parse_event(&["sub", "agent.*"]),
+            Ok(Command::Subscribe { topic, enabled: true }) if topic == "agent.*"
+        ));
+        let Ok(Command::SubscribeScoped {
+            topic,
+            scopes,
+            enabled: false,
+        }) = parse_event(&[
+            "unsub",
+            "agent.online",
+            "--room",
+            "team",
+            "--agent",
+            "1a2b",
+            "--workspace",
+            "my app",
+            "--contacts",
+            "--all",
+        ])
+        else {
+            panic!("a scoped unsub")
+        };
+        assert_eq!(topic, "agent.online");
+        assert_eq!(
+            scopes,
+            [
+                Scope::Room("team".into()),
+                Scope::Agent("1a2b".into()),
+                Scope::Workspace("my app".into()),
+                Scope::Contacts,
+                Scope::All,
+            ]
+        );
+        for flags in [
+            &["sub", "agent.online", "--room"][..],
+            &["sub", "agent.online", "--agent"],
+            &["sub", "agent.online", "--every"],
+            &["sub", "agent.online", "team"],
+        ] {
+            assert!(parse_event(flags).is_err());
+        }
     }
 }
