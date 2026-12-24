@@ -211,8 +211,8 @@ function lineHunks(a: Int32Array, b: Int32Array, work: LineWork): Range[] {
       const found = anchors(a, b, range)
       if (found.length) {
         // The parts between the anchors that are not empty, from the last
-        // one, with one push each:
-        // a spread of so many parts would pass the size of the call stack.
+        // one, with one push each: a spread of so many parts would pass the
+        // size of the call stack.
         let [endA, endB] = [toA, toB]
         for (let at = found.length - 1; at >= 0; at--) {
           const [anchorA, anchorB] = found[at]!
@@ -289,14 +289,17 @@ export function groupedDiff(
     for (const change of diff(a.slice(fromA, toA), b.slice(fromB, toB), {
       scanLimit: SCAN_LIMIT,
     }))
-      changes.push(
-        new Change(
-          change.fromA + fromA,
-          change.toA + fromA,
-          change.fromB + fromB,
-          change.toB + fromB,
-        ),
-      )
+      // The diff of the package can give a change with no text on either
+      // side, which changes nothing.
+      if (change.toA > change.fromA || change.toB > change.fromB)
+        changes.push(
+          new Change(
+            change.fromA + fromA,
+            change.toA + fromA,
+            change.fromB + fromB,
+            change.toB + fromB,
+          ),
+        )
   }
   return changes
 }

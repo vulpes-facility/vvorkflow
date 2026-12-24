@@ -87,6 +87,9 @@ describe('the grouped diff', () => {
     expect(ranges(crlf)).toEqual([[3, 6, 3, 6]])
     // A line that only changes its line break.
     expect(ranges(checked('a\r\nb\r\n', 'a\nb\r\n'))).toEqual([[1, 2, 1, 1]])
+    // The diff of the package gives an empty change here, which goes.
+    checked('00000100', '101011')
+    checked('00000100', '101011', { left: 0 })
   })
 
   it('makes a small chunk of each change of a large file', () => {
