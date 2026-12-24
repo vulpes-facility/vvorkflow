@@ -158,21 +158,13 @@ async fn ready(profile: &Profile, unit: &Unit) -> Result<(), String> {
 }
 
 async fn wait_ready(
-    manager: &impl Manager,
-    profile: &Profile,
-    layout: &Layout,
+    probe: &impl AsyncFn() -> Result<(), String>,
+    wait: Duration,
 ) -> Result<(), String> {
-    let end = Instant::now() + WAIT;
+    let end = Instant::now() + wait;
     let mut last = "The service has not answered.".to_string();
     loop {
-        let result = tokio::time::timeout_at(end, async {
-            layout.check_root(profile.root.as_path())?;
-            let unit = manager.unit(ENGINE_VERSION).await?;
-            layout.check_loaded(&unit, ENGINE_VERSION)?;
-            ready(profile, &unit).await?;
-            layout.check_binary(&unit)
-        })
-        .await;
+        let result = tokio::time::timeout_at(end, probe()).await;
         match result {
             Ok(Ok(())) => return Ok(()),
             Ok(Err(problem)) => last = problem,
@@ -233,24 +225,41 @@ async fn previous(
 async fn install(manager: &impl Manager, profile: &Profile, layout: &Layout) -> Result<(), String> {
     let deb = layout.candidate()?;
     let _lock = layout.lock()?;
-    let name = instance(ENGINE_VERSION);
     let unit = manager.unit(ENGINE_VERSION).await?;
     if unit.load != "not-found" {
         layout.check_loaded(&unit, ENGINE_VERSION)?;
     }
     let previous = previous(manager, profile, layout, &unit).await?;
-    let mut switch = layout.switch(profile.root.as_path(), previous)?;
+    let switch = layout.switch(profile.root.as_path(), previous)?;
     layout.check_enabled(&switch)?;
     layout.prepare(profile.root.as_path(), deb)?;
+    switch_service(manager, layout, switch, WAIT, async || {
+        layout.check_root(profile.root.as_path())?;
+        let unit = manager.unit(ENGINE_VERSION).await?;
+        layout.check_loaded(&unit, ENGINE_VERSION)?;
+        ready(profile, &unit).await?;
+        layout.check_binary(&unit)
+    })
+    .await
+}
+
+async fn switch_service(
+    manager: &impl Manager,
+    layout: &Layout,
+    mut switch: files::Switch,
+    wait: Duration,
+    probe: impl AsyncFn() -> Result<(), String>,
+) -> Result<(), String> {
+    let name = instance(ENGINE_VERSION);
     layout.save(&switch)?;
     manager.control(&["daemon-reload"]).await?;
     layout.check_loaded(&manager.unit(ENGINE_VERSION).await?, ENGINE_VERSION)?;
     manager.control(&["start", &name]).await?;
-    wait_ready(manager, profile, layout).await?;
+    wait_ready(&probe, wait).await?;
     switch.phase = files::Phase::Enable;
     layout.save(&switch)?;
     manager.control(&["enable", &name]).await?;
-    wait_ready(manager, profile, layout).await?;
+    wait_ready(&probe, wait).await?;
     if manager.unit(ENGINE_VERSION).await?.enabled != "enabled" {
         return Err(format!(
             "{name} is not enabled. The previous service was preserved."
@@ -279,7 +288,7 @@ async fn uninstall(
     let name = instance(ENGINE_VERSION);
     let unit = manager.unit(ENGINE_VERSION).await?;
     if unit.load == "not-found" {
-        return Ok(());
+        return layout.cancel_switch();
     }
     layout.check_loaded(&unit, ENGINE_VERSION)?;
     layout.check_root(profile.root.as_path())?;
@@ -298,6 +307,7 @@ async fn uninstall(
     } else if unit.active != "inactive" && unit.active != "failed" {
         return Err("The unit is changing. Check its status.".into());
     }
+    layout.cancel_switch()?;
     manager.control(&["disable", &name]).await?;
     layout.remove_override()?;
     manager.control(&["daemon-reload"]).await?;
@@ -337,13 +347,14 @@ async fn manage(
             );
             match profile.primary().await {
                 Ok((endpoint, state)) => {
+                    let owner = peer(&endpoint).await.ok();
                     println!(
                         "Primary: {}  PID: {}",
                         display(endpoint.name()),
-                        peer(&endpoint).await?
+                        owner.map_or_else(|| "unknown".to_owned(), |pid| pid.to_string())
                     );
                     if endpoint.name() != profile.endpoint.name()
-                        || owns(&unit, &endpoint).await.is_err()
+                        || owner.is_some_and(|pid| pid != unit.pid)
                     {
                         println!(
                             "Another engine is primary. A desktop can take over the profile while older service sessions drain. The service does not restart after a clean exit."
@@ -372,6 +383,86 @@ async fn manage(
                 }
             }
             Ok(())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::{Cell, RefCell};
+
+    struct Fake {
+        events: RefCell<Vec<String>>,
+        fragment: String,
+    }
+
+    impl Manager for Fake {
+        async fn control(&self, args: &[&str]) -> Result<String, String> {
+            self.events.borrow_mut().push(args.join(" "));
+            Ok(String::new())
+        }
+
+        async fn unit(&self, version: &str) -> Result<Unit, String> {
+            self.events
+                .borrow_mut()
+                .push(format!("inspect {}", instance(version)));
+            Ok(Unit {
+                fragment: self.fragment.clone(),
+                load: "loaded".into(),
+                enabled: "enabled".into(),
+                ..Default::default()
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn only_two_ready_checks_allow_disabling_the_previous_instance() {
+        let folder = tempfile::tempdir().unwrap();
+        let home = folder.path();
+        let layout = Layout::under(home.into(), home.into());
+        let _lock = layout.lock().unwrap();
+        layout.prepare(home, false).unwrap();
+        let new = instance(ENGINE_VERSION);
+        let old = instance("0.0.1");
+        let manager = Fake {
+            events: RefCell::default(),
+            fragment: home
+                .join("systemd/user/vvorkflow-engine@.service")
+                .display()
+                .to_string(),
+        };
+        for fail_at in [1, 2, 0] {
+            let switch = layout.switch(home, Some("0.0.1".into())).unwrap();
+            let checks = Cell::new(0);
+            let result = switch_service(&manager, &layout, switch, Duration::ZERO, async || {
+                checks.set(checks.get() + 1);
+                manager.events.borrow_mut().push("probe".into());
+                if checks.get() == fail_at {
+                    Err("not ready".into())
+                } else {
+                    Ok(())
+                }
+            })
+            .await;
+            assert_eq!(result.is_ok(), fail_at == 0);
+            let mut expected = vec![
+                "daemon-reload".to_owned(),
+                format!("inspect {new}"),
+                format!("start {new}"),
+                "probe".into(),
+            ];
+            if fail_at != 1 {
+                expected.extend([format!("enable {new}"), "probe".into()]);
+            }
+            if fail_at == 0 {
+                expected.extend([
+                    format!("inspect {new}"),
+                    format!("inspect {old}"),
+                    format!("disable {old}"),
+                ]);
+            }
+            assert_eq!(manager.events.take(), expected);
         }
     }
 }

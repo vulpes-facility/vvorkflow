@@ -192,6 +192,17 @@ fn only_the_right_profile_can_change_the_listener_and_its_trust_survives() {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn service_term_interrupts_a_pairing_and_closes_its_own_shell() {
+    service_term(false).await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn service_term_during_handover_does_not_wait_for_the_new_owner() {
+    service_term(true).await;
+}
+
+#[cfg(target_os = "linux")]
+async fn service_term(handover: bool) {
     use vvorkflow_protocol::{CreateSession, Request};
     use vvorkflow_server::{
         Endpoint, EngineClient,
@@ -246,6 +257,38 @@ async fn service_term_interrupts_a_pairing_and_closes_its_own_shell() {
     )
     .await
     .unwrap();
+    if handover {
+        use futures_util::{SinkExt, StreamExt};
+        use tokio_tungstenite::{client_async, tungstenite::Message};
+        let (_, greeting) = client_async("ws://localhost/", endpoint.connect().await.unwrap())
+            .await
+            .unwrap();
+        let (mut next, _) = client_async(
+            "ws://localhost/access/v1",
+            endpoint.connect().await.unwrap(),
+        )
+        .await
+        .unwrap();
+        let mut release = semver::Version::parse(vvorkflow_server::ENGINE_VERSION).unwrap();
+        release.major += 1;
+        let claim = serde_json::json!({"Handover": {
+            "release": release.to_string(),
+            "profile": greeting.headers()["x-vvorkflow-profile"].to_str().unwrap(),
+            "first": vvorkflow_protocol::FIRST_SESSION_PROTOCOL,
+            "protocol": vvorkflow_protocol::PROTOCOL_VERSION
+        }});
+        next.send(Message::text(claim.to_string())).await.unwrap();
+        // The old owner released its listener and awaits confirmation.
+        let released = tokio::time::timeout(Duration::from_secs(3), next.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(released, Message::text("true"));
+        terminate_service(&mut server, &endpoint).await;
+        drop(next);
+        return;
+    }
     let (prompt, _) = tokio::sync::oneshot::channel();
     let (_answer, answer) = tokio::sync::oneshot::channel();
     let review = access::Review { prompt, answer };
@@ -259,6 +302,18 @@ async fn service_term_interrupts_a_pairing_and_closes_its_own_shell() {
         assert!(Instant::now() < limit);
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+    terminate_service(&mut server, &endpoint).await;
+    assert!(
+        tokio::time::timeout(Duration::from_secs(2), pairing)
+            .await
+            .unwrap()
+            .unwrap()
+            .is_err()
+    );
+}
+
+#[cfg(target_os = "linux")]
+async fn terminate_service(server: &mut Server, endpoint: &vvorkflow_server::Endpoint) {
     let started = Instant::now();
     assert!(
         Command::new("kill")
@@ -276,11 +331,4 @@ async fn service_term_interrupts_a_pairing_and_closes_its_own_shell() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert!(!endpoint.is_running().unwrap());
-    assert!(
-        tokio::time::timeout(Duration::from_secs(2), pairing)
-            .await
-            .unwrap()
-            .unwrap()
-            .is_err()
-    );
 }

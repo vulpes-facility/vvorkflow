@@ -81,14 +81,31 @@ pub(super) fn previous_release(name: &str) -> bool {
     semver::Version::parse(name).is_ok_and(|v| v < semver::Version::parse(ENGINE_VERSION).unwrap())
 }
 
+fn drop_ins_match(paths: &str, version: &str, expected: Option<&Path>) -> bool {
+    let template = format!("{NAME}.d");
+    let unit = format!("{}.d", instance(version));
+    // systemd includes policies for all services in DropInPaths.
+    let mut specific = paths.split_whitespace().map(Path::new).filter(|path| {
+        path.parent()
+            .and_then(Path::file_name)
+            .is_some_and(|dir| dir == template.as_str() || dir == unit.as_str())
+    });
+    specific.next() == expected && specific.next().is_none()
+}
+
 impl Layout {
     pub fn new() -> Result<Self, String> {
         let config = dirs::config_dir().ok_or("Missing configuration directory.")?;
-        Ok(Self {
+        let home = std::env::home_dir().ok_or("Missing home directory.")?;
+        Ok(Self::under(home, config))
+    }
+
+    pub(super) fn under(home: PathBuf, config: PathBuf) -> Self {
+        Self {
             units: config.join("systemd/user"),
             data: config.join("vvorkflow"),
-            home: std::env::home_dir().ok_or("Missing home directory.")?,
-        })
+            home,
+        }
     }
 
     pub fn lock(&self) -> Result<File, String> {
@@ -123,12 +140,12 @@ impl Layout {
     }
 
     pub fn candidate(&self) -> Result<bool, String> {
-        let exe = std::env::current_exe().map_err(error)?;
+        let exe = fs::metadata("/proc/self/exe").map_err(error)?;
         for deb in [false, true] {
             let file = self.binary(ENGINE_VERSION, deb);
-            if exe == file
-                && fs::symlink_metadata(&file).is_ok_and(|m| m.is_file() && m.mode() & 0o111 != 0)
-            {
+            if fs::symlink_metadata(&file).is_ok_and(|m| {
+                m.is_file() && m.mode() & 0o111 != 0 && (m.dev(), m.ino()) == (exe.dev(), exe.ino())
+            }) {
                 return Ok(deb);
             }
         }
@@ -144,10 +161,8 @@ impl Layout {
         if unit.load != "loaded"
             || Path::new(&unit.fragment) != self.units.join(NAME)
             || read(&self.units.join(NAME))?.as_deref() != Some(TEMPLATE)
-            || (deb
-                && (Path::new(&unit.overrides) != path
-                    || read(&path)?.as_deref() != Some(OVERRIDE)))
-            || (!deb && !unit.overrides.is_empty())
+            || !drop_ins_match(&unit.overrides, version, deb.then_some(path.as_path()))
+            || (deb && read(&path)?.as_deref() != Some(OVERRIDE))
         {
             return Err(format!(
                 "Unexpected unit or user edits for {}. Inspect systemctl --user cat {}.",
@@ -276,11 +291,28 @@ impl Layout {
         serde_json::to_writer(&mut file, step).map_err(error)?;
         file.as_file().sync_all().map_err(error)?;
         file.persist(self.phase()).map_err(error)?;
+        self.sync_data()
+    }
+
+    fn sync_data(&self) -> Result<(), String> {
+        File::open(&self.data)
+            .and_then(|folder| folder.sync_all())
+            .map_err(error)
+    }
+
+    /// The phase file is shared. Uninstall must preserve a different release's switch.
+    pub fn cancel_switch(&self) -> Result<(), String> {
+        if let Some(data) = read(&self.phase())?
+            && serde_json::from_str::<Switch>(&data).is_ok_and(|s| s.release == ENGINE_VERSION)
+        {
+            self.finish()?;
+        }
         Ok(())
     }
 
     pub fn finish(&self) -> Result<(), String> {
-        fs::remove_file(self.phase()).map_err(error)
+        fs::remove_file(self.phase()).map_err(error)?;
+        self.sync_data()
     }
 }
 
@@ -297,6 +329,48 @@ mod tests {
             home,
         };
         (folder, layout)
+    }
+
+    #[test]
+    fn generic_policies_can_accompany_only_the_managed_override() {
+        let policy = "/usr/lib/systemd/user/service.d/10-timeout-abort.conf";
+        let user = "/home/test/.config/systemd/user/vvorkflow-engine@.service.d/custom.conf";
+        let package =
+            "/home/test/.config/systemd/user/vvorkflow-engine@1.0.0.service.d/10-binary.conf";
+        let expected = Some(Path::new(package));
+        assert!(drop_ins_match(policy, "1.0.0", None));
+        assert!(drop_ins_match(
+            &format!("{policy} {package}"),
+            "1.0.0",
+            expected
+        ));
+        assert!(!drop_ins_match(policy, "1.0.0", expected));
+        assert!(!drop_ins_match(&format!("{policy} {user}"), "1.0.0", None));
+        assert!(!drop_ins_match(
+            &format!("{package} {user}"),
+            "1.0.0",
+            expected
+        ));
+        assert!(!drop_ins_match(
+            &package.replace("/home/test/.config", "/etc"),
+            "1.0.0",
+            expected
+        ));
+    }
+
+    #[test]
+    fn uninstall_cancels_only_this_releases_switch() {
+        let (_folder, layout) = place();
+        let _lock = layout.lock().unwrap();
+        let root = Path::new("/projects");
+        let mut step = layout.switch(root, Some("0.0.1".into())).unwrap();
+        layout.save(&step).unwrap();
+        layout.cancel_switch().unwrap();
+        assert!(layout.switch(root, None).unwrap().previous.is_none());
+        step.release = "0.0.1".into();
+        layout.save(&step).unwrap();
+        layout.cancel_switch().unwrap();
+        assert!(layout.phase().exists());
     }
 
     #[test]

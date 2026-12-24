@@ -26,6 +26,13 @@ fn field<'a>(output: &'a str, key: &str) -> Option<&'a str> {
         .map(|(_, value)| value)
 }
 
+fn config_home(home: &str, config: Option<&str>) -> std::path::PathBuf {
+    match config.filter(|value| !value.is_empty()) {
+        Some(path) => path.into(),
+        None => std::path::Path::new(home).join(".config"),
+    }
+}
+
 pub(super) trait Manager {
     async fn control(&self, args: &[&str]) -> Result<String, String>;
 
@@ -52,7 +59,7 @@ pub(super) trait Manager {
         let env = self.control(&["show-environment"]).await.map_err(|e| {
             format!("Cannot reach systemd --user. Check your login and user bus. {e}")
         })?;
-        for key in ["HOME", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "TMPDIR"] {
+        for key in ["HOME", "XDG_RUNTIME_DIR", "TMPDIR"] {
             let shell = std::env::var(key).ok();
             if shell.as_deref() != field(&env, key)
                 || (key != "TMPDIR" && shell.as_ref().is_some_and(|s| !s.starts_with('/')))
@@ -61,6 +68,13 @@ pub(super) trait Manager {
                     "{key} differs between the shell and systemd --user or is not absolute. Use the same profile."
                 ));
             }
+        }
+        let home = field(&env, "HOME").ok_or("Missing HOME in systemd --user.")?;
+        let config = config_home(home, field(&env, "XDG_CONFIG_HOME"));
+        if !config.is_absolute()
+            || config != config_home(home, std::env::var("XDG_CONFIG_HOME").ok().as_deref())
+        {
+            return Err("XDG_CONFIG_HOME differs between the shell and systemd --user or is not absolute. Use the same profile.".into());
         }
         Ok(())
     }
@@ -121,6 +135,17 @@ pub(super) async fn linger(uid: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_explicit_default_and_an_unset_config_home_match() {
+        let default = config_home("/home/test", None);
+        assert_eq!(
+            default,
+            config_home("/home/test", Some("/home/test/.config"))
+        );
+        assert_eq!(default, config_home("/home/test", Some("")));
+        assert_ne!(default, config_home("/home/test", Some("/other")));
+    }
 
     struct Fake(Result<&'static str, &'static str>);
     impl Manager for Fake {

@@ -130,9 +130,16 @@ pub async fn serve_service(
         _ = term.recv() => std::time::Instant::now() + vvorkflow_engine::session::KILL_TIME,
         result = run_host(endpoint, engine, limits, None, None, Some(settings), true) => return result,
     };
-    tokio::task::spawn_blocking(move || sessions.end_all_until(deadline))
-        .await
-        .map_err(|e| e.to_string())
+    // Connection workers can still occupy the entire blocking pool.
+    let (done, ended) = tokio::sync::oneshot::channel();
+    std::thread::Builder::new()
+        .name("end-sessions".into())
+        .spawn(move || {
+            sessions.end_all_until(deadline);
+            let _ = done.send(());
+        })
+        .map_err(|e| e.to_string())?;
+    ended.await.map_err(|e| e.to_string())
 }
 
 /// The service launcher distinguishes an occupied endpoint from a crash.

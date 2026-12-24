@@ -200,6 +200,8 @@ Status: done, in `crates/vvorkflow-server/src/local_engines.rs` (`vvorkflow_serv
    The [mixed kill mode](https://www.freedesktop.org/software/systemd/man/latest/systemd.kill.html) and the ten-second stop timeout let systemd clean up the unit.
    A direct stop of the unit can therefore end active sessions.
 
+Status: done, in `crates/vvorkflow-server/src/service.rs` and `crates/vvorkflow-server/src/host.rs`.
+
 ## Child processes
 
 1. The app and the engine start each program through one module, `vvorkflow_engine::process` (`crates/vvorkflow-engine/src/process.rs`).\
