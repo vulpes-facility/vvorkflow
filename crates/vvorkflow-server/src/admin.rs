@@ -12,13 +12,14 @@ use vvorkflow_engine::RealPath;
 use vvorkflow_server::{
     Endpoint, Permissions, Prompt,
     access::{self, Action, Review, State},
-    direct_address,
+    direct_address, listen_address,
 };
 
 const USAGE: &str = "Use vvorkflow-server with one of these commands:
   remote status | remote on [--address IP:PORT] | remote off
-  pair allow [--grant LIST] | pair connect NAME wss://IP:PORT [--grant LIST]
+  pair allow [--grant LIST] | pair connect NAME wss://HOST:PORT [--grant LIST]
   devices list | devices grant ID LIST | devices forget ID
+  devices address ID HOST:PORT
 LIST is none or a comma-separated list of files.read, files.write, terminal, mail, admin.";
 
 enum Command {
@@ -50,9 +51,13 @@ fn parse(group: &str, args: &[&str]) -> Result<Command, String> {
         ("remote", ["off"]) => Command::Bind(None),
         ("remote", ["on"]) => Command::Choose,
         ("remote", ["on", "--address", address]) => {
-            Command::Bind(Some(direct_address(address)?.to_string()))
+            Command::Bind(Some(listen_address(address)?.to_string()))
         }
         ("devices", ["list"]) => Command::List,
+        ("devices", ["address", id, address]) => Command::Change(Action::Route {
+            id: id.to_string(),
+            address: direct_address(address)?.to_string(),
+        }),
         ("devices", ["grant", id, list]) => Command::Change(Action::Update {
             id: id.to_string(),
             permissions: grants(list)?,
@@ -67,7 +72,7 @@ fn parse(group: &str, args: &[&str]) -> Result<Command, String> {
                 ["allow"] => None,
                 ["connect", name, url] if (1..=64).contains(&name.trim().chars().count()) => {
                     let address =
-                        direct_address(url.strip_prefix("wss://").ok_or("Use wss://IP:PORT.")?)?;
+                        direct_address(url.strip_prefix("wss://").ok_or("Use wss://HOST:PORT.")?)?;
                     Some((name.trim().to_owned(), address.to_string()))
                 }
                 _ => {
@@ -161,7 +166,7 @@ async fn choose(addresses: &[String]) -> Result<String, String> {
         return Err("No address found. Use remote on --address IP:PORT.".into());
     }
     for (i, value) in addresses.iter().enumerate() {
-        let address = direct_address(value)?;
+        let address = listen_address(value)?;
         eprintln!("{}. {address} ({})", i + 1, label(address));
     }
     let index = ask("Select an address by number:")
@@ -393,6 +398,11 @@ mod tests {
             [Permission::Read, Permission::Terminal].into()
         );
         assert!(parse("devices", &["forget", "peer", "extra"]).is_err());
+        assert!(parse("devices", &["address", "peer", "[::]:7879"]).is_err());
+        assert!(matches!(
+            parse("pair", &["connect", "box", "wss://Build-Box:7879"]),
+            Ok(Command::Pair(Some((_, route)), None)) if route == "build-box:7879"
+        ));
         assert!(parse("pair", &["connect", "box", "ws://127.0.0.1:7879"]).is_err());
         assert!(matches!(
             parse(

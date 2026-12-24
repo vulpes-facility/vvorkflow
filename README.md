@@ -548,7 +548,7 @@ The commands do not start an engine.
 1. Run `vvorkflow-server remote on` and select an address on your private network.\
    To specify the address and port directly, use `vvorkflow-server remote on --address 100.64.0.2:7879` with your own IP address.
 2. Run `vvorkflow-server pair allow` and start pairing on the other device within two minutes.\
-   To start pairing from this computer instead, run `vvorkflow-server pair connect build-box wss://100.64.0.3:7879` with the name and address of the other computer.
+   To start pairing from this computer instead, run `vvorkflow-server pair connect build-box wss://build-box:7879` with the name and address of the other computer.
 3. Compare all eight digits on both devices.\
    Confirm the match and select the permissions on each device within 90 seconds.\
    To specify the local permissions in advance, add `--grant files.read,terminal` to either pairing command.\
@@ -556,6 +556,9 @@ The commands do not start an engine.
    Terminal access lets the other device run commands as your OS user.
 
 Use `vvorkflow-server devices list` to find the device ID.\
+Run `vvorkflow-server devices address ID build-box:7879` to change the address that this engine uses for the paired computer.\
+Specify a host name that resolves now or an IP address, followed by the port.\
+The certificate and permissions stay the same.\
 Use `vvorkflow-server devices grant ID files.read` to replace all its local permissions or `vvorkflow-server devices forget ID` to remove it.\
 The permission names are `files.read`, `files.write`, `terminal`, `mail` and `admin`.\
 Use `none` for a paired computer that needs no access to this computer.\

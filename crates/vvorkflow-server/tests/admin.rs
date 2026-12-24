@@ -166,6 +166,13 @@ fn only_the_right_profile_can_change_the_listener_and_its_trust_survives() {
     assert_eq!(devices.lines().count(), 1);
     assert!(devices.contains(&id));
     assert!(devices.contains("files.read"));
+    success(run(&["devices", "address", &id, "LocalHost:7880"]));
+    success(run(&["remote", "off"]));
+    success(run(&on));
+    let devices = success(run(&["devices", "list"]));
+    assert!(devices.contains("localhost:7880"));
+    assert!(devices.contains(&id));
+    assert!(devices.contains("files.read"));
     success(run(&["devices", "grant", &id, "terminal"]));
     let devices = success(run(&["devices", "list"]));
     assert!(devices.contains(r#""terminal""#));
