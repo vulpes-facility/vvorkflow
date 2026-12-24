@@ -78,7 +78,10 @@ The notice follows the rule of the notices ([Design](../conventions/design.md), 
 7. The model of the tray has the rules of the rows, the question and the exit, with no Tauri (`apps/desktop/src-tauri/src/tray/model.rs`).\
    The controller runs them with Tauri, and each system adds its icon and its behavior in `apps/desktop/src-tauri/src/tray/platform.rs`.
 
-Status: done on Windows, with the test in `apps/desktop/e2e-app/app.test.ts`.
+Status: done on Windows, macOS and Linux, with the unit tests of the model in `apps/desktop/src-tauri/src/tray/model.rs`.\
+`apps/desktop/e2e-app/app.test.ts` checks the tray on Windows.\
+On Linux with no tray host, it checks that the app exits after its last window and that its engine keeps running.\
+`apps/desktop/e2e-app/macos.test.ts` checks that the app leaves the Dock after its last window and comes back when a second start opens a window.
 
 ## Workspaces view
 
@@ -440,13 +443,19 @@ Known limit: CI does not check a real drag of the system on macOS and Linux.
    In an open menu, `F10` and `Alt` close the menu and give the focus back to the element where the menu opened, as in the menus of Windows and GTK.\
    They do not give the focus to the menu bar.\
    In **Open Recent**, Escape closes the submenu first, then File, then the menu bar.\
+   A menu stays open while the focus is in it or in one of its submenus, also when the web view runs queued keys before its timers.\
    In the menu bar with no open menu, `F10` and `Alt` leave the menu bar and give the focus back to the element that had it before.\
    On macOS, they do nothing in a menu, and `F6` does nothing in an open menu on each system.\
    A terminal and a modal dialog keep `F10` and `Alt`, by the rule of the window keys in "Keyboard".\
    The shortcuts stay with the web UI, and the menus show them.\
    The edit items act on the element of the focus: Paste reads the clipboard through the Clipboard API, which the app core allows only for the webview `main`.\
    A terminal gets the text as a paste event, so that it applies the rules of its [paste](terminals.md#paste-warnings).
-6. **About vvorkflow** opens a modal dialog with the version of the app, and `debug build` for a build without optimizations, the release and the protocol of the engine of the window, or **Not connected**, the name, the version and the architecture of the system, the web view and its version (WebView2 on Windows, WebKitGTK on Linux), and the license with its copyright line.\
+6. **About vvorkflow** opens a modal dialog.\
+   It shows the build label of the app ([Version labels](../conventions/release.md#version-labels)), and `debug build` for a build with debug assertions (`cfg!(debug_assertions)`).\
+   It shows the build label of the engine of the window and its protocol.\
+   An older engine shows its release in the place of the label, and with no engine, the dialog shows **Not connected**.\
+   It shows the name, the version and the architecture of the system, and the web view and its version (WebView2 on Windows, WebKitGTK on Linux).\
+   It shows the license with its copyright line.\
    The app core reads these facts on the computer, with no network.\
    **Copy** copies them as plain text for a bug report, and **OK** or Escape closes the dialog.\
    **Copy** MUST start the clipboard write in the handler for the press because WebKit can refuse a later write.\

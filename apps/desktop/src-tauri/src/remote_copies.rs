@@ -131,6 +131,26 @@ pub(crate) struct Probe {
 }
 
 impl Probe {
+    /// NSWorkspace can list handlers by the name alone. Keep an empty file
+    /// with the name of the copy only for that lookup, outside the cache.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn with_empty_file<T>(
+        self,
+        inspect: impl FnOnce(&Path) -> Result<T, EngineError>,
+    ) -> Result<T, EngineError> {
+        if let Some(error) = self.refusal {
+            return Err(error);
+        }
+        let name = names::copy_name(&self.name)
+            .map_err(|reason| refused(ErrorCode::InvalidArgument, reason))?;
+        let failed =
+            |error: std::io::Error| refused(ErrorCode::FailedPrecondition, error.to_string());
+        let folder = private_folder(&std::env::temp_dir()).map_err(failed)?;
+        let path = folder.path().join(name);
+        new_file(&path).map_err(failed)?;
+        inspect(&path)
+    }
+
     /// Whether `later` found the same remote file: its name, revision, size,
     /// execute bit and class, on the same connection.
     fn same(&self, later: &Probe) -> bool {

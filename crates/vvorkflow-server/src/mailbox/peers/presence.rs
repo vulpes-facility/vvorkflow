@@ -104,6 +104,28 @@ impl Peers {
         routes.lost.values().map(|(seen, _)| seen.address).collect()
     }
 
+    /// The wait before the next dial of `address` after `backoff`. While the
+    /// runs of a lost route to it stay present for notices, it is at most
+    /// [`recovery::IN_GRACE`]; after the grace, the backoff applies again.
+    pub(super) fn redial_wait(
+        &self,
+        address: &crate::DirectAddress,
+        backoff: Duration,
+    ) -> Duration {
+        let peer = Peer::Destination(address.clone());
+        let now = Instant::now();
+        let waiting = self
+            .routes()
+            .lost
+            .values()
+            .any(|(seen, until)| seen.peer == peer && *until > now);
+        if waiting {
+            backoff.min(recovery::IN_GRACE)
+        } else {
+            backoff
+        }
+    }
+
     pub(in crate::mailbox) fn transfer_presence(&self) -> Presence {
         let routes = self.routes();
         let now = Instant::now();

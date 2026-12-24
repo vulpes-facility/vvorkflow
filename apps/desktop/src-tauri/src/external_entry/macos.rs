@@ -80,29 +80,32 @@ fn choose(mtm: MainThreadMarker) -> Result<Option<PathBuf>, String> {
         .ok_or_else(|| "Select an application bundle.".into())
 }
 
+pub(super) async fn pick(window: &tauri::Window) -> Result<Option<PathBuf>, String> {
+    let (send, receive) = tokio::sync::oneshot::channel();
+    window
+        .run_on_main_thread(move || {
+            let result = MainThreadMarker::new()
+                .ok_or_else(|| "The chooser needs the main thread.".to_owned())
+                .and_then(choose);
+            let _ = send.send(result);
+        })
+        .map_err(|err| err.to_string())?;
+    receive.await.map_err(|err| err.to_string())?
+}
+
 pub(super) fn open_with(
-    window: &tauri::Window,
     path: &Path,
     selected: Option<&str>,
+    chosen: Option<&Path>,
 ) -> Result<(), String> {
     autoreleasepool(|_| {
         let file = file_url(path)?;
         let app = if let Some(selected) = selected {
             listed(&file, selected)?
         } else {
-            let (send, receive) = mpsc::channel();
-            window
-                .run_on_main_thread(move || {
-                    let result = MainThreadMarker::new()
-                        .ok_or_else(|| "The chooser needs the main thread.".to_owned())
-                        .and_then(choose);
-                    let _ = send.send(result);
-                })
-                .map_err(|err| err.to_string())?;
-            let Some(chosen) = receive.recv().map_err(|err| err.to_string())?? else {
-                return Ok(());
-            };
-            file_url(&chosen)?
+            let url = file_url(chosen.ok_or("No app selected.")?)?;
+            bundle(&url).ok_or("The selected application is unavailable.")?;
+            url
         };
         let (send, receive) = mpsc::channel();
         let done = RcBlock::new(move |_: *mut NSRunningApplication, error: *mut NSError| {

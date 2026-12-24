@@ -3,33 +3,47 @@
 See the [architecture](architecture.md) for the design and [core values](core-values.md) for owner decisions.\
 A feature stays in testing until the checks for its target platforms finish.
 
-## Version 0.12
+## Version 0.18
 
-The [desktop release](https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.12.0) includes the changes to Agents, workspace windows and peer connections.\
-[Version 0.12.1](https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.12.1) corrects a late Codex notice after the last acknowledgment.\
-The Android client is a developer preview.
+Version 0.18 adds these changes to [version 0.17](https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.17.0):
 
-| Step                                                                | Scope                                                                                        | Status                |
-| ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | --------------------- |
-| [M29 Agent plugins](#settings-and-agent-requirements)               | Register Claude Code, Codex and Antigravity from a workspace terminal.                       | In testing            |
-| [M30 Cross-engine mail](#settings-and-agent-requirements)           | Exchange mail across workspaces on trusted engines.                                          | Done                  |
-| [M31 Direct access](architecture/peers.md#direct-remote-access-m31) | Connect over WSS with device authentication and permissions on a network the owner controls. | In testing            |
-| [M32 Agent usage](#agent-usage-m32)                                 | Show the remaining allowance and the next reset for each supported agent in the Agents tab.  | Done                  |
-| [M33 Pager distribution](#m33-pager-distribution)                   | Use the organization marketplace and keep one skill for all three agents.                    | Published, in testing |
-| [M34 Workspace windows](#m34-workspace-windows)                     | Open more than one workspace in separate native windows.                                     | Done                  |
-| [M35 Peer connections](#m35-peer-connections)                       | Control all remote connections with one switch and grant access independently.               | In testing            |
-| [M36 Android](#m36-android)                                         | Use PC workspaces, files and terminals from Android.                                         | Preview, in testing   |
+- A headless engine for Linux: a user service, signed packages for x64 and ARM64, and verified updates from the server CLI ([M37](#m37-linux-headless-engine)).
+- Workspace sharing: other devices see only the projects root and the workspaces that the owner opened or shared, and the owner can hide, show and share each workspace ([M38](#m38-workspace-sharing)).
+- Remote engines by host name, the workspaces of saved remote engines in the Workspaces view, and remote access from the server CLI ([M39](#m39-remote-engines)).
+- Scopes for the agent and room notices of the Pager ([M40](#m40-pager-notice-scopes)).\
+  Agent notices report the contacts of a run by default, and room notices report the joined rooms.
+- Local files and terminal links that open in other apps, checked copies of remote files, and **Open with** for these copies ([M41](#m41-files-in-other-apps)).
+- Android opens checked copies of PC files in other apps, and a tap on a terminal opens the keyboard ([M36](#m36-android)).
+- A build label for each development build in About, Settings and the server CLI ([M42](#m42-build-labels)).
+- **Toggle Markdown preview** switches a saved Markdown file in the same panel ([Tabs](architecture/workbench.md#tabs)).
+- Each list of files shows the icon of the type of each file: the Explorer, the tabs, Quick Open, Search, Source Control and the Android file lists ([File icons](conventions/design.md#file-icons)).
 
-The remaining checks cover [agent registration](#settings-and-agent-requirements), [notices in Antigravity](#m33-mail-distribution), [pairing a Mac and a Windows PC](#m35-peer-connections) and [a physical Android phone](#m36-android).
+The [milestone table](#existing-milestones) gives the status of each milestone.
 
-### Desktop updates
+### Checks of version 0.18
 
-On Windows, the engine with the open terminal stayed active when the installer started the new engine.\
-The update checks passed for [0.11.0 to 0.12.0](https://github.com/vulpes-facility/vvorkflow/actions/runs/49629628752) and [0.12.0 to 0.12.1](https://github.com/vulpes-facility/vvorkflow/actions/runs/49637018639).\
-In the [Windows terminal check](https://github.com/vulpes-facility/vvorkflow/actions/runs/49641124491), a new command after the 0.12.1 update returned the same session ID as before the update.\
-On macOS, the engines from the published apps kept the terminal tab, session ID and a shell variable across both updates.\
-The macOS check also passed for a direct update from 0.11.0 to 0.12.1.\
-Use a new workspace terminal to start a run on the updated engine.
+CI runs the screen tests in Chromium and WebKit.\
+It runs the app tests on Windows, Linux and macOS, and the Android check on an emulator.\
+It builds the Linux engine on x64 and ARM64.\
+After the release, the [update check](../.github/workflows/update-check.yml) updates the installed Windows app of version 0.17 to version 0.18 through the status bar of the app.
+
+These checks are still open:
+
+- The end-to-end check of [direct access](architecture/peers.md#direct-remote-access-m31) and [peer connections](#m35-peer-connections) between a Mac and a Windows PC with the protocol of the release.\
+  The same check covers workspace sharing and copies of remote files between two computers.
+- [Agent registration](#settings-and-agent-requirements) with the default daemon and Remote Control on macOS and Windows, and [notices in Antigravity](#m33-pager-distribution) during a live task.
+- A [physical Android phone](#m36-android) with a Windows PC on a private network.
+- An [update of the Linux engine](#m37-linux-headless-engine) between two published releases.
+
+### Earlier releases
+
+- [Version 0.17](https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.17.0) adds the Workspaces view, About vvorkflow, Explorer keys, find in a terminal, the tray of the local engines, the agent actions of the IDE and the Android release APK.
+- [Version 0.16](https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.16.0) adds the Pager view, an encrypted history for each agent and room, and the rebuilt Agents view.
+- [Version 0.15](https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.15.0) adds WebGL terminals on macOS and Windows, usage meters, and agent IDs that stay the same after a resume.
+- [Version 0.14](https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.14.0) adds agent rooms, the `vv` CLI, the engine handover and images in a terminal.
+- [Version 0.13](https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.13.0) installs the Pager plugin for the selected agents in one terminal and keeps the usage reports between views.
+- [Version 0.12](https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.12.0) adds the changes to Agents, workspace windows and peer connections.\
+  [Version 0.12.1](https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.12.1) corrects a late Codex notice after the last acknowledgment.
 
 ### M33 Pager distribution
 
@@ -86,8 +100,8 @@ Chromium and WebKit check the menu, palette, platform shortcuts and modal dialog
 
 The macOS and Windows checks used two engines on each system.\
 They covered pairing from either side, separate permissions, one mail route, revocation and reconnection.\
-Engines on a Mac and a Windows PC exchanged workspace mail before the protocol 12 update.\
-The end-to-end check with protocol 12 on both computers is still open for M31 and M35.
+Engines on a Mac and a Windows PC exchanged workspace mail in an earlier check with protocol 12.\
+The end-to-end check with the protocol of the release on both computers is still open for M31 and M35.
 
 For this check, [pair the Mac and Windows PC](../README.md#pair-two-computers) with only **Pager** on both sides.\
 Send one message in each direction from different workspaces.\
@@ -107,45 +121,125 @@ Check that both local terminals still work and that the saved pair delivers new 
 - Build a debug APK and run it on an Android emulator.\
   The iOS app stays outside this milestone.
 
-The [Android preview](architecture/android.md) passed the ARM64 Android 17 emulator check with the 0.12.1 preview engine on macOS.\
-A running editor kept its draft when the PC withdrew write access.\
-The terminal restored its shell after disconnection and an app restart.\
-Android showed the nearby devices request again after a refusal and kept the PC address.\
-With the on-screen keyboard open, the editor kept **Save** in view and the terminal kept **Enter** in view.\
+The Android job of CI builds the debug APK and runs it on an Android 17 emulator with a disposable PC engine for each change that reaches the Android app ([Checks](architecture/android.md#checks)).\
+The check covers pairing and a tap that opens the keyboard on a terminal.\
+It covers the end of a PC shell, and recovery after the PC comes back and after a process restart.\
+It covers a draft that stays when the PC withdraws write access.\
+It also checks the button of a copy of a PC file: **Open copy** is off for a program and on for a text file ([Workspaces and files](architecture/android.md#workspaces-and-files)).\
+A separate check, not in CI, opened a copy in a disposable viewer app.\
+Version 0.17 added the [release APK](architecture/android.md#release-apk) and its update notice.\
 Before a mobile release, repeat the connection, keyboard and recovery checks on a physical Android phone with a Windows PC on a private network.
+
+### M37 Linux headless engine
+
+- The engine MUST run without the desktop app on Linux as a systemd user service, from a folder for its release ([Linux user service](architecture/engine.md#linux-user-service)).\
+  A service switch MUST keep the live terminals of the previous service until it has no sessions.
+- Each release MUST publish signed packages for x64 and ARM64: a tar archive, a versioned Debian package and a metapackage, with a signed manifest and checksums ([Linux engine packages](conventions/release.md#linux-engine-packages)).
+- The server CLI MUST verify a release with the updater key before it installs it ([Linux engine updates](architecture/engine.md#linux-engine-updates)).\
+  An update MUST keep the device identity, the permissions and the routes.
+
+CI builds both targets on native runners and starts each archive in an isolated container.\
+Disposable Ubuntu 24.04 ARM64 systems with systemd checked the installation, a live handover, an archive update with a live terminal and the staged Debian packages, with a test key.\
+Version 0.18 is the first release with a signed engine manifest, so an update between two published releases is still open.
+
+### M38 Workspace sharing
+
+- Another device MUST see only the projects root and the workspaces that the owner opened or shared on the computer of the engine ([Shared workspaces](architecture/peers.md#shared-workspaces)).\
+  The start of the app MUST NOT share a workspace.
+- The owner MUST be able to hide, show and share each recent workspace in Settings, in the Workspaces view and in the [server CLI](../README.md#manage-workspace-visibility-from-the-terminal).\
+  A hide MUST end the connections of the other devices to that workspace.
+- The engine MUST refuse remote access to a shared workspace on a network volume.
+
+Engine tests with real folders, server tests of the hidden list and screen tests of Settings and the Workspaces view cover these rules.\
+The workspace commands run against a disposable engine.\
+The live check between two computers is still open ([M35](#m35-peer-connections)).
+
+### M39 Remote engines
+
+- A saved remote engine MAY have a DNS name, an IPv4 address or an IPv6 address ([Connection manager](architecture/peers.md#connection-manager)).\
+  The resolver of the system finds a name, and the client MUST NOT connect to an unspecified or multicast address.
+- When remote connections are on, the [Workspaces view](architecture/workbench.md#workspaces-view) MUST list the recent workspaces of each saved remote engine.\
+  The remote engine MUST check the **Read files** permission of this device before it lists them.
+- The server CLI MUST manage the listener, pairing and permissions through the local access client of the app ([Local administration](architecture/peers.md#local-administration)).\
+  Only the primary engine of the profile MAY change them.
+
+### M40 Pager notice scopes
+
+- `agent.online` and `agent.offline` MUST report only the agents in the scopes of the subscription ([Event subscriptions](architecture/mail.md#event-subscriptions)).\
+  Their default scope is the contacts of the run.\
+  A subscription to them MAY name agents, rooms or workspaces, or all agents.
+- `room.join`, `room.leave` and `room.describe` report the joined rooms of the run by default.\
+  A subscription to them MAY name only rooms.\
+  `room.message` and `dm.received` take no scope.
+- A subscription with scopes is a new request, which an earlier engine refuses.
+- After a short loss of the link to a peer, the engine keeps the runs of that peer present for agent notices for up to 60 seconds ([Pager between engines](architecture/mail.md#pager-between-engines)).
+
+### M41 Files in other apps
+
+- **Open in default app** and **Open with…** MUST open a local file with an app of the system ([External apps](architecture/files.md#external-apps-and-file-managers)).\
+  The file comes from the Explorer or from a terminal link ([Links](architecture/terminals.md#links)).\
+  This applies on Windows, macOS and Linux.\
+  On Linux, **Open with…** needs version 3 or later of the OpenURI portal; without it, the menu turns the action off and tells the reason.
+- A file of a remote engine MUST open only as a checked copy ([Copies of remote files](architecture/files.md#copies-of-remote-files)).\
+  The app core reads the copy through the engine, refuses programs, marks the origin of the copy on Windows and macOS, and checks the file again at each launch.
+- Android MUST use the same classification, limits and cache ([M36](#m36-android)).
+
+### M42 Build labels
+
+- A development build with a reachable release tag MUST show a label with the next minor version, the count of commits since that tag and the short commit ID, such as `0.18.0-dev.12+a1b2c3d` ([Version labels](conventions/release.md#version-labels)).\
+  Without Git or a reachable release tag, the label is the configured version followed by `-dev`.\
+  A release build shows its release.
+- **About vvorkflow** and its **Copy** action MUST show the label of the app and the label of the connected engine.\
+  An older engine shows only its release, and with no engine, About shows **Not connected**.\
+  **Settings > Engine** and `vvorkflow-server --version` show the label of the engine.
+- The label MUST NOT change the version files, the protocol checks, the handover or the updates.
 
 ## Existing milestones
 
-| Step                   | Scope                                                                                                                                                          | Status   |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
-| M1 Shell               | The design tokens, the window shell, accessibility, the tabs and the menus, and the icon.                                                                      | Done     |
-| M2 Engine base         | The protocol, the roots, the folders, git, and the Explorer on real folders.                                                                                   | Done     |
-| M3 Engine process      | The protocol envelope with the version check, the projects root and the project list, the engine as a daemon, and the local socket.                            | Done     |
-| M4 Terminals           | The sessions of the engine: the pseudo-terminal, the screen state, attach and detach, and the terminal tabs on real sessions.                                  | Done     |
-| M5 Editor and viewers  | Open, edit, and save files, the diff, the Markdown preview, the media viewer, the file watch, and the Explorer menus.                                          | Done     |
-| M6 Remote              | The headless install of `vvorkflow-server`, WebSocket, the token, and the connection manager.                                                                  | Done     |
-| M7 Tools               | Search, the command palette, the settings, and the browser panel.                                                                                              | Done     |
-| M8 Release             | Signing, updates, the packages of each platform, and the checks on macOS and Windows.                                                                          | Done     |
-| M9 Workspaces          | The workspaces with their tabs and their settings, the project settings, and the engines of two versions at the same time, so that an update ends no session.  | Done     |
-| M10 Explorer actions   | [Open a file in its default app and show a file or folder in the system file manager](architecture/files.md#external-apps-and-file-managers).                  | Done     |
-| M11 Workspace lifetime | [Workspace backups](architecture/workspaces.md#workspace-backups), draft recovery, tab layout, isolated search and terminal sessions across workspace changes. | Done     |
-| M12 Markdown and keys  | Live Markdown preview, split view, code block colors and configurable shortcuts.                                                                               | Done     |
-| M13 Editor languages   | Language detection, manual selection and file associations.                                                                                                    | Done     |
-| M14 PDF                | Read PDF files in a tab with navigation, zoom and text search.                                                                                                 | Done     |
-| M15 Office             | View presentations, documents and spreadsheets in read-only tabs.                                                                                              | Done     |
-| M16 Quick Open         | Find and open a file by name or path in the current workspace.                                                                                                 | Done     |
-| M17 Advanced search    | Filter files, search across lines and replace confirmed matches.                                                                                               | Done     |
-| M18 Source Control     | Review changes and history, stage, unstage and commit. Show the current branch and line attribution.                                                           | Done     |
-| M19 Git review         | Open working and staged diffs in editor tabs and browse recent commits in Source Control.                                                                      | Done     |
-| M20 Partial staging    | Stage or unstage selected lines and hunks and inspect changes from the editor gutter.                                                                          | Done     |
-| M21 Line history       | Navigate from inline blame to commit details, line history and file revisions.                                                                                 | Done     |
-| M22 Commit graph       | Explore branches, merges, commit details and comparisons across revisions.                                                                                     | Done     |
-| M23 Git operations     | Use external Git tools to manage branches, create or remove worktrees, fetch, pull, push, sync, and manage remotes, stashes and tags.                          | External |
-| M24 Linked worktrees   | Detect linked checkouts, group approved paths in Explorer and keep nested checkouts separate in Search and file watches.                                       | Done     |
-| M25 Workspace mail     | Deliver messages between active Claude Code, Codex and Antigravity runs in one workspace on one engine.                                                        | Done     |
-| M26 Settings layout    | Group settings by category, search across categories and show which terminal profile each layer inherits.                                                      | Done     |
-| M27 Agents tab         | Find Claude Code, Codex and Antigravity on the active engine and configure them in Settings > Agents.                                                          | Done     |
-| M28 Agent files        | Find and edit agent instructions and configuration files in the active workspace.                                                                              | Done     |
+| Step                                                                | Scope                                                                                                                                                          | Status                |
+| ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- |
+| M1 Shell                                                            | The design tokens, the window shell, accessibility, the tabs and the menus, and the icon.                                                                      | Done                  |
+| M2 Engine base                                                      | The protocol, the roots, the folders, git, and the Explorer on real folders.                                                                                   | Done                  |
+| M3 Engine process                                                   | The protocol envelope with the version check, the projects root and the project list, the engine as a daemon, and the local socket.                            | Done                  |
+| M4 Terminals                                                        | The sessions of the engine: the pseudo-terminal, the screen state, attach and detach, and the terminal tabs on real sessions.                                  | Done                  |
+| M5 Editor and viewers                                               | Open, edit, and save files, the diff, the Markdown preview, the media viewer, the file watch, and the Explorer menus.                                          | Done                  |
+| M6 Remote                                                           | The headless install of `vvorkflow-server`, WebSocket, the token, and the connection manager.                                                                  | Done                  |
+| M7 Tools                                                            | Search, the command palette, the settings, and the browser panel.                                                                                              | Done                  |
+| M8 Release                                                          | Signing, updates, the packages of each platform, and the checks on macOS and Windows.                                                                          | Done                  |
+| M9 Workspaces                                                       | The workspaces with their tabs and their settings, the project settings, and the engines of two versions at the same time, so that an update ends no session.  | Done                  |
+| M10 Explorer actions                                                | [Open a file in its default app and show a file or folder in the system file manager](architecture/files.md#external-apps-and-file-managers).                  | Done                  |
+| M11 Workspace lifetime                                              | [Workspace backups](architecture/workspaces.md#workspace-backups), draft recovery, tab layout, isolated search and terminal sessions across workspace changes. | Done                  |
+| M12 Markdown and keys                                               | Live Markdown preview, split view, code block colors and configurable shortcuts.                                                                               | Done                  |
+| M13 Editor languages                                                | Language detection, manual selection and file associations.                                                                                                    | Done                  |
+| M14 PDF                                                             | Read PDF files in a tab with navigation, zoom and text search.                                                                                                 | Done                  |
+| M15 Office                                                          | View presentations, documents and spreadsheets in read-only tabs.                                                                                              | Done                  |
+| M16 Quick Open                                                      | Find and open a file by name or path in the current workspace.                                                                                                 | Done                  |
+| M17 Advanced search                                                 | Filter files, search across lines and replace confirmed matches.                                                                                               | Done                  |
+| M18 Source Control                                                  | Review changes and history, stage, unstage and commit. Show the current branch and line attribution.                                                           | Done                  |
+| M19 Git review                                                      | Open working and staged diffs in editor tabs and browse recent commits in Source Control.                                                                      | Done                  |
+| M20 Partial staging                                                 | Stage or unstage selected lines and hunks and inspect changes from the editor gutter.                                                                          | Done                  |
+| M21 Line history                                                    | Navigate from inline blame to commit details, line history and file revisions.                                                                                 | Done                  |
+| M22 Commit graph                                                    | Explore branches, merges, commit details and comparisons across revisions.                                                                                     | Done                  |
+| M23 Git operations                                                  | Use external Git tools to manage branches, create or remove worktrees, fetch, pull, push, sync, and manage remotes, stashes and tags.                          | External              |
+| M24 Linked worktrees                                                | Detect linked checkouts, group approved paths in Explorer and keep nested checkouts separate in Search and file watches.                                       | Done                  |
+| M25 Workspace mail                                                  | Deliver messages between active Claude Code, Codex and Antigravity runs in one workspace on one engine.                                                        | Done                  |
+| M26 Settings layout                                                 | Group settings by category, search across categories and show which terminal profile each layer inherits.                                                      | Done                  |
+| M27 Agents tab                                                      | Find Claude Code, Codex and Antigravity on the active engine and configure them in Settings > Agents.                                                          | Done                  |
+| M28 Agent files                                                     | Find and edit agent instructions and configuration files in the active workspace.                                                                              | Done                  |
+| [M29 Agent plugins](#settings-and-agent-requirements)               | Register Claude Code, Codex and Antigravity from a workspace terminal.                                                                                         | In testing            |
+| [M30 Cross-engine mail](#settings-and-agent-requirements)           | Exchange mail across workspaces on trusted engines.                                                                                                            | Done                  |
+| [M31 Direct access](architecture/peers.md#direct-remote-access-m31) | Connect over WSS with device authentication and permissions on a network the owner controls.                                                                   | In testing            |
+| [M32 Agent usage](#agent-usage-m32)                                 | Show the remaining allowance and the next reset for each supported agent in the Agents tab.                                                                    | Done                  |
+| [M33 Pager distribution](#m33-pager-distribution)                   | Use the organization marketplace and keep one skill for all three agents.                                                                                      | Published, in testing |
+| [M34 Workspace windows](#m34-workspace-windows)                     | Open more than one workspace in separate native windows.                                                                                                       | Done                  |
+| [M35 Peer connections](#m35-peer-connections)                       | Control all remote connections with one switch and grant access independently.                                                                                 | In testing            |
+| [M36 Android](#m36-android)                                         | Use PC workspaces, files and terminals from Android.                                                                                                           | Preview, in testing   |
+| [M37 Linux headless engine](#m37-linux-headless-engine)             | Run the engine as a Linux user service from signed x64 and ARM64 packages, with verified updates.                                                              | In testing            |
+| [M38 Workspace sharing](#m38-workspace-sharing)                     | Share only the workspaces that the owner opened or shared, and hide, show and share each one.                                                                  | In testing            |
+| [M39 Remote engines](#m39-remote-engines)                           | Connect by host name, list the workspaces of saved remote engines and manage remote access from the server CLI.                                                | Done                  |
+| [M40 Pager notice scopes](#m40-pager-notice-scopes)                 | Limit agent notices to the contacts of a run or to named agents, rooms and workspaces, and room notices to joined or named rooms.                              | Done                  |
+| [M41 Files in other apps](#m41-files-in-other-apps)                 | Open local files and terminal links in other apps, and remote files as checked copies.                                                                         | Done                  |
+| [M42 Build labels](#m42-build-labels)                               | Show the label of each development build for the app and the engine.                                                                                           | Done                  |
 
 ## Agent usage (M32)
 

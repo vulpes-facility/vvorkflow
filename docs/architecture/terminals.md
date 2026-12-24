@@ -20,7 +20,9 @@ close tab (after a question) / end of the shell ──► the session ends
    Its folder is an open worktree, or the projects root when the request names no worktree.\
    It can name the key of the workspace that the session belongs to ([Terminals of a workspace](workspaces.md#terminals-of-a-workspace)).\
    The request has no command: the program is the shell of a [profile](#profiles) of the engine, and the user types each command (value 6).\
-   When the shell does not start, the request fails (`failedPrecondition`), and no session stays.
+   When the shell does not start, the request fails (`failedPrecondition`), and no session stays.\
+   On macOS, opens of pseudo terminals at the same moment can make the kernel return its internal error `EREDRIVEOPEN` (-6).\
+   When the open call itself returns that error, the engine opens the pseudo terminal again, at most three times in all.
 3. The shell gets the environment that the engine started with, without the variables that hold a secret of the engine, and with `TERM=xterm-256color`, `COLORTERM=truecolor`, and `TERM_PROGRAM=vvorkflow`.\
    When that environment names no locale (`LC_ALL`, `LC_CTYPE`, or `LANG`), as for an app that macOS starts from the Finder, the shell on macOS gets `LANG=<language>_<region>.UTF-8` from the locale of the user, as in Terminal.app and iTerm2, or `LC_CTYPE=UTF-8` when the system does not have that locale.
 4. The id of a session is 16 characters, each one an ASCII digit or a lowercase letter from `a` to `f`, from a random number.\
@@ -259,7 +261,7 @@ It has no rule for one program, such as Claude Code or Codex.
     They are the actions of the Explorer menu, through the same command of the app core ([External apps and file managers](files.md#external-apps-and-file-managers)), and they open each type of file, as the system does.\
     A file outside the open worktrees opens by the token of its `loose` answer.\
     For an engine on another computer, a path names nothing on this computer, so:
-    - a link to a file has **Open in default app**, and **Open with…** on Windows, which open a checked copy of the file ([Copies of remote files](files.md#copies-of-remote-files)), and no action of the file manager; the choosers of macOS and Linux check a local file before the menu shows them, so a link of another computer has no **Open with** there yet;
+    - a link to a file has **Open in default app** and **Open with…**, which open a [checked copy](files.md#copies-of-remote-files) on this computer, and no action of the file manager;
     - a link to a program has one item that is off: "Programs from another computer do not open here"; the app core tells the class by the probe of the copy, from the name, the first bytes and the execute bit of the file, and a class that the menu cannot get counts as a program;
     - a link to a folder has one item that is off and tells that the folder is on another computer.
 
