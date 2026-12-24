@@ -134,6 +134,7 @@ fn main() {
             "external_terminals",
             "open_external_terminal",
             "open_external_entry",
+            "remote_file_class",
             "inspect_dropped_paths",
             "import_dropped_entries",
             "list_engines",

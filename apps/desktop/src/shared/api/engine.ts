@@ -384,12 +384,28 @@ export type ExternalTarget =
  */
 export type ExternalAction = 'open' | 'openWith' | 'reveal'
 
-/** The app core asks the local engine for the system path of this entry. */
+/**
+ * The app core asks the local engine for the system path of this entry, or
+ * opens a checked copy of a file of an engine on another computer.
+ */
 export async function openExternalEntry(
   target: ExternalTarget,
   action: ExternalAction,
 ): Promise<void> {
   await command('open_external_entry', { entry: target, action }, z.null())
+}
+
+const remoteFileClassSchema = z.enum(['executable', 'macroOffice', 'other'])
+
+/**
+ * What a file of another computer is by its name: a program, which never
+ * opens here, an office document that can hold macros, or another file.
+ */
+export type RemoteFileClass = z.infer<typeof remoteFileClassSchema>
+
+/** The class of a file of another computer, by its name, from the app core. */
+export function remoteFileClass(name: string): Promise<RemoteFileClass> {
+  return command('remote_file_class', { name }, remoteFileClassSchema)
 }
 
 /** Read only the public certificate. Create the identity on first use. */

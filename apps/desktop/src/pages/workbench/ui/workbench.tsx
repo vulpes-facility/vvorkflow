@@ -14,6 +14,7 @@ import {
   isTauri,
   openExternalEntry,
   openLink,
+  remoteFileClass,
   setWindowTitle,
   type WindowControls,
 } from '@/shared/api'
@@ -251,6 +252,7 @@ export function Workbench({ platform, windowControls }: WorkbenchProps) {
       externalTerminals={externalTerminals.apps}
       onOpenExternalTerminal={externalTerminals.open}
       onOpenExternalEntry={isTauri() ? openExternalEntry : undefined}
+      onRemoteFileClass={isTauri() ? remoteFileClass : undefined}
       onKillTerminal={killTerminal}
     />
   )

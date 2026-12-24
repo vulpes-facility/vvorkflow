@@ -14,6 +14,7 @@ use crate::links;
 mod media;
 mod media_listener;
 mod menu;
+mod remote_copies;
 mod settings;
 mod tray;
 mod workbenches;
@@ -341,6 +342,8 @@ async fn remove_engine(
             "Switch the windows that use this engine to another engine first.".into(),
         ));
     }
+    // No copy of its files opens again, also when the removal fails.
+    app.state::<remote_copies::RemoteCopies>().forget(&id);
     drafts_of(&views, id.clone())
         .forget(|| async {
             app.state::<SettingsFile>()
@@ -824,6 +827,7 @@ pub fn run() {
             read_terminal_selection,
             open_link,
             external_entry::open_external_entry,
+            external_entry::remote_file_class,
             dropped::inspect_dropped_paths,
             dropped::import_dropped_entries,
             external_terminals,
@@ -921,6 +925,12 @@ pub fn run() {
             let engines = Engines::load(config.join("engines.json"), Box::new(SystemSecrets));
             app.manage(engine_client(None, config.join("settings.json")));
             app.manage(Workbenches::new(config.join("settings.json")));
+            app.manage(remote_copies::RemoteCopies::new(
+                app.path().app_cache_dir()?.join("remote-copies"),
+                remote_copies::Limits::DEFAULT,
+                std::sync::Arc::new(remote_copies::SystemClock),
+                remote_copies::provenance::system(),
+            ));
             app.manage(engines);
             tray::start(app.handle());
             if cfg!(debug_assertions) {

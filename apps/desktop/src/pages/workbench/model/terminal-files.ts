@@ -1,5 +1,10 @@
 import { hasOpenWith, revealName, type DirectoryItem } from './explorer'
-import type { ExternalAction, ExternalTarget, Location } from '@/shared/api'
+import type {
+  ExternalAction,
+  ExternalTarget,
+  Location,
+  RemoteFileClass,
+} from '@/shared/api'
 import {
   displayPath,
   errorText,
@@ -110,6 +115,11 @@ export interface TerminalFileHost {
   external?: (target: ExternalTarget, action: ExternalAction) => void
   /** Whether the engine runs on another computer. */
   remote?: boolean
+  /**
+   * The class of a file of another computer by its name. A host with none
+   * counts each such file as a program, which does not open here.
+   */
+  classify?: (name: string) => Promise<RemoteFileClass>
   /** The system of this computer, which names the actions. */
   platform: Platform
 }
@@ -167,45 +177,55 @@ async function located(
 }
 
 /**
+ * Whether a file of the engine is a program of another computer, which does
+ * not open here. A class that the host cannot tell counts as a program.
+ */
+async function isRemoteProgram(
+  host: TerminalFileHost,
+  name: string,
+): Promise<boolean> {
+  if (!host.remote) return false
+  const found = await host.classify?.(name).catch(() => undefined)
+  return found !== 'other' && found !== 'macroOffice'
+}
+
+/**
  * The items of the menu of a link to a file or a folder of the engine
  * computer (docs/architecture/files.md, "External apps and file managers"):
  * for a file, the default app, the chooser of the system where it has one,
  * and the file manager; for a folder, only the file manager. A file of
- * another computer does not open here, and one item tells so.
+ * another computer opens as a copy, and has no file manager; a program or a
+ * folder of another computer does not open here, and one item tells so.
  */
 export function linkMenu(
   kind: 'file' | 'folder',
   target: ExternalTarget,
   host: Pick<TerminalFileHost, 'external' | 'remote' | 'platform'>,
+  program = false,
 ): FileLinkItem[] {
-  if (host.remote)
-    return [
-      {
-        label:
-          kind === 'file'
-            ? 'This file is on another computer'
-            : 'This folder is on another computer',
-      },
-    ]
+  if (host.remote && kind === 'folder')
+    return [{ label: 'This folder is on another computer' }]
+  if (host.remote && program)
+    return [{ label: 'Programs from another computer do not open here' }]
   const external = host.external
   if (!external) return []
   const item = (label: string, action: ExternalAction) => ({
     label,
     run: () => external(target, action),
   })
-  return kind === 'file'
-    ? [
-        item('Open in default app', 'open'),
-        ...(hasOpenWith(host.platform) ? [item('Open with…', 'openWith')] : []),
-        item(revealName(host.platform), 'reveal'),
-      ]
-    : [item(revealName(host.platform), 'reveal')]
+  const reveal = item(revealName(host.platform), 'reveal')
+  if (kind === 'folder') return [reveal]
+  return [
+    item('Open in default app', 'open'),
+    ...(hasOpenWith(host.platform) ? [item('Open with…', 'openWith')] : []),
+    ...(host.remote ? [] : [reveal]),
+  ]
 }
 
 /** What a path that a terminal names leads to. */
 type Resolved =
   | { kind: 'entry'; worktree: string; path: string; entry: 'file' | 'folder' }
-  | { kind: 'loose'; token: string }
+  | { kind: 'loose'; token: string; name: string }
   | { kind: 'none'; reason: string }
 
 /** Whether a path names a share of another computer, which a lookup can wait for. */
@@ -230,7 +250,7 @@ async function resolve(
         entry: location.entry,
       }
     if (location?.kind === 'loose')
-      return { kind: 'loose', token: location.token }
+      return { kind: 'loose', token: location.token, name: location.name }
     return {
       kind: 'none',
       reason: `${shown} does not exist on the engine computer, or the engine does not share it.`,
@@ -285,10 +305,19 @@ export function terminalFileLinks(host: TerminalFileHost): FileLinkActions {
             found.entry,
             { worktree: found.worktree, path: found.path },
             host,
+            found.entry === 'file' &&
+              (await isRemoteProgram(host, found.path.split('/').pop() ?? '')),
           ),
         }
       if (found.kind === 'loose')
-        return { menu: linkMenu('file', { token: found.token }, host) }
+        return {
+          menu: linkMenu(
+            'file',
+            { token: found.token },
+            host,
+            await isRemoteProgram(host, found.name),
+          ),
+        }
       return undefined
     },
     open(target: FileTarget, folder: string) {

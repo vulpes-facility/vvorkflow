@@ -1,17 +1,23 @@
-//! Local actions on a file or a folder in another app: the Explorer menu and
-//! the menu of a terminal link (`docs/architecture/files.md`, "External apps
+//! Actions on a file or a folder in another app: the Explorer menu and the
+//! menu of a terminal link (`docs/architecture/files.md`, "External apps
 //! and file managers"). Only the engine resolves an entry, and only a local
-//! engine gives a path that this computer opens.
+//! engine gives a path that this computer opens. A file of an engine on
+//! another computer opens as a checked copy (`remote_copies`).
 
 use std::path::Path;
+use std::sync::Arc;
 
 use tauri::State;
 use tauri_plugin_opener::{open_path, reveal_item_in_dir};
 use vvorkflow_protocol::{
-    EngineError, EntryKind, ErrorCode, Request, ResolveEntry, ResolveLoose, ResolvedEntry,
+    EngineError, EntryKind, ErrorCode, FileRange, ReadLoose, ReadRange, Request, ResolveEntry,
+    ResolveLoose, ResolvedEntry,
 };
+use vvorkflow_server::EngineRouter;
 
 use super::Workbenches;
+use super::engines::Engines;
+use super::remote_copies::{self, RangeReader, RemoteCopies, Source, Wanted};
 
 /// What the action opens: an entry of an open worktree, or the loose file of
 /// a token that `entry.locate` gave the connection of the window.
@@ -45,31 +51,106 @@ fn failed(message: String) -> EngineError {
 pub(crate) async fn open_external_entry(
     window: tauri::Window,
     views: State<'_, Workbenches>,
+    copies: State<'_, RemoteCopies>,
+    engines: State<'_, Engines>,
     entry: Target,
     action: Action,
 ) -> Result<(), EngineError> {
-    let router = views.router(window.label())?;
-    // Never interpret an answer from another computer as a local path.
-    if !router.is_local() {
-        return Err(EngineError {
-            code: ErrorCode::PermissionDenied,
-            message: "Only local files and folders can open on this computer.".to_owned(),
-        });
-    }
-    let request = match entry {
-        Target::Entry(entry) => Request::ResolveEntry(entry),
-        Target::Loose(loose) => Request::ResolveLoose(loose),
+    let (router, current) = views.route(window.label())?;
+    let resolved = if router.is_local() {
+        let request = match entry {
+            Target::Entry(entry) => Request::ResolveEntry(entry),
+            Target::Loose(loose) => Request::ResolveLoose(loose),
+        };
+        let value = router.request(request).await?;
+        serde_json::from_value::<ResolvedEntry>(value).map_err(|err| {
+            failed(format!(
+                "The engine did not return a file or folder: {err}."
+            ))
+        })?
+    } else {
+        // Never interpret an answer from another computer as a local path:
+        // only the copy that this app made opens.
+        if matches!(action, Action::Reveal) {
+            return Err(EngineError {
+                code: ErrorCode::PermissionDenied,
+                message: "Only local files and folders show in the file manager of this computer."
+                    .to_owned(),
+            });
+        }
+        let device = current.ok_or_else(|| failed("The window has no engine.".to_owned()))?;
+        let engine = engines
+            .find(&device)
+            .map_or_else(|_| device.clone(), |found| found.name);
+        let source = match entry {
+            Target::Entry(entry) => Source::Entry {
+                worktree: entry.worktree,
+                path: entry.path,
+            },
+            Target::Loose(loose) => Source::Loose { token: loose.token },
+        };
+        let wanted = Wanted {
+            device,
+            workspace: views.workspace(window.label()).unwrap_or_default(),
+            engine,
+            source: source.clone(),
+        };
+        let copy = copies
+            .prepare(&wanted, &EngineReader { router, source })
+            .await?;
+        let path = copy
+            .to_str()
+            .ok_or_else(|| failed("The folder of the copies is not UTF-8.".to_owned()))?;
+        ResolvedEntry {
+            path: path.to_owned(),
+            kind: EntryKind::File,
+        }
     };
-    let value = router.request(request).await?;
-    let resolved: ResolvedEntry = serde_json::from_value(value).map_err(|err| {
-        failed(format!(
-            "The engine did not return a file or folder: {err}."
-        ))
-    })?;
     let opener = SystemOpener { window };
     tauri::async_runtime::spawn_blocking(move || open(&opener, resolved, action))
         .await
         .map_err(|err| failed(err.to_string()))?
+}
+
+/// The class of a remote file by its name, for the menu of a terminal link
+/// before a read: a program does not open from another computer.
+#[tauri::command]
+pub(crate) fn remote_file_class(name: String) -> remote_copies::classify::Class {
+    remote_copies::classify::classify_name(&name)
+}
+
+/// The parts of a remote file, through the engine of the window.
+struct EngineReader {
+    router: Arc<EngineRouter>,
+    source: Source,
+}
+
+impl RangeReader for EngineReader {
+    async fn read(
+        &self,
+        offset: u64,
+        length: u32,
+        revision: Option<String>,
+    ) -> Result<FileRange, EngineError> {
+        let request = match &self.source {
+            Source::Entry { worktree, path } => Request::ReadRange(ReadRange {
+                worktree: worktree.clone(),
+                path: path.clone(),
+                offset,
+                length,
+                revision,
+            }),
+            Source::Loose { token } => Request::ReadLoose(ReadLoose {
+                token: token.clone(),
+                offset,
+                length,
+                revision,
+            }),
+        };
+        let value = self.router.request(request).await?;
+        serde_json::from_value(value)
+            .map_err(|err| failed(format!("The engine answered no part of a file: {err}.")))
+    }
 }
 
 /// The apps of the system that open a file or show it.

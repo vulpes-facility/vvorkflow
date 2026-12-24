@@ -1470,13 +1470,15 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
             setRevealed({ worktree, path, at: Date.now() })
           },
           refuse: setActionError,
+          // A link of another computer opens a checked copy of its file.
           external:
-            openExternalEntry &&
+            props.onOpenExternalEntry &&
             ((target, action) =>
-              void openExternalEntry(target, action).catch((error: unknown) =>
-                setActionError(errorText(error)),
-              )),
+              void props
+                .onOpenExternalEntry?.(target, action)
+                .catch((error: unknown) => setActionError(errorText(error)))),
           remote: !local,
+          classify: props.onRemoteFileClass,
           platform,
         }
       : undefined

@@ -780,6 +780,40 @@ export const protocol = z.object({
       data: z
         .string()
         .describe('The bytes of the part, in Base64 (RFC 4648, with padding).'),
+      executable: z
+        .union([
+          z
+            .boolean()
+            .describe(
+              'Whether the file has an execute bit of Unix, which a file on Windows\nnever has. Since protocol 19.',
+            ),
+          z
+            .null()
+            .describe(
+              'Whether the file has an execute bit of Unix, which a file on Windows\nnever has. Since protocol 19.',
+            ),
+        ])
+        .describe(
+          'Whether the file has an execute bit of Unix, which a file on Windows\nnever has. Since protocol 19.',
+        )
+        .optional(),
+      name: z
+        .union([
+          z
+            .string()
+            .describe(
+              'The name of the file, for `file.readLoose`, whose client knows no\npath of it. Since protocol 19.',
+            ),
+          z
+            .null()
+            .describe(
+              'The name of the file, for `file.readLoose`, whose client knows no\npath of it. Since protocol 19.',
+            ),
+        ])
+        .describe(
+          'The name of the file, for `file.readLoose`, whose client knows no\npath of it. Since protocol 19.',
+        )
+        .optional(),
       revision: z
         .string()
         .describe(
@@ -1583,6 +1617,42 @@ export const protocol = z.object({
   read_launch_policy: z
     .record(z.string(), z.any())
     .describe('Reads the launch policy of the engine.'),
+  read_loose: z
+    .object({
+      length: z
+        .number()
+        .int()
+        .gte(0)
+        .describe(
+          'The largest number of bytes of the part, from 0 to 1,048,576.',
+        ),
+      offset: z
+        .number()
+        .int()
+        .gte(0)
+        .describe('The first byte of the part, at most 2^53 − 1.'),
+      revision: z
+        .union([
+          z
+            .string()
+            .describe(
+              'The revision of an earlier read. The engine refuses the read when the\nfile has another one.',
+            ),
+          z
+            .null()
+            .describe(
+              'The revision of an earlier read. The engine refuses the read when the\nfile has another one.',
+            ),
+        ])
+        .describe(
+          'The revision of an earlier read. The engine refuses the read when the\nfile has another one.',
+        )
+        .optional(),
+      token: z.string(),
+    })
+    .describe(
+      'Reads a part of the loose file of a token that `entry.locate` gave this\nconnection, as `file.readRange` reads a file of a worktree, for a copy on\nthe computer of the client. The token holds only while the file is the\nsame, so each part has the revision of the first.',
+    ),
   read_mail: z
     .record(z.string(), z.any())
     .describe(
@@ -2608,6 +2678,49 @@ export const protocol = z.object({
               ),
           })
           .describe('Answers a [`FileRange`]: a part of a file of each size.'),
+        z
+          .object({
+            method: z.literal('file.readLoose'),
+            params: z
+              .object({
+                length: z
+                  .number()
+                  .int()
+                  .gte(0)
+                  .describe(
+                    'The largest number of bytes of the part, from 0 to 1,048,576.',
+                  ),
+                offset: z
+                  .number()
+                  .int()
+                  .gte(0)
+                  .describe('The first byte of the part, at most 2^53 − 1.'),
+                revision: z
+                  .union([
+                    z
+                      .string()
+                      .describe(
+                        'The revision of an earlier read. The engine refuses the read when the\nfile has another one.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'The revision of an earlier read. The engine refuses the read when the\nfile has another one.',
+                      ),
+                  ])
+                  .describe(
+                    'The revision of an earlier read. The engine refuses the read when the\nfile has another one.',
+                  )
+                  .optional(),
+                token: z.string(),
+              })
+              .describe(
+                'Reads a part of the loose file of a token that `entry.locate` gave this\nconnection, as `file.readRange` reads a file of a worktree, for a copy on\nthe computer of the client. The token holds only while the file is the\nsame, so each part has the revision of the first.',
+              ),
+          })
+          .describe(
+            'Answers a [`FileRange`] of the loose file of a token of\n[`Location::Loose`], with the name of the file. Since protocol 19.',
+          ),
         z
           .object({
             method: z.literal('directory.create'),

@@ -5605,6 +5605,7 @@ dependencies = [
  "vvorkflow-protocol",
  "vvorkflow-server",
  "webpki-root-certs",
+ "windows",
  "windows-sys 0.61.2",
  "windows-version",
 ]
