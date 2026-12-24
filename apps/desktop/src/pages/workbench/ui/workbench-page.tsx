@@ -713,7 +713,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     () =>
       openExternalEntry &&
       ((worktree: string, path: string) =>
-        void openExternalEntry(worktree, path, 'reveal').catch(
+        void openExternalEntry({ worktree, path }, 'reveal').catch(
           (error: unknown) => setActionError(errorText(error)),
         )),
     [openExternalEntry],
@@ -1470,6 +1470,17 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
             setRevealed({ worktree, path, at: Date.now() })
           },
           refuse: setActionError,
+          apps: local ? props.externalEntryApps : undefined,
+          // A link of another computer opens a checked copy of its file.
+          external:
+            props.onOpenExternalEntry &&
+            ((target, action) =>
+              void props
+                .onOpenExternalEntry?.(target, action)
+                .catch((error: unknown) => setActionError(errorText(error)))),
+          remote: !local,
+          classify: props.onRemoteFileClass,
+          platform,
         }
       : undefined
   // The Agents view needs the settings and, with engines, the current engine.
@@ -1502,6 +1513,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
               <ExplorerView
                 label="Explorer"
                 platform={platform}
+                externalEntryApps={local ? props.externalEntryApps : undefined}
                 onOpenExternalEntry={
                   local ? props.onOpenExternalEntry : undefined
                 }

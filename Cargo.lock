@@ -5574,10 +5574,12 @@ name = "vvorkflow-desktop"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "block2",
  "cap-std",
  "conpty-bin-vendored",
  "core-foundation 0.10.1",
  "dirs",
+ "futures-util",
  "getrandom 0.3.4",
  "gtk",
  "keyring",
@@ -5585,6 +5587,9 @@ dependencies = [
  "libloading",
  "log",
  "muda",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-core-services",
  "objc2-foundation",
  "reqwest",
  "rustls",
@@ -5605,8 +5610,10 @@ dependencies = [
  "vvorkflow-protocol",
  "vvorkflow-server",
  "webpki-root-certs",
+ "windows",
  "windows-sys 0.61.2",
  "windows-version",
+ "zbus",
 ]
 
 [[package]]

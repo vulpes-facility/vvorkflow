@@ -5,6 +5,7 @@
 //! Each method takes a request of `vvorkflow-protocol` and returns its value
 //! or an [`EngineError`].
 
+pub mod copy;
 mod entries;
 mod file_lists;
 mod files;
@@ -41,12 +42,12 @@ use std::time::Instant;
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
 use vvorkflow_protocol::{
-    ChangedPath, CreateDirectory, CreateProject, CreateSession, DeleteEntry, DirectoryEntry, Done,
-    EngineError, EntryKind, ErrorCode, FileRange, FileText, FileVersion, Hello, ListDirectory,
-    ListProfiles, ListProjects, ListSessions, MAX_OFFSET, MAX_RANGE, OpenFolder, PROTOCOL_VERSION,
-    Project, ReadFile, ReadRange, ReadStatus, RenameEntry, Repository, Request, ResolveEntry,
-    ResolvedEntry, Response, SearchMatch, SearchResult, SearchText, SessionInfo, SessionRef,
-    ShowFile, TerminalProfile, Welcome, Worktree, WorktreeRef, WriteFile,
+    ChangedPath, CopySource, CreateDirectory, CreateProject, CreateSession, DeleteEntry,
+    DirectoryEntry, Done, EngineError, EntryKind, ErrorCode, FileRange, FileText, FileVersion,
+    Hello, ListDirectory, ListProfiles, ListProjects, ListSessions, OpenFolder, PROTOCOL_VERSION,
+    Project, ReadCopyRange, ReadFile, ReadRange, ReadStatus, RenameEntry, Repository, Request,
+    ResolveEntry, ResolvedEntry, Response, SearchMatch, SearchResult, SearchText, SessionInfo,
+    SessionRef, ShowFile, TerminalProfile, Welcome, Worktree, WorktreeRef, WriteFile,
 };
 
 pub use files::TEXT_LIMIT;
@@ -355,7 +356,7 @@ impl Engine {
     /// that reaches no folder.
     pub fn refuse_outside_projects(&self, request: &Request) -> Result<(), EngineError> {
         let worktree = match request {
-            Request::ResolveEntry(_) => {
+            Request::ResolveEntry(_) | Request::ResolveLoose(_) => {
                 return Err(error(
                     ErrorCode::PermissionDenied,
                     "Only the local app can ask for a system path.".to_owned(),
@@ -386,6 +387,10 @@ impl Engine {
             | Request::WriteFile(WriteFile { worktree, .. })
             | Request::ShowFile(ShowFile { worktree, .. })
             | Request::ReadRange(ReadRange { worktree, .. })
+            | Request::ReadCopyRange(ReadCopyRange {
+                source: CopySource::Entry { worktree, .. },
+                ..
+            })
             | Request::CreateDirectory(CreateDirectory { worktree, .. })
             | Request::CopyEntry(RenameEntry { worktree, .. })
             | Request::RenameEntry(RenameEntry { worktree, .. })
@@ -454,8 +459,13 @@ impl Engine {
             | Request::CancelSearch(_)
             | Request::Shutdown(_) => return Ok(()),
             // The engine checks the reach of the located path itself, and
-            // tells nothing of a path out of it (`locate.rs`).
-            Request::LocateEntry(_) => return Ok(()),
+            // tells nothing of a path out of it (`locate.rs`). A token of a
+            // loose file holds only in that reach.
+            Request::LocateEntry(_)
+            | Request::ReadCopyRange(ReadCopyRange {
+                source: CopySource::Loose { .. },
+                ..
+            }) => return Ok(()),
             // The events of a workspace carry the paths of its worktrees.
             Request::WatchIde(watch) => {
                 return match &watch.workspace {
@@ -729,7 +739,9 @@ impl Engine {
             | Request::SearchMore(_)
             | Request::CancelSearch(_)
             // The connection keeps the tokens of the loose files.
-            | Request::LocateEntry(_) => {
+            | Request::LocateEntry(_)
+            | Request::ResolveLoose(_)
+            | Request::ReadCopyRange(_) => {
                 return Err(error(
                     ErrorCode::FailedPrecondition,
                     "Only the engine process does this request.".to_owned(),
@@ -1581,16 +1593,10 @@ impl Engine {
     /// request, before or after the read (`conflict`); and each path that
     /// [`Engine::read_file`] refuses.
     pub fn read_range(&self, request: ReadRange) -> Result<FileRange, EngineError> {
-        use base64::Engine as _;
         let root = self.root(&request.worktree)?;
         let shown = &request.path;
         let path = files::file_path(shown)?;
-        if request.offset > MAX_OFFSET || request.length > MAX_RANGE {
-            return Err(error(
-                ErrorCode::InvalidArgument,
-                "A part starts at most at 2^53 − 1, and has at most 1 MiB.".to_owned(),
-            ));
-        }
+        files::check_part(request.offset, request.length)?;
         let mut file = {
             let _changes = self.changes()?;
             root.check_entry(path, shown)?;
@@ -1604,7 +1610,7 @@ impl Engine {
             shown,
         )?;
         Ok(FileRange {
-            data: base64::engine::general_purpose::STANDARD.encode(range.bytes),
+            data: range.data(),
             size: range.size,
             revision: range.revision,
         })

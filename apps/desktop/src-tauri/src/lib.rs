@@ -1,5 +1,11 @@
 mod drafts;
 mod links;
+// The copies of remote files, which the desktop and Android share.
+#[cfg_attr(
+    target_os = "android",
+    allow(dead_code, reason = "The Android sheet of the copies comes next.")
+)]
+mod remote_copies;
 mod stream;
 
 #[cfg(not(target_os = "android"))]

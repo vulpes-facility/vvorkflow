@@ -1,7 +1,7 @@
 import type { Terminal } from '@xterm/xterm'
 import { readTerminalSelection } from '@/shared/api'
 import type { Platform } from '@/shared/lib'
-import { legacyKeys } from '@/shared/ui'
+import { legacyKeys, pointedFileLink, type FileLinkItem } from '@/shared/ui'
 import { localKey } from '../../model/command-input'
 import { controlKey, terminalKeyTarget } from '../../model/terminal-keys'
 import { orderedPaste, type PasteCheck, type Send } from './ordered-paste'
@@ -30,6 +30,11 @@ function copy(terminal: Terminal, clear: boolean) {
 export interface TerminalMenuRequest extends Point {
   target: HTMLTextAreaElement
   focusMenu: (element: HTMLDivElement | null) => void
+  /**
+   * The items of the file link under the pointer, which the menu shows
+   * first, for a menu that the pointer opens.
+   */
+  link?: readonly FileLinkItem[]
   copy?: () => void
   paste?: () => void
   selectAll: () => void
@@ -207,7 +212,7 @@ export function terminalBindings(
         if (text) paste(async () => text)
       }
     }
-    function menu(point: Point) {
+    function menu(point: Point, link?: readonly FileLinkItem[]) {
       const read =
         platform === 'linux'
           ? () => readTerminalSelection(false)
@@ -224,6 +229,7 @@ export function terminalBindings(
         clientY: point.clientY,
         target: terminal.textarea!,
         focusMenu,
+        link,
         copy: terminal.hasSelection()
           ? run(() => copy(terminal, false))
           : undefined,
@@ -240,7 +246,9 @@ export function terminalBindings(
         find: find && run(find),
       })
     }
-    bindMouse(platform, terminal, signal, pasteSelection, menu)
+    bindMouse(platform, terminal, signal, pasteSelection, (point) =>
+      menu(point, pointedFileLink(terminal)),
+    )
     terminal.attachCustomKeyEventHandler((event) => {
       if (event.type !== 'keydown') return true
       if (

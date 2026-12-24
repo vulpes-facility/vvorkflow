@@ -108,6 +108,10 @@ export const methods = {
     params: types.resolve_entry,
     result: types.resolved_entry,
   },
+  'entry.resolveLoose': {
+    params: types.resolve_loose,
+    result: types.resolved_entry,
+  },
   'entry.locate': { params: types.locate_entry, result: types.located },
   'worktree.watch': { params: types.worktree_ref, result: types.done },
   'worktree.unwatch': { params: types.worktree_ref, result: types.done },
@@ -370,17 +374,55 @@ export async function openExternalTerminal(folder: string): Promise<void> {
   await command('open_external_terminal', { folder }, z.null())
 }
 
-/** The app core asks the local engine for the system path of this entry. */
+/**
+ * What an action in another app opens: an entry of an open worktree, or the
+ * loose file of a token that `entry.locate` gave the window.
+ */
+export type ExternalTarget =
+  { worktree: string; path: string } | { token: string }
+
+/**
+ * Opens a file in the app that the system assigns to its type, or with the
+ * app that the user picks in the chooser of the system, or shows a file or a
+ * folder in the file manager.
+ */
+export type ExternalAction =
+  'open' | 'openWith' | 'reveal' | { openWithApp: { app: string } }
+
+const externalApps = z.array(z.object({ name: z.string(), app: z.string() }))
+
+export function externalEntryApps(entry: ExternalTarget) {
+  return command('external_entry_apps', { entry }, externalApps)
+}
+export type ExternalEntryApps = typeof externalEntryApps
+
+/**
+ * The app core asks the local engine for the system path of this entry, or
+ * opens a checked copy of a file of an engine on another computer.
+ */
 export async function openExternalEntry(
-  worktree: string,
-  path: string,
-  action: 'open' | 'reveal',
+  target: ExternalTarget,
+  action: ExternalAction,
 ): Promise<void> {
-  await command(
-    'open_external_entry',
-    { entry: { worktree, path }, action },
-    z.null(),
-  )
+  await command('open_external_entry', { entry: target, action }, z.null())
+}
+
+const remoteFileClassSchema = z.enum(['executable', 'macroOffice', 'other'])
+
+/**
+ * What a file of another computer is by its name: a program, which never
+ * opens here, an office document that can hold macros, or another file.
+ */
+export type RemoteFileClass = z.infer<typeof remoteFileClassSchema>
+
+/**
+ * The class of a file of the remote engine of the window, by its name, its
+ * first bytes and its execute bit, from the app core.
+ */
+export function remoteFileClass(
+  target: ExternalTarget,
+): Promise<RemoteFileClass> {
+  return command('remote_file_class', { entry: target }, remoteFileClassSchema)
 }
 
 /** Read only the public certificate. Create the identity on first use. */

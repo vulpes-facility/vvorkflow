@@ -195,22 +195,69 @@ The `app-macos` job checks a video of one part and a video of more than one part
 
 ### External apps and file managers
 
-The [roadmap](../roadmap.md#roadmap) includes two actions in the Explorer menu for local worktrees (M10).
+The [roadmap](../roadmap.md#roadmap) includes these actions in the Explorer menu for local worktrees (M10), and the menu of a terminal link has them too ([Links](terminals.md#links), rule 16).
 
 1. **Open in default app** MUST open the selected file with the app that the operating system assigns to its file type.\
    The action MUST use the file on disk and leave unsaved edits in the editor.
-2. **Reveal in Finder** on macOS, **Show in File Explorer** on Windows, and **Show in File Manager** on Linux MUST show the selected file or folder in its parent folder.\
+2. **Open with…** MUST show the chooser of the system, which opens the selected file with the app that the user picks.\
+   On Windows it is the "Open with" dialog (`SHOpenWithDialog` with `OAIF_EXEC`) over the window of the app, on a thread of its own with COM in a single thread apartment.\
+   Windows 10 and later ignore the flags that would change the default app, so the chooser never changes it, and a cancel of the chooser is no error.\
+   On macOS, **Open with** MUST list the application bundles from `NSWorkspace.URLsForApplicationsToOpenURL`.\
+   The app core MUST check the selected URL against a new list for the file.\
+   **Other…** MUST accept only the bundle that the user selects in `NSOpenPanel`.\
+   On Linux, the app core MUST pass a file descriptor and `ask=true` to [OpenURI.OpenFile](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.OpenURI.html).\
+   If the portal is unavailable or its OpenURI version is below 3, the menu MUST disable the action and show the reason.
+3. **Reveal in Finder** on macOS, **Show in File Explorer** on Windows, and **Show in File Manager** on Linux MUST show the selected file or folder in its parent folder.\
    If the file manager cannot select the entry, the action MUST open the parent folder.
 
-The app core MUST check that the entry belongs to an open local worktree before it asks the operating system to open or show it.\
-The Explorer MUST hide both actions for remote worktrees.
+The actions open each type of local file as the operating system does.\
+The app core MUST check that the entry belongs to an open local worktree, or that the token of a loose file holds, before it asks the operating system to open or show it.\
+The Explorer MUST hide the actions for remote worktrees.
 
-The app core sends `entry.resolve` (protocol 6) to the local engine.\
+The app core sends `entry.resolve` (protocol 6) to the local engine, or `entry.resolveLoose` (protocol 19) with the token of a loose file of a terminal link.\
+The engine answers `entry.resolveLoose` only for a client on its computer, on the connection that got the token, while the token holds and the connection is open ([Links](terminals.md#links), rule 15).\
 An empty path selects the worktree itself.\
 The engine resolves symbolic links through the handle of the worktree and checks that the root still names that folder.\
 It refuses remote requests, paths outside the worktree, and paths in the git data.\
 The operating system takes a path, so the time between the check and the operation has the same limit as a move to the trash ([Engine rules](../conventions/engine.md), rule 8).
 
-Status: done (M10).\
+The `external_entry_apps` command lists the apps on macOS and checks the portal on Linux.\
 The `open_external_entry` command in `apps/desktop/src-tauri/src/external_entry.rs` calls the system opener.\
 The web UI has no direct permission to start an external app.
+
+### Copies of remote files
+
+A file of an engine on another computer opens in an app of this computer only as a copy that the app core makes and checks: on the desktop from the menu of a terminal link ([Links](terminals.md#links), rule 16), and on Android from its sheet.\
+The Explorer keeps its actions for local worktrees, and the file manager never shows a copy.\
+The desktop and Android share the classifier, the names, the cache and the checks of each launch; only the mark of origin (rule 4) and the openers are of each system.
+
+1. The app core MUST read a copy only through the engine, by the parts of `file.readCopyRange`, for an entry of an open worktree or the loose file of a token ([Terminal paths](protocol.md#terminal-paths)).\
+   A probe reads the first 64 bytes, with the name, the size, the revision, the execute bit and the generation of the connection; each part of at most 1 MiB of a download then has that revision and that generation, and only a `conflict` or another generation starts the read once more.\
+   The engine gives no path.\
+   The menu of a link and the Android sheet run the probe before a download, so they tell why a file does not open before the user picks it.
+2. One classifier decides from the original remote name, before any change of it, from the first bytes, and from the execute bit:
+   - a **program** never opens from another computer: the last extension of a program, a script, a shortcut, an installer or a package of Windows, macOS or Linux, in any case, so `report.pdf.exe` is a program; the first bytes of a Windows program (`MZ`), of an ELF file, of a Mach-O file, of a universal Mach-O file with a plausible count of architectures, or of a script (`#!`); an execute bit of Unix; and a folder; a system with no execute bit, as Windows, leaves the name and the first bytes to decide;
+   - an **office document that can hold macros**, such as `docm`, `xls` or `odt`, opens as each other file, with the mark of its origin on Windows and macOS (rule 4);
+   - each **other file** opens as a copy.
+3. The copy keeps the original extension exactly.\
+   The characters that no system allows in a name become `_`, a name of a Windows device and a leading dot get a `_` before them, and trailing dots and spaces go.\
+   A name whose extension would change, as one with a space or a character out of `[A-Za-z0-9]` in it or one longer than 16 characters, gets no copy, so a copy never opens as another type than the one that the classifier saw.
+4. Each copy MUST get the mark of its origin before it opens, and a mark that fails blocks the launch:
+   - Windows: `IAttachmentExecute::Save`, which writes the Internet zone (`Zone.Identifier`) and can run the virus scanner; the source is `about:internet`, because an engine has no HTTP or HTTPS URL, and a name with no dot maps to the Local intranet zone;
+   - On macOS, the app MUST set `NSURLQuarantinePropertiesKey` for a download and verify the mark with a new file URL.
+   - Linux and Android have no such mark.
+5. The copies are in the cache folder of the app, in a folder for each engine and workspace key, and each copy is in a new private folder of its own, created exclusively, with its file created exclusively in it.\
+   On Unix the folders are 0700 and the files 0600; on Windows they keep the access of the local app data folder of the user.\
+   The copies of an earlier run of the app go at its start.
+6. A remote file gets a copy only up to 256 MiB, which the app core checks before the read and with each part.\
+   All copies and running reads together keep under 1 GiB: a read reserves the size of its file, and the copies that were used least recently go first when the total needs their place.\
+   A cancel or an error frees the reservation and deletes the folder, and a read that finds a new size reserves again.
+7. A copy opens again for 24 hours after its read, only for the same engine, workspace, place and revision of the file, on the same connection to the engine.\
+   Each launch, also of a copy that the app has, reads the remote file again (rule 1) under the current policy of the engine, and checks that the app did not remove the engine, that the copy has the size and the time of change of its read, and that its first bytes give its class, which is not a program; a check that fails reads the file again or refuses.
+8. A removal of the engine deletes its copies, and a read that runs during the removal keeps no copy.\
+   A revocation of the access refuses the next read, and a change of what the engine shares ends the connection, so no old copy opens after either.\
+   A copy cannot recall the bytes that an app of this computer already read, and neither can a revocation.
+
+The desktop clients use the cache in `apps/desktop/src-tauri/src/remote_copies/`, which Android also compiles.\
+The media type of a copy comes from a table of extensions, for the intent of Android.\
+The macOS adapter is in `remote_copies/provenance/macos.rs`.

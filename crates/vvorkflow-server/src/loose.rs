@@ -118,11 +118,8 @@ impl LooseFiles {
     ///
     /// The external open that takes a token MUST also check, at its commit,
     /// that the connection is still active (the receiver of its lifetime has
-    /// not closed), because the cleanup of a connection runs after its end.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the external open of a loose file takes it")
-    )]
+    /// not closed), because the cleanup of a connection runs after its end:
+    /// `entry.resolveLoose` runs it inside the lifetime of its connection.
     pub(crate) fn file(&self, token: &str, engine: &Engine, now: Instant) -> Option<LooseFile> {
         let admitted = |kept: &Kept| {
             kept.admission
