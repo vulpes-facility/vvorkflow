@@ -517,6 +517,8 @@ An existing shell keeps its host until the session ends.
    The thread that reads the pseudo-terminal never waits for a client.\
    It reads each read into the state in parts of at most 64 bytes, each in one hold of the lock of the session, and each other thread that waits for the lock gets it before the next part.\
    So the writer of a connection and the requests of the session wait for at most one part: about 20 ms on a current desktop computer for the output that makes the most work for its size, such as RIS, ED, or REP.\
+   The reader sleeps while these threads wait, and does not spin with a yield of its thread.\
+   A yield gives the processor to each other program that waits for it, so on a busy computer each one can cost a whole time slice: with each processor busy, a shell that printed 16 MiB took more than 50 seconds on Windows, about seven times as long as on an idle computer.\
    The parts of one read go to a client as one output frame, unless the writer of the connection takes the frame before the last part.\
    When a queue is full, the client falls behind: the engine discards the queue, and the frames that the writer of the connection already took stay in their order.\
    While a client is behind, the output and the size changes change only the state, and the client gets overload snapshots: screen frames of the visible rows, with no line of the scrollback.\
