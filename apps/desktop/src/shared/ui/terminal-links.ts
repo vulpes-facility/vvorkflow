@@ -3,9 +3,9 @@ import type { ILink, Terminal } from '@xterm/xterm'
 /**
  * The links in the output of a terminal program
  * (docs/architecture/terminals.md, "Links"): web addresses, and file
- * references: absolute Windows and Unix paths, paths relative to the current
- * folder of the terminal, and file URLs, each with an optional line and
- * column. One rule set serves every program; the engine decides later if a
+ * references: absolute Windows and Unix paths, paths in the home folder
+ * (`~/` and `~\`), paths relative to the current folder of the terminal,
+ * and file URLs, each with an optional line and column. One rule set serves every program; the engine decides later if a
  * reference names a file.
  */
 
@@ -111,6 +111,8 @@ const paths = [
   String.raw`\\\\${name}\\${name}(?:\\${name})*`,
   // /dir/file
   String.raw`/(?:${name}/)*${name}`,
+  // ~/dir/file and ~\dir\file, in the home folder
+  String.raw`~[\\/](?:${name}[\\/])*${name}`,
   // dir/file, ./file, ../dir/file, and dir\file
   String.raw`(?:\.{1,2}[\\/])?(?:${name}[\\/])+${name}`,
   // file.ext, only with a line
@@ -144,7 +146,7 @@ export function findFileLinks(text: string): FileLink[] {
         path = path.replace(/\.+$/, '')
         link = path
       }
-      const relative = !/^(?:[A-Za-z]:|[\\/])/.test(path)
+      const relative = !/^(?:[A-Za-z]:|[\\/]|~[\\/])/.test(path)
       // A word with a slash, such as 3/4, is not a path.
       if (!relative || /\p{L}/u.test(path))
         target = {

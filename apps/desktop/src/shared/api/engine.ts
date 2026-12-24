@@ -108,6 +108,7 @@ export const methods = {
     params: types.resolve_entry,
     result: types.resolved_entry,
   },
+  'entry.locate': { params: types.locate_entry, result: types.located },
   'worktree.watch': { params: types.worktree_ref, result: types.done },
   'worktree.unwatch': { params: types.worktree_ref, result: types.done },
   'search.files': { params: types.search_files, result: types.file_matches },
@@ -139,6 +140,7 @@ export type Welcome = z.infer<typeof welcomeSchema>
 export type Project = z.infer<typeof types.project>
 export type Repository = z.infer<typeof types.repository>
 export type DirectoryEntry = z.infer<typeof types.directory_entry>
+export type Location = z.infer<typeof types.located>['located']
 export type ChangedPath = z.infer<typeof types.changed_path>
 export type FileText = z.infer<typeof types.file_text>
 export type EngineErrorCode = z.infer<typeof types.engine_error>['code']
@@ -481,6 +483,17 @@ export function createProject(name: string): Promise<Project> {
  */
 export function openFolder(path: string): Promise<Repository> {
   return request('folder.open', { path })
+}
+
+/**
+ * Finds where a path that a terminal names is, on the computer of the engine
+ * (docs/architecture/terminals.md, "Links"): an entry of an open worktree, a
+ * file outside them by an opaque token, or no link. The engine expands `~/`
+ * and `~\` itself, and its answer never holds the absolute path. An engine
+ * of an earlier version refuses the method.
+ */
+export async function locateEntry(path: string): Promise<Location> {
+  return (await request('entry.locate', { path })).located
 }
 
 /**

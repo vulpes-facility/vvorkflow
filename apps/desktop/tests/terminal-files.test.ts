@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import type { Location } from '../src/shared/api'
 import type { DirectoryItem } from '../src/pages/workbench/model/explorer'
 import {
   placeOf,
@@ -158,5 +159,83 @@ describe('the file links of a terminal', () => {
       ]),
     )
     expect(openFile).not.toHaveBeenCalled()
+  })
+})
+
+// The engine finds a path in its home folder by the rules of its computer,
+// and an engine of an earlier version makes such a path no link.
+describe('the home folder paths of a terminal', () => {
+  const answers: Record<string, Location> = {
+    '~/repo/src/a.rs': {
+      kind: 'worktree',
+      worktree: '/home/me/repo',
+      path: 'src/a.rs',
+      entry: 'file',
+    },
+    '~\\repo\\src': {
+      kind: 'worktree',
+      worktree: 'C:\\Users\\me\\repo',
+      path: 'src',
+      entry: 'folder',
+    },
+    '~/notes.md': { kind: 'loose', token: 't', name: 'notes.md' },
+  }
+  const host = (locate?: (path: string) => Promise<Location>) => {
+    const calls = {
+      openFile: vi.fn(),
+      showFolder: vi.fn(),
+      refuse: vi.fn(),
+    }
+    const actions = terminalFileLinks({
+      worktrees: [],
+      listDirectory: () => Promise.reject(new Error('not listed')),
+      locate,
+      ...calls,
+    })
+    return { actions, ...calls }
+  }
+  const engine = (path: string) =>
+    Promise.resolve(answers[path] ?? ({ kind: 'none' } as Location))
+
+  it('links only an entry of an open worktree', async () => {
+    const { actions } = host(engine)
+    const check = (path: string) => actions.check({ path }, '/tmp')
+    expect(await check('~/repo/src/a.rs')).toBe(true)
+    expect(await check('~\\repo\\src')).toBe(true)
+    expect(await check('~/notes.md')).toBe(false)
+    expect(await check('~/gone.md')).toBe(false)
+  })
+
+  it('opens the entry that the engine found, and tells why it opens nothing else', async () => {
+    const { actions, openFile, showFolder, refuse } = host(engine)
+    actions.open({ path: '~/repo/src/a.rs', line: 4 }, '/tmp')
+    actions.open({ path: '~\\repo\\src' }, 'C:\\')
+    actions.open({ path: '~/notes.md' }, '/tmp')
+    actions.open({ path: '~/gone.md' }, '/tmp')
+    await vi.waitFor(() => {
+      expect(openFile).toHaveBeenCalledWith(
+        '/home/me/repo',
+        'src/a.rs',
+        4,
+        undefined,
+      )
+      expect(showFolder).toHaveBeenCalledWith('C:\\Users\\me\\repo', 'src')
+      expect(refuse.mock.calls).toEqual([
+        ['~/notes.md is not in an open folder of the workspace.'],
+        [
+          '~/gone.md does not exist on the engine computer, or the engine does not share it.',
+        ],
+      ])
+    })
+  })
+
+  it('makes no link with an engine that cannot locate', async () => {
+    expect(
+      await host().actions.check({ path: '~/repo/src/a.rs' }, '/tmp'),
+    ).toBe(false)
+    const refusing = host(() => Promise.reject(new Error('unknown method')))
+    expect(
+      await refusing.actions.check({ path: '~/repo/src/a.rs' }, '/tmp'),
+    ).toBe(false)
   })
 })
