@@ -104,16 +104,18 @@ const MACRO_OFFICE: &[&str] = &[
     "ppt", "pot", "pps", "pptm", "potm", "ppsm", "ppam", "sldm", "odt", "ods", "odp", "odg",
 ];
 
-/// The last extension of a name, after its last dot, or none for a name with
-/// no dot or with a dot only at its start, such as `.bashrc`.
+/// The last extension of a name, after its last dot, also for a name that
+/// starts with its only dot, such as `.bashrc` or `.exe`: Windows reads the
+/// extension so, and a copy keeps it with a stem in front of it. A name with
+/// no dot has none.
 pub(crate) fn extension(name: &str) -> Option<&str> {
-    let (stem, extension) = name.rsplit_once('.')?;
-    (!stem.trim_start_matches('.').is_empty()).then_some(extension)
+    name.rsplit_once('.').map(|(_, extension)| extension)
 }
 
-/// The class of a name alone.
+/// The class of a name alone, as Windows reads it, with no trailing dots and
+/// spaces: `evil.exe.` runs as `evil.exe`.
 fn classify_name(name: &str) -> Class {
-    match extension(name).map(str::to_ascii_lowercase) {
+    match extension(name.trim_end_matches(['.', ' '])).map(str::to_ascii_lowercase) {
         Some(extension) if EXECUTABLE.contains(&extension.as_str()) => Class::Executable,
         Some(extension) if MACRO_OFFICE.contains(&extension.as_str()) => Class::MacroOffice,
         _ => Class::Other,
@@ -175,6 +177,11 @@ mod tests {
             ("run.sh", Class::Executable),
             ("tool.AppImage", Class::Executable),
             ("notes.exe.txt", Class::Other),
+            (".exe", Class::Executable),
+            ("..exe", Class::Executable),
+            ("evil.exe.", Class::Executable),
+            ("evil.exe . ", Class::Executable),
+            (".docm", Class::MacroOffice),
             ("budget.xlsm", Class::MacroOffice),
             ("Budget.XLS", Class::MacroOffice),
             ("slides.odp", Class::MacroOffice),
@@ -243,7 +250,7 @@ mod tests {
         assert_eq!(classify_name("Setup.EXE"), Class::Executable);
         assert_eq!(classify_name("budget.xlsm"), Class::MacroOffice);
         assert_eq!(classify_name("photo.png"), Class::Other);
-        assert_eq!(extension(".bashrc"), None);
+        assert_eq!(extension(".bashrc"), Some("bashrc"));
         assert_eq!(extension("a.tar.gz"), Some("gz"));
         assert_eq!(extension("noext"), None);
     }

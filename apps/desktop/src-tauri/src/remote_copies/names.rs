@@ -28,11 +28,14 @@ fn kept(character: char) -> bool {
         )
 }
 
-/// The name of the copy of a remote file named `name`: the characters that
-/// no system allows become `_`, a name of a device and a leading dot get a
-/// `_` before them, and trailing dots and spaces go. Refuses a name whose
+/// The name of the copy of a remote file named `name`: the extension stays
+/// as it is, after the last dot of the name, also the only dot at its start.
+/// In the part before it, the characters that no system allows become `_`, a
+/// name of a device and a leading dot get a `_` before them, trailing dots
+/// and spaces go, and an empty part becomes `file`. Refuses a name whose
 /// extension would change: one with a character out of `[A-Za-z0-9]`, or
-/// longer than 16 characters, or empty.
+/// longer than 16 characters, or empty. So the copy has the extension and
+/// the class of the name.
 pub(crate) fn copy_name(name: &str) -> Result<String, &'static str> {
     let extension = extension(name);
     if let Some(extension) = extension
@@ -84,7 +87,10 @@ mod tests {
             ("con.txt", "_con.txt"),
             ("LPT1", "_LPT1"),
             ("nul .tar.gz", "_nul .tar.gz"),
-            (".bashrc", "_.bashrc"),
+            (".bashrc", "file.bashrc"),
+            (".hidden.txt", "_.hidden.txt"),
+            ("..exe.txt", "_..exe.txt"),
+            ("a..b", "a.b"),
             ("notes. .md", "notes.md"),
             ("tab\there.txt", "tab_here.txt"),
             ("archive.tar.gz", "archive.tar.gz"),
@@ -109,8 +115,46 @@ mod tests {
             "photo.jpg:stream",
             "notes.verylongextension17",
             "image.pñg",
+            ".",
+            "...",
+            "evil.exe.",
         ] {
             assert_eq!(copy_name(name), Err(CHANGED_EXTENSION), "{name}");
+        }
+    }
+    #[test]
+    fn a_copy_has_the_extension_and_the_class_of_its_name() {
+        use crate::remote_copies::classify::{classify, extension};
+        for name in [
+            ".bashrc",
+            ".exe",
+            "..exe",
+            ".docm",
+            ".hidden.txt",
+            "con.exe",
+            "CON",
+            "nul.txt",
+            "a..b",
+            "..\\evil.png",
+            "report.pdf",
+            "README",
+            "Q1: plan?.PDF",
+            "x. .md",
+            "...txt",
+            ".. .bat",
+            "tab\there.sh",
+            "lpt1.docm",
+            "archive.tar.gz",
+        ] {
+            let Ok(copy) = copy_name(name) else {
+                continue;
+            };
+            assert_eq!(extension(&copy), extension(name), "{name} -> {copy}");
+            assert_eq!(
+                classify(&copy, b"", None, false),
+                classify(name, b"", None, false),
+                "{name} -> {copy}"
+            );
         }
     }
 }

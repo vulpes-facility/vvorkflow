@@ -114,10 +114,14 @@ impl Clock for FakeClock {
     }
 }
 
+type Hook = Box<dyn Fn() + Send + Sync>;
+
 #[derive(Default)]
 struct Marks {
     fails: AtomicBool,
     marked: Mutex<Vec<PathBuf>>,
+    /// What happens after each mark.
+    after: Mutex<Option<Hook>>,
 }
 
 impl Provenance for Marks {
@@ -126,6 +130,9 @@ impl Provenance for Marks {
             return Err("no mark".to_owned());
         }
         self.marked.lock().unwrap().push(file.to_owned());
+        if let Some(after) = &*self.after.lock().unwrap() {
+            after();
+        }
         Ok(())
     }
 }
@@ -239,6 +246,12 @@ async fn a_probe_tells_the_reason_before_a_download() {
     assert_eq!(large.code, ErrorCode::TooLarge);
     let macros = probe("budget.xlsm", b"PK\x03\x04").await;
     assert_eq!((macros.class, macros.refusal), (Class::MacroOffice, None));
+    // A Windows engine tells no execute bit, which refuses nothing by itself.
+    let windows = Remote::new("notes.md", b"# Notes");
+    windows.file().executable = None;
+    let found = setup.copies.probe_with(&windows).await.unwrap();
+    assert_eq!((found.class, found.refusal), (Class::Other, None));
+    assert_eq!(classify("notes.md", b"# Notes", None, false), Class::Other);
     assert!(files(&setup.folder).is_empty());
 }
 
@@ -429,9 +442,10 @@ async fn each_launch_checks_the_copy_again() {
     let wanted = entry("a.txt");
     let copy = || setup.copies.copy_with(&wanted, &remote);
     let first = copy().await.unwrap().path;
-    // A launch of the same copy probes the remote file again.
+    // A launch of the same copy probes the remote file again: each launch
+    // probes before the lookup and after the mark.
     assert_eq!(copy().await.unwrap().path, first);
-    assert_eq!(remote.probes.load(Ordering::SeqCst), 2);
+    assert_eq!(remote.probes.load(Ordering::SeqCst), 4);
     assert_eq!(remote.parts.load(Ordering::SeqCst), 1);
 
     // A remote file with another revision is another file.
@@ -552,5 +566,30 @@ async fn a_removal_during_the_download_keeps_no_copy() {
         .unwrap_err();
     assert_eq!(error.code, ErrorCode::FailedPrecondition);
     assert!(files(&setup.folder).is_empty());
+    assert_eq!(reserved(&setup.copies), 0);
+}
+
+#[tokio::test]
+async fn a_file_that_changes_after_the_mark_is_read_again() {
+    let setup = setup(Limits::DEFAULT);
+    let remote = Arc::new(Remote::new("a.txt", b"one"));
+    let changing = Arc::clone(&remote);
+    *setup.marks.after.lock().unwrap() = Some(Box::new(move || {
+        let mut file = changing.file();
+        if file.revision == "r1" {
+            file.bytes = b"two".to_vec();
+            file.revision = "r2".to_owned();
+        }
+    }));
+    let file = setup
+        .copies
+        .copy_with(&entry("a.txt"), &*remote)
+        .await
+        .unwrap()
+        .path;
+    assert_eq!(std::fs::read(&file).unwrap(), b"two");
+    assert_eq!(remote.parts.load(Ordering::SeqCst), 2);
+    // Each attempt probes before its download and again at its launch.
+    assert_eq!(remote.probes.load(Ordering::SeqCst), 4);
     assert_eq!(reserved(&setup.copies), 0);
 }

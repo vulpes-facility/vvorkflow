@@ -124,8 +124,23 @@ pub(crate) struct Probe {
     /// copy cannot keep, or a file over the limit.
     pub(crate) refusal: Option<EngineError>,
     pub(crate) revision: String,
+    /// The execute bit of Unix, or none on a system with no such bit.
+    pub(crate) executable: Option<bool>,
     /// The generation of the connection to the engine.
     pub(crate) generation: String,
+}
+
+impl Probe {
+    /// Whether `later` found the same remote file: its name, revision, size,
+    /// execute bit and class, on the same connection.
+    fn same(&self, later: &Probe) -> bool {
+        self.name == later.name
+            && self.revision == later.revision
+            && self.size == later.size
+            && self.executable == later.executable
+            && self.class == later.class
+            && self.generation == later.generation
+    }
 }
 
 /// A checked copy, for an app of this computer.
@@ -359,6 +374,7 @@ impl RemoteCopies {
             class,
             refusal,
             revision: part.revision,
+            executable: part.executable,
             generation: part.generation,
         })
     }
@@ -384,8 +400,11 @@ impl RemoteCopies {
         wanted: &Wanted,
         reader: &impl RangeReader,
     ) -> Result<Copied, EngineError> {
+        // Before the first wait: a removal of the engine after it keeps no
+        // copy and opens none.
+        let removals = self.state().removals(&wanted.device);
         for _ in 0..2 {
-            match self.attempt(wanted, reader).await {
+            match self.attempt(wanted, removals, reader).await {
                 Ok(file) => return Ok(file),
                 Err(Failure::Refused(error)) => return Err(error),
                 Err(Failure::Changed) => {}
@@ -397,7 +416,12 @@ impl RemoteCopies {
         ))
     }
 
-    async fn attempt(&self, wanted: &Wanted, reader: &impl RangeReader) -> Result<Copied, Failure> {
+    async fn attempt(
+        &self,
+        wanted: &Wanted,
+        removals: u64,
+        reader: &impl RangeReader,
+    ) -> Result<Copied, Failure> {
         let probe = self.probe_with(reader).await?;
         if let Some(refusal) = probe.refusal {
             return Err(Failure::Refused(refusal));
@@ -418,12 +442,20 @@ impl RemoteCopies {
             revision: probe.revision.clone(),
             generation: probe.generation.clone(),
         };
-        let removals = self.state().removals(&wanted.device);
-        if let Some(copied) = self.checked(&identity, removals) {
-            return Ok(copied);
+        if self.checked(&identity, removals).is_none() {
+            self.download(wanted, &probe, &identity, removals, reader)
+                .await?;
         }
-        self.download(wanted, &probe, &identity, removals, reader)
-            .await?;
+        // The launch, also of a copy that the app had: the remote file is
+        // still the file of the copy after its mark, and the copy is checked
+        // last.
+        let launch = self.probe_with(reader).await?;
+        if let Some(refusal) = launch.refusal {
+            return Err(Failure::Refused(refusal));
+        }
+        if !probe.same(&launch) {
+            return Err(Failure::Changed);
+        }
         self.checked(&identity, removals).ok_or_else(|| {
             Failure::Refused(refused(
                 ErrorCode::FailedPrecondition,
@@ -435,8 +467,8 @@ impl RemoteCopies {
     /// The copy of `identity`, after the checks of a launch: the engine was
     /// not removed, the copy is in its time, it has the size and the time of
     /// change of its download, and its first bytes give its class, which is
-    /// not a program. The probe of the caller has read the remote file and
-    /// its revision under the current policy of the engine, on the same
+    /// not a program. The caller has probed the remote file again after the
+    /// mark of the copy, under the current policy of the engine, on the same
     /// connection. A copy that fails a check goes.
     fn checked(&self, identity: &Identity, removals: u64) -> Option<Copied> {
         let now = self.clock.now();
@@ -544,6 +576,8 @@ impl RemoteCopies {
             let part = reader.read(offset, MAX_RANGE, revision.clone()).await?;
             if part.revision != probe.revision
                 || part.size != size
+                || part.name != probe.name
+                || part.executable != probe.executable
                 || part.generation != probe.generation
             {
                 return Err(Failure::Changed);
