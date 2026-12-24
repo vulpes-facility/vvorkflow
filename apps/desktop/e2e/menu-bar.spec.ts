@@ -16,6 +16,18 @@ declare global {
 const windowsStory =
   '/iframe.html?id=screens-workbench--windows-dark&viewMode=story&globals=a11y.manual:!true'
 
+/**
+ * Waits for the end of the animations. A menu opens a submenu on hover only
+ * after the pointer moves over it once it is open (`allowMouseEnter` of Base
+ * UI), so a test that moves the pointer once waits for the menu to open.
+ */
+const settled = (page: Page) =>
+  page.evaluate(() =>
+    Promise.allSettled(
+      document.getAnimations().map((animation) => animation.finished),
+    ),
+  )
+
 test.beforeEach(async ({ page }) => {
   await page.goto(windowsStory)
   await page.locator('#storybook-root > *').first().waitFor()
@@ -46,11 +58,7 @@ test('F10 gives the focus to the menu bar, whose menus show their shortcuts and 
     'aria-disabled',
     'true',
   )
-  await page.evaluate(() =>
-    Promise.allSettled(
-      document.getAnimations().map((animation) => animation.finished),
-    ),
-  )
+  await settled(page)
   const violations = async (selector: string) =>
     (await audit(page).include(selector).analyze()).violations.map(
       ({ id }) => id,
@@ -434,9 +442,7 @@ for (const platform of ['windows', 'linux']) {
     await expect(page.getByRole('menuitem', { name: /^More…/ })).toContainText(
       'Ctrl+Shift+O',
     )
-    await page.evaluate(() =>
-      Promise.allSettled(document.getAnimations().map((a) => a.finished)),
-    )
+    await settled(page)
     // File has its own audit above. While the submenu is open its WebKit
     // focus guards are direct children of File, as for the bar itself.
     expect(
@@ -452,6 +458,7 @@ for (const platform of ['windows', 'linux']) {
     await page.keyboard.press('Escape')
     await expect(origin).toBeFocused()
     await file.click()
+    await settled(page)
     await recent.hover()
     await expect(item('atlas-api')).toBeVisible()
     const bounds = await file.boundingBox()
@@ -466,6 +473,7 @@ for (const platform of ['windows', 'linux']) {
       .poll(() => page.evaluate(() => window.workspaceActions))
       .toEqual([['switch', null, '~/code/notes']])
     await file.click()
+    await settled(page)
     await recent.click()
     await page.getByRole('menuitem', { name: /^More…/ }).click()
     await expect(page.getByRole('option', { name: /runner/ })).toBeVisible()
