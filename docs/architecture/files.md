@@ -227,14 +227,16 @@ The web UI has no direct permission to start an external app.
 
 ### Copies of remote files
 
-A file of an engine on another computer opens in an app of this computer only as a copy that the app core makes and checks, from the menu of a terminal link ([Links](terminals.md#links), rule 16).\
-The Explorer keeps its actions for local worktrees, and the file manager never shows a copy.
+A file of an engine on another computer opens in an app of this computer only as a copy that the app core makes and checks: on the desktop from the menu of a terminal link ([Links](terminals.md#links), rule 16), and on Android from its sheet.\
+The Explorer keeps its actions for local worktrees, and the file manager never shows a copy.\
+The desktop and Android share the classifier, the names, the cache and the checks of each launch; only the mark of origin (rule 4) and the openers are of each system.
 
-1. The app core MUST read a copy only through the engine: `file.readRange` for an entry of an open worktree, and `file.readLoose` for the loose file of a token ([Terminal paths](protocol.md#terminal-paths)).\
-   A first read of 0 bytes gives the size, the revision and the execute bit; each part of at most 1 MiB then has that revision, and only a `conflict` starts the read once more.\
-   The engine gives no path that it did not give before.
+1. The app core MUST read a copy only through the engine, by the parts of `file.readCopyRange`, for an entry of an open worktree or the loose file of a token ([Terminal paths](protocol.md#terminal-paths)).\
+   A probe reads the first 64 bytes, with the name, the size, the revision, the execute bit and the generation of the connection; each part of at most 1 MiB of a download then has that revision and that generation, and only a `conflict` or another generation starts the read once more.\
+   The engine gives no path.\
+   The menu of a link and the Android sheet run the probe before a download, so they tell why a file does not open before the user picks it.
 2. One classifier decides from the original remote name, before any change of it, from the first bytes, and from the execute bit:
-   - a **program** never opens from another computer: the last extension of a program, a script, a shortcut, an installer or a package of Windows, macOS or Linux, in any case, so `report.pdf.exe` is a program; the first bytes of a Windows program (`MZ`), of an ELF file, of a Mach-O file, of a universal Mach-O file with a plausible count of architectures, or of a script (`#!`); an execute bit of Unix; a folder; and a file of an engine that does not tell the bit;
+   - a **program** never opens from another computer: the last extension of a program, a script, a shortcut, an installer or a package of Windows, macOS or Linux, in any case, so `report.pdf.exe` is a program; the first bytes of a Windows program (`MZ`), of an ELF file, of a Mach-O file, of a universal Mach-O file with a plausible count of architectures, or of a script (`#!`); an execute bit of Unix; and a folder; a system with no execute bit, as Windows, leaves the name and the first bytes to decide;
    - an **office document that can hold macros**, such as `docm`, `xls` or `odt`, opens as each other file, with the mark of its origin on Windows and macOS (rule 4);
    - each **other file** opens as a copy.
 3. The copy keeps the original extension exactly.\
@@ -250,11 +252,12 @@ The Explorer keeps its actions for local worktrees, and the file manager never s
 6. A remote file gets a copy only up to 256 MiB, which the app core checks before the read and with each part.\
    All copies and running reads together keep under 1 GiB: a read reserves the size of its file, and the copies that were used least recently go first when the total needs their place.\
    A cancel or an error frees the reservation and deletes the folder, and a read that finds a new size reserves again.
-7. A copy opens again for 24 hours after its read, only for the same engine, workspace, place and revision of the file.\
+7. A copy opens again for 24 hours after its read, only for the same engine, workspace, place and revision of the file, on the same connection to the engine.\
    Each launch, also of a copy that the app has, reads the remote file again (rule 1) under the current policy of the engine, and checks that the app did not remove the engine, that the copy has the size and the time of change of its read, and that its first bytes give its class, which is not a program; a check that fails reads the file again or refuses.
 8. A removal of the engine deletes its copies, and a read that runs during the removal keeps no copy.\
-   A revocation of the access refuses the next read, so no old copy opens after it.\
+   A revocation of the access refuses the next read, and a change of what the engine shares ends the connection, so no old copy opens after either.\
    A copy cannot recall the bytes that an app of this computer already read, and neither can a revocation.
 
-Status: done on Windows, with the copies in `apps/desktop/src-tauri/src/remote_copies/`.\
-The quarantine of macOS and the copies of Android come later.
+Status: done on Windows, with the copies in `apps/desktop/src-tauri/src/remote_copies/`, which Android also compiles.\
+The media type of a copy comes from a table of extensions, for the intent of Android.\
+The quarantine of macOS (`remote_copies/provenance/macos.rs`) and the sheet of Android come later.
