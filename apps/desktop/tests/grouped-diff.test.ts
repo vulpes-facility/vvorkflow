@@ -7,14 +7,19 @@ import {
   removedLines,
   unifiedDiffOptions,
 } from '../src/shared/editor'
-import { MAX_HUNK } from '../src/shared/editor/grouped-diff'
+import {
+  MAX_HUNK,
+  MAX_LINE_WORK,
+  type LineWork,
+} from '../src/shared/editor/grouped-diff'
 
 /**
- * The changes of `a` and `b`, after a check that they are a diff of them:
- * in order, apart, and with the same text between them on both sides.
+ * The changes of `a` and `b`, with the steps of `work`, after a check that
+ * they are a diff of them: in order, apart, and with the same text between
+ * them on both sides.
  */
-function checked(a: string, b: string): readonly Change[] {
-  const changes = groupedDiff(a, b)
+function checked(a: string, b: string, work?: LineWork): readonly Change[] {
+  const changes = groupedDiff(a, b, work)
   let [atA, atB] = [0, 0]
   for (const change of changes) {
     expect(change.fromA).toBeGreaterThanOrEqual(atA)
@@ -26,6 +31,12 @@ function checked(a: string, b: string): readonly Change[] {
   }
   expect(a.slice(atA)).toBe(b.slice(atB))
   return changes
+}
+
+/** A count of the steps of the diff of lines, and the steps that it took. */
+function counted() {
+  const work = { left: MAX_LINE_WORK }
+  return { work, spent: () => MAX_LINE_WORK - work.left }
 }
 
 /** The changes as `[fromA, toA, fromB, toB]`, for a short expectation. */
@@ -81,7 +92,9 @@ describe('the grouped diff', () => {
   it('makes a small chunk of each change of a large file', () => {
     const before = numbered(() => false)
     const after = numbered((line) => line % 70 === 40)
-    expect(checked(before, after)).toHaveLength(141)
+    const { work, spent } = counted()
+    expect(checked(before, after, work)).toHaveLength(141)
+    expect(spent()).toBeLessThan(MAX_LINE_WORK / 20)
     const chunks = Chunk.build(
       Text.of(before.split('\n')),
       Text.of(after.split('\n')),
@@ -98,9 +111,41 @@ describe('the grouped diff', () => {
   it('takes a replace of 20,000 lines with no line in common as one change of whole lines', () => {
     const a = Array.from({ length: 20_000 }, (_, i) => `old ${i}\n`).join('')
     const b = Array.from({ length: 20_000 }, (_, i) => `new ${i}\n`).join('')
-    const started = performance.now()
-    expect(ranges(checked(a, b))).toEqual([[0, a.length, 0, b.length]])
-    expect(performance.now() - started).toBeLessThan(2_000)
+    const { work, spent } = counted()
+    expect(ranges(checked(a, b, work))).toEqual([[0, a.length, 0, b.length]])
+    expect(spent()).toBeLessThan(MAX_LINE_WORK / 4)
+  })
+
+  it('stops the diff of lines after its steps, and still makes a diff', () => {
+    // At each level of the patience diff, only one line comes once on each
+    // side, so each level reads nearly all the lines again: 10,000 levels of
+    // up to 40,000 lines with no limit.
+    const levels = 10_000
+    const a = [
+      ...Array.from({ length: levels - 1 }, (_, i) => `${i + 1}\n${i}\n`),
+      `X\n${levels - 1}\n`,
+    ].join('')
+    const b = Array.from({ length: levels }, (_, i) => `y${i}\n${i}\n`).join('')
+    const { work, spent } = counted()
+    checked(a, b, work)
+    // The last step can pass the limit by at most the lines of one part.
+    expect(spent()).toBeGreaterThanOrEqual(MAX_LINE_WORK)
+    expect(spent()).toBeLessThanOrEqual(MAX_LINE_WORK + 4 * levels)
+  })
+
+  it('stops the diff of Myers after the steps too', () => {
+    // 5,000 random lines of three texts on each side: no line comes once, and
+    // the diff of Myers needs its 1,000 edits.
+    const next = random(11)
+    const text = () =>
+      Array.from({ length: 5_000 }, () => `${next(3)}\n`).join('')
+    const [a, b] = [text(), text()]
+    const work = { left: 30_000 }
+    checked(a, b, work)
+    // The patience diff reads the 10,000 lines, and the diff of Myers stops
+    // at the end of the steps, after at most one snake of 5,000 lines.
+    expect(work.left).toBeLessThanOrEqual(0)
+    expect(work.left).toBeGreaterThanOrEqual(-5_000)
   })
 
   it('takes a hunk over its bound as one change of whole lines', () => {
@@ -125,6 +170,8 @@ describe('the grouped diff', () => {
         else b.splice(at, 0, `${next(6)}${next(3) ? '' : 'x'}\n`)
       }
       checked(a.join(''), b.join(''))
+      // Also when the steps end at any point of the diff.
+      checked(a.join(''), b.join(''), { left: next(40) })
     }
   })
 })

@@ -473,6 +473,7 @@ Both are CodeMirror 6, in `apps/desktop/src/pages/workbench/ui/editor/`.
    The diff finds the changed lines first, with the patience diff and the diff of Myers between its anchors, and then the changed text in each group of changed lines (`src/shared/editor/grouped-diff.ts`).\
    So a few changes far apart in a large file make a small chunk each, and the unified column draws only the chunks in sight, where one chunk of the whole range would draw all of its removed lines.\
    A group with no line in common over 1,000 line edits, or with more than 16,000 characters on its shorter side, is one chunk of whole lines.\
+   The diff of lines takes at most 2,000,000 steps for one diff, after which each part that is left is one chunk of whole lines ([Resource rules](../architecture/limits.md#memory-limits)).\
    `mod+Alt+U` opens the collapsed regions that show, because a region opens by a click only.\
    In both editable and read-only comparisons, drag the divider or focus it and press Left or Right to adjust the panes.
    Each pane keeps at least 20% of the available width.
