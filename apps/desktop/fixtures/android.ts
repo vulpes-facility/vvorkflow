@@ -127,14 +127,12 @@ const oldGuide = '# Old guide\n\nThis page moved to the README.\n'
 const workerText = 'export const worker = () => {}\n'
 // A text larger than the diffs that the phone shows.
 const events = '{"event":"tick"}\n'.repeat(12_000)
-// 9,900 long lines that repeat, with one change in 70: the diff makes one
-// chunk of nearly all of them, more removed lines than the phone draws.
+// 9,900 long lines that repeat, of which the file removed 2,500: more
+// removed lines than the phone draws.
 const tick =
   '{"event":"tick","queue":"default","retries":3,"delay":250,"source":"scheduler-main"}'
 const ticks = (changed: boolean) =>
-  Array.from({ length: 9_900 }, (_, line) =>
-    changed && line % 70 === 35 ? tick.replace('3', '5') : tick,
-  ).join('\n') + '\n'
+  (tick + '\n').repeat(changed ? 7_400 : 9_900)
 const missing = (path: string) => ({
   code: 'notFound',
   message: path + ' does not exist.',

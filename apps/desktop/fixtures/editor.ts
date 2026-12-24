@@ -136,3 +136,22 @@ export const typeScriptOriginal = typeScriptFile.text
     'for (let job = this.take(); job; job = this.take()) {',
     'for (const job of this.jobs) {',
   )
+
+/**
+ * A text of 9,900 numbered lines, in the committed version and in a version
+ * with a change in each 70 lines: a large diff whose changes are far apart.
+ */
+const numberedLines = (changed: (line: number) => boolean) =>
+  Array.from(
+    { length: 9_900 },
+    (_, line) =>
+      `export const line${String(line).padStart(5, '0')} = '${changed(line) ? 'changed' : 'kept'} text of this line'\n`,
+  ).join('')
+
+export const largeFile: SampleFile = {
+  path: 'src/generated/lines.ts',
+  text: numberedLines((line) => line % 70 === 40),
+}
+
+/** The committed version of {@link largeFile}, with no change. */
+export const largeOriginal = numberedLines(() => false)

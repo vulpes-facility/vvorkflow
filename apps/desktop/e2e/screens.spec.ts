@@ -185,6 +185,7 @@ const screens = [
   'screens-editor--diff-wide-dark',
   'screens-editor--diff-wide-light',
   'screens-editor--diff-narrow',
+  'screens-editor--diff-large',
   'screens-editor--harness',
   'screens-editor--diff-harness',
   'screens-editor--strict-harness',
@@ -534,6 +535,22 @@ for (const id of screens) {
         await expect(page.locator('[data-slot="tooltip-content"]')).toHaveCount(
           0,
         )
+      }
+      // A large diff with changes far apart makes a small chunk of each
+      // change, and the unified column draws only a few lines: one chunk of
+      // the whole range would draw its 9,801 removed lines, also out of
+      // sight (docs/conventions/design.md, "Editor", rule 5).
+      if (id === 'screens-editor--diff-large') {
+        await page.locator('.cm-changedLine').first().waitFor()
+        const drawn = await page.evaluate(() => ({
+          lines: document.querySelectorAll('.cm-line').length,
+          removed: document.querySelectorAll(
+            '.cm-deletedChunk > .cm-deletedLine',
+          ).length,
+        }))
+        expect(drawn.removed).toBeGreaterThan(0)
+        expect(drawn.removed).toBeLessThanOrEqual(141)
+        expect(drawn.lines + drawn.removed).toBeLessThan(600)
       }
     }
 

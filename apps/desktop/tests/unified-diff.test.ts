@@ -34,11 +34,12 @@ const numbered = (changed: (line: number) => boolean) =>
     '',
   ])
 
-it('makes one precise chunk of a large range with sparse changes', () => {
-  // With its scan limit of 500, the diff of @codemirror/merge gives up on a
-  // range that it cannot split when the shorter side has more than 16,000
-  // characters, and changes the whole range. So one change in 70 lines makes
-  // one chunk of nearly all of them, and the chunk says it is precise.
+it('removes only the changed lines of a large range with sparse changes', () => {
+  // With its scan limit of 500, the diff of @codemirror/merge alone gives up
+  // on a range that it cannot split when the shorter side has more than
+  // 16,000 characters, and changes the whole range. So one change in 70
+  // lines makes one chunk of nearly all of them, and the chunk says it is
+  // precise.
   const before = numbered(() => false)
   const after = numbered((line) => line % 70 === 40)
   const chunks = Chunk.build(before, after, { scanLimit: 500 })
@@ -46,7 +47,8 @@ it('makes one precise chunk of a large range with sparse changes', () => {
   expect(chunks[0]!.precise).toBe(true)
   expect(before.lineAt(chunks[0]!.fromA).number).toBe(41)
   expect(before.lineAt(chunks[0]!.endA).number).toBe(9_841)
-  expect(removed(before.toString(), after.toString())).toBe(9_801)
+  // The views take the grouped diff, which removes only the changed lines.
+  expect(removed(before.toString(), after.toString())).toBe(141)
   // One change alone makes a chunk of its line.
   const one = numbered((line) => line === 4_950)
   expect(removed(before.toString(), one.toString())).toBe(1)

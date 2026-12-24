@@ -33,6 +33,7 @@ import { readPixelToken } from '@/shared/lib'
 import {
   changedSpan,
   detectIndent,
+  diffConfig,
   unifiedDiffOptions,
   withSeparator,
   type LineSeparator,
@@ -276,6 +277,7 @@ export function DiffEditor({
         gutter: true,
         highlightChanges: true,
         collapseUnchanged: { margin: 3, minSize: 4 },
+        diffConfig,
       })
       addDiffDivider(merge, split, paneId)
       made = {
