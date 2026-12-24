@@ -14,7 +14,6 @@ use crate::links;
 mod media;
 mod media_listener;
 mod menu;
-mod remote_copies;
 mod settings;
 mod tray;
 mod workbenches;
@@ -343,7 +342,8 @@ async fn remove_engine(
         ));
     }
     // No copy of its files opens again, also when the removal fails.
-    app.state::<remote_copies::RemoteCopies>().forget(&id);
+    app.state::<crate::remote_copies::RemoteCopies>()
+        .forget(&id);
     drafts_of(&views, id.clone())
         .forget(|| async {
             app.state::<SettingsFile>()
@@ -927,12 +927,15 @@ pub fn run() {
             let engines = Engines::load(config.join("engines.json"), Box::new(SystemSecrets));
             app.manage(engine_client(None, config.join("settings.json")));
             app.manage(Workbenches::new(config.join("settings.json")));
-            app.manage(remote_copies::RemoteCopies::new(
-                app.path().app_cache_dir()?.join("remote-copies"),
-                remote_copies::Limits::DEFAULT,
-                std::sync::Arc::new(remote_copies::SystemClock),
-                remote_copies::provenance::system(),
-            ));
+            {
+                use crate::remote_copies::{Limits, RemoteCopies, SystemClock, provenance};
+                app.manage(RemoteCopies::new(
+                    app.path().app_cache_dir()?.join("remote-copies"),
+                    Limits::DEFAULT,
+                    std::sync::Arc::new(SystemClock),
+                    provenance::system(),
+                ));
+            }
             app.manage(engines);
             tray::start(app.handle());
             if cfg!(debug_assertions) {

@@ -5,19 +5,18 @@
 //! another computer opens as a checked copy (`remote_copies`).
 
 use std::path::Path;
-use std::sync::Arc;
 
 use tauri::State;
 use tauri_plugin_opener::{open_path, reveal_item_in_dir};
 use vvorkflow_protocol::{
-    EngineError, EntryKind, ErrorCode, FileRange, ReadLoose, ReadRange, Request, ResolveEntry,
-    ResolveLoose, ResolvedEntry,
+    CopySource, EngineError, EntryKind, ErrorCode, Request, ResolveEntry, ResolveLoose,
+    ResolvedEntry,
 };
-use vvorkflow_server::EngineRouter;
+use vvorkflow_server::EngineClient;
 
 use super::Workbenches;
-use super::engines::Engines;
-use super::remote_copies::{self, RangeReader, RemoteCopies, Source, Wanted};
+use crate::remote_copies::classify::Class;
+use crate::remote_copies::{RemoteCopies, Wanted};
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -66,7 +65,6 @@ pub(crate) async fn open_external_entry(
     window: tauri::Window,
     views: State<'_, Workbenches>,
     copies: State<'_, RemoteCopies>,
-    engines: State<'_, Engines>,
     entry: Target,
     action: Action,
 ) -> Result<(), EngineError> {
@@ -74,12 +72,12 @@ pub(crate) async fn open_external_entry(
     let resolved = if router.is_local() {
         resolve(&window, &views, entry).await?
     } else {
-        let remote = RemoteOpen {
-            router,
-            device: current,
+        let wanted = Wanted {
+            device: current.ok_or_else(|| failed("The window has no engine.".to_owned()))?,
             workspace: views.workspace(window.label()).unwrap_or_default(),
+            source: copy_source(entry),
         };
-        remote.resolve(&copies, &engines, entry, &action).await?
+        remote_copy(&copies, &router, &wanted, &action).await?
     };
     let opener = SystemOpener { window };
     tauri::async_runtime::spawn_blocking(move || open(&opener, resolved, action))
@@ -87,63 +85,31 @@ pub(crate) async fn open_external_entry(
         .map_err(|err| failed(err.to_string()))?
 }
 
-/// The engine on another computer of a window, and its workspace.
-struct RemoteOpen {
-    router: Arc<EngineRouter>,
-    device: Option<String>,
-    workspace: String,
-}
-
-impl RemoteOpen {
-    /// The checked copy of a remote file. Never interpret an answer from
-    /// another computer as a local path: only the copy that this app made
-    /// opens, and the file manager never shows it.
-    async fn resolve(
-        self,
-        copies: &RemoteCopies,
-        engines: &Engines,
-        entry: Target,
-        action: &Action,
-    ) -> Result<ResolvedEntry, EngineError> {
-        if matches!(action, Action::Reveal) {
-            return Err(EngineError {
-                code: ErrorCode::PermissionDenied,
-                message: "Only local files and folders show in the file manager of this computer."
-                    .to_owned(),
-            });
-        }
-        let device = self
-            .device
-            .ok_or_else(|| failed("The window has no engine.".to_owned()))?;
-        let engine = engines
-            .find(&device)
-            .map_or_else(|_| device.clone(), |found| found.name);
-        let source = match entry {
-            Target::Entry(entry) => Source::Entry {
-                worktree: entry.worktree,
-                path: entry.path,
-            },
-            Target::Loose(loose) => Source::Loose { token: loose.token },
-        };
-        let wanted = Wanted {
-            device,
-            workspace: self.workspace,
-            engine,
-            source: source.clone(),
-        };
-        let reader = EngineReader {
-            router: self.router,
-            source,
-        };
-        let copy = copies.prepare(&wanted, &reader).await?;
-        let path = copy
-            .to_str()
-            .ok_or_else(|| failed("The folder of the copies is not UTF-8.".to_owned()))?;
-        Ok(ResolvedEntry {
-            path: path.to_owned(),
-            kind: EntryKind::File,
-        })
+/// The checked copy of a remote file. Never interpret an answer from another
+/// computer as a local path: only the copy that this app made opens, and the
+/// file manager never shows it.
+async fn remote_copy(
+    copies: &RemoteCopies,
+    client: &EngineClient,
+    wanted: &Wanted,
+    action: &Action,
+) -> Result<ResolvedEntry, EngineError> {
+    if matches!(action, Action::Reveal) {
+        return Err(EngineError {
+            code: ErrorCode::PermissionDenied,
+            message: "Only local files and folders show in the file manager of this computer."
+                .to_owned(),
+        });
     }
+    let copied = copies.copy(client, wanted).await?;
+    let path = copied
+        .path
+        .to_str()
+        .ok_or_else(|| failed("The folder of the copies is not UTF-8.".to_owned()))?;
+    Ok(ResolvedEntry {
+        path: path.to_owned(),
+        kind: EntryKind::File,
+    })
 }
 
 async fn resolve(
@@ -200,44 +166,27 @@ fn apps(_path: &Path) -> Result<Vec<App>, String> {
     }
 }
 
-/// The class of a remote file by its name, for the menu of a terminal link
-/// before a read: a program does not open from another computer.
+/// The class of a file of the remote engine of the window, by its name, its
+/// first bytes and its execute bit, for the menu of a terminal link before a
+/// download: a program does not open from another computer.
 #[tauri::command]
-pub(crate) fn remote_file_class(name: String) -> remote_copies::classify::Class {
-    remote_copies::classify::classify_name(&name)
+pub(crate) async fn remote_file_class(
+    window: tauri::Window,
+    views: State<'_, Workbenches>,
+    copies: State<'_, RemoteCopies>,
+    entry: Target,
+) -> Result<Class, EngineError> {
+    let router = views.router(window.label())?;
+    Ok(copies.probe(&router, &copy_source(entry)).await?.class)
 }
 
-/// The parts of a remote file, through the engine of the window.
-struct EngineReader {
-    router: Arc<EngineRouter>,
-    source: Source,
-}
-
-impl RangeReader for EngineReader {
-    async fn read(
-        &self,
-        offset: u64,
-        length: u32,
-        revision: Option<String>,
-    ) -> Result<FileRange, EngineError> {
-        let request = match &self.source {
-            Source::Entry { worktree, path } => Request::ReadRange(ReadRange {
-                worktree: worktree.clone(),
-                path: path.clone(),
-                offset,
-                length,
-                revision,
-            }),
-            Source::Loose { token } => Request::ReadLoose(ReadLoose {
-                token: token.clone(),
-                offset,
-                length,
-                revision,
-            }),
-        };
-        let value = self.router.request(request).await?;
-        serde_json::from_value(value)
-            .map_err(|err| failed(format!("The engine answered no part of a file: {err}.")))
+fn copy_source(entry: Target) -> CopySource {
+    match entry {
+        Target::Entry(entry) => CopySource::Entry {
+            worktree: entry.worktree,
+            path: entry.path,
+        },
+        Target::Loose(loose) => CopySource::Loose { token: loose.token },
     }
 }
 

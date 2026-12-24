@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { Location } from '../src/shared/api'
+import type {
+  ExternalTarget,
+  Location,
+  RemoteFileClass,
+} from '../src/shared/api'
 import type { DirectoryItem } from '../src/pages/workbench/model/explorer'
 import {
   linkMenu,
@@ -345,13 +349,18 @@ describe('the menu of a file link', () => {
   })
 
   it('asks the app core whether a link of another computer is a program', async () => {
-    const classify = vi.fn((name: string) =>
-      Promise.resolve(name.endsWith('.exe') ? 'executable' : 'other'),
-    ) as (name: string) => Promise<'executable' | 'macroOffice' | 'other'>
+    // The app core reads the name and the first bytes of the file.
+    const classify = vi.fn((target: ExternalTarget) =>
+      Promise.resolve(
+        'token' in target && target.token.endsWith('.exe')
+          ? 'executable'
+          : 'other',
+      ),
+    ) as (target: ExternalTarget) => Promise<RemoteFileClass>
     const locate = (path: string) =>
       Promise.resolve<Location>({
         kind: 'loose',
-        token: 't1',
+        token: path,
         name: path.split('/').pop() ?? '',
       })
     const host = {

@@ -289,8 +289,6 @@ mod tests {
                     data: base64::engine::general_purpose::STANDARD.encode(bytes),
                     size,
                     revision: "r1".to_owned(),
-                    executable: None,
-                    name: None,
                 })
             })
         }

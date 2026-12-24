@@ -1,5 +1,6 @@
 import { createContext } from 'react'
 import type {
+  ExternalTarget,
   RemoteFileClass,
   TerminalSession,
   WindowControls,
@@ -229,7 +230,7 @@ export interface WorkbenchPageProps {
    */
   onOpenExternalEntry?: OpenExternalEntry
   /** The class of a file of another computer, for the menu of a link. */
-  onRemoteFileClass?: (name: string) => Promise<RemoteFileClass>
+  onRemoteFileClass?: (target: ExternalTarget) => Promise<RemoteFileClass>
   /** Ends a terminal session, as the close of a terminal window does. */
   onKillTerminal?: (sessionId: string) => void | Promise<void>
   onOpenProject?: (project: WelcomeProject) => void

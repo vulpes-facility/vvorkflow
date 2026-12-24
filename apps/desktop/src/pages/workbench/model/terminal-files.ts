@@ -118,10 +118,11 @@ export interface TerminalFileHost {
   /** Whether the engine runs on another computer. */
   remote?: boolean
   /**
-   * The class of a file of another computer by its name. A host with none
-   * counts each such file as a program, which does not open here.
+   * The class of a file of another computer, by its name, its first bytes
+   * and its execute bit. A host with none, and a class that the host cannot
+   * tell, count as a program, which does not open here.
    */
-  classify?: (name: string) => Promise<RemoteFileClass>
+  classify?: (target: ExternalTarget) => Promise<RemoteFileClass>
   /** The system of this computer, which names the actions. */
   platform: Platform
 }
@@ -184,10 +185,10 @@ async function located(
  */
 async function isRemoteProgram(
   host: TerminalFileHost,
-  name: string,
+  target: ExternalTarget,
 ): Promise<boolean> {
   if (!host.remote) return false
-  const found = await host.classify?.(name).catch(() => undefined)
+  const found = await host.classify?.(target).catch(() => undefined)
   return found !== 'other' && found !== 'macroOffice'
 }
 
@@ -231,7 +232,7 @@ export function linkMenu(
 /** What a path that a terminal names leads to. */
 type Resolved =
   | { kind: 'entry'; worktree: string; path: string; entry: 'file' | 'folder' }
-  | { kind: 'loose'; token: string; name: string }
+  | { kind: 'loose'; token: string }
   | { kind: 'none'; reason: string }
 
 /** Whether a path names a share of another computer, which a lookup can wait for. */
@@ -256,7 +257,7 @@ async function resolve(
         entry: location.entry,
       }
     if (location?.kind === 'loose')
-      return { kind: 'loose', token: location.token, name: location.name }
+      return { kind: 'loose', token: location.token }
     return {
       kind: 'none',
       reason: `${shown} does not exist on the engine computer, or the engine does not share it.`,
@@ -312,7 +313,10 @@ export function terminalFileLinks(host: TerminalFileHost): FileLinkActions {
             { worktree: found.worktree, path: found.path },
             host,
             found.entry === 'file' &&
-              (await isRemoteProgram(host, found.path.split('/').pop() ?? '')),
+              (await isRemoteProgram(host, {
+                worktree: found.worktree,
+                path: found.path,
+              })),
           ),
         }
       if (found.kind === 'loose')
@@ -321,7 +325,7 @@ export function terminalFileLinks(host: TerminalFileHost): FileLinkActions {
             'file',
             { token: found.token },
             host,
-            await isRemoteProgram(host, found.name),
+            await isRemoteProgram(host, { token: found.token }),
           ),
         }
       return undefined

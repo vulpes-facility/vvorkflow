@@ -4,44 +4,44 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 /// A remote file in memory, in place of an engine.
 struct Remote {
     file: Mutex<RemoteFile>,
-    /// The reads of parts with bytes, after the probe of each attempt.
-    parts: AtomicUsize,
+    /// The reads with no revision: the probe of each attempt.
     probes: AtomicUsize,
-    /// What a read of a part with bytes does first.
+    /// The reads of the parts of a download, with the revision of the probe.
+    parts: AtomicUsize,
+    /// What a read of a part of a download does first.
     on_part: Box<dyn Fn(&mut RemoteFile) + Send + Sync>,
-    /// A read of a part with bytes never ends.
+    /// A read of a part of a download never ends.
     hangs: bool,
 }
 
 #[derive(Clone)]
 struct RemoteFile {
+    name: String,
     bytes: Vec<u8>,
     revision: String,
     executable: Option<bool>,
-    /// The name that `file.readLoose` gives.
-    name: Option<String>,
+    generation: String,
 }
 
 impl Remote {
-    fn new(bytes: &[u8]) -> Self {
+    fn new(name: &str, bytes: &[u8]) -> Self {
         Remote {
             file: Mutex::new(RemoteFile {
+                name: name.to_owned(),
                 bytes: bytes.to_vec(),
                 revision: "r1".to_owned(),
                 executable: Some(false),
-                name: None,
+                generation: "g1".to_owned(),
             }),
-            parts: AtomicUsize::new(0),
             probes: AtomicUsize::new(0),
+            parts: AtomicUsize::new(0),
             on_part: Box::new(|_| {}),
             hangs: false,
         }
     }
 
-    fn change(&self, bytes: &[u8], revision: &str) {
-        let mut file = self.file.lock().unwrap();
-        file.bytes = bytes.to_vec();
-        file.revision = revision.to_owned();
+    fn file(&self) -> MutexGuard<'_, RemoteFile> {
+        self.file.lock().unwrap()
     }
 }
 
@@ -51,11 +51,12 @@ impl RangeReader for Remote {
         offset: u64,
         length: u32,
         revision: Option<String>,
-    ) -> impl Future<Output = Result<FileRange, EngineError>> + Send {
-        let hangs = self.hangs && length > 0;
+    ) -> impl Future<Output = Result<CopyRange, EngineError>> + Send {
+        let download = revision.is_some();
+        let hangs = self.hangs && download;
         let answer = {
-            let mut file = self.file.lock().unwrap();
-            if length > 0 {
+            let mut file = self.file();
+            if download {
                 self.parts.fetch_add(1, Ordering::SeqCst);
                 (self.on_part)(&mut file);
             } else {
@@ -66,12 +67,13 @@ impl RangeReader for Remote {
             } else {
                 let start = (offset as usize).min(file.bytes.len());
                 let end = (start + length as usize).min(file.bytes.len());
-                Ok(FileRange {
+                Ok(CopyRange {
                     data: base64::engine::general_purpose::STANDARD.encode(&file.bytes[start..end]),
                     size: file.bytes.len() as u64,
                     revision: file.revision.clone(),
-                    executable: file.executable,
                     name: file.name.clone(),
+                    executable: file.executable,
+                    generation: file.generation.clone(),
                 })
             }
         };
@@ -81,6 +83,20 @@ impl RangeReader for Remote {
             }
             answer
         }
+    }
+}
+
+/// An engine that refuses each read, as after a revocation.
+struct Refusing;
+
+impl RangeReader for Refusing {
+    fn read(
+        &self,
+        _offset: u64,
+        _length: u32,
+        _revision: Option<String>,
+    ) -> impl Future<Output = Result<CopyRange, EngineError>> + Send {
+        std::future::ready(Err(refused(ErrorCode::PermissionDenied, "revoked")))
     }
 }
 
@@ -101,18 +117,15 @@ impl Clock for FakeClock {
 #[derive(Default)]
 struct Marks {
     fails: AtomicBool,
-    marked: Mutex<Vec<(PathBuf, String)>>,
+    marked: Mutex<Vec<PathBuf>>,
 }
 
 impl Provenance for Marks {
-    fn mark(&self, file: &Path, source: &str) -> Result<(), String> {
+    fn mark(&self, file: &Path) -> Result<(), String> {
         if self.fails.load(Ordering::SeqCst) {
             return Err("no mark".to_owned());
         }
-        self.marked
-            .lock()
-            .unwrap()
-            .push((file.to_owned(), source.to_owned()));
+        self.marked.lock().unwrap().push(file.to_owned());
         Ok(())
     }
 }
@@ -144,8 +157,7 @@ fn entry(path: &str) -> Wanted {
     Wanted {
         device: "peer:one".to_owned(),
         workspace: "/work/app.code-workspace".to_owned(),
-        engine: "build-box".to_owned(),
-        source: Source::Entry {
+        source: CopySource::Entry {
             worktree: "/work/app".to_owned(),
             path: path.to_owned(),
         },
@@ -181,19 +193,21 @@ const LIMITS: Limits = Limits {
 
 #[tokio::test]
 async fn a_copy_keeps_its_name_and_its_mark_in_a_private_folder() {
-    let place = setup(Limits::DEFAULT);
-    let remote = Remote::new(b"%PDF-1.7 report");
-    let file = place
+    let setup = setup(Limits::DEFAULT);
+    let remote = Remote::new("Q1: plan.pdf", b"%PDF-1.7 report");
+    let copied = setup
         .copies
-        .prepare(&entry("docs/Q1: plan.pdf"), &remote)
+        .copy_with(&entry("docs/Q1: plan.pdf"), &remote)
         .await
         .unwrap();
+    let file = copied.path;
+    assert_eq!(copied.mime, "application/pdf");
     assert_eq!(file.file_name().unwrap(), "Q1_ plan.pdf");
     assert_eq!(std::fs::read(&file).unwrap(), b"%PDF-1.7 report");
-    assert!(file.starts_with(&place.folder));
+    assert!(file.starts_with(&setup.folder));
     assert_eq!(
-        *place.marks.marked.lock().unwrap(),
-        [(file.clone(), "build-box".to_owned())]
+        setup.marks.marked.lock().unwrap().as_slice(),
+        std::slice::from_ref(&file)
     );
     #[cfg(unix)]
     {
@@ -203,36 +217,60 @@ async fn a_copy_keeps_its_name_and_its_mark_in_a_private_folder() {
         assert_eq!(mode(file.parent().unwrap()), 0o700);
         assert_eq!(mode(file.parent().unwrap().parent().unwrap()), 0o700);
     }
-    assert_eq!(reserved(&place.copies), 0);
+    assert_eq!(reserved(&setup.copies), 0);
 }
 
 #[tokio::test]
-async fn a_loose_file_gets_its_name_from_the_engine() {
-    let place = setup(Limits::DEFAULT);
-    let remote = Remote::new(b"# Notes");
-    remote.file.lock().unwrap().name = Some("notes.md".to_owned());
-    let wanted = Wanted {
-        source: Source::Loose {
-            token: "t1".to_owned(),
+async fn a_probe_tells_the_reason_before_a_download() {
+    let setup = setup(LIMITS);
+    let probe = |name: &str, bytes: &[u8]| {
+        let remote = Remote::new(name, bytes);
+        let copies = &setup.copies;
+        async move { copies.probe_with(&remote).await.unwrap() }
+    };
+    let plain = probe("notes.md", b"# Notes").await;
+    assert_eq!((plain.class, plain.refusal), (Class::Other, None));
+    let program = probe("photo.jpg", b"MZ\x90\x00").await;
+    assert_eq!(program.class, Class::Executable);
+    assert_eq!(program.refusal.unwrap().message, format!("{PROGRAMS}."));
+    let renamed = probe("report.p df", b"plain").await.refusal.unwrap();
+    assert_eq!(renamed.code, ErrorCode::InvalidArgument);
+    let large = probe("large.txt", &[b'a'; 17]).await.refusal.unwrap();
+    assert_eq!(large.code, ErrorCode::TooLarge);
+    let macros = probe("budget.xlsm", b"PK\x03\x04").await;
+    assert_eq!((macros.class, macros.refusal), (Class::MacroOffice, None));
+    assert!(files(&setup.folder).is_empty());
+}
+
+#[tokio::test]
+async fn a_loose_file_is_its_name_and_its_revision() {
+    let setup = setup(Limits::DEFAULT);
+    let remote = Remote::new("notes.md", b"# Notes");
+    let loose = |token: &str| Wanted {
+        source: CopySource::Loose {
+            token: token.to_owned(),
         },
         ..entry("unused")
     };
-    let file = place.copies.prepare(&wanted, &remote).await.unwrap();
-    assert_eq!(file.file_name().unwrap(), "notes.md");
-    remote.file.lock().unwrap().name = None;
-    let error = place.copies.prepare(&wanted, &remote).await.unwrap_err();
-    assert_eq!(error.code, ErrorCode::FailedPrecondition);
+    let first = setup.copies.copy_with(&loose("t1"), &remote).await.unwrap();
+    assert_eq!(first.path.file_name().unwrap(), "notes.md");
+    // A new token of the same file on the same connection is the same copy.
+    assert_eq!(
+        setup.copies.copy_with(&loose("t2"), &remote).await.unwrap(),
+        first
+    );
+    assert_eq!(remote.parts.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]
 async fn a_program_never_gets_a_copy() {
-    let place = setup(Limits::DEFAULT);
-    // By its original name, before any read of its bytes.
+    let setup = setup(Limits::DEFAULT);
+    // By its original name.
     for name in ["report.pdf.exe", "Setup.MSI", "run.sh", "tool.AppImage"] {
-        let remote = Remote::new(b"plain");
-        let error = place
+        let remote = Remote::new(name, b"plain");
+        let error = setup
             .copies
-            .prepare(&entry(name), &remote)
+            .copy_with(&entry(name), &remote)
             .await
             .unwrap_err();
         assert_eq!(error.code, ErrorCode::PermissionDenied, "{name}");
@@ -246,43 +284,51 @@ async fn a_program_never_gets_a_copy() {
         b"#!/bin/sh\n",
         b"\xCF\xFA\xED\xFE\x07",
     ] {
-        let remote = Remote::new(head);
-        let error = place
+        let remote = Remote::new("photo.jpg", head);
+        let error = setup
             .copies
-            .prepare(&entry("photo.jpg"), &remote)
+            .copy_with(&entry("photo.jpg"), &remote)
             .await
             .unwrap_err();
         assert_eq!(error.code, ErrorCode::PermissionDenied, "{head:?}");
+        assert_eq!(remote.parts.load(Ordering::SeqCst), 0, "{head:?}");
     }
     // By the execute bit of Unix.
-    let remote = Remote::new(b"# Notes");
-    remote.file.lock().unwrap().executable = Some(true);
-    let error = place
+    let remote = Remote::new("notes.md", b"# Notes");
+    remote.file().executable = Some(true);
+    let error = setup
         .copies
-        .prepare(&entry("notes.md"), &remote)
+        .copy_with(&entry("notes.md"), &remote)
         .await
         .unwrap_err();
     assert_eq!(error.code, ErrorCode::PermissionDenied);
-    assert_eq!(remote.parts.load(Ordering::SeqCst), 0);
-    // An engine that does not tell the bit gives no copy.
-    remote.file.lock().unwrap().executable = None;
-    let error = place
+    // A program after the probe, as the first bytes of a download tell.
+    let mut late = Remote::new("notes.md", b"# Notes");
+    late.on_part = Box::new(|file| file.bytes = b"MZ\x90\x00".to_vec());
+    let error = setup
         .copies
-        .prepare(&entry("notes.md"), &remote)
+        .copy_with(&entry("notes.md"), &late)
         .await
         .unwrap_err();
-    assert_eq!(error.code, ErrorCode::FailedPrecondition);
-    assert!(files(&place.folder).is_empty());
-    assert_eq!(reserved(&place.copies), 0);
+    assert_eq!(error.code, ErrorCode::PermissionDenied);
+    // Windows has no execute bit: the name and the bytes decide.
+    remote.file().executable = None;
+    setup
+        .copies
+        .copy_with(&entry("notes.md"), &remote)
+        .await
+        .unwrap();
+    assert_eq!(files(&setup.folder).len(), 1);
+    assert_eq!(reserved(&setup.copies), 0);
 }
 
 #[tokio::test]
 async fn a_name_whose_extension_would_change_gets_no_copy() {
-    let place = setup(Limits::DEFAULT);
-    let remote = Remote::new(b"plain");
-    let error = place
+    let setup = setup(Limits::DEFAULT);
+    let remote = Remote::new("report.p df", b"plain");
+    let error = setup
         .copies
-        .prepare(&entry("report.p df"), &remote)
+        .copy_with(&entry("report.p df"), &remote)
         .await
         .unwrap_err();
     assert_eq!(error.code, ErrorCode::InvalidArgument);
@@ -292,62 +338,85 @@ async fn a_name_whose_extension_would_change_gets_no_copy() {
 
 #[tokio::test]
 async fn the_limits_hold_and_the_least_recent_copy_goes_first() {
-    let place = setup(LIMITS);
-    let large = Remote::new(&[b'a'; 17]);
-    let error = place
+    let setup = setup(LIMITS);
+    let large = Remote::new("large.txt", &[b'a'; 17]);
+    let error = setup
         .copies
-        .prepare(&entry("large.txt"), &large)
+        .copy_with(&entry("large.txt"), &large)
         .await
         .unwrap_err();
     assert_eq!(error.code, ErrorCode::TooLarge);
     assert_eq!(large.parts.load(Ordering::SeqCst), 0);
 
     let (a, b, c) = (
-        Remote::new(&[b'a'; 16]),
-        Remote::new(&[b'b'; 16]),
-        Remote::new(&[b'c'; 16]),
+        Remote::new("a.txt", &[b'a'; 16]),
+        Remote::new("b.txt", &[b'b'; 16]),
+        Remote::new("c.txt", &[b'c'; 16]),
     );
-    let first = place.copies.prepare(&entry("a.txt"), &a).await.unwrap();
-    place.clock.pass(Duration::from_secs(1));
-    let second = place.copies.prepare(&entry("b.txt"), &b).await.unwrap();
-    place.clock.pass(Duration::from_secs(1));
+    let first = setup
+        .copies
+        .copy_with(&entry("a.txt"), &a)
+        .await
+        .unwrap()
+        .path;
+    setup.clock.pass(Duration::from_secs(1));
+    let second = setup
+        .copies
+        .copy_with(&entry("b.txt"), &b)
+        .await
+        .unwrap()
+        .path;
+    setup.clock.pass(Duration::from_secs(1));
     // A launch uses a copy again, so `b.txt` is now the least recent.
     assert_eq!(
-        place.copies.prepare(&entry("a.txt"), &a).await.unwrap(),
+        setup
+            .copies
+            .copy_with(&entry("a.txt"), &a)
+            .await
+            .unwrap()
+            .path,
         first
     );
-    let third = place.copies.prepare(&entry("c.txt"), &c).await.unwrap();
+    let third = setup
+        .copies
+        .copy_with(&entry("c.txt"), &c)
+        .await
+        .unwrap()
+        .path;
     assert!(first.exists() && third.exists());
     assert!(!second.exists());
-    assert_eq!(files(&place.folder).len(), 2);
-    assert_eq!(reserved(&place.copies), 0);
+    assert_eq!(files(&setup.folder).len(), 2);
+    assert_eq!(reserved(&setup.copies), 0);
 }
 
 #[tokio::test]
 async fn a_copy_expires_after_its_time() {
-    let place = setup(LIMITS);
-    let remote = Remote::new(b"one");
-    let first = place
+    let setup = setup(LIMITS);
+    let remote = Remote::new("a.txt", b"one");
+    let first = setup
         .copies
-        .prepare(&entry("a.txt"), &remote)
+        .copy_with(&entry("a.txt"), &remote)
         .await
-        .unwrap();
-    place.clock.pass(LIMITS.expiry - Duration::from_secs(1));
+        .unwrap()
+        .path;
+    setup.clock.pass(LIMITS.expiry - Duration::from_secs(1));
     assert_eq!(
-        place
+        setup
             .copies
-            .prepare(&entry("a.txt"), &remote)
+            .copy_with(&entry("a.txt"), &remote)
             .await
-            .unwrap(),
+            .unwrap()
+            .path,
         first
     );
     assert_eq!(remote.parts.load(Ordering::SeqCst), 1);
-    place.clock.pass(Duration::from_secs(1));
-    let second = place
+    setup.clock.pass(Duration::from_secs(1));
+    let second = setup
         .copies
-        .prepare(&entry("a.txt"), &remote)
+        .copy_with(&entry("a.txt"), &remote)
         .await
-        .unwrap();
+        .unwrap()
+        .path;
     assert_ne!(second, first);
     assert!(!first.exists());
     assert_eq!(remote.parts.load(Ordering::SeqCst), 2);
@@ -355,58 +424,58 @@ async fn a_copy_expires_after_its_time() {
 
 #[tokio::test]
 async fn each_launch_checks_the_copy_again() {
-    let place = setup(Limits::DEFAULT);
-    let remote = Remote::new(b"one");
+    let setup = setup(Limits::DEFAULT);
+    let remote = Remote::new("a.txt", b"one");
     let wanted = entry("a.txt");
-    let first = place.copies.prepare(&wanted, &remote).await.unwrap();
+    let copy = || setup.copies.copy_with(&wanted, &remote);
+    let first = copy().await.unwrap().path;
     // A launch of the same copy probes the remote file again.
-    assert_eq!(place.copies.prepare(&wanted, &remote).await.unwrap(), first);
+    assert_eq!(copy().await.unwrap().path, first);
     assert_eq!(remote.probes.load(Ordering::SeqCst), 2);
     assert_eq!(remote.parts.load(Ordering::SeqCst), 1);
 
     // A remote file with another revision is another file.
-    remote.change(b"two", "r2");
-    let second = place.copies.prepare(&wanted, &remote).await.unwrap();
+    {
+        let mut file = remote.file();
+        file.bytes = b"two".to_vec();
+        file.revision = "r2".to_owned();
+    }
+    let second = copy().await.unwrap().path;
     assert_ne!(second, first);
     assert_eq!(std::fs::read(&second).unwrap(), b"two");
 
-    // A copy that changed on this computer opens no more.
-    std::fs::write(&second, b"MZ!").unwrap();
-    let third = place.copies.prepare(&wanted, &remote).await.unwrap();
+    // A new connection, as after a change of what the engine shares, uses
+    // no copy of the old one.
+    remote.file().generation = "g2".to_owned();
+    let third = copy().await.unwrap().path;
     assert_ne!(third, second);
-    assert_eq!(std::fs::read(&third).unwrap(), b"two");
+
+    // A copy that changed on this computer opens no more.
+    std::fs::write(&third, b"MZ!").unwrap();
+    let fourth = copy().await.unwrap().path;
+    assert_ne!(fourth, third);
+    assert_eq!(std::fs::read(&fourth).unwrap(), b"two");
 
     // A refusal of the engine, as after a revocation, opens no copy.
-    let refusing = RefusingRemote;
-    let error = place.copies.prepare(&wanted, &refusing).await.unwrap_err();
+    let error = setup
+        .copies
+        .copy_with(&wanted, &Refusing)
+        .await
+        .unwrap_err();
     assert_eq!(error.code, ErrorCode::PermissionDenied);
 
     // After the removal of the engine, no old copy opens.
-    place.copies.forget("peer:one");
-    assert!(!third.exists());
-    let fourth = place.copies.prepare(&wanted, &remote).await.unwrap();
-    assert_ne!(fourth, third);
-    assert_eq!(remote.parts.load(Ordering::SeqCst), 4);
-}
-
-/// An engine that refuses each read.
-struct RefusingRemote;
-
-impl RangeReader for RefusingRemote {
-    fn read(
-        &self,
-        _offset: u64,
-        _length: u32,
-        _revision: Option<String>,
-    ) -> impl Future<Output = Result<FileRange, EngineError>> + Send {
-        std::future::ready(Err(refused(ErrorCode::PermissionDenied, "revoked")))
-    }
+    setup.copies.forget("peer:one");
+    assert!(!fourth.exists());
+    let fifth = copy().await.unwrap().path;
+    assert_ne!(fifth, fourth);
+    assert_eq!(remote.parts.load(Ordering::SeqCst), 5);
 }
 
 #[tokio::test]
 async fn a_file_that_changes_during_the_read_is_read_once_more() {
-    let place = setup(LIMITS);
-    let mut remote = Remote::new(b"one");
+    let setup = setup(LIMITS);
+    let mut remote = Remote::new("a.txt", b"one");
     // The first part finds the next state of the file, with another size.
     remote.on_part = Box::new(|file| {
         if file.revision == "r1" {
@@ -414,73 +483,74 @@ async fn a_file_that_changes_during_the_read_is_read_once_more() {
             file.revision = "r2".to_owned();
         }
     });
-    let file = place
+    let file = setup
         .copies
-        .prepare(&entry("a.txt"), &remote)
+        .copy_with(&entry("a.txt"), &remote)
         .await
-        .unwrap();
+        .unwrap()
+        .path;
     assert_eq!(std::fs::read(&file).unwrap(), b"twelve bytes");
-    assert_eq!(reserved(&place.copies), 0);
-    assert_eq!(files(&place.folder), [file]);
+    assert_eq!(reserved(&setup.copies), 0);
+    assert_eq!(files(&setup.folder), [file]);
 
-    let mut always = Remote::new(b"one");
+    let mut always = Remote::new("b.txt", b"one");
     always.on_part = Box::new(|file| file.revision.push('+'));
-    let error = place
+    let error = setup
         .copies
-        .prepare(&entry("b.txt"), &always)
+        .copy_with(&entry("b.txt"), &always)
         .await
         .unwrap_err();
     assert_eq!(error.code, ErrorCode::Conflict);
     assert_eq!(always.probes.load(Ordering::SeqCst), 2);
-    assert_eq!(reserved(&place.copies), 0);
-    assert_eq!(files(&place.folder).len(), 1);
+    assert_eq!(reserved(&setup.copies), 0);
+    assert_eq!(files(&setup.folder).len(), 1);
 }
 
 #[tokio::test]
 async fn a_failed_mark_blocks_the_launch() {
-    let place = setup(Limits::DEFAULT);
-    place.marks.fails.store(true, Ordering::SeqCst);
-    let remote = Remote::new(b"plain");
-    let error = place
+    let setup = setup(Limits::DEFAULT);
+    setup.marks.fails.store(true, Ordering::SeqCst);
+    let remote = Remote::new("a.docm", b"plain");
+    let error = setup
         .copies
-        .prepare(&entry("a.docm"), &remote)
+        .copy_with(&entry("a.docm"), &remote)
         .await
         .unwrap_err();
     assert_eq!(error.code, ErrorCode::FailedPrecondition);
     assert!(error.message.contains("mark"), "{}", error.message);
-    assert!(files(&place.folder).is_empty());
-    assert!(place.copies.state().copies.is_empty());
-    assert_eq!(reserved(&place.copies), 0);
+    assert!(files(&setup.folder).is_empty());
+    assert!(setup.copies.state().copies.is_empty());
+    assert_eq!(reserved(&setup.copies), 0);
 }
 
 #[tokio::test]
 async fn a_cancelled_download_frees_its_place_and_its_folder() {
-    let place = setup(Limits::DEFAULT);
-    let mut remote = Remote::new(b"plain");
+    let setup = setup(Limits::DEFAULT);
+    let mut remote = Remote::new("a.txt", b"plain");
     remote.hangs = true;
     let wanted = entry("a.txt");
     let cancelled = tokio::time::timeout(
         Duration::from_millis(50),
-        place.copies.prepare(&wanted, &remote),
+        setup.copies.copy_with(&wanted, &remote),
     )
     .await;
     assert!(cancelled.is_err());
-    assert_eq!(reserved(&place.copies), 0);
-    assert!(files(&place.folder).is_empty());
+    assert_eq!(reserved(&setup.copies), 0);
+    assert!(files(&setup.folder).is_empty());
 }
 
 #[tokio::test]
 async fn a_removal_during_the_download_keeps_no_copy() {
-    let place = Arc::new(setup(Limits::DEFAULT));
-    let mut remote = Remote::new(b"plain");
-    let removing = Arc::clone(&place);
+    let setup = Arc::new(setup(Limits::DEFAULT));
+    let mut remote = Remote::new("a.txt", b"plain");
+    let removing = Arc::clone(&setup);
     remote.on_part = Box::new(move |_| removing.copies.forget("peer:one"));
-    let error = place
+    let error = setup
         .copies
-        .prepare(&entry("a.txt"), &remote)
+        .copy_with(&entry("a.txt"), &remote)
         .await
         .unwrap_err();
     assert_eq!(error.code, ErrorCode::FailedPrecondition);
-    assert!(files(&place.folder).is_empty());
-    assert_eq!(reserved(&place.copies), 0);
+    assert!(files(&setup.folder).is_empty());
+    assert_eq!(reserved(&setup.copies), 0);
 }

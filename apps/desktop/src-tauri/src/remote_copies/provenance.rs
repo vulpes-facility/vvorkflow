@@ -6,11 +6,13 @@
 use std::path::Path;
 use std::sync::Arc;
 
+#[cfg(target_os = "macos")]
+pub(crate) mod macos;
+
 /// Marks a copy of a remote file as a file from another computer.
 pub(crate) trait Provenance: Send + Sync {
-    /// Marks `file`, a copy of a file of the engine that `source` names.
-    /// An error blocks the launch.
-    fn mark(&self, file: &Path, source: &str) -> Result<(), String>;
+    /// Marks `file`, a copy of a remote file. An error blocks the launch.
+    fn mark(&self, file: &Path) -> Result<(), String>;
 }
 
 /// The mark of this system.
@@ -28,13 +30,13 @@ pub(crate) fn system() -> Arc<dyn Provenance> {
 /// scanner. The source is `about:internet`, which maps to the Internet zone
 /// in every configuration: an engine has no HTTP or HTTPS URL, and a name
 /// with no dot, as the name of an engine often is, maps to the Local
-/// intranet zone. So the mark does not hold the name of the engine.
+/// intranet zone.
 #[cfg(windows)]
 struct AttachmentServices;
 
 #[cfg(windows)]
 impl Provenance for AttachmentServices {
-    fn mark(&self, file: &Path, _source: &str) -> Result<(), String> {
+    fn mark(&self, file: &Path) -> Result<(), String> {
         use windows::Win32::System::Com::{
             CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
             CoCreateInstance, CoInitializeEx, CoUninitialize,
@@ -72,16 +74,15 @@ impl Provenance for AttachmentServices {
     }
 }
 
-/// The quarantine of macOS (`NSURLQuarantinePropertiesKey`), which a later
-/// change writes. Until then each copy fails to get its mark, so no copy
-/// opens on macOS.
+/// The quarantine of macOS (`NSURLQuarantinePropertiesKey`), in
+/// [`macos::mark`].
 #[cfg(target_os = "macos")]
 struct Quarantine;
 
 #[cfg(target_os = "macos")]
 impl Provenance for Quarantine {
-    fn mark(&self, _file: &Path, _source: &str) -> Result<(), String> {
-        Err("This build cannot put the quarantine on a copy yet.".to_owned())
+    fn mark(&self, file: &Path) -> Result<(), String> {
+        macos::mark(file)
     }
 }
 
@@ -91,7 +92,7 @@ struct NoMark;
 
 #[cfg(not(any(windows, target_os = "macos")))]
 impl Provenance for NoMark {
-    fn mark(&self, _file: &Path, _source: &str) -> Result<(), String> {
+    fn mark(&self, _file: &Path) -> Result<(), String> {
         Ok(())
     }
 }
@@ -105,7 +106,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let file = temp.path().join("notes.txt");
         std::fs::write(&file, b"notes").unwrap();
-        system().mark(&file, "build-box").unwrap();
+        system().mark(&file).unwrap();
         let zone = std::fs::read_to_string(temp.path().join("notes.txt:Zone.Identifier")).unwrap();
         assert!(zone.contains("ZoneId=3"), "{zone}");
     }

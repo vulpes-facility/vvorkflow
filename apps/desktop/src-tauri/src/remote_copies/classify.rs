@@ -111,8 +111,8 @@ pub(crate) fn extension(name: &str) -> Option<&str> {
     (!stem.trim_start_matches('.').is_empty()).then_some(extension)
 }
 
-/// The class of a name alone, for the menus before a read.
-pub(crate) fn classify_name(name: &str) -> Class {
+/// The class of a name alone.
+fn classify_name(name: &str) -> Class {
     match extension(name).map(str::to_ascii_lowercase) {
         Some(extension) if EXECUTABLE.contains(&extension.as_str()) => Class::Executable,
         Some(extension) if MACRO_OFFICE.contains(&extension.as_str()) => Class::MacroOffice,
@@ -149,12 +149,13 @@ fn program_bytes(head: &[u8]) -> bool {
 }
 
 /// The class of a remote file by its original name, before any change of
-/// it, its first bytes, the execute bit that its engine reports (none when
-/// the engine does not tell, which counts as set), and whether it is a
-/// folder.
+/// it, its first bytes, the execute bit of Unix that its engine reports, and
+/// whether it is a folder. The desktop menu and the Android sheet call it
+/// before a download, also with the name alone; the copy calls it again with
+/// what it read. No bit, as on Windows, or no known bit sets nothing.
 pub(crate) fn classify(name: &str, head: &[u8], executable: Option<bool>, folder: bool) -> Class {
     let by_name = classify_name(name);
-    if folder || executable != Some(false) || by_name == Class::Executable || program_bytes(head) {
+    if folder || executable == Some(true) || by_name == Class::Executable || program_bytes(head) {
         return Class::Executable;
     }
     by_name
@@ -223,15 +224,13 @@ mod tests {
     }
 
     #[test]
-    fn an_execute_bit_a_folder_or_an_unknown_bit_is_a_program() {
+    fn an_execute_bit_or_a_folder_is_a_program() {
         assert_eq!(
             classify("notes.md", b"# Notes", Some(true), false),
             Class::Executable
         );
-        assert_eq!(
-            classify("notes.md", b"# Notes", None, false),
-            Class::Executable
-        );
+        // Windows has no execute bit.
+        assert_eq!(classify("notes.md", b"# Notes", None, false), Class::Other);
         assert_eq!(classify("notes", b"", Some(false), true), Class::Executable);
         assert_eq!(
             classify("notes.md", b"# Notes", Some(false), false),

@@ -26,8 +26,9 @@ serde = { version = "1.0", features = ["derive"] }
 tauri = { version = "2.13.0", features = ["unstable"] }
 vvorkflow-protocol = { version = "0.1.0", path = "../../../crates/vvorkflow-protocol" }
 vvorkflow-server = { version = "0.1.0", path = "../../../crates/vvorkflow-server", default-features = false }
-tokio = { version = "1.54.1", features = ["time", "sync", "macros"] }
+tokio = { version = "1.54.1", features = ["time", "sync", "macros", "rt"] }
 tempfile = "3.27.0"
+base64 = "0.23.1"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
 semver = { version = "1.0.28", features = ["serde"] }
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
@@ -47,7 +48,6 @@ tauri-plugin-dialog = "2"
 keyring = "4.2.0"
 tauri-plugin-updater = "2"
 tauri-plugin-log = "2"
-base64 = "0.23.1"
 getrandom = "0.3.4"
 log = "0.4"
 

@@ -415,9 +415,14 @@ const remoteFileClassSchema = z.enum(['executable', 'macroOffice', 'other'])
  */
 export type RemoteFileClass = z.infer<typeof remoteFileClassSchema>
 
-/** The class of a file of another computer, by its name, from the app core. */
-export function remoteFileClass(name: string): Promise<RemoteFileClass> {
-  return command('remote_file_class', { name }, remoteFileClassSchema)
+/**
+ * The class of a file of the remote engine of the window, by its name, its
+ * first bytes and its execute bit, from the app core.
+ */
+export function remoteFileClass(
+  target: ExternalTarget,
+): Promise<RemoteFileClass> {
+  return command('remote_file_class', { entry: target }, remoteFileClassSchema)
 }
 
 /** Read only the public certificate. Create the identity on first use. */
