@@ -865,7 +865,8 @@ pub fn run() {
             install_update,
             quit_app,
             cancel_quit,
-            about::about_app
+            about::about_app,
+            crate::notices::third_party_notices
         ])
         // The images, videos, and sounds of the worktrees, off the thread of
         // the web UI (`docs/architecture.md`, "Files", "Ranges").

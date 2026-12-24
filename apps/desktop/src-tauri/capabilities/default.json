@@ -65,6 +65,7 @@
     "allow-browser-close",
     "allow-check-update",
     "allow-about-app",
+    "allow-third-party-notices",
     "allow-install-update",
     "allow-quit-app",
     "allow-cancel-quit",

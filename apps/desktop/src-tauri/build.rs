@@ -174,6 +174,7 @@ fn main() {
             "quit_app",
             "cancel_quit",
             "about_app",
+            "third_party_notices",
         ]),
     ))
     .expect("the Tauri build step runs");

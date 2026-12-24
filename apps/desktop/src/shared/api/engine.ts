@@ -318,6 +318,15 @@ export function aboutApp(): Promise<AppAbout> {
 }
 
 /**
+ * The third-party notices of this build, which the app core reads from its
+ * bundle with no network, or `null` for a build without them, such as a
+ * development build.
+ */
+export function thirdPartyNotices(): Promise<string | null> {
+  return command('third_party_notices', {}, z.string().nullable())
+}
+
+/**
  * The version of an update of the app, or `null`: also for an app with no
  * public key of its updates.
  */
