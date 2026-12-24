@@ -321,6 +321,49 @@ test('reattaching keeps the terminal grid, drops offline input and allows a real
     .toBeLessThan(initial.rows)
 })
 
+test.describe('Touch input', () => {
+  test.use({ hasTouch: true })
+  test('Retry over an open terminal receives the tap and restores the session', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto(files)
+    await page.getByRole('button', { name: 'Terminal', exact: true }).click()
+    await page.getByRole('button', { name: /\/atlas-api$/ }).click()
+    const screen = page.locator('.xterm-screen')
+    await expect(screen).toBeVisible()
+    await expect
+      .poll(() => page.evaluate(() => window.phoneLink!.attachments))
+      .toBe(1)
+    await page.evaluate(() => {
+      window.phoneLink!.refused = true
+      window.phoneLink!.close()
+    })
+    const failure = page.getByRole('alert')
+    await expect(failure).toContainText('Access denied.')
+    await expect(screen).toBeVisible()
+    const attachments = await page.evaluate(() => window.phoneLink!.attachments)
+    await page.evaluate(() => {
+      window.phoneLink!.refused = false
+    })
+    const retry = failure.getByRole('button', { name: 'Retry' })
+    const box = (await retry.boundingBox())!
+    const tap = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+    // Put the xterm input cell directly under the center of Retry. Keep the
+    // real stacking order and send a single touch at that point.
+    await page.locator('.xterm-helper-textarea').evaluate((cell, point) => {
+      const rect = cell.getBoundingClientRect()
+      cell.style.transform = `translate(${point.x - rect.x - rect.width / 2}px, ${point.y - rect.y - rect.height / 2}px)`
+    }, tap)
+    await page.touchscreen.tap(tap.x, tap.y)
+    await expect(failure).toHaveCount(0)
+    await expect
+      .poll(() => page.evaluate(() => window.phoneLink!.attachments))
+      .toBeGreaterThan(attachments)
+    await expect(screen).toBeVisible()
+  })
+})
+
 test('a workspace failure scrolls above navigation and Retry keeps the first row in place', async ({
   page,
 }) => {
