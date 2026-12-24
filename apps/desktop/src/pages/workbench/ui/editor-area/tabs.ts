@@ -68,7 +68,7 @@ export function openFile(
   const open = findFilePanel(api, kind, worktree, path)
   if (open) {
     if (open.params?.inPlace)
-      open.api.updateParameters({ kind: 'file', inPlace: undefined })
+      setMarkdownView(open, path, { kind: 'file', inPlace: undefined })
     if (reveal) open.api.updateParameters({ reveal })
     if (!options.preview) keepTab(open)
     return showTab(open)
@@ -130,11 +130,11 @@ export function openForAgent(api: DockviewApi, open: IdeOpen) {
           at: Date.now(),
         }
   const panel = findFilePanel(api, kind, worktree, path)
-  if (panel && reveal)
-    panel.api.updateParameters({
-      reveal,
-      ...(panel.params?.inPlace && { kind: 'file', inPlace: undefined }),
-    })
+  if (panel && reveal) {
+    if (panel.params?.inPlace)
+      setMarkdownView(panel, path, { kind: 'file', inPlace: undefined })
+    panel.api.updateParameters({ reveal })
+  }
   return panel ?? addFile(api, kind, worktree, path, { reveal, inactive: true })
 }
 
@@ -470,6 +470,27 @@ export function findFilePanel(
   )
 }
 
+function fileTitle(
+  kind: 'file' | 'diff' | 'preview',
+  path: string,
+  readOnly = false,
+) {
+  const name = path.split(readOnly ? /[/\\]/ : '/').at(-1) ?? path
+  if (kind === 'diff') return `${name} (changes)`
+  if (kind === 'preview') return `${name} (preview)`
+  return readOnly ? `${name} (read-only)` : name
+}
+
+/** The title follows the visible view, even when the panel keeps its id. */
+function setMarkdownView(
+  panel: IDockviewPanel,
+  path: string,
+  view: { kind: 'file' | 'preview'; inPlace: true | undefined },
+) {
+  panel.api.updateParameters(view)
+  panel.api.setTitle(fileTitle(view.kind, path))
+}
+
 /** Apply the tab model to the active Markdown panel without moving it. */
 export function toggleMarkdown(
   api: DockviewApi,
@@ -486,7 +507,7 @@ export function toggleMarkdown(
     guard.release(panel, 'preview-hidden')
     return
   }
-  panel.api.updateParameters(action)
+  setMarkdownView(panel, tab.path, action)
   focusTab(panel)
 }
 
@@ -497,6 +518,12 @@ export function showPreview(
   split = false,
 ) {
   const source = findFilePanel(api, 'file', worktree, path)
+  // An in-place preview has a file id, including in another editor group.
+  const id = filePanelId('file', worktree, path)
+  const inPlace = source?.params?.inPlace
+    ? source
+    : api.panels.find((panel) => panel.params?.inPlace && isPaneOf(panel, id))
+  if (inPlace) return showTab(inPlace)
   const preview = findFilePanel(api, 'preview', worktree, path)
   if (preview && split && source && source.group === preview.group)
     preview.api.moveTo({ group: source.group, position: 'right' })
@@ -545,7 +572,6 @@ function addFile(
     wordWrap,
   }: FileTabOptions = {},
 ): IDockviewPanel {
-  const name = path.split(worktree === undefined ? /[/\\]/ : '/').at(-1) ?? path
   const component = paneKind({ kind, inPlace })
   const params: EditorTabParams = {
     kind,
@@ -563,14 +589,7 @@ function addFile(
   return api.addPanel({
     id: paneId(api, filePanelId(component, worktree, path)),
     component,
-    title:
-      kind === 'diff'
-        ? `${name} (changes)`
-        : component === 'preview'
-          ? `${name} (preview)`
-          : worktree === undefined
-            ? `${name} (read-only)`
-            : name,
+    title: fileTitle(kind, path, worktree === undefined),
     params,
     position,
     inactive,
