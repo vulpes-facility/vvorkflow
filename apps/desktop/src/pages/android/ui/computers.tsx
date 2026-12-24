@@ -190,7 +190,7 @@ export function Computers({
               PC address
               <Input
                 required
-                placeholder="100.64.0.2:7879"
+                placeholder="build-box:7879"
                 className="h-12 px-3 text-lg"
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}

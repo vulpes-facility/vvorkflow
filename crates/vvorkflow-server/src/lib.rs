@@ -9,7 +9,10 @@ mod direct;
 mod secret;
 
 pub use client::{EngineClient, STREAM_LIMIT, StreamSink};
-pub use direct::{Device, DirectClient, Pair, Prompt, direct_address, validate_certificate};
+pub use direct::{
+    Device, DirectAddress, DirectClient, Pair, Prompt, direct_address, listen_address,
+    validate_certificate,
+};
 #[cfg(feature = "host")]
 pub mod agent_tools;
 #[cfg(feature = "host")]
