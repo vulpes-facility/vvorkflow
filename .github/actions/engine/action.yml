@@ -1,0 +1,28 @@
+name: Linux engine
+description: Build and test the static server and both Debian packages on a native runner.
+runs:
+  using: composite
+  steps:
+    - name: Select the native target
+      shell: bash
+      run: |
+        case "$(uname -m)" in
+          x86_64) echo "ENGINE_SUFFIX=x64" >> "$GITHUB_ENV" ;;
+          aarch64) echo "ENGINE_SUFFIX=arm64" >> "$GITHUB_ENV" ;;
+          *) exit 1 ;;
+        esac
+        echo "ENGINE_TARGET=$(uname -m)-unknown-linux-musl" >> "$GITHUB_ENV"
+        sudo apt-get update
+        sudo apt-get install -y musl-tools
+        rustup show active-toolchain || rustup toolchain install
+        rustup target add "$(uname -m)-unknown-linux-musl"
+
+    - name: Build and inspect the packages
+      shell: bash
+      run: |
+        arch=$(uname -m)
+        export "CC_${arch}_unknown_linux_musl=musl-gcc"
+        export "CARGO_TARGET_${arch^^}_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc"
+        cargo build --locked --release -p vvorkflow-server --target "$ENGINE_TARGET"
+        python3 -B .github/scripts/engine_packages.py "$arch" "target/$ENGINE_TARGET/release/vvorkflow-server"
+        .github/scripts/check-engine.sh "$ENGINE_SUFFIX"

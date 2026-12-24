@@ -530,6 +530,30 @@ On a home network, check the router's inbound rules, port forwards and IPv6 fire
 
 ### Manage a headless engine on Linux
 
+The [release](https://github.com/vulpes-facility/vvorkflow/releases/latest) can include a standalone server for x64 or ARM64 Linux.\
+Use the server from the same release as the desktop app.
+Set `version` to its release number without the `v`.
+Check the [engine signatures](docs/conventions/release.md#linux-engine-packages) before installation.
+
+- For a user installation, extract `vvorkflow-server_<version>_linux-x64.tar.gz` or `vvorkflow-server_<version>_linux-arm64.tar.gz` in an empty folder.
+  Use its `vvorkflow-server` in the [service steps](#run-the-engine-as-a-user-service) below.
+- For Debian, download both `vvorkflow-server-<version>_<version>_<arch>.deb` and `vvorkflow-server_<version>_<arch>.deb`.
+  Use `amd64` or `arm64`.
+  In the folder of the two files, install both explicitly.
+
+```sh
+arch=$(dpkg --print-architecture)
+sudo apt install "./vvorkflow-server-${version}_${version}_$arch.deb" "./vvorkflow-server_${version}_$arch.deb"
+sudo apt-mark manual "vvorkflow-server-$version"
+```
+
+The metapackage depends on the exact versioned package.
+Keep each earlier package marked as manually installed until its last terminal ends and its unit exits.
+Only then can you remove that earlier package.\
+The packages leave the service stopped on first installation.
+Use the full path `/usr/lib/vvorkflow/<version>/vvorkflow-server` for the commands below.
+The desktop package keeps its own server.
+
 Run the engine as the user who owns the projects.\
 Use the desktop settings path to let the engine manage connections.\
 Keep the same projects root, configuration folder and runtime folder in each shell.\

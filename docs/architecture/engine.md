@@ -185,6 +185,7 @@ Status: done, in `crates/vvorkflow-server/src/local_engines.rs` (`vvorkflow_serv
    Start the new unit and check its executable, socket peer PID against the main PID, lock, primary profile, greeting, managed settings and saved listener.
    Enable the unit only when ready and repeat the checks before disabling the exact previous instance.
    Never stop it as part of the switch.\
+   The [versioned packages](../conventions/release.md#linux-engine-packages) keep the previous executable available until its service exits.\
    If a check fails, inspect both units and the journal.
    The new engine might already own the profile.
    Correct the problem and run `service install` again.

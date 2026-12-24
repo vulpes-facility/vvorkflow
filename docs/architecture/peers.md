@@ -113,6 +113,7 @@ A permission list does not confirm the code.\
 Rejection, end of input, interruption or timeout cancels the review.\
 This check helps prevent accidental approval. A process of the same OS user can already use the local access endpoint.\
 The agent command `vv` MUST refuse `device`, `devices`, `remote`, `pair`, `service` and `--service`.
+Installing the [standalone engine](../conventions/release.md#linux-engine-packages) does not open a listener or change device grants.\
 The [Linux user service](engine.md#linux-user-service) shares the desktop listener settings and keeps both `trusted.json` and `routes.json` on removal.
 
 ### Connection manager
