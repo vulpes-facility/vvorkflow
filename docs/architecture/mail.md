@@ -476,7 +476,8 @@ The history survives a restart, a handover, an update and a reboot within a day.
    An address change or a gap above eight seconds closes a potentially stale connection.\
    If a saved destination has no route and a local run is active, retry after 250 milliseconds.\
    Double the delay after each failure up to 60 seconds. A complete roster resets the delay.\
-   While runs of a lost route to that destination stay present for notices, the next attempt comes at most 10 seconds later, so a link that comes back within the 60 seconds gives no notice.\
+   While runs of a lost route to that destination stay present for notices, the wait after a failed attempt is at most 10 seconds, so a link that comes back within the 60 seconds gives no notice.\
+   The cap applies to the wait, not to the time between the starts of two attempts, because an attempt can take up to 10 seconds before it fails.\
    Each attempt MUST repeat the normal authentication checks.\
    A missing receipt MUST produce an error with the retry key. The engine MUST NOT replay the message on reconnect.\
    When the last local run ends, the outgoing connection closes.\
