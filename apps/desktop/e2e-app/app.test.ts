@@ -1018,6 +1018,70 @@ test(
   },
 )
 
+/** A text of the command of the flood test, in the list of processes. */
+const floodMarker = 'Buffer.alloc(1<<20'
+
+/** The end of a screen, with each long run of `x` as its count. */
+const screenTail = (text: string) =>
+  text
+    .replace(/x{16,}/g, (run) => `[x * ${run.length}]`)
+    .slice(-600)
+    .trim()
+
+/**
+ * The processes that tell where a flood stopped: each engine of the run,
+ * the shells and the consoles that it started, and each process of the
+ * flood command, with its parent and its start time.
+ */
+function floodProcesses(): string {
+  if (process.platform === 'win32') {
+    const engines = engineIds(base)
+    const result = spawnSync(
+      'pwsh',
+      [
+        '-NoProfile',
+        '-Command',
+        `$engines = @(${engines.join(',')}); Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and ($engines -contains $_.ProcessId -or $engines -contains $_.ParentProcessId -or $_.CommandLine -like '*${floodMarker}*') } | ForEach-Object { '{0} < {1} {2} {3:HH:mm:ss} {4}' -f $_.ProcessId, $_.ParentProcessId, $_.Name, $_.CreationDate, $_.CommandLine }`,
+      ],
+      { encoding: 'utf8' },
+    )
+    return `${result.stdout.trim()}${result.stderr.trim()}` || 'none'
+  }
+  const result = spawnSync('ps', ['-eo', 'pid,ppid,etimes,args'], {
+    encoding: 'utf8',
+  })
+  return (
+    result.stdout
+      .split('\n')
+      .filter(
+        (line) =>
+          line.includes(floodMarker) || line.includes('vvorkflow-server'),
+      )
+      .join('\n') || 'none'
+  )
+}
+
+/**
+ * Why a terminal of the flood test stays: its screen, and again 2 s later,
+ * to tell output that still comes; its title; the tabs; the processes of
+ * the flood; and the end of the engine logs.
+ */
+async function floodState(session: Session): Promise<string> {
+  const read = (what: () => Promise<string>) =>
+    what().catch((thrown: unknown) => `(${String(thrown)})`)
+  const first = await read(() => screen(session))
+  await new Promise((resolve) => setTimeout(resolve, 2000))
+  const later = await read(() => screen(session))
+  return [
+    `title: ${await read(() => activeTitle(session))}`,
+    `tabs: ${await read(() => describe(session))}`,
+    `screen: ${screenTail(first)}`,
+    `screen 2 s later: ${later === first ? 'the same' : screenTail(later)}`,
+    `processes at ${new Date().toISOString()}:\n${floodProcesses()}`,
+    engineLogs(base),
+  ].join('\n')
+}
+
 test(
   'a terminal that closes during large output leaves the stream of the window going',
   { skip: !app, timeout },
@@ -1041,7 +1105,9 @@ test(
           async () => !(await session.find(input)),
           `the terminal of round ${round} closes`,
           60_000,
-        )
+        ).catch(async (thrown: unknown) => {
+          throw new Error(`${String(thrown)}\n${await floodState(session)}`)
+        })
       }
       // The stream still brings the answers and the output of a terminal.
       await runInNewTerminal(session, printLine('-after'), '42-after')
