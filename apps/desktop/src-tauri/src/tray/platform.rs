@@ -1,5 +1,9 @@
 //! System rules for the tray of the local engines.
 
+#[cfg(target_os = "linux")]
+use gtk::gio;
+#[cfg(target_os = "linux")]
+use std::sync::OnceLock;
 use tauri::AppHandle;
 use tauri::tray::TrayIconBuilder;
 
@@ -12,15 +16,34 @@ pub fn available() -> bool {
     cfg!(any(windows, target_os = "macos"))
 }
 
-/// Check the live host, including on the last close. A bus name alone
-/// (or a desktop name such as GNOME) does not mean an icon can be seen.
+#[cfg(not(target_os = "linux"))]
+pub use available as poll;
+
+#[cfg(target_os = "linux")]
+static BUS: OnceLock<gio::DBusConnection> = OnceLock::new();
+
+/// Only a background poll can start the session bus connection. Its setup
+/// has no timeout. A failed attempt leaves the next poll free to try again.
+#[cfg(target_os = "linux")]
+pub fn poll() -> bool {
+    if BUS.get().is_none()
+        && let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)
+    {
+        let _ = BUS.set(bus);
+    }
+    available()
+}
+
+/// Check the live host, including on the last close. Never wait for a poll
+/// to connect. Cache only the connection, so a lost host ends a stay.
+/// A bus name alone does not mean the tray icon can be seen.
 #[cfg(target_os = "linux")]
 pub fn available() -> bool {
-    use gtk::gio::{self, BusType, Cancellable, DBusCallFlags};
+    use gtk::gio::{Cancellable, DBusCallFlags};
     use gtk::glib::variant::ToVariant;
 
     const WATCHER: &str = "org.kde.StatusNotifierWatcher";
-    let Ok(bus) = gio::bus_get_sync(BusType::Session, Cancellable::NONE) else {
+    let Some(bus) = BUS.get() else {
         return false;
     };
     let reply = bus.call_sync(
@@ -51,7 +74,6 @@ fn registered(reply: &gtk::glib::Variant) -> bool {
 #[cfg(target_os = "linux")]
 fn indicator() -> bool {
     use libloading::Library;
-    use std::sync::OnceLock;
     static LIBRARY: OnceLock<Option<Library>> = OnceLock::new();
     LIBRARY
         .get_or_init(|| {
@@ -151,6 +173,13 @@ mod tests {
             assert!(pixels.clone().any(|p| p[3] == 255));
             assert!(pixels.filter(|p| p[3] != 0).all(|p| p[..3] == [0, 0, 0]));
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_last_close_before_the_first_poll_has_no_host() {
+        assert!(!available());
+        assert!(BUS.get().is_none());
     }
 
     #[cfg(target_os = "linux")]
