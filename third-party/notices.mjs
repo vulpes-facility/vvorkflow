@@ -300,6 +300,7 @@ function check() {
     "@fontsource-variable/geist ",
     "@fontsource-variable/geist-mono ",
     "tailwindcss ",
+    "The shapes of material-icon-theme ",
     ...embedded,
   ];
   const rust = ["- tauri ", "- tokio "];

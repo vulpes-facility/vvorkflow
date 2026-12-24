@@ -172,31 +172,28 @@ function styleEntries(): Entry[] {
  * `src/` whose folder has a `*.LICENSE` file.
  */
 function embeddedEntries(modules: Iterable<string>): string[] {
-  const folders = new Map<string, string>()
+  // Each license file, with the `@license` line of a module beside it.
+  const titles = new Map<string, string | undefined>()
   for (const id of modules) {
     if (id.startsWith('\0')) continue
     const path = resolve(id.split('?')[0])
     if (!path.startsWith(join(desktop, 'src')) || !existsSync(path)) continue
     const folder = dirname(path)
+    const title = /@license\s+(.+)/.exec(readFileSync(path, 'utf8'))?.[1]
     for (const name of readdirSync(folder).filter((file) =>
       file.endsWith('.LICENSE'),
-    )) {
-      const title =
-        /@license\s+(.+)/.exec(readFileSync(path, 'utf8'))?.[1] ??
-        name.replace(/\.LICENSE$/, '')
-      folders.set(
-        join(folder, name),
-        [
-          '-'.repeat(80),
-          title,
-          '',
-          readFileSync(join(folder, name), 'utf8').trim(),
-          '',
-        ].join('\n'),
-      )
-    }
+    ))
+      if (!titles.get(join(folder, name))) titles.set(join(folder, name), title)
   }
-  return [...folders.values()]
+  return [...titles].map(([file, title]) =>
+    [
+      '-'.repeat(80),
+      title ?? basename(file).replace(/\.LICENSE$/, ''),
+      '',
+      readFileSync(file, 'utf8').trim(),
+      '',
+    ].join('\n'),
+  )
 }
 
 /** The product of a build, from its output folder; none for other builds. */
