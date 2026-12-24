@@ -1,0 +1,29 @@
+# The licenses that the shipped crates and web packages may have
+# (docs/conventions/release.md, "Third-party notices"). cargo-about reads this
+# file, and apps/desktop/scripts/notices.ts reads the same list for the web
+# packages. Any other license, and a package without a license, fails the
+# build: ask the owner before a license joins the list.
+accepted = [
+  "MIT",
+  "Apache-2.0",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Zlib",
+  "0BSD",
+  "BSL-1.0",
+  "Unicode-3.0",
+  "Unicode-DFS-2016",
+  "CC0-1.0",
+  "MPL-2.0",
+  "OFL-1.1",
+  # A permissive license for data: the root certificates of webpki-root-certs.
+  "CDLA-Permissive-2.0",
+  # Apache-2.0 with an exception that only relaxes it for object code (winx).
+  "Apache-2.0 WITH LLVM-exception",
+]
+# Only the third-party crates that a product ships: no build scripts, no
+# test crates, and not the crates of this repository (`publish = false`).
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+private = { ignore = true }

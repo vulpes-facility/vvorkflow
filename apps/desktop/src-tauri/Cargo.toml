@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "The vvorkflow desktop app"
 authors = ["Chan-yeong Kang"]
 license = "MIT"
+publish = false
 repository = "https://github.com/vulpes-facility/vvorkflow"
 edition = "2024"
 rust-version = "1.99"

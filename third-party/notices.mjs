@@ -1,0 +1,312 @@
+// Writes the third-party notices of each product (docs/conventions/release.md,
+// "Third-party notices"). Plain JavaScript with no packages, so that a runner
+// with only Node.js and cargo-about can run it.
+//
+//   node third-party/notices.mjs desktop [--target <triple>]
+//   node third-party/notices.mjs android
+//   node third-party/notices.mjs engine --target <triple>
+//   node third-party/notices.mjs check
+//   node third-party/notices.mjs install
+//
+// The desktop app and Android also need the web notices, which the build of
+// their web bundle writes first (apps/desktop/scripts/notices.ts).
+import { spawnSync } from "node:child_process";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const repository = join(dirname(fileURLToPath(import.meta.url)), "..");
+const desktop = join(repository, "apps/desktop");
+const output = join(repository, "target/notices");
+const config = join(repository, "third-party/about.toml");
+const template = join(repository, "third-party/about.hbs");
+const cargoAboutVersion = "0.9.3";
+
+/** Runs a command and gives its result, with its output as text. */
+function run(command, args) {
+  return spawnSync(command, args, {
+    cwd: repository,
+    encoding: "utf8",
+    maxBuffer: 256 * 1024 * 1024,
+  });
+}
+
+function fail(message) {
+  console.error(`notices: ${message}`);
+  process.exit(1);
+}
+
+/** Whether the pinned cargo-about can run. */
+function cargoAbout() {
+  const version = run("cargo", ["about", "--version"]);
+  return (
+    version.status === 0 && version.stdout.trim().endsWith(cargoAboutVersion)
+  );
+}
+
+function hostTarget() {
+  return (
+    /^host: (\S+)$/m.exec(run("rustc", ["-vV"]).stdout)?.[1] ??
+    fail("rustc gives no host target")
+  );
+}
+
+/**
+ * The notices of the crates that `manifest` ships for `target`. cargo-about
+ * fails on a license outside the accepted list, with the crate and the line.
+ */
+function rustNotices(manifest, target) {
+  const file = join(
+    output,
+    "rust",
+    `${manifest.replaceAll("/", "_")}-${target}.txt`,
+  );
+  mkdirSync(dirname(file), { recursive: true });
+  const result = run("cargo", [
+    "about",
+    "generate",
+    "--manifest-path",
+    manifest,
+    "--target",
+    target,
+    "--locked",
+    "--offline",
+    "--fail",
+    "--config",
+    config,
+    template,
+    "--output-file",
+    file,
+  ]);
+  if (result.status !== 0)
+    fail(`cargo-about refused ${manifest} for ${target}:\n${result.stderr}`);
+  return readFileSync(file, "utf8").trim();
+}
+
+/**
+ * The components that a product ships outside its Rust graph: the ConPTY
+ * binaries of Windows come from a build dependency of the desktop app.
+ */
+function otherNotices(product, target) {
+  if (product !== "desktop" || !target.includes("windows")) return "";
+  const metadata = JSON.parse(
+    run("cargo", [
+      "metadata",
+      "--format-version",
+      "1",
+      "--locked",
+      "--offline",
+      "--filter-platform",
+      target,
+    ]).stdout,
+  );
+  const crate = metadata.packages.find((p) => p.name === "conpty-bin-vendored");
+  if (!crate) fail("no conpty-bin-vendored in the graph of Windows");
+  return [
+    "-".repeat(80),
+    `ConPTY (conpty.dll and OpenConsole.exe) of Windows Terminal, from conpty-bin-vendored ${crate.version}`,
+    "",
+    readFileSync(
+      join(dirname(crate.manifest_path), "LICENSE-MICROSOFT"),
+      "utf8",
+    ).trim(),
+  ].join("\n");
+}
+
+const products = {
+  desktop: {
+    label: "desktop app, with its engine",
+    manifest: "apps/desktop/src-tauri/Cargo.toml",
+    web: "desktop",
+    copies: ["apps/desktop/dist/third-party-notices.txt"],
+  },
+  android: {
+    label: "Android app",
+    manifest: "apps/desktop/src-tauri/Cargo.toml",
+    web: "android",
+    target: "aarch64-linux-android",
+    copies: [
+      "apps/desktop/dist-android/third-party-notices.txt",
+      "apps/desktop/src-tauri/gen/android/app/src/main/assets/third-party-notices.txt",
+    ],
+  },
+  engine: {
+    label: "Linux engine",
+    manifest: "crates/vvorkflow-server/Cargo.toml",
+    copies: [],
+  },
+};
+
+function section(title, body) {
+  return body
+    ? ["=".repeat(80), title, "=".repeat(80), "", body, ""].join("\n")
+    : "";
+}
+
+/** The notices of one product for one target, as one text. */
+function notices(name, target) {
+  const product = products[name];
+  const version = JSON.parse(
+    readFileSync(join(desktop, "src-tauri/tauri.conf.json"), "utf8"),
+  ).version;
+  let web = "";
+  if (product.web) {
+    const file = join(output, product.web, "web.txt");
+    if (!existsSync(file))
+      fail(
+        `${file} is missing: build the web bundle of the ${product.web} app first`,
+      );
+    web = readFileSync(file, "utf8").trim();
+  }
+  return [
+    `Third-party software in vvorkflow ${version}, ${product.label}`,
+    "",
+    "vvorkflow is under the MIT License. This file lists the third-party",
+    "software that this product includes, with the license of each.",
+    "",
+    section("Web interface", web),
+    section("Rust crates", rustNotices(product.manifest, target)),
+    section("Other components", otherNotices(name, target)),
+  ]
+    .join("\n")
+    .replaceAll("\r\n", "\n");
+}
+
+/** Writes the notices file of a product, and its copies in the build. */
+function save(name, text) {
+  const file = join(output, name, "third-party-notices.txt");
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, text);
+  for (const copy of products[name].copies) {
+    mkdirSync(dirname(join(repository, copy)), { recursive: true });
+    copyFileSync(file, join(repository, copy));
+  }
+  console.log(`notices: ${file} (${Math.round(text.length / 1024)} KiB)`);
+}
+
+/**
+ * Proves the generation of each product and target, with entries that each
+ * one must or must not have, and that the gate refuses a license outside the
+ * list (third-party/fixtures/gpl-gate).
+ */
+function check() {
+  // Each third-party file in the source of the app has its license beside it.
+  const embedded = readdirSync(join(desktop, "src"), { recursive: true })
+    .filter((file) => file.endsWith(".LICENSE"))
+    .map((file) =>
+      readFileSync(join(desktop, "src", file), "utf8")
+        .replaceAll("\r\n", "\n")
+        .trim(),
+    );
+  const web = [
+    "react 19",
+    "lucide-react ",
+    "@tauri-apps/api ",
+    "@fontsource-variable/geist ",
+    "@fontsource-variable/geist-mono ",
+    "tailwindcss ",
+    ...embedded,
+  ];
+  const rust = ["- tauri ", "- tokio "];
+  const cases = [
+    ["desktop", "x86_64-pc-windows-msvc", [...web, ...rust, "ConPTY"], []],
+    ["desktop", "aarch64-apple-darwin", [...web, ...rust], ["ConPTY"]],
+    ["desktop", "x86_64-apple-darwin", [...web, ...rust], ["ConPTY"]],
+    ["desktop", "x86_64-unknown-linux-gnu", [...web, ...rust], ["ConPTY"]],
+    ["android", "aarch64-linux-android", [...web, ...rust], ["ConPTY"]],
+    [
+      "engine",
+      "x86_64-unknown-linux-musl",
+      ["- tokio "],
+      ["- tauri ", "react "],
+    ],
+    [
+      "engine",
+      "aarch64-unknown-linux-musl",
+      ["- tokio "],
+      ["- tauri ", "react "],
+    ],
+  ];
+  for (const [name, target, wanted, unwanted] of cases) {
+    const text = notices(name, target);
+    for (const entry of wanted)
+      if (!text.includes(entry))
+        fail(`the ${name} notices for ${target} have no ${entry}`);
+    for (const entry of unwanted)
+      if (text.includes(entry))
+        fail(`the ${name} notices for ${target} have ${entry}`);
+    console.log(
+      `notices: ${name} ${target}: ${Math.round(text.length / 1024)} KiB`,
+    );
+  }
+  const gate = run("cargo", [
+    "about",
+    "generate",
+    "--manifest-path",
+    "third-party/fixtures/gpl-gate/Cargo.toml",
+    "--locked",
+    "--offline",
+    "--fail",
+    "--config",
+    config,
+    template,
+    "--output-file",
+    join(output, "gate.txt"),
+  ]);
+  if (gate.status === 0 || !gate.stderr.includes("gpl-part"))
+    fail(`the gate did not refuse the GPL fixture:\n${gate.stderr}`);
+  console.log("notices: the gate refuses the GPL fixture");
+}
+
+const [name, ...rest] = process.argv.slice(2);
+const flag = rest.indexOf("--target");
+const target = flag >= 0 ? rest[flag + 1] : undefined;
+const install = [
+  "install",
+  "--locked",
+  "--features",
+  "cli",
+  `cargo-about@${cargoAboutVersion}`,
+];
+if (name === "install") {
+  const result = spawnSync("cargo", install, {
+    cwd: repository,
+    stdio: "inherit",
+  });
+  process.exit(result.status ?? 1);
+}
+if (name !== "check" && !products[name])
+  fail(
+    "usage: notices.mjs desktop|android|engine|check|install [--target <triple>]",
+  );
+if (name === "engine" && !target) fail("the engine needs --target <triple>");
+if (!cargoAbout()) {
+  const message = `cargo-about ${cargoAboutVersion} is not installed (cargo ${install.join(" ")})`;
+  // A development build has a short note in place of the notices. A release
+  // sets VVORKFLOW_NOTICES=required, and the engine always needs them.
+  if (
+    name !== "check" &&
+    name !== "engine" &&
+    process.env.VVORKFLOW_NOTICES !== "required"
+  ) {
+    console.warn(`notices: ${message}; this build has a note in their place`);
+    save(
+      name,
+      `This development build of vvorkflow has no third-party notices: cargo-about ${cargoAboutVersion} was not installed when it was built.\n`,
+    );
+    process.exit(0);
+  }
+  fail(message);
+}
+// --offline needs the crates of every target, also those of another system.
+if (run("cargo", ["fetch", "--locked"]).status !== 0)
+  fail("cargo fetch failed");
+if (name === "check") check();
+else save(name, notices(name, target ?? products[name].target ?? hostTarget()));

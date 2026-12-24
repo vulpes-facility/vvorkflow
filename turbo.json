@@ -15,7 +15,8 @@
       ],
       "env": [
         "VITE_*",
-        "TAURI_ENV_*"
+        "TAURI_ENV_*",
+        "VVORKFLOW_NOTICES"
       ]
     },
     "check-types": {

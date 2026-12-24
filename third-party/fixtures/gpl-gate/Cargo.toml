@@ -1,0 +1,13 @@
+# A fixture for the license gate: its dependency has a license outside the
+# accepted list, so cargo-about MUST fail on it (third-party/notices.mjs check).
+[workspace]
+
+[package]
+name = "notices-gate"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+gpl-part = { path = "gpl-part" }
