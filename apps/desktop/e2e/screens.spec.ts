@@ -129,6 +129,14 @@ const screens = [
   'screens-workbench--about',
   'screens-workbench--about-light',
   'screens-workbench--about-reflow-320',
+  'screens-workbench--close-terminal',
+  'screens-workbench--close-terminal-light',
+  'screens-workbench--close-terminal-reflow-320',
+  'screens-workbench--close-terminal-light-reflow-320',
+  'screens-workbench--close-file',
+  'screens-workbench--close-file-light',
+  'screens-workbench--close-file-reflow-320',
+  'screens-workbench--close-file-light-reflow-320',
   'screens-workbench--settings-hotkeys',
   'screens-workbench--settings-hotkeys-reflow-320',
   'screens-workbench--command-palette',
@@ -276,6 +284,13 @@ const viewports: Record<string, { width: number; height: number }> = {
     height: 640,
   },
   'screens-workbench--about-reflow-320': { width: 320, height: 640 },
+  'screens-workbench--close-terminal-reflow-320': { width: 320, height: 640 },
+  'screens-workbench--close-terminal-light-reflow-320': {
+    width: 320,
+    height: 640,
+  },
+  'screens-workbench--close-file-reflow-320': { width: 320, height: 640 },
+  'screens-workbench--close-file-light-reflow-320': { width: 320, height: 640 },
   'screens-workbench--engines-remove-reflow-320': { width: 320, height: 560 },
   'screens-workbench--engines-permissions-reflow-320': {
     width: 320,
@@ -1024,6 +1039,55 @@ for (const id of screens) {
           document.getAnimations().map((animation) => animation.finished),
         ),
       )
+    }
+
+    if (id.startsWith('screens-workbench--close-')) {
+      const terminal = id.startsWith('screens-workbench--close-terminal')
+      const dialog = page.getByRole('dialog', {
+        name: terminal ? /^End the terminal / : /^Save the changes to /,
+      })
+      const buttons = dialog.getByRole('button')
+      await expect(buttons).toHaveText(
+        terminal
+          ? ['Cancel', 'End terminal']
+          : ['Cancel', 'Do not save', 'Save'],
+      )
+      await expect(buttons.first()).toBeFocused()
+      const layout = await dialog.evaluate((popup) => {
+        const box = popup.getBoundingClientRect()
+        const inside = (rect: DOMRect) =>
+          rect.left >= box.left &&
+          rect.right <= box.right &&
+          rect.top >= box.top &&
+          rect.bottom <= box.bottom
+        // Measure the text itself, since the heading can extend past the popup.
+        const title = popup.querySelector(
+          '[data-slot="dialog-title"]',
+        )!.firstChild!
+        const word = document.createRange()
+        word.setStart(title, 0)
+        word.setEnd(title, title.textContent!.indexOf(' '))
+        return {
+          overflow: popup.scrollWidth - popup.clientWidth,
+          scrollLeft: popup.scrollLeft,
+          firstWord: inside(word.getBoundingClientRect()),
+          description: inside(
+            popup
+              .querySelector('[data-slot="dialog-description"]')!
+              .getBoundingClientRect(),
+          ),
+          buttons: Array.from(popup.querySelectorAll('button')).every(
+            (button) => inside(button.getBoundingClientRect()),
+          ),
+        }
+      })
+      expect(layout).toEqual({
+        overflow: 0,
+        scrollLeft: 0,
+        firstWord: true,
+        description: true,
+        buttons: true,
+      })
     }
 
     // WCAG 2.2 Level A and AA, the target sizes, and no horizontal scroll.

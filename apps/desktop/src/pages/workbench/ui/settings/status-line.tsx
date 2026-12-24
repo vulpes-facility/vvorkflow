@@ -92,7 +92,7 @@ export function StatusLine({
                 onClose={() => setOpen(false)}
                 finalFocus={() => trigger.current}
               >
-                <DialogDescription className="wrap-anywhere">
+                <DialogDescription>
                   {removing
                     ? 'Remove only the unchanged status line added by vvorkflow.'
                     : 'Show the model, context and available limits in all Claude Code terminals. Only vvorkflow workspace terminals send numeric usage to the local engine.'}

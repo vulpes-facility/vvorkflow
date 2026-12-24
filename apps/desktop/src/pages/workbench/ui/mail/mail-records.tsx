@@ -207,7 +207,7 @@ function MessageRow({
           <span className="line-clamp-2 wrap-anywhere">{record.body}</span>
         </DialogTrigger>
         <DialogContent className="sm:max-w-lg">
-          <DialogTitle className="pr-6 wrap-anywhere">
+          <DialogTitle className="pr-6">
             {sender} to {recipient}
           </DialogTitle>
           <p className="wrap-anywhere whitespace-pre-wrap select-text">

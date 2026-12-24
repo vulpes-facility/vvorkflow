@@ -9,6 +9,22 @@ import type {
 } from '../src/pages/workbench'
 import type { WindowControls } from '../src/shared/api'
 
+const longName = '0123456789abcdefabcd'.repeat(10)
+
+export const closeTerminal = {
+  titles: [],
+  terminals: [longName],
+  save: fn(() => Promise.resolve()),
+  discard: fn(),
+  cancel: fn(),
+}
+
+export const closeFile = {
+  ...closeTerminal,
+  titles: [`${longName}.ts`],
+  terminals: [],
+}
+
 export const projects: WelcomeProject[] = [
   { id: '/home/me/vvorkflow/atlas-api', name: 'atlas-api', git: true },
   { id: '/home/me/vvorkflow/field-notes', name: 'field-notes', git: false },

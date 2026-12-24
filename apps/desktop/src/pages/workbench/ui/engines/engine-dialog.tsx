@@ -58,7 +58,7 @@ export function EngineDialog({
       }}
     >
       <DialogContent showCloseButton={false} finalFocus={finalFocus}>
-        <DialogTitle className="wrap-anywhere">{title}</DialogTitle>
+        <DialogTitle>{title}</DialogTitle>
         <form
           className="grid min-w-0 gap-4"
           onSubmit={(event) => {
