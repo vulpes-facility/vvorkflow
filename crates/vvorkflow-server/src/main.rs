@@ -70,7 +70,9 @@ fn run(_failure: &mut ExitCode) -> Result<(), String> {
         return Err("Unknown command. Use vv help.".into());
     }
     #[cfg(target_os = "linux")]
-    if let Some(group @ ("service" | "--service")) = command.as_deref().and_then(|s| s.to_str()) {
+    if let Some(group @ ("service" | "--service" | "update")) =
+        command.as_deref().and_then(|s| s.to_str())
+    {
         return service::run(group, args.collect(), _failure).map_err(|e| admin::display(&e));
     }
     if command.as_deref() == Some(std::ffi::OsStr::new("device")) {

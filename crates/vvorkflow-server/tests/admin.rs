@@ -54,6 +54,7 @@ fn a_server_command_never_runs_through_the_agent_name_or_confirms_from_a_pipe() 
         "workspaces",
         "pair",
         "service",
+        "update",
         "--service",
     ] {
         let output = Command::new(&vv)
@@ -189,6 +190,34 @@ fn only_the_right_profile_can_change_the_listener_and_its_trust_survives() {
     success(run(&["devices", "forget", &id]));
     assert!(success(run(&["devices", "list"])).is_empty());
     success(run(&["remote", "off"]));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn update_commands_are_explicit_and_separate_from_service_actions() {
+    let folder = tempfile::tempdir().unwrap();
+    let help = success(
+        cli(folder.path())
+            .args(["update", "--help"])
+            .output()
+            .unwrap(),
+    );
+    assert!(help.contains("update check|apply"));
+    for args in [
+        &["service", "check"][..],
+        &["update", "install"],
+        &["update", "apply", "--force"],
+    ] {
+        assert!(
+            !cli(folder.path())
+                .args(args)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    }
+    assert!(!folder.path().join(".config/vvorkflow").exists());
 }
 
 #[cfg(target_os = "linux")]

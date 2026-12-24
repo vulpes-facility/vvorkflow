@@ -82,7 +82,7 @@ pub(super) trait Manager {
 
 pub(super) struct Systemd;
 
-async fn run(program: &str, args: &[&str]) -> Result<String, String> {
+pub(super) async fn run(program: &str, args: &[&str]) -> Result<String, String> {
     let output = timeout(
         Duration::from_secs(15),
         Command::from(vvorkflow_engine::process::helper(program))

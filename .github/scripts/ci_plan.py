@@ -45,6 +45,7 @@ ANDROID = [
 
 # The unit template and the embedded plugin are in the server crate.
 ENGINE = [
+    "apps/desktop/src-tauri/tauri.bundle.json",
     "crates/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml",
     ".github/actions/engine/**", ".github/workflows/ci.yml",
     *(f".github/scripts/{name}" for name in (

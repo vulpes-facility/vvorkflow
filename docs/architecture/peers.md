@@ -138,9 +138,12 @@ The `workspaces` commands use the sharing actions on the same local endpoint.
 A reset requires confirmation in a terminal within 90 seconds or an explicit `--yes`.
 After a prompt, the client checks the owner again.
 If a handover interrupts a change, the client looks up the current owner for the error and MUST NOT repeat the change automatically.\
-The agent command `vv` MUST refuse `device`, `devices`, `remote`, `workspaces`, `pair`, `service` and `--service`.
+The agent command `vv` MUST refuse `device`, `devices`, `remote`, `workspaces`, `pair`, `update`, `service` and `--service`.
 Installing the [standalone engine](../conventions/release.md#linux-engine-packages) does not open a listener or change device grants.\
 The [Linux user service](engine.md#linux-user-service) shares the desktop listener settings and keeps both `trusted.json` and `routes.json` on removal.
+
+A [service update](engine.md#linux-engine-updates) checks the saved listener on the new primary before it disables automatic startup of the earlier unit.
+The update preserves the device identity, permissions and routes.
 
 ### Connection manager
 
