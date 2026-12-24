@@ -62,6 +62,8 @@ export interface TerminalSurfaceProps {
   mac?: boolean
   webgl?: boolean
   readOnly?: boolean
+  /** Drop input while the connection recovers, without closing the IME. */
+  pauseInput?: boolean
   description: string
   bindInput?: (
     terminal: Terminal,
@@ -120,6 +122,7 @@ export function TerminalSurface({
   mac = false,
   webgl = false,
   readOnly = false,
+  pauseInput = false,
   description,
   bindInput,
   onTitleChange,
@@ -168,6 +171,15 @@ export function TerminalSurface({
       terminalRef.current.options.screenReaderMode = screenReaderMode
   }, [screenReaderMode])
   const endedRef = useRef(false)
+  const paused = useRef(pauseInput)
+  const finishComposition = useRef<(() => void) | undefined>(undefined)
+  useEffect(() => {
+    // End an offline composition while the write gate is still closed.
+    // Setting disableStdin instead makes the textarea read-only, dismisses
+    // the soft keyboard and changes the size of the terminal.
+    if (paused.current && !pauseInput) finishComposition.current?.()
+    paused.current = pauseInput
+  }, [pauseInput])
   const blocked = useRef(readOnly)
   useEffect(() => {
     blocked.current = readOnly || !!problem
@@ -297,7 +309,13 @@ export function TerminalSurface({
 
     endedRef.current = false
     const direct: SendInput = (data, binary) => {
-      if (data && !disposed && !endedRef.current && !blocked.current)
+      if (
+        data &&
+        !disposed &&
+        !endedRef.current &&
+        !blocked.current &&
+        !paused.current
+      )
         session.write?.(data, binary)
     }
     const keyUps = records ? holdKeyUps(direct) : undefined
@@ -324,6 +342,7 @@ export function TerminalSurface({
         return commit()
       refocus(textarea, commit, (on) => (cycling = on))
     }
+    finishComposition.current = endComposition
     inputChange.current?.(
       terminalInput(endComposition, (data) => terminal.input(data)),
     )
@@ -412,7 +431,7 @@ export function TerminalSurface({
       })
     }
     let asked: string | undefined
-    function fitHost() {
+    function fitHost(screenSize?: { columns: number; rows: number }) {
       const size = fit.proposeDimensions()
       if (!size || Number.isNaN(size.cols) || Number.isNaN(size.rows)) return
       if (endedRef.current || !session.resize) {
@@ -430,8 +449,16 @@ export function TerminalSurface({
         height: Math.round((screen.clientHeight * size.rows) / terminal.rows),
       }
       const key = `${size.cols}x${size.rows}:${pixels.width}x${pixels.height}`
-      if (key === asked) return
+      // A restored screen gives the actual PTY grid. If it still fits,
+      // do not resize it for a rounding difference in the pixel estimate.
+      // Another client may have changed the grid while we were away.
+      const unchanged = screenSize
+        ? asked !== undefined &&
+          screenSize.columns === size.cols &&
+          screenSize.rows === size.rows
+        : key === asked
       asked = key
+      if (unchanged) return
       session.resize(size.cols, size.rows, pixels)
     }
 
@@ -450,9 +477,7 @@ export function TerminalSurface({
           restoring = false
           restoredFocusMode = false
           done()
-          // The session takes the size of this terminal.
-          asked = undefined
-          if (opened) fitHost()
+          if (opened) fitHost({ columns, rows })
         })
       },
       output,
@@ -628,6 +653,7 @@ export function TerminalSurface({
         find.dispose()
         findChange.current?.(undefined)
       }
+      finishComposition.current = undefined
       inputChange.current?.(undefined)
       web.dispose()
       links.dispose()
@@ -655,7 +681,7 @@ export function TerminalSurface({
           </span>
           <Button
             className="min-h-12"
-            disabled={readOnly}
+            disabled={readOnly || pauseInput}
             onClick={() => {
               session.resumeInput?.()
               terminalRef.current?.focus()
