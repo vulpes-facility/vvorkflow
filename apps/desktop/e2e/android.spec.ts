@@ -10,6 +10,11 @@ declare global {
       edit: (text: string) => void
       projects: (paths: string[]) => void
       started: string[]
+      resizes: { columns: number; rows: number }[]
+      inputs: string[]
+      attachments: number
+      failWatch: boolean
+      legacy: boolean
       openedLinks: string[]
       state?: unknown
       searches: string[]
@@ -183,12 +188,15 @@ test('a probe that the PC refuses shows its failure, and Retry opens the connect
     page.getByRole('textbox', { name: 'job-queue.ts' }),
   ).toBeVisible()
 
+  const surface = page.locator('.cm-editor')
+  const top = (await surface.boundingBox())!.y
   await page.evaluate(() => {
     window.phoneLink!.refused = true
     window.phoneLink!.close()
   })
   const failure = page.getByRole('alert')
   await expect(failure).toContainText('Access denied.')
+  expect((await surface.boundingBox())!.y).toBe(top)
   await expect(page.getByText('Reconnecting…')).toHaveCount(0)
 
   // A probe that cannot reach the PC ends the failure: only Reconnecting shows.
@@ -198,6 +206,7 @@ test('a probe that the PC refuses shows its failure, and Retry opens the connect
   await failure.getByRole('button', { name: 'Retry' }).click()
   await expect(page.getByText('Reconnecting…')).toBeVisible()
   await expect(failure).toHaveCount(0)
+  expect((await surface.boundingBox())!.y).toBe(top)
 
   await page.evaluate(() => {
     window.phoneLink!.refused = false
@@ -206,6 +215,7 @@ test('a probe that the PC refuses shows its failure, and Retry opens the connect
   await page.clock.runFor(10_000)
   await expect(page.getByText('Reconnecting…')).toHaveCount(0)
   await expect(failure).toHaveCount(0)
+  expect((await surface.boundingBox())!.y).toBe(top)
 })
 
 // The state of the connection covers the page, above the bar of the
@@ -221,9 +231,11 @@ test('Reconnecting and a refused probe cover the page and move nothing', async (
   )
   const row = page.getByText('README.md')
   await expect(row).toBeVisible()
+  const first = page.getByRole('button', { name: /^docs\b/ })
   const nav = page.getByRole('navigation', { name: 'Workspace' })
   const places = async () => ({
     row: (await row.boundingBox())?.y,
+    first: (await first.boundingBox())!.y,
     nav: await nav.boundingBox(),
   })
   const before = await places()
@@ -252,8 +264,18 @@ test('Reconnecting and a refused probe cover the page and move nothing', async (
   await expect(failure).toHaveCount(0)
   await expect(reconnecting).toHaveCount(0)
   expect(await places()).toEqual(before)
+})
 
-  // A terminal keeps its size.
+test('reattaching keeps the terminal grid, drops offline input and allows a real resize', async ({
+  page,
+}) => {
+  await page.clock.install()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(files)
+  const nav = page.getByRole('navigation', { name: 'Workspace' })
+  const reconnecting = page.getByText('Reconnecting…')
+  const sizes = () => page.evaluate(() => window.phoneLink!.resizes)
+  const writes = () => page.evaluate(() => window.phoneLink!.inputs)
   await nav.getByRole('button', { name: 'Terminal', exact: true }).click()
   await page.getByRole('button', { name: 'New terminal' }).click()
   const screen = page.locator('.xterm-screen')
@@ -262,17 +284,92 @@ test('Reconnecting and a refused probe cover the page and move nothing', async (
     return box && { width: box.width, height: box.height }
   }
   await expect(screen).toBeVisible()
+  await expect.poll(async () => (await sizes()).length).toBeGreaterThan(0)
+  await page.locator('.xterm-helper-textarea').focus()
+  await page.clock.runFor(300)
   const terminal = await size()
+  const requests = await sizes()
+  const initial = requests.at(-1)!
+  expect(initial.columns).toBeGreaterThan(0)
+  expect(initial.rows).toBeGreaterThan(0)
+  const before = await writes()
   await page.evaluate(() => {
     window.phoneLink!.unreachable = Infinity
     window.phoneLink!.close()
   })
   await expect(reconnecting).toBeVisible()
+  await page.keyboard.type('drop')
+  await page.clock.runFor(300)
   expect(await size()).toEqual(terminal)
+  expect(await sizes()).toEqual(requests)
+  expect(await writes()).toEqual(before)
   await page.evaluate(() => (window.phoneLink!.unreachable = 0))
   await page.clock.runFor(10_000)
   await expect(reconnecting).toHaveCount(0)
+  await expect
+    .poll(() => page.evaluate(() => window.phoneLink!.attachments))
+    .toBe(2)
+  await page.clock.runFor(300)
   expect(await size()).toEqual(terminal)
+  expect(await sizes()).toEqual(requests)
+  expect(await writes()).toEqual(before)
+  await page.keyboard.type('x')
+  await expect.poll(writes).toEqual([...before, 'x'])
+  await page.setViewportSize({ width: 390, height: 600 })
+  await expect
+    .poll(async () => (await sizes()).at(-1)!.rows)
+    .toBeLessThan(initial.rows)
+})
+
+test('a workspace failure scrolls above navigation and Retry keeps the first row in place', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 180 })
+  await page.goto(files)
+  const row = page.getByRole('button', { name: /^docs\b/ })
+  await expect(row).toBeVisible()
+  const before = await row.boundingBox()
+  await page.evaluate(() => {
+    window.phoneLink!.failWatch = true
+    window.phoneLink!.projects(['/home/alex/projects/atlas-api'])
+  })
+  const failure = page.getByRole('alert')
+  await expect(failure).toContainText('Cannot read the workspace.')
+  const card = await failure.evaluate((n) => {
+    const box = n.parentElement!
+    return [box.clientHeight, box.scrollHeight]
+  })
+  expect(card[0]).toBeLessThanOrEqual(90)
+  expect(card[1]).toBeGreaterThan(card[0])
+  expect(await row.boundingBox()).toEqual(before)
+  await page.evaluate(() => {
+    window.phoneLink!.failWatch = false
+  })
+  await failure.getByRole('button', { name: 'Retry' }).click()
+  await expect(failure).toHaveCount(0)
+  expect(await row.boundingBox()).toEqual(before)
+})
+
+test('a legacy workspace notice can be dismissed without moving the files', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(
+    '/iframe.html?id=screens-android--workspaces&viewMode=story&globals=a11y.manual:!true',
+  )
+  const project = page.getByRole('button', { name: /^atlas-api/ }).first()
+  await expect(project).toBeVisible()
+  await page.evaluate(() => {
+    window.phoneLink!.legacy = true
+  })
+  await project.click()
+  const message = page.getByText(/This engine does not update/)
+  await expect(message).toBeVisible()
+  const title = page.getByRole('heading', { level: 1 })
+  const before = await title.boundingBox()
+  await page.getByRole('button', { name: 'Dismiss notice' }).click()
+  await expect(message).toHaveCount(0)
+  expect(await title.boundingBox()).toEqual(before)
 })
 
 // An open composition is an unsaved edit, as in the editor of the desktop
@@ -325,8 +422,14 @@ test('a new terminal starts in a worktree of the workspace after another client 
   await page.getByRole('button', { name: 'Terminal', exact: true }).click()
   await page.getByLabel('Terminal folder').selectOption(web)
 
+  const title = page.getByRole('heading', { level: 1 })
+  const before = await title.boundingBox()
   await page.evaluate((paths) => window.phoneLink!.projects(paths), [api])
   await expect(page.getByLabel('Terminal folder')).toHaveCount(0)
+  await expect(page.getByText(/removed these projects/)).toBeVisible()
+  expect(await title.boundingBox()).toEqual(before)
+  await page.getByRole('button', { name: 'Dismiss notice' }).click()
+  expect(await title.boundingBox()).toEqual(before)
   await page.getByRole('button', { name: 'New terminal' }).click()
   await expect
     .poll(() => page.evaluate(() => window.phoneLink!.started))

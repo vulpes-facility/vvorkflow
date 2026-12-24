@@ -5,6 +5,7 @@ import {
   PanelsTopLeft,
   RefreshCw,
   Unplug,
+  X,
 } from 'lucide-react'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import {
@@ -38,6 +39,10 @@ export function AndroidApp() {
   )
 }
 
+function legacyWorkspace(opened: Opened) {
+  return !!opened.workspace.file && opened.workspace.version === undefined
+}
+
 function Connected({
   connection,
   leave,
@@ -61,10 +66,8 @@ function Connected({
   const access = welcome.permissions
   const [problem, setProblem] = useState<unknown>()
   const [notice, setNotice] = useState<string>()
-  const legacy =
-    !!opened?.workspace.file && opened.workspace.version === undefined
   useEffect(() => {
-    if (!opened || legacy || offline) return
+    if (!opened || legacyWorkspace(opened) || offline) return
     // Only the answer to the last read counts.
     const latest = { read: 0 }
     const stop = connection.workspaceWatch.subscribe({
@@ -89,7 +92,7 @@ function Connected({
       latest.read += 1
       stop()
     }
-  }, [connection, opened, legacy, offline])
+  }, [connection, opened, offline])
 
   // Each probe that reaches the PC reads the lists and the files again.
   useEffect(
@@ -114,11 +117,6 @@ function Connected({
   }, [])
   return (
     <main className="relative flex h-full min-h-0 flex-col bg-background">
-      {legacy && <Note>{legacyWorkspaceMessage}</Note>}
-      {notice && <Note>{notice}</Note>}
-      {problem != null && (
-        <Failure error={problem} retry={connection.workspaceWatch.changed} />
-      )}
       {opened ? (
         <Workspace
           opened={opened}
@@ -133,9 +131,24 @@ function Connected({
           }}
         />
       ) : (
-        <Projects connection={connection} open={setOpened} leave={leave} />
+        <Projects
+          connection={connection}
+          open={(next) => {
+            setNotice(
+              legacyWorkspace(next) ? legacyWorkspaceMessage : undefined,
+            )
+            setOpened(next)
+          }}
+          leave={leave}
+        />
       )}
-      <ConnectionState reconnecting={reconnecting} refused={refused} />
+      <ConnectionState
+        reconnecting={reconnecting}
+        error={refused ?? problem}
+        retry={refused != null ? resume : connection.workspaceWatch.changed}
+        notice={notice}
+        dismiss={() => setNotice(undefined)}
+      />
     </main>
   )
 }
@@ -147,16 +160,23 @@ function Connected({
  */
 function ConnectionState({
   reconnecting,
-  refused,
+  error,
+  retry,
+  notice,
+  dismiss,
 }: {
   reconnecting: boolean
-  refused: unknown
+  error: unknown
+  retry: () => void
+  notice?: string
+  dismiss: () => void
 }) {
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-20 flex flex-col items-center px-3">
       {/* The live region stays, so that each new state is heard. */}
       <p
         role="status"
+        aria-live="polite"
         className={cn(
           'pointer-events-auto text-sm',
           reconnecting &&
@@ -165,9 +185,18 @@ function ConnectionState({
       >
         {reconnecting && 'Reconnecting…'}
       </p>
-      {!reconnecting && refused != null && (
-        <div className="pointer-events-auto w-full max-w-md rounded-lg border border-hairline bg-popover shadow-md">
-          <Failure error={refused} retry={resume} />
+      {!reconnecting && (error != null || notice) && (
+        <div className="pointer-events-auto max-h-[50dvh] w-full max-w-md overflow-y-auto rounded-lg border border-hairline bg-popover shadow-md">
+          {error != null ? (
+            <Failure error={error} retry={retry} />
+          ) : (
+            <div className="flex items-start">
+              <div className="min-w-0 flex-1 wrap-anywhere">
+                <Note>{notice}</Note>
+              </div>
+              <IconAction label="Dismiss notice" icon={X} action={dismiss} />
+            </div>
+          )}
         </div>
       )}
     </div>

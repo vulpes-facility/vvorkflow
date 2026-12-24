@@ -170,12 +170,16 @@ Tables and code blocks scroll horizontally inside the preview.
 - Back detaches the view.\
   Only a confirmed **End terminal** request from this view stops a shell.\
   Closing the app or switching workspaces MUST NOT end a session.
+- A transient notice MUST NOT move interactive content or resize a terminal.\
+  Use an overlay above the bottom controls and the soft keyboard, a reserved slot, or a stable footer inside the scroll area.
 - Open the pinned connection again when the app comes back to the front or the network comes back.\
   After `connection.closed`, the one recovery of the web UI probes the PC with `hello` ([Protocol](protocol.md#protocol), rule 14).\
   While the PC cannot be reached, the page shows only **Reconnecting…**, and keeps the draft.\
   When a probe reaches the PC, the page attaches the terminal again, restores the file watches and the workspace, takes the permissions of the answer, and reads the lists and the files again, with no action of the user.\
   A probe that the PC refuses, for example after it revoked the trust of the device, shows its failure with **Retry**, which opens the connection again.\
   **Reconnecting…** and that failure show over the page, above the bar of the workspace and the soft keyboard, so they never move the page or change the size of a terminal.\
+  The terminal keeps the soft keyboard open and discards offline input, including an unfinished composition.\
+  On a new attachment, the terminal MUST NOT request the same grid size again if the restored screen already fits.\
   The client MUST NOT replay a file write or terminal input after a disconnect.
 
 ## Checks
