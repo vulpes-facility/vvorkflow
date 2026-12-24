@@ -2,8 +2,9 @@
 # only on a runner of CI: it moves the mouse, presses keys, and puts the
 # window on top. A press on the window gives it the foreground, as a press of
 # a user does. It sends the steps of the JSON list in VVORKFLOW_INPUT_STEPS
-# to the main window of the process -App. Each point is in CSS pixels of the
-# page, which fills the window, and -Scale is the device pixels of one. The
+# to the window of the process -App (app-window.ps1). Each point is in CSS
+# pixels of the page, which fills the window, and -Scale is the device pixels
+# of one. The
 # thread of the script is per-monitor DPI aware, as the app is, so a display
 # with a scale other than 100% gets no virtualized coordinates:
 #   { "click": [x, y] }           a press and a release of the left button
@@ -91,8 +92,9 @@ public static class SystemInput {
 
 $codes = @{ Control = 0x11; Shift = 0x10; Tab = 0x09; PageUp = 0x21; PageDown = 0x22 }
 [SystemInput]::DpiAware()
-$window = (Get-Process -Id $App).MainWindowHandle
-if ($window -eq [IntPtr]::Zero) { throw "The process $App has no main window." }
+. (Join-Path $PSScriptRoot 'app-window.ps1')
+$window = [AppWindows]::Find($App)
+if ($window -eq [IntPtr]::Zero) { throw "The process $App has no window." }
 [SystemInput]::Top($window)
 function At([double]$x, [double]$y) { [SystemInput]::Screen($window, $x * $Scale, $y * $Scale) }
 foreach ($step in ($env:VVORKFLOW_INPUT_STEPS | ConvertFrom-Json)) {
