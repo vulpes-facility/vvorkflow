@@ -372,7 +372,7 @@ pub(crate) trait MailHandover: Send + Sync + Sized {
 
 pub(crate) struct Manager<M: MailHandover> {
     pub(crate) profile: Option<Arc<Profile>>,
-    primary: Option<std::fs::File>,
+    primary: Option<crate::endpoint::HeldLock>,
     pub(crate) cold: bool,
     pub(crate) snapshot: Option<M::Snapshot>,
     transferring: bool,

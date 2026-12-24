@@ -1,6 +1,7 @@
 //! Native daemon startup and connection lifetimes.
 use super::*;
 use crate::connection::Origin;
+use crate::endpoint::HeldLock;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -394,27 +395,19 @@ async fn refresh_sharing(engine: &Arc<Engine>) {
     let _ = tokio::task::spawn_blocking(move || engine.refresh_sharing()).await;
 }
 
-/// A child between fork and exec can hold a copy of the descriptor.
-/// Unlock when the host stops, even if that copy is still open.
-struct EndpointLock(std::fs::File);
-
-impl Drop for EndpointLock {
-    fn drop(&mut self) {
-        let _ = self.0.unlock();
-    }
-}
-
 /// Takes the lock of the endpoint, as [`Endpoint::lock`] does. A reader
 /// that probes the lock ([`Endpoint::is_running`]) holds it for a moment, so
 /// a busy lock gets a few short waits before the engine gives up.
-async fn take_lock(endpoint: &Endpoint) -> Result<EndpointLock, String> {
+/// The lock unlocks when the host stops, also while a child between fork
+/// and exec still has a copy of its descriptor ([`HeldLock`]).
+async fn take_lock(endpoint: &Endpoint) -> Result<HeldLock, String> {
     for _ in 0..4 {
         if let Some(lock) = endpoint.try_take()? {
-            return Ok(EndpointLock(lock));
+            return Ok(HeldLock::new(lock));
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    endpoint.lock().map(EndpointLock)
+    endpoint.lock().map(HeldLock::new)
 }
 
 /// Read the latest saved choice only on transition to idle. A new
@@ -670,7 +663,7 @@ mod tests {
         let endpoint = Endpoint::in_folder(base.path().canonicalize().unwrap().join("run"));
         endpoint.prepare().unwrap();
         let lock = take_lock(&endpoint).await.unwrap();
-        let inherited = lock.0.try_clone().unwrap();
+        let inherited = lock.file().try_clone().unwrap();
         assert!(endpoint.is_running().unwrap());
         drop(lock);
         assert!(!endpoint.is_running().unwrap());
