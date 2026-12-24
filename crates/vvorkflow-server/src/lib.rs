@@ -19,11 +19,17 @@ mod endpoint;
 #[cfg(feature = "host")]
 mod host;
 #[cfg(feature = "host")]
+mod ide;
+#[cfg(feature = "host")]
+mod local_engines;
+#[cfg(feature = "host")]
 mod mailbox;
 #[cfg(feature = "host")]
 mod remote;
 #[cfg(feature = "host")]
 mod router;
+#[cfg(feature = "host")]
+mod search;
 #[cfg(feature = "host")]
 pub use direct::{DirectListener, Permission, Permissions, access};
 #[cfg(all(windows, feature = "host"))]
@@ -33,13 +39,15 @@ pub use endpoint::{ClientStream, Endpoint, Listener, ServerStream};
 #[cfg(feature = "host")]
 pub use host::*;
 #[cfg(feature = "host")]
+pub use local_engines::{EngineStatus, LocalEngine, local_engines};
+#[cfg(feature = "host")]
 pub use mailbox::{
     cli,
     peers::{Credential, configure_connections, configure_mail},
     status_line,
 };
 #[cfg(feature = "host")]
-pub use remote::{Remote, Token, loopback_endpoint};
+pub use remote::{Remote, RemoteListener, Token, loopback_endpoint};
 #[cfg(feature = "host")]
 pub use router::EngineRouter;
 #[cfg(feature = "host")]

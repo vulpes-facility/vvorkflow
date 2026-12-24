@@ -30,6 +30,39 @@ impl Network {
 }
 
 #[tauri::command]
+async fn open_link(network: State<'_, Network>, url: String) -> Result<(), String> {
+    let url = crate::links::checked_web(&url)?;
+    let args = serde_json::json!({
+        "url": url.as_str(),
+        "scheme": url.scheme(),
+        "host": url.host_str(),
+    });
+    network
+        .0
+        .run_mobile_plugin_async::<()>("openLink", args)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn open_release_page(network: State<'_, Network>, tag: Option<String>) -> Result<(), String> {
+    let tag = crate::release_page::checked_tag(tag.as_deref())?;
+    network
+        .0
+        .run_mobile_plugin_async::<()>("openReleasePage", serde_json::json!({ "tag": tag }))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// The tag of a release that is newer than this app, or none.
+#[tauri::command]
+async fn check_release(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    crate::release_check::check(&app.package_info().version)
+        .await
+        .map_err(String::from)
+}
+
+#[tauri::command]
 fn pc_list(pcs: State<'_, Computers>) -> Vec<Computer> {
     pcs.list()
 }
@@ -130,6 +163,9 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            check_release,
+            open_release_page,
+            open_link,
             pc_list,
             pc_pair,
             pc_decide,

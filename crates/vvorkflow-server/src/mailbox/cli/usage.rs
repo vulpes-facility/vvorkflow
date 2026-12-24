@@ -69,7 +69,7 @@ pub async fn status_line(args: Vec<OsString>) -> Result<(), String> {
     let _ = timeout(Duration::from_millis(750), async {
         let key = env_id("VVORKFLOW_MAILBOX_KEY")?;
         let session = std::env::var("VVORKFLOW_SESSION").map_err(error)?;
-        let endpoint = Endpoint::of_user()?;
+        let endpoint = discovery::endpoint()?;
         let connect = || {
             request(
                 &endpoint,

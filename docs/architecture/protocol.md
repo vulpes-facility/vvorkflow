@@ -35,6 +35,7 @@ The receiver checks each message against the schema, at run time.
    For example, only the attached clients of a session get its output.
 3. The first request of a connection is `hello`, with the protocol version of the client.\
    When the engine uses another version, it answers with the error `failedPrecondition`, and closes the connection.\
+   The message of the error names both versions, such as `The protocols differ: client 17, engine 18. Update the older one.`\
    A request before `hello` gets `failedPrecondition`, and the connection stays open.\
    The engine accepts `hello` again on the same connection.\
    For a direct peer, the reply includes the permissions that this engine grants to this connection.\
@@ -88,6 +89,52 @@ The receiver checks each message against the schema, at run time.
     When a probe reaches the engine, each part asks again for what the connection held: the web UI watches each worktree again ([Changes](files.md#changes)), attaches each terminal that shows, and reads the mail and the workspace again.\
     A new `connection.closed` starts again from the first probe.\
     So no part sends its requests while the network is down, and each part comes back without an action of the user.
+
+### IDE actions of agents
+
+Protocol 15 adds the requests and the events that let agents use a few IDE actions through `vv ide`, and let the owner control them.\
+A client MUST greet an engine of protocol 15 with protocol 15 (rule 3): a client of protocol 4 to 14 cannot use it directly.\
+A primary engine of protocol 15 still sends the session requests of its workbench to an earlier engine of protocol 4 to 14 on the same computer ([Engine versions](engine.md#engine-versions)).\
+Each new field is optional, so the primary reads the sessions of an earlier engine, which have no `launched`.
+
+1. `agent.launchPolicy` answers the launch policy of the engine ([Limits](limits.md#agent-launches)), and `agent.setLaunchPolicy` replaces it and answers the policy that the engine keeps, with its `problems`.\
+   A policy that fails a check keeps the policy before, and each problem names its `profile`, if any, its `field` (`maxConcurrent`, `models`, `defaultModel`, `efforts` or `defaultEffort`) and a `message` for the owner.\
+   The checks are the limits of the policy, and, for an approved agent profile of a policy that is on, a model or an effort that the arguments of the owner set too ([IDE actions of agents](workbench.md#ide-actions-of-agents), rule 6).\
+   A failed write of the file is an error, not a problem.
+2. `agent.catalog` answers the models and the efforts of each agent program: the last good read, and the error of the last read, if it failed.\
+   With `{"refresh": true}`, the engine reads the programs again before it answers.
+3. A read of the policy or of the catalog arms one `agent.launchPolicyChanged` or `agent.catalogChanged` event for that connection, as `mail.read` arms `mail.changed`.\
+   The engine sends the event once after the next change, with no data, and sends no other one until the client reads again.
+4. `ide.watch` is a lasting subscription: it sends the IDE events of one workspace to the connection until it ends.\
+   A later `ide.watch` on the same connection replaces the scope, and one without `workspace`, or with `null`, ends the watch, so that `vv ide open` no longer reaches that connection.\
+   `ide.open` asks the workbench to open a file or a diff of an open worktree of the workspace, at a line, in a background tab, and names the program of the agent that asks in `agent`.\
+   `session.created` gives each new terminal session of the workspace, with `launched` when an agent launched it; only a connection that also runs terminals gets it ([Engine connections](peers.md#how-the-engine-checks-permissions)).\
+   These events carry data, so the engine sends each one, not one notice for many.\
+   A connection that falls 256 events behind misses the oldest ones.
+5. `SessionInfo.launched` names the launch of a session: its ID, the session, the mail ID and the program of the agent that launched it, the profile, the model and the effort, the depth, and the time.\
+   The title of a launched session is its profile until its program sets one.\
+   `MailRun.launchedBy` and `MailRun.terminal` are only in `mail.read` of the owner, never in the runs of a peer, and the mail history has a `launch` record for each launch.
+
+### Workspace list
+
+Protocol 16 adds the count of the unsaved drafts of a recent workspace and `workspace.forget`, for the quick switch of the workspaces ([Workspaces](workspaces.md#workspace), rules 10 and 11).\
+A client MUST greet an engine of protocol 16 with protocol 16 (rule 3): a client of protocol 4 to 15 cannot use it directly.\
+The primary engine does not send `workspace.forget` to an earlier engine, because an earlier engine takes only the session requests ([Engine versions](engine.md#engine-versions)).\
+Each new field is optional, so an older recent list, which has no count, still reads.
+
+### Editor settings
+
+Protocol 17 adds optional `editorWordWrap`, `editorTabSize` and `editorWhitespace` to the settings of a workspace.
+A missing setting inherits the app value.
+A client MUST greet an engine of protocol 17 with protocol 17.
+
+### Clear terminal and search replacements
+
+Protocol 18 has two changes, and a client MUST greet an engine of protocol 18 with protocol 18:
+
+1. [`session.clear`](terminals.md#clear-terminal) takes a session id and answers with an empty object.
+2. `search.replace` takes an optional `index`, which replaces only one match of the file, and answers a `SearchResult` with the matches of the written file, in the place of a `FileVersion` ([Search](tools.md#search), rules 6 and 7).\
+   The primary engine does not send `search.replace` to an earlier engine, because an earlier engine takes only the session requests ([Engine versions](engine.md#engine-versions)).
 
 Status: the methods, the version check, `shutdown`, and the envelope with the `id` are done (M3).\
 The events and the binary frames of the engine, the channel of the Tauri IPC with its limit of 1 MiB, and the event `connection.closed` of the app core are done (M4).

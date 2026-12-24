@@ -5,17 +5,21 @@ import type { Terminal } from '@xterm/xterm'
  * following key can flush the old range, and blur clears the textarea.
  * Chromium has applied the edit by compositionend, so use xterm's immediate
  * path with the current range, before either action can erase the text.
- * xterm's timer also took a character that the IME inserts right after the
- * syllable, so send that insert here as well.
+ * A key that the IME processes has keyCode 229 (UI Events). xterm sends the
+ * text that such a key inserts outside a composition only from a timer that
+ * compares the textarea, and Android can deliver the insert after that timer.
+ * Send each such insert here once, at its input event, and stop the timer.
  *
  * The public API cannot flush or position the input. Keep both calls here
  * and fall back to xterm if its implementation changes. See the Chromium
- * burst and focus tests in terminal-composition.spec.ts.
+ * burst and focus tests in terminal-composition.spec.ts, and the keys after
+ * a commit in android-ime.spec.ts.
  */
 interface CompositionHelper {
   isComposing: boolean
   _compositionPosition: { start: number; end: number }
   _compositionSuffix: string
+  _isSendingComposition: boolean
   _textareaChangeTimer?: number
   _finalizeComposition: (wait: boolean) => void
 }
@@ -49,25 +53,39 @@ export function flushComposition(
     typeof helper._compositionPosition?.start !== 'number' ||
     typeof helper._compositionPosition.end !== 'number' ||
     typeof helper._compositionSuffix !== 'string' ||
+    typeof helper._isSendingComposition !== 'boolean' ||
     typeof helper._finalizeComposition !== 'function'
   )
     return undefined
 
   let managed = false
-  // The IME can end a syllable with the key of a character that it then
-  // inserts outside a composition, such as a digit or a period. That key is
-  // still down, so xterm drops the insert as the input of a key it handled.
-  let ended = false
+  // The IME processes the key that is down (keyCode 229), such as a space,
+  // a digit, or a period that also ends a syllable. While that key is down,
+  // xterm takes its insert for the input of a key that it handled. Its gate
+  // (`_keyDownSeen`) changes at the same keydown and keyup as this flag, so
+  // when a focus loss takes the keyup, both stay set, and this path still
+  // sends the next insert once. A reset on blur would lose that insert.
+  let processed = false
+  const stopTimer = () => {
+    window.clearTimeout(helper._textareaChangeTimer)
+    helper._textareaChangeTimer = undefined
+  }
   const start = (event: CompositionEvent) => {
-    ended = false
     // In WebKit take only edits from the Hangul bridge. Other IMEs there
     // have different ordering between compositionend and the DOM edit.
     managed = !webkit || !event.isTrusted
     if (!managed) return
     // A Process key (229) can precede compositionstart. Its fallback timer
     // must not emit the same change after the whole composition has ended.
-    window.clearTimeout(helper._textareaChangeTimer)
-    helper._textareaChangeTimer = undefined
+    stopTimer()
+  }
+  // A composition event comes only inside a composition (UI Events). If the
+  // IME updates a composition after xterm ended it, such as after a commit
+  // before a key, start one at the caret before the update edits the
+  // textarea. The range then excludes the text that xterm already sent.
+  const update = () => {
+    if (!helper.isComposing)
+      textarea.dispatchEvent(new CompositionEvent('compositionstart'))
   }
   const sync = () => {
     if (!managed || !helper.isComposing) return
@@ -79,16 +97,15 @@ export function flushComposition(
     range.end = Math.max(range.start, end)
   }
   const finish = (event?: Event) => {
+    const end = event?.type === 'compositionend'
+    // Consume a compositionend that comes after xterm ended the composition,
+    // such as at a commit before a key, a paste, or a blur. xterm has sent
+    // its text, and a second send could include the next edit.
+    if (end && (managed || !helper.isComposing))
+      event?.stopImmediatePropagation()
     if (!managed) return
     sync()
-    // Still consume a late compositionend after a paste or blur. A
-    // second xterm send could then include the next edit.
-    if (event?.type === 'compositionend') {
-      event.stopImmediatePropagation()
-      managed = false
-      // Chromium marks the compositionend of a commit as untrusted.
-      ended = !webkit
-    }
+    if (end) managed = false
     if (!helper.isComposing) return
     if (event?.type === 'paste') event.preventDefault()
     const range = helper._compositionPosition
@@ -101,22 +118,28 @@ export function flushComposition(
   }
   const insert = (event: Event) => {
     const { inputType, data } = event as InputEvent
-    if (!ended || event.target !== textarea || inputType !== 'insertText')
+    if (!processed || event.target !== textarea || inputType !== 'insertText')
       return
-    if (!data || helper.isComposing) return
+    // xterm sends the text of its own composition.
+    if (!data || helper.isComposing || helper._isSendingComposition) return
     event.stopImmediatePropagation()
+    stopTimer()
     terminal.input(data)
   }
+  const press = (event: KeyboardEvent) => {
+    processed = event.keyCode === 229
+    sync()
+  }
   const release = () => {
-    ended = false
+    processed = false
   }
   const options = { capture: true, signal }
   textarea.addEventListener('compositionstart', start, options)
+  textarea.addEventListener('compositionupdate', update, options)
   textarea.addEventListener('compositionend', finish, options)
   textarea.addEventListener('blur', finish, options)
   // Capture on the host comes before the listeners of xterm on the textarea.
-  terminal.element?.addEventListener('keydown', release, options)
-  terminal.element?.addEventListener('keydown', sync, options)
+  terminal.element?.addEventListener('keydown', press, options)
   terminal.element?.addEventListener('keyup', release, options)
   terminal.element?.addEventListener('input', insert, options)
   terminal.element?.addEventListener('paste', finish, options)

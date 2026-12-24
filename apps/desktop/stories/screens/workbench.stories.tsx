@@ -1,5 +1,11 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { useMemo, useRef, useState } from 'react'
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import { fn } from 'storybook/test'
 import { WorkbenchPage, type WorkspaceTabs } from '../../src/pages/workbench'
 import { MacTrafficLights } from '../../fixtures/mac-traffic-lights'
@@ -16,7 +22,10 @@ import {
   sampleEngines,
   sampleEngineList,
 } from '../../fixtures/engines'
+import { sampleAgentActions } from '../../fixtures/agent-actions'
 import { sampleUsage } from '../../fixtures/agent-usage'
+import { launchesOn, sampleLaunches } from '../../fixtures/agent-launches'
+import { sampleAbout } from '../../fixtures/about'
 import { sampleMail } from '../../fixtures/mail'
 import { sampleGit } from '../../fixtures/git'
 import { sampleSettings } from '../../fixtures/settings'
@@ -25,7 +34,10 @@ import { sampleUpdates } from '../../fixtures/updates'
 import {
   defaultTerminalProfile,
   externalTerminals,
+  findTerminal,
+  linkTerminal,
   lateSizeTerminal,
+  launchedTerminal,
   windowsTerminal,
   longTitleTerminal,
   openInTerminal,
@@ -52,9 +64,14 @@ import {
   longTabs,
   manyTabs,
   otherTerminals,
+  pinnedTabs,
   recentWorkspaces,
+  splitFile,
   removeProject,
   sampleLayers,
+  workspaceEngines,
+  workspaceListStore,
+  sampleWorkspaceList,
   showTerminal,
   workspaceStates,
   workspaceTerminals,
@@ -138,6 +155,22 @@ export const WindowsDark: Story = {
 
 /** Linux has no native decorations: the title bar holds round GNOME buttons. */
 export const LinuxDark: Story = { args: { platform: 'linux', windowControls } }
+
+/** About vvorkflow, which the Help menu and the palette open on Windows. */
+export const About: Story = {
+  args: {
+    platform: 'windows',
+    windowControls,
+    about: sampleAbout,
+    engineVersion: '0.16.0',
+    engineProtocol: 15,
+  },
+}
+export const AboutLight: Story = {
+  ...About,
+  globals: { colorScheme: 'light' },
+}
+export const AboutReflow320: Story = { ...AboutLight }
 
 /** The first start: an empty projects root, and no status. */
 export const FirstRun: Story = {
@@ -311,6 +344,9 @@ export const Reflow320: Story = {}
  */
 export const Explorer: Story = { args: { repositories, expandedPaths } }
 
+/** A file ready to move. The screen check cuts it in the tree. */
+export const ExplorerCut: Story = { ...Explorer }
+
 /** A folder of 2,000 files, closed: the Explorer renders only the rows near its scroll area. */
 export const LargeFolder: Story = {
   args: { repositories: largeRepositories, expandedPaths: largeExpandedPaths },
@@ -400,6 +436,25 @@ export const Files: Story = {
 }
 
 /**
+ * Files that the user drags from the system over the editor area: the
+ * highlight of the zone, with the action of the drop, covers the layout and
+ * never moves it. The screen capture sends the drag (`window.dragFiles`).
+ */
+export const FileDrop: Story = { ...Files }
+
+/** The same drag in the light theme. */
+export const FileDropLight: Story = {
+  ...Files,
+  globals: { colorScheme: 'light' },
+}
+
+/** The drag over a folder of the Explorer, which copies into it. */
+export const FileDropRow: Story = { ...Files }
+
+/** The question before the copy of a drop into a folder of the Explorer. */
+export const FileDropCopy: Story = { ...Files }
+
+/**
  * The Search view with the matches of a query, which the screen capture
  * types, in the sample files.
  */
@@ -426,7 +481,12 @@ export const QuickOpen: Story = { ...Files }
  * palette lists each command that Hotkeys lists.
  */
 export const AllCommands: Story = {
-  args: { ...Files.args, onOpenWorkspace: fn(), onAddProject: fn() },
+  args: {
+    ...Files.args,
+    workspaceList: sampleWorkspaceList(),
+    onOpenWorkspace: fn(),
+    onAddProject: fn(),
+  },
   render: function Render(args) {
     const [files] = useState(() => sampleFiles())
     const [settings] = useState(() => sampleSettings())
@@ -445,7 +505,10 @@ export const AllCommands: Story = {
   },
 }
 
-function sampleStatusLine(custom = false) {
+function sampleStatusLine(
+  custom = false,
+  passthrough = "'/Applications/vvorkflow.app/Contents/MacOS/vvorkflow-server' usage claude --passthrough",
+) {
   let managed = false
   return async (enabled?: boolean) => {
     if (enabled !== undefined) managed = enabled
@@ -453,8 +516,7 @@ function sampleStatusLine(custom = false) {
       path: '~/.claude/settings.json',
       command:
         "'/Applications/vvorkflow.app/Contents/MacOS/vvorkflow-server' usage claude",
-      passthrough:
-        "'/Applications/vvorkflow.app/Contents/MacOS/vvorkflow-server' usage claude --passthrough",
+      passthrough,
       state: custom
         ? ('custom' as const)
         : managed
@@ -535,6 +597,7 @@ export const Agents: Story = {
       read: async (label) => '# User instructions for ' + label,
     },
     agentUsage: sampleUsage(),
+    agentLaunches: sampleLaunches(),
     listAgents: async () => [
       { command: 'claude', path: '/usr/local/bin/claude' },
       {
@@ -555,6 +618,28 @@ export const SettingsPluginsReflow320: Story = { ...AgentsLight }
 export const SettingsHarnesses: Story = { ...Agents }
 export const SettingsHarnessesLight: Story = { ...AgentsLight }
 export const SettingsHarnessesReflow320: Story = { ...AgentsLight }
+/**
+ * Agent launches on, with a Codex model that its program no longer lists.
+ * The screen test approves Claude Code, which the engine refuses because
+ * the arguments of Claude Code set the model.
+ */
+export const SettingsLaunches: Story = {
+  ...Agents,
+  args: { ...Agents.args, agentLaunches: sampleLaunches(launchesOn) },
+}
+/**
+ * Agent launches on an engine list, where a test moves the window to another
+ * engine while the launch settings show.
+ */
+export const SettingsLaunchesEngines: Story = {
+  ...SettingsLaunches,
+  args: { ...SettingsLaunches.args, engines: sampleEngines() },
+}
+export const SettingsLaunchesLight: Story = {
+  ...SettingsLaunches,
+  globals: { colorScheme: 'light' },
+}
+export const SettingsLaunchesReflow320: Story = { ...SettingsLaunchesLight }
 export const AgentsUsage: Story = {
   ...Agents,
   args: {
@@ -582,6 +667,27 @@ export const AgentsCustomLine: Story = {
       statusLine: sampleStatusLine(true),
     },
   },
+}
+/** The custom status line with the longest command, that of Windows. */
+export const SettingsPluginsCustomLine: Story = {
+  ...AgentsCustomLine,
+  args: {
+    ...AgentsCustomLine.args,
+    agentHome: {
+      ...AgentsCustomLine.args!.agentHome!,
+      statusLine: sampleStatusLine(
+        true,
+        `powershell.exe -NoProfile -NonInteractive -Command "& 'C:/Users/dev/AppData/Local/vvorkflow/vvorkflow-server.exe' usage claude --passthrough"`,
+      ),
+    },
+  },
+}
+export const SettingsPluginsCustomLineLight: Story = {
+  ...SettingsPluginsCustomLine,
+  globals: { colorScheme: 'light' },
+}
+export const SettingsPluginsCustomLineReflow320: Story = {
+  ...SettingsPluginsCustomLineLight,
 }
 export const AgentsPlugins: Story = {
   ...AgentsUsage,
@@ -825,6 +931,9 @@ export const SettingsTab: Story = {
  * The Settings tab of a workspace file with two projects: the terminal
  * profile has a control for the app, the workspace, and each project.
  */
+export const SettingsEditor: Story = { ...SettingsTab }
+export const SettingsTerminal: Story = { ...SettingsTab }
+
 export const SettingsLayers: Story = {
   args: { onOpenSettings: undefined },
   render: function Render(args) {
@@ -925,6 +1034,66 @@ export const Terminal: Story = {
   },
 }
 
+/**
+ * A terminal whose program names files of the workspace and web addresses,
+ * on an engine with absolute paths: Command+click on macOS, or Ctrl+click
+ * elsewhere, opens a file at its line, shows a folder in the Explorer, tells
+ * in the status bar why a file outside the open folders does not open, and
+ * opens a web address outside the app.
+ */
+export const TerminalLinks: Story = {
+  args: {
+    repositories: fileRepositories,
+    onOpenSettings: undefined,
+    onOpenLink: (url) => {
+      window.openedLinks = [...(window.openedLinks ?? []), url]
+    },
+  },
+  render: function Render(args) {
+    const windows = args.platform === 'windows'
+    const [files] = useState(() => sampleFiles())
+    const [terminal] = useState(() => linkTerminal(windows))
+    const absolute = useMemo(
+      () =>
+        args.repositories?.map((repository) => ({
+          ...repository,
+          worktrees: repository.worktrees.map((worktree) => ({
+            ...worktree,
+            path: windows
+              ? worktree.path.replace('~', 'C:').replaceAll('/', '\\')
+              : worktree.path.replace('~', ''),
+          })),
+        })),
+      [args.repositories, windows],
+    )
+    return (
+      <SampleWorkbench
+        {...args}
+        repositories={absolute}
+        terminals={[terminal]}
+        files={files}
+        changes={files.changes}
+      />
+    )
+  },
+}
+
+/**
+ * A terminal after a long test run, whose find bar opens on Command+F on
+ * macOS and on Ctrl+Shift+F on Windows and Linux.
+ */
+export const TerminalFind: Story = {
+  args: { repositories, expandedPaths, terminals: [findTerminal] },
+}
+
+/**
+ * The question before a paste of more than one line into a terminal on
+ * Windows, as Windows Terminal asks, which the screen capture opens.
+ */
+export const TerminalPasteWarning: Story = {
+  args: { ...Terminal.args, platform: 'windows', windowControls },
+}
+
 /** A terminal on a session that changes its size late, as the engine does. */
 export const TerminalSizes: Story = {
   render: TerminalScreenReader.render,
@@ -944,6 +1113,49 @@ export const TerminalWindows: Story = {
 export const TerminalTabs: Story = {
   args: { repositories, expandedPaths, terminals: twentyTerminals },
 }
+
+/**
+ * An agent in the active terminal opens a file at a line and starts another
+ * agent. Both tabs open behind the terminal, which keeps the keyboard, and
+ * the status bar tells the last action, with Show. The screen test sends the
+ * two actions as the engine would (`docs/architecture/workbench.md`, "IDE
+ * actions of agents").
+ */
+export const AgentActions: Story = {
+  args: {
+    repositories: fileRepositories,
+    expandedPaths,
+    onOpenSettings: undefined,
+  },
+  render: function Render(args) {
+    const [files] = useState(() => sampleFiles())
+    const [actions] = useState(() => sampleAgentActions())
+    const [shown, setShown] = useState(() => terminals.slice(0, 1))
+    // The engine adds a launched terminal to the session list.
+    useEffect(
+      () =>
+        actions.subscribe((event) => {
+          if (event.event === 'session.created')
+            setShown((list) => [...list, launchedTerminal])
+        }),
+      [actions],
+    )
+    return (
+      <SampleWorkbench
+        {...args}
+        files={files}
+        changes={files.changes}
+        terminals={shown}
+        agentActions={actions}
+      />
+    )
+  },
+}
+export const AgentActionsLight: Story = {
+  ...AgentActions,
+  globals: { colorScheme: 'light' },
+}
+export const AgentActionsReflow320: Story = { ...AgentActions }
 
 /** The same terminal tabs in the light theme. */
 export const TerminalLight: Story = {
@@ -983,6 +1195,52 @@ export const RecentWorkspaces: Story = {
 export const RecentWorkspacesLight: Story = {
   args: RecentWorkspaces.args,
   globals: { colorScheme: 'light' },
+}
+
+/** The list of the Workspaces stories, which a test can change. */
+const workspaceSwitch = workspaceListStore()
+
+/**
+ * The Workspaces view, which the screen capture opens: the recent
+ * workspaces of the local engine and of two remote engines that the windows
+ * use, with their terminals, their unsaved edits and their windows. The
+ * second remote engine does not answer.
+ */
+export const WorkspaceSwitch: Story = {
+  beforeEach: () => workspaceSwitch.reset(),
+  render: function Render(args) {
+    const [engines] = useState(() => sampleEngines(workspaceEngines))
+    const list = useSyncExternalStore(
+      workspaceSwitch.subscribe,
+      workspaceSwitch.get,
+    )
+    return <SampleWorkbench {...args} engines={engines} workspaceList={list} />
+  },
+}
+
+/** The same view in the light theme. */
+export const WorkspaceSwitchLight: Story = {
+  beforeEach: WorkspaceSwitch.beforeEach,
+  render: WorkspaceSwitch.render,
+  globals: { colorScheme: 'light' },
+}
+
+/** The menu of a workspace with a terminal, which it cannot remove. */
+export const WorkspaceSwitchMenu: Story = {
+  beforeEach: WorkspaceSwitch.beforeEach,
+  render: WorkspaceSwitch.render,
+}
+
+/** The view in the drawer of a window 320 pixels wide. */
+export const WorkspaceSwitchReflow320: Story = {
+  beforeEach: WorkspaceSwitch.beforeEach,
+  render: WorkspaceSwitch.render,
+}
+
+/** The Switch workspace list of the palette. */
+export const WorkspaceSwitchPalette: Story = {
+  beforeEach: WorkspaceSwitch.beforeEach,
+  render: WorkspaceSwitch.render,
 }
 
 /**
@@ -1101,6 +1359,52 @@ export const ManyTabsLight: Story = {
 
 /** The same tabs at 320 px. */
 export const ManyTabsReflow320: Story = { ...ManyTabs }
+
+/**
+ * Pinned tabs at the start of the tab strip, with their pins, and three
+ * other tabs. The screen capture of the menu opens the menu of a tab.
+ */
+export const PinnedTabs: Story = {
+  args: {
+    repositories: fileRepositories,
+    expandedPaths,
+    terminals: terminals.filter(({ id }) => id === 'shell-terminal-tabs'),
+    onOpenSettings: undefined,
+  },
+  render: (args) => <TabsWorkbench {...args} tabs={pinnedTabs} />,
+}
+
+/** The same tabs in the light theme. */
+export const PinnedTabsLight: Story = {
+  ...PinnedTabs,
+  globals: { colorScheme: 'light' },
+}
+
+/** The menu of a tab, with the pin, the closes and the paths. */
+export const PinnedTabsMenu: Story = { ...PinnedTabs }
+
+/** The same tabs at 320 px. */
+export const PinnedTabsReflow320: Story = { ...PinnedTabs }
+
+/**
+ * One file in two groups, after Split editor right: both panes show one text,
+ * and each keeps its own cursor and scroll position.
+ */
+export const SplitFile: Story = {
+  args: {
+    repositories: fileRepositories,
+    expandedPaths,
+    terminals: [],
+    onOpenSettings: undefined,
+  },
+  render: (args) => <TabsWorkbench {...args} tabs={splitFile} />,
+}
+
+/** The same panes in the light theme. */
+export const SplitFileLight: Story = {
+  ...SplitFile,
+  globals: { colorScheme: 'light' },
+}
 
 /**
  * A notice in the status bar: a problem with the workspace file, with its

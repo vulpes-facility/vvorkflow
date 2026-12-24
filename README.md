@@ -34,6 +34,7 @@ pnpm dev
 The local engine waits 5 minutes after its last client disconnects and all terminal sessions end.\
 To skip this wait, turn on **Settings → Engine → Stop the local engine when idle**.\
 A running terminal keeps the engine alive even after you close the app.\
+On Windows, the app then stays in the notification area while a local engine runs: select its icon to open a window, or open its menu to stop the engine or to quit.\
 An engine that accepts remote connections stays available even with no clients.\
 The engine keeps the projects in `~/vvorkflow`.\
 To use a different folder, set `VVORKFLOW_ROOT` to its absolute path, as `.env.example` shows.\
@@ -63,7 +64,8 @@ env KITTY_WINDOW_ID=0 codex
 ## Android preview
 
 Use the [Android client](docs/architecture/android.md) with the desktop app from the same release.\
-The 0.12 releases use protocol 12.\
+Each release includes the signed APK `vvorkflow_<version>_arm64.apk`, and the app shows a notice when a newer release or the protocol of the PC asks for an update.\
+Both MUST use the same protocol version: a PC of another version refuses the connection with an error that names both versions, such as `client 17, engine 18`.\
 Version 0.11.0 predates the new pairing handshake.\
 The preview targets ARM64 Android devices and uses the installed Android System WebView.
 
@@ -100,10 +102,13 @@ The preview leaves the installed desktop app in place and does not check for rel
 
 For the automated check, use a dedicated ARM64 emulator with the debug APK installed and a macOS or Linux host.\
 Run `VVORKFLOW_ANDROID_SERIAL=emulator-5554 pnpm --filter @vvorkflow/desktop android:check` with its actual serial.\
+Also set `VVORKFLOW_ANDROID_RELEASE_CHECK=1` to check the request of the app for the latest release on the network.\
 The check restarts the debug app, grants local network access on Android 17 and pairs it with a temporary loopback PC engine.\
 To test the packaged engine, also set `VVORKFLOW_ANDROID_PC_BUNDLE` to the absolute path of your `vvorkflow Preview.app`.\
 The engine runs with a temporary home, projects root and device identity.\
 It checks workspace isolation, versioned saves, draft recovery, terminal continuity, reconnection and a change to read-only access during an edit.
+
+CI builds the debug APK for ARM64 devices and runs this check on an x86_64 emulator with Android 17 (API 37.2, the image for automated tests) for each change that reaches the Android app ([CI selection](docs/conventions/git.md#ci-selection)).
 
 ## Find files, search and review changes
 
@@ -168,11 +173,13 @@ The app adds no flags to the command.
 ### Account usage
 
 For a detected program, **Allowance** shows a meter with the allowance left for each period.\
-The window keeps the last report in memory when you leave **Agents**.\
+All windows on the same engine share the latest report in memory.\
+If the engine stays open, you can restart the app and use the same report.\
+The engine discards its report when it stops.\
 Each meter shows its local reset time when available.\
 Select the row of an agent to see the status, source, engine, update time and any token or cost figures.\
 The report expires at the first reset or after 15 minutes, whichever comes first.\
-Return to **Agents** to refresh expired reports, or select **Refresh** in the header of **Agents** to read all reports now.\
+Return to **Agents** to refresh expired reports, or select **Refresh** in the header of **Agents** to update the visible reports now.\
 If a read fails, **Stale as of** identifies the last available figures.\
 A custom start command disables the Codex and Antigravity checks.
 
@@ -186,7 +193,8 @@ To restore the previous state, select **Remove status line** and confirm.\
 The app removes only the unchanged entry it added.
 
 If you already have a status line, the app leaves it in place.\
-To report usage, put the command with `--passthrough` from **Plugins** before your existing command in the input pipeline.\
+To report usage, select **Copy prompt** in **Plugins**, paste the prompt into Claude Code, and send it.\
+The prompt asks [`/statusline`](https://code.claude.com/docs/en/statusline) to keep your status line and to pipe its input through the command with `--passthrough` first.\
 Start Claude Code in a workspace terminal and check **Last report** in **Plugins**.\
 On supported plans, Claude Code includes limits only after its first API response.\
 A report with only tokens or cost cannot replace a report with limits.\
@@ -227,6 +235,12 @@ The plugin and its skill both use the ID `vpager`.\
 Use a new local workspace terminal on the computer that runs the engine.\
 After an IDE upgrade or downgrade, use the same install command to select the matching version.
 
+When you first upgrade from an engine without live mail handover, open a new workspace terminal and resume each conversation there.\
+The old terminal keeps its original CLI and cannot transfer its registration.\
+On later upgrades between engines with live mail handover, leave the terminals open.\
+The agents reconnect automatically.\
+If a send loses its reply during an update, retry with the same recipient, text and `--key`.
+
 | Agent       | Install or switch          | Uninstall                    |
 | ----------- | -------------------------- | ---------------------------- |
 | Claude Code | `vv plugin install claude` | `vv plugin uninstall claude` |
@@ -238,7 +252,7 @@ The app runs the same command in a new terminal.\
 Check the versions and type `yes` to confirm, or press Enter to cancel.\
 Select **Refresh plugins** to check the installation.\
 Hover over or focus the dot on **Settings** for a summary and the icon beside an agent for details.\
-After the switch, the dot and the Codex icon stay visible until Codex confirms all six Pager hooks.\
+After the switch, the dot and the Codex icon stay visible until Codex confirms all seven Pager hooks.\
 If approval is missing, open `/hooks` in Codex, review the hooks and approve them.\
 Select **Refresh plugins** to check again.\
 The engine cannot identify the plugin version that each Codex run loaded.\
@@ -250,14 +264,14 @@ If you use `vvorkflow-mail` from a marketplace or local folder, it stays active 
 If two registrations are active, resolve the conflict in the agent first.\
 Claude Code and Antigravity disable the previous registration before they install Pager.\
 Codex changes the registration in one write and keeps the old cache and approvals.\
-The old approvals do not apply to the six new Pager hooks.\
+The old approvals do not apply to the seven new Pager hooks.\
 Restart sessions that used the previous plugin and review any new hook requests.
 
 Review the hooks before enabling them.\
 For messages during a Codex turn, use a new terminal from the updated engine.\
 Restart Codex and open `/hooks`.\
-Review and approve the six `vpager` hooks for Pager notifications.\
-Check `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `Stop`, `Interrupt` and `SessionEnd` from the local `vvorkflow-ide-<version>` marketplace.\
+Review and approve the seven `vpager` hooks for Pager notifications.\
+Check `SessionStart`, `UserPromptSubmit`, `PermissionRequest`, `PostToolUse`, `Stop`, `Interrupt` and `SessionEnd` from the local `vvorkflow-ide-<version>` marketplace.\
 Each hook runs the bundled CLI with `agent hook codex`.\
 The engine checks the conversation and its local credential for each turn hook.\
 Codex can receive the notice after the current model request and tool calls finish.
@@ -490,7 +504,7 @@ The same mailbox limits apply to messages from another engine.
 ## Remote engine
 
 The engine can run headless on a remote machine with [remote access](docs/architecture/peers.md#remote-access) enabled.\
-The app and the remote engine MUST use the same protocol version (currently 14).\
+The app and the remote engine MUST use the same protocol version (currently 16).\
 When you update from protocol 11 or earlier, rebuild the remote engine from the same release as the app.
 
 On macOS, vvorkflow reads saved connection credentials from Keychain without opening a dialog at startup.\

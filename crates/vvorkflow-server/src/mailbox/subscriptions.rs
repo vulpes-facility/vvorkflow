@@ -16,18 +16,19 @@ fn selectors() -> impl Iterator<Item = &'static str> {
     TOPICS.into_iter().chain(["dm.*", "room.*", "agent.*"])
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 pub(super) struct Change {
     pub(super) id: Uuid,
-    event: &'static str,
+    event: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) room: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     agent: Option<Uuid>,
 }
 
+#[derive(Serialize, Deserialize)]
 pub(super) struct Subscriptions {
-    topics: BTreeSet<&'static str>,
+    topics: BTreeSet<String>,
     agents: Option<Arc<BTreeSet<Uuid>>>,
     pub(super) rooms: Option<rooms::Roster>,
     // Public IDs seen in each joined room, and whether each one was remote.
@@ -37,7 +38,7 @@ pub(super) struct Subscriptions {
 impl Default for Subscriptions {
     fn default() -> Self {
         Self {
-            topics: BTreeSet::from(["dm.received", "room.message"]),
+            topics: BTreeSet::from(["dm.received".into(), "room.message".into()]),
             agents: None,
             rooms: None,
             known: HashMap::new(),
@@ -70,7 +71,7 @@ impl Subscriptions {
         for topic in TOPICS {
             if topic == selector || prefix.is_some_and(|group| topic.starts_with(group)) {
                 if enabled {
-                    self.topics.insert(topic);
+                    self.topics.insert(topic.into());
                 } else {
                     self.topics.remove(topic);
                 }
@@ -103,7 +104,7 @@ impl Member {
         let id = Uuid::new_v4();
         self.changes.push_back(Change {
             id,
-            event,
+            event: event.into(),
             room: room.map(str::to_owned),
             agent,
         });
@@ -117,6 +118,9 @@ impl Mail {
         members: &mut HashMap<Uuid, Member>,
         editor: Option<Uuid>,
     ) {
+        if self.frozen() {
+            return;
+        }
         self.refresh_rooms(members, editor);
         if !members.values().any(|m| m.subscriptions.watches_agents()) {
             return;

@@ -52,7 +52,7 @@ This file gives only the rules that are different from that plugin, or that it d
     The [Android build](../../README.md#android-preview) uses its own frontend entry and the client features of the Rust library.\
     It MUST omit the sidecar and the local engine.
 14. The `lint` and `test` scripts of `apps/desktop` check the whole Cargo workspace.\
-    The `crates` job of CI also runs clippy on `vvorkflow-server` on Windows without its default features, the features that the app core of Android uses, so that an item whose `cfg` is wider than the `cfg` of its users fails there.\
+    The `crates` job of CI also runs clippy on `vvorkflow-server` on macOS and Windows without its default features, the features that the app core of Android uses, so that an item whose `cfg` is wider than the `cfg` of its users fails there.\
     `apps/desktop/turbo.json` MUST include `crates/**` and the mail plugin in both tasks.
     The three mail plugins share one skill and have separate manifests.
     The server MUST include the files in `crates/vvorkflow-server/mail/` in the IDE package.\
@@ -77,6 +77,9 @@ This file gives only the rules that are different from that plugin, or that it d
     The tests send the W3C WebDriver commands with `fetch` of Node.js (`e2e-app/webdriver.ts`), and run with the test runner of Node.js, in place of WebdriverIO of the `vulpes-conventions` plugin: they need no package, and the few commands of WebDriver that they use are stable.\
     Run the files of `test:app` in sequence so that the first starts of WebView2 and Windows PowerShell do not compete for the runner.\
     On Windows, the test starts the app and the driver attaches to its WebView2, whose port of remote debugging comes from the `AdditionalBrowserArguments` policy in `HKLM`: WebView2 ignores the `WEBVIEW2_*` variables in an elevated process, as on the runners.\
+    Each start of the app has 60 seconds until WebView2 listens.\
+    Before the tests, a warm start of the app, in its own folders, takes the first start of WebView2 and of the new build, which can take much longer, and the run tells its time.\
+    The standard error of each app goes to `app-stderr.log` in the `TEMP` folder of its run, and an attach that times out tells whether the app runs, the browser processes of WebView2, and the end of that log.\
     Each run of the tests has its own folders in place of the folders of the user, so its apps have their own settings, WebView2 data, and engine (`e2e-app/profile.ts`): the XDG variables on Linux, and `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, and `TEMP` on Windows.\
     The end of a run stops the engines of the run, and no other process: on Windows each process id that an engine wrote in the folders of the run, after a check that the process runs that engine, and on Linux each engine with the runtime folder of the run in its environment.\
     No driver drives WKWebView, so on macOS, in the `app-macos` job, the app core runs with the page of `e2e-app/macos-page/` in the place of the web UI, built with its own identifier (`--config e2e-app/macos-page/tauri.json`).\

@@ -1,7 +1,7 @@
+import { isMarkdown } from '@/shared/markdown'
 import type {
   DockviewApi,
   DockviewPanelApi,
-  IDockviewPanel,
   IDockviewPanelHeaderProps,
 } from 'dockview-react'
 import {
@@ -11,6 +11,8 @@ import {
   GitCompare,
   Globe,
   Info,
+  Pin,
+  PinOff,
   Settings,
   SquareTerminal,
   TriangleAlert,
@@ -36,15 +38,27 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/shared/ui'
-import { CloseGuardContext } from '../../model/close-guard'
+import { CloseGuardContext, type CloseGuard } from '../../model/close-guard'
 import { childPath, displayPath } from '../../model/display-path'
 import { firstNotice, PanelNoticesContext } from '../../model/notices'
 import type { EditorSnapshot, ViewerSnapshot } from '../../model/workspace-tabs'
 import { isTextFile } from '../../model/documents'
-import { isMarkdown, TabActions } from '../../model/tab-actions'
+import { TabActions, tabFile } from '../../model/tab-actions'
+import { closingTabs } from '../../model/tab-order'
+import { revealName } from '../../model/explorer'
 import { commandName } from '../../model/shortcuts'
+import { PageProps } from '../page-props'
 import type { Reveal } from '../editor/reveal'
 import { focusContentOnPress } from './focus-tab'
+import {
+  canSplit,
+  closeTabs,
+  isPinned,
+  keepTab,
+  splitTab,
+  togglePin,
+} from './tabs'
+import { JournalContext } from '../../model/workspace-journal'
 
 /** The parameters of an editor panel that its tab reads. */
 export interface EditorTabParams {
@@ -74,6 +88,18 @@ export interface EditorTabParams {
   editor?: EditorSnapshot
   /** A match to select in a file panel, such as a match of the search. */
   reveal?: Reveal
+  /**
+   * Whether the file tab is the preview tab of its group, which the next
+   * preview open replaces (`openFile`).
+   */
+  preview?: boolean
+  /** Whether the tab is pinned at the start of its group (`togglePin`). */
+  pinned?: boolean
+  /**
+   * The word wrap of the editor of the tab (Toggle word wrap), in the place
+   * of the setting; none follows the setting. The workspace does not keep it.
+   */
+  wordWrap?: boolean
 }
 
 /**
@@ -178,6 +204,44 @@ export function EditorTab({
     const subscription = api.onDidTitleChange((event) => setTitle(event.title))
     return () => subscription.dispose()
   }, [api])
+  // A preview tab, which the next preview replaces, has an italic title, and
+  // its name says so, as the name of a pinned tab does: dockview names the
+  // tab with its title, after a change of the title too, so the name follows
+  // the title here.
+  const preview = params.preview === true
+  const pinned = params.pinned === true
+  useEffect(() => {
+    const tab = trigger.current?.closest('[role="tab"]')
+    if (tab && title)
+      tab.setAttribute(
+        'aria-label',
+        preview ? `${title}, preview` : pinned ? `${title}, pinned` : title,
+      )
+  }, [title, preview, pinned])
+  const unpin = () => {
+    const panel = containerApi.getPanel(api.id)
+    if (panel && isPinned(panel)) togglePin(panel)
+  }
+  const mark = notice ? (
+    <NoticeIcon
+      className={cn(
+        'size-icon-sm',
+        !pinned && 'group-hover/close:hidden',
+        notice.tone !== 'info' && 'text-destructive',
+      )}
+      strokeWidth={1.75}
+    />
+  ) : (
+    unsaved && (
+      <Circle
+        className={cn(
+          'size-2.5 fill-current',
+          !pinned && 'group-hover/close:hidden',
+        )}
+        strokeWidth={0}
+      />
+    )
+  )
   // The tooltip opens on a hover after the delay of the provider, and at once
   // on a keyboard focus of the tab. The menu and a drag close it, and the
   // focus that the menu gives back is no new keyboard focus.
@@ -205,9 +269,15 @@ export function EditorTab({
       },
       options,
     )
-    tab.addEventListener('dragstart', () => setHint(false), options)
-    return () => bindings.abort()
-  }, [])
+    // A drag of the tab, of pointer events (`EditorArea`).
+    const drag = containerApi.onWillDragPanel(({ panel }) => {
+      if (panel.id === api.id) setHint(false)
+    })
+    return () => {
+      bindings.abort()
+      drag.dispose()
+    }
+  }, [api, containerApi])
   // The selected tab of a group shows in its row. Dockview scrolls to it when
   // it selects it, before the tab has its width, so scroll again when the tab
   // changes its width. A width change of the row does not scroll, so that a
@@ -249,8 +319,13 @@ export function EditorTab({
         ref={trigger}
         className="group flex h-full min-w-0 items-center gap-2 pr-1.5 text-ui"
         onAuxClick={(event) => {
-          // The middle button closes the tab, as in browsers.
-          if (event.button === 1) close()
+          // The middle button closes the tab, as in browsers, and leaves a
+          // pinned tab open.
+          if (event.button === 1 && !pinned) close()
+        }}
+        onDoubleClick={() => {
+          const panel = containerApi.getPanel(api.id)
+          if (panel) keepTab(panel)
         }}
       >
         <Tooltip
@@ -318,7 +393,7 @@ export function EditorTab({
             but leaves `--vv-tab-name-min-w` for the start of the name. The
             tab keeps the whole title as its name for assistive technology.
           */}
-            <span className="flex min-w-0">
+            <span className={cn('flex min-w-0', preview && 'italic')}>
               <span className="truncate">{name}</span>
               {suffix && (
                 <span className="max-w-[calc(100%-var(--vv-tab-name-min-w))] shrink-0 overflow-hidden text-ellipsis whitespace-pre">
@@ -340,57 +415,79 @@ export function EditorTab({
             className="max-w-(--available-width) items-baseline gap-2 wrap-anywhere"
           >
             <span>{title}</span>
+            {preview && <span className="text-muted-foreground">Preview</span>}
+            {pinned && <span className="text-muted-foreground">Pinned</span>}
             {detail && <span className="text-muted-foreground">{detail}</span>}
           </TooltipContent>
         </Tooltip>
         {/*
         The tab itself is the focusable control (role="tab"), so the close
-        icon is a pointer target only. Keyboard users close the active tab
-        with the close shortcut of the workbench.
+        icon and the pin are pointer targets only. Keyboard users close the
+        active tab with the close shortcut of the workbench, and unpin it with
+        its menu.
       */}
-        <span
-          aria-hidden
-          data-pointer-target
-          title={`Close ${title}`}
-          onPointerDown={(event) => event.stopPropagation()}
-          onClick={(event) => {
-            event.stopPropagation()
-            close()
-          }}
-          className={cn(
-            'group/close flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground',
-            'hover:bg-hover hover:text-foreground',
-            // An unsaved tab, or a tab with a notice, always shows its mark,
-            // and the close icon on hover.
-            marked
-              ? 'opacity-100'
-              : 'opacity-0 group-hover:opacity-100 [.dv-active-tab_&]:opacity-100',
-          )}
-        >
-          {notice ? (
-            <NoticeIcon
+        {pinned ? (
+          <>
+            {/* A pinned tab keeps its mark next to the pin. */}
+            {mark && (
+              <span
+                aria-hidden
+                className="flex size-6 shrink-0 items-center justify-center text-muted-foreground"
+              >
+                {mark}
+              </span>
+            )}
+            <span
+              aria-hidden
+              data-pointer-target
+              title={`Unpin ${title}`}
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={(event) => {
+                event.stopPropagation()
+                unpin()
+              }}
+              className="group/pin flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground"
+            >
+              <Pin
+                className="size-icon-sm group-hover/pin:hidden"
+                strokeWidth={1.75}
+              />
+              <PinOff
+                className="hidden size-icon-sm group-hover/pin:block"
+                strokeWidth={1.75}
+              />
+            </span>
+          </>
+        ) : (
+          <span
+            aria-hidden
+            data-pointer-target
+            title={`Close ${title}`}
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation()
+              close()
+            }}
+            className={cn(
+              'group/close flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground',
+              'hover:bg-hover hover:text-foreground',
+              // An unsaved tab, or a tab with a notice, always shows its mark,
+              // and the close icon on hover.
+              marked
+                ? 'opacity-100'
+                : 'opacity-0 group-hover:opacity-100 [.dv-active-tab_&]:opacity-100',
+            )}
+          >
+            {mark}
+            <X
               className={cn(
-                'size-icon-sm group-hover/close:hidden',
-                notice.tone !== 'info' && 'text-destructive',
+                'size-icon-sm',
+                marked && 'hidden group-hover/close:block',
               )}
               strokeWidth={1.75}
             />
-          ) : (
-            unsaved && (
-              <Circle
-                className="size-2.5 fill-current group-hover/close:hidden"
-                strokeWidth={0}
-              />
-            )
-          )}
-          <X
-            className={cn(
-              'size-icon-sm',
-              marked && 'hidden group-hover/close:block',
-            )}
-            strokeWidth={1.75}
-          />
-        </span>
+          </span>
+        )}
       </ContextMenuTrigger>
       <ContextMenuContent
         // The focus goes back to the tab, or to the tab that is active after
@@ -414,7 +511,7 @@ export function EditorTab({
           api={api}
           editor={containerApi}
           params={params}
-          close={guard.close.bind(guard)}
+          guard={guard}
         />
       </ContextMenuContent>
     </ContextMenu>
@@ -430,41 +527,94 @@ function TabMenuItems({
   api,
   editor,
   params,
-  close,
+  guard,
 }: {
   api: DockviewPanelApi
   editor: DockviewApi
   params: EditorTabParams
   /** Closes panels, after the question for unsaved edits. */
-  close: (panels: IDockviewPanel[]) => void
+  guard: CloseGuard
 }) {
-  const { openChanges, openPreview } = useContext(TabActions)
+  const { openChanges, openPreview, copyPath, revealInExplorer, revealInOs } =
+    useContext(TabActions)
+  const platform = useContext(PageProps)?.platform ?? 'linux'
+  const journal = useContext(JournalContext)
   const { worktree, path } = params
+  const file = tabFile(params)
   const markdown = path !== undefined && isMarkdown(path)
   const groups = editor.groups
   const index = groups.indexOf(api.group)
-  const others = api.group.panels.filter((panel) => panel.api !== api)
+  const panel = editor.getPanel(api.id)
+  const split = !!panel && canSplit(panel)
   const next = groups[index + 1]
   const previous = groups[index - 1]
+  // A batch close shows when it closes another tab than this one, which
+  // Close closes.
+  const closing = (scope: 'others' | 'right' | 'saved' | 'all') =>
+    !!panel &&
+    closingTabs(scope, api.group.panels, panel, {
+      pinned: isPinned,
+      saved: (other) =>
+        !guard.has(other.id) && other.params?.kind !== 'terminal',
+    }).some((other) => other !== panel)
+  const closeScope = (scope: 'others' | 'right' | 'saved' | 'all') =>
+    closing(scope) && (
+      <ContextMenuItem
+        onClick={() => {
+          if (panel) closeTabs(scope, panel, guard)
+        }}
+      >
+        {
+          {
+            others: 'Close others',
+            right: 'Close to the right',
+            saved: 'Close saved',
+            all: 'Close all',
+          }[scope]
+        }
+      </ContextMenuItem>
+    )
+  const paths =
+    file &&
+    (copyPath ||
+      (file.worktree !== undefined && (revealInExplorer || revealInOs)))
   return (
     <>
       <ContextMenuItem
         onClick={() => {
-          const panel = editor.getPanel(api.id)
-          if (panel) close([panel])
+          if (panel) togglePin(panel)
+        }}
+      >
+        {params.pinned ? 'Unpin tab' : 'Pin tab'}
+      </ContextMenuItem>
+      {params.preview && (
+        <ContextMenuItem
+          onClick={() => {
+            if (panel) keepTab(panel)
+          }}
+        >
+          Keep open
+        </ContextMenuItem>
+      )}
+      <ContextMenuSeparator />
+      <ContextMenuItem
+        onClick={() => {
+          if (panel) guard.close([panel])
         }}
       >
         Close
       </ContextMenuItem>
-      {others.length > 0 && (
-        <ContextMenuItem onClick={() => close(others)}>
-          Close others
-        </ContextMenuItem>
-      )}
-      {(others.length > 0 || next || previous) && <ContextMenuSeparator />}
-      {others.length > 0 && (
+      {closeScope('others')}
+      {closeScope('right')}
+      {closeScope('saved')}
+      {closeScope('all')}
+      {(split || next || previous) && <ContextMenuSeparator />}
+      {split && (
         <ContextMenuItem
-          onClick={() => api.moveTo({ group: api.group, position: 'right' })}
+          onClick={() => {
+            if (panel)
+              splitTab(editor, panel, 'right', journal?.editor(panel.id))
+          }}
         >
           Split right
         </ContextMenuItem>
@@ -482,6 +632,39 @@ function TabMenuItems({
         >
           Move to previous group
         </ContextMenuItem>
+      )}
+      {file && paths && (
+        <>
+          <ContextMenuSeparator />
+          {copyPath && (
+            <ContextMenuItem
+              onClick={() => copyPath(file.worktree, file.path, false)}
+            >
+              {commandName('copy-path')}
+            </ContextMenuItem>
+          )}
+          {copyPath && file.worktree !== undefined && (
+            <ContextMenuItem
+              onClick={() => copyPath(file.worktree, file.path, true)}
+            >
+              {commandName('copy-relative-path')}
+            </ContextMenuItem>
+          )}
+          {revealInExplorer && file.worktree !== undefined && (
+            <ContextMenuItem
+              onClick={() => revealInExplorer(file.worktree!, file.path)}
+            >
+              {commandName('reveal-in-explorer')}
+            </ContextMenuItem>
+          )}
+          {revealInOs && file.worktree !== undefined && (
+            <ContextMenuItem
+              onClick={() => revealInOs(file.worktree!, file.path)}
+            >
+              {revealName(platform)}
+            </ContextMenuItem>
+          )}
+        </>
       )}
       {openChanges &&
         params.kind === 'file' &&

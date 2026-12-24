@@ -1,4 +1,5 @@
 mod drafts;
+mod links;
 mod stream;
 
 #[cfg(not(target_os = "android"))]
@@ -14,3 +15,10 @@ pub use android::run;
 
 #[cfg(target_os = "android")]
 mod pc;
+#[cfg(any(target_os = "android", test))]
+mod pc_requests;
+
+#[cfg(any(target_os = "android", test))]
+mod release_check;
+#[cfg(any(target_os = "android", test))]
+mod release_page;

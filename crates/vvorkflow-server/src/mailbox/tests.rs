@@ -232,6 +232,8 @@ fn the_workbench_snapshot_has_live_state_and_each_delivery_changes_it() {
     assert!(changes.has_changed().unwrap());
     let view = mail.snapshot();
     assert_eq!(view.runs.len(), 3);
+    // A run without one verified terminal names no terminal.
+    assert!(view.runs.iter().all(|run| run.terminal.is_none()));
     assert!(!json!(view).to_string().contains("private-key"));
 }
 
@@ -1049,10 +1051,17 @@ fn restart_removes_only_stale_credentials_from_its_own_endpoint() {
         crate::Endpoint::in_folder(base.path().canonicalize().unwrap().join("vvorkflow"));
     endpoint.prepare().unwrap();
     let _lock = endpoint.lock().unwrap();
-    let stale =
-        registration::store(&endpoint, Agent::Codex, Uuid::new_v4(), Uuid::new_v4()).unwrap();
+    let stale = registration::store(
+        &endpoint,
+        None,
+        Agent::Codex,
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+    )
+    .unwrap();
     let live = registration::store(
         &endpoint.of_version("0.0.9"),
+        None,
         Agent::Claude,
         Uuid::new_v4(),
         Uuid::new_v4(),
@@ -1062,7 +1071,7 @@ fn restart_removes_only_stale_credentials_from_its_own_endpoint() {
         .folder()
         .join(format!("{}-mail-Codex-not-a-key", endpoint.name()));
     std::fs::write(&unrelated, "keep").unwrap();
-    clear_stale_credentials(&endpoint).unwrap();
+    clear_stale_credentials(&endpoint, None).unwrap();
     assert!(!stale.exists());
     assert!(live.exists());
     assert!(unrelated.exists());
@@ -1184,4 +1193,261 @@ fn recovery_requires_the_original_address_harness_and_workspace() {
         assert!(mail.call(old, Command::Inbox).is_err());
         mail.members().remove(&new);
     }
+}
+
+#[tokio::test]
+async fn a_transferred_codex_wait_cannot_displace_a_newer_turn() {
+    use codex::Event::*;
+    let old = Mail::default();
+    let (_, sender, _) = old.join("w".into(), Agent::Claude);
+    let (id, (_, key, native), _) = old.join("w".into(), Agent::Codex);
+    let turn = Uuid::new_v4();
+    let Answer::Turn(wait) = old.codex(key, native, turn, Start) else {
+        panic!()
+    };
+    let snapshot = handover::MailboxSnapshot::parse(&old.freeze().await.unwrap()).unwrap();
+    old.finish_transfer(true);
+    assert!(wait.await.is_err());
+    let new = Mail::default();
+    snapshot.restore_test_runs(&new);
+    let Answer::Turn(resumed) = new.codex(key, native, turn, Resume) else {
+        panic!()
+    };
+    data(&new, sender, send(id, "after transfer"));
+    resumed.await.unwrap();
+    assert!(new.members()[&id].signal.borrow().via_hook);
+    let next = Uuid::new_v4();
+    let Answer::Turn(wait) = new.codex(key, native, next, Start) else {
+        panic!()
+    };
+    assert!(matches!(
+        new.codex(key, native, turn, Resume),
+        Answer::Once(Value::Null)
+    ));
+    data(&new, sender, send(id, "new turn"));
+    wait.await.unwrap();
+}
+
+#[tokio::test]
+async fn a_reattached_owner_withdraws_a_notice_drained_during_the_move() {
+    use tokio_tungstenite::tungstenite::protocol::Role;
+    let mail = Mail::default();
+    let (_, sender, _) = mail.join("w".into(), Agent::Claude);
+    let (id, access, rx) = mail.join("w".into(), Agent::Codex);
+    data(&mail, sender, send(id, "before transfer"));
+    let seen = rx.borrow().batch.unwrap();
+    let Answer::Drained(mut completion, _) =
+        mail.call(access, Command::Ack(seen.to_string())).unwrap()
+    else {
+        panic!()
+    };
+    let (writer, reader) = tokio::io::duplex(1024);
+    let mut reader = WebSocketStream::from_raw_socket(reader, Role::Client, None).await;
+    let mut writer = WebSocketStream::from_raw_socket(writer, Role::Server, None).await;
+    let task = tokio::spawn(async move { stream_events(&mut writer, rx, true, Some(seen)).await });
+    let event = timeout(Duration::from_secs(2), reader.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        event,
+        Message::text(serde_json::to_string(&Response::Withdraw(access.2)).unwrap())
+    );
+    assert!(write(&mut reader, Response::Settled).await);
+    timeout(Duration::from_secs(2), completion.changed())
+        .await
+        .unwrap()
+        .unwrap();
+    mail.members().remove(&id);
+    assert_eq!(task.await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn holds_survive_a_snapshot_and_only_the_last_leave_wakes_the_codex_waiter() {
+    use holds::{Action::*, Kind::*};
+    let old = Mail::default();
+    let (_, sender, _) = old.join("w".into(), Agent::Claude);
+    let (id, access @ (agent, key, native), _) = old.join("w".into(), Agent::Codex);
+    for (name, kind) in [("q", Question), ("p", Permission)] {
+        old.hold(
+            agent,
+            native,
+            key,
+            Enter {
+                id: name.into(),
+                kind,
+            },
+        )
+        .unwrap();
+    }
+    assert!(old.hold(agent, native, Uuid::new_v4(), ClearAll).is_err());
+    let wire = old.freeze().await.unwrap();
+    let mut legacy: Value = serde_json::from_str(&wire).unwrap();
+    for run in legacy["runs"].as_object_mut().unwrap().values_mut() {
+        run.as_object_mut().unwrap().remove("holds");
+        run["signal"].as_object_mut().unwrap().remove("held");
+    }
+    let prior = Mail::default();
+    handover::MailboxSnapshot::parse(&legacy.to_string())
+        .unwrap()
+        .restore_test_runs(&prior);
+    assert!(prior.members()[&id].holds.is_empty());
+    let mail = Mail::default();
+    handover::MailboxSnapshot::parse(&wire)
+        .unwrap()
+        .restore_test_runs(&mail);
+    let turn = Uuid::new_v4();
+    let Answer::Turn(mut wake) = mail.codex(key, native, turn, codex::Event::Start) else {
+        panic!()
+    };
+    let hold = |action| mail.hold(agent, native, key, action).unwrap();
+    data(&mail, sender, send(id, "first"));
+    data(&mail, sender, send(id, "second"));
+    assert_eq!(
+        data(&mail, access, Command::Inbox)
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    hold(Leave { id: "p".into() });
+    hold(Leave { id: "p".into() });
+    assert!(matches!(
+        wake.try_recv(),
+        Err(oneshot::error::TryRecvError::Empty)
+    ));
+    hold(Leave { id: "q".into() });
+    wake.try_recv().unwrap();
+    assert!(mail.members()[&id].signal.borrow().via_hook);
+}
+
+#[tokio::test]
+async fn a_codex_hold_withdraws_an_existing_notice_and_requeues_once() {
+    use tokio_tungstenite::tungstenite::protocol::Role;
+    let mail = Mail::default();
+    let (_, sender, _) = mail.join("w".into(), Agent::Claude);
+    let (id, (agent, key, native), rx) = mail.join("w".into(), Agent::Codex);
+    let (writer, reader) = tokio::io::duplex(1024);
+    let mut reader = WebSocketStream::from_raw_socket(reader, Role::Client, None).await;
+    let mut writer = WebSocketStream::from_raw_socket(writer, Role::Server, None).await;
+    let task = tokio::spawn(async move { events(&mut writer, rx, true).await });
+    let hold = |action| mail.hold(agent, native, key, action).unwrap();
+    let enter = || holds::Action::Enter {
+        id: "question".into(),
+        kind: holds::Kind::UserInput,
+    };
+    let expected = |response| Message::text(serde_json::to_string(&response).unwrap());
+    let queue = expected(Response::Queue(native));
+
+    hold(enter());
+    hold(holds::Action::ClearAll);
+    assert!(
+        timeout(Duration::from_millis(40), reader.next())
+            .await
+            .is_err()
+    );
+    data(&mail, sender, send(id, "one"));
+    assert_eq!(
+        timeout(Duration::from_secs(2), reader.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap(),
+        queue
+    );
+    let Answer::Drained(mut done, _) = hold(enter()) else {
+        panic!()
+    };
+    assert_eq!(
+        timeout(Duration::from_secs(2), reader.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap(),
+        expected(Response::Withdraw(native))
+    );
+    assert!(write(&mut reader, Response::Settled).await);
+    timeout(Duration::from_secs(2), done.changed())
+        .await
+        .unwrap()
+        .unwrap();
+    data(&mail, sender, send(id, "two"));
+    data(&mail, sender, send(id, "three"));
+    assert!(
+        timeout(Duration::from_millis(40), reader.next())
+            .await
+            .is_err()
+    );
+    hold(holds::Action::ClearAll);
+    hold(holds::Action::ClearAll);
+    assert_eq!(
+        timeout(Duration::from_secs(2), reader.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap(),
+        queue
+    );
+    assert!(
+        timeout(Duration::from_millis(40), reader.next())
+            .await
+            .is_err()
+    );
+    task.abort();
+}
+
+#[tokio::test]
+async fn only_the_owner_checks_a_hook_end_and_explicit_unregister_still_ends_the_run() {
+    use tokio_tungstenite::tungstenite::protocol::Role;
+    let mail = Mail::default();
+    let (id, access @ (agent, key, native), rx) = mail.join("w".into(), Agent::Codex);
+    let (writer, reader) = tokio::io::duplex(1024);
+    let mut reader = WebSocketStream::from_raw_socket(reader, Role::Client, None).await;
+    let mut writer = WebSocketStream::from_raw_socket(writer, Role::Server, None).await;
+    let task = tokio::spawn(async move { events(&mut writer, rx, true).await });
+    let expected = |event| Message::text(serde_json::to_string(&event).unwrap());
+    for registration in [true, false] {
+        // A second daemon can end before the next turn confirms the first
+        // recovery. Both end hooks must reach the registration socket.
+        for _ in 0..2 {
+            data(&mail, access, Command::CheckExit);
+            assert_eq!(
+                timeout(Duration::from_secs(2), reader.next())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap(),
+                expected(Response::Verify)
+            );
+        }
+        assert_eq!(data(&mail, access, Command::Whoami)["id"], id.to_string());
+        if registration {
+            let (same, owner, _) = mail
+                .register(
+                    "w".into(),
+                    agent,
+                    (Uuid::new_v4(), native),
+                    None,
+                    None,
+                    None,
+                )
+                .unwrap();
+            assert_eq!(id, same);
+            assert!(owner.is_none());
+        } else {
+            mail.codex(key, native, Uuid::new_v4(), codex::Event::Start);
+        }
+        assert_eq!(
+            reader.next().await.unwrap().unwrap(),
+            expected(Response::Confirmed)
+        );
+    }
+    data(&mail, access, Command::CheckExit);
+    mail.plugin(agent, key, native, None, None).unwrap();
+    assert!(mail.call(access, Command::Whoami).is_err());
+    timeout(Duration::from_secs(2), task)
+        .await
+        .unwrap()
+        .unwrap();
 }

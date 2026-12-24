@@ -2,6 +2,7 @@ import { expect, it } from 'vitest'
 import {
   staleAt,
   usageFreshFor,
+  usageReader,
   type AgentUsage,
 } from '../src/pages/workbench/model/agent-usage.ts'
 import { methods } from '../src/shared/api/engine.ts'
@@ -46,4 +47,22 @@ it('rejects malformed quotas and invalid reset times on the remote connection', 
       }).success,
     ).toBe(false)
   }
+})
+
+it('requests a fresh provider read only once when an event reuses the query', async () => {
+  const calls: boolean[] = []
+  const read = usageReader(
+    {
+      read: async (_, options) => {
+        calls.push(options?.refresh ?? false)
+        return report
+      },
+      subscribe: () => () => {},
+    },
+    'codex',
+    true,
+  )
+  await read()
+  await read()
+  expect(calls).toEqual([true, false])
 })

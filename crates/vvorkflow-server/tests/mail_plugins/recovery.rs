@@ -36,19 +36,8 @@ async fn relay(
 }
 
 async fn remote(token: &Token) -> (Terminal, u16) {
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
-    let right = Terminal::new(
-        "remote",
-        Some(Remote {
-            port,
-            token: token.clone(),
-        }),
-    )
-    .await;
+    let (listener, port) = remote_listener(token).await;
+    let right = Terminal::new("remote", Some(listener)).await;
     let b = Uuid::new_v4().to_string();
     right.hook(&b, "SessionStart");
     execute(right.agent(&b), &["room", "join", "checks"], None);

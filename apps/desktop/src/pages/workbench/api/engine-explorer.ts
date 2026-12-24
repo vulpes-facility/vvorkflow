@@ -89,17 +89,16 @@ export function useEngineExplorer(projects: string[]) {
   const queryClient = useQueryClient()
   useEffect(() => {
     if (!tauri) return
-    return worktreeWatch.subscribe(({ worktree, paths }) => {
-      if (paths !== null) return
-      void queryClient.invalidateQueries({
-        predicate: ({ queryKey, state }) =>
-          queryKey[0] === 'engine' &&
-          queryKey[1] === 'open' &&
+    return worktreeWatch.onReopen((worktree) =>
+      queryClient.invalidateQueries({
+        queryKey: ['engine', 'open'],
+        predicate: ({ state }) =>
+          worktree === undefined ||
           (state.data as Repository | undefined)?.worktrees.some(
             ({ path }) => path === worktree,
           ) === true,
-      })
-    })
+      }),
+    )
   }, [tauri, queryClient])
   const opened = useQueries({
     queries: projects.map((path) => ({

@@ -4,6 +4,7 @@ import type { TerminalStart } from '../../model/harnesses'
 import { PluginSettings } from './plugin-settings'
 import { StatusLine } from './status-line'
 import { displayPath } from '../../model/display-path'
+import { appearanceSettings } from './appearance-settings'
 import { SettingsSwitch } from './settings-switch'
 import { Check } from 'lucide-react'
 import { SettingsBrowser } from './settings-browser'
@@ -15,6 +16,8 @@ import type { Platform } from '@/shared/lib'
 import { LanguageSettings } from './languages'
 import { HotkeySettings } from './hotkey-settings'
 import { HarnessSettings } from './harness-settings'
+import { LaunchSettings } from './launch-settings'
+import type { LaunchSource } from '../../model/agent-launches'
 import {
   harnessKey,
   harnessNames,
@@ -100,6 +103,7 @@ export function SettingsView({
   home,
   notices,
   usage,
+  launches,
   startTerminal,
   engines,
   engineVersion,
@@ -115,6 +119,8 @@ export function SettingsView({
   home?: Home
   notices?: PluginNotices
   usage?: UsageSource
+  /** The launch policy of the engine. Settings reads it only while it shows. */
+  launches?: LaunchSource
   startTerminal?: (start: TerminalStart) => void
   engines?: EngineSource
   engineVersion?: string
@@ -128,7 +134,7 @@ export function SettingsView({
   // The controls show a change at once: the cache tells its readers a moment
   // later, and a control would show the old value in between.
   const [changed, setChanged] = useState<Settings>()
-  const settings = changed ?? read ?? DEFAULT_SETTINGS
+  const settings: Settings = changed ?? read ?? DEFAULT_SETTINGS
   const programs = useQuery({
     queryKey: ['agent-programs', harnesses?.engine],
     queryFn: harnesses?.list ?? skipToken,
@@ -175,10 +181,12 @@ export function SettingsView({
     }
   }
   const [problem, setProblem] = useState<string>()
+  const appearanceId = useId()
   const themeId = useId()
   const profileId = useId()
   const appId = useId()
   const readerId = useId()
+  const previewId = useId()
   const idleId = useId()
   const app = settings.externalTerminal
   const defaultApp = terminalApps?.find((candidate) => candidate.default)
@@ -251,12 +259,12 @@ export function SettingsView({
 
   function toggle(
     id: string,
-    key: 'terminalScreenReader' | 'stopEngineWhenIdle',
+    key: 'terminalScreenReader' | 'stopEngineWhenIdle' | 'previewTabs',
   ) {
     return (
       <SettingsSwitch
         id={id}
-        checked={settings[key] ?? false}
+        checked={settings[key] ?? DEFAULT_SETTINGS[key]}
         onCheckedChange={(checked) =>
           void change({ ...settings, [key]: checked })
         }
@@ -289,6 +297,9 @@ export function SettingsView({
         )
       }
       items={{
+        ...appearanceSettings(appearanceId, settings, layers, change, (error) =>
+          setProblem(errorText(error)),
+        ),
         theme: {
           label: 'Color theme',
           hint: 'System follows your computer’s appearance.',
@@ -322,6 +333,15 @@ export function SettingsView({
               ))}
             </div>
           ),
+        },
+        previews: {
+          label: 'Preview tabs',
+          hint: 'A single click, a search match or Quick Open reuses one italic tab. Edit or double-click to keep it.',
+          showHint: true,
+          compact: true,
+          inputId: previewId,
+          terms: 'preview italic single click keep open',
+          control: toggle(previewId, 'previewTabs'),
         },
         languages: {
           label: 'File associations',
@@ -374,6 +394,25 @@ export function SettingsView({
         claude: harness('claude'),
         codex: harness('codex'),
         agy: harness('agy'),
+        launches:
+          launches && harnesses
+            ? {
+                label: 'Agent launches',
+                hint: 'Let agents start terminals with vv ide launch.',
+                terms:
+                  'vv ide launch policy approve profiles models efforts default refresh shell at once',
+                section: true,
+                control: (
+                  // The changes, refusals and failures of one engine never
+                  // show for another.
+                  <LaunchSettings
+                    key={harnesses.engine}
+                    source={launches}
+                    engine={harnesses.engine}
+                  />
+                ),
+              }
+            : undefined,
         hotkeys: {
           label: 'Hotkeys',
           section: true,

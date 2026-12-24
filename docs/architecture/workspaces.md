@@ -72,7 +72,9 @@ open another one ──► its tabs take the place of the last tabs; the termina
 6. Open project, Open folder, and Open workspace make the workspace that they open the current workspace, in place of the last one.\
    Add project to workspace adds a project to the current workspace, and Remove from workspace takes one away; each one writes the workspace file.\
    Before the first added project of a workspace of one project, the app asks where to save the new workspace file.
-7. At start, the current workspace is the last current workspace of the engine, or the workspace of the folder of the command line.\
+7. At start, the current workspace is the workspace of the folder of the command line, or else the last current workspace of the engine.\
+   The folder of the command line MUST open with no other answer of the engine before it, so a failure of `workspace.recent` never drops it, and a failure of its open shows with the folder.\
+   A failure of the reopen of the last workspace shows in the status bar with **Retry**, and the window shows Welcome.\
    The Welcome tab lists the recent workspaces of the engine, and the projects of the root.
 8. `workspace.open` takes the path of a workspace file or of a folder, and answers the key, the name, the projects as absolute paths, the settings, and the state of the workspace.\
    `workspace.write` writes the projects and the settings to a workspace file, and `workspace.recent` lists the recent workspaces of the engine with their keys and their names.\
@@ -80,6 +82,17 @@ open another one ──► its tabs take the place of the last tabs; the termina
 9. When a project of a workspace is gone, the workspace opens with its other projects, and the app shows the error for that project.\
    For a remote client too, a gone project in the projects root stays in the list, with the version of the file, so the client can write that list back.\
    Only a project outside the projects root leaves the list of a remote client.
+10. A recent workspace has `drafts`, the number of the unsaved drafts in its last state that a client on the computer of the engine kept.\
+    The client counts them and sends the count with `workspace.saveState`, so that the engine never reads the state; the app core counts them with the same rule as the question before the removal of an engine ([Workspace backups](#workspace-backups)).\
+    The engine keeps the count in its list of the recent workspaces, so `workspace.recent` reads no state.\
+    A remote client gets no count, because its drafts stay on its own device, and the state of a remote client changes no count.\
+    The desktop app counts the drafts of its own backups of a remote workspace ([Workspace backups](#workspace-backups)), once for each backup while the app runs, and again at each save.\
+    A state of an older client has no count, and the count stays as it was.
+11. `workspace.forget` takes a workspace out of the recent workspaces and keeps its state, so that its tabs and its drafts come back when it opens again.\
+    It refuses (`failedPrecondition`) while a terminal of the workspace runs, on this engine or on an earlier engine of the same computer, while the count of its last state is more than zero, and while a workbench shows it, so that nothing of it becomes hard to reach.\
+    The engine process checks the terminals of the earlier engines and the workbenches ([Engine versions](engine.md#engine-versions)), and the engine checks its own terminals and the count.\
+    A remote client forgets only a workspace in its list, and needs `files.write` ([Remote engine](peers.md#remote-engine), rule 5).\
+    The desktop app refuses to forget a remote workspace while its own backup of it has a draft, before it sends the request.
 
 ### Workspace file changes
 
@@ -114,7 +127,7 @@ open another one ──► its tabs take the place of the last tabs; the termina
 1. The Welcome tab and the Settings tab belong to no workspace: they stay when the current workspace changes.
 2. Each other tab belongs to the workspace that is current when the tab opens: a file tab with the text, the diff, the Markdown preview, or the media viewer, a terminal tab, and a browser tab.\
    Only the tabs of the current workspace show.
-3. The local engine keeps the state of each local workspace: its tabs, their groups, their order, and the active tab of each group.\
+3. The local engine keeps the state of each local workspace: its tabs, their groups, their order, the active tab, the [preview tab](workbench.md#tabs) of each group, and the pin of each tab.\
    It writes each state to `.vvorkflow/state/` in the projects root, in a file whose name is the SHA-256 of the key.\
    The state is not in a project, so that a change of the tabs changes no file of a repository.\
    The name `.vvorkflow` starts with `.`, so it is not a project ([Projects root](#projects-root), rule 3).
@@ -122,6 +135,7 @@ open another one ──► its tabs take the place of the last tabs; the termina
    A workspace file still has a 1 MiB limit.\
    The engine reads only a regular workspace file, and its open does not wait for a pipe or a device (`invalidArgument`).
 5. When a workspace becomes current, the window restores its groups, tab order, active tabs and split sizes.\
+   A file comes back with a pane in each group that had one ([Tabs](workbench.md#tabs), rule 18).\
    It waits for the list of live sessions before it restores terminal tabs.\
    A tab with no live session or a missing file without a draft does not come back.
 6. Closing a file tab with edits MUST ask whether to save, discard or cancel.\
@@ -188,7 +202,7 @@ A failed terminal close shows the error and leaves the tab available.
 
 ### Terminals of a workspace
 
-1. A session belongs to the workspace in which the user starts it.\
+1. A session belongs to the workspace in which the user starts it, and a session that an agent launches belongs to the workspace of that agent.\
    `session.create` takes the key of the current workspace, and `session.list` answers the key of each session.\
    Both fields have been optional since protocol 5, as rule 6 of [Engine versions](engine.md#engine-versions) allows.
 2. One rule gives each session at most one window: a session shows only in the window that owns the workspace of its key.\
@@ -207,6 +221,7 @@ A failed terminal close shows the error and leaves the tab available.
    A window owns a workspace that it continues only when no other window owns it.\
    If another window owns it, the sessions of that workspace show only in that window.
 4. When a workspace becomes current, each of its sessions has a tab.\
+   The window, not the engine, writes the tab of each session in the state of the workspace, also the tab of a session that an agent launched, which opens behind the active tab ([IDE actions of agents](workbench.md#ide-actions-of-agents)).\
    The close of a terminal tab ends its session, after a question with two choices, End terminal and Cancel; the close of the window and a change of the workspace close no session ([Decisions](../core-values.md#decisions)).\
    A tab and its session are one: when the shell of a session ends, its tab closes with no question, and the session leaves the command palette and the list of terminals of the Welcome tab.\
    The command palette has Show terminal for each session of the current workspace that has no tab.
@@ -219,7 +234,9 @@ A failed terminal close shows the error and leaves the tab available.
    When the workspace of the window changes before the session shows, the window does not start the session, or ends it at once.
 
 Status: done (M9).\
-The engine part is in `crates/vvorkflow-engine/src/workspaces.rs`: the requests `workspace.open`, `workspace.write`, `workspace.recent`, and `workspace.saveState`, the state in `.vvorkflow/state/`, and the key of the workspace of each session.\
+The engine part is in `crates/vvorkflow-engine/src/workspaces.rs`: the requests `workspace.open`, `workspace.write`, `workspace.recent`, `workspace.saveState`, and `workspace.forget`, the state in `.vvorkflow/state/`, and the key of the workspace of each session.\
+The checks of `workspace.forget` that need the engine process are in `crates/vvorkflow-server/src/connection.rs`.\
+The counts of the drafts and the check of a remote forget in the desktop app are in `apps/desktop/src-tauri/src/drafts.rs`, and the [Workspaces view](workbench.md#workspaces-view) shows the list.\
 The owner of each session is in `apps/desktop/src/pages/workbench/model/terminal-owner.ts` and `apps/desktop/src-tauri/src/workbenches.rs`, and `apps/desktop/e2e/engine-windows.spec.ts` checks these rules with the real workbench in two pages on one fake engine.\
 The web UI part is in `apps/desktop/src/pages/workbench/api/engine-workspace.ts` and `apps/desktop/src/pages/workbench/model/workspace-tabs.ts`: the dialogs of Open workspace and Add project to workspace are dialogs of the computer of the app, so they pick the paths of a remote engine only when the two computers have the same paths.\
 The `app` and `app-windows` jobs of CI check in the real app on Linux and Windows that a file tab and a terminal tab of a workspace come back when the app starts again, with the screen of the session.

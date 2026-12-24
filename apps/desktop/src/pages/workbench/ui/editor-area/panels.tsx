@@ -3,11 +3,13 @@ import { useContext, useEffect, useState } from 'react'
 import { JournalContext } from '../../model/workspace-journal'
 import { CloseGuardContext } from '../../model/close-guard'
 import { shortcutOf } from '../../model/shortcuts'
+import { terminalFileLinks } from '../../model/terminal-files'
 import { languageOf } from '../../model/languages'
 import { isDocument } from '../../model/documents'
 import { DocumentFile } from '../file/document-file'
 import { mediaKind } from '../../model/media'
 import { InstructionFile } from '../agents/user-instructions'
+import { TabWordWrap } from '../editor/use-editor-settings'
 import { BrowserView } from '../browser/browser-view'
 import { FileView } from '../file/file-view'
 import { MarkdownFile } from '../file/markdown-file'
@@ -54,7 +56,11 @@ export function WelcomePanel() {
       onAddWorktree={props.onAddWorktree}
       onOpenProject={actions.onOpenProject}
       hotkeys={props.hotkeys}
-      commandPaletteShortcut={shortcutOf('command-palette', props.hotkeys)}
+      commandPaletteShortcut={shortcutOf(
+        'command-palette',
+        props.platform,
+        props.hotkeys,
+      )}
     />
   )
 }
@@ -104,13 +110,29 @@ export function TerminalPanel({
         const panel = containerApi.getPanel(api.id)
         if (panel?.api === api) guard.release(panel, 'session-ended')
       }}
+      fontFamily={props.appearance?.terminalFontFamily ?? undefined}
+      fontSize={props.appearance?.terminalFontSize ?? undefined}
+      onZoom={(zoom) => props.onTerminalZoom?.(api.id, zoom)}
+      lineHeight={props.appearance?.terminalLineHeight ?? undefined}
+      scrollback={props.appearance?.terminalScrollback ?? undefined}
+      cursorStyle={props.appearance?.terminalCursorStyle}
       screenReaderMode={props.terminalScreenReader}
       onOpenLink={props.onOpenLink}
+      fileLinks={props.terminalFiles && terminalFileLinks(props.terminalFiles)}
     />
   ) : null
 }
 
-export function FilePanel({
+/** A file, a diff or a review in a tab, with the word wrap of the tab. */
+export function FilePanel(panel: IDockviewPanelProps<EditorTabParams>) {
+  return (
+    <TabWordWrap value={panel.params.wordWrap}>
+      <FileContent {...panel} />
+    </TabWordWrap>
+  )
+}
+
+function FileContent({
   api,
   containerApi,
   params,
@@ -189,6 +211,7 @@ export function FilePanel({
         path={params.path}
         kind={kind}
         panel={api}
+        mac={props.platform === 'macos'}
       />
     )
   return (
@@ -230,6 +253,7 @@ export function BrowserPanel({
       url={params.url}
       source={props.browser}
       panel={api}
+      windowZoom={props.appearance?.windowZoom ?? 0}
     />
   )
 }
@@ -258,6 +282,7 @@ export function SettingsPanel({ api }: IDockviewPanelProps) {
       home={props.agentHome}
       notices={actions.pluginNotices}
       usage={props.agentUsage}
+      launches={visible ? props.agentLaunches : undefined}
       startTerminal={props.workspace ? actions.onNewTerminalWith : undefined}
       engines={visible ? props.engines : undefined}
       engineVersion={props.engineVersion}

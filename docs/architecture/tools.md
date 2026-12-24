@@ -5,7 +5,13 @@
 ## Search
 
 1. The Search view of the side bar finds a text in the files of each open worktree, with the request `search.text`.\
-   Its params are `{worktree, query, matchCase, wholeWord, regex, folder, include, exclude, includeIgnored}`, and its answer is `{matches, truncated}`.\
+   Its params are `{worktree, query, matchCase, wholeWord, regex, folder, include, exclude, includeIgnored}`, and its answer is the first page of the search, `{search, matches, done, truncated}`.\
+   The search goes on after the first page, and `search.more {search}` answers the next page, until the page with `done`.\
+   A page answers when the search ends, or when it has matches and 100 ms passed since the page before it, so the first matches show before the search ends.\
+   Between two pages the search goes on, and keeps its matches for the next page, at most the 2,000 of rule 4; a search that no client asks a page of for 30 seconds stops, and then uses no processor time.\
+   The matches of a file are on one page.\
+   A connection has one search: a new `search.text`, `search.cancel {search}`, the end of the connection, and 30 seconds with no request for a page stop it, and its last page then has `done` and `truncated`.\
+   `search.more` for a search that is not the search of the connection is refused (`notFound`).\
    Each match has `{path, version, line, column, preview, start, length}`: the line from 1, the column of the match in the line from 0, and the match in `preview`, a part of the line of at most 200 characters on each side of the match.\
    Each column, start, and length counts UTF-16 code units, as the web UI does.
 2. The query has 1 to 1,000 characters.\
@@ -15,17 +21,26 @@
    The matcher uses LF for a line break, including CRLF in a file.
    A match MAY span lines.
 3. The files of a worktree of git are those that `git ls-files --cached --others --exclude-standard` lists, so the folders that git ignores are left out.\
-   **Include Git-ignored files** removes `--exclude-standard`.
+   **Include Git-ignored files** removes `--exclude-standard`.\
+   That command walks the whole worktree for the untracked files, about a second for 100,000 files, so the engine keeps the list of each worktree that a client watches, which Quick Open and the search share (`crates/vvorkflow-engine/src/file_lists.rs`).\
+   Each change of the watch makes the list stale, and the next use lists the files again, whole, so a new untracked file and an edit of `.gitignore` show at once.\
+   The requests that need the list of one change of the watch at the same time share its listing, and a request after a later change MUST NOT wait for an older listing, because it can miss a new file.\
+   A request that stops leaves its listing, and when the last one leaves, the engine kills its git process.\
+   A list that no request used for 5 minutes goes, and so does a list of more than 64 MiB after its requests ([Limits](limits.md)).\
+   A worktree that no client watches, and the list with the ignored files, which the watch does not follow, keep no list: each use lists the files again.
    The folder is a relative path.
    The include and exclude fields take comma-separated globs, such as `**/*.{ts,tsx}`.
    A name without a slash matches at any depth.
    Exclusions take priority.
    The files of a plain folder are each file of the folder, with no `.git` entry in each letter case.\
    The engine reads each file through the handle of the root, follows no symbolic link, and reads only a regular file of at most 1 MiB.\
+   A plain folder gives its files as the engine walks it, one folder at a time in the order of the names, so the search starts before the walk ends.\
+   At most 4 threads, and at most half of the cores, read the files ahead of the matcher, which takes each file in the order of the paths.\
    It leaves out a file that has a NUL byte in its first 8 KiB, and it decodes the rest as UTF-8, with a replacement for each byte that is not.
-4. The engine stops at 2,000 matches or after 20,000 files, and then sets `truncated`.
-5. The web UI searches the open worktrees one after the other, and shows the matches in a tree, by worktree and by file.\
-   A new search makes the answers of the last one stale.\
+4. The engine stops at 2,000 matches, and then sets `truncated`.
+   A search has no limit of files: the limit of the matches, the limit of the size of a file, and the stop of a search bound its work.
+5. The web UI searches the open worktrees one after the other, and shows the matches in a tree, by worktree and by file, as each page comes.\
+   A new search makes the answers of the last one stale, and stops it.\
    A match opens its file in a tab, with the match selected.\
    Only the rows in the scroll area of the side bar, and a margin around it, render, so that a search of 2,000 matches draws with no long frame; the space of the other rows keeps the height of the tree.
    The tab stop of the tree always renders, and the keys that move to a row that did not render render it first.
@@ -35,7 +50,33 @@
    Each `search.replace` request replaces the nonempty matches in one file.
    Regex replacements accept capture references such as `$1`.
    Each file is a separate write.
-   A failure leaves successful writes in place and the app reports the skipped files.
+   A failure leaves successful writes in place and the app reports the skipped files.\
+   Since protocol 18, `search.replace` answers the matches of the file after the write, `{search: 0, matches, done: true, truncated}`, which the engine finds in the written text in memory, with no new walk of the worktree.
+7. While Replace is open, each match has a **Replace** button, which replaces that match with no confirmation: `search.replace` with `index`, the place of the match from 0 among the `count` matches of the file.\
+   The engine replaces only that match and keeps the line endings of the file.\
+   It counts the matches of the file up to `count`, so it refuses the request when the file has fewer matches (`invalidArgument`), and when the version changed (`conflict`).\
+   A file with more matches, after a search that stopped at its limit, still takes the replacement; Replace All needs exactly `count` matches.\
+   While the pages of a search still come, the buttons are not available, because the results still change.\
+   The view takes the matches of the answer in the place of those of the file, and leaves out a file with no match left; this also works when the search stopped at its limit.\
+   The focus goes to the match at the same place in the file, or else to the file that takes its place, or the file before it, or else to the query.\
+   A file with unsaved edits is skipped with **Unsaved edits.**, as in Replace All.\
+   The button is in the tab order only on the row of the tab stop of the tree, after the row.
+8. **Show Search** (`mod+Shift+F`) takes the selection of the editor with the focus, or else of the main editor of the active tab, as the query, as VS Code does (`getSelectionTextFromEditor`), unless the focus is already in the Search view.\
+   A selection of 1 to 1,000 characters, also of more than one line, becomes the query, with its line breaks as LF, and escaped as `regex::escape` escapes it while **Use regular expression** is on, and the search runs at once.\
+   An empty or a longer selection keeps the query, which the view selects with no new search.\
+   **Replace in files** (`mod+Shift+H`, the key of VS Code) does the same and opens Replace; the focus goes to **Replace with** when the query has text, and else to the query.\
+   **Clear search results**, in the header of the view and in the palette, with no default key, stops the search, and clears the query, the results and the report; the filters stay, and the query gets the focus.
+9. Quick Open lists the best files of the open worktrees of the workspace for its text, with one request, `search.files {worktrees, query}`.\
+   Its answer is `{files}`: at most 100 files of all the worktrees, the best first, each with `{worktree, path, score}`.\
+   The engine ranks each file of the search of each worktree, as rule 3 gives them, with no limit of files.\
+   The score is 0 for the name, 1 for the start of the name, 2 for a part of the name, 3 for a part of the path, and 4 and the place after the last letter, in UTF-16 code units, for the letters of the text in order in the path.\
+   The engine compares in lower case, with `/` for `\`, and with no space at the ends of the text, and leaves out a path that does not have the letters of the text in order.\
+   Between equal scores, the shorter path comes first, then the worktree that the request names first, then the earlier path.\
+   The engine keeps only the best files of each worktree, in a bounded heap, and checks only those through the handle of the root: a listed file that is gone or is not a regular file gives its place to the next one.\
+   A new `search.files` on the connection stops the list before it, which the engine then refuses (`failedPrecondition`).\
+   For a watched worktree, each text after the first ranks the list that the engine keeps (rule 3), with no new listing.\
+   The web UI asks again for each text after a pause of 50 ms in the typing, so fast typing does not list the worktrees for each key.\
+   It keeps the list of the text before until the new one comes, and Enter then waits for the list of the text and opens its first file.
 
 ## Source Control
 
@@ -109,11 +150,14 @@ The line note belongs to the editor view and never enters the document.
 **Go back** returns to a previous editor position in the same workspace.
 From a tab that does not show the editor of the current position, such as a media file, a diff or a terminal, it returns to the current position, which the user left.
 From the editor of the current position, it returns to the position before it.
-The app keeps up to 100 locations in memory and skips worktrees that have closed.
-Changing workspaces resets the list.
-Both commands appear in the command palette and support custom shortcuts.
-Go to line, Show the line history and Find act on the main editor of the active tab, as their keys in that editor do.
-In a diff, Find acts on the editable side.
+**Go forward** (`Ctrl+Alt+F`) returns to the position that the last Go back left.
+Only a new position clears the positions to go forward to.
+The position that Go back or Go forward shows is not a new position, and neither is the cursor that the tab of its file shows before it.
+The app keeps up to 100 locations in each list in memory and skips worktrees that have closed.
+Changing workspaces resets the lists.
+The commands appear in the command palette and support custom shortcuts, and Go back and Go forward also in the View menu.
+Go to line, Show the line history, Find, Replace and Toggle word wrap act on the main editor of the active tab, as their keys in that editor do.
+In a diff, Find and Replace act on the editable side.
 
 ## File navigation, search and source control
 

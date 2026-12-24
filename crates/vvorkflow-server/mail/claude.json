@@ -1,6 +1,6 @@
 {
   "name": "vpager",
-  "version": "1.9.1",
+  "version": "1.13.0",
   "description": "Pager exchanges workspace mail between agents in vvorkflow.",
   "hooks": {
     "SessionStart": [
@@ -19,6 +19,97 @@
           {
             "type": "command",
             "command": "[ -n \"$VVORKFLOW_SESSION$VVORKFLOW_MAILBOX_KEY\" ] || exit 0; cli=$VVORKFLOW_CLI; if [ ! -x \"$cli\" ]; then file=\"${XDG_RUNTIME_DIR:-$HOME/.local/share}/vvorkflow/mail-cli\"; if [ -r \"$file\" ]; then IFS= read -r cli < \"$file\"; fi; fi; if [ -x \"$cli\" ]; then exec \"$cli\" agent hook claude; fi"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "^(AskUserQuestion|ExitPlanMode)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"$VVORKFLOW_SESSION$VVORKFLOW_MAILBOX_KEY\" ] || exit 0; cli=$VVORKFLOW_CLI; if [ ! -x \"$cli\" ]; then file=\"${XDG_RUNTIME_DIR:-$HOME/.local/share}/vvorkflow/mail-cli\"; if [ -r \"$file\" ]; then IFS= read -r cli < \"$file\"; fi; fi; if [ -x \"$cli\" ]; then \"$cli\" agent hook claude 2>/dev/null || :; fi"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"$VVORKFLOW_SESSION$VVORKFLOW_MAILBOX_KEY\" ] || exit 0; cli=$VVORKFLOW_CLI; if [ ! -x \"$cli\" ]; then file=\"${XDG_RUNTIME_DIR:-$HOME/.local/share}/vvorkflow/mail-cli\"; if [ -r \"$file\" ]; then IFS= read -r cli < \"$file\"; fi; fi; if [ -x \"$cli\" ]; then \"$cli\" agent hook claude 2>/dev/null || :; fi"
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"$VVORKFLOW_SESSION$VVORKFLOW_MAILBOX_KEY\" ] || exit 0; cli=$VVORKFLOW_CLI; if [ ! -x \"$cli\" ]; then file=\"${XDG_RUNTIME_DIR:-$HOME/.local/share}/vvorkflow/mail-cli\"; if [ -r \"$file\" ]; then IFS= read -r cli < \"$file\"; fi; fi; if [ -x \"$cli\" ]; then \"$cli\" agent hook claude 2>/dev/null || :; fi"
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"$VVORKFLOW_SESSION$VVORKFLOW_MAILBOX_KEY\" ] || exit 0; cli=$VVORKFLOW_CLI; if [ ! -x \"$cli\" ]; then file=\"${XDG_RUNTIME_DIR:-$HOME/.local/share}/vvorkflow/mail-cli\"; if [ -r \"$file\" ]; then IFS= read -r cli < \"$file\"; fi; fi; if [ -x \"$cli\" ]; then \"$cli\" agent hook claude 2>/dev/null || :; fi"
+          }
+        ]
+      }
+    ],
+    "PermissionDenied": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"$VVORKFLOW_SESSION$VVORKFLOW_MAILBOX_KEY\" ] || exit 0; cli=$VVORKFLOW_CLI; if [ ! -x \"$cli\" ]; then file=\"${XDG_RUNTIME_DIR:-$HOME/.local/share}/vvorkflow/mail-cli\"; if [ -r \"$file\" ]; then IFS= read -r cli < \"$file\"; fi; fi; if [ -x \"$cli\" ]; then \"$cli\" agent hook claude 2>/dev/null || :; fi"
+          }
+        ]
+      }
+    ],
+    "Elicitation": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"$VVORKFLOW_SESSION$VVORKFLOW_MAILBOX_KEY\" ] || exit 0; cli=$VVORKFLOW_CLI; if [ ! -x \"$cli\" ]; then file=\"${XDG_RUNTIME_DIR:-$HOME/.local/share}/vvorkflow/mail-cli\"; if [ -r \"$file\" ]; then IFS= read -r cli < \"$file\"; fi; fi; if [ -x \"$cli\" ]; then \"$cli\" agent hook claude 2>/dev/null || :; fi"
+          }
+        ]
+      }
+    ],
+    "ElicitationResult": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"$VVORKFLOW_SESSION$VVORKFLOW_MAILBOX_KEY\" ] || exit 0; cli=$VVORKFLOW_CLI; if [ ! -x \"$cli\" ]; then file=\"${XDG_RUNTIME_DIR:-$HOME/.local/share}/vvorkflow/mail-cli\"; if [ -r \"$file\" ]; then IFS= read -r cli < \"$file\"; fi; fi; if [ -x \"$cli\" ]; then \"$cli\" agent hook claude 2>/dev/null || :; fi"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"$VVORKFLOW_SESSION$VVORKFLOW_MAILBOX_KEY\" ] || exit 0; cli=$VVORKFLOW_CLI; if [ ! -x \"$cli\" ]; then file=\"${XDG_RUNTIME_DIR:-$HOME/.local/share}/vvorkflow/mail-cli\"; if [ -r \"$file\" ]; then IFS= read -r cli < \"$file\"; fi; fi; if [ -x \"$cli\" ]; then \"$cli\" agent hook claude 2>/dev/null || :; fi"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"$VVORKFLOW_SESSION$VVORKFLOW_MAILBOX_KEY\" ] || exit 0; cli=$VVORKFLOW_CLI; if [ ! -x \"$cli\" ]; then file=\"${XDG_RUNTIME_DIR:-$HOME/.local/share}/vvorkflow/mail-cli\"; if [ -r \"$file\" ]; then IFS= read -r cli < \"$file\"; fi; fi; if [ -x \"$cli\" ]; then \"$cli\" agent hook claude 2>/dev/null || :; fi"
           }
         ]
       }

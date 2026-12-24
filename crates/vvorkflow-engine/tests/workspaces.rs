@@ -10,9 +10,20 @@ use std::path::{Path, PathBuf};
 use serde_json::json;
 use vvorkflow_engine::Engine;
 use vvorkflow_protocol::{
-    CreateSession, ErrorCode, ListProjects, ListRecentWorkspaces, ListSessions, OpenWorkspace,
-    Request, SaveWorkspaceState, WorkspaceSettings, WriteWorkspace,
+    CreateSession, ErrorCode, ForgetWorkspace, ListProjects, ListRecentWorkspaces, ListSessions,
+    OpenWorkspace, Request, SaveWorkspaceState, WorkspaceSettings, WriteWorkspace,
 };
+
+/// The paths that Quick Open lists with no text, or its error.
+fn listed(engine: &Engine, worktree: &str) -> Result<Vec<String>, vvorkflow_protocol::EngineError> {
+    let request = vvorkflow_protocol::SearchFiles {
+        worktrees: vec![worktree.to_owned()],
+        query: String::new(),
+    };
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let found = engine.search_files(&request, &stop)?;
+    Ok(found.files.into_iter().map(|file| file.path).collect())
+}
 
 /// A projects root with the projects `api` and `web`, and a folder outside
 /// it, in a temporary folder that the test keeps until it ends.
@@ -63,9 +74,54 @@ fn write(place: &Place, file: &Path, projects: &[&Path], profile: Option<&str>) 
             projects: projects.iter().map(|project| text(project)).collect(),
             settings: WorkspaceSettings {
                 terminal_profile: profile.map(str::to_owned),
+                ..WorkspaceSettings::default()
             },
         })
         .unwrap();
+}
+
+#[test]
+fn editor_overrides_round_trip_and_an_invalid_width_cannot_replace_them() {
+    let place = place();
+    let file = place.root.join("editor.vvorkflow-workspace");
+    let settings = WorkspaceSettings {
+        editor_tab_size: Some(8),
+        editor_word_wrap: Some(false),
+        editor_whitespace: Some(vvorkflow_protocol::EditorWhitespace::Selection),
+        terminal_profile: Some("sh".to_owned()),
+    };
+    let mut request = WriteWorkspace {
+        path: text(&file),
+        projects: vec![text(&place.root.join("api"))],
+        expected_version: None,
+        settings: settings.clone(),
+    };
+    let saved = place.engine.write_workspace(request.clone()).unwrap();
+    assert_eq!(open(&place, &file).settings, settings);
+    request.expected_version = saved.version;
+    request.settings.editor_tab_size = Some(9);
+    assert_eq!(
+        place.engine.write_workspace(request).unwrap_err().code,
+        ErrorCode::InvalidArgument
+    );
+    assert_eq!(open(&place, &file).settings, settings);
+}
+
+#[test]
+fn opening_a_workspace_ignores_only_the_invalid_tab_size() {
+    let place = place();
+    let file = place.root.join("editor.vvorkflow-workspace");
+    for width in [0, 9] {
+        let content = json!({
+            "projects": [{"path": "api"}],
+            "settings": {"editorTabSize": width, "editorWordWrap": true, "terminalProfile": "sh"}
+        });
+        std::fs::write(&file, content.to_string()).unwrap();
+        let settings = open(&place, &file).settings;
+        assert_eq!(settings.editor_tab_size, None);
+        assert_eq!(settings.editor_word_wrap, Some(true));
+        assert_eq!(settings.terminal_profile.as_deref(), Some("sh"));
+    }
 }
 
 #[test]
@@ -81,6 +137,7 @@ fn only_one_save_can_replace_the_same_workspace_version() {
             projects: before.projects.clone(),
             settings: WorkspaceSettings {
                 terminal_profile: Some(profile.to_owned()),
+                ..WorkspaceSettings::default()
             },
         })
     };
@@ -195,6 +252,44 @@ fn a_project_that_is_gone_stays_in_its_workspace() {
     );
 }
 
+/// A project that is gone on this computer keeps the exact entry of the file
+/// when the workspace saves, so that a file that other computers share or
+/// that git tracks does not change.
+#[test]
+fn a_save_keeps_the_entry_of_a_gone_project_as_the_file_has_it() {
+    let place = place();
+    let file = place.root.join("app.vvorkflow-workspace");
+    std::fs::write(
+        &file,
+        r#"{"projects": [{"path": "api"}, {"path": "web"}, {"path": "./gone/../lost"}]}"#,
+    )
+    .unwrap();
+    std::fs::remove_dir(place.root.join("web")).unwrap();
+    let before = open(&place, &file);
+    place
+        .engine
+        .write_workspace(WriteWorkspace {
+            path: before.key.clone(),
+            expected_version: before.version.clone(),
+            projects: before.projects.clone(),
+            settings: WorkspaceSettings {
+                terminal_profile: Some("sh".to_owned()),
+                ..WorkspaceSettings::default()
+            },
+        })
+        .unwrap();
+    let written: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(
+        written,
+        json!({
+            "projects": [{"path": "api"}, {"path": "web"}, {"path": "./gone/../lost"}],
+            "settings": {"terminalProfile": "sh"},
+        })
+    );
+    assert_eq!(open(&place, &file).projects, before.projects);
+}
+
 /// A remote client gets a gone project in the projects root, as the owner
 /// does, with the version of the file, and can save that list back. Only a
 /// project outside the root leaves its list.
@@ -226,6 +321,7 @@ fn a_remote_client_keeps_a_gone_project_in_the_projects_root() {
         projects: remote.projects.clone(),
         settings: WorkspaceSettings {
             terminal_profile: Some("sh".to_owned()),
+            ..WorkspaceSettings::default()
         },
     };
     place
@@ -248,6 +344,7 @@ fn the_state_of_a_workspace_comes_back_with_it_and_only_with_it() {
         .save_workspace_state(SaveWorkspaceState {
             key: key.clone(),
             state: state.clone(),
+            drafts: None,
         })
         .unwrap();
 
@@ -285,6 +382,7 @@ fn a_state_of_more_than_16_mib_is_refused() {
         .save_workspace_state(SaveWorkspaceState {
             key: text(&place.root.join("api")),
             state: json!("x".repeat(16 * 1024 * 1024)),
+            drafts: None,
         })
         .unwrap_err();
     assert_eq!(refused.code, ErrorCode::TooLarge);
@@ -378,6 +476,111 @@ fn a_remote_client_reaches_only_the_workspaces_in_the_projects_root() {
     }
 }
 
+/// The recent workspaces of the engine.
+fn recent(place: &Place) -> Vec<vvorkflow_protocol::RecentWorkspace> {
+    place.engine.list_recent_workspaces(ListRecentWorkspaces {})
+}
+
+fn save(place: &Place, key: &str, drafts: Option<u32>) {
+    place
+        .engine
+        .save_workspace_state(SaveWorkspaceState {
+            key: key.to_owned(),
+            state: json!({"groups": []}),
+            drafts,
+        })
+        .unwrap();
+}
+
+/// A recent workspace keeps the count of the drafts of the last state that a
+/// client on this computer kept, also after it opens again. The state of a
+/// remote client changes no count, and a remote client gets no count.
+#[test]
+fn a_recent_workspace_keeps_the_draft_count_of_its_last_local_state() {
+    use vvorkflow_protocol::Response;
+    let place = place();
+    let api = place.root.join("api");
+    let key = open(&place, &api).key;
+    assert_eq!(recent(&place)[0].drafts, None);
+    save(&place, &key, Some(2));
+    assert_eq!(recent(&place)[0].drafts, Some(2));
+    // A save that gives no count, as an older client does, keeps the count.
+    save(&place, &key, None);
+    open(&place, &place.root.join("web"));
+    open(&place, &api);
+    assert_eq!(recent(&place)[0].key, key);
+    assert_eq!(recent(&place)[0].drafts, Some(2));
+
+    let peer = [7; 32];
+    let remote = |request| place.engine.handle_remote(request, &peer).unwrap();
+    remote(Request::SaveWorkspaceState(SaveWorkspaceState {
+        key: key.clone(),
+        state: json!({}),
+        drafts: Some(9),
+    }));
+    assert_eq!(recent(&place)[0].drafts, Some(2));
+    let Response::RecentWorkspaces(listed) =
+        remote(Request::ListRecentWorkspaces(ListRecentWorkspaces {}))
+    else {
+        panic!("the recent workspaces");
+    };
+    assert!(listed.iter().all(|entry| entry.drafts.is_none()));
+}
+
+/// Forget takes a workspace out of the recent workspaces and keeps its
+/// state, so that its tabs come back when it opens again. It refuses while
+/// a terminal of the workspace runs, and while its last state has a draft.
+#[test]
+fn forget_keeps_the_state_and_waits_for_the_terminals_and_the_drafts() {
+    let place = place();
+    let key = open(&place, &place.root.join("api")).key;
+    let forget = || {
+        place
+            .engine
+            .forget_workspace(ForgetWorkspace { key: key.clone() })
+    };
+    save(&place, &key, Some(1));
+    assert_eq!(forget().unwrap_err().code, ErrorCode::FailedPrecondition);
+    save(&place, &key, Some(0));
+    let created = place
+        .engine
+        .create_session(CreateSession {
+            columns: 80,
+            rows: 24,
+            worktree: None,
+            profile: None,
+            workspace: Some(key.clone()),
+        })
+        .unwrap();
+    assert_eq!(forget().unwrap_err().code, ErrorCode::FailedPrecondition);
+    let session = place.engine.sessions().get(&created.id).unwrap();
+    session.kill();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !session.has_ended() {
+        assert!(std::time::Instant::now() < deadline, "the terminal ends");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(
+        place
+            .engine
+            .list_sessions(ListSessions::default())
+            .is_empty()
+    );
+    forget().unwrap();
+    assert!(recent(&place).is_empty());
+    // A key that is not in the list changes nothing.
+    forget().unwrap();
+    let again = open(&place, &place.root.join("api"));
+    assert_eq!(again.state, Some(json!({"groups": []})));
+    // Only the engine process takes a workspace out of the list, because
+    // it checks the terminals of the earlier engines first.
+    let request = Request::ForgetWorkspace(ForgetWorkspace { key });
+    assert_eq!(
+        place.engine.handle(request).unwrap_err().code,
+        ErrorCode::FailedPrecondition
+    );
+}
+
 #[test]
 fn a_session_keeps_the_key_of_its_workspace() {
     let place = place();
@@ -411,6 +614,7 @@ fn a_remote_workspace_shares_only_its_project_paths_and_never_the_owners_drafts(
     let state = |body: &str| SaveWorkspaceState {
         key: key.clone(),
         state: json!({"draft":body}),
+        drafts: None,
     };
     engine.save_workspace_state(state("local")).unwrap();
     let a = &[1; 32];
@@ -461,10 +665,8 @@ fn a_remote_workspace_shares_only_its_project_paths_and_never_the_owners_drafts(
         .unwrap();
     assert!(!listing.iter().any(|e| e.name == ".vvorkflow"));
     assert!(
-        engine
-            .search_files(&root)
+        listed(engine, &root)
             .unwrap()
-            .paths
             .iter()
             .all(|p| !p.starts_with(".vvorkflow/"))
     );
@@ -503,6 +705,7 @@ fn a_remote_workspace_shares_only_its_project_paths_and_never_the_owners_drafts(
     let outside = SaveWorkspaceState {
         key: text(&place.outside),
         state: json!({}),
+        drafts: None,
     };
     assert_eq!(
         engine

@@ -7,14 +7,16 @@ use tokio::sync::oneshot;
 pub(super) enum Event {
     Start,
     Rearm,
+    Resume,
     Finish,
 }
 
-#[derive(Default)]
+#[derive(Default, Serialize, Deserialize)]
 pub(super) struct Turn {
     active: Option<Uuid>,
     ended: Option<Uuid>,
     drained: bool,
+    #[serde(skip)]
     waiter: Option<oneshot::Sender<()>>,
     unread: bool,
 }
@@ -62,14 +64,23 @@ impl Turn {
 impl Mail {
     pub(super) fn codex(&self, key: Uuid, native: Uuid, turn: Uuid, event: Event) -> Answer {
         let mut members = self.members();
+        if self.frozen() {
+            return Answer::Moving;
+        }
         let Some(member) = members
             .values_mut()
             .find(|m| m.agent == Agent::Codex && m.binding == (key, native))
         else {
             return Answer::Once(Value::Null);
         };
+        if matches!(event, Event::Start) {
+            Signal::confirm(&member.signal);
+        }
         let state = &mut member.turn;
         match event {
+            Event::Resume if state.active != Some(turn) || state.unread || state.drained => {
+                return Answer::Once(Value::Null);
+            }
             Event::Finish => {
                 if state.active == Some(turn) {
                     state.finish(&member.signal);
@@ -98,9 +109,15 @@ impl Mail {
         }
         state.drained = false;
         let (tx, rx) = oneshot::channel();
-        if state.unread {
+        if state.unread && member.holds.is_empty() {
             let _ = tx.send(());
         } else {
+            if state.unread {
+                // A rearm can meet a hold after the preceding drain.
+                // The last release must return this batch to the waiter.
+                state.unread = false;
+                member.signal.send_modify(|s| s.via_hook = false);
+            }
             state.waiter = Some(tx);
         }
         Answer::Turn(rx)

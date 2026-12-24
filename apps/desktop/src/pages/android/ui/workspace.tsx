@@ -4,23 +4,34 @@ import {
   Files,
   Folder,
   FolderTree,
+  GitCompareArrows,
   RefreshCw,
+  Search,
   SquareTerminal,
+  TextSearch as SearchText,
 } from 'lucide-react'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import {
   listDirectory,
+  openLink,
   type DirectoryEntry,
   type SessionInfo,
 } from '@/shared/api'
+import { pathStatus } from '@/shared/git'
 import { Button } from '@/shared/ui'
 import type { Connection } from '../api/computers'
+import { readChanges, statusKey } from '../api/git'
 import type { Checkout, Opened } from '../api/workspace'
 import { useSystemBack } from '../model/back'
 import { sameFile, type FileRef } from '../model/drafts'
 import { Failure, IconAction, Note, Row, Section, TopBar } from './controls'
-import { FileEditor } from './file-editor'
+import { Changes } from './changes'
+import { DiffView } from './diff-view'
+import { ExternalLinkSheet } from './external-link-sheet'
+import { FileEditor, type Place } from './file-editor'
+import { QuickOpen } from './quick-open'
 import { Shell, Terminals } from './terminals'
+import { TextSearch } from './text-search'
 
 function parent(path: string) {
   return path.split('/').slice(0, -1).join('/')
@@ -51,8 +62,15 @@ export function Workspace({
   const [folder, setFolder] = useState<
     { tree: Checkout; path: string } | undefined
   >(() => (trees.length === 1 ? { tree: trees[0], path: '' } : undefined))
-  const [file, setFile] = useState<FileRef>()
+  const [link, setLink] = useState<string>()
+  // A file of a search opens at its match.
+  const [file, setFile] = useState<FileRef & { at?: Place }>()
   const [terminal, setTerminal] = useState(false)
+  const [finding, setFinding] = useState(false)
+  const [searching, setSearching] = useState(false)
+  // The changes of the workspace, and the diff of one of them.
+  const [reviewing, setReviewing] = useState(false)
+  const [diff, setDiff] = useState<FileRef>()
   const [session, setSession] = useState<SessionInfo>()
   const [busy, lock] = useState(false)
   const edits = useSyncExternalStore(drafts.subscribe, drafts.snapshot)
@@ -72,18 +90,33 @@ export function Workspace({
     },
     enabled: !!root && !terminal && !file && !offline,
   })
+  // The status of the folder gives the files the marks of the Explorer.
+  const status = useQuery({
+    queryKey: statusKey(root ?? ''),
+    queryFn: () => readChanges(watch, root!),
+    enabled: !!root && !terminal && !file && !offline,
+  })
+  useEffect(
+    () =>
+      watch.subscribe((change) => {
+        void cache.invalidateQueries({
+          queryKey: ['pc', 'files', change.worktree],
+        })
+      }),
+    [watch, cache],
+  )
+  // The changes watch each worktree; a diff watches the worktree of its file,
+  // and the files watch the one of the folder. A new set keeps the watches
+  // that it shares with the old one. Paths have no NUL.
+  const watching = diff
+    ? diff.worktree
+    : reviewing
+      ? trees.map((tree) => tree.worktree).join('\0')
+      : (root ?? '')
   useEffect(() => {
-    const stop = watch.subscribe((change) => {
-      void cache.invalidateQueries({
-        queryKey: ['pc', 'files', change.worktree],
-      })
-    })
-    watch.sync(new Set(root ? [root] : []))
-    return () => {
-      stop()
-      watch.sync(new Set())
-    }
-  }, [watch, root, cache])
+    watch.sync(new Set(watching ? watching.split('\0') : []))
+  }, [watch, watching])
+  useEffect(() => () => watch.sync(new Set()), [watch])
   useEffect(() => {
     const save = () => {
       void drafts.flush().catch(() => {})
@@ -109,7 +142,23 @@ export function Workspace({
     [hub, cache, workspace.key],
   )
   async function back() {
+    if (link) {
+      setLink(undefined)
+      return
+    }
     if (busy) return
+    if (finding) {
+      setFinding(false)
+      return
+    }
+    if (diff) {
+      setDiff(undefined)
+      return
+    }
+    if (reviewing) {
+      setReviewing(false)
+      return
+    }
     if (session) {
       setSession(undefined)
       return
@@ -121,6 +170,10 @@ export function Workspace({
     if (file) {
       setFile(undefined)
       void drafts.flush().catch(() => {})
+      return
+    }
+    if (searching) {
+      setSearching(false)
       return
     }
     if (folder && path) {
@@ -155,10 +208,31 @@ export function Workspace({
   const atTop = !folder || (trees.length === 1 && !path)
   return (
     <>
+      {link && (
+        <ExternalLinkSheet
+          url={link}
+          onOpen={openLink}
+          onClose={() => setLink(undefined)}
+        />
+      )}
       {failure && (
         <Failure
           error={failure}
           retry={() => void drafts.flush().catch(() => {})}
+        />
+      )}
+      {searching && (
+        <TextSearch
+          title={workspace.name}
+          trees={trees}
+          offline={offline}
+          hidden={!!file}
+          back={() => void back()}
+          open={(worktree, path, at) => {
+            const tree = trees.find((t) => t.worktree === worktree)
+            if (tree) setFolder({ tree, path: parent(path) })
+            setFile({ worktree, path, at })
+          }}
         />
       )}
       {terminal && canRun ? (
@@ -168,6 +242,7 @@ export function Workspace({
             info={session}
             back={() => void back()}
             offline={offline}
+            confirmLink={setLink}
           />
         ) : (
           <Terminals
@@ -181,10 +256,53 @@ export function Workspace({
             lock={lock}
           />
         )
+      ) : finding ? (
+        <QuickOpen
+          source={connection.computer.id}
+          title={workspace.name}
+          trees={trees}
+          offline={offline}
+          back={() => void back()}
+          open={(worktree, path) => {
+            const tree = trees.find((t) => t.worktree === worktree)
+            if (tree) setFolder({ tree, path: parent(path) })
+            setFile({ worktree, path })
+            setFinding(false)
+          }}
+        />
+      ) : diff ? (
+        <DiffView
+          key={JSON.stringify(diff)}
+          file={diff}
+          watch={watch}
+          offline={offline}
+          back={() => void back()}
+        />
+      ) : reviewing ? (
+        <Changes
+          title={workspace.name}
+          trees={trees}
+          watch={watch}
+          offline={offline}
+          back={() => void back()}
+          open={setDiff}
+          openFolder={(tree, path) => {
+            setFolder({ tree, path })
+            setReviewing(false)
+          }}
+        />
       ) : file ? (
         <FileEditor
           key={JSON.stringify(file)}
           file={file}
+          reveal={file.at}
+          confirmLink={setLink}
+          openFile={(target) => {
+            if (busy) return
+            void drafts.flush().catch(() => {})
+            if (folder) setFolder({ ...folder, path: parent(target) })
+            setFile({ worktree: file.worktree, path: target })
+          }}
           book={drafts}
           readOnly={!canWrite}
           watch={watch}
@@ -193,7 +311,7 @@ export function Workspace({
           offline={offline}
           back={() => void back()}
         />
-      ) : (
+      ) : searching ? null : (
         <>
           <TopBar
             title={
@@ -202,6 +320,30 @@ export function Workspace({
             detail={path || folder?.tree.branch || connection.computer.name}
             back={() => void back()}
           >
+            {trees.length > 0 && (
+              <IconAction
+                label="Changes"
+                icon={GitCompareArrows}
+                action={() => setReviewing(true)}
+                disabled={offline}
+              />
+            )}
+            {trees.length > 0 && (
+              <IconAction
+                label="Quick Open"
+                icon={Search}
+                action={() => setFinding(true)}
+                disabled={offline}
+              />
+            )}
+            {trees.length > 0 && (
+              <IconAction
+                label="Search"
+                icon={SearchText}
+                action={() => setSearching(true)}
+                disabled={offline}
+              />
+            )}
             {root && (
               <IconAction
                 label="Refresh files"
@@ -286,26 +428,32 @@ export function Workspace({
                 {directory.data?.length === 0 && (
                   <Note>This folder is empty.</Note>
                 )}
-                {directory.data?.map((entry) => (
-                  <Row
-                    key={entry.name}
-                    icon={entry.kind === 'folder' ? Folder : File}
-                    title={entry.name}
-                    changed={edits.some((d) =>
-                      sameFile(d, {
-                        worktree: folder.tree.worktree,
-                        path: path ? path + '/' + entry.name : entry.name,
-                      }),
-                    )}
-                    action={() => enter(entry)}
-                  />
-                ))}
+                {directory.data?.map((entry) => {
+                  const child = path ? path + '/' + entry.name : entry.name
+                  const inFolder = entry.kind === 'folder'
+                  return (
+                    <Row
+                      key={entry.name}
+                      icon={inFolder ? Folder : File}
+                      title={entry.name}
+                      status={pathStatus(status.data, child, inFolder)}
+                      folder={inFolder}
+                      changed={edits.some((d) =>
+                        sameFile(d, {
+                          worktree: folder.tree.worktree,
+                          path: child,
+                        }),
+                      )}
+                      action={() => enter(entry)}
+                    />
+                  )
+                })}
               </>
             )}
           </div>
         </>
       )}
-      {!session && !file && (
+      {!session && !file && !finding && !searching && !reviewing && (
         <nav
           aria-label="Workspace"
           className="flex shrink-0 gap-2 border-t border-hairline bg-chrome px-3 py-2"

@@ -25,6 +25,8 @@ jobs:
       actions: read
     outputs:
       mode: ${{ steps.select.outputs.mode }}
+      specs: ${{ steps.select.outputs.specs }}
+      android: ${{ steps.select.outputs.android }}
     runs-on: ubuntu-24.04
     steps:
       - name: Keep feature work on develop
@@ -299,16 +301,15 @@ jobs:
 
   # The Playwright tests of the screen stories: WCAG 2.2 AA, the target sizes,
   # and the user flows, in Chromium and WebKit. They need no Rust. On develop
-  # only the tests that the change touches run (docs/conventions/git.md).
+  # only the specs that the change reaches run: the changed specs and the
+  # specs of apps/desktop/e2e/spec-map.json for the changed sources, or every
+  # spec for a change that the map does not place (docs/conventions/git.md).
   screens:
     needs: plan
-    if: needs.plan.outputs.mode == 'full' || needs.plan.outputs.mode == 'changed'
+    if: needs.plan.outputs.mode == 'full' || (needs.plan.outputs.mode == 'changed' && needs.plan.outputs.specs != '')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # Playwright compares the change with its base in the history.
-          fetch-depth: ${{ needs.plan.outputs.mode == 'changed' && '0' || '1' }}
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
@@ -319,13 +320,14 @@ jobs:
 
       - name: Run the Playwright tests
         env:
-          MODE: ${{ needs.plan.outputs.mode }}
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          SPECS: ${{ needs.plan.outputs.specs }}
         run: |
-          if [ "$MODE" = changed ]; then
-            pnpm --filter @vvorkflow/desktop screens --only-changed="$BASE" --pass-with-no-tests
-          else
+          if [ "$SPECS" = full ]; then
             pnpm --filter @vvorkflow/desktop screens
+          else
+            # The specs are paths without spaces, one argument each.
+            # shellcheck disable=SC2086
+            pnpm --filter @vvorkflow/desktop screens $SPECS
           fi
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -333,6 +335,122 @@ jobs:
         with:
           name: playwright-report
           path: apps/desktop/playwright-report/
+          retention-days: 7
+
+  # The Android app: clippy on its app core and the debug APK for ARM64
+  # devices, then the check of the debug WebView with a disposable loopback
+  # PC on an x86_64 emulator with KVM (apps/desktop/e2e-app/android.test.ts).
+  # The plan runs it in the full suite and for a change that reaches the
+  # Android app (`ANDROID` in .github/scripts/ci_plan.py).
+  android:
+    needs: plan
+    if: needs.plan.outputs.android == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      # With emulator 37.3, the mapper of the images of API 37.0 and 37.2 with
+      # the Google APIs aborts in the region sampling of SurfaceFlinger on
+      # `!rcEnc->featureInfo()->hasReadColorBufferDma`, also without GLDirectMem
+      # and the shared slots, and the system restarts again and again. The
+      # image of the automated test device runs.
+      AVD: system-images;android-37.2;aosp_atd;x86_64
+      SERIAL: emulator-5554
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      # The release job uses the same versions (`release.yml`).
+      - uses: ./.github/actions/android
+        with:
+          packages: emulator ${{ env.AVD }}
+          targets: aarch64-linux-android x86_64-linux-android
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - run: pnpm install --frozen-lockfile
+
+      # tauri-build reads the web build of the Android configuration.
+      - run: pnpm --filter @vvorkflow/desktop build:android
+
+      - name: Check the app core for ARM64 Android
+        run: |
+          bin="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_aarch64_linux_android="$bin/aarch64-linux-android24-clang"
+          export AR_aarch64_linux_android="$bin/llvm-ar"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android"
+          cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml \
+            --target aarch64-linux-android --lib --locked -- -D warnings
+
+      # Tauri takes `--ci` from CI=true, which the runner sets.
+      - name: Build the debug APK for ARM64 devices
+        run: pnpm --filter @vvorkflow/desktop android:debug
+
+      - name: Build the debug APK for the x86_64 emulator
+        run: pnpm --filter @vvorkflow/desktop exec tauri android build --debug --target x86_64 --apk
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      # The emulator keeps running in the later steps of the job. avdmanager
+      # and the emulator have different default folders for the AVD, so the
+      # step names one for both.
+      - name: Start the emulator
+        timeout-minutes: 10
+        run: |
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd \
+            --name check --package "$AVD"
+          # The install of the debug APK did not fit the default data partition.
+          echo "disk.dataPartition.size=8G" >> "$ANDROID_AVD_HOME/check.avd/config.ini"
+          nohup "$ANDROID_HOME/emulator/emulator" -avd check -port 5554 -no-window \
+            -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 \
+            > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          emulator=$!
+          booted() {
+            [ "$(adb -s "$SERIAL" shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')" = 1 ]
+          }
+          for _ in $(seq 100); do
+            booted && break
+            if ! kill -0 "$emulator" 2> /dev/null; then
+              cat "$RUNNER_TEMP/emulator.log"
+              exit 1
+            fi
+            sleep 5
+          done
+          if ! booted; then
+            adb -s "$SERIAL" shell getprop | grep boot
+            exit 1
+          fi
+          adb -s "$SERIAL" shell getprop ro.build.version.release_or_codename
+
+      - name: Install the debug APK
+        run: |
+          adb -s "$SERIAL" install -r \
+            apps/desktop/src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
+
+      - name: Run the check of the Android app
+        env:
+          VVORKFLOW_ANDROID_SERIAL: ${{ env.SERIAL }}
+        run: pnpm --filter @vvorkflow/desktop android:check
+
+      # adb waits for a device that is not there, as after a failed build.
+      - name: Keep the log of the emulator
+        if: failure()
+        run: timeout 60 adb -s "$SERIAL" logcat -d > "$RUNNER_TEMP/logcat.txt" || true
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: android-logs
+          path: |
+            ${{ runner.temp }}/emulator.log
+            ${{ runner.temp }}/logcat.txt
           retention-days: 7
 
   # The crates also run on macOS and Windows: the Unix socket and the named
@@ -360,10 +478,10 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       # The app core of Android uses the engine crate without its default
-      # features. On Windows, an item that only Unix code or the host feature
-      # uses is then unused, so its cfg must match the cfg of its users.
+      # features. An item that only Unix code or the host feature uses is
+      # then unused, on Windows or on macOS, so its cfg must match the cfg of
+      # its users.
       - name: Check the engine crate without its default features
-        if: runner.os == 'Windows'
         run: cargo clippy -p vvorkflow-server --no-default-features --locked -- -D warnings
       - run: cargo test --locked --no-fail-fast --workspace
         env:

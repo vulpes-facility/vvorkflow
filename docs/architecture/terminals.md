@@ -79,12 +79,156 @@ Shift+right click MUST open the menu without sending the press or the release.\
 The browser menu MUST stay closed.
 
 Opening the menu does not change the clipboard.\
-Copy is available only with a selection. Paste requires enabled input. Select all selects the terminal buffer.\
+Copy is available only with a selection. Paste requires enabled input. Select all selects the terminal buffer. Find opens the [find](#find) of the terminal.\
 Paste reads the clipboard (CLIPBOARD on Linux) and commits the current IME edit before it sends the text.\
 On Windows, Paste clears the terminal selection so that the next Enter goes to the program.\
 Keep pending reads and subsequent input in order while focus stays in the terminal or its menu.\
-Cancel the queue on a read error, a move of focus outside both, a window blur, disposal or more than 1 MiB of waiting data.\
+Cancel the queue on a read error, a cancel of a [paste warning](#paste-warnings), a move of focus outside both, a window blur, disposal or more than 1 MiB of waiting data.\
 The keyboard shortcuts and the middle button follow the [rules of each system](../conventions/design.md).
+
+### Clear terminal
+
+**Clear terminal** in the Edit menu and the terminal menu acts on a live session.
+On the normal screen, the engine moves the cursor row to the first row and keeps its cells and the cursor column.
+It clears all other rows and the scrollback.
+It keeps the modes, title, character sets and keyboard stacks.
+On the alternate screen the command does nothing.
+It MUST NOT send input to the program.
+
+From protocol 18, `session.clear` requires the terminal permission.
+The engine changes the state under the session lock and marks a new screen for each visible attached client.
+A hidden client gets the cleared state at the next attach.
+If an earlier engine reports that it does not know the method, only the local view clears.
+In that case the next attach can bring the old lines back.
+
+On Windows, ConPTY keeps its own cursor row.
+The next output can move the cursor to that row, but the engine does not restore the cleared lines.
+
+### Paste warnings
+
+1. A paste of the clipboard warns only where the standard terminal of the system of the app warns with its default settings.\
+   The system is the system of the app, not of the engine: a terminal of a Windows engine in the app on macOS does not warn.
+
+   | Terminal                    | Warning with the default settings                                                                                                                                                      |
+   | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | Windows Terminal 1.25       | A text with CR or LF when the program has no bracketed paste. A text of more than 5 KiB, also with bracketed paste. The lines go first.                                                |
+   | GNOME Terminal              | None: **Paste** calls `vte_terminal_paste_clipboard` with no question, in `src/terminal-window.cc`.                                                                                    |
+   | Terminal.app                | None known: Apple's Terminal User Guide ("Copy text into a Terminal window on Mac") says that a pasted return runs the command at once. Its source is closed, so this is not verified. |
+   | vvorkflow on Windows        | The same as Windows Terminal 1.25.                                                                                                                                                     |
+   | vvorkflow on macOS or Linux | None.                                                                                                                                                                                  |
+
+2. The rule of Windows comes from the source of Windows Terminal 1.25:\
+   `_PasteFromClipboardHandler` in `src/cascadia/TerminalApp/TerminalPage.cpp`, `Utils::TrimPaste` in `src/types/utils.cpp`, the defaults in `src/cascadia/TerminalSettingsModel/MTSMSettings.h` (`warning.multiLinePaste` is `automatic`, `warning.largePaste` and `trimPaste` are on), and the dialogs in `TerminalPage.xaml`.\
+   The app has no settings for these rules.
+3. On Windows, a paste of the clipboard MUST do these steps, with the bracketed paste mode of the program when the turn of the paste comes, the mode that the paste then uses:
+   - When the program has no bracketed paste, remove the white space at the end of a text of one line, so that it does not run at once, and send nothing for a text of only white space.
+     A text of more than one line stays as it is (`TrimPaste`).
+   - Ask first when the program has no bracketed paste and the text has CR or LF.
+   - Else ask first when the text has more than 5,120 UTF-16 code units.
+
+   On each system, an empty paste, such as a paste of an image, sends nothing when the program has no bracketed paste.\
+   With bracketed paste, it sends the two markers with nothing between them, as Windows Terminal does on purpose, so that the program learns of the paste.\
+   Codex CLI then reads the image of the clipboard.
+
+4. The question is a modal dialog in the style of the other dialogs, and it does not move the layout.\
+   Its title names the reason: **Paste more than one line?** or **Paste a large text?**.\
+   The question about lines shows the start of the text, as Windows Terminal does: a text of more than 1,024 code units shows the code points of its first 511 code units and an ellipsis.\
+   **Paste** has the focus, as the default button of Windows Terminal has it.\
+   **Cancel**, Escape and a click outside the dialog cancel the paste.\
+   The focus then goes back to the terminal.
+5. The question comes when the turn of the paste comes in the queue of the [terminal menu](#desktop-terminal-menu):\
+   the earlier pastes and input go first, and the input after the paste waits for the answer, so only one question shows at a time.\
+   A cancel sends nothing and drops the input after the paste, as a read error does.\
+   While the question shows, the focus in the dialog and a window blur do not cancel the queue.\
+   A cancel of the queue for another reason, such as more than 1 MiB behind the question or a new binding of the terminal, closes the question, and its answer is not used.
+6. The rules apply to each paste of the clipboard: Ctrl+V, Ctrl+Shift+V and Shift+Insert, which go through the paste event of the WebView, **Paste** in the terminal menu, and **Paste** in the Edit menu, which gives the text to the terminal as a paste event.\
+   A drop of files sends their paths with no question, as a drop in Windows Terminal does.\
+   The middle button does not paste on Windows.
+7. `tests/terminal-paste.test.ts` checks the rule, and `e2e/terminal-paste-rules.spec.ts` checks the dialog on the stories of each system.
+
+### Paste filter
+
+1. Each paste, of the clipboard or of dropped paths, sends its text through the filter of the standard terminal of the system of the app, with or without bracketed paste.\
+   On each system, xterm.js then turns CRLF and LF into CR, as each of these terminals does.
+
+   | Terminal              | C0 apart from HT, LF and CR                        | DEL     | C1 (U+0080 to U+009F) |
+   | --------------------- | -------------------------------------------------- | ------- | --------------------- |
+   | Windows Terminal 1.25 | Removed                                            | Removed | Removed               |
+   | GNOME Terminal (VTE)  | Shown as its Control Picture: ESC becomes U+241B ␛ | Removed | Shown as U+FFFD       |
+   | Terminal.app          | Not verified                                       |         |                       |
+   | vvorkflow on Windows  | The same as Windows Terminal 1.25                  |         |                       |
+   | vvorkflow on Linux    | The same as VTE                                    |         |                       |
+   | vvorkflow on macOS    | Sent as it is, apart from ESC in a bracketed paste | Sent    | Sent                  |
+
+2. The rules come from the source:\
+   Windows Terminal 1.25 filters each paste in `ControlCore::PasteText` with `FilterStringForPaste` in `src/types/utils.cpp`, after the trim and the warnings of `_PasteFromClipboardHandler`, also a drop of paths.\
+   VTE filters each paste in `Terminal::widget_paste` with `pastify_string` in `src/pastify.cc`, which `src/pastify-test.cc` checks.\
+   A NUL cannot come from the clipboard of GTK, so VTE never gets one; the app shows it as U+2400, the Control Picture of its C0 rule.
+3. On macOS the paste stays as xterm.js sends it until a check of Terminal.app on a real Mac:\
+   whether it sends ESC, asks "Paste control characters?", or filters the controls.\
+   xterm.js shows ESC as U+241B in a bracketed paste, so that a pasted end marker cannot end the paste.\
+   The evidence so far: in 2018, a report to oss-security said that Terminal.app sent pasted controls; a report of the same year in Apple Community described a question "Paste control characters?" on macOS Mojave.
+4. The filter comes last: on Windows, the trim and the warnings see the text before the filter, as in Windows Terminal.\
+   An empty text after the filter sends nothing with no bracketed paste.
+5. `tests/terminal-paste.test.ts` checks the filter of each system, and `e2e/terminal-paste-rules.spec.ts` checks the paste event, PRIMARY on Linux and a drop of paths.
+
+### Links
+
+The terminal finds web links and file links in the output of a program with one rule set for all programs.\
+It has no rule for one program, such as Claude Code or Codex.
+
+1. A link opens on Command+click on macOS, as in iTerm2 and Terminal.app, and on Ctrl+click on Windows and Linux, as in Windows Terminal and GNOME Terminal.\
+   A click without the modifier selects text or goes to the program, as before.\
+   A link shows the pointer cursor and an underline while the pointer is on it.
+2. A link in plain text can continue on the next rows of a line that wraps, and the whole link opens from each of its rows.\
+   The empty cells at the end of a row that wraps are not text:\
+   a wide character that does not fit at the end of a row goes to the next row and leaves one,\
+   and a terminal that grows without a reflow of the line, such as the line of the cursor, leaves the rest of the row.\
+   A space that the program writes is text.
+3. A hyperlink of the program (OSC 8) to `http:` or `https:` opens outside the app, such as in the browser.\
+   A hyperlink to `file:` is a file link (rule 5).\
+   A hyperlink with another scheme opens nothing.\
+   A hyperlink comes before a link in plain text at the same place.
+4. A web address in plain text is a web link, as in Windows Terminal, GNOME Terminal and Terminal.app, and opens outside the app, as a hyperlink does:
+   - It starts with `http://` or `https://`, in any case, after a character that cannot be part of a scheme, so `myhttp://example.com` is not a web link.\
+     An address without a scheme, such as `www.example.com`, and another scheme, such as `ftp:` or `mailto:`, are not web links.
+   - It ends before a space, `<`, `>`, `"`, a backtick or a control character.
+   - A `.`, `,`, `:`, `;`, `!` or `?` at its end is not part of it, because a sentence can end after it.\
+     A `'` at its end is not part of it when it has no pair in the address or comes after another `'`.\
+     A `)`, `]` or `}` at its end is not part of it when the address has no opening bracket for it:\
+     `(https://example.com)` gives `https://example.com`,\
+     and `https://en.wikipedia.org/wiki/Rust_(programming_language)` and `http://[::1]:8080/` stay whole.
+   - The text that remains MUST be a URL with a host, and the link opens that URL in its standard form, such as with the characters of a path that a URL encodes.
+   - The rules take linear time in the length of the line, so a long line does not stop the terminal.
+5. A file link names a file or a folder on the computer of the engine, also for a remote engine.\
+   It is a `file:` hyperlink, such as `file:///C:/repo/src/main.rs` on Windows or `file://host/home/me/repo/src/main.rs` on Linux and macOS, or a path in plain text:
+   - an absolute path: `C:\repo\src\main.rs`, `C:/repo/src/main.rs`, `\\server\share\notes.md` or `/home/me/repo/src/main.rs`;
+   - a path relative to the current folder of the terminal: `src/main.rs`, `./build.rs`, `../shared/button.tsx` or `src\main.rs`;
+   - a file name with an extension, such as `README.md`, only with a line.
+6. A line and a column can follow the path: `:12`, `:12:5`, `(12)` or `(12,5)`, and `#L12` or `#L12C5` after a `file:` URL.\
+   They count from 1.
+7. The host of a `file:` URL does not change the path, because the program that writes it runs on the computer of the engine.
+8. The current folder starts as the folder of the session.\
+   The shell can report a new folder with OSC 7 (`file://host/path`), as for Terminal.app and GNOME Terminal, or with OSC 9;9 (`path`), as for Windows Terminal.\
+   The whole decoded path is the folder, also the root `/` and a name that ends with `:12`, because a folder has no line.\
+   Known limit: a shell that does not report its folder keeps the folder of the session, so a relative path after a `cd` can name no file.\
+   A terminal that opens again, such as after a reload, starts again from the folder of the session.
+9. On Windows, the paths of the engine compare without case, and the path takes the name of the entry on the disk.
+10. A path in plain text is a link only when it names a file or a folder of an open worktree.\
+    The terminal asks the engine through the same folder reads as the Explorer, while the pointer is on the line.\
+    A path outside the open worktrees is not a link, because the engine does not read outside them ([File access](files.md)).\
+    A path in a web link is a part of the web link, such as `src/app.ts` in `https://example.com/?p=src/app.ts`.
+11. A click on a file link of an open worktree opens the file in an editor tab, at its line and column, and a click on a folder shows it in the Explorer, selected and with the focus.\
+    A click on a `file:` hyperlink that the workbench cannot open tells the reason in the status bar: a file outside the open worktrees, a file that is not there, or a relative path without a known folder.
+12. Links do not change the mouse reports that a program asks for, or the terminal menu.
+13. The engine MUST NOT set `FORCE_HYPERLINK` in the environment of a session, as the standard terminals do not.\
+    Each child process gets the variable, and the `supports-hyperlinks` package then writes OSC 8 also when its output is not a terminal.\
+    So the commands that an agent runs with captured output, and the output that goes into a file, would get escape sequences.\
+    The paths in plain text (rule 5) and the `file:` hyperlinks cover Claude Code and Codex without it.
+14. A touch screen has no modifier key, so a page can let a tap of a finger on a web address in plain text open it, as the [Android app](android.md#terminals-and-recovery) does.\
+    A tap ends in less than 700 ms and moves less than 30 px each way, as a tap of xterm.js, so a scroll and a long press open nothing.\
+    The press on the address makes no mouse events, so the terminal does not take the focus for it, and a touch on other text does not change.\
+    The desktop keeps the modifier of rule 1 also on a touch screen.
 
 ### Keyboard focus and the IME
 
@@ -101,15 +245,50 @@ The keyboard shortcuts and the middle button follow the [rules of each system](.
    Thus a key that the user types after a press on a terminal can go to the terminal without the IME, as a Latin letter: with the Korean IME, "그래" becomes "rmfo".\
    An IME edit that the page gets while an element that is not editable has the focus is lost.\
    So the focus MUST go from one terminal input to the next directly, and MUST NOT stay on an element that is not editable between them.
-4. While the terminal input has the focus, a busy page gets the keys and the IME edits in their order, and the terminal sends each syllable once ([Design](../conventions/design.md)).
+4. While the terminal input has the focus, a busy page gets the keys and the IME edits in their order, and the terminal sends each syllable once ([Design](../conventions/design.md)).\
+   On Linux, IBus can show the IME edit outside the page.\
+   WebKitGTK then sends `insertFromComposition` and `compositionend` without `compositionstart`.\
+   The terminal MUST mark the start of the edit before the insertion so that xterm.js sends only the new text.
 5. Open issue: the page cannot change the IME decision for a key that comes before the page handles a press.\
    If an element that is not editable, such as a row of the Explorer, has the focus, and the user presses a terminal and types while the page is busy, these keys skip the IME.\
    This does not yet meet the requirement that Hangul input stays correct while the computer is slow.
 
+### Control keys
+
+1. While no keyboard mode is on, Ctrl with a key sends the control character of the character that the [keyboard rule](workbench.md#keyboard) gives, by the rule of the VT220 keyboard that Windows Terminal follows (`_makeCtrlChar` in `src/terminal/input/terminalInput.cpp`); the key map of VTE (`src/keymap.cc`) has the same control characters for Ctrl+2 to Ctrl+8, `/`, and the space:
+
+   | Character                                                            | Control character                 |
+   | -------------------------------------------------------------------- | --------------------------------- |
+   | `@`, a letter, `[`, `\`, `]`, `^`, `_`, `` ` ``, `{`, `\|`, `}`, `~` | The character AND 0x1F: NUL to US |
+   | Space, `2`                                                           | NUL                               |
+   | `3`, `4`, `5`, `6`, `7`                                              | ESC, FS, GS, RS, US               |
+   | `8`, `?`                                                             | DEL                               |
+   | `/`                                                                  | US                                |
+
+   `controlKey` in `apps/desktop/src/pages/workbench/model/terminal-keys.ts` has the rule.\
+   libX11 (`_XTranslateKeySym` in `src/KeyBind.c`) has the same control characters, except `?`, and the legacy table of the Kitty keyboard protocol agrees.\
+   xterm.js 6.1 reads these keys by their key codes, so it sends nothing for Ctrl+1, Ctrl+2, Ctrl+9 and Ctrl+?, and the rule replaces its part for each of these keys.
+
+2. The rule reads the character of the layout, as for a shortcut:
+   - A digit is the digit of its position, also on French AZERTY, so Ctrl+Shift+2 sends NUL on each layout.
+   - A character that is not ASCII counts only by the letter or the digit of its position, as Windows Terminal falls back to the virtual key of a letter or a digit: a Korean letter sends the control character of the Latin letter of its key.
+   - A dead key, a key of an IME and the text of AltGr send no control character.
+   - With Alt, only Windows sends a control character, and only for a letter, with ESC before it, because Windows can give AltGr as Ctrl+Alt.
+3. A key of the number row with no control character sends the character that the layout prints, as `_XTranslateKeySym` of libX11 and `_makeCtrlChar` of Windows Terminal do, and as the fallback of VTE and the legacy table of the Kitty keyboard protocol do: Ctrl+1 and Ctrl+9 send `1` and `9`, and Ctrl+Shift+1 on a US layout sends `!`.\
+   No standard terminal has a key binding for Ctrl+1 to Ctrl+9.\
+   Ctrl+0 sends nothing: on Windows and Linux, Ctrl+0, Ctrl+- and Ctrl+= are keys of the [zoom](#zoom), as in Windows Terminal and GNOME Terminal.\
+   Another key with no control character, such as Ctrl+;, goes on to xterm.js, which sends nothing for it.
+4. Known limit: what Terminal.app sends for Ctrl with a digit is not verified; a check on a real Mac follows.
+5. The keys of the workbench stay: Ctrl+Shift+1 to Ctrl+Shift+9 on Windows and Linux, and Command+1 to Command+9 on macOS ([Terminal](../conventions/design.md#terminal)).\
+   On macOS, Ctrl goes to the program, so Ctrl+Shift+2 sends NUL there.
+6. `apps/desktop/tests/keyboard-layouts.test.ts` checks the rule with one layout for each class, and `apps/desktop/e2e/terminal-control-keys.spec.ts` checks the bytes that the terminal sends on each system, with the digits of French AZERTY and a Korean letter.
+
 ### Keys on Windows
 
-1. A terminal of a session that runs on Windows sends the keys as Windows Terminal 1.25 sends them.\
-   The folder of the session tells the system of the engine: a path of Windows is a drive, a UNC name or a device namespace.\
+1. In the desktop app, a terminal of a session that runs on Windows sends the keys as Windows Terminal 1.25 sends them.\
+   The page gives the terminal these modes (`windowsKeyboard` of `TerminalSurface`), and the terminal does not read the system from the path itself.\
+   The Android app gives them to no terminal, because a soft keyboard sends text and IME compositions, not the keys of a hardware keyboard ([Android](android.md#terminals-and-recovery)).\
+   For the desktop page, the folder of the session tells the system of the engine: a path of Windows is a drive, a UNC name or a device namespace.\
    The engine gives the folder as its own absolute path, the open folder or the projects root where the shell starts, also for a WSL profile and for a folder of a WSL distribution (`\\wsl.localhost\...`).\
    So each session of an engine on Windows, which runs through ConPTY, has a path of Windows, and a session of an engine on macOS or Linux has a path that starts with `/`.\
    A terminal of a session on macOS or Linux takes neither mode below, as Terminal.app and GNOME Terminal: for example, Shift+Enter sends CR.
@@ -131,12 +310,98 @@ The keyboard shortcuts and the middle button follow the [rules of each system](.
    The IME also keeps the keyups of its keys (`isComposing`, or the key code 229): no record goes before its text, so the text does not wait for the answer of an earlier write.\
    The keyups of the keys of AltGr text go as records, and the programs ignore them.\
    Plain CR is Enter in each mode, so the Pager and the paste still end a line with CR.\
-   The terminal sends a Ctrl+Shift letter or a Ctrl+Alt letter itself only without either mode, because each mode sends these keys.
+   The terminal sends the [control keys](#control-keys) itself only without either mode, because each mode sends these keys.
 6. xterm.js 6.1 has both modes, but it sends records before the Kitty keys, its record has the code of the US position and no lock states, and it sends records for the keyups of the keys of an IME.\
    `apps/desktop/src/shared/ui/terminal-keyboard.ts` changes these private parts of xterm.js once for each terminal of a session on Windows, as the limit of REP uses a private function (Screen state, rule 5).\
    If a later version does not have one of them, the terminal takes the Kitty keyboard protocol only and sends no records, the app writes one warning to the log, and `apps/desktop/tests/terminal-keyboard.test.ts` fails for the installed xterm.js package.
 7. `apps/desktop/e2e/terminal-keyboard-modes.spec.ts` checks the records and the Kitty keys of Enter, Shift+Enter, Ctrl+Enter, and Alt+Enter in Chromium, with one layout for each class: English (US), German (AltGr text), French (AZERTY), and Korean (2-set) with a composition.\
    The `app-windows` job of CI runs a reader of key records and a Kitty program in the real app.
+
+### Zoom
+
+1. The zoom keys of a terminal follow the standard terminal of each system: Windows Terminal 1.25 (`adjustFontSize` and `resetFontSize` in its default key bindings), GNOME Terminal and Terminal.app.\
+   A zoom changes the font size of one terminal, and does not change the window ([Zoom](workbench.md#zoom)):
+
+   | Command    | Windows and Linux                                                                              | macOS                                          |
+   | ---------- | ---------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+   | Zoom in    | Ctrl+=, and Ctrl++ with or without Shift: Ctrl+Shift+= on US, + on German, + of the number pad | Command+=, and Command++ with or without Shift |
+   | Zoom out   | Ctrl+-, also - of the number pad                                                               | Command+-                                      |
+   | Reset zoom | Ctrl+0, also 0 of the number pad with NumLock on                                               | Command+0                                      |
+
+2. The [keyboard rule](workbench.md#keyboard) gives the keys.\
+   The character `+` is the key `Plus` in the table of the commands, because `+` joins the parts of a key, and the menus and the palette show it as `+`.\
+   On macOS, the menu of the system has the accelerator Command+Shift+= for Command++.\
+   On Windows and Linux, `terminalKeyTarget` gives these keys with Ctrl to the workbench.\
+   On macOS, Ctrl stays with the program, and these keys with Command are keys of the window.\
+   A key that the user gives a zoom command in Hotkeys follows the rule of the other keys of the window in a terminal, and the keys of the table stay with the workbench.
+3. These keys stay with the program or with their other rule:
+   - Ctrl+Shift+- on a US layout gives `_`, which sends US (0x1F) by the [control keys](#control-keys).
+   - Ctrl with 0 of the number pad and NumLock off is Ctrl+Insert, which copies.
+   - Known limit: French AZERTY prints `-` on the key of 6 of the number row, so Ctrl with that key is Ctrl+6, which sends RS (0x1E).
+     On AZERTY, - of the number pad zooms out.
+4. A zoom command, by its key, its menu item or the palette, zooms the terminal that has the focus when the command runs.\
+   With the focus in another place, it zooms the windows ([Zoom](workbench.md#zoom)).\
+   The menu bar of Windows and Linux and the palette take the focus, so their zoom items zoom the windows.\
+   The menu of macOS keeps the focus in the terminal, so its zoom items zoom the terminal.
+5. Each step changes the font size by one pixel, from the font size of the settings (`terminalFontSize`, or the token `--vv-terminal-font-size`), in the range of 8 to 48 pixels.\
+   **Reset zoom** returns to the font size of the settings, and a change of the setting keeps the steps of a zoomed terminal.\
+   A key that the user holds zooms again at each repeat.\
+   The terminal then fits its columns and rows to the new cells and sends the new size to its session, by the same path as a change of the font in the settings.
+6. The zoom belongs to the terminal of one tab, and the app does not keep it, as the standard terminals do not.\
+   While the terminal of the active tab has a zoom, the end of the status bar shows its font size, such as `15px`, and a press on it resets the zoom.
+7. On Windows, Ctrl with the wheel zooms the terminal under the pointer, as Windows Terminal does: `ControlInteractivity::_mouseZoomHandler` takes one step for each wheel event, by its sign.\
+   A program that reads the mouse gets the wheel with Ctrl, and Ctrl+Shift with the wheel makes no zoom, as in `ControlInteractivity::MouseWheel`; Alt and the Windows key also make no zoom.\
+   A touchpad pinch makes no zoom.\
+   On macOS and Linux, Ctrl with the wheel does not zoom the terminal.
+8. The pinch rule follows the wheel events of Chromium, which WebView2 has (the sources of `main` of 2026-12-23):
+   - A mouse notch has a wheel tick (`wheel_ticks_y`, `WebMouseWheelEventBuilder::Build`), and a `deltaY` of the lines of the system, 100/3 pixels each.
+   - A pinch update makes a wheel event with Ctrl, a tick, and a `deltaY` of 100 × ln(scale) (`CreateSyntheticWheelFromTouchpadPinchEvent`).
+   - The browser multiplies the deltas and the ticks by the display scale (`ScaleWebInputEvent`).
+     Blink then gives `deltaY` over `devicePixelRatio`, which is the display scale times the zoom of the page, and `wheelDeltaY` as 120 times the ticks over `devicePixelRatio` (`WheelEvent`).
+     Thus `wheelDeltaY` is not constant: a notch is 100 at a window zoom of 120%.
+     The display scale cancels out, and `deltaY` and `wheelDeltaY` both change with the zoom of the page.
+   - So the ratio of `deltaY` to `wheelDeltaY` does not change with the zoom: at least 0.27 for a notch of one line, and 0.83 × ln(scale) for a pinch.
+     A wheel event in pixels with `deltaY` under 0.2 times `wheelDeltaY` is a pinch, which covers a pinch update of up to 1.27.
+   - When the setting of Windows scrolls one screen at a time, a notch has a `deltaY` of one page (`deltaMode` 2), which is a step and never a pinch.
+   - WebKit gives `wheelDeltaY` as 120 times the ticks, with no division, and the wheel zoom does not run there.
+9. `apps/desktop/tests/zoom.test.ts` checks the steps, the range and the pinch rule at several zooms of the page, `apps/desktop/tests/keyboard-layouts.test.ts` checks the keys of each layout class, `apps/desktop/e2e/zoom.spec.ts` checks the font size, the columns, one zoom for each terminal, the status bar and the wheel at a window zoom of 120%, and `apps/desktop/src-tauri/src/menu.rs` checks that the accelerator parser of Tauri reads each key.
+
+### Find
+
+1. The find of a terminal searches its screen and its scrollback, as the find of Windows Terminal 1.25, GNOME Terminal and Terminal.app.\
+   On macOS, Command+F opens it, as in Terminal.app.\
+   On Windows and Linux, Ctrl+Shift+F opens it, as in Windows Terminal and GNOME Terminal, and Ctrl+F stays with the program, which gets ACK (0x06).\
+   **Find** of the Edit menu, of the palette and of the [terminal menu](#desktop-terminal-menu) opens the find of the terminal of the active tab.\
+   **Show Search** of the View menu and of the palette still opens the Search view.
+2. The find bar is over the top right corner of the terminal, and does not move the terminal.\
+   It has the query, the count, **Previous match**, **Next match**, **Match case**, **Whole word**, **Regular expression** and **Close**, as the find bar of the editor.\
+   The key that opens the bar selects the query again while the bar is open.
+3. The find follows the query and the options while the user types.\
+   It highlights each match, up to 1,000 matches, and selects one of them.\
+   The selected match stays while it still matches, and the first match is the newest one, at the bottom of the scrollback.\
+   The count shows the number of the selected match and the number of matches, such as `2 of 3`, and `1000+` when the limit hides more matches.\
+   The terminal finds again after new output, after a switch between the normal screen and the alternate screen of a program, and after a change of the color scheme.\
+   The highlights use the tokens `--editor-match` and `--editor-match-current`, and the selected match also has the ring `--ring`, so it differs by more than its color.
+4. The keys of the find bar:
+
+   | Action                             | Windows         | Linux                         | macOS                            |
+   | ---------------------------------- | --------------- | ----------------------------- | -------------------------------- |
+   | Previous match, up to older output | Enter, Shift+F3 | Enter, Shift+F3, Ctrl+Shift+H | Enter, Shift+F3, Command+Shift+G |
+   | Next match, down to newer output   | Shift+Enter, F3 | Shift+Enter, F3, Ctrl+Shift+G | Shift+Enter, F3, Command+G       |
+   | Close                              | Escape          | Escape                        | Escape                           |
+
+   Enter goes up first, because the search of Windows Terminal goes backward first (`GoBackwardButton` of its `SearchBoxControl`), and the terminal of VS Code gives Enter to its previous match.\
+   F3 and Shift+F3 are the keys of VS Code, Command+G and Command+Shift+G the keys of Terminal.app, and Ctrl+Shift+G and Ctrl+Shift+H the keys of GNOME Terminal.\
+   While the focus is in the find bar, the window does not take these keys (`terminalFindKey`), and Enter on a button of the bar presses the button.
+
+5. A regular expression is one of JavaScript, with the flags of the xterm.js search add-on.\
+   For a query that is not one, the bar shows the error next to the query, and the terminal does not search.
+6. The IME keeps its keys: Enter and Escape of a composition are not keys of the bar, and the find waits for the end of the composition.
+7. **Close** and Escape remove the highlights and the selection of the find, so that Enter on Windows goes to the program and does not copy.\
+   They give the focus back to the input of the terminal before the bar closes, so that the IME of WebView2 follows the input.\
+   Without a find, the selection of the user stays.
+8. The find belongs to the terminal of one tab, and the app does not keep it.
+9. `apps/desktop/tests/terminal-find.test.ts` and `apps/desktop/tests/terminal-keys.test.ts` check the keys, and `apps/desktop/e2e/terminal-find.spec.ts` checks the keys of each system, Ctrl+F, the count, the options, a regular expression that is not valid, the two screens, the IME, and Find of the menus and the palette.
 
 ### Inline images
 
@@ -278,7 +543,7 @@ An existing shell keeps its host until the session ends.
    The output before the event is for the size before it: a terminal that changes its size first draws that output in the wrong cells, and its screen is no longer the screen of the engine.\
    So the web UI asks for the size of the tab with `session.resize`, and its terminal keeps the size of the session until the event.\
    Known limit: the engine and the terminal each wrap the long lines of the scrollback again by their own rules, so these lines can differ until the next screen frame.
-7. The engine does `session.attach`, `session.detach`, `session.hide`, `session.write`, and `session.resize` when it reads them, in the order of the connection, and they never wait for the pseudo-terminal.\
+7. The engine does `session.attach`, `session.detach`, `session.hide`, `session.clear`, `session.write`, and `session.resize` when it reads them, in the order of the connection, and they never wait for the pseudo-terminal.\
    The web UI sends the input of each session in order.\
    While it waits for a reply, it combines consecutive writes with the same encoding.\
    It sends size changes independently and keeps only the last size that it did not send.\

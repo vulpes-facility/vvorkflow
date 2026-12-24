@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 
 const story = (name: string) =>
   `/iframe.html?id=screens-mediaviewer--${name}&viewMode=story&globals=a11y.manual:!true`
@@ -92,6 +92,227 @@ test.describe('image', () => {
     const before = await width(page)
     await page.keyboard.press('Control+=')
     expect(await width(page)).toBe(before)
+  })
+
+  /**
+   * Gives the scroll area a wheel event at a point of the window, with the
+   * deltas of Chromium. Returns whether the viewer took it.
+   */
+  const wheel = (
+    page: Page,
+    init: {
+      deltaY: number
+      wheelDeltaY?: number
+      ctrlKey?: boolean
+      altKey?: boolean
+      clientX?: number
+      clientY?: number
+    },
+  ) =>
+    page.getByRole('group', { name: 'photo.jpg' }).evaluate((area, init) => {
+      const event = new WheelEvent('wheel', {
+        bubbles: true,
+        cancelable: true,
+        ...init,
+      })
+      area.dispatchEvent(event)
+      return event.defaultPrevented
+    }, init)
+
+  /** A point of the scroll area, and the point of the image under it. */
+  async function pointer(page: Page) {
+    const box = (await page
+      .getByRole('group', { name: 'photo.jpg' })
+      .boundingBox())!
+    const at = {
+      clientX: box.x + 0.6 * box.width,
+      clientY: box.y + 0.4 * box.height,
+    }
+    const under = async () => {
+      const bounds = (await image(page).boundingBox())!
+      return {
+        x: (at.clientX - bounds.x) / bounds.width,
+        y: (at.clientY - bounds.y) / bounds.height,
+      }
+    }
+    return { at, under }
+  }
+
+  test('the wheel with Ctrl zooms a step around the pointer', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 400, height: 300 })
+    await page.getByRole('button', { name: 'Actual size' }).click()
+    const { at, under } = await pointer(page)
+    const before = await under()
+    expect(await wheel(page, { ...at, deltaY: -100, ctrlKey: true })).toBe(true)
+    await expect.poll(() => width(page)).toBe(960)
+    const after = await under()
+    expect(after.x).toBeCloseTo(before.x, 2)
+    expect(after.y).toBeCloseTo(before.y, 2)
+    expect(await wheel(page, { ...at, deltaY: 100, ctrlKey: true })).toBe(true)
+    await expect.poll(() => width(page)).toBe(640)
+  })
+
+  test('a touchpad pinch zooms by its own scale around the pointer', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 400, height: 300 })
+    await page.getByRole('button', { name: 'Actual size' }).click()
+    const { at, under } = await pointer(page)
+    const before = await under()
+    // Chromium gives a pinch update of 1.25 as the wheel with Ctrl, a tick,
+    // and 100 × ln(1.25).
+    const pinch = { ...at, ctrlKey: true, wheelDeltaY: 120 }
+    expect(await wheel(page, { ...pinch, deltaY: -100 * Math.log(1.25) })).toBe(
+      true,
+    )
+    await expect.poll(() => width(page)).toBe(800)
+    await expect(page.getByText('125%')).toBeVisible()
+    const after = await under()
+    expect(after.x).toBeCloseTo(before.x, 2)
+    expect(after.y).toBeCloseTo(before.y, 2)
+    await wheel(page, { ...pinch, deltaY: 100 * Math.log(1.25) })
+    await expect.poll(() => width(page)).toBe(640)
+  })
+
+  // WebKit supplies a cumulative scale on a gesture. Playwright has no
+  // trackpad input, so give the target the coordinates and scale directly.
+  const gesture = (
+    target: Locator,
+    type: 'gesturestart' | 'gesturechange' | 'gestureend',
+    scale: number,
+    at: { clientX: number; clientY: number },
+  ) =>
+    target.evaluate(
+      (element, { type, scale, at }) => {
+        const event = new MouseEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          ...at,
+        })
+        Object.defineProperty(event, 'scale', { value: scale })
+        return !element.dispatchEvent(event)
+      },
+      { type, scale, at },
+    )
+
+  test('a Mac pinch scales once per change and keeps the point under the pointer', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 400, height: 300 })
+    await page.goto(story('photo') + '&args=mac:!true')
+    await page.getByRole('button', { name: 'Actual size' }).click()
+    const { at, under } = await pointer(page)
+    const before = await under()
+    const photo = image(page)
+    expect(await gesture(photo, 'gesturestart', 1, at)).toBe(true)
+    expect(await gesture(photo, 'gesturechange', 1.25, at)).toBe(true)
+    await expect.poll(() => width(page)).toBe(800)
+    // A Ctrl-wheel for the same change must not take another step.
+    expect(await wheel(page, { ...at, ctrlKey: true, deltaY: -25 })).toBe(true)
+    await gesture(photo, 'gesturechange', 1.5, at)
+    await expect.poll(() => width(page)).toBe(960)
+    const after = await under()
+    expect(after.x).toBeCloseTo(before.x, 2)
+    expect(after.y).toBeCloseTo(before.y, 2)
+    await gesture(photo, 'gesturechange', 1.25, at)
+    expect(await gesture(photo, 'gestureend', 1.25, at)).toBe(true)
+    await expect.poll(() => width(page)).toBe(800)
+    await wheel(page, { ...at, ctrlKey: true, deltaY: -100 })
+    await expect.poll(() => width(page)).toBe(960)
+  })
+
+  test('a Mac pinch interrupted by window blur releases Ctrl-wheel zoom', async ({
+    page,
+  }) => {
+    await page.goto(story('photo') + '&args=mac:!true')
+    await page.getByRole('button', { name: 'Actual size' }).click()
+    const photo = image(page)
+    const { at } = await pointer(page)
+    await gesture(photo, 'gesturestart', 1, at)
+    await gesture(photo, 'gesturechange', 1.25, at)
+    await expect.poll(() => width(page)).toBe(800)
+    // Switching apps can interrupt the pinch without a gestureend.
+    await page.evaluate(() => {
+      window.dispatchEvent(new FocusEvent('blur'))
+      window.dispatchEvent(new FocusEvent('focus'))
+    })
+    await wheel(page, { ...at, ctrlKey: true, deltaY: -100 })
+    await expect.poll(() => width(page)).toBe(960)
+  })
+
+  test('small changes in one pinch do not move the image point away from the pointer', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 400, height: 300 })
+    await page.goto(story('photo') + '&args=mac:!true')
+    await page.getByRole('button', { name: 'Actual size' }).click()
+    const photo = image(page)
+    const { at, under } = await pointer(page)
+    const before = await under()
+    await gesture(photo, 'gesturestart', 1, at)
+    for (let i = 1; i <= 12; i++) {
+      await gesture(photo, 'gesturechange', 1 + i / 640, at)
+      await expect.poll(() => width(page)).toBe(640 + i)
+    }
+    await gesture(photo, 'gestureend', 1 + 12 / 640, at)
+    const after = await under()
+    expect(Math.abs(after.x - before.x) * 652).toBeLessThanOrEqual(1)
+    expect(Math.abs(after.y - before.y) * 408).toBeLessThanOrEqual(1)
+  })
+
+  test('only the Mac image scroll area takes gestures, within the zoom range', async ({
+    page,
+  }) => {
+    const { at } = await pointer(page)
+    expect(await gesture(image(page), 'gesturestart', 1, at)).toBe(false)
+    await page.goto(story('photo') + '&args=mac:!true')
+    const button = page.getByRole('button', { name: 'Actual size' })
+    await button.click()
+    for (const type of ['gesturestart', 'gesturechange', 'gestureend'] as const)
+      expect(await gesture(button, type, 2, at)).toBe(false)
+    await expect.poll(() => width(page)).toBe(640)
+    const area = page.getByRole('group', { name: 'photo.jpg' })
+    await gesture(area, 'gesturestart', 1, at)
+    await gesture(area, 'gesturechange', 0, at)
+    await gesture(area, 'gesturechange', 20, at)
+    await expect.poll(() => width(page)).toBe(640 * 16)
+    await gesture(area, 'gesturechange', 0.01, at)
+    await expect.poll(() => width(page)).toBe(32)
+    // Reversing direction at a limit uses the last gesture scale.
+    await gesture(area, 'gesturechange', 0.02, at)
+    await gesture(area, 'gestureend', 0.02, at)
+    await expect.poll(() => width(page)).toBe(64)
+  })
+
+  test('the wheel without Ctrl scrolls, and Option with the wheel zooms only on macOS', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 400, height: 300 })
+    await page.getByRole('button', { name: 'Actual size' }).click()
+    const area = page.getByRole('group', { name: 'photo.jpg' })
+    await expect.poll(() => width(page)).toBe(640)
+    const top = await area.evaluate((element) => element.scrollTop)
+    const box = (await area.boundingBox())!
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await page.mouse.wheel(0, 100)
+    await expect
+      .poll(() => area.evaluate((element) => element.scrollTop))
+      .toBeGreaterThan(top)
+    await expect.poll(() => width(page)).toBe(640)
+
+    // WebKit can still be scrolling from a synthetic wheel event when
+    // the real wheel arrives. Check cancellation after the real scroll.
+    expect(await wheel(page, { deltaY: 100 })).toBe(false)
+    expect(await wheel(page, { deltaY: -100, altKey: true })).toBe(false)
+    await expect.poll(() => width(page)).toBe(640)
+
+    await page.goto(story('photo') + '&args=mac:!true')
+    await image(page).waitFor()
+    await page.getByRole('button', { name: 'Actual size' }).click()
+    expect(await wheel(page, { deltaY: -100, altKey: true })).toBe(true)
+    await expect.poll(() => width(page)).toBe(960)
   })
 
   test('a larger image scrolls with the keyboard', async ({ page }) => {

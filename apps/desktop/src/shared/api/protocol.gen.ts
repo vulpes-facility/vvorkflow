@@ -1,6 +1,176 @@
 import { z } from 'zod'
 
 export const protocol = z.object({
+  agent_catalog: z
+    .object({
+      agent: z.enum(['claude', 'codex', 'agy']),
+      cliVersion: z
+        .union([
+          z
+            .string()
+            .describe(
+              'The version of the program, or none when it was not found.',
+            ),
+          z
+            .null()
+            .describe(
+              'The version of the program, or none when it was not found.',
+            ),
+        ])
+        .describe('The version of the program, or none when it was not found.')
+        .optional(),
+      efforts: z.array(z.string()),
+      error: z
+        .union([
+          z
+            .string()
+            .describe('Why the last read failed. The last good read stays.'),
+          z
+            .null()
+            .describe('Why the last read failed. The last good read stays.'),
+        ])
+        .describe('Why the last read failed. The last good read stays.')
+        .optional(),
+      models: z.array(
+        z.object({
+          defaultEffort: z.union([z.string(), z.null()]).optional(),
+          efforts: z.union([z.array(z.string()), z.null()]).optional(),
+          id: z.string(),
+          isDefault: z.boolean(),
+          label: z.union([z.string(), z.null()]).optional(),
+        }),
+      ),
+      source: z
+        .union([
+          z.any().superRefine((x, ctx) => {
+            const schemas = [
+              z.literal('cli').describe('The program listed its models.'),
+              z
+                .literal('aliases')
+                .describe('The aliases that the program documents.'),
+            ]
+            const { errors, failed } = schemas.reduce<{
+              errors: z.core.$ZodIssue[]
+              failed: number
+            }>(
+              ({ errors, failed }, schema) =>
+                ((result) =>
+                  result.error
+                    ? {
+                        errors: [...errors, ...result.error.issues],
+                        failed: failed + 1,
+                      }
+                    : { errors, failed })(schema.safeParse(x)),
+              { errors: [], failed: 0 },
+            )
+            const passed = schemas.length - failed
+            if (passed !== 1) {
+              ctx.addIssue(
+                errors.length
+                  ? {
+                      path: [],
+                      code: 'invalid_union',
+                      errors: [errors],
+                      message:
+                        'Invalid input: Should pass single schema. Passed ' +
+                        passed,
+                    }
+                  : {
+                      path: [],
+                      code: 'custom',
+                      errors: [errors],
+                      message:
+                        'Invalid input: Should pass single schema. Passed ' +
+                        passed,
+                    },
+              )
+            }
+          }),
+          z.null(),
+        ])
+        .describe('Where the last good read came from, or none.')
+        .optional(),
+      stale: z
+        .boolean()
+        .describe('The program changed since the last good read.')
+        .default(false),
+      updatedAt: z
+        .union([
+          z
+            .number()
+            .int()
+            .gte(0)
+            .describe('UTC milliseconds of the last good read, or none.'),
+          z.null().describe('UTC milliseconds of the last good read, or none.'),
+        ])
+        .describe('UTC milliseconds of the last good read, or none.')
+        .optional(),
+    })
+    .describe('The models and the efforts of one agent program.'),
+  agent_launch_policy: z
+    .object({
+      enabled: z.boolean().default(false),
+      maxConcurrent: z
+        .number()
+        .int()
+        .gte(0)
+        .lte(255)
+        .describe('The launched sessions that run at once: 1 to 4.')
+        .default(2),
+      profiles: z
+        .object({
+          agy: z
+            .object({
+              defaultEffort: z.union([z.string(), z.null()]).optional(),
+              defaultModel: z.union([z.string(), z.null()]).optional(),
+              efforts: z.array(z.string()).default([]),
+              enabled: z.boolean().default(false),
+              models: z.array(z.string()).default([]),
+            })
+            .describe(
+              'The models and the efforts that an agent may launch with.',
+            )
+            .default({ efforts: [], enabled: false, models: [] }),
+          claude: z
+            .object({
+              defaultEffort: z.union([z.string(), z.null()]).optional(),
+              defaultModel: z.union([z.string(), z.null()]).optional(),
+              efforts: z.array(z.string()).default([]),
+              enabled: z.boolean().default(false),
+              models: z.array(z.string()).default([]),
+            })
+            .describe(
+              'The models and the efforts that an agent may launch with.',
+            )
+            .default({ efforts: [], enabled: false, models: [] }),
+          codex: z
+            .object({
+              defaultEffort: z.union([z.string(), z.null()]).optional(),
+              defaultModel: z.union([z.string(), z.null()]).optional(),
+              efforts: z.array(z.string()).default([]),
+              enabled: z.boolean().default(false),
+              models: z.array(z.string()).default([]),
+            })
+            .describe(
+              'The models and the efforts that an agent may launch with.',
+            )
+            .default({ efforts: [], enabled: false, models: [] }),
+          shell: z
+            .object({ enabled: z.boolean().default(false) })
+            .strict()
+            .describe('A shell has no model and no effort.')
+            .default({ enabled: false }),
+        })
+        .default({
+          agy: { efforts: [], enabled: false, models: [] },
+          claude: { efforts: [], enabled: false, models: [] },
+          codex: { efforts: [], enabled: false, models: [] },
+          shell: { enabled: false },
+        }),
+    })
+    .describe(
+      'What the owner lets agents launch through `vv ide`\n(`docs/architecture/limits.md`). Each field has a default, so the policy\nof an engine without a file is off.',
+    ),
   agent_program: z.object({
     command: z.string(),
     path: z.union([z.string(), z.null()]).optional(),
@@ -355,8 +525,181 @@ export const protocol = z.object({
             params: z.object({ agent: z.enum(['claude', 'codex', 'agy']) }),
           })
           .describe(
-            'The last status line report changed. Carry no account data.',
+            'The engine has a new or stale allowance report. Carry no account data.',
           ),
+        z
+          .object({
+            event: z.literal('ide.open'),
+            params: z
+              .object({
+                agent: z
+                  .union([
+                    z.literal('claude'),
+                    z.literal('codex'),
+                    z.literal('agy'),
+                    z.literal(null),
+                  ])
+                  .describe('The program of the agent that asks.')
+                  .optional(),
+                column: z
+                  .union([
+                    z.number().int().gte(0).describe('The column, from 1.'),
+                    z.null().describe('The column, from 1.'),
+                  ])
+                  .describe('The column, from 1.')
+                  .optional(),
+                kind: z.enum(['file', 'diff']),
+                line: z
+                  .union([
+                    z.number().int().gte(0).describe('The line, from 1.'),
+                    z.null().describe('The line, from 1.'),
+                  ])
+                  .describe('The line, from 1.')
+                  .optional(),
+                path: z
+                  .string()
+                  .describe(
+                    'The path of the file, relative to the worktree, with `/` between the\nnames.',
+                  ),
+                workspace: z.string().describe('The key of the workspace.'),
+                worktree: z
+                  .string()
+                  .describe(
+                    'The absolute path of an open worktree of the workspace.',
+                  ),
+              })
+              .describe(
+                'A file or a diff that an agent asks the workbench to open.',
+              ),
+          })
+          .describe(
+            'An agent asks the workbench of its workspace to open a file or a diff\nin a background tab. Since protocol 15.',
+          ),
+        z
+          .object({
+            event: z.literal('session.created'),
+            params: z
+              .object({
+                columns: z.number().int().gte(0).lte(65535),
+                folder: z
+                  .string()
+                  .describe(
+                    'The absolute path of the folder where the shell started.',
+                  ),
+                id: z.string(),
+                launched: z
+                  .union([
+                    z
+                      .object({
+                        depth: z
+                          .number()
+                          .int()
+                          .gte(0)
+                          .lte(255)
+                          .describe(
+                            '1: a launched session never launches another one.',
+                          ),
+                        effort: z.union([z.string(), z.null()]).optional(),
+                        id: z.string().describe('The ID of the launch.'),
+                        launchedMs: z
+                          .number()
+                          .int()
+                          .gte(0)
+                          .describe('UTC milliseconds.'),
+                        model: z.union([z.string(), z.null()]).optional(),
+                        parentAgent: z
+                          .union([
+                            z
+                              .string()
+                              .describe(
+                                'The public mail ID of the agent that launched it, if it had one.',
+                              ),
+                            z
+                              .null()
+                              .describe(
+                                'The public mail ID of the agent that launched it, if it had one.',
+                              ),
+                          ])
+                          .describe(
+                            'The public mail ID of the agent that launched it, if it had one.',
+                          )
+                          .optional(),
+                        parentId: z
+                          .string()
+                          .describe(
+                            'The terminal session of the agent that launched it.',
+                          ),
+                        parentProgram: z
+                          .union([
+                            z.literal('claude'),
+                            z.literal('codex'),
+                            z.literal('agy'),
+                            z.literal(null),
+                          ])
+                          .describe(
+                            'The program of the agent that launched it.',
+                          )
+                          .optional(),
+                        profile: z
+                          .string()
+                          .describe(
+                            'The launch profile: `claude`, `codex`, `agy` or `shell`.',
+                          ),
+                      })
+                      .describe(
+                        'The launch of an agent that started the session, or none for a\nterminal of the user. Since protocol 15.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'The launch of an agent that started the session, or none for a\nterminal of the user. Since protocol 15.',
+                      ),
+                  ])
+                  .describe(
+                    'The launch of an agent that started the session, or none for a\nterminal of the user. Since protocol 15.',
+                  )
+                  .optional(),
+                rows: z.number().int().gte(0).lte(65535),
+                title: z
+                  .string()
+                  .describe(
+                    'The last title that the program set, or the name of the shell program,\nor the launch profile of a session that an agent launched.',
+                  ),
+                workspace: z
+                  .union([
+                    z
+                      .string()
+                      .describe(
+                        'The key of the workspace that the session belongs to, or none. Since\nprotocol 5.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'The key of the workspace that the session belongs to, or none. Since\nprotocol 5.',
+                      ),
+                  ])
+                  .describe(
+                    'The key of the workspace that the session belongs to, or none. Since\nprotocol 5.',
+                  )
+                  .optional(),
+              })
+              .describe('A terminal session.'),
+          })
+          .describe(
+            'A terminal session started in a watched workspace. Since protocol 15.',
+          ),
+        z
+          .object({
+            event: z.literal('agent.launchPolicyChanged'),
+            params: z.record(z.string(), z.any()),
+          })
+          .describe('Read the launch policy again. Since protocol 15.'),
+        z
+          .object({
+            event: z.literal('agent.catalogChanged'),
+            params: z.record(z.string(), z.any()),
+          })
+          .describe('Read the agent catalog again. Since protocol 15.'),
         z
           .object({
             event: z.literal('connection.closed'),
@@ -405,6 +748,33 @@ export const protocol = z.object({
   file_list: z
     .object({ paths: z.array(z.string()), truncated: z.boolean() })
     .describe('The paths relative to one open worktree.'),
+  file_matches: z
+    .object({
+      files: z.array(
+        z
+          .object({
+            path: z
+              .string()
+              .describe(
+                'The file, relative to the worktree, with `/` between the names.',
+              ),
+            score: z
+              .number()
+              .int()
+              .gte(0)
+              .describe(
+                'The rank of the match, the lowest first: 0 for the name, 1 for the\nstart of the name, 2 for a part of the name, 3 for a part of the\npath, and 4 and more for the letters of the text in order in the\npath. Between equal ranks, the shorter path comes first, then the\nworktree that the request named first, then the earlier path.',
+              ),
+            worktree: z
+              .string()
+              .describe('The worktree of the file, as the request named it.'),
+          })
+          .describe('A file of [`FileMatches`].'),
+      ),
+    })
+    .describe(
+      'The best files of the worktrees for the text of Quick Open, at most 100,\nthe best first. Since protocol 15.',
+    ),
   file_range: z
     .object({
       data: z
@@ -441,6 +811,11 @@ export const protocol = z.object({
         ),
     })
     .describe('The version of a file after a write.'),
+  forget_workspace: z
+    .object({ key: z.string().describe('The key of the workspace.') })
+    .describe(
+      'Takes a workspace out of the recent workspaces. The engine refuses it\n(`failedPrecondition`) while a terminal of the workspace runs, while its\nlast state has an unsaved draft, and while a workbench shows it.',
+    ),
   git_blame: z.object({
     contents: z
       .union([
@@ -547,6 +922,104 @@ export const protocol = z.object({
   hello: z
     .object({ protocol: z.number().int().gte(0) })
     .describe('Starts a connection with the protocol version of the client.'),
+  launch_policy_saved: z
+    .object({
+      policy: z
+        .object({
+          enabled: z.boolean().default(false),
+          maxConcurrent: z
+            .number()
+            .int()
+            .gte(0)
+            .lte(255)
+            .describe('The launched sessions that run at once: 1 to 4.')
+            .default(2),
+          profiles: z
+            .object({
+              agy: z
+                .object({
+                  defaultEffort: z.union([z.string(), z.null()]).optional(),
+                  defaultModel: z.union([z.string(), z.null()]).optional(),
+                  efforts: z.array(z.string()).default([]),
+                  enabled: z.boolean().default(false),
+                  models: z.array(z.string()).default([]),
+                })
+                .describe(
+                  'The models and the efforts that an agent may launch with.',
+                )
+                .default({ efforts: [], enabled: false, models: [] }),
+              claude: z
+                .object({
+                  defaultEffort: z.union([z.string(), z.null()]).optional(),
+                  defaultModel: z.union([z.string(), z.null()]).optional(),
+                  efforts: z.array(z.string()).default([]),
+                  enabled: z.boolean().default(false),
+                  models: z.array(z.string()).default([]),
+                })
+                .describe(
+                  'The models and the efforts that an agent may launch with.',
+                )
+                .default({ efforts: [], enabled: false, models: [] }),
+              codex: z
+                .object({
+                  defaultEffort: z.union([z.string(), z.null()]).optional(),
+                  defaultModel: z.union([z.string(), z.null()]).optional(),
+                  efforts: z.array(z.string()).default([]),
+                  enabled: z.boolean().default(false),
+                  models: z.array(z.string()).default([]),
+                })
+                .describe(
+                  'The models and the efforts that an agent may launch with.',
+                )
+                .default({ efforts: [], enabled: false, models: [] }),
+              shell: z
+                .object({ enabled: z.boolean().default(false) })
+                .strict()
+                .describe('A shell has no model and no effort.')
+                .default({ enabled: false }),
+            })
+            .default({
+              agy: { efforts: [], enabled: false, models: [] },
+              claude: { efforts: [], enabled: false, models: [] },
+              codex: { efforts: [], enabled: false, models: [] },
+              shell: { enabled: false },
+            }),
+        })
+        .describe(
+          'The policy that the engine keeps: the new one, or, when it refused\nthe new one, the one before.',
+        ),
+      problems: z
+        .array(
+          z
+            .object({
+              field: z.enum([
+                'maxConcurrent',
+                'models',
+                'defaultModel',
+                'efforts',
+                'defaultEffort',
+              ]),
+              message: z.string().describe('A sentence for the owner.'),
+              profile: z
+                .union([
+                  z.literal('claude'),
+                  z.literal('codex'),
+                  z.literal('agy'),
+                  z.literal('shell'),
+                  z.literal(null),
+                ])
+                .describe(
+                  'The profile of the field, or none for a field of the whole policy.',
+                )
+                .optional(),
+            })
+            .describe('A reason why the engine refused a launch policy.'),
+        )
+        .describe(
+          'Each reason why the engine refused the new policy, at its field. None\nwhen the engine keeps the new policy.',
+        ),
+    })
+    .describe('The answer of `agent.setLaunchPolicy`. Since protocol 15.'),
   list_agents: z.record(z.string(), z.any()),
   list_directory: z
     .object({
@@ -648,7 +1121,92 @@ export const protocol = z.object({
                 'The sender of a message, or the agent of a room change.',
               ),
             id: z.string(),
-            kind: z.enum(['message', 'join', 'leave', 'describe']),
+            kind: z.any().superRefine((x, ctx) => {
+              const schemas = [
+                z.enum(['message', 'join', 'leave', 'describe']),
+                z
+                  .literal('launch')
+                  .describe('An agent launched a terminal. Since protocol 15.'),
+              ]
+              const { errors, failed } = schemas.reduce<{
+                errors: z.core.$ZodIssue[]
+                failed: number
+              }>(
+                ({ errors, failed }, schema) =>
+                  ((result) =>
+                    result.error
+                      ? {
+                          errors: [...errors, ...result.error.issues],
+                          failed: failed + 1,
+                        }
+                      : { errors, failed })(schema.safeParse(x)),
+                { errors: [], failed: 0 },
+              )
+              const passed = schemas.length - failed
+              if (passed !== 1) {
+                ctx.addIssue(
+                  errors.length
+                    ? {
+                        path: [],
+                        code: 'invalid_union',
+                        errors: [errors],
+                        message:
+                          'Invalid input: Should pass single schema. Passed ' +
+                          passed,
+                      }
+                    : {
+                        path: [],
+                        code: 'custom',
+                        errors: [errors],
+                        message:
+                          'Invalid input: Should pass single schema. Passed ' +
+                          passed,
+                      },
+                )
+              }
+            }),
+            launch: z
+              .union([
+                z
+                  .object({
+                    child: z
+                      .union([
+                        z
+                          .string()
+                          .describe(
+                            'The public mail ID of the agent in the new terminal, once it\nregistered.',
+                          ),
+                        z
+                          .null()
+                          .describe(
+                            'The public mail ID of the agent in the new terminal, once it\nregistered.',
+                          ),
+                      ])
+                      .describe(
+                        'The public mail ID of the agent in the new terminal, once it\nregistered.',
+                      )
+                      .optional(),
+                    effort: z.union([z.string(), z.null()]).optional(),
+                    folder: z
+                      .string()
+                      .describe(
+                        'The absolute path of the folder of the session.',
+                      ),
+                    model: z.union([z.string(), z.null()]).optional(),
+                    profile: z.string(),
+                    session: z
+                      .string()
+                      .describe(
+                        'The terminal session that the launch started.',
+                      ),
+                  })
+                  .describe('The terminal of a launch. Since protocol 15.'),
+                z
+                  .null()
+                  .describe('The terminal of a launch. Since protocol 15.'),
+              ])
+              .describe('The terminal of a launch. Since protocol 15.')
+              .optional(),
             replyTo: z.union([z.string(), z.null()]).optional(),
             room: z.union([z.string(), z.null()]).optional(),
             timeMs: z.number().int().gte(0),
@@ -746,6 +1304,44 @@ export const protocol = z.object({
       z.object({
         agent: z.enum(['claude', 'codex', 'agy']),
         id: z.string(),
+        launch: z
+          .union([
+            z
+              .object({
+                effort: z.union([z.string(), z.null()]).optional(),
+                model: z.union([z.string(), z.null()]).optional(),
+                profile: z.string(),
+              })
+              .describe(
+                'The profile, the model and the effort of the launch of the terminal\nof this run, which an agent launched. Only `mail.read` of the owner\nhas it, never a peer. Since protocol 15.',
+              ),
+            z
+              .null()
+              .describe(
+                'The profile, the model and the effort of the launch of the terminal\nof this run, which an agent launched. Only `mail.read` of the owner\nhas it, never a peer. Since protocol 15.',
+              ),
+          ])
+          .describe(
+            'The profile, the model and the effort of the launch of the terminal\nof this run, which an agent launched. Only `mail.read` of the owner\nhas it, never a peer. Since protocol 15.',
+          )
+          .optional(),
+        launchedBy: z
+          .union([
+            z
+              .string()
+              .describe(
+                'The public mail ID of the agent that launched the terminal of this\nrun. Only `mail.read` of the owner has it, never a peer. Since\nprotocol 15.',
+              ),
+            z
+              .null()
+              .describe(
+                'The public mail ID of the agent that launched the terminal of this\nrun. Only `mail.read` of the owner has it, never a peer. Since\nprotocol 15.',
+              ),
+          ])
+          .describe(
+            'The public mail ID of the agent that launched the terminal of this\nrun. Only `mail.read` of the owner has it, never a peer. Since\nprotocol 15.',
+          )
+          .optional(),
         remote: z
           .union([
             z.object({
@@ -756,6 +1352,23 @@ export const protocol = z.object({
             }),
             z.null(),
           ])
+          .optional(),
+        terminal: z
+          .union([
+            z
+              .string()
+              .describe(
+                'The terminal session of this run. Only `mail.read` of the owner has\nit, never a peer. Since protocol 15.',
+              ),
+            z
+              .null()
+              .describe(
+                'The terminal session of this run. Only `mail.read` of the owner has\nit, never a peer. Since protocol 15.',
+              ),
+          ])
+          .describe(
+            'The terminal session of this run. Only `mail.read` of the owner has\nit, never a peer. Since protocol 15.',
+          )
           .optional(),
         workspace: z.union([z.string(), z.null()]).optional(),
       }),
@@ -827,7 +1440,26 @@ export const protocol = z.object({
         .describe('The absolute path, which `folder.open` takes.'),
     })
     .describe('A folder directly in the projects root.'),
-  read_agent_usage: z.object({ agent: z.enum(['claude', 'codex', 'agy']) }),
+  read_agent_catalog: z
+    .object({
+      refresh: z
+        .union([
+          z.boolean().describe('Asks the programs again before the answer.'),
+          z.null().describe('Asks the programs again before the answer.'),
+        ])
+        .describe('Asks the programs again before the answer.')
+        .optional(),
+    })
+    .describe(
+      'Reads the models and the efforts that the agent programs offer.',
+    ),
+  read_agent_usage: z.object({
+    agent: z.enum(['claude', 'codex', 'agy']),
+    refresh: z
+      .boolean()
+      .describe('Read a pull provider even when the engine has a fresh report.')
+      .optional(),
+  }),
   read_file: z
     .object({
       path: z
@@ -842,6 +1474,9 @@ export const protocol = z.object({
         ),
     })
     .describe('Reads a text file of a worktree.'),
+  read_launch_policy: z
+    .record(z.string(), z.any())
+    .describe('Reads the launch policy of the engine.'),
   read_mail: z
     .record(z.string(), z.any())
     .describe(
@@ -946,6 +1581,25 @@ export const protocol = z.object({
     .describe('Reads the git status of a worktree.'),
   recent_workspace: z
     .object({
+      drafts: z
+        .union([
+          z
+            .number()
+            .int()
+            .gte(0)
+            .describe(
+              'The number of unsaved drafts in the last state that a client on the\ncomputer of the engine kept, as that client counted them. None when\nno such state had a count, and for a remote client, whose drafts stay\non its own device. Since protocol 16.',
+            ),
+          z
+            .null()
+            .describe(
+              'The number of unsaved drafts in the last state that a client on the\ncomputer of the engine kept, as that client counted them. None when\nno such state had a count, and for a remote client, whose drafts stay\non its own device. Since protocol 16.',
+            ),
+        ])
+        .describe(
+          'The number of unsaved drafts in the last state that a client on the\ncomputer of the engine kept, as that client counted them. None when\nno such state had a count, and for a remote client, whose drafts stay\non its own device. Since protocol 16.',
+        )
+        .optional(),
       file: z
         .union([
           z
@@ -984,6 +1638,25 @@ export const protocol = z.object({
     .object({
       count: z.number().int().gte(0),
       expected: z.string(),
+      index: z
+        .union([
+          z
+            .number()
+            .int()
+            .gte(0)
+            .describe(
+              'The match to replace, from 0 among the first `count` matches of the\nfile, or none to replace each of them. With an index, the file needs\nat least `count` matches, as a search that stops at its limit finds;\nwithout one, exactly `count`. Since protocol 18.',
+            ),
+          z
+            .null()
+            .describe(
+              'The match to replace, from 0 among the first `count` matches of the\nfile, or none to replace each of them. With an index, the file needs\nat least `count` matches, as a search that stops at its limit finds;\nwithout one, exactly `count`. Since protocol 18.',
+            ),
+        ])
+        .describe(
+          'The match to replace, from 0 among the first `count` matches of the\nfile, or none to replace each of them. With an index, the file needs\nat least `count` matches, as a search that stops at its limit finds;\nwithout one, exactly `count`. Since protocol 18.',
+        )
+        .optional(),
       path: z.string(),
       replacement: z.string(),
       search: z
@@ -1403,7 +2076,15 @@ export const protocol = z.object({
         z
           .object({
             method: z.literal('agent.usage'),
-            params: z.object({ agent: z.enum(['claude', 'codex', 'agy']) }),
+            params: z.object({
+              agent: z.enum(['claude', 'codex', 'agy']),
+              refresh: z
+                .boolean()
+                .describe(
+                  'Read a pull provider even when the engine has a fresh report.',
+                )
+                .optional(),
+            }),
           })
           .describe(
             "Read the provider's allowance on this engine, without starting a turn.",
@@ -1627,6 +2308,22 @@ export const protocol = z.object({
               .describe('A new size of a session.'),
           })
           .describe('Changes the size of a session. Answers [`Done`].'),
+        z
+          .object({
+            method: z.literal('session.clear'),
+            params: z
+              .object({
+                session: z
+                  .string()
+                  .describe(
+                    'The id of the session: 16 lowercase hexadecimal digits.',
+                  ),
+              })
+              .describe('Names a terminal session.'),
+          })
+          .describe(
+            'Clears the normal screen and scrollback except for the cursor row.\nAnswers [`Done`]. Since protocol 18.',
+          ),
         z
           .object({
             method: z.literal('session.kill'),
@@ -1918,60 +2615,117 @@ export const protocol = z.object({
               ),
           })
           .describe(
-            'Finds a text in the files of a worktree. Answers a [`SearchResult`].',
+            'Finds a text in the files of a worktree. Answers the first page of\nits [`SearchResult`], and stops the last search of the connection.',
+          ),
+        z
+          .object({
+            method: z.literal('search.more'),
+            params: z
+              .object({ search: z.number().int().gte(0) })
+              .describe(
+                'Names the search of the connection. Since protocol 15.',
+              ),
+          })
+          .describe(
+            'Answers the next page of the search of the connection, a\n[`SearchResult`]. Since protocol 15.',
+          ),
+        z
+          .object({
+            method: z.literal('search.cancel'),
+            params: z
+              .object({ search: z.number().int().gte(0) })
+              .describe(
+                'Names the search of the connection. Since protocol 15.',
+              ),
+          })
+          .describe(
+            'Stops the search of the connection. Answers [`Done`]. Since protocol\n15.',
           ),
         z
           .object({
             method: z.literal('search.files'),
             params: z
               .object({
-                worktree: z
+                query: z
                   .string()
                   .describe(
-                    'The absolute path of the worktree, as `folder.open` answered it.',
+                    'At most 1,000 characters. An empty text lists the shortest paths.\nSince protocol 15.',
+                  )
+                  .default(''),
+                worktrees: z
+                  .array(z.string())
+                  .describe(
+                    'The absolute path of each worktree, as `folder.open` answered it.\nSince protocol 15.',
                   ),
               })
-              .describe('Names an open worktree.'),
+              .describe(
+                'The text of Quick Open in the open worktrees of a workspace.',
+              ),
           })
-          .describe('Lists the files for Quick Open.'),
-        z.object({
-          method: z.literal('search.replace'),
-          params: z
-            .object({
-              count: z.number().int().gte(0),
-              expected: z.string(),
-              path: z.string(),
-              replacement: z.string(),
-              search: z
-                .object({
-                  exclude: z.string().default(''),
-                  folder: z.string().default(''),
-                  include: z.string().default(''),
-                  includeIgnored: z.boolean().default(false),
-                  matchCase: z
-                    .boolean()
-                    .describe('Whether the letter case counts.'),
-                  query: z.string().describe('1 to 1,000 characters.'),
-                  regex: z
-                    .boolean()
-                    .describe(
-                      'Whether the query is a regular expression of the Rust crate `regex`.',
-                    ),
-                  wholeWord: z
-                    .boolean()
-                    .describe('Whether a match is a whole word.'),
-                  worktree: z
-                    .string()
-                    .describe(
-                      'The absolute path of the worktree, as `folder.open` answered it.',
-                    ),
-                })
-                .describe(
-                  'Finds text in the selected files of one open worktree.',
-                ),
-            })
-            .describe('Confirmed matches in a single snapshot of a file.'),
-        }),
+          .describe(
+            'Answers the best files of the worktrees for the text of Quick Open, a\n[`FileMatches`], and stops the list before it on the connection.',
+          ),
+        z
+          .object({
+            method: z.literal('search.replace'),
+            params: z
+              .object({
+                count: z.number().int().gte(0),
+                expected: z.string(),
+                index: z
+                  .union([
+                    z
+                      .number()
+                      .int()
+                      .gte(0)
+                      .describe(
+                        'The match to replace, from 0 among the first `count` matches of the\nfile, or none to replace each of them. With an index, the file needs\nat least `count` matches, as a search that stops at its limit finds;\nwithout one, exactly `count`. Since protocol 18.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'The match to replace, from 0 among the first `count` matches of the\nfile, or none to replace each of them. With an index, the file needs\nat least `count` matches, as a search that stops at its limit finds;\nwithout one, exactly `count`. Since protocol 18.',
+                      ),
+                  ])
+                  .describe(
+                    'The match to replace, from 0 among the first `count` matches of the\nfile, or none to replace each of them. With an index, the file needs\nat least `count` matches, as a search that stops at its limit finds;\nwithout one, exactly `count`. Since protocol 18.',
+                  )
+                  .optional(),
+                path: z.string(),
+                replacement: z.string(),
+                search: z
+                  .object({
+                    exclude: z.string().default(''),
+                    folder: z.string().default(''),
+                    include: z.string().default(''),
+                    includeIgnored: z.boolean().default(false),
+                    matchCase: z
+                      .boolean()
+                      .describe('Whether the letter case counts.'),
+                    query: z.string().describe('1 to 1,000 characters.'),
+                    regex: z
+                      .boolean()
+                      .describe(
+                        'Whether the query is a regular expression of the Rust crate `regex`.',
+                      ),
+                    wholeWord: z
+                      .boolean()
+                      .describe('Whether a match is a whole word.'),
+                    worktree: z
+                      .string()
+                      .describe(
+                        'The absolute path of the worktree, as `folder.open` answered it.',
+                      ),
+                  })
+                  .describe(
+                    'Finds text in the selected files of one open worktree.',
+                  ),
+              })
+              .describe('Confirmed matches in a single snapshot of a file.'),
+          })
+          .describe(
+            'Replaces the matches of a search in one file, or only one of them,\nand answers the matches of the file after the write, a\n[`SearchResult`] (before protocol 18, a [`FileVersion`]).',
+          ),
         z
           .object({
             method: z.literal('workspace.open'),
@@ -2041,6 +2795,55 @@ export const protocol = z.object({
                   ),
                 settings: z
                   .object({
+                    editorTabSize: z
+                      .union([
+                        z
+                          .number()
+                          .int()
+                          .gte(1)
+                          .lte(8)
+                          .describe(
+                            'The width of a tab in columns. None inherits the app setting.',
+                          ),
+                        z
+                          .null()
+                          .describe(
+                            'The width of a tab in columns. None inherits the app setting.',
+                          ),
+                      ])
+                      .describe(
+                        'The width of a tab in columns. None inherits the app setting.',
+                      )
+                      .optional(),
+                    editorWhitespace: z
+                      .union([
+                        z.literal('none'),
+                        z.literal('selection'),
+                        z.literal('trailing'),
+                        z.literal('all'),
+                        z.literal(null),
+                      ])
+                      .describe(
+                        'The whitespace to show in the editor. None inherits the app setting.',
+                      )
+                      .optional(),
+                    editorWordWrap: z
+                      .union([
+                        z
+                          .boolean()
+                          .describe(
+                            'Wrap long lines in the editor. None inherits the app setting.',
+                          ),
+                        z
+                          .null()
+                          .describe(
+                            'Wrap long lines in the editor. None inherits the app setting.',
+                          ),
+                      ])
+                      .describe(
+                        'Wrap long lines in the editor. None inherits the app setting.',
+                      )
+                      .optional(),
                     terminalProfile: z
                       .union([
                         z
@@ -2083,6 +2886,25 @@ export const protocol = z.object({
             method: z.literal('workspace.saveState'),
             params: z
               .object({
+                drafts: z
+                  .union([
+                    z
+                      .number()
+                      .int()
+                      .gte(0)
+                      .describe(
+                        'The number of unsaved drafts in the state, which the client counts,\nso that the engine never reads the state. The recent workspace keeps\nit. Since protocol 16.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'The number of unsaved drafts in the state, which the client counts,\nso that the engine never reads the state. The recent workspace keeps\nit. Since protocol 16.',
+                      ),
+                  ])
+                  .describe(
+                    'The number of unsaved drafts in the state, which the client counts,\nso that the engine never reads the state. The recent workspace keeps\nit. Since protocol 16.',
+                  )
+                  .optional(),
                 key: z.string().describe('The key of the workspace.'),
                 state: z
                   .any()
@@ -2094,6 +2916,147 @@ export const protocol = z.object({
           })
           .describe(
             'Keeps the state of the tabs of a workspace. Answers [`Done`].',
+          ),
+        z
+          .object({
+            method: z.literal('workspace.forget'),
+            params: z
+              .object({ key: z.string().describe('The key of the workspace.') })
+              .describe(
+                'Takes a workspace out of the recent workspaces. The engine refuses it\n(`failedPrecondition`) while a terminal of the workspace runs, while its\nlast state has an unsaved draft, and while a workbench shows it.',
+              ),
+          })
+          .describe(
+            'Takes a workspace out of the recent workspaces, and keeps its state.\nAnswers [`Done`]. Since protocol 16.',
+          ),
+        z
+          .object({
+            method: z.literal('agent.launchPolicy'),
+            params: z
+              .record(z.string(), z.any())
+              .describe('Reads the launch policy of the engine.'),
+          })
+          .describe(
+            'Answers the [`AgentLaunchPolicy`] of the engine, and sends\n`agent.launchPolicyChanged` once after its next change. Since protocol\n15.',
+          ),
+        z
+          .object({
+            method: z.literal('agent.setLaunchPolicy'),
+            params: z
+              .object({
+                enabled: z.boolean().default(false),
+                maxConcurrent: z
+                  .number()
+                  .int()
+                  .gte(0)
+                  .lte(255)
+                  .describe('The launched sessions that run at once: 1 to 4.')
+                  .default(2),
+                profiles: z
+                  .object({
+                    agy: z
+                      .object({
+                        defaultEffort: z
+                          .union([z.string(), z.null()])
+                          .optional(),
+                        defaultModel: z
+                          .union([z.string(), z.null()])
+                          .optional(),
+                        efforts: z.array(z.string()).default([]),
+                        enabled: z.boolean().default(false),
+                        models: z.array(z.string()).default([]),
+                      })
+                      .describe(
+                        'The models and the efforts that an agent may launch with.',
+                      )
+                      .default({ efforts: [], enabled: false, models: [] }),
+                    claude: z
+                      .object({
+                        defaultEffort: z
+                          .union([z.string(), z.null()])
+                          .optional(),
+                        defaultModel: z
+                          .union([z.string(), z.null()])
+                          .optional(),
+                        efforts: z.array(z.string()).default([]),
+                        enabled: z.boolean().default(false),
+                        models: z.array(z.string()).default([]),
+                      })
+                      .describe(
+                        'The models and the efforts that an agent may launch with.',
+                      )
+                      .default({ efforts: [], enabled: false, models: [] }),
+                    codex: z
+                      .object({
+                        defaultEffort: z
+                          .union([z.string(), z.null()])
+                          .optional(),
+                        defaultModel: z
+                          .union([z.string(), z.null()])
+                          .optional(),
+                        efforts: z.array(z.string()).default([]),
+                        enabled: z.boolean().default(false),
+                        models: z.array(z.string()).default([]),
+                      })
+                      .describe(
+                        'The models and the efforts that an agent may launch with.',
+                      )
+                      .default({ efforts: [], enabled: false, models: [] }),
+                    shell: z
+                      .object({ enabled: z.boolean().default(false) })
+                      .strict()
+                      .describe('A shell has no model and no effort.')
+                      .default({ enabled: false }),
+                  })
+                  .default({
+                    agy: { efforts: [], enabled: false, models: [] },
+                    claude: { efforts: [], enabled: false, models: [] },
+                    codex: { efforts: [], enabled: false, models: [] },
+                    shell: { enabled: false },
+                  }),
+              })
+              .describe(
+                'What the owner lets agents launch through `vv ide`\n(`docs/architecture/limits.md`). Each field has a default, so the policy\nof an engine without a file is off.',
+              ),
+          })
+          .describe(
+            'Replaces the [`AgentLaunchPolicy`] of the engine, or refuses it at its\nfields. Answers a [`LaunchPolicySaved`]. Since protocol 15.',
+          ),
+        z
+          .object({
+            method: z.literal('agent.catalog'),
+            params: z
+              .object({
+                refresh: z
+                  .union([
+                    z
+                      .boolean()
+                      .describe('Asks the programs again before the answer.'),
+                    z
+                      .null()
+                      .describe('Asks the programs again before the answer.'),
+                  ])
+                  .describe('Asks the programs again before the answer.')
+                  .optional(),
+              })
+              .describe(
+                'Reads the models and the efforts that the agent programs offer.',
+              ),
+          })
+          .describe(
+            'Answers each [`AgentCatalog`], and sends `agent.catalogChanged` once\nafter its next change. Since protocol 15.',
+          ),
+        z
+          .object({
+            method: z.literal('ide.watch'),
+            params: z
+              .object({ workspace: z.union([z.string(), z.null()]).optional() })
+              .describe(
+                'Sends the IDE events of one workspace to this connection, or with no\nworkspace ends the watch.',
+              ),
+          })
+          .describe(
+            'Sends the IDE events of a workspace to this connection, in place of\nthose of the last watch: `ide.open`, and `session.created` to a\nconnection that also runs terminals. With no workspace, the\nconnection gets none. Answers [`Done`]. Since protocol 15.',
           ),
         z
           .object({
@@ -2183,6 +3146,25 @@ export const protocol = z.object({
     ),
   save_workspace_state: z
     .object({
+      drafts: z
+        .union([
+          z
+            .number()
+            .int()
+            .gte(0)
+            .describe(
+              'The number of unsaved drafts in the state, which the client counts,\nso that the engine never reads the state. The recent workspace keeps\nit. Since protocol 16.',
+            ),
+          z
+            .null()
+            .describe(
+              'The number of unsaved drafts in the state, which the client counts,\nso that the engine never reads the state. The recent workspace keeps\nit. Since protocol 16.',
+            ),
+        ])
+        .describe(
+          'The number of unsaved drafts in the state, which the client counts,\nso that the engine never reads the state. The recent workspace keeps\nit. Since protocol 16.',
+        )
+        .optional(),
       key: z.string().describe('The key of the workspace.'),
       state: z
         .any()
@@ -2191,8 +3173,31 @@ export const protocol = z.object({
         ),
     })
     .describe('Keeps the state of the tabs of a workspace.'),
+  search_files: z
+    .object({
+      query: z
+        .string()
+        .describe(
+          'At most 1,000 characters. An empty text lists the shortest paths.\nSince protocol 15.',
+        )
+        .default(''),
+      worktrees: z
+        .array(z.string())
+        .describe(
+          'The absolute path of each worktree, as `folder.open` answered it.\nSince protocol 15.',
+        ),
+    })
+    .describe('The text of Quick Open in the open worktrees of a workspace.'),
+  search_ref: z
+    .object({ search: z.number().int().gte(0) })
+    .describe('Names the search of the connection. Since protocol 15.'),
   search_result: z
     .object({
+      done: z
+        .boolean()
+        .describe(
+          'Whether the search ended: no page follows. Since protocol 15.',
+        ),
       matches: z.array(
         z
           .object({
@@ -2224,14 +3229,21 @@ export const protocol = z.object({
             'One match of a search. Each column, start, and length counts UTF-16 code\nunits.',
           ),
       ),
+      search: z
+        .number()
+        .int()
+        .gte(0)
+        .describe(
+          'The search, for `search.more` and `search.cancel`. Since protocol 15.',
+        ),
       truncated: z
         .boolean()
         .describe(
-          'Whether the engine stopped at its limit of matches or of files.',
+          'Whether the search stopped before the end: at its limit of matches,\nor because it was stopped.',
         ),
     })
     .describe(
-      'The matches of a search, in the order of the paths and the lines.',
+      'A page of the matches of a search, in the order of the paths and the\nlines. The matches of a file are on one page. `search.replace` answers the\nmatches of its file after the write, with the search 0 and `done`.',
     ),
   search_text: z
     .object({
@@ -2261,11 +3273,75 @@ export const protocol = z.object({
         .string()
         .describe('The absolute path of the folder where the shell started.'),
       id: z.string(),
+      launched: z
+        .union([
+          z
+            .object({
+              depth: z
+                .number()
+                .int()
+                .gte(0)
+                .lte(255)
+                .describe('1: a launched session never launches another one.'),
+              effort: z.union([z.string(), z.null()]).optional(),
+              id: z.string().describe('The ID of the launch.'),
+              launchedMs: z.number().int().gte(0).describe('UTC milliseconds.'),
+              model: z.union([z.string(), z.null()]).optional(),
+              parentAgent: z
+                .union([
+                  z
+                    .string()
+                    .describe(
+                      'The public mail ID of the agent that launched it, if it had one.',
+                    ),
+                  z
+                    .null()
+                    .describe(
+                      'The public mail ID of the agent that launched it, if it had one.',
+                    ),
+                ])
+                .describe(
+                  'The public mail ID of the agent that launched it, if it had one.',
+                )
+                .optional(),
+              parentId: z
+                .string()
+                .describe(
+                  'The terminal session of the agent that launched it.',
+                ),
+              parentProgram: z
+                .union([
+                  z.literal('claude'),
+                  z.literal('codex'),
+                  z.literal('agy'),
+                  z.literal(null),
+                ])
+                .describe('The program of the agent that launched it.')
+                .optional(),
+              profile: z
+                .string()
+                .describe(
+                  'The launch profile: `claude`, `codex`, `agy` or `shell`.',
+                ),
+            })
+            .describe(
+              'The launch of an agent that started the session, or none for a\nterminal of the user. Since protocol 15.',
+            ),
+          z
+            .null()
+            .describe(
+              'The launch of an agent that started the session, or none for a\nterminal of the user. Since protocol 15.',
+            ),
+        ])
+        .describe(
+          'The launch of an agent that started the session, or none for a\nterminal of the user. Since protocol 15.',
+        )
+        .optional(),
       rows: z.number().int().gte(0).lte(65535),
       title: z
         .string()
         .describe(
-          'The last title that the program set, or the name of the shell program.',
+          'The last title that the program set, or the name of the shell program,\nor the launch profile of a session that an agent launched.',
         ),
       workspace: z
         .union([
@@ -2330,6 +3406,11 @@ export const protocol = z.object({
       program: z.string().describe('The absolute path of the program.'),
     })
     .describe('A shell that the engine can start in a terminal session.'),
+  watch_ide: z
+    .object({ workspace: z.union([z.string(), z.null()]).optional() })
+    .describe(
+      'Sends the IDE events of one workspace to this connection, or with no\nworkspace ends the watch.',
+    ),
   welcome: z
     .object({
       engineVersion: z
@@ -2420,6 +3501,55 @@ export const protocol = z.object({
         ),
       settings: z
         .object({
+          editorTabSize: z
+            .union([
+              z
+                .number()
+                .int()
+                .gte(1)
+                .lte(8)
+                .describe(
+                  'The width of a tab in columns. None inherits the app setting.',
+                ),
+              z
+                .null()
+                .describe(
+                  'The width of a tab in columns. None inherits the app setting.',
+                ),
+            ])
+            .describe(
+              'The width of a tab in columns. None inherits the app setting.',
+            )
+            .optional(),
+          editorWhitespace: z
+            .union([
+              z.literal('none'),
+              z.literal('selection'),
+              z.literal('trailing'),
+              z.literal('all'),
+              z.literal(null),
+            ])
+            .describe(
+              'The whitespace to show in the editor. None inherits the app setting.',
+            )
+            .optional(),
+          editorWordWrap: z
+            .union([
+              z
+                .boolean()
+                .describe(
+                  'Wrap long lines in the editor. None inherits the app setting.',
+                ),
+              z
+                .null()
+                .describe(
+                  'Wrap long lines in the editor. None inherits the app setting.',
+                ),
+            ])
+            .describe(
+              'Wrap long lines in the editor. None inherits the app setting.',
+            )
+            .optional(),
           terminalProfile: z
             .union([
               z
@@ -2466,6 +3596,55 @@ export const protocol = z.object({
     .describe('A workspace that the engine opened.'),
   workspace_settings: z
     .object({
+      editorTabSize: z
+        .union([
+          z
+            .number()
+            .int()
+            .gte(1)
+            .lte(8)
+            .describe(
+              'The width of a tab in columns. None inherits the app setting.',
+            ),
+          z
+            .null()
+            .describe(
+              'The width of a tab in columns. None inherits the app setting.',
+            ),
+        ])
+        .describe(
+          'The width of a tab in columns. None inherits the app setting.',
+        )
+        .optional(),
+      editorWhitespace: z
+        .union([
+          z.literal('none'),
+          z.literal('selection'),
+          z.literal('trailing'),
+          z.literal('all'),
+          z.literal(null),
+        ])
+        .describe(
+          'The whitespace to show in the editor. None inherits the app setting.',
+        )
+        .optional(),
+      editorWordWrap: z
+        .union([
+          z
+            .boolean()
+            .describe(
+              'Wrap long lines in the editor. None inherits the app setting.',
+            ),
+          z
+            .null()
+            .describe(
+              'Wrap long lines in the editor. None inherits the app setting.',
+            ),
+        ])
+        .describe(
+          'Wrap long lines in the editor. None inherits the app setting.',
+        )
+        .optional(),
       terminalProfile: z
         .union([
           z
@@ -2567,6 +3746,55 @@ export const protocol = z.object({
         ),
       settings: z
         .object({
+          editorTabSize: z
+            .union([
+              z
+                .number()
+                .int()
+                .gte(1)
+                .lte(8)
+                .describe(
+                  'The width of a tab in columns. None inherits the app setting.',
+                ),
+              z
+                .null()
+                .describe(
+                  'The width of a tab in columns. None inherits the app setting.',
+                ),
+            ])
+            .describe(
+              'The width of a tab in columns. None inherits the app setting.',
+            )
+            .optional(),
+          editorWhitespace: z
+            .union([
+              z.literal('none'),
+              z.literal('selection'),
+              z.literal('trailing'),
+              z.literal('all'),
+              z.literal(null),
+            ])
+            .describe(
+              'The whitespace to show in the editor. None inherits the app setting.',
+            )
+            .optional(),
+          editorWordWrap: z
+            .union([
+              z
+                .boolean()
+                .describe(
+                  'Wrap long lines in the editor. None inherits the app setting.',
+                ),
+              z
+                .null()
+                .describe(
+                  'Wrap long lines in the editor. None inherits the app setting.',
+                ),
+            ])
+            .describe(
+              'Wrap long lines in the editor. None inherits the app setting.',
+            )
+            .optional(),
           terminalProfile: z
             .union([
               z

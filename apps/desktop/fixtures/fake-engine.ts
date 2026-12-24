@@ -67,8 +67,12 @@ export class FakeEngine {
   readonly focused: string[] = []
   /** The paths that the next dialogs of the app pick, in order. */
   readonly picks: string[] = []
-  /** Each `session.create` waits for it, when the test sets it. */
-  hold?: Promise<void>
+  /** The promise that the answer of each method waits for, when the test sets one. */
+  readonly holds = new Map<string, Promise<void>>()
+  /** The refusal of each method of the engine that the test sets. */
+  readonly refusals = new Map<string, FakeRefusal>()
+  /** The methods of the engine in the order of their answers. */
+  readonly answered: string[] = []
   /** The number of sessions that `session.create` started. */
   created = 0
   /** The folders of the projects root. */
@@ -137,6 +141,8 @@ export class FakeEngine {
   }
 
   private async request(method: string, params: Record<string, unknown>) {
+    const refusal = this.refusals.get(method)
+    if (refusal) throw refusal
     switch (method) {
       case 'hello':
         return { protocol: 12, root: fakeRoot, engineVersion: '0.0.0' }
@@ -194,7 +200,6 @@ export class FakeEngine {
           { name: 'zsh', program: '/bin/zsh', arguments: [], default: true },
         ]
       case 'session.create': {
-        await this.hold
         const info: FakeSession = {
           id: `session-${this.next}`,
           title: `T${this.next++}`,
@@ -236,7 +241,16 @@ export class FakeEngine {
           method: string
           params: Record<string, unknown>
         }
-        return this.request(method, params)
+        // The engine acts at once, and a hold makes only its answer late.
+        const answer = this.request(method, params)
+        // A refusal waits for the hold too, with no unhandled rejection.
+        answer.catch(() => {})
+        await this.holds.get(method)
+        try {
+          return await answer
+        } finally {
+          this.answered.push(method)
+        }
       }
       case 'stream':
       case 'ack':
@@ -250,6 +264,41 @@ export class FakeEngine {
           args.key as string | null,
           args.continues as string[],
         )
+      case 'list_workspaces':
+        return [
+          {
+            engine: null,
+            current: true,
+            error: null,
+            workspaces: this.recent.map((key) => {
+              const owned = [...this.owners].find(([, keys]) =>
+                keys.includes(key),
+              )
+              // A workspace that the window only continues names no window.
+              const owner =
+                owned?.[0] === label && owned[1][0] !== key
+                  ? undefined
+                  : owned?.[0]
+              return {
+                key,
+                name: name(key),
+                file: this.files.has(key) ? key : null,
+                drafts: null,
+                terminals: this.sessions.filter(
+                  (session) => session.workspace === key,
+                ).length,
+                window: owner ? (owner === label ? 'this' : 'other') : null,
+              }
+            }),
+          },
+        ]
+      case 'focus_workspace': {
+        const owner = [...this.owners].find(
+          ([other, keys]) => other !== label && keys.includes(String(args.key)),
+        )?.[0]
+        if (owner) this.focused.push(owner)
+        return owner !== undefined
+      }
       case 'plugin:window|set_title':
         this.titles.set(label, String(args.value))
         return null

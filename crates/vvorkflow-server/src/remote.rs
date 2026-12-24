@@ -67,6 +67,48 @@ impl Remote {
     }
 }
 
+/// The listener of the remote access: a port on a loopback address, and the
+/// token that its clients need.
+pub struct RemoteListener {
+    pub(crate) listener: tokio::net::TcpListener,
+    pub(crate) token: Token,
+}
+
+impl RemoteListener {
+    /// Listens on the port of `remote` on `127.0.0.1`.
+    pub async fn bind(remote: Remote) -> Result<RemoteListener, String> {
+        let Remote { port, token } = remote;
+        let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port))
+            .await
+            .map_err(|error| format!("The engine cannot listen on 127.0.0.1:{port}: {error}."))?;
+        Ok(RemoteListener { listener, token })
+    }
+
+    /// Takes a listener that the caller has bound, such as on port 0 for a
+    /// free port: no other program can take the port before the engine
+    /// listens. Refuses a listener that is not on a loopback address,
+    /// because the token goes over plain WebSocket.
+    pub fn new(listener: tokio::net::TcpListener, token: Token) -> Result<RemoteListener, String> {
+        let address = listener
+            .local_addr()
+            .map_err(|error| format!("The engine cannot read its remote address: {error}."))?;
+        local_only(address)?;
+        Ok(RemoteListener { listener, token })
+    }
+}
+
+/// Refuses an address that is not on a loopback interface, where the remote
+/// access would give its token to the network.
+fn local_only(address: SocketAddr) -> Result<(), String> {
+    if address.ip().is_loopback() {
+        Ok(())
+    } else {
+        Err(format!(
+            "The remote access listens only on this computer, not on {address}."
+        ))
+    }
+}
+
 /// The token of the remote access. Its debug form does not show it, so that
 /// no log has it.
 #[derive(Clone)]
@@ -128,9 +170,22 @@ impl fmt::Debug for Token {
 
 #[cfg(test)]
 mod tests {
-    use super::{Remote, Token};
+    use super::{Remote, Token, local_only};
 
     const TEXT: &str = "abcdefghijklmnopqrstuvwxyz0123456789-_";
+
+    /// A listener on all addresses would give the token to the network. The
+    /// check takes the address alone, so the test binds no socket.
+    #[test]
+    fn the_remote_access_refuses_an_address_that_is_not_on_loopback() {
+        for refused in ["0.0.0.0:0", "[::]:0", "192.168.1.2:7878"] {
+            let error = local_only(refused.parse().unwrap()).unwrap_err();
+            assert!(error.contains("only on this computer"), "{error}");
+        }
+        for accepted in ["127.0.0.1:0", "[::1]:0", "127.0.0.1:7878"] {
+            assert!(local_only(accepted.parse().unwrap()).is_ok(), "{accepted}");
+        }
+    }
 
     #[test]
     fn a_token_has_32_to_256_safe_characters() {

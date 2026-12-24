@@ -1,12 +1,13 @@
 //! The local CLI addresses a run by harness and conversation. The public mail
 //! address never grants access. A shared app server can inherit another
 //! terminal's environment, so use the hook's working directory for routing.
+use super::session_host::{Hosts, Terminal};
 use super::*;
 use crate::Endpoint;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{OnceLock, mpsc};
-use vvorkflow_engine::session::{Session, Sessions};
+use vvorkflow_engine::RealPath;
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Scope {
@@ -23,16 +24,30 @@ pub(super) struct Scope {
     pub resumed: bool,
 }
 
-fn path(endpoint: &Endpoint, agent: Agent, native: Uuid) -> std::io::Result<PathBuf> {
+fn prefix(endpoint: &Endpoint, profile: Option<&str>) -> String {
+    profile.map_or_else(
+        || format!("{}-mail-", endpoint.name()),
+        |key| format!("mail-{key}-"),
+    )
+}
+
+pub(super) fn path(
+    endpoint: &Endpoint,
+    profile: Option<&str>,
+    agent: Agent,
+    native: Uuid,
+) -> std::io::Result<PathBuf> {
     let dir = endpoint.check()?;
     let digest = Sha256::digest(native.as_bytes());
-    Ok(dir.join(format!("{}-mail-{agent:?}-{digest:x}", endpoint.name())))
+    Ok(dir.join(format!("{}{agent:?}-{digest:x}", prefix(endpoint, profile))))
 }
 
 // This file lives in the same private, owner-checked directory as the local
 // socket. It is not part of the worktree, the plugin or the agent's context.
 pub(super) fn key(agent: Agent, native: Uuid) -> Result<Uuid, String> {
-    let file = path(&Endpoint::of_user()?, agent, native).map_err(|e| e.to_string())?;
+    let target = discovery::target()?;
+    let file = path(&target.endpoint, target.profile.as_deref(), agent, native)
+        .map_err(|e| e.to_string())?;
     let bytes = std::fs::read(file)
         .map_err(|_| "No registration for this conversation. Use vv agent register.")?;
     Uuid::from_slice(&bytes).map_err(|_| "Invalid local mail credential.".into())
@@ -41,11 +56,12 @@ pub(super) fn key(agent: Agent, native: Uuid) -> Result<Uuid, String> {
 /// Stores the local mail credential of a conversation and returns its path.
 pub(super) fn store(
     endpoint: &Endpoint,
+    profile: Option<&str>,
     agent: Agent,
     native: Uuid,
     key: Uuid,
 ) -> std::io::Result<PathBuf> {
-    let file = path(endpoint, agent, native)?;
+    let file = path(endpoint, profile, agent, native)?;
     let mut temp = tempfile::NamedTempFile::new_in(endpoint.folder())?;
     temp.write_all(key.as_bytes())?;
     temp.persist(&file)?;
@@ -74,7 +90,10 @@ fn run(jobs: Option<&mpsc::Sender<Job>>, job: Job) {
 /// for an ended run never deletes the file of a later run of the same
 /// conversation.
 #[derive(Default)]
-pub(super) struct Credentials(OnceLock<Option<Thread>>);
+pub(super) struct Credentials {
+    thread: OnceLock<Option<Thread>>,
+    pub(super) profile: Option<Arc<crate::access::Profile>>,
+}
 
 struct Thread {
     jobs: mpsc::Sender<Job>,
@@ -83,7 +102,7 @@ struct Thread {
 
 impl Credentials {
     fn jobs(&self) -> Option<&mpsc::Sender<Job>> {
-        let thread = self.0.get_or_init(|| {
+        let thread = self.thread.get_or_init(|| {
             let (jobs, queue) = mpsc::channel::<Job>();
             std::thread::Builder::new()
                 .name("mail credentials".into())
@@ -106,20 +125,41 @@ impl Credentials {
     ) -> (Credential, Written) {
         let (answer, answered) = oneshot::channel();
         let target = endpoint.clone();
+        let owner = self.profile.clone();
         let jobs = self.jobs();
         run(
             jobs,
             Box::new(move || {
-                let _ = answer.send(store(&target, agent, native, key).map(drop));
+                let result = owner
+                    .as_ref()
+                    .map(|p| p.writing())
+                    .transpose()
+                    .and_then(|_writer| {
+                        store(
+                            &target,
+                            owner.as_ref().map(|p| p.key.as_str()),
+                            agent,
+                            native,
+                            key,
+                        )
+                        .map(drop)
+                    });
+                let _ = answer.send(result);
             }),
         );
-        let credential = Credential {
+        (self.adopt(endpoint, agent, native), answered)
+    }
+
+    /// The old owner drained the queue and disarmed deletion. The atomic
+    /// file stays in place, so a reader never sees a missing credential.
+    pub(super) fn adopt(&self, endpoint: &Endpoint, agent: Agent, native: Uuid) -> Credential {
+        Credential {
+            profile: self.profile.clone(),
             endpoint: endpoint.clone(),
             agent,
             native,
-            jobs: jobs.cloned(),
-        };
-        (credential, answered)
+            jobs: self.jobs().cloned(),
+        }
     }
 
     /// Gives `value` back when the earlier writes and removals are done.
@@ -152,7 +192,7 @@ impl Credentials {
 impl Drop for Credentials {
     // The removals reach the disk before the engine stops.
     fn drop(&mut self) {
-        if let Some(Some(Thread { jobs, handle })) = self.0.take() {
+        if let Some(Some(Thread { jobs, handle })) = self.thread.take() {
             drop(jobs);
             let _ = handle.join();
         }
@@ -161,6 +201,7 @@ impl Drop for Credentials {
 
 /// The credential file of a run, which goes away with the run.
 pub(super) struct Credential {
+    profile: Option<Arc<crate::access::Profile>>,
     endpoint: Endpoint,
     agent: Agent,
     native: Uuid,
@@ -173,8 +214,17 @@ impl Drop for Credential {
         // A file that stays gets one line in the log, with its name and not
         // its key. The next start of the engine removes it
         // (`clear_stale_credentials`).
+        let owner = self.profile.clone();
         let remove = Box::new(move || {
-            let file = match path(&endpoint, agent, native) {
+            let Ok(_writer) = owner.as_ref().map(|p| p.writing()).transpose() else {
+                return;
+            };
+            let file = match path(
+                &endpoint,
+                owner.as_ref().map(|p| p.key.as_str()),
+                agent,
+                native,
+            ) {
                 Ok(file) => file,
                 Err(e) => return eprintln!("Mail credentials: cannot check their folder: {e}"),
             };
@@ -189,11 +239,12 @@ impl Drop for Credential {
     }
 }
 
-// The engine holds this version's endpoint lock before calling this.
-// A crash skips the removal of each credential file. Leave every other
-// version's files alone.
-pub(crate) fn clear_stale_credentials(endpoint: &Endpoint) -> std::io::Result<()> {
-    let prefix = format!("{}-mail-", endpoint.name());
+// Only on a cold start, under the profile lock or the standalone endpoint lock.
+pub(crate) fn clear_stale_credentials(
+    endpoint: &Endpoint,
+    profile: Option<&str>,
+) -> std::io::Result<()> {
+    let prefix = prefix(endpoint, profile);
     for entry in std::fs::read_dir(endpoint.check()?)? {
         let entry = entry?;
         let name = entry.file_name();
@@ -217,8 +268,7 @@ pub(crate) fn clear_stale_credentials(endpoint: &Endpoint) -> std::io::Result<()
 
 pub(super) struct Workspace {
     key: String,
-    sessions: Vec<Arc<Session>>,
-    client: u64,
+    sessions: Vec<Terminal>,
     end: Arc<Notify>,
     exact: bool,
     captured: bool,
@@ -227,8 +277,10 @@ pub(super) struct Workspace {
 }
 
 impl Workspace {
-    pub(super) fn includes(&self, terminal: &str) -> bool {
-        self.sessions.iter().any(|s| s.id() == terminal)
+    pub(super) fn includes(&self, (engine, terminal): (&str, &str)) -> bool {
+        self.sessions
+            .iter()
+            .any(|s| s.engine == engine && s.id() == terminal && !s.has_ended())
     }
 
     pub(super) fn terminal(&self) -> Option<&str> {
@@ -238,14 +290,28 @@ impl Workspace {
         }
     }
 
-    pub(super) fn terminals(&self) -> Vec<&str> {
-        self.sessions.iter().map(|s| s.id()).collect()
+    pub(super) fn terminals(&self) -> Vec<(&str, &str)> {
+        self.sessions
+            .iter()
+            .map(|s| (s.engine.as_str(), s.id()))
+            .collect()
     }
 
     /// The terminal that the caller's own processes identified. A selected
     /// terminal or a folder match is not proof.
-    pub(super) fn verified(&self) -> Option<&str> {
-        self.terminal().filter(|_| self.captured)
+    pub(super) fn verified(&self) -> Option<(&str, &str)> {
+        match self.sessions.as_slice() {
+            [only] if self.captured => Some((&only.engine, only.id())),
+            _ => None,
+        }
+    }
+
+    /// The session of the [`Workspace::verified`] terminal.
+    pub(super) fn verified_session(&self) -> Option<&vvorkflow_protocol::SessionInfo> {
+        match self.sessions.as_slice() {
+            [only] if self.captured => Some(&only.info),
+            _ => None,
+        }
     }
 
     pub(super) fn cleared(&self) -> bool {
@@ -267,63 +333,45 @@ impl Workspace {
         let Some(target) = other.terminal() else {
             return Ok(());
         };
-        if !self.includes(target) {
+        let same = |s: &Terminal| s.id() == target && s.engine == other.sessions[0].engine;
+        if !self.sessions.iter().any(same) {
             return Err("This conversation belongs to another terminal.");
         }
-        self.sessions.retain(|s| {
-            if s.id() == target {
-                return true;
-            }
-            s.detach(self.client);
-            false
-        });
+        self.sessions.retain(same);
         Ok(())
     }
-}
-
-impl Drop for Workspace {
-    fn drop(&mut self) {
-        for session in &self.sessions {
-            session.detach(self.client);
-        }
-    }
-}
-
-pub(super) fn calling_terminal(
-    sessions: &Sessions,
-    processes: &[u32],
-) -> Result<Option<String>, &'static str> {
-    if processes.is_empty() {
-        return Ok(None);
-    }
-    let mut origins = sessions.shells_in(processes);
-    if origins.len() > 1 {
-        return Err("Multiple terminal shells share this console.");
-    }
-    Ok(origins.pop())
 }
 
 pub(super) const MISSING: &str = "Open a vvorkflow workspace terminal in this folder first.";
 /// A caller in a terminal that the bound conversation does not use.
 pub(super) const OTHER_TERMINAL: &str =
     "The inferred conversation belongs to another terminal. Check vv help agent.";
-fn resolve(sessions: &Sessions, scope: Scope, client: u64) -> Result<Workspace, String> {
-    if !scope.cwd.is_absolute() {
-        return Err(MISSING.into());
-    }
-    let cwd = scope.cwd.canonicalize().map_err(|_| MISSING)?;
-    let caller = calling_terminal(sessions, &scope.processes)?;
-    let origin = caller.as_deref();
+
+/// The depth of the folder of a shell when the working directory is in it.
+/// Both paths are real paths, so a Windows verbatim path and a link on Unix
+/// compare as the folder that they name.
+pub(super) fn folder_depth(cwd: &RealPath, folder: &RealPath) -> Option<usize> {
+    cwd.starts_with(folder).then(|| folder.depth())
+}
+
+/// The folders of the shells resolve here, on a blocking thread: the folder
+/// of a shell of an earlier engine is text of another release.
+fn resolve(hosts: Hosts, scope: Scope, cwd: &RealPath) -> Result<Workspace, String> {
+    let caller = hosts.caller()?;
+    let origin = caller.map(|(_, id)| id);
     if let (Some(found), Some(target)) = (origin, scope.terminal.as_deref())
         && found != target
     {
         return Err("The selected terminal differs from the calling terminal.".into());
     }
     let target = origin.or(scope.terminal.as_deref());
-    let mut matching = HashMap::<String, Vec<String>>::new();
+    let mut matching = HashMap::<String, Vec<(String, String)>>::new();
     let mut depth = 0;
-    for info in sessions.list() {
-        if target.is_some_and(|id| info.id != id) {
+    for session in &hosts.sessions {
+        let info = &session.info;
+        if caller.is_some_and(|(engine, _)| engine != session.engine)
+            || target.is_some_and(|id| info.id != id)
+        {
             continue;
         }
         let Some(key) = info.workspace.as_ref().filter(|s| !s.trim().is_empty()) else {
@@ -332,13 +380,12 @@ fn resolve(sessions: &Sessions, scope: Scope, client: u64) -> Result<Workspace, 
         if scope.workspace.as_ref().is_some_and(|value| value != key) {
             continue;
         }
-        let Ok(folder) = Path::new(&info.folder).canonicalize() else {
+        let Some(count) = RealPath::resolve(&info.folder)
+            .ok()
+            .and_then(|folder| folder_depth(cwd, &folder))
+        else {
             continue;
         };
-        if !cwd.starts_with(&folder) {
-            continue;
-        }
-        let count = folder.components().count();
         if count > depth {
             matching.clear();
             depth = count;
@@ -347,7 +394,7 @@ fn resolve(sessions: &Sessions, scope: Scope, client: u64) -> Result<Workspace, 
             matching
                 .entry(key.clone())
                 .or_default()
-                .push(info.id.clone());
+                .push((session.engine.clone(), info.id.clone()));
         }
     }
     if matching.len() > 1 {
@@ -361,19 +408,18 @@ fn resolve(sessions: &Sessions, scope: Scope, client: u64) -> Result<Workspace, 
     let mut workspace = Workspace {
         key,
         sessions: vec![],
-        client,
-        end: Arc::new(Notify::new()),
+        end: hosts.end.clone(),
         exact: target.is_some(),
         captured: caller.is_some(),
         cleared: scope.cleared,
         resumed: scope.resumed,
     };
-    for id in ids {
-        let Ok(session) = sessions.get(&id) else {
-            continue;
-        };
-        let end = workspace.end.clone();
-        if session.watch_end(client, Arc::new(move || end.notify_one())) {
+    for session in hosts.sessions {
+        if ids
+            .iter()
+            .any(|(engine, id)| engine == &session.engine && id == session.id())
+            && !session.has_ended()
+        {
             workspace.sessions.push(session);
         }
     }
@@ -402,19 +448,28 @@ pub(super) async fn join<S: AsyncRead + AsyncWrite + Unpin>(
             .find(|m| m.agent == agent && m.binding.1 == native)
             .map(|m| m.workspace.clone());
     }
-    let sessions = shared.engine.sessions().clone();
+    if !scope.cwd.is_absolute() {
+        return Err(MISSING.into());
+    }
+    let given = scope.cwd.clone();
+    let cwd = tokio::task::spawn_blocking(move || RealPath::resolve(given))
+        .await
+        .map_err(|_| MISSING)?
+        .map_err(|_| MISSING)?;
+    // An earlier engine gets the same text of the folder.
+    scope.cwd = cwd.as_path().to_path_buf();
+    let hosts = Hosts::collect(shared, &scope.processes, monitor, Some((client, &scope))).await;
     let endpoint = shared.endpoint.clone();
     let (workspace, address) = tokio::task::spawn_blocking(move || {
-        let workspace = resolve(&sessions, scope, client)?;
+        let workspace = resolve(hosts, scope, &cwd)?;
         let address = identity::address(&endpoint, agent, native)
             .map_err(|err| format!("Cannot load mail identity: {err}"))?;
         Ok::<_, String>((workspace, address))
     })
     .await
     .map_err(|_| "Could not resolve the workspace.")??;
-    let monitor = monitor.filter(|key| {
-        agent == Agent::Claude && workspace.sessions.iter().any(|s| s.admits_mailbox(*key))
-    });
+    let monitor =
+        monitor.filter(|_| agent == Agent::Claude && workspace.sessions.iter().any(|s| s.admitted));
     // The history files are read on their thread, never under the lock of
     // the mailbox.
     let saved = shared
@@ -445,6 +500,7 @@ pub(super) async fn join<S: AsyncRead + AsyncWrite + Unpin>(
         shared.mail.unregister(&mut shared.mail.members(), id);
         return Err("Cannot keep the local mail credential.".into());
     }
+    let mut seen = None;
     if write(ws, Response::Data(json!({"id":address}))).await {
         let closed = async {
             loop {
@@ -460,8 +516,11 @@ pub(super) async fn join<S: AsyncRead + AsyncWrite + Unpin>(
         };
         tokio::select! {
             ()=closed => {},
-            ()=events(ws,rx,true)=>{},
+            batch = stream_events(ws, rx, true, None) => seen = batch,
         }
+    }
+    if shared.mail.frozen() {
+        redirect(ws, shared, seen).await;
     }
     shared.mail.unregister(&mut shared.mail.members(), id);
     Ok(())
@@ -479,7 +538,6 @@ mod tests {
         let workspace = Workspace {
             key: "alpha".into(),
             sessions: vec![],
-            client: 1,
             end: Arc::new(Notify::new()),
             exact: true,
             captured: false,
@@ -517,6 +575,49 @@ mod tests {
         (root, endpoint)
     }
 
+    #[tokio::test]
+    async fn a_delayed_drop_cannot_remove_the_next_owners_credential() {
+        let (root, endpoint) = endpoint();
+        let settings = root.path().join("settings.json");
+        let projects = RealPath::resolve(root.path()).unwrap();
+        let manager = crate::access::Manager::<Mail>::start(
+            Some(&endpoint),
+            &projects,
+            Some(&settings),
+            &mut None,
+        )
+        .await
+        .unwrap();
+        assert!(manager.cold);
+        let profile = manager.profile.clone().unwrap();
+        let mut credentials = Credentials::default();
+        credentials.profile = Some(profile.clone());
+        let native = Uuid::new_v4();
+        let (first, written) = credentials.issue(&endpoint, Agent::Claude, native, Uuid::new_v4());
+        written.await.unwrap().unwrap();
+        let disk = credentials.hold();
+        drop(first);
+        drop(manager);
+        let new = endpoint.of_version("999.0.0");
+        let next = crate::access::Manager::<Mail>::start(
+            Some(&new),
+            &projects,
+            Some(&settings),
+            &mut None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(next.profile.as_ref().unwrap().key, profile.key);
+        let key = Uuid::new_v4();
+        let file = store(&new, Some(&profile.key), Agent::Claude, native, key).unwrap();
+        drop(disk);
+        credentials.after(()).await.unwrap();
+        clear_stale_credentials(&endpoint, None).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), key.as_bytes());
+        clear_stale_credentials(&new, Some(&profile.key)).unwrap();
+        assert!(!file.exists());
+    }
+
     // The lock of the mailbox guards memory only. A registration MUST answer
     // while the disk of the credential files does not, and the answer of its
     // file MUST come when the disk goes on.
@@ -525,7 +626,7 @@ mod tests {
         let (_root, endpoint) = endpoint();
         let mail = Mail::default();
         let native = Uuid::new_v4();
-        let file = path(&endpoint, Agent::Claude, native).unwrap();
+        let file = path(&endpoint, None, Agent::Claude, native).unwrap();
         let disk = mail.credentials.hold();
         let ((_, _, (_, key, _), _), written) = start(&mail, &endpoint, native);
         assert!(
@@ -546,7 +647,7 @@ mod tests {
         let (_root, endpoint) = endpoint();
         let mail = Mail::default();
         let native = Uuid::new_v4();
-        let file = path(&endpoint, Agent::Claude, native).unwrap();
+        let file = path(&endpoint, None, Agent::Claude, native).unwrap();
         let (_, _, (agent, key, _), _) = register(&mail, &endpoint, native);
         assert!(file.exists());
         let disk = mail.credentials.hold();
@@ -575,7 +676,7 @@ mod tests {
         let (_root, endpoint) = endpoint();
         let mail = Mail::default();
         let native = Uuid::new_v4();
-        let file = path(&endpoint, Agent::Claude, native).unwrap();
+        let file = path(&endpoint, None, Agent::Claude, native).unwrap();
         let (_, _, (agent, key, _), _) = register(&mail, &endpoint, native);
         let disk = mail.credentials.hold();
         let first = mail.plugin(agent, key, native, None, None).unwrap();
@@ -597,7 +698,7 @@ mod tests {
         let (_root, endpoint) = endpoint();
         let mail = Mail::default();
         let native = Uuid::new_v4();
-        let file = path(&endpoint, Agent::Claude, native).unwrap();
+        let file = path(&endpoint, None, Agent::Claude, native).unwrap();
         let disk = mail.credentials.hold();
         let ((_, first, _, _), _) = start(&mail, &endpoint, native);
         mail.unregister(&mut mail.members(), first);
@@ -891,4 +992,107 @@ mod tests {
         }
         assert_eq!(warned, 3);
     }
+}
+
+/// Only these terminal identifiers cross the handover. The new primary
+/// gets fresh end watches from each session host.
+#[derive(Serialize, Deserialize)]
+pub(super) struct Origin {
+    pub(super) sessions: Vec<(String, String)>,
+    captured: bool,
+    exact: bool,
+    cleared: bool,
+    resumed: bool,
+}
+impl Workspace {
+    pub(super) fn ended(&self) -> bool {
+        self.sessions.iter().all(Terminal::has_ended)
+    }
+    pub(super) fn export(&self) -> Origin {
+        Origin {
+            sessions: self
+                .sessions
+                .iter()
+                .map(|s| (s.engine.clone(), s.id().to_owned()))
+                .collect(),
+            captured: self.captured,
+            exact: self.exact,
+            cleared: self.cleared,
+            resumed: self.resumed,
+        }
+    }
+}
+impl Origin {
+    pub(super) fn restore(self, hosts: &Hosts, key: &str) -> Option<Workspace> {
+        let sessions: Vec<_> = hosts
+            .sessions
+            .iter()
+            .filter(|s| {
+                s.info.workspace.as_deref() == Some(key)
+                    && !s.has_ended()
+                    && self
+                        .sessions
+                        .iter()
+                        .any(|(engine, id)| engine == &s.engine && id == s.id())
+            })
+            .cloned()
+            .collect();
+        (!sessions.is_empty()).then(|| Workspace {
+            key: key.to_owned(),
+            sessions,
+            end: hosts.end.clone(),
+            captured: self.captured,
+            exact: self.exact,
+            cleared: self.cleared,
+            resumed: self.resumed,
+        })
+    }
+}
+
+impl Mail {
+    fn reclaim(
+        &self,
+        agent: Agent,
+        native: Uuid,
+        key: Uuid,
+    ) -> Option<(Uuid, Uuid, watch::Receiver<Signal>)> {
+        let members = self.members();
+        if self.frozen() {
+            return None;
+        }
+        let (&id, run) = members
+            .iter()
+            .find(|(_, r)| r.agent == agent && r.binding == (key, native))?;
+        if !self.transfer.waiting.lock().unwrap().remove(&id) {
+            return None;
+        }
+        Some((id, run.address, run.signal.subscribe()))
+    }
+}
+
+/// Only a transferred run accepts one owner, with the same local credential.
+/// Its terminal watch was installed before the primary accepted any request.
+pub(super) async fn reattach<S: AsyncRead + AsyncWrite + Unpin>(
+    ws: &mut WebSocketStream<S>,
+    shared: &Shared,
+    agent: Agent,
+    native: Uuid,
+    key: Uuid,
+    seen: Option<Uuid>,
+) {
+    let Some((id, address, rx)) = shared.mail.reclaim(agent, native, key) else {
+        write(
+            ws,
+            Response::Error("No transferred run for this owner.".into()),
+        )
+        .await;
+        return;
+    };
+    if write(ws, Response::Data(json!({"id":address}))).await {
+        let seen = stream_events(ws, rx, true, seen).await;
+        if shared.mail.frozen() {
+            redirect(ws, shared, seen).await;
+        }
+    }
+    shared.mail.unregister(&mut shared.mail.members(), id);
 }

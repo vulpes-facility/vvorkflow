@@ -15,6 +15,32 @@
             "command": "set vv=; if [ -x \"${VVORKFLOW_SESSION:+$VVORKFLOW_CLI}\" ]; then exec \"$VVORKFLOW_CLI\" agent hook agy; fi # & if defined VVORKFLOW_SESSION if defined VVORKFLOW_CLI if exist \"%VVORKFLOW_CLI%\" \"%VVORKFLOW_CLI%\" agent hook agy"
           }
         ]
+      },
+      {
+        "matcher": "^ask_question$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "set vv=; if [ -x \"${VVORKFLOW_SESSION:+$VVORKFLOW_CLI}\" ]; then exec /bin/sh -c \"\\\"\\$VVORKFLOW_CLI\\\" agent hook agy 2>/dev/null || :\"; fi # & if defined VVORKFLOW_SESSION if defined VVORKFLOW_CLI if exist \"%VVORKFLOW_CLI%\" \"%VVORKFLOW_CLI%\" agent hook agy 2>nul || exit /b 0"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "^ask_question$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "set vv=; if [ -x \"${VVORKFLOW_SESSION:+$VVORKFLOW_CLI}\" ]; then exec /bin/sh -c \"\\\"\\$VVORKFLOW_CLI\\\" agent hook agy 2>/dev/null || :\"; fi # & if defined VVORKFLOW_SESSION if defined VVORKFLOW_CLI if exist \"%VVORKFLOW_CLI%\" \"%VVORKFLOW_CLI%\" agent hook agy 2>nul || exit /b 0"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "set vv=; if [ -x \"${VVORKFLOW_SESSION:+$VVORKFLOW_CLI}\" ]; then exec /bin/sh -c \"\\\"\\$VVORKFLOW_CLI\\\" agent hook agy 2>/dev/null || :\"; fi # & if defined VVORKFLOW_SESSION if defined VVORKFLOW_CLI if exist \"%VVORKFLOW_CLI%\" \"%VVORKFLOW_CLI%\" agent hook agy 2>nul || exit /b 0"
       }
     ]
   }

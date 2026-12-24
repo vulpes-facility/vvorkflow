@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
   fitScale,
+  imageWheelZoom,
   stepScale,
+  wheelScale,
   zoomKeyAction,
   ZOOM_STEPS,
 } from '../src/pages/workbench/model/image-zoom.ts'
@@ -60,5 +62,50 @@ describe('zoomKeyAction', () => {
   it('leaves the shortcuts of the window alone', () => {
     expect(zoomKeyAction(key('+', { ctrlKey: true }))).toBeUndefined()
     expect(zoomKeyAction(key('0', { metaKey: true }))).toBeUndefined()
+  })
+})
+
+describe('imageWheelZoom', () => {
+  const wheel = (keys: { ctrlKey?: boolean; altKey?: boolean }) => ({
+    deltaY: -100,
+    wheelDeltaY: 120,
+    ctrlKey: false,
+    altKey: false,
+    ...keys,
+  })
+  it('zooms with Ctrl, and with Option on macOS, as the image preview of VS Code', () => {
+    expect(imageWheelZoom(wheel({ ctrlKey: true }), false)).toEqual({ step: 1 })
+    expect(imageWheelZoom(wheel({ ctrlKey: true }), true)).toEqual({ step: 1 })
+    expect(imageWheelZoom(wheel({ altKey: true }), true)).toEqual({ step: 1 })
+  })
+  it('leaves the other wheel events to the scroll', () => {
+    expect(imageWheelZoom(wheel({}), false)).toBeUndefined()
+    expect(imageWheelZoom(wheel({}), true)).toBeUndefined()
+    expect(imageWheelZoom(wheel({ altKey: true }), false)).toBeUndefined()
+  })
+  it('takes a touchpad pinch, which Chromium gives with Ctrl, on each system', () => {
+    const pinch = {
+      deltaY: -100 * Math.log(1.05),
+      wheelDeltaY: 120,
+      ctrlKey: true,
+      altKey: false,
+    }
+    for (const mac of [false, true]) {
+      const zoom = imageWheelZoom(pinch, mac)
+      expect(zoom && 'scale' in zoom && zoom.scale).toBeCloseTo(1.05)
+    }
+  })
+})
+
+describe('wheelScale', () => {
+  it('takes one step for a notch', () => {
+    expect(wheelScale(1, { step: 1 })).toBe(1.5)
+    expect(wheelScale(1, { step: -1 })).toBe(0.75)
+  })
+  it('scales by a pinch, from the first step to the last', () => {
+    expect(wheelScale(1, { scale: 1.05 })).toBeCloseTo(1.05)
+    expect(wheelScale(0.37, { scale: 1 / 1.05 })).toBeCloseTo(0.37 / 1.05)
+    expect(wheelScale(16, { scale: 1.25 })).toBe(16)
+    expect(wheelScale(ZOOM_STEPS[0], { scale: 0.8 })).toBe(ZOOM_STEPS[0])
   })
 })

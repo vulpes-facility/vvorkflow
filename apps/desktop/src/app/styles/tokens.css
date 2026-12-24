@@ -81,10 +81,12 @@
   --vv-font-mono: 'Geist Mono Variable', ui-monospace, monospace;
   /* Inline code in a sentence is a little smaller than the text around it. */
   --vv-code-size: 0.9em;
+  --vv-editor-font-family: var(--vv-font-mono);
+  --vv-terminal-font-family: var(--vv-font-mono);
   --vv-terminal-font-size: 13px;
   --vv-terminal-line-height: 1.2;
   --vv-editor-font-size: 13px;
-  --vv-editor-line-height: 20px;
+  --vv-editor-line-height: 1.5385;
   /* The spacing of the editor, and the width of its search field and of a focus ring. */
   --vv-space-1: 4px;
   --vv-space-1h: 6px;

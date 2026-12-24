@@ -1,5 +1,6 @@
 //! The installed mail plugins use the engine binary as their CLI.
-mod hooks;
+pub(super) mod hooks;
+mod ide;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod parent;
 mod queue;
@@ -49,6 +50,7 @@ const RETRY: &str =
 const SESSION: &str = "Missing or ambiguous conversation. Use vv --session <claude|codex|agy> <conversation-uuid> <command>.";
 
 fn help(path: &[&str]) -> Result<(), String> {
+    let ide_help = ide::HELP;
     let (commands, notes) = match path.first().copied() {
         None => {
             println!("vv <command>
@@ -62,6 +64,8 @@ fn help(path: &[&str]) -> Result<(), String> {
 {ROOM_HELP}
 
 {EVENT_HELP}
+
+{ide_help}
 
 plugin   Bundled mail plugin
     install <claude|codex|agy>                  Install or switch to the IDE version
@@ -89,6 +93,7 @@ Use --workspace <key> or --terminal <id> to select a matching workspace or termi
 IDs are case-sensitive. Use 3-32 ASCII letters or digits with single internal hyphens.
 Any member can edit the description (up to 256 UTF-8 bytes). A join keeps the existing description.
 room messages shows only the messages that you sent and received in the room, for one day, like dm list."),
+        Some("ide") => (ide::HELP, ide::NOTES),
         Some("dm") => (DM_HELP, "Use vv agent list for recipients. dm list shows the delivery and acknowledgment for each recipient.
 History keeps your messages for one day, newest first. Pass next_cursor to --cursor for older messages.
 The default limit is 20 (1-50)."),
@@ -119,7 +124,13 @@ The default limit is 20 (1-50)."),
 const NOTICE: &str = "vvorkflow: new mail.";
 const WAIT: &str = "Use the installed workspace mail skill (vpager or legacy vvorkflow-mail). Start one vv event wait with run_command, WaitMsBeforeAsync 100 and IsDaemon false. Wait for completion without polling. Read vv inbox. Send replies before vv ack. Restart the wait after draining the batch. Stop on failure or denied permission.";
 
-type Socket = WebSocketStream<ClientStream>;
+pub(super) struct Socket {
+    ws: WebSocketStream<ClientStream>,
+    endpoint: Endpoint,
+    // A redirect explicitly refuses the request before execution. A lost
+    // reply cannot give this guarantee, so never replay on ordinary EOF.
+    first: Option<Request>,
+}
 
 fn error(e: impl std::fmt::Display) -> String {
     e.to_string()
@@ -135,16 +146,92 @@ pub(super) async fn request(endpoint: &Endpoint, request: Request) -> Result<Soc
     ))
     .await
     .map_err(error)?;
-    Ok(ws)
+    Ok(Socket {
+        ws,
+        endpoint: endpoint.clone(),
+        first: Some(request),
+    })
 }
 
-pub(super) async fn read(ws: &mut Socket) -> Result<Response, String> {
-    let Some(Ok(Message::Text(text))) = ws.next().await else {
-        return Err("The vvorkflow mailbox closed.".into());
-    };
-    match serde_json::from_str(&text).map_err(error)? {
-        Response::Error(e) => Err(e),
-        reply => Ok(reply),
+const STALE_PRIMARY: &str = "The mail profile has no such primary.";
+
+fn redirected(old: &Endpoint, name: &str) -> Result<Endpoint, String> {
+    // Never connect to a path supplied by the wire. The checked local
+    // pointer, the build and the profile must agree.
+    let target = discovery::resolve(old.clone(), None).map_err(error)?;
+    if target.profile.is_none()
+        || !old.earlier_than(&target.endpoint)
+        || target.endpoint.name() != name
+    {
+        return Err(STALE_PRIMARY.into());
+    }
+    Ok(target.endpoint)
+}
+
+const CLOSED: &str = "The vvorkflow mailbox closed.";
+pub(super) async fn read(socket: &mut Socket) -> Result<Response, String> {
+    loop {
+        let Some(Ok(Message::Text(text))) = socket.ws.next().await else {
+            return Err(CLOSED.into());
+        };
+        let response: Response = serde_json::from_str(&text).map_err(error)?;
+        let first = socket.first.take();
+        if let Response::ResumeTurn { endpoint } = response {
+            let Some(Request::Codex {
+                key, native, turn, ..
+            }) = first
+            else {
+                return Err(CLOSED.into());
+            };
+            let target = redirected(&socket.endpoint, &endpoint)?;
+            *socket = request(
+                &target,
+                Request::Codex {
+                    key,
+                    native,
+                    turn,
+                    event: codex::Event::Resume,
+                },
+            )
+            .await?;
+            continue;
+        }
+        if let Response::Redirect { ref endpoint, seen } = response
+            && let Some(mut request) = first
+        {
+            if matches!(request, Request::MatchProcesses(_)) {
+                return Err(CLOSED.into());
+            }
+            let target = redirected(&socket.endpoint, endpoint)?;
+            let stream = if let Request::Plugin {
+                command: Some(command @ (Command::Listen | Command::ContinueListen(_))),
+                ..
+            } = &mut request
+            {
+                *command = seen.map_or(Command::Listen, Command::ContinueListen);
+                true
+            } else {
+                false
+            };
+            *socket = self::request(&target, request).await?;
+            if !stream {
+                socket.first = None;
+            }
+            continue;
+        }
+        if let Some(
+            request @ Request::Plugin {
+                command: Some(Command::Listen | Command::ContinueListen(_)),
+                ..
+            },
+        ) = first
+        {
+            socket.first = Some(request);
+        }
+        return match response {
+            Response::Error(e) => Err(e),
+            reply => Ok(reply),
+        };
     }
 }
 
@@ -257,22 +344,25 @@ fn parse(args: &[&str]) -> Result<Command, String> {
 /// waits silently.
 async fn monitor() -> ! {
     let mut monitor = ClaudeMonitor {
+        seen: None,
         conversation: env_id("CLAUDE_CODE_SESSION_ID").ok(),
         terminal: env_id("VVORKFLOW_MAILBOX_KEY").ok(),
     };
-    let endpoint = Endpoint::of_user().ok();
-    let (Some(endpoint), true) = (
-        endpoint,
-        monitor.conversation.is_some() || monitor.terminal.is_some(),
-    ) else {
+    if monitor.conversation.is_none() && monitor.terminal.is_none() {
         std::future::pending::<()>().await;
         unreachable!();
-    };
+    }
     let mut pause = Duration::from_millis(250);
-    loop {
-        if let Ok(mut ws) = request(&endpoint, Request::Monitor(monitor)).await {
+    'reconnect: loop {
+        if let Ok(endpoint) = discovery::endpoint()
+            && let Ok(mut ws) = request(&endpoint, Request::Monitor(monitor)).await
+        {
             loop {
                 match read(&mut ws).await {
+                    Ok(Response::Redirect { seen, .. }) => {
+                        monitor.seen = seen;
+                        continue 'reconnect;
+                    }
                     Ok(Response::Notice) => {
                         pause = Duration::from_millis(250);
                         let mut out = std::io::stdout();
@@ -335,6 +425,9 @@ pub async fn cli(group: &str, args: Vec<OsString>) -> Result<(), String> {
             return Ok(());
         }
         _ => {}
+    }
+    if group == "ide" {
+        return ide::run(binding, args).await;
     }
     if group == "agent" && args.first() == Some(&"register") {
         let (workspace, terminal) = match args {

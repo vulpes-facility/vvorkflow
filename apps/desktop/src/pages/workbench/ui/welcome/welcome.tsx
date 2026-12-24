@@ -104,13 +104,13 @@ export function Welcome({
     onNewProject && {
       label: commandName('new-project'),
       icon: Plus,
-      shortcut: shortcutOf('new-project', hotkeys),
+      shortcut: shortcutOf('new-project', platform, hotkeys),
       onSelect: onNewProject,
     },
     onOpenFolder && {
       label: commandName('open-folder'),
       icon: FolderOpen,
-      shortcut: shortcutOf('open-folder', hotkeys),
+      shortcut: shortcutOf('open-folder', platform, hotkeys),
       onSelect: onOpenFolder,
     },
     onOpenWorkspace && {
@@ -121,7 +121,7 @@ export function Welcome({
     onNewTerminal && {
       label: commandName('new-terminal'),
       icon: SquareTerminal,
-      shortcut: shortcutOf('new-terminal', hotkeys),
+      shortcut: shortcutOf('new-terminal', platform, hotkeys),
       onSelect: onNewTerminal,
     },
     onAddWorktree && {

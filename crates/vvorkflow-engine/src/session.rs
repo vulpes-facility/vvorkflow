@@ -24,10 +24,17 @@ use std::time::{Duration, Instant};
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 use vvorkflow_protocol::{EngineError, ErrorCode, TerminalPixels, TerminalProfile};
 
+use crate::RealPath;
 use crate::terminal::{COLUMNS, ROWS, Terminal};
 
 /// The most sessions of an engine.
 pub const MAX_SESSIONS: usize = 64;
+/// The most sessions that agents launched, which run at once over this engine
+/// and the earlier engines, whatever the policy says
+/// (`docs/architecture/limits.md`). They count toward [`MAX_SESSIONS`] too.
+pub const MAX_LAUNCHED: usize = 4;
+/// The least time between two accepted launches.
+pub const LAUNCH_GAP: Duration = Duration::from_secs(3);
 /// The most bytes of output frames that wait for one client of one session.
 pub const OUTPUT_LIMIT: usize = 1024 * 1024;
 /// The most bytes of input that wait for the pseudo-terminal.
@@ -89,11 +96,85 @@ pub struct Info {
     pub id: String,
     /// The last title that the program set, or the name of the shell program.
     pub title: String,
-    pub folder: String,
+    /// The folder that the shell started in, as the engine resolved it.
+    pub folder: RealPath,
     pub columns: u16,
     pub rows: u16,
     /// The key of the workspace that the session belongs to.
     pub workspace: Option<String>,
+    /// The launch of an agent that started the session.
+    pub launched: Option<LaunchOrigin>,
+}
+
+/// How an agent launched a session. The session keeps it, never its
+/// environment, so each agent in the session, also after `/clear`, `/resume`
+/// or a nested agent, is at the depth of the session, [`LaunchOrigin::DEPTH`],
+/// and launches no other session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LaunchOrigin {
+    /// The ID of the launch.
+    pub id: String,
+    /// The session of the agent that launched it.
+    pub parent: String,
+    /// The public mail ID of that agent, if it had one.
+    pub parent_agent: Option<String>,
+    /// The program of that agent.
+    pub parent_program: Option<vvorkflow_protocol::MailAgent>,
+    /// `claude`, `codex`, `agy` or `shell`.
+    pub profile: String,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    /// UTC milliseconds.
+    pub launched_ms: u64,
+}
+
+impl LaunchOrigin {
+    /// The depth of each launched session. A terminal of the user is at 0.
+    pub const DEPTH: u8 = 1;
+}
+
+/// A launch that [`Sessions::create_launched`] admits: its origin, the most
+/// launched sessions of the policy, those that the earlier engines run, and
+/// the time of the request.
+pub struct Launch {
+    pub origin: LaunchOrigin,
+    pub max_concurrent: usize,
+    pub earlier: usize,
+    pub now: Instant,
+    /// The variables that the launch sets, or removes with none, after those
+    /// of each session.
+    pub env: Vec<(String, Option<String>)>,
+}
+
+/// Admits a launch when fewer than `max` launched sessions, at most
+/// [`MAX_LAUNCHED`], run over this engine (`live`) and the earlier engines
+/// (`earlier`), and [`LAUNCH_GAP`] passed since the last accepted launch.
+fn admit_launch(
+    live: usize,
+    earlier: usize,
+    max: usize,
+    last: Option<Instant>,
+    now: Instant,
+) -> Result<(), EngineError> {
+    let max = max.clamp(1, MAX_LAUNCHED);
+    if live + earlier >= max {
+        return Err(refused(
+            ErrorCode::FailedPrecondition,
+            format!("At most {max} launched terminals run at once: close one first."),
+        ));
+    }
+    if let Some(last) = last
+        && now < last + LAUNCH_GAP
+    {
+        return Err(refused(
+            ErrorCode::FailedPrecondition,
+            format!(
+                "Launches are at least {} seconds apart: try again later.",
+                LAUNCH_GAP.as_secs()
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// A watch can outlive the terminal view that consumes output.
@@ -368,6 +449,21 @@ impl State {
         }
     }
 
+    fn clear_buffer(&mut self) {
+        if !self.terminal.clear_buffer() {
+            return;
+        }
+        for queue in &mut self.clients {
+            if queue.hidden || queue.subscription == Subscription::EndOnly {
+                continue;
+            }
+            // Preserve earlier replies and queries in order. The next take
+            // ends with the new screen, including output after the clear.
+            queue.screen = true;
+            (queue.wake)();
+        }
+    }
+
     /// Changes the size of the state, and tells each client before the
     /// output that follows.
     fn resize(&mut self, columns: u16, rows: u16) {
@@ -466,9 +562,10 @@ struct Input {
 pub struct Session {
     mailbox_key: uuid::Uuid,
     id: String,
-    folder: String,
+    folder: RealPath,
     shell: String,
     workspace: Option<String>,
+    launched: Option<LaunchOrigin>,
     state: Turns<State>,
     ended: Condvar,
     input: Arc<Input>,
@@ -573,7 +670,13 @@ impl Session {
             columns: state.terminal.columns(),
             rows: state.terminal.rows(),
             workspace: self.workspace.clone(),
+            launched: self.launched.clone(),
         }
+    }
+
+    /// How an agent launched the session, or none for a terminal of the user.
+    pub fn launched(&self) -> Option<&LaunchOrigin> {
+        self.launched.as_ref()
     }
 
     /// Reads one read of the output of the program, in parts of
@@ -728,6 +831,16 @@ impl Session {
         Ok(())
     }
 
+    /// Clear the shared screen without writing input to the program.
+    pub fn clear(&self) -> Result<(), EngineError> {
+        let mut state = self.state.lock();
+        if state.ended {
+            return Err(self.gone());
+        }
+        state.clear_buffer();
+        Ok(())
+    }
+
     /// Changes the size of the pseudo-terminal and of the state, and tells
     /// each attached client before the output that follows.
     pub fn resize(
@@ -873,15 +986,22 @@ impl Session {
     }
 }
 
+/// Gets each new session, after its start.
+pub type Created = Arc<dyn Fn(Info) + Send + Sync>;
+
 /// The sessions of one engine, in the order of their start.
 #[derive(Default)]
 pub struct Sessions {
     cli_dir: std::sync::OnceLock<std::path::PathBuf>,
+    mail_profile: std::sync::OnceLock<String>,
     list: Mutex<Vec<Arc<Session>>>,
     changed: Condvar,
-    on_empty: Mutex<Option<Waker>>,
+    on_ended: Mutex<Option<Waker>>,
+    on_created: Mutex<Option<Created>>,
     closed: Mutex<bool>,
     next: AtomicU64,
+    /// The time of the last accepted launch.
+    last_launch: Mutex<Option<Instant>>,
 }
 
 /// A new id: 16 lowercase hexadecimal digits from a random number, so that
@@ -907,14 +1027,26 @@ impl Sessions {
             .collect()
     }
 
+    /// The opaque mail profile of new workspace terminals.
+    pub fn set_mail_profile(&self, profile: String) {
+        let _ = self.mail_profile.set(profile);
+    }
+
     /// Only workspace shells see the running server's private CLI directory.
     pub fn set_cli_dir(&self, dir: &Path) {
         let _ = self.cli_dir.set(dir.to_owned());
     }
 
-    /// Wake the engine when the last shell has ended, even without a client.
-    pub fn on_empty(&self, wake: Waker) {
-        *lock(&self.on_empty) = Some(wake);
+    /// Wakes the engine after each shell ends, also the last one, even
+    /// without a client.
+    pub fn on_ended(&self, wake: Waker) {
+        *lock(&self.on_ended) = Some(wake);
+    }
+
+    /// Tells `created` of each new session, a terminal of the user or a
+    /// launch.
+    pub fn on_created(&self, created: Created) {
+        *lock(&self.on_created) = Some(created);
     }
 
     /// Reserve a non-forced shutdown. A concurrent start must either finish
@@ -946,6 +1078,14 @@ impl Sessions {
         lock(&self.list)
             .iter()
             .filter(|session| !session.has_ended())
+            .count()
+    }
+
+    /// The launched sessions whose shell did not end.
+    pub fn count_launched(&self) -> usize {
+        lock(&self.list)
+            .iter()
+            .filter(|session| session.launched.is_some() && !session.has_ended())
             .count()
     }
 
@@ -981,6 +1121,22 @@ impl Sessions {
         profile: &TerminalProfile,
         workspace: Option<String>,
     ) -> Result<Info, EngineError> {
+        self.create_launched(folder, columns, rows, profile, workspace, None)
+    }
+
+    /// Starts a session as [`Sessions::create`] does, for the launch of an
+    /// agent. The count and the gap of the launches (`admit_launch`) are
+    /// checked, and the session is added, under the one lock of the starts,
+    /// so two launches never pass the check together.
+    pub fn create_launched(
+        self: &Arc<Self>,
+        folder: &Path,
+        columns: u16,
+        rows: u16,
+        profile: &TerminalProfile,
+        workspace: Option<String>,
+        launch: Option<Launch>,
+    ) -> Result<Info, EngineError> {
         check_size(columns, rows)?;
         let closed = lock(&self.closed);
         if *closed {
@@ -992,12 +1148,24 @@ impl Sessions {
                 format!("The engine keeps at most {MAX_SESSIONS} sessions: close one first."),
             ));
         }
+        if let Some(launch) = &launch {
+            admit_launch(
+                self.count_launched(),
+                launch.earlier,
+                launch.max_concurrent,
+                *lock(&self.last_launch),
+                launch.now,
+            )?;
+        }
         let failed = |error: &dyn std::fmt::Display| {
             refused(
                 ErrorCode::FailedPrecondition,
                 format!("The shell does not start: {error}."),
             )
         };
+        // The folder of a session has the form of the folders of the engine,
+        // so the hooks of agents compare it with no call to the file system.
+        let folder = RealPath::resolve(folder).map_err(|error| failed(&error))?;
         let pair = native_pty_system()
             .openpty(PtySize {
                 rows,
@@ -1010,11 +1178,8 @@ impl Sessions {
         let mut command = CommandBuilder::new(program);
         command.args(&profile.arguments);
         // cmd.exe can fall back to the Windows directory for a verbatim
-        // path. Use its DOS spelling when both names address the same folder.
-        #[cfg(windows)]
-        command.cwd(dunce::simplified(folder));
-        #[cfg(not(windows))]
-        command.cwd(folder);
+        // path, so the shell gets the plain spelling of the folder.
+        command.cwd(folder.for_external());
         command.env("TERM", "xterm-256color");
         command.env("COLORTERM", "truecolor");
         command.env("TERM_PROGRAM", "vvorkflow");
@@ -1042,12 +1207,21 @@ impl Sessions {
                     command.env("PATH", path);
                 }
             }
+            if let Some(profile) = self.mail_profile.get() {
+                command.env("VVORKFLOW_PROFILE", profile);
+            }
             command.env("VVORKFLOW_CLI", cli);
             command.env("VVORKFLOW_SESSION", &id);
             command.env("VVORKFLOW_MAILBOX_KEY", mailbox_key.to_string());
         }
         if let Some((name, value)) = crate::locale::shell_locale() {
             command.env(name, value);
+        }
+        for (name, value) in launch.iter().flat_map(|launch| &launch.env) {
+            match value {
+                Some(value) => command.env(name, value),
+                None => command.env_remove(name),
+            }
         }
         let mut child = pair
             .slave
@@ -1062,15 +1236,21 @@ impl Sessions {
             }
         };
 
-        let name = Path::new(&program)
-            .file_name()
-            .map_or(program.clone(), |name| name.to_string_lossy().into_owned());
+        // A launched session has the name of its profile until its program
+        // sets a title.
+        let name = match &launch {
+            Some(launch) => launch.origin.profile.clone(),
+            None => Path::new(&program)
+                .file_name()
+                .map_or(program.clone(), |name| name.to_string_lossy().into_owned()),
+        };
         let session = Arc::new(Session {
             mailbox_key,
             id,
-            folder: folder.display().to_string(),
+            folder,
             shell: name,
             workspace,
+            launched: launch.as_ref().map(|launch| launch.origin.clone()),
             ended: Condvar::new(),
             state: Turns::new(State {
                 terminal: Terminal::new(columns, rows),
@@ -1092,6 +1272,9 @@ impl Sessions {
         });
         let info = session.info();
         lock(&self.list).push(Arc::clone(&session));
+        if let Some(launch) = &launch {
+            *lock(&self.last_launch) = Some(launch.now);
+        }
         drop(closed);
 
         // The reader: it never waits for a client.
@@ -1122,6 +1305,7 @@ impl Sessions {
                 if !writer.write(&bytes) {
                     return;
                 }
+                crate::input_trace::mark("pty", &bytes);
             }
         });
 
@@ -1136,12 +1320,14 @@ impl Sessions {
             let mut list = lock(&sessions.list);
             list.retain(|session| !Arc::ptr_eq(session, &ending));
             sessions.changed.notify_all();
-            let empty = list.is_empty();
             drop(list);
-            if empty && let Some(wake) = lock(&sessions.on_empty).clone() {
+            if let Some(wake) = lock(&sessions.on_ended).clone() {
                 wake();
             }
         });
+        if let Some(created) = lock(&self.on_created).clone() {
+            created(info.clone());
+        }
         Ok(info)
     }
 
@@ -1201,6 +1387,86 @@ fn a_client_can_set_the_pixel_extent_without_changing_the_grid() {
     session.resize(90, 25, None).unwrap();
     let legacy = size();
     assert_eq!((legacy.pixel_width, legacy.pixel_height), (0, 0));
+    sessions.end_all();
+}
+
+// The launched sessions: at most the policy's count at once over this
+// engine and the earlier ones, a gap of LAUNCH_GAP after an accepted launch,
+// and never more than MAX_LAUNCHED (docs/architecture/limits.md).
+#[test]
+fn launches_keep_their_count_and_their_gap() {
+    let start = Instant::now();
+    let later = |seconds| start + Duration::from_secs(seconds);
+    assert!(admit_launch(0, 0, 2, None, start).is_ok());
+    assert!(admit_launch(1, 0, 2, Some(start), later(3)).is_ok());
+    // The count of this engine and the earlier engines together.
+    let full = admit_launch(1, 1, 2, Some(start), later(9)).unwrap_err();
+    assert_eq!(full.code, ErrorCode::FailedPrecondition);
+    assert!(full.message.contains("2 launched"), "{}", full.message);
+    // A policy above the hard cap counts as the cap.
+    assert!(admit_launch(3, 0, 8, Some(start), later(9)).is_ok());
+    assert!(admit_launch(4, 0, 8, Some(start), later(9)).is_err());
+    // Three seconds between two accepted launches.
+    let soon = admit_launch(0, 0, 4, Some(start), start + Duration::from_millis(2999));
+    assert_eq!(soon.unwrap_err().code, ErrorCode::FailedPrecondition);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_launched_session_has_its_origin_and_counts_apart_from_the_others() {
+    let root = tempfile::tempdir().unwrap();
+    let sessions = Arc::new(Sessions::default());
+    let profile = TerminalProfile {
+        name: "cat".into(),
+        program: "/bin/cat".into(),
+        arguments: vec![],
+        default: false,
+    };
+    let start = Instant::now();
+    let launch = |id: &str, seconds| Launch {
+        origin: LaunchOrigin {
+            id: id.into(),
+            parent: "parent".into(),
+            parent_agent: Some("agent".into()),
+            parent_program: Some(vvorkflow_protocol::MailAgent::Codex),
+            profile: "shell".into(),
+            model: None,
+            effort: None,
+            launched_ms: 1,
+        },
+        max_concurrent: 1,
+        earlier: 0,
+        now: start + Duration::from_secs(seconds),
+        env: Vec::new(),
+    };
+    let first = sessions
+        .create_launched(root.path(), 80, 24, &profile, None, Some(launch("a", 0)))
+        .unwrap();
+    assert_eq!(first.launched.as_ref().map(|l| l.id.as_str()), Some("a"));
+    // Its tab has the name of the profile until the program sets a title.
+    assert_eq!(first.title, "shell");
+    assert!(
+        sessions
+            .create_launched(root.path(), 80, 24, &profile, None, Some(launch("b", 10)))
+            .is_err()
+    );
+    // A terminal of the user is not a launch.
+    let manual = sessions
+        .create(root.path(), 80, 24, &profile, None)
+        .unwrap();
+    assert_eq!(manual.launched, None);
+    assert_eq!(manual.title, "cat");
+    let killed = sessions.get(&first.id).unwrap();
+    killed.kill();
+    for _ in 0..200 {
+        if killed.has_ended() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    // The gap counts from the last accepted launch, not from a refused one.
+    let next = sessions.create_launched(root.path(), 80, 24, &profile, None, Some(launch("c", 11)));
+    assert!(next.is_ok(), "{next:?}");
     sessions.end_all();
 }
 
@@ -1503,6 +1769,31 @@ mod tests {
             Delivery::Screen { bytes, .. } => String::from_utf8_lossy(bytes).into_owned(),
             other => panic!("not a screen: {other:?}"),
         }
+    }
+
+    #[test]
+    fn clear_sends_the_screen_to_each_output_client_and_survives_reattach() {
+        let (mut state, _) = attached();
+        let now = Instant::now();
+        state.attach(2, Arc::new(|| {}), true);
+        read(&mut state, b"old\r\nprompt", OUTPUT_PART);
+        state.take(1, now);
+        state.take(2, now);
+        state.clear_buffer();
+        read(&mut state, b"!", OUTPUT_PART);
+        for client in [1, 2] {
+            let frames = state.take(client, now);
+            assert_eq!(frames.len(), 1);
+            let screen = screen_of(&frames[0]);
+            assert!(screen.contains("prompt!") && !screen.contains("old"));
+        }
+        state.attach(1, Arc::new(|| {}), false);
+        let screen = screen_of(&state.take(1, now)[0]);
+        assert!(screen.contains("prompt!") && !screen.contains("old"));
+        read(&mut state, b"\x1b[?1049hfull", OUTPUT_PART);
+        state.take(1, now);
+        state.clear_buffer();
+        assert!(state.take(1, now).is_empty());
     }
 
     /// A client that falls behind gets snapshots of the visible rows, at most

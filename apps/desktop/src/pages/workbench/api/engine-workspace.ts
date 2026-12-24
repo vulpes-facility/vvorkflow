@@ -1,13 +1,12 @@
 import { editWorkspace, ProfileConflict } from './workspace-edit'
 import { workspaceWatch } from './engine-stream'
-import { displayPath } from '../model/display-path'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQueryClient } from '@tanstack/react-query'
 import { open, save } from '@tauri-apps/plugin-dialog'
 import { useCallback, useEffect, useState } from 'react'
 import type { WorkspaceJournal } from '../model/workspace-journal'
 import { WorkspaceSwitch } from '../model/workspace-switch'
 import { parseTabs, type WorkspaceTabs } from '../model/workspace-tabs'
-import type { WelcomeWorkspace } from '../ui/welcome/welcome'
+import { errorText } from '@/shared/lib'
 import {
   isTauri,
   listDirectory,
@@ -144,12 +143,8 @@ export function useEngineWorkspace(
   }>()
   const [starting, setStarting] = useState(tauri)
   const [openError, setOpenError] = useState<OpenError>()
-  const recent = useQuery({
-    queryKey: ['engine', 'workspaces', 'recent'],
-    queryFn: listRecentWorkspaces,
-    enabled: tauri,
-  })
-
+  /** The failure of the reopen of the last workspace at start. */
+  const [reopenError, setReopenError] = useState<string>()
   const legacy =
     !!current?.workspace.file && current.workspace.version === undefined
 
@@ -218,8 +213,9 @@ export function useEngineWorkspace(
             continues: keeps,
             from,
           }))
+          // The recent workspaces and the window that shows each changed.
           void queryClient.invalidateQueries({
-            queryKey: ['engine', 'workspaces', 'recent'],
+            queryKey: ['engine', 'workspaces'],
           })
         },
       }),
@@ -244,15 +240,42 @@ export function useEngineWorkspace(
     [switcher],
   )
 
+  /** Reopens the last workspace of the engine, while `wanted` holds. */
+  const reopenLast = useCallback(
+    (wanted: () => boolean) => {
+      setReopenError(undefined)
+      return listRecentWorkspaces().then(
+        ([last]) => {
+          const path = last?.file ?? last?.key
+          if (path && wanted()) return openPath(path)
+        },
+        (thrown: unknown) => {
+          if (wanted())
+            setReopenError(
+              `The last workspace did not reopen. ${errorText(thrown)}`,
+            )
+        },
+      )
+    },
+    [openPath],
+  )
+
   useEffect(() => {
     if (!tauri) return
     const unchanged = switcher.hold()
     let cancelled = false
-    void Promise.all([startupFolders(), listRecentWorkspaces()])
-      .then(([folders, last]) => {
+    // A folder of the command line opens at once, with no other request of
+    // the engine before it, and a failure of its open shows with the folder
+    // (`openPath`). Only a window with no such folder reopens the last
+    // workspace, and a failure of that reopen shows in the status bar.
+    void startupFolders()
+      .then((folders) => {
         if (folders === null) return
-        const path = folders[0] ?? last[0]?.file ?? last[0]?.key
-        if (path && !cancelled && unchanged()) return openPath(path)
+        if (folders[0]) {
+          if (!cancelled && unchanged()) return openPath(folders[0])
+          return
+        }
+        return reopenLast(() => !cancelled && unchanged())
       })
       .catch(() => {})
       .finally(() => {
@@ -261,7 +284,7 @@ export function useEngineWorkspace(
     return () => {
       cancelled = true
     }
-  }, [tauri, openPath, switcher])
+  }, [tauri, openPath, switcher, reopenLast])
 
   async function openFromDialog(directory: boolean) {
     const path = await open(
@@ -270,8 +293,9 @@ export function useEngineWorkspace(
     if (typeof path === 'string') await openPath(path)
   }
 
-  async function addProject() {
-    const folder = await open({ directory: true })
+  /** Adds `picked`, or a folder that the user picks, to the workspace. */
+  async function addProject(picked?: string) {
+    const folder = picked ?? (await open({ directory: true }))
     if (typeof folder !== 'string') return
     const now = current?.workspace
     if (!now) return openPath(folder)
@@ -352,13 +376,9 @@ export function useEngineWorkspace(
     return saveWorkspaceState(key, state)
   }, [])
 
-  const recentWorkspaces: WelcomeWorkspace[] = (recent.data ?? []).map(
-    ({ key, name, file }) => ({
-      id: key,
-      name,
-      detail: displayPath(file ?? key),
-      file: Boolean(file),
-    }),
+  const openLater = useCallback(
+    (path: string) => void openPath(path),
+    [openPath],
   )
 
   function syncProblem() {
@@ -391,6 +411,14 @@ export function useEngineWorkspace(
         dismiss: () =>
           setCurrent((last) => last && { ...last, notice: undefined }),
       }
+    if (!current && reopenError)
+      return {
+        message: reopenError,
+        // A late answer never replaces a workspace that the user opened
+        // since, and a second Retry before the answer opens nothing more.
+        retry: () => void reopenLast(switcher.hold()),
+        dismiss: () => setReopenError(undefined),
+      }
   }
 
   return tauri
@@ -400,17 +428,12 @@ export function useEngineWorkspace(
         workspace: current?.workspace,
         continues: current?.continues ?? false,
         from: current?.from,
-        recentWorkspaces,
         openError,
-        openPath: (path: string) => void openPath(path),
+        openPath: openLater,
         openFolder: () => void openFromDialog(true),
         openWorkspace: () => void openFromDialog(false),
-        openRecent: (workspace: WelcomeWorkspace) =>
-          void openPath(
-            recent.data?.find(({ key }) => key === workspace.id)?.file ??
-              workspace.id,
-          ),
         addProject: () => void addProject(),
+        addFolder: addProject,
         removeProject: current?.workspace.file ? removeProject : undefined,
         writeSettings: current?.workspace.file ? writeSettings : undefined,
         saveState,
@@ -422,13 +445,12 @@ export function useEngineWorkspace(
         workspace: undefined,
         continues: false,
         from: undefined,
-        recentWorkspaces,
         openError: undefined,
         openPath: (_path: string) => {},
         openFolder: undefined,
         openWorkspace: undefined,
-        openRecent: undefined,
         addProject: undefined,
+        addFolder: undefined,
         removeProject: undefined,
         writeSettings: undefined,
         saveState,

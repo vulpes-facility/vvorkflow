@@ -31,11 +31,26 @@ Changing the target branch selects the checks again.
 - A change to the project documentation alone needs only the plan job.
 - Pull requests into `develop` and pushes to `develop` MUST NOT run the full suite.
   They run the code checks, the crates on macOS and Windows, and the app tests on Linux, Windows and macOS.
-  The browser tests run only the Playwright tests that the change touches: `--only-changed` from the base of the change, with the dependency graph of Playwright, in Chromium and WebKit, and `--pass-with-no-tests`.
+  The browser tests run in Chromium and WebKit only for the specs that the change reaches, which the plan job selects with the map `apps/desktop/e2e/spec-map.json`:
+  each changed spec, and the specs of each entry of the map whose sources match a changed file.
+  - A changed file under `apps/desktop` that matches no entry runs every spec.
+    The `full` list of the map names the shared roots that run every spec on purpose, such as `src/app`, `src/shared/lib`, the shared components, the shell of the workbench that each tab kind and view goes through (the editor area, its tabs, the activity bar, the side bar, the status bar, the views and the settings model), the helpers of `e2e`, the map itself, `package.json`, and the configuration of Storybook, Playwright and Vite.
+  - The `noBrowser` list names the files that reach no spec, such as the unit tests, the native shell and the app tests.
+    When the change selects no spec, the screens job does not run.
+  - The `fullOnly` list names the specs that run only in the full suite or when they change, such as `e2e/screens.spec.ts`.
+  - The specs import only packages, the helpers of `full`, and fixtures of an entry that lists them, so the map also selects each spec that imports a changed file.
+  - The tests of the plan check that each spec is in an entry or in `fullOnly`, that each pattern matches a file, that no file of `full` or `noBrowser` is in an entry, that no file is in both `full` and `noBrowser`, and that no spec path has white space, because the screens job gives the specs to Playwright as separate words.
+    They also check each import of a spec, static, side-effect or dynamic, with either quote, also through the alias `@/` of `src/`.
+  - A file outside `apps/desktop`, such as `pnpm-lock.yaml`, selects no spec, and the full run of the release pull request covers it.
+
   A pull request that changes only the engine, server, native shell or app tests skips the browser tests.
   The first push of `develop` has no previous commit to select from, so it also skips the browser tests.
-  A screen test that reaches a changed file only through a Storybook page is not in that graph, so the full run of the release finds its failures.
-  `--only-changed` follows the imports of modules only, so a change to only `pnpm-lock.yaml`, `package.json`, CSS, or the configuration of Playwright or Vite can select no screen test, and the full run of the release pull request covers it.
+
+- The Android job builds the Android app and runs its check on an emulator ([Android](../architecture/android.md#checks)).
+  It runs in the full suite, and in a pull request into `develop` or a push to `develop` when a changed file reaches the Android app.
+  The list `ANDROID` of `.github/scripts/ci_plan.py` names these files: the web entry of Android and the code that it imports, the TypeScript configurations of `apps/desktop`, the Rust files of its app core and its icons, the Gradle project, the engine, protocol and server crates, which the app core and the PC engine of the check build, the root `Cargo.toml`, `package.json` and `pnpm-workspace.yaml`, the locks, the Rust toolchain, and CI itself with the action `.github/actions/android`, which installs the Android toolchain for this job and the release.
+  The plan gives the workflow only the result, as the output `android`.
+  Its tests check that each pattern of the list matches a file, and that each module of `lib.rs` that Android compiles is in the list.
 - Pull requests into `main`, from `release/<version>` or `hotfix/<version>`, MUST run the full suite and MUST NOT reuse another run.
 - A release-please change to only the version in the Tauri configuration, the release manifest and the changelog MUST have one matching version newer than the previous version.
   Only the pull request of release-please, from its branch, takes this path; a release or hotfix pull request with the same files runs the full suite.
@@ -43,7 +58,7 @@ Changing the target branch selects the checks again.
 - Other changes, in a push to `main`, run the full suite.
   CI MAY reuse a full run from this repository from the last 24 hours if its tested Git tree matches the merge result.
   The tree includes the workflow, tests and dependency locks.
-  A partial or skipped run cannot supply this evidence.
+  A partial or skipped run cannot supply this evidence, and a full run supplies it only when each of its jobs passed, the Android job too.
   If the evidence is unavailable, CI MUST run the checks.
 
 The release workflow still builds and signs packages and tests the Windows update.

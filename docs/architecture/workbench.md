@@ -32,6 +32,105 @@ While the window restores its connection to the engine ([Protocol](protocol.md#p
 A first probe that reaches the engine shows no notice.\
 The notice follows the rule of the notices ([Design](../conventions/design.md), "Shell", item 8), so it never moves the layout.
 
+## Tray
+
+1. The app shows a tray icon while at least one local engine in the runtime folder of the user runs ([Engine status](engine.md#engine-status)).
+   - On Windows, the notification area shows the color icon of the app.\
+     Its tooltip tells the release and the sessions of the engine, such as `vvorkflow · Engine v0.9.0 · 2 sessions`, or the count of the engines and their sessions.
+   - On macOS, the menu bar shows a monochrome template of the app mark.\
+     The app uses the Accessory activation policy while it stays with no window.\
+     The Dock icon is hidden until a window opens and the app restores the Regular policy.\
+     To open a window during this time, use the menu bar icon or start the app again from Finder or Spotlight.
+   - On Linux, the app uses AppIndicator only when the session D-Bus watcher `org.kde.StatusNotifierWatcher` reports `IsStatusNotifierHostRegistered` as true.\
+     A background poll connects to the session bus.\
+     When the last window closes, the app checks the host again with this connection.\
+     If the connection is not ready, the app exits.\
+     GNOME can require the AppIndicator extension.\
+     If the host or indicator library is missing, or the icon cannot be created, the last window MUST close the app.\
+     If the host goes away while the app has no window, the app ends at the next check.
+2. The tray reads the lock and the status file of each engine every 2 seconds, and again when the system asks the app to exit.\
+   It never keeps a connection to an engine or polls it, and it never starts an engine.
+3. When the last window closes while the tray shows, the app stays, with the tray and no window.\
+   The engines keep their sessions, and stop by the idle rule ([Engine process](engine.md#engine-process), rule 8).\
+   Only a window that opens ends this stay, by any path, such as the tray or a later start of the app: a window that fails to open keeps the stay.\
+   When no local engine runs and no window is open, the app hides the tray and ends.
+4. On Windows, a left click on the icon gives the focus to the window that had it last, or opens a window as a start of the app does when no window is open.\
+   A right click opens the menu on Windows.\
+   On macOS, clicking the icon opens the menu and MUST NOT open or focus a window.\
+   On Linux, the desktop host handles the click.\
+   The menu has these rows.
+   - **Open window**, which opens a window as a start of the app does; while a window is open, the row is **New window**, and opens a new window.
+   - A row for each engine, which only tells its release and its sessions, such as **Engine v0.9.0 · 2 sessions**.\
+     When more than one engine runs, each row also tells **(primary)** or **(earlier)** ([Engine versions](engine.md#engine-versions)).\
+     An engine of a release before the status files shows only its release.
+   - **Stop engine…**, or **Stop all engines…** when more than one engine runs.
+   - **Quit**.
+5. A stop reads the sessions of each engine, from its status file, or through one connection for an engine of an earlier release.\
+   When no engine has a session, the app sends `shutdown` without `force`, and asks nothing.\
+   Else a dialog of the system asks first, with the count of the sessions, such as "The engine has 2 terminal sessions. Stopping it ends each session."\
+   Only **Stop engine** or **Stop all engines** in that dialog sends `shutdown` with `force` ([Engine stop with sessions](terminals.md#engine-stop-with-sessions)).\
+   An engine where a session starts after the read refuses `shutdown` without `force`, and the app shows its message.\
+   An open window whose engine stops starts that engine again with its next request.
+6. **Quit** in the tray, **Quit vvorkflow** on macOS, and **File > Exit** on Windows and Linux close each window, with the question about its unsaved edits, and end the app after the last window.\
+   When a window stays after its question, the quit stops there, and a later close of the last window keeps the app for the tray again.\
+   The engines and their sessions keep running.\
+   An update also ends the app with no tray, from the end of its download, because the installer closes the windows; an update that fails keeps the tray again.
+7. The model of the tray has the rules of the rows, the question and the exit, with no Tauri (`apps/desktop/src-tauri/src/tray/model.rs`).\
+   The controller runs them with Tauri, and each system adds its icon and its behavior in `apps/desktop/src-tauri/src/tray/platform.rs`.
+
+Status: done on Windows, with the test in `apps/desktop/e2e-app/app.test.ts`.
+
+## Workspaces view
+
+1. **Workspaces** in the activity bar, after **Explorer**, and **Show Workspaces** in the command palette open the view.\
+   The view shows the recent workspaces of each engine that a window of the app uses, in one section for each engine, with the local engine first.\
+   An engine that no window uses has no section, so the view starts no engine, and the idle stop of the engine stays.\
+   The app core asks the engines at the same time.\
+   An engine that does not answer in 3 seconds shows its error in its section, and the other sections stay.
+2. A row shows the name and the path of a workspace.\
+   Under them, the row tells in words the running terminals of the workspace, the unsaved edits of its last backup, and the window that shows it: this window or another window of the app.\
+   A workspace that another window shows or continues ([Terminals of a workspace](workspaces.md#terminals-of-a-workspace)) is in another window.\
+   A workspace that this window only continues names no window, so that the user can switch back to it.\
+   The unsaved edits are the drafts of the backups of this app ([Workspace](workspaces.md#workspace), rule 10).\
+   A remote engine that does not list its terminals to this device gives no terminal counts.
+3. A click on a row or Enter shows the workspace, with no question.\
+   When another window shows the workspace, that window gets the focus, and this window stays as it is, with no backup before.\
+   Else this window writes its backup and opens the workspace; the workspace before keeps its running terminals, and its backup keeps its tabs and its edits.\
+   For a workspace of another engine, the app core releases the claims of this window, moves the window to that engine, and loads the window again, which then opens the workspace.\
+   When the app core cannot reach that engine, the window stays on its engine with its workspace.
+4. The menu of a row opens with a right click, the Menu key, or Shift+F10.\
+   It has **Switch to workspace**, **Open in new window**, and **Remove from recent**.\
+   **Open in new window** opens the workspace in a new window on its engine, or gives the focus to the window that shows it.\
+   **Remove from recent** takes the workspace out of the recent workspaces of its engine, and the engine keeps its state ([Workspace](workspaces.md#workspace), rule 11).\
+   While a window shows the workspace, while a terminal of it runs, or while it has unsaved edits, that item is disabled and tells the reason.\
+   The error of an action shows as a notice in the status bar.
+5. The rows of a section follow the listbox pattern of the WAI-ARIA Authoring Practices, with one tab stop in each section.\
+   The arrow keys, Home, and End move between the rows, as in the Explorer.\
+   A section folds only as a whole ([Side bar views](../conventions/design.md#side-bar-views)).
+6. **Switch workspace…** (`mod+Shift+O`) in the command palette and **File → Open Recent → More…** open the same list in the palette.\
+   Each choice tells its engine when the app uses more than one engine, and its window.\
+   The workspace item of the status bar shows the name of the workspace of the window, or **No workspace**, and opens the same list.\
+   `mod+Shift+O` is not a default key of Windows Terminal, GNOME Terminal, or Terminal.app, and not a browser key of WebView2.\
+   `mod+Shift+R` is not used, because it reloads the page in WebView2.
+7. The view, the list, **Open Recent**, and the **Recent** section of the Welcome tab read one list of the app core.\
+   The window reads it again when the view or the list opens, when the window gets the focus, when a window of the app shows another workspace or closes, when the window opens a workspace, after **Remove from recent**, and when a terminal on the engine of the window starts or ends.\
+   The list does not change by itself while the window has no focus: a terminal that starts on another engine shows at the next read.\
+   On Windows and Linux, the window also reads the list when the File menu opens.\
+   On macOS, the window with the focus updates the system menu when the list changes.\
+   The Android app does not have this view.
+8. **Open Recent** shows at most 10 workspaces in list order.\
+   For one engine, it shows the workspace names, with the parent folder for names that occur more than once.\
+   For more engines, each nonempty group has a disabled engine name above the entries, with a separator between groups.\
+   The local engine comes first. Each group gets one place, then a second if possible, before the first groups take the remaining places.\
+   The workspace of this window is disabled. Each other entry has the same action as in **Switch workspace…**.\
+   An empty list shows **No recent workspaces** disabled. A separator and **More…** always end the submenu.\
+   The window maps the command IDs `open-recent:0` to `open-recent:9` to the current entries. The native menu returns only the ID.
+
+Status: done.\
+The list of the app core is in `apps/desktop/src-tauri/src/workspace_list.rs`, the switch and the new window in `apps/desktop/src-tauri/src/desktop.rs`, and the owners of the workspaces in `apps/desktop/src-tauri/src/workbenches.rs`.\
+The web UI part is in `apps/desktop/src/pages/workbench/api/engine-workspaces.ts`, `apps/desktop/src/pages/workbench/model/workspace-list.ts`, and `apps/desktop/src/pages/workbench/ui/workspaces/workspaces-view.tsx`.\
+`apps/desktop/e2e/workbench.spec.ts` checks the keys, the switch, and the menu.
+
 ## Commands and input
 
 The application layer owns the commands of the workbench.
@@ -40,10 +139,28 @@ The workbench model MUST check that the command is available for the current tar
 A delayed palette selection MUST expire if the workspace or the target tab changes.
 A modal dialog MUST keep the commands of the window from changing the workbench behind it.
 
-One table in `apps/desktop/src/pages/workbench/model/shortcuts.ts` has the name and the key of each command of the workbench and of the editor, with the keys that the system and text fields keep.\
+One table in `apps/desktop/src/pages/workbench/model/shortcuts.ts` has the name and the keys of each command of the workbench and of the editor, with the keys that the system and text fields keep.\
 Two commands MUST NOT have the same key on a platform, and a test checks each platform.\
+A command MAY have more than one key, and each key runs it.\
+Its first key MUST be a key of each platform, because the menus, the palette and the tooltips show only the first key.\
+A key with `cmd` is a key of macOS only.\
+A command whose keys differ by system has the keys of macOS and the keys of the other systems (`platformKeys`) in the place of its keys, and each place shows the first key of its system.\
+The keys that the system keeps are keys of their system only: Command+H hides the app on macOS, so Ctrl+H is **Replace** on Windows and Linux, and **Replace** is Option+Command+F on macOS, as in VS Code.\
+A command of the editor (`editor`) runs by its key only in a code editor, and from another place the key goes on to its target; its menu item and the palette run it for the editor of the active tab.\
+Alt with no Ctrl and no Command and with a letter, a digit or the comma, such as `alt+z` of **Toggle word wrap**, is a key of a command of the editor only.\
+In a code editor, also in its search panel, the command takes the key and prevents its default, so the menu bar of Windows and Linux does not take the Alt.\
+From another place, the key goes on to its target: the menu bar, a program in a terminal, or the text of Option on macOS.\
+On macOS, the menu of the system has the key of a command of the editor only while a code editor has the focus, because the menu takes its keys before the webview.\
+`apps/desktop/e2e/editor-commands.spec.ts` checks Replace, Toggle word wrap and Go forward, and the keys of Alt alone in the editor, the Explorer, the menu bar and a terminal.
+
+The key of [Clear terminal](terminals.md#clear-terminal) runs only with focus in a terminal.
+The default is Cmd+K on macOS and Ctrl+Shift+K on Windows.
+Linux has no default key.
+The macOS Edit menu has the accelerator only while a terminal has focus.
+The editor keeps its key for Delete line.
+
 In a terminal, a key that the terminal gives to a program still goes to the program ([Terminal](../conventions/design.md#terminal)).\
-The menus, the palette, the tooltips, the editor, and Hotkeys read their keys from this table.\
+The menus, the palette, the tooltips, the editor, and Hotkeys read their keys from this table, and a key of the window runs the command of the table that has the key.\
 A command has one name: the menus, the palette, the buttons, and Hotkeys read it from this table, and no other list keeps a copy.\
 Only a command of a terminal profile or of a terminal session has a name of its own, from its profile or its title.
 
@@ -52,6 +169,7 @@ A key that an input method or another control handled MUST NOT trigger an applic
 The [keyboard rule](#keyboard) gives the key of a keydown.
 Holding a key MAY repeat navigation or text input.
 It MUST NOT repeat a command that closes a tab or accepts a dialog.
+Only a command that the table marks (`repeats`), such as **Zoom in** and **Zoom out**, runs again at each repeat of its key.
 An editor, a terminal and the Explorer each have commands local to their focus and selection.
 
 The end of a session, a file change and a workspace switch are separate events.
@@ -84,11 +202,26 @@ The position is only the fallback.
    Each key binding of the editor and of its search panel also checks the AltGraph state, because CodeMirror reads a Ctrl+Alt letter by its key code on macOS and Linux.
 3. A key of the number row (`Digit0` to `Digit9`) is its digit, also on a layout that needs Shift for the digits, such as French AZERTY.
 4. A key with one ASCII character in `key` is that character, with a letter in lower case.\
-   Thus a shortcut follows the letter that the layout prints, such as Z on German QWERTZ, and A, Z, W and the comma on French AZERTY.
+   Thus a shortcut follows the letter that the layout prints, such as Z on German QWERTZ, and A, Z, W and the comma on French AZERTY.\
+   The character `+` is the key `Plus`, because `+` joins the parts of a key, and the menus show it as `+`.
 5. Another writing key (a letter, digit or punctuation position, such as `KeyA`, `Comma` or `Backquote`) is the US character of its position.\
    This applies to a character of a layout that is not Latin, such as Hangul or Cyrillic, and to a dead key.\
    Thus a layout that is not Latin keeps the shortcuts in their places.
 6. Each other key is its name, such as `F1`, `Enter` or `Insert`.
+
+A shortcut is Ctrl or Command with a letter, a digit, the comma, or a key with a name that the table uses, such as `Tab`.\
+For a command of the editor, a shortcut can also be Alt with no Ctrl and no Command and with a letter, a digit or the comma (see "Commands and input").\
+When `key` is `Unidentified`, the rule also accepts `code` for the named keys `Tab`, `PageUp` and `PageDown`.\
+Another name, such as `Shift`, `Dead` or `Process`, makes no shortcut.\
+Another ASCII character, such as `]`, makes a shortcut only when `key` has the character and Alt is not down, because Alt with a character makes text: AltGr on Windows, and Option on macOS.\
+Thus the position of a dead key makes no shortcut.\
+The character is the value of `key` as the webview of the system gives it, and the rule has no case for a webview.\
+In the app on macOS, WKWebView gives Command+Shift+] as `key` `]` with `shiftKey` and `metaKey` (`code` `BracketRight`), and Command+Shift+[ as `[`, so their shortcuts are `cmd+shift+]` and `cmd+shift+[`.\
+It gives Control+Tab as `key` `Tab` with `ctrlKey`.\
+Chromium gives `}` and `{` for the same keys with Shift.\
+On Linux, GTK gives Ctrl+Shift+Tab as `ISO_Left_Tab`.\
+With a text area in focus, WebKitGTK 2.54.3 gives the page `key` `Unidentified`, `code` `Tab`, `ctrlKey` and `shiftKey`.\
+For Ctrl+Tab, Ctrl+PageUp and Ctrl+PageDown, both `key` and `code` are `Tab`, `PageUp` and `PageDown`, respectively.
 
 `apps/desktop/tests/keyboard-layouts.test.ts` checks the rule with one layout for each class: Korean (not Latin, with an IME), English (US), English (US, international) with dead keys, German (AltGr text), French AZERTY (moved Latin letters) and Russian (not Latin, with no Latin letters).
 
@@ -96,6 +229,158 @@ A key goes to the window, that is, to its shortcuts, to `F6` and to the keys of 
 An open menu keeps its keys, and on Windows and Linux, `F10` and `Alt` close it (see "Menus").\
 A terminal keeps each key that `terminalKeyTarget` does not give to the workbench.\
 `keyOwner` in `apps/desktop/src/pages/workbench/model/command-input.ts` has this rule.
+
+### Tabs
+
+1. **Next tab** and **Previous tab** move to the next and the previous tab of the active group, in the order of its tab strip.\
+   After the last tab, the next tab is the first tab, and before the first tab, the previous tab is the last tab, as in Windows Terminal.\
+   The order is the order of the strip, not the order of the last use.
+2. Their keys are the keys of the tabs of the terminals of each system:
+
+   | Command      | Windows and Linux               | macOS                                                |
+   | ------------ | ------------------------------- | ---------------------------------------------------- |
+   | Next tab     | `Ctrl+Tab`, `Ctrl+PageDown`     | `Control+Tab`, `Control+PageDown`, `Cmd+Shift+]`     |
+   | Previous tab | `Ctrl+Shift+Tab`, `Ctrl+PageUp` | `Control+Shift+Tab`, `Control+PageUp`, `Cmd+Shift+[` |
+
+   On macOS, the key of Command+Shift+] and Command+Shift+[ is the character that WKWebView gives with Command and Shift, `]` and `[` on a US layout, by the [keyboard rule](#keyboard).\
+   The user can change the keys in Hotkeys ([Settings](#settings), item 8).
+
+3. The keys MUST work from each tab, also from a terminal tab: the terminal gives them to the workbench ([Terminal](../conventions/design.md#terminal)).\
+   The page of a browser tab is a separate webview, which keeps its keys.
+4. The content of the new tab MUST get the keyboard focus in the event of the key, as at a press on a tab: the input of a terminal or of an editor, or else the first control of the content.\
+   Thus the keys after the key go to the new tab.\
+   From the command palette, the content gets the focus when the palette closes.
+5. **Move tab left** and **Move tab right** move the active tab one place in the tab strip of its group, with `Ctrl+Shift+PageUp` and `Ctrl+Shift+PageDown` on each system, as in VS Code and the browsers.\
+   They stop at the ends of the strip and do not wrap.\
+   The tab stays active, and its content keeps the keyboard focus.\
+   A terminal gives these keys to the workbench too.
+6. A drag of a tab with the mouse MUST move the tab in its strip and to another group, on each system.\
+   The tab drags use the pointer events of dockview (`dndStrategy: 'pointer'`), not HTML5 drag and drop.\
+   A press on a tab gives the focus to its content in the event of the press, and a webview starts no HTML5 drag after a focus that moves in that event, in Chromium and in WebKit.\
+   A drag of pointer events needs no drop handler of the system, so the drop handler of Tauri stays for the files that the user drags from the system into the window ([Drops from the system](#drops-from-the-system)).
+7. The order after a move or a drag goes to the state of the workspace, as each other change of the tabs ([Workspaces](workspaces.md#workspaces)).
+8. A single click on a file in the Explorer or on a match in Search opens a preview tab in the active group.\
+   The keyboard does the same with Enter in Search and Quick Open, and with Cmd+Down on macOS or Enter on Windows and Linux in the Explorer.\
+   A preview tab has an italic title, its name ends with `, preview` for assistive technology, and its tooltip says **Preview**.\
+   A group has at most one preview tab.
+9. The next file that opens in preview takes the place of the preview tab of its group, at the same place in the tab strip.\
+   The new tab opens before the old tab closes, so that a split group with only the preview tab stays.\
+   A file that is open already shows in its tab, and an open in preview never makes a normal tab a preview tab.\
+   A switch to another tab keeps the preview tab.
+10. A preview tab becomes a normal tab, which the next preview does not replace, when:
+    - the user edits its file in the IDE: the first unsaved edit makes it a normal tab, and a change of the file on the disk does not,
+    - the user double-clicks the tab, the row of the file in the Explorer, or a match of the Search,
+    - the user drags the tab or moves it, with the keys or with the menu of the tab,
+    - the user selects **Keep open** in the menu of the tab, or **Keep tab open** in the command palette,
+    - an open that is not a preview, such as a file link of a terminal, opens the same file.
+11. The state of the workspace keeps the preview tab of each group, only for a file tab with no draft ([Workspaces](workspaces.md#workspaces)).\
+    A state with more than one preview tab in a group keeps the first one as a preview tab, and the other ones as normal tabs.
+12. With the setting **Preview tabs** off ([Settings](#settings)), each open gives a normal tab, and each preview tab becomes a normal tab.
+13. **Pin tab** in the menu of a tab and **Toggle pin tab** in the command palette pin a tab, and **Unpin tab** and the pin on the tab unpin it.\
+    The pinned tabs of a group are the start of its tab strip: a pin moves the tab to the end of the pinned tabs, and an unpin to the start of the other tabs.\
+    A pinned tab is no preview tab.\
+    A new tab, a moved tab and a dropped tab stay on their side of the pinned tabs, and a drop in another group keeps the pin.\
+    The middle button leaves a pinned tab open, and **Close** and the close key close it.\
+    The name of a pinned tab ends with `, pinned` for assistive technology, and its tooltip says **Pinned**.\
+    The state of the workspace keeps the pin of each tab, and a state of another writer gets its pinned tabs first; the Welcome tab and the Settings tab keep their pin only while the window shows them.
+14. **Close others**, **Close to the right**, **Close saved** and **Close all** in the menu of a tab, and **Close other tabs**, **Close tabs to the right**, **Close saved tabs** and **Close all tabs** in the command palette, close tabs of the group of the tab, with one question for their edits and terminals.\
+    None of them closes a pinned tab.\
+    **Close saved** closes only the tabs with no unsaved edits, and no terminal tab.\
+    The menu shows a batch close only when it closes another tab than the tab of the menu.\
+    These commands have no default key, because Ctrl+Shift+K and Command+Shift+K delete a line in the editor; the user can give them keys in Hotkeys.
+15. **Reopen closed tab** (`mod+Shift+Y`, in the File menu) opens again the last tab that the user closed in the workspace of the window, in its group and at its place on its side of the pinned tabs, or in the active group when its group is gone.\
+    The window keeps the last 20 closed tabs of a file, a diff, a preview, a review and a browser page; a terminal tab, Welcome and Settings do not come back.\
+    A closed tab keeps its place in the file, its scroll, its language, its viewer and its pin; it does not keep unsaved text, which the user saved or dropped at the close, and a preview tab comes back as a normal tab.\
+    A browser tab comes back with its address in a new page.\
+    A tab of a worktree that the window no longer shows does not come back, and a tab that is open shows.\
+    A rename in the Explorer gives the closed tabs of the file their new path, and a switch to another workspace starts a new list.\
+    Only a close by the user adds a tab: a replace of a preview tab, a rename, a removed project and a workspace switch do not.
+16. The menu of a tab of a file, a diff, a preview or a review has **Copy path**, **Copy relative path**, **Reveal in Explorer** and the action of the file manager of the system (**Reveal in Finder**, **Show in File Explorer** or **Show in File Manager**), and the command palette has them for the active tab.\
+    **Copy path** copies the path of the file as the tooltip shows it, and **Copy relative path** its path in its worktree.\
+    **Reveal in Explorer** shows the Explorer, opens each folder above the file, and gives its row the focus.\
+    The file manager shows only a file of a local engine.\
+    A user instruction, which has no worktree, has only **Copy path**, because the engine resolves an entry only in an open worktree.\
+    A copy that the clipboard refuses shows its error in the status bar.
+17. **Split editor right** (`mod+Shift+D`), **Split editor down**, **Split editor left** and **Split editor up**, in the View menu, the command palette and Hotkeys, and **Split right** in the menu of a tab, open the file, the diff, the preview or the review of the tab in a new pane, in a new group on that side of its group, also for the only tab of a group.\
+    The new pane starts at the cursor, the scroll and the word wrap of the tab, is not pinned and no preview tab, and gets the keyboard focus.\
+    A terminal, a browser page, Welcome and Settings have one tab each: Split moves the tab to the new group when its group has other tabs, and does nothing for the only tab of a group.\
+    The key is not `Ctrl+\`, which a terminal program reads as SIGQUIT.
+18. The panes of a file and its diff show one text: each edit of a pane and **Use disk version** go to the other panes.\
+    The panes share one undo history, as in VS Code: an undo or a redo in a pane undoes or redoes the last edit of the file, whichever pane made it, and the cursor of the pane goes to that edit.\
+    One pane of the file keeps the history, as in the split view of CodeMirror, and the next pane takes it when that pane closes.\
+    Each pane keeps its own cursor, scroll and search.\
+    A new pane of a file with unsaved edits shows them, and no pane takes a new text of the disk while another pane composes text with an input method.\
+    The question before a close counts the panes of a file as one: a pane closes with no question while another pane of its file stays open, and the close of the last panes asks once and saves once.\
+    An open of a file shows its pane in the active group, or else its first pane.\
+    The state of the workspace keeps a pane of a file in each group, with at most one in a group, and a rename in the Explorer gives each pane the new path in its group.
+19. **Focus editor group 1** to **Focus editor group 9** (`Cmd+1` to `Cmd+9` on macOS, `Ctrl+Shift+1` to `Ctrl+Shift+9` on Windows and Linux) show the active tab of a group, in the order of the groups from the top, and from the left in a row.\
+    The content of the tab gets the keyboard focus in the event of the key, as after Next tab, and a group that is not there changes nothing.\
+    **Focus next editor group** and **Focus previous editor group**, in the View menu, go to the first group after the last one, and to the last group before the first one.\
+    Ctrl+1 to Ctrl+9 stay with the programs of the terminals and the pages of the browser tabs, and a terminal gives Ctrl+Shift and a digit to the workbench ([Terminal](../conventions/design.md#terminal)).
+
+`adjacentTab`, `movedIndex`, `placedIndex` and `closingTabs` in `apps/desktop/src/pages/workbench/model/tab-order.ts` have the order, the pins and the batch closes, and `ClosedTabHistory` in `apps/desktop/src/pages/workbench/model/closed-tabs.ts` keeps the closed tabs.\
+`EditorDocumentHub` in `apps/desktop/src/pages/workbench/model/editor-documents.ts` gives the edits of a pane to the other panes of its file, `shareDocument` in `apps/desktop/src/pages/workbench/ui/editor/shared-document.ts` joins an editor to it, and `splitTab`, `focusGroupAt` and `stepGroup` in `apps/desktop/src/pages/workbench/ui/editor-area/tabs.ts` apply the split and the group focus to dockview.\
+`replaceTarget` and `normalizeGroupPreviews` in `apps/desktop/src/pages/workbench/model/preview-tab.ts` have the rules of the preview tabs, and `openFile` and `keepTab` in `apps/desktop/src/pages/workbench/ui/editor-area/tabs.ts` apply them to dockview.\
+`apps/desktop/e2e/preview-tabs.spec.ts` checks the preview tabs, and `apps/desktop/e2e/tab-pins.spec.ts` the pins, the batch closes, Reopen closed tab and the paths of a tab.\
+`apps/desktop/e2e/editor-groups.spec.ts` checks the split, the text of the panes, their close and the group keys.\
+`apps/desktop/e2e/tab-switch.spec.ts` and `apps/desktop/e2e/tab-move.spec.ts` check the keys from a terminal tab and from an editor tab, the drags, and the state of the workspace.\
+`apps/desktop/e2e-app/system-input.test.ts` checks a real drag of the mouse and real keys of the keyboard in the app on Windows, only on a runner of CI.
+
+## Zoom
+
+1. **Zoom in**, **Zoom out** and **Reset zoom** have the keys of the [zoom of a terminal](terminals.md#zoom): `mod+=` and `mod++`, `mod+-`, and `mod+0`, also on the number pad.\
+   The View menu, the palette and Hotkeys have them.
+2. A zoom command zooms the terminal that has the focus when it runs.\
+   With the focus in another place, it zooms the windows, as VS Code does.\
+   The menu bar of Windows and Linux and the palette take the focus, so they zoom the windows; the menu of macOS keeps the focus, so it zooms a terminal that has the focus.
+3. The zoom of the windows has the levels -4 to 5, and each level is 1.2 times the level below it: from 48% to 249%.\
+   The app settings keep the level (`windowZoom`) for each window of the app, and the app core drops a level outside the range when it reads the file.\
+   No request of the engine changes.
+4. The app core sets the zoom of the webview of each workbench window when it keeps a new level, and the zoom of a new window when it builds the window, before its page loads, so that the page does not show at another zoom first.\
+   The pages of the browser tabs keep their own zoom.
+5. The webview has no zoom of its own: `zoomHotkeysEnabled` is false in `tauri.conf.json`.\
+   On Windows, this turns off the zoom keys, Ctrl with the wheel and the pinch of WebView2 (`IsZoomControlEnabled` and `IsPinchZoomEnabled`); on macOS and Linux, Tauri then adds no zoom script, and WKWebView allows no magnification by default.\
+   The window list in `tauri.macos.conf.json` replaces the base list, so it MUST also set `zoomHotkeysEnabled` to false.\
+   The page adds no wheel listener that can cancel the wheel on the whole page, because Chromium then waits for the page before each scroll.\
+   The scroll area of the image viewer has one, which takes Ctrl with the wheel and the pinch to zoom the image ([Design](../conventions/design.md#markdown-preview-and-media-viewer), rule 7).\
+   On Linux, WebKitGTK can scale the visual viewport on a touchpad pinch without sending a wheel event to the page.
+   The GTK widget of each workbench stops only `TouchpadPinch` events before WebKitGTK handles them.
+   Scrolling and the separate webviews of browser tabs keep their normal behavior.
+6. A browser tab gives the app core the area of its page in CSS pixels of the web UI, and the app core multiplies it by the zoom factor of the settings.\
+   A new zoom places the visible pages again.
+7. While the level is not 0, the end of the status bar shows the zoom, such as `120%`, and a press on it resets the zoom.\
+   The status bar keeps its height, so the layout does not move.
+8. `apps/desktop/tests/zoom.test.ts` checks the levels, `apps/desktop/e2e/zoom.spec.ts` checks the zoom of the windows by a key, the menu bar, the palette and the status bar, `apps/desktop/src-tauri/src/settings.rs` checks the range of the level, and `apps/desktop/e2e-app/app.test.ts` checks on Windows and Linux that a key zooms the window and that the next start keeps the zoom.
+
+## Drops from the system
+
+1. The user can drag files and folders from the file manager of the system into a window.\
+   The drop handler of Tauri stays on (`dragDropEnabled`), and `watchFileDrop` in `apps/desktop/src/shared/api/window.ts` gives each drag with its position in CSS pixels.\
+   Tauri calls each position physical, but Wry gives physical client pixels only on Windows.\
+   On macOS and Linux, Wry gives AppKit points and GTK widget coordinates, respectively.\
+   The adapter MUST divide Windows coordinates by the device pixel ratio.\
+   For the other systems, it MUST first remove the display scale from that ratio to keep only the page zoom.
+2. The zone under the pointer (`data-drop-zone`) sets the action of the drop:
+
+   | Zone                              | Action                                                                                                                                                                                                                                                                        |
+   | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | Terminal                          | Pastes the paths in the order of the other pastes, in double quotes on Windows and in single quotes on macOS and Linux, only when a path has a character that the shell reads.                                                                                                |
+   | Row of a worktree, folder or file | Asks one question, and then copies the files and folders into the folder of the row, or into the folder of the file.                                                                                                                                                          |
+   | The rest of the Explorer          | Adds each dropped folder to the workspace, or opens the first one when the window shows no workspace. A file does nothing.                                                                                                                                                    |
+   | Editor area                       | Opens each file of an open worktree in the group under the pointer. A file in no open worktree shows a notice with **Add folder**, which adds its folder to the workspace. A folder opens in the window, as **Open folder…** does, and the workspace backup keeps the drafts. |
+
+3. While the drag moves, the zone shows a highlight with the name of the action: a border on a zone, or a ring on a row.\
+   The highlight is over the layout and never moves it ([Shell](../conventions/design.md#shell)).
+4. A window of a remote engine takes no drop, because the dropped paths are paths of this computer: a drop shows the notice `Local files cannot be dropped into a remote engine.` in the status bar.
+5. The app core copies with `import_dropped_entries` only into a folder that the local engine resolves in an open worktree (`resolveEntry`), and `inspect_dropped_paths` gives the real path and the kind of each dropped path.\
+   It checks the whole tree of each dropped path first, and copies nothing when a name exists in the folder, also in another letter case on Windows and macOS, when a folder would go into itself, or when the tree has a link, a special file such as a FIFO, or an entry named `.git` in any letter case.\
+   A drop copies at most 100,000 entries, at most 64 folders deep.\
+   Each folder and file of the copy comes through a handle of the target folder (`cap_std::fs::Dir`), so no path of it is read again between the check and the copy, and nothing replaces an entry.
+
+`planDrop` and `formatDroppedPaths` in `apps/desktop/src/pages/workbench/model/os-drop.ts` have the rules, with no access to the system, and `FileDrop` in `apps/desktop/src/pages/workbench/ui/file-drop/file-drop.tsx` applies them.\
+`apps/desktop/e2e/os-drop.spec.ts` checks the zones with the drags of the stories, and the tests of `apps/desktop/src-tauri/src/dropped.rs` check the copy.\
+`apps/desktop/e2e-app/system-input.test.ts` drags a file from another program onto a row of the Explorer in the app on Windows, only on a runner of CI (`file-drag.ps1`), so a real drop checks the position in CSS pixels.\
+Known limit: CI does not check a real drag of the system on macOS and Linux.
 
 ## Command palette
 
@@ -119,29 +404,40 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
 1. The window has a menu bar with the commands of the window: on macOS, the menu bar of the system; on Windows and Linux, a menu bar at the start of the title bar, as the custom title bar of VS Code has.
 2. The menus and their items:
 
-   | Menu      | Items                                                                                                                                                                                                                                                                                                                                                          |
-   | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-   | vvorkflow | macOS only: About vvorkflow, Settings (`mod+,`), Check for updates, Services, Hide vvorkflow, Hide others, Show all, Quit vvorkflow                                                                                                                                                                                                                            |
-   | File      | New window (`mod+Shift+N`), New project… (`mod+N`), Quick Open (`mod+P`), Open folder… (`mod+O`), Open workspace…, Add project to workspace…, New terminal (`mod+Shift+T`), New browser tab, Open in external terminal, Save (`mod+S`), Close tab (`mod+W`), and Close window (`Cmd+Shift+W`) on macOS; on Windows and Linux, also Settings (`mod+,`) and Exit |
-   | Edit      | Undo, Redo, Cut, Copy, Paste, Select all, Find (`mod+F`)                                                                                                                                                                                                                                                                                                       |
-   | View      | Command palette (`mod+Shift+P`), Show Explorer (`mod+Shift+E`), Show Search (`mod+Shift+F`), Show Source Control (`Ctrl+Shift+G`), Show Agents, Show Pager, Toggle side bar (`mod+B`), Toggle Markdown preview (`Ctrl+Shift+V`), Open Markdown preview to the side, Change language mode, Engine settings, and Full screen on macOS                            |
-   | Window    | macOS only: Minimize, Zoom, Close window                                                                                                                                                                                                                                                                                                                       |
-   | Help      | Windows and Linux only: Check for updates                                                                                                                                                                                                                                                                                                                      |
+   | Menu      | Items                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+   | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | vvorkflow | macOS only: About vvorkflow, Settings (`mod+,`), Check for updates, Services, Hide vvorkflow, Hide others, Show all, Quit vvorkflow                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+   | File      | New window (`mod+Shift+N`), New project… (`mod+N`), Quick Open (`mod+P`), Open folder… (`mod+O`), Open workspace…, Open Recent, Add project to workspace…, New terminal (`mod+Shift+T`), New browser tab, Open in external terminal, Save (`mod+S`), Close tab (`mod+W`), Reopen closed tab (`mod+Shift+Y`), and Close window (`Cmd+Shift+W`) on macOS; on Windows and Linux, also Settings (`mod+,`) and Exit                                                                                                                                                                                                                                    |
+   | Edit      | Undo, Redo, Cut, Copy, Paste, Select all, Clear terminal, Find (`mod+F`; in a terminal tab, the [find of the terminal](terminals.md#find)), Replace (`Ctrl+H`; `Option+Cmd+F` on macOS), Replace in files (`mod+Shift+H`)                                                                                                                                                                                                                                                                                                                                                                                                                         |
+   | View      | Command palette (`mod+Shift+P`), Show Explorer (`mod+Shift+E`), Show Workspaces, Show Search (`mod+Shift+F`), Show Source Control (`Ctrl+Shift+G`), Show Agents, Show Pager, Toggle side bar (`mod+B`), Toggle Markdown preview (`Ctrl+Shift+V`), Open Markdown preview to the side, Change language mode, Toggle word wrap (`Alt+Z`), Go back (`Ctrl+Alt+B`), Go forward (`Ctrl+Alt+F`), Split editor right (`mod+Shift+D`), Split editor down, Split editor left, Split editor up, Focus next editor group, Focus previous editor group, Zoom in (`mod+=`), Zoom out (`mod+-`), Reset zoom (`mod+0`), Engine settings, and Full screen on macOS |
+   | Window    | macOS only: Minimize, Zoom, Close window                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+   | Help      | Windows and Linux only: Check for updates, and after a separator, About vvorkflow                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 
 3. One list of the web UI defines the menus.\
-   Each item names a command of the window, which the command palette also runs, or an edit action of the system.\
+   An item can be a command, an edit action, a system item, a separator, or a submenu.\
    An item whose command the window cannot do now is disabled, not hidden, so that each menu keeps its place for each item.
 4. On macOS, the web UI gives the app core the menus, with the name, the shortcut, and the state of each item, again after each change, and the app core builds the menu of the system from them.\
    The shortcut of an item is its key equivalent, so the menu takes the key, and the app core sends the web UI the id of the command; Save, Close tab, and Find then act on the active tab, as their keys did.\
    The edit items are the items of the system, which act on the element of the focus in the webview.
 5. On Windows and Linux, the menu bar follows the menubar pattern of the WAI-ARIA Authoring Practices: `F10`, or `Alt` pressed and released alone, gives it the focus, the arrow keys move in it, and Escape gives the focus back.\
+   `Alt` with another key is not `Alt` alone, also when a command takes the other key, such as `Alt+Z` in the editor.\
    In an open menu, `F10` and `Alt` close the menu and give the focus back to the element where the menu opened, as in the menus of Windows and GTK.\
    They do not give the focus to the menu bar.\
+   In **Open Recent**, Escape closes the submenu first, then File, then the menu bar.\
    In the menu bar with no open menu, `F10` and `Alt` leave the menu bar and give the focus back to the element that had it before.\
    On macOS, they do nothing in a menu, and `F6` does nothing in an open menu on each system.\
    A terminal and a modal dialog keep `F10` and `Alt`, by the rule of the window keys in "Keyboard".\
    The shortcuts stay with the web UI, and the menus show them.\
-   The edit items act on the element of the focus: Paste reads the clipboard through the Clipboard API, which the app core allows only for the webview `main`.
+   The edit items act on the element of the focus: Paste reads the clipboard through the Clipboard API, which the app core allows only for the webview `main`.\
+   A terminal gets the text as a paste event, so that it applies the rules of its [paste](terminals.md#paste-warnings).
+6. **About vvorkflow** opens a modal dialog with the version of the app, and `debug build` for a build without optimizations, the release and the protocol of the engine of the window, or **Not connected**, the name, the version and the architecture of the system, the web view and its version (WebView2 on Windows, WebKitGTK on Linux), and the license with its copyright line.\
+   The app core reads these facts on the computer, with no network.\
+   **Copy** copies them as plain text for a bug report, and **OK** or Escape closes the dialog.\
+   **Copy** MUST start the clipboard write in the handler for the press because WebKit can refuse a later write.\
+   When the dialog closes, it MUST discard the result of each pending copy, even if the copy ends after the dialog opens again.\
+   A copy that the clipboard refuses shows its error, and never the mark of an earlier copy.\
+   The dialog opens with its facts, so that it never changes its size, and gives the focus back to the element that had it before the menu or the command palette.\
+   On macOS, the app menu keeps the About panel of the system, and **About vvorkflow** in the command palette opens this dialog, which adds the engine and **Copy**.
 
 ## Agents
 
@@ -159,12 +455,28 @@ A project file cannot change these commands.
 For each detected agent with its default command, the view also calls `agent.usage` on the active engine.\
 The engine resolves the built-in provider name again and uses its own working directory.\
 Direct peers MUST have the terminal grant.\
-Each provider shares one request across concurrent reads, with a ten-second deadline.\
-A failed read keeps the previous in-memory result and marks it stale.\
-The window keeps each report in memory by engine and agent after the user leaves **Agents**.\
-The client marks the report stale at the first reset or after 15 minutes.\
-Returning to the view or the window refreshes expired reports.\
-The user can refresh all reports at any time.
+The engine keeps one report per agent in memory for the life of its process.\
+Windows and Android clients on the same engine share this report.\
+A new window or an app restart can use it as long as the engine still runs.\
+The engine MUST read Codex and Antigravity again on the first request after a limit resets or after 15 minutes, whichever comes first.\
+A missing timestamp or a stale report also requires another read.\
+Concurrent requests share one provider read with a ten-second deadline.\
+A failed read keeps the last report and marks it stale.\
+Repeated failures MUST NOT send the same change again.
+
+A request MAY set `refresh` to `true` to read a provider before the report expires.\
+The default is `false`.\
+**Refresh** in **Agents** requests fresh reports for active Codex and Antigravity rows.\
+Claude Code supplies reports through its status line and ignores this flag.\
+The client uses the time of the report to show its age and to request a report again when the view opens after expiry.
+
+After a connection reads an agent, `agent.usageChanged` tells it when that report changes.\
+The event carries only the agent name.\
+The engine waits for outstanding reads of that agent on that connection before comparing versions.\
+It sends no event for a version that the connection already received.\
+One event covers all changes until the next read.\
+An active view reads the report again on the event.\
+A closed view waits until it opens again.
 
 - Codex reads [account limits](https://developers.openai.com/codex/app-server/) and optional lifetime tokens from a short-lived app server over standard input and output.\
   The app server MUST run with plugins disabled so that a usage check cannot update a marketplace or replace a cached plugin.\
@@ -176,9 +488,7 @@ The user can refresh all reports at any time.
   This adapter also works with a custom start command because the engine only reads the report.\
   The most recent report with limits supplies the balance and session totals.\
   Until the first such report, the view can show the latest session totals alone.\
-  Later reports without limits MUST NOT erase a balance or change its timestamp.\
-  An `agent.usageChanged` event refreshes the cached Claude report even when the user has closed the view.\
-  The stream carries only the agent name.
+  Later reports without limits MUST NOT erase a balance or change its timestamp.
 
 The view MUST distinguish missing data from zero.\
 It MUST NOT poll, start a model turn, read a provider credential file or run user-configured commands to get usage.\
@@ -223,7 +533,8 @@ On Windows, the command starts the server from Windows PowerShell without a pipe
 It adds `statusLine` only when the field is absent and records the command and whether it created the file.\
 Removal MUST restore the previous state only if the record and the field still match.\
 Other edits MUST survive removal.\
-If a status line already exists, the app shows the command with `--passthrough` and leaves the file unchanged.\
+If a status line already exists, the app leaves the file unchanged.\
+It shows a read-only prompt for `/statusline` of Claude Code with **Copy prompt**: the prompt asks Claude Code to keep that status line and to pipe its input through the command with `--passthrough` first, which the prompt has as the engine gives it.\
 The command displays the model, context and available limits outside the IDE as well.\
 Only an authenticated workspace terminal can send a report to the local engine.
 
@@ -235,7 +546,7 @@ It MUST NOT start this check with the user's plugin cache or marketplace sources
 The desktop removes the temporary folder when Codex and its child processes release it.\
 The desktop returns only a status to the webview.\
 It checks the default user configuration, which cannot confirm overrides in a specific running session.\
-The approval notice stays until Codex reports all six expected events exactly once with enabled and trusted hooks.\
+The approval notice stays until Codex reports all seven expected events exactly once with enabled and trusted hooks.\
 A hook that Codex reports as modified needs a new approval in `/hooks`.\
 Check again when the window gets focus or the user opens **Settings** or **Plugins**.\
 The app MUST NOT start Codex on a timer to check the hooks.\
@@ -270,11 +581,53 @@ A path in a different form for the same folder, such as `\\?\C:\...` on Windows,
 The Claude Code CLI disables the previous user registration and installs from the local folder.\
 Codex switches the registration in one configuration file write and retains other plugins, cached versions and hook approvals.\
 The Antigravity CLI disables `vvorkflow-mail` before it installs Pager from the local folder.\
-The user MUST review and approve the six `vpager` hooks in Codex `/hooks` after the switch from `vvorkflow-mail`.\
+The user MUST review and approve the seven `vpager` hooks in Codex `/hooks` after the switch from `vvorkflow-mail`.\
 An older or newer installed version can switch to the IDE version with the same command.\
 The app MUST NOT approve hooks or accept an installation source from a project.\
 While the view is open it checks for a change for up to 30 seconds.\
 Closing the terminal or selecting **Refresh** also updates the inventory.
+
+### IDE actions of agents
+
+An agent uses a few IDE actions through `vv ide`, on the local mail endpoint of its engine only (`crates/vvorkflow-server/src/ide/commands.rs`).\
+A peer engine and a remote client never reach them.
+
+1. The caller MUST be one verified terminal: the terminal that its registration captured, which the processes of the command also name.
+2. A command reaches only the workspace of the caller and its open worktrees: the open folders that are its projects or in them, and the open worktrees of the repository of an open project.
+3. `vv ide terminals` lists the terminals of the workspace, also those of an earlier engine during a handover, with `launchedBy`, `profile`, `model`, `effort` and `depth`.
+4. `vv ide agents` lists the agents of the workspace, and the profiles, models, efforts and defaults that the launch policy allows the caller.
+5. `vv ide open <path> [--line N] [--col N] [--diff]` reads the path forms of terminal links ([Links](terminals.md)): absolute and relative paths, file URLs, and a line and a column after the path.\
+   It refuses a path outside the open worktrees, Git data, the private folder `.vvorkflow`, a link out of a worktree, a folder, a file that is not UTF-8 text, and `--diff` outside Git.\
+   It sends `ide.open` to the workbenches that watch the workspace, which open the file or its diff in a background tab (rule 9), and returns `opened`, `worktree`, `path`, `diff`, `line`, `column` and `reason`.
+6. `vv ide launch <claude|codex|agy|shell> [--worktree <path>] [--profile <shell>] [--model <id>] [--effort <level>]` starts a terminal as the launch policy allows ([Limits](limits.md#agent-launches)).\
+   `shell` starts the shell profile, the named one or the default one.\
+   An agent runs as one command of that shell, and the shell ends with it: a login shell with `-l -c 'exec …'` on macOS, `-c 'exec …'` on Linux, and on Windows `cmd /d /s /c` with the command in a variable that `cmd.exe` expands once, or `pwsh -NoLogo -Command`.\
+   The command is the program and the arguments that the owner set for the local engine in **Settings > Agents**, or the program that the engine finds, and then the model and the effort, always in quotes: Claude Code and Antigravity `--model` and `--effort`, and Codex `-m` and `-c model_reasoning_effort=<level>`.\
+   The quotes are those of the harness command of the web UI; a control character, or for `cmd.exe` a `"`, `%` or `!` in the program path, refuses the launch.\
+   A program can refuse a flag twice, as Codex refuses a second `-m`, so the launch never sets a model or an effort that the arguments of the owner set: `--model`, `-m`, `--effort`, their `--flag=value` forms, and the Codex settings `model` and `model_reasoning_effort` after `-c` or `--config`.\
+   Such a launch fails before any start, with a reason that names the flag and **Settings > Agents**.\
+   For the same reason, the engine refuses a policy that is on and approves such a profile with models or efforts ([Protocol](protocol.md#ide-actions-of-agents), rule 1).\
+   The launch never types into a terminal, and the terminal closes when the agent exits, which frees its place.
+7. A launched agent gets the private `vv` and `VVORKFLOW_CLI` as each workspace terminal does, so its startup hook registers it, and `MailRun.launchedBy` names the agent that launched it.\
+   It never gets the session variables of an agent that started the engine or `CLAUDE_CODE_EFFORT_LEVEL`, and Codex gets `KITTY_WINDOW_ID=0`.\
+   The ledger of the agent that launched it keeps a `launch` record.
+8. `agent.catalog` reads the models and the efforts of the programs in the background with no window, each at most 10 seconds, the three at once ([Protocol](protocol.md#ide-actions-of-agents)).\
+   Codex answers `model/list` of its app server with its plugins off, at most 10 pages and 256 models, without the hidden ones.\
+   Antigravity answers `agy models` and the choices of `--effort` in `agy --help`, which prints its help on its errors: a help takes its errors, at most 64 KiB, when only they have the option.\
+   Claude Code answers the choices of `--effort` in `claude --help`, and the catalog adds the model aliases of its documentation with the source `aliases`.\
+   The choices are in the line of the option or in the more indented lines after it, up to the next option: `(a, b)`, `(a|b)`, `{a,b}`, and `possible values:`, `choices:` or `one of:` before them.\
+   Only a refresh reads a program first; later, a read of the catalog reads a program again when its `--version` changed, which it checks at most once a minute.
+9. Each workbench window sends `ide.watch` for the workspace that it shows on its own connection, and again after a reconnection or an engine handover ([Protocol](protocol.md#ide-actions-of-agents)).\
+   A window that shows no workspace, such as the Welcome tab alone, watches none: when it leaves a workspace, it sends `ide.watch` without a workspace, so that `vv ide open` answers that no workbench shows it.\
+   An engine that refuses the watch leaves the window with no IDE events and no error.
+10. `ide.open` opens the file, or its diff, in a new tab behind the active tab of the active group, at the line and the column.\
+    It never changes the active tab, never moves the keyboard focus, and never raises or focuses the window.\
+    An open tab of the file keeps its place, and its editor shows the line and the column when the tab shows next.
+11. `session.created` with `launched` adds the session to the terminals of the window, which open its tab behind the active tab, with the profile as its title until the program sets one ([Terminals of a workspace](workspaces.md#terminals-of-a-workspace)).\
+    The tab of a launched session comes to the front only when the user shows it.
+12. Each of rules 10 and 11 shows an information notice in the status bar, such as `codex opened src/main.rs` or `claude started a terminal`, with Show, which brings the tab to the front with the keyboard focus.\
+    The notice goes when its tab becomes the active tab or closes, or when the workspace changes; it never moves the layout ([Shell](../conventions/design.md#shell), rule 8).\
+    `apps/desktop/e2e/agent-actions.spec.ts` checks these rules on the workbench, and the `app` jobs of CI check them with a real agent terminal.
 
 ## Pager view
 
@@ -288,6 +641,8 @@ Closing the terminal or selecting **Refresh** also updates the inventory.
    Selecting an agent shows its ledger. With a selected room, the view filters the room log by the agent.\
    When the selected ledger or room log has changes that the engine could not save, **Messages** starts with their count, such as "2 records were not saved".\
    Selecting a room or an agent again clears the selection. Without a selection, **Messages** shows a hint.\
+   The row of an agent in a terminal that an agent launched names that agent, and the profile, the model and the effort of the launch (`MailRun.launch`).\
+   In the ledger of the agent that launched it, the `launch` record opens the profile, the model, the effort, the folder, the terminal and the new agent in a popover.\
    **Show older** reads the next page, only on an action of the user.\
    A message opens a modal dialog with its full body and the delivery and the acknowledgment of each recipient.\
    **Clear history** asks for a confirmation in a modal dialog, which names the scope and the engine, and then calls `mail.clear` for the room, the agent or the whole history that it named.\
@@ -336,6 +691,15 @@ Closing the terminal or selecting **Refresh** also updates the inventory.
    | Setting                             | Layers                  | Default                                                                           |
    | ----------------------------------- | ----------------------- | --------------------------------------------------------------------------------- |
    | Color theme: System, Light, or Dark | App                     | System                                                                            |
+   | Preview tabs ([Tabs](#tabs))        | App                     | On                                                                                |
+   | Editor and terminal font families   | App                     | The monospace font of the app                                                     |
+   | Editor and terminal font sizes      | App                     | 13 pixels each                                                                    |
+   | Editor and terminal line heights    | App                     | 1.5385 and 1.2 times the font size, respectively                                  |
+   | Word wrap                           | App, workspace, project | Off                                                                               |
+   | Tab size                            | App, workspace, project | Detect the indentation of the file                                                |
+   | Show whitespace                     | App, workspace, project | None                                                                              |
+   | Terminal scrollback                 | App                     | 5000 lines                                                                        |
+   | Terminal cursor style               | App                     | A steady block                                                                    |
    | File associations                   | App                     | Built-in language detection                                                       |
    | Stop the local engine when idle     | App                     | Off                                                                               |
    | Screen reader mode of the terminals | App                     | Off                                                                               |
@@ -343,15 +707,40 @@ Closing the terminal or selecting **Refresh** also updates the inventory.
    | External terminal                   | App                     | The default app of the operating system ([External terminal](#external-terminal)) |
    | Git worktrees                       | App                     | `.worktrees` in the projects root, with no saved approvals                        |
    | Hotkeys                             | App                     | Built-in shortcuts for the platform                                               |
+   | Window zoom ([Zoom](#zoom))         | App                     | 100%, which the zoom commands change; the tab has no control for it               |
 
    A change applies at once, and stays after a new start.
+   **Toggle word wrap** (`Alt+Z`) sets the word wrap of the editors of one tab, both sides of a diff included, in the place of the setting, until the tab closes; the workspace does not keep it.
+   The editor can mark the whitespace in the selection, the trailing whitespace or all spaces and tabs.
+   A tab width of 1 to 8 columns keeps the choice of tabs or spaces of the file.
+   A running terminal keeps its session when its appearance changes.
+   A smaller scrollback limit can discard older lines.
 
 7. Unless the user selects a profile when opening a terminal, the app checks the project of the folder, the current workspace, and the app in that order.\
    The terminal uses the first profile that the engine has, or the default profile of the engine if none is available.
 8. **Hotkeys** lists each command that accepts a user shortcut.\
    The search above the table filters the rows by command name or key combination.\
    The user can change or reset a hotkey in its row.\
+   The user can give a command Ctrl or Command with a letter, a digit or the comma, and a command of the editor also Alt alone with one of them.\
+   The key that the user gives a command takes the place of each key of the command in the table.\
    The app MUST check for conflicts with all commands, including those that the search hides.
+9. **Agent launches** in **Settings > Agents** shows the launch policy of the engine of the window ([Limits](limits.md#agent-launches)), which only the engine keeps: the switch of the policy, off by default, and the launched terminals at once, 1 to 4, 2 by default.\
+   Each profile has a switch that approves it: Claude Code, Codex, Antigravity and Shell.\
+   An agent profile also has its models and its efforts, each with a default, which is **CLI default** when the profile sets none; Shell has none of them.\
+   **Add model** picks from the catalog of the program (`agent.catalog`): each model with its label and its ID, the default model of the program marked, and without the models that the profile has.\
+   **Add effort** picks from the efforts of the program and of its models.\
+   A field also takes a model ID or an effort by hand.\
+   **Refresh models** reads the programs again, and shows the time of the last good read.\
+   When the last read of a program failed, its profile shows a warning icon with the error in a tooltip, and its last good choices stay.\
+   A model or an effort of a profile that the last read of its program did not list has the mark **Not listed by CLI**: an icon with a tooltip and the text for assistive technology.\
+   The mark of a model needs a read that the program answered with its models (`source` `cli`) and that is not stale, so the model aliases of Claude Code never have it.\
+   The mark of an effort needs a read that is not stale and that listed efforts: those of the program, and for Codex those of its models, which the program gives also when the models are aliases.\
+   Removing the model or the effort that is the default of its list also sets the default back to **CLI default**, in the same save.\
+   Each change goes to the engine at once with `agent.setLaunchPolicy`, and the controls show the policy of its answer.\
+   A remote engine can answer an older change after a newer one, so only the answer of the last change MUST show.\
+   The changes, the refusals and the failures of one engine MUST NOT show for another engine after the window moves to it.\
+   The engine is the only check: the app shows each problem of the answer as an error icon at its field, and keeps a refused entry in its field; a problem never moves the layout.\
+   A change of the policy or of the catalog on another connection shows at once (`agent.launchPolicyChanged`, `agent.catalogChanged`).
 
 Status: the app settings are done (M7), and the workspace and the project layers (M9), in `apps/desktop/src/pages/workbench/api/settings-layers.ts`.\
 The workspace layer has a control only for a workspace file; a workspace of one project has no workspace settings.\

@@ -1,0 +1,378 @@
+import { Terminal } from '@xterm/headless'
+import { describe, expect, it } from 'vitest'
+import {
+  fileUrlTarget,
+  findFileLinks,
+  findWebLinks,
+  lineAt,
+  reportedFolder,
+  webLinkAt,
+} from '../src/shared/ui/terminal-links'
+
+// The file references that a program prints in a terminal, as Claude Code
+// and Codex print them (docs/architecture/terminals.md, "Links").
+const found = (text: string) =>
+  findFileLinks(text).map(({ text: link, target }) => [link, target])
+
+describe('file links in terminal output', () => {
+  it.each([
+    // Windows, absolute, with both separators.
+    [
+      'error at C:\\repo\\src\\main.rs:12:5',
+      'C:\\repo\\src\\main.rs:12:5',
+      { path: 'C:\\repo\\src\\main.rs', line: 12, column: 5 },
+    ],
+    [
+      'open C:/repo/src/main.rs:12',
+      'C:/repo/src/main.rs:12',
+      { path: 'C:/repo/src/main.rs', line: 12 },
+    ],
+    [
+      '\\\\server\\share\\notes.md',
+      '\\\\server\\share\\notes.md',
+      { path: '\\\\server\\share\\notes.md' },
+    ],
+    // Unix, absolute.
+    [
+      '/home/me/repo/src/lib.rs:7:1 warning',
+      '/home/me/repo/src/lib.rs:7:1',
+      { path: '/home/me/repo/src/lib.rs', line: 7, column: 1 },
+    ],
+    // Relative to the current folder, with either separator.
+    [
+      '● Update(src/app/page.tsx)',
+      'src/app/page.tsx',
+      { path: 'src/app/page.tsx' },
+    ],
+    [
+      'see src/app/page.tsx:42.',
+      'src/app/page.tsx:42',
+      { path: 'src/app/page.tsx', line: 42 },
+    ],
+    ['./build.rs:3', './build.rs:3', { path: './build.rs', line: 3 }],
+    [
+      '../shared/ui/button.tsx:10:2',
+      '../shared/ui/button.tsx:10:2',
+      { path: '../shared/ui/button.tsx', line: 10, column: 2 },
+    ],
+    [
+      'crates\\engine\\src\\lib.rs:9',
+      'crates\\engine\\src\\lib.rs:9',
+      { path: 'crates\\engine\\src\\lib.rs', line: 9 },
+    ],
+    // A compiler form with a line and a column in parentheses.
+    [
+      'src/index.ts(14,3): error TS2322',
+      'src/index.ts(14,3)',
+      { path: 'src/index.ts', line: 14, column: 3 },
+    ],
+    // A bare file name only with a line.
+    ['README.md:12', 'README.md:12', { path: 'README.md', line: 12 }],
+    // A file URL in the text.
+    [
+      '(file:///C:/repo/a%20b.md)',
+      'file:///C:/repo/a%20b.md',
+      { path: 'C:/repo/a b.md' },
+    ],
+  ])('finds %j', (text, link, target) => {
+    expect(found(text)).toEqual([[link, target]])
+  })
+
+  it('finds each reference of a line at its place', () => {
+    const line = 'src/a.ts:1 and /tmp/b.rs:2:3'
+    expect(
+      findFileLinks(line).map(({ start, end }) => line.slice(start, end)),
+    ).toEqual(['src/a.ts:1', '/tmp/b.rs:2:3'])
+  })
+
+  // The engine checks each reference before it is a link, so a word with a
+  // slash that names no file is never a link. These are never references.
+  it.each([
+    'https://example.com/a/b.html',
+    'http://localhost:3000/docs/x',
+    'ratio 3/4 of 1/2',
+    'README.md',
+    'a version 1.2.3',
+    'C:',
+    'and//or',
+    // A path in a web address is a part of the address.
+    'https://example.com/?p=src/app.ts:12',
+    'see https://example.com/view?file=C:/repo/a.rs:3 now',
+    'https://example.com/?u=file:///etc/hosts',
+  ])('finds no file in %j', (text) => {
+    expect(found(text)).toEqual([])
+  })
+
+  it('finds a file after a web address on the same line', () => {
+    expect(found('https://example.com/docs and src/app.ts:3')).toEqual([
+      ['src/app.ts:3', { path: 'src/app.ts', line: 3 }],
+    ])
+  })
+})
+
+// The web addresses in plain text, as Windows Terminal, GNOME Terminal and
+// Terminal.app find them (docs/architecture/terminals.md, "Links").
+const web = (text: string) =>
+  findWebLinks(text).map(({ text: link, url }) => [link, url])
+
+describe('web links in terminal output', () => {
+  it.each([
+    ['https://vitest.dev/', 'https://vitest.dev/', 'https://vitest.dev/'],
+    // A host without a path opens its root.
+    [
+      'open http://localhost:3000',
+      'http://localhost:3000',
+      'http://localhost:3000/',
+    ],
+    ['HTTPS://Example.COM/A', 'HTTPS://Example.COM/A', 'https://example.com/A'],
+    // A sentence ends after the address.
+    [
+      'See https://example.com/docs.',
+      'https://example.com/docs',
+      'https://example.com/docs',
+    ],
+    [
+      'at https://example.com/a?b=1, then',
+      'https://example.com/a?b=1',
+      'https://example.com/a?b=1',
+    ],
+    [
+      'Really https://example.com/!?',
+      'https://example.com/',
+      'https://example.com/',
+    ],
+    // Quotes, brackets and Markdown enclose it.
+    [
+      '(https://example.com/x).',
+      'https://example.com/x',
+      'https://example.com/x',
+    ],
+    [
+      '[https://example.com/x]',
+      'https://example.com/x',
+      'https://example.com/x',
+    ],
+    [
+      '{https://example.com/x}',
+      'https://example.com/x',
+      'https://example.com/x',
+    ],
+    [
+      "'https://example.com/x'",
+      'https://example.com/x',
+      'https://example.com/x',
+    ],
+    [
+      '"https://example.com/x"',
+      'https://example.com/x',
+      'https://example.com/x',
+    ],
+    [
+      '<https://example.com/x>',
+      'https://example.com/x',
+      'https://example.com/x',
+    ],
+    [
+      '`https://example.com/x`',
+      'https://example.com/x',
+      'https://example.com/x',
+    ],
+    [
+      '[docs](https://example.com/x)',
+      'https://example.com/x',
+      'https://example.com/x',
+    ],
+    [
+      'url=https://example.com/x',
+      'https://example.com/x',
+      'https://example.com/x',
+    ],
+    // A bracket of the address stays.
+    [
+      'https://en.wikipedia.org/wiki/Rust_(programming_language)',
+      'https://en.wikipedia.org/wiki/Rust_(programming_language)',
+      'https://en.wikipedia.org/wiki/Rust_(programming_language)',
+    ],
+    [
+      '(see https://en.wikipedia.org/wiki/Rust_(programming_language)).',
+      'https://en.wikipedia.org/wiki/Rust_(programming_language)',
+      'https://en.wikipedia.org/wiki/Rust_(programming_language)',
+    ],
+    [
+      'http://[::1]:8080/path',
+      'http://[::1]:8080/path',
+      'http://[::1]:8080/path',
+    ],
+    [
+      "https://example.com/it's",
+      "https://example.com/it's",
+      "https://example.com/it's",
+    ],
+    // The URL encodes the characters that a URL cannot hold.
+    [
+      'https://ko.wikipedia.org/wiki/한국어',
+      'https://ko.wikipedia.org/wiki/한국어',
+      'https://ko.wikipedia.org/wiki/%ED%95%9C%EA%B5%AD%EC%96%B4',
+    ],
+  ])('finds %j', (text, link, url) => {
+    expect(web(text)).toEqual([[link, url]])
+  })
+
+  it('finds each address of a line at its place', () => {
+    const line = 'a https://a.example/x and (http://b.example/y).'
+    expect(
+      findWebLinks(line).map(({ start, end }) => line.slice(start, end)),
+    ).toEqual(['https://a.example/x', 'http://b.example/y'])
+  })
+
+  it.each([
+    'myhttp://example.com/',
+    'xhttps://example.com/',
+    'ftp://example.com/file',
+    'file:///etc/hosts',
+    'mailto:me@example.com',
+    'javascript:alert(1)',
+    'www.example.com',
+    'https://',
+    'https://:80/',
+    'https://.',
+  ])('finds no web address in %j', (text) => {
+    expect(web(text)).toEqual([])
+  })
+
+  it('takes linear time on a long line of brackets', () => {
+    const line = `https://example.com/${')'.repeat(200_000)}`
+    expect(web(line)).toEqual([
+      ['https://example.com/', 'https://example.com/'],
+    ])
+  })
+})
+
+describe('the text of a line of the terminal', () => {
+  const write = (terminal: Terminal, data: string) =>
+    new Promise<void>((resolve) => terminal.write(data, resolve))
+
+  it('joins the rows of a wrapped line, without the empty cell that a wide character leaves', async () => {
+    const terminal = new Terminal({ cols: 10, rows: 4, allowProposedApi: true })
+    // The wide character does not fit in the last column, so it goes to the
+    // next row and leaves that column empty.
+    await write(terminal, 'http://a/한국')
+    const { text, cells } = lineAt(terminal, 2)
+    expect(text.trimEnd()).toBe('http://a/한국')
+    expect(cells[9]).toEqual({ x: 1, y: 2, width: 2 })
+    expect(findWebLinks(text)[0]?.url).toBe('http://a/%ED%95%9C%EA%B5%AD')
+    terminal.dispose()
+  })
+
+  it('joins the rows of a line that a wider terminal does not reflow', async () => {
+    const terminal = new Terminal({ cols: 20, rows: 6, allowProposedApi: true })
+    const address = `https://example.com/${'a'.repeat(30)}`
+    // xterm.js does not reflow the line of the cursor, so its rows keep their
+    // width, and empty cells fill the rest of each row.
+    await write(terminal, address)
+    terminal.resize(32, 6)
+    expect(terminal.buffer.active.getLine(1)?.isWrapped).toBe(true)
+    const { text, cells } = lineAt(terminal, 3)
+    expect(text.trimEnd()).toBe(address)
+    expect(cells[20]).toEqual({ x: 1, y: 2, width: 1 })
+    expect(findWebLinks(text).map(({ url }) => url)).toEqual([address])
+    terminal.dispose()
+  })
+
+  it('keeps a space that the program writes at the end of a wrapped row', async () => {
+    const terminal = new Terminal({ cols: 4, rows: 4, allowProposedApi: true })
+    await write(terminal, 'abc de')
+    expect(lineAt(terminal, 1).text.trimEnd()).toBe('abc de')
+    terminal.dispose()
+  })
+  it('finds the web address on each of its cells, on each row of a wrapped line', async () => {
+    const terminal = new Terminal({ cols: 12, rows: 4, allowProposedApi: true })
+    // A wide character takes two cells before the address, which wraps.
+    await write(terminal, '한 see https://a.example/b, then')
+    const url = 'https://a.example/b'
+    // `한` takes columns 1 and 2. The address takes columns 8 to 12 of the
+    // first row, the whole second row, and columns 1 and 2 of the third.
+    expect(webLinkAt(terminal, 1, 1)).toBeUndefined()
+    expect(webLinkAt(terminal, 7, 1)).toBeUndefined()
+    expect(webLinkAt(terminal, 8, 1)).toBe(url)
+    expect(webLinkAt(terminal, 12, 1)).toBe(url)
+    expect(webLinkAt(terminal, 6, 2)).toBe(url)
+    expect(webLinkAt(terminal, 2, 3)).toBe(url)
+    // The comma after the address ends the sentence, not the address.
+    expect(webLinkAt(terminal, 3, 3)).toBeUndefined()
+    expect(webLinkAt(terminal, 1, 4)).toBeUndefined()
+    terminal.dispose()
+    // A wide character of the address covers both of its cells.
+    const wide = new Terminal({ cols: 20, rows: 2, allowProposedApi: true })
+    await write(wide, 'x https://a/한')
+    expect(webLinkAt(wide, 13, 1)).toBe('https://a/%ED%95%9C')
+    expect(webLinkAt(wide, 14, 1)).toBe('https://a/%ED%95%9C')
+    expect(webLinkAt(wide, 15, 1)).toBeUndefined()
+    wide.dispose()
+  })
+})
+
+describe('file URLs of hyperlinks (OSC 8)', () => {
+  it.each([
+    ['file:///C:/repo/src/main.rs', { path: 'C:/repo/src/main.rs' }],
+    ['file:///home/me/repo/a%20b.rs', { path: '/home/me/repo/a b.rs' }],
+    // Codex names the host of the machine on Unix; the program runs on the
+    // engine computer, so the host does not change the path.
+    ['file://build-host/home/me/repo/lib.rs', { path: '/home/me/repo/lib.rs' }],
+    [
+      'file:///home/me/repo/lib.rs:12:4',
+      { path: '/home/me/repo/lib.rs', line: 12, column: 4 },
+    ],
+    [
+      'file:///home/me/repo/lib.rs#L12',
+      { path: '/home/me/repo/lib.rs', line: 12 },
+    ],
+    [
+      'file:///C:/repo/lib.rs#L12C4',
+      { path: 'C:/repo/lib.rs', line: 12, column: 4 },
+    ],
+  ])('reads %s', (uri, target) => {
+    expect(fileUrlTarget(uri)).toEqual(target)
+  })
+
+  it.each([
+    'https://example.com/x',
+    'vscode://file/C:/x',
+    'file:',
+    'not a url',
+  ])('reads no file from %s', (uri) => {
+    expect(fileUrlTarget(uri)).toBeUndefined()
+  })
+})
+
+// The shell reports its folder with OSC 7, as Terminal.app and GNOME
+// Terminal take it, or with OSC 9;9, as Windows Terminal takes it. A folder
+// has no line: its whole path counts, and the root is a folder too.
+describe('the current folder that a shell reports', () => {
+  it.each([
+    ['file://host/code/repo/apps', '/code/repo/apps'],
+    ['file://host/', '/'],
+    ['file:///', '/'],
+    ['file://host/code/repo/apps:12', '/code/repo/apps:12'],
+    ['file://host/code/repo/apps%3A12', '/code/repo/apps:12'],
+    ['file://host/code/%ED%95%9C%20%EA%B8%80', '/code/한 글'],
+    ['file:///C:/Users/me/repo', 'C:/Users/me/repo'],
+  ])('reads OSC 7 %s', (data, folder) => {
+    expect(reportedFolder(7, data)).toBe(folder)
+  })
+
+  it.each([
+    ['9;C:\\Users\\me\\repo', 'C:\\Users\\me\\repo'],
+    ['9;"C:\\Program Files"', 'C:\\Program Files'],
+  ])('reads OSC 9;9 %s', (data, folder) => {
+    expect(reportedFolder(9, data)).toBe(folder)
+  })
+
+  it.each([
+    [7, 'https://example.com/'],
+    [7, 'not a url'],
+    [9, 'a notification'],
+  ] as const)('reads no folder from OSC %i %s', (code, data) => {
+    expect(reportedFolder(code, data)).toBeUndefined()
+  })
+})

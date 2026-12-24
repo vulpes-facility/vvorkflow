@@ -1,5 +1,5 @@
-import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
+import { audit } from './screen-checks.js'
 
 // The engine settings (docs/architecture/peers.md, "Remote access",
 // "Connection manager").
@@ -78,10 +78,7 @@ test('the status bar opens Engine in Settings and reuses the tab after a search'
       document.getAnimations().map((animation) => animation.finished),
     ),
   )
-  const results = await new AxeBuilder({ page })
-    .include('.dv-content-container')
-    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
-    .analyze()
+  const results = await audit(page).include('.dv-content-container').analyze()
   expect(results.violations.map(({ id }) => id)).toEqual([])
 
   await search.fill('appearance')

@@ -1,6 +1,6 @@
-import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { tabToControl } from './keyboard.js'
+import { audit } from './screen-checks.js'
 
 // A text file of the Explorer in a tab of the editor area: the edits, the
 // saves, the conflicts, and the close with unsaved edits
@@ -30,14 +30,21 @@ async function openScratch(page: Page) {
   await page.goto(story)
   const row = page.getByRole('treeitem', { name: /^scratch\.md/ })
   await row.focus()
-  await page.keyboard.press('Enter')
+  await page.keyboard.press('Meta+ArrowDown')
   const editor = page.getByRole('textbox', { name: 'scratch.md' })
   await expect(editor).toContainText('# Job queue')
   return editor
 }
 
-const tab = (page: Page) =>
-  page.getByRole('tab', { name: 'scratch.md', exact: true })
+/**
+ * The tab of a file. A click or Meta+ArrowDown in the Explorer opens a preview tab,
+ * whose name ends with `, preview` until it keeps open (preview-tabs.spec.ts).
+ */
+const fileTab = (page: Page, name: string) =>
+  page.getByRole('tab', {
+    name: new RegExp(`^${name.replaceAll('.', '\\.')}(, preview)?$`),
+  })
+const tab = (page: Page) => fileTab(page, 'scratch.md')
 const disk = (page: Page) =>
   page.evaluate(
     async (worktree) =>
@@ -45,14 +52,15 @@ const disk = (page: Page) =>
     worktree,
   )
 
-for (const action of ['click', 'dblclick', 'Enter'] as const) {
+for (const action of ['click', 'dblclick', 'Meta+ArrowDown'] as const) {
   test(`Explorer ${action} focuses the editor of a new, active or background tab`, async ({
     page,
   }) => {
     await page.goto(story)
     const row = page.getByRole('treeitem', { name: /^scratch\.md/ })
     const editor = page.getByRole('textbox', { name: 'scratch.md' })
-    const open = () => (action === 'Enter' ? row.press('Enter') : row[action]())
+    const open = () =>
+      action === 'Meta+ArrowDown' ? row.press('Meta+ArrowDown') : row[action]()
 
     await open()
     await expect(editor).toBeFocused()
@@ -140,7 +148,7 @@ test('a file opens from the Explorer, and mod+S saves its edits', async ({
   page,
 }) => {
   const editor = await openScratch(page)
-  await expect(tab(page)).toHaveAccessibleName('scratch.md')
+  await expect(tab(page)).toHaveAccessibleName('scratch.md, preview')
 
   await expect(editor).toBeFocused()
   await page.keyboard.press('Control+Home')
@@ -152,7 +160,7 @@ test('a file opens from the Explorer, and mod+S saves its edits', async ({
 
   // The same file opens in the same tab.
   await page.getByRole('treeitem', { name: /^scratch\.md/ }).focus()
-  await page.keyboard.press('Enter')
+  await page.keyboard.press('Meta+ArrowDown')
   await expect(page.getByRole('tab', { name: /^scratch\.md/ })).toHaveCount(1)
 })
 
@@ -171,7 +179,7 @@ test('a late read leaves focus where the user moved it', async ({ page }) => {
       return read(...args)
     }
   })
-  await row.press('Enter')
+  await row.press('Meta+ArrowDown')
   await expect(tab(page)).toBeVisible()
   await expect(row).not.toBeFocused()
   await row.focus()
@@ -198,10 +206,7 @@ test('a close with unsaved edits asks first, and keeps or drops them', async ({
       document.getAnimations().map((animation) => animation.finished),
     ),
   )
-  const results = await new AxeBuilder({ page })
-    .include('[role="dialog"]')
-    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
-    .analyze()
+  const results = await audit(page).include('[role="dialog"]').analyze()
   expect(results.violations.map(({ id }) => id)).toEqual([])
   await page.screenshot({
     path: `screens/${testInfo.project.name}/unsaved-dialog.png`,
@@ -234,7 +239,7 @@ test('a close with unsaved edits asks first, and keeps or drops them', async ({
 
 async function openScratchAgain(page: Page) {
   await page.getByRole('treeitem', { name: /^scratch\.md/ }).focus()
-  await page.keyboard.press('Enter')
+  await page.keyboard.press('Meta+ArrowDown')
   const editor = page.getByRole('textbox', { name: 'scratch.md' })
   await editor.press('Control+Home')
 }
@@ -257,7 +262,7 @@ test('the question before a close lists two unsaved files of the same name', asy
   const focused = page.locator('.cm-content:focus')
   for (const index of [0, 1]) {
     await rows.nth(index).focus()
-    await page.keyboard.press('Enter')
+    await page.keyboard.press('Meta+ArrowDown')
     await expect(focused).toHaveCount(1)
     await page.keyboard.type('Edit. ')
     await expect(focused).toContainText('Edit. ')
@@ -474,13 +479,13 @@ test('the menu of a file tab opens its diff with the text of HEAD', async ({
   await page.goto(story)
   const row = page.getByRole('treeitem', { name: /^editor-area\.tsx/ })
   await row.focus()
-  await page.keyboard.press('Enter')
+  await page.keyboard.press('Meta+ArrowDown')
   // Let the new editor take focus before moving it back to the tab.
   await expect(
     page.getByRole('textbox', { name: /editor-area\.tsx$/ }),
   ).toBeFocused()
-  const fileTab = page.getByRole('tab', { name: /^editor-area\.tsx$/ })
-  await fileTab.focus()
+  const editorTab = fileTab(page, 'editor-area.tsx')
+  await editorTab.focus()
   await page.keyboard.press('Shift+F10')
   await page.getByRole('menuitem', { name: 'Open changes' }).click()
 
@@ -501,9 +506,9 @@ test('the menu of a media tab has no Open changes, which only a text file has', 
 }) => {
   await page.goto(story)
   await page.getByRole('treeitem', { name: /^photo\.jpg/ }).focus()
-  await page.keyboard.press('Enter')
+  await page.keyboard.press('Meta+ArrowDown')
   await expect(page.getByRole('img', { name: 'photo.jpg' })).toBeVisible()
-  await page.getByRole('tab', { name: 'photo.jpg', exact: true }).focus()
+  await fileTab(page, 'photo.jpg').focus()
   await page.keyboard.press('Shift+F10')
   const menu = page.getByRole('menu')
   await expect(
@@ -519,11 +524,11 @@ test('Find of the window searches the editable side of a wide diff', async ({
 }) => {
   await page.goto(story)
   await page.getByRole('treeitem', { name: /^editor-area\.tsx/ }).focus()
-  await page.keyboard.press('Enter')
+  await page.keyboard.press('Meta+ArrowDown')
   await expect(
     page.getByRole('textbox', { name: /editor-area\.tsx$/ }),
   ).toBeFocused()
-  await page.getByRole('tab', { name: /^editor-area\.tsx$/ }).focus()
+  await fileTab(page, 'editor-area.tsx').focus()
   await page.keyboard.press('Shift+F10')
   await page.getByRole('menuitem', { name: 'Open changes' }).click()
   const diffTab = page.getByRole('tab', { name: 'editor-area.tsx (changes)' })
@@ -574,7 +579,7 @@ test('a file that the Explorer opens in the drawer of a narrow window closes the
   await expect(explorer).toHaveAttribute('aria-expanded', 'false')
   await explorer.click()
   await page.getByRole('treeitem', { name: /^scratch\.md/ }).focus()
-  await page.keyboard.press('Enter')
+  await page.keyboard.press('Meta+ArrowDown')
   await expect(page.getByRole('tabpanel', { name: 'Explorer' })).toBeHidden()
   await expect(page.getByRole('textbox', { name: 'scratch.md' })).toBeFocused()
 })
@@ -584,12 +589,12 @@ test('an image and a video of the Explorer open in the media viewer', async ({
 }) => {
   await page.goto(story)
   await page.getByRole('treeitem', { name: /^photo\.jpg/ }).focus()
-  await page.keyboard.press('Enter')
+  await page.keyboard.press('Meta+ArrowDown')
   await expect(page.getByRole('img', { name: 'photo.jpg' })).toBeVisible()
   await expect(page.locator('[data-viewer-focus]:visible')).toBeFocused()
 
   await page.getByRole('treeitem', { name: /^clip\.webm/ }).focus()
-  await page.keyboard.press('Enter')
+  await page.keyboard.press('Meta+ArrowDown')
   await expect(page.locator('video[src="/media/clip.webm"]')).toBeVisible()
 })
 
@@ -857,7 +862,9 @@ test('a PDF preview renders pages, zooms and finds text without an editor', asyn
   page,
 }) => {
   await page.goto(story)
-  await page.getByRole('treeitem', { name: /^report\.pdf/ }).press('Enter')
+  await page
+    .getByRole('treeitem', { name: /^report\.pdf/ })
+    .press('Meta+ArrowDown')
   const preview = page.getByRole('region', { name: 'Document preview' })
   await expect(preview.locator('canvas')).toHaveAttribute(
     'aria-label',
@@ -895,7 +902,9 @@ test('the fields of the PDF reader show the focus as the other fields do', async
   page,
 }) => {
   await page.goto(story)
-  await page.getByRole('treeitem', { name: /^report\.pdf/ }).press('Enter')
+  await page
+    .getByRole('treeitem', { name: /^report\.pdf/ })
+    .press('Meta+ArrowDown')
   const preview = page.getByRole('region', { name: 'Document preview' })
   await expect(preview.locator('canvas')).toHaveAttribute(
     'aria-label',
@@ -935,7 +944,7 @@ test('invalid input cannot open a file or close the current tab', async ({
     await row.dispatchEvent('keydown', { key: 'Enter', ...flags })
     await expect(tab(page)).toHaveCount(0)
   }
-  await row.press('Enter')
+  await row.press('Meta+ArrowDown')
   await tab(page).focus()
   for (const flags of [
     { repeat: true },
@@ -997,7 +1006,7 @@ test('Office conversion leaves focus where the user moved it', async ({
 }) => {
   await page.goto(story)
   const row = page.getByRole('treeitem', { name: /^slides\.pptx/ })
-  await row.press('Enter')
+  await row.press('Meta+ArrowDown')
   await page.evaluate(() => {
     const files = window.sampleFiles!
     const convert = files.document.bind(files)
@@ -1025,7 +1034,8 @@ test('Office conversion requires an explicit request and keeps the view across t
   page,
 }) => {
   await page.goto(story)
-  await page.getByRole('treeitem', { name: /^slides\.pptx/ }).press('Enter')
+  // A double-click keeps the tab open, so that the next file has its own tab.
+  await page.getByRole('treeitem', { name: /^slides\.pptx/ }).dblclick()
   const request = page.getByRole('button', { name: 'Preview with LibreOffice' })
   await expect(request).toBeVisible()
   await expect(page.locator('canvas')).toHaveCount(0)
@@ -1038,7 +1048,9 @@ test('Office conversion requires an explicit request and keeps the view across t
     'aria-label',
     'Page 2',
   )
-  await page.getByRole('treeitem', { name: /^scratch\.md/ }).press('Enter')
+  await page
+    .getByRole('treeitem', { name: /^scratch\.md/ })
+    .press('Meta+ArrowDown')
   await expect(tab(page)).toBeVisible()
   await page.getByRole('tab', { name: 'slides.pptx' }).click()
   await expect(preview.locator('canvas')).toHaveAttribute(
@@ -1085,6 +1097,23 @@ for (const [platform, mod] of [
     },
   )
 
+// The engine ranks the files of all the worktrees in one answer, so each
+// worktree has its files in the list (docs/architecture/tools.md, "Search").
+test('Quick Open lists the files of each worktree of the workspace', async ({
+  page,
+}) => {
+  await page.goto(story + '&args=platform:linux')
+  await page.getByRole('treeitem', { name: /^scratch\.md/ }).focus()
+  await page.keyboard.press('Control+p')
+  await page.getByRole('combobox', { name: 'File name or path' }).fill('readme')
+  const readmes = page.getByRole('option', { name: /^README\.md/ })
+  await expect(readmes).toHaveCount(2)
+  await expect(
+    readmes.filter({ hasText: 'vvorkflow.terminal-tabs' }),
+  ).toHaveCount(1)
+  await expect(readmes.filter({ hasText: /code\/vvorkflow$/ })).toHaveCount(1)
+})
+
 test('Go to line and Go back restore the editor cursor', async ({ page }) => {
   const editor = await openScratch(page)
   await editor.press('Control+g')
@@ -1105,7 +1134,7 @@ test('Go back crosses file tabs without saving the draft', async ({ page }) => {
   await page
     .getByRole('treeitem', { name: /^README\.md/ })
     .first()
-    .press('Enter')
+    .press('Meta+ArrowDown')
   const readme = page.getByRole('textbox', { name: 'README.md' })
   await expect(readme).toBeFocused()
   await readme.press('Control+Alt+b')
@@ -1126,7 +1155,7 @@ test('Go back from a media tab returns to the last place in a text editor', asyn
   await line.fill('3')
   await line.press('Enter')
   await page.getByRole('treeitem', { name: /^photo\.jpg/ }).focus()
-  await page.keyboard.press('Enter')
+  await page.keyboard.press('Meta+ArrowDown')
   const viewer = page.locator('[data-viewer-focus]:visible')
   await expect(viewer).toBeFocused()
   // The page stays busy after the editor gets the focus, as on a loaded

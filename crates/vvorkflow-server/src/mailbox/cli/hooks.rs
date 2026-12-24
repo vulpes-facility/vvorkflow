@@ -1,6 +1,8 @@
 //! The owner holds the registration socket until the run, terminal or engine
 //! ends. A Codex turn hook can also hold a single background wait.
 use super::*;
+mod daemon;
+mod prompts;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use std::io::{BufRead, BufReader, Read};
 
@@ -45,9 +47,30 @@ pub(super) async fn call(
         Vec::new()
     };
     request(
-        &Endpoint::of_user()?,
+        &discovery::endpoint()?,
         Request::Plugin {
             processes,
+            agent,
+            key,
+            native,
+            command,
+        },
+    )
+    .await
+}
+
+/// Sends a `vv ide` command with the processes of this terminal, which the
+/// engine checks against the one terminal of the registration.
+pub(super) async fn call_ide(
+    binding: Option<(Agent, Uuid)>,
+    command: crate::ide::commands::IdeCommand,
+) -> Result<Socket, String> {
+    let (agent, native) = identity(binding)?;
+    let key = registration::key(agent, native)?;
+    request(
+        &discovery::endpoint()?,
+        Request::Ide {
+            processes: terminal_processes(agent),
             agent,
             key,
             native,
@@ -151,56 +174,152 @@ pub(super) async fn own(name: &str, id: &str, _parent: &str, encoded: &str) -> R
     } else {
         None
     };
-    let scope =
-        serde_json::from_slice(&URL_SAFE_NO_PAD.decode(encoded).map_err(error)?).map_err(error)?;
-    let mut ws = request(
-        &Endpoint::of_user()?,
-        Request::Register {
-            scope,
-            monitor: if agent == Agent::Claude {
-                env_id("VVORKFLOW_MAILBOX_KEY").ok()
-            } else {
-                None
-            },
-            agent,
-            native,
-        },
-    )
-    .await
-    .map_err(|_| "The vvorkflow engine is not available.".to_owned())?;
-    let Response::Data(joined) = read(&mut ws).await? else {
-        return Err("Plugin registration failed.".into());
+    let scope = URL_SAFE_NO_PAD.decode(encoded).map_err(error)?;
+    let monitor = if agent == Agent::Claude {
+        env_id("VVORKFLOW_MAILBOX_KEY").ok()
+    } else {
+        None
     };
+    let (ws, joined) = start_run(agent, native, &scope, monitor).await?;
     let id = joined["id"].as_str().ok_or("Missing run ID.")?;
+    let key = registration::key(agent, native)?;
     writeln!(std::io::stdout(), "{id}").map_err(error)?;
     std::io::stdout().flush().map_err(error)?;
     if joined["existing"] == true {
         return Ok(());
     }
+    let owner = own_until_end(ws, agent, native, key, id);
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     if let Some(watcher) = watcher {
         tokio::select! {
             _ = watcher=>{},
-            _ = read(&mut ws)=>{},
+            _ = owner=>{},
         }
         return Ok(());
     }
+    owner.await;
+    Ok(())
+}
+
+const UNAVAILABLE: &str = "The vvorkflow engine is not available.";
+
+fn retry_registration(reason: &str) -> bool {
+    // A second upgrade can replace the pointer before we read the
+    // first redirect. Resolve the current owner again in the same window.
+    matches!(reason, CLOSED | handover::BUSY | STALE_PRIMARY)
+}
+
+/// Registration is idempotent for a conversation. A missing endpoint during
+/// startup and a release in progress have one shared deadline.
+async fn start_run(
+    agent: Agent,
+    native: Uuid,
+    scope: &[u8],
+    monitor: Option<Uuid>,
+) -> Result<(Socket, Value), String> {
+    timeout(Duration::from_secs(4), async {
+        loop {
+            let registration = Request::Register {
+                agent,
+                native,
+                monitor,
+                scope: serde_json::from_slice(scope).map_err(error)?,
+            };
+            if let Ok(ep) = discovery::endpoint()
+                && let Ok(mut ws) = request(&ep, registration).await
+            {
+                match read(&mut ws).await {
+                    Ok(Response::Data(joined)) => return Ok((ws, joined)),
+                    Err(e) if !retry_registration(&e) => return Err(e),
+                    Ok(Response::Redirect { .. }) | Err(_) => {}
+                    _ => return Err("Plugin registration failed.".into()),
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .map_err(|_| UNAVAILABLE.to_owned())?
+}
+
+pub(in crate::mailbox) async fn own_until_end(
+    mut ws: Socket,
+    agent: Agent,
+    native: Uuid,
+    key: Uuid,
+    id: &str,
+) {
     let mut notices = queue::Queue::default();
-    while let Ok(event) = read(&mut ws).await {
-        let (thread, needed) = match event {
-            Response::Queue(thread) => (thread, true),
-            Response::Withdraw(thread) => (thread, false),
+    let mut owner = daemon::Owner::start(native, agent == Agent::Codex).await;
+    loop {
+        notices.use_proxy(owner.daemon());
+        if owner.ready() {
+            if !notices.handle(&mut ws, native, key, true).await {
+                break;
+            }
+            continue;
+        }
+        let event = tokio::select! {
+            event = read(&mut ws) => event,
+            alive = owner.advance() => {
+                if !alive { break; }
+                continue;
+            }
+        };
+        let needed = match event {
+            Ok(Response::Verify) => {
+                if !owner.verify() {
+                    break;
+                }
+                continue;
+            }
+            Ok(Response::Confirmed) => {
+                if agent == Agent::Codex {
+                    owner.confirm().await;
+                }
+                continue;
+            }
+            Ok(Response::Queue(thread)) if agent == Agent::Codex && thread == native => true,
+            Ok(Response::Withdraw(thread)) if agent == Agent::Codex && thread == native => false,
+            Ok(Response::Redirect { endpoint, seen }) => {
+                let Ok(target) = redirected(&ws.endpoint, &endpoint) else {
+                    break;
+                };
+                let Ok(Ok(mut next)) = timeout(
+                    Duration::from_secs(4),
+                    request(
+                        &target,
+                        Request::Reattach {
+                            agent,
+                            native,
+                            key,
+                            seen,
+                        },
+                    ),
+                )
+                .await
+                else {
+                    break;
+                };
+                let Ok(Ok(Response::Data(value))) =
+                    timeout(Duration::from_secs(4), read(&mut next)).await
+                else {
+                    break;
+                };
+                if value["id"] != id {
+                    break;
+                }
+                ws = next;
+                continue;
+            }
             _ => break,
         };
-        if agent != Agent::Codex
-            || thread != native
-            || !notices.handle(&mut ws, thread, needed).await
-        {
+        if !owner.defer(needed) && !notices.handle(&mut ws, native, key, needed).await {
             break;
         }
     }
+    drop(ws);
     notices.close().await;
-    Ok(())
 }
 
 async fn codex_turn(native: Uuid, name: &str, input: &Value) -> Result<(), String> {
@@ -228,7 +347,7 @@ async fn codex_turn(native: Uuid, name: &str, input: &Value) -> Result<(), Strin
         _ => return Ok(()),
     };
     let mut ws = request(
-        &Endpoint::of_user()?,
+        &discovery::endpoint()?,
         Request::Codex {
             key: registration::key(Agent::Codex, native)?,
             native,
@@ -336,7 +455,7 @@ pub(super) async fn hook(name: &str, parent: Option<&str>) -> Result<(), String>
     if event.as_str() != Some("SessionStart") && registration::key(agent, native).is_err() {
         return Ok(());
     }
-    if agent == Agent::Agy && event == "PreToolUse" {
+    if agent == Agent::Agy && event == "PreToolUse" && input["toolCall"]["name"] == "run_command" {
         if let Some(output) = agy_command(&input, native) {
             println!("{output}");
         }
@@ -360,13 +479,13 @@ pub(super) async fn hook(name: &str, parent: Option<&str>) -> Result<(), String>
             ) {
                 Ok(id) => id,
                 Err(reason)
-                    if reason == registration::MISSING
-                        || reason == "The vvorkflow engine is not available." =>
+                    if reason == registration::MISSING || (!workspace && reason == UNAVAILABLE) =>
                 {
                     return Ok(());
                 }
                 Err(reason) => return Err(reason),
             };
+            prompts::update(agent, native, "SessionStart", &input).await;
             if agent == Agent::Agy {
                 let notice = format!(
                     "Workspace mail ID {id}. {WAIT} Use one direct vv command per run_command."
@@ -385,16 +504,28 @@ pub(super) async fn hook(name: &str, parent: Option<&str>) -> Result<(), String>
                 );
             }
         }
-        Some(event @ ("UserPromptSubmit" | "PostToolUse" | "Stop" | "Interrupt"))
-            if agent == Agent::Codex =>
-        {
-            codex_turn(native, event, &input).await?;
+        Some(
+            name
+            @ ("UserPromptSubmit" | "PermissionRequest" | "PostToolUse" | "Stop" | "Interrupt"),
+        ) if agent == Agent::Codex => {
+            if matches!(name, "Stop" | "Interrupt") {
+                // End the active wait before a release can wake it.
+                codex_turn(native, name, &input).await?;
+                prompts::update(agent, native, name, &input).await;
+            } else {
+                prompts::update(agent, native, name, &input).await;
+                codex_turn(native, name, &input).await?;
+            }
         }
         Some("SessionEnd") => {
             // The same conversation can start in a second terminal, which
             // refuses it. Its end there leaves the original registration.
-            let clear = (input["reason"] == "clear").then_some(Command::Clear);
-            let mut ws = call(Some((agent, native)), clear, true).await?;
+            let command = if input["reason"] == "clear" {
+                Command::Clear
+            } else {
+                Command::CheckExit
+            };
+            let mut ws = call(Some((agent, native)), Some(command), true).await?;
             match read(&mut ws).await {
                 Err(reason) if reason == registration::OTHER_TERMINAL => {}
                 result => {
@@ -402,6 +533,7 @@ pub(super) async fn hook(name: &str, parent: Option<&str>) -> Result<(), String>
                 }
             }
         }
+        Some(name) if agent != Agent::Codex => prompts::update(agent, native, name, &input).await,
         _ => return Err("Unsupported mailbox hook.".into()),
     }
     Ok(())
@@ -410,6 +542,29 @@ pub(super) async fn hook(name: &str, parent: Option<&str>) -> Result<(), String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn registration_retries_a_redirect_overtaken_by_another_upgrade() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = Endpoint::in_folder(dir.path().join("run")).of_version("0.16.0");
+        first.prepare().unwrap();
+        let next = first.of_version("0.17.0");
+        let latest = first.of_version("0.18.0");
+        let key = "a".repeat(64);
+        for ep in [&first, &next, &latest] {
+            discovery::publish(ep, Some(&key)).unwrap();
+        }
+        let Err(reason) = redirected(&first, next.name()) else {
+            panic!("followed an obsolete redirect")
+        };
+        assert!(retry_registration(&reason));
+        assert_eq!(
+            discovery::resolve(first, None).unwrap().endpoint.name(),
+            latest.name()
+        );
+        assert!(!retry_registration(registration::MISSING));
+        assert!(!retry_registration(registration::OTHER_TERMINAL));
+    }
 
     #[test]
     fn one_bounded_hook_object_does_not_need_eof_or_a_line_break() {

@@ -7,9 +7,15 @@ export {
 } from './workspace-watch'
 export {
   currentWindowControls,
+  importDroppedEntries,
+  inspectDroppedPaths,
   isTauri,
+  onWorkspaceClaims,
   readTerminalSelection,
   setWindowTitle,
+  watchFileDrop,
+  type DroppedPath,
+  type SystemFileDrag,
   type WindowControls,
 } from './window'
 export {
@@ -18,6 +24,8 @@ export {
   attachSession,
   authorizeEngine,
   checkUpdate,
+  aboutApp,
+  type AppAbout,
   createDirectory,
   createProject,
   createSession,
@@ -33,6 +41,12 @@ export {
   listProjects,
   listExternalTerminals,
   listAgents,
+  readLaunchPolicy,
+  saveLaunchPolicy,
+  readAgentCatalog,
+  type AgentLaunchPolicy,
+  type LaunchPolicySaved,
+  type AgentCatalog,
   readAgentUsage,
   readMail,
   readMailHistory,
@@ -41,6 +55,12 @@ export {
   type MailHistoryTarget,
   listProfiles,
   listRecentWorkspaces,
+  listWorkspaces,
+  switchWorkspace,
+  focusWorkspace,
+  openWorkspaceWindow,
+  forgetWorkspace,
+  type WorkspaceSection,
   openWorkspace,
   saveWorkspaceState,
   writeWorkspace,
@@ -73,6 +93,7 @@ export {
   startupFolders,
   claimWorkspace,
   unwatchWorktree,
+  watchIde,
   watchWorktree,
   writeFile,
   writeSession,
@@ -126,6 +147,7 @@ export {
 export { Recovery, unreachable, type RecoveryPart } from './recovery'
 export { SessionList } from './session-list'
 export { routeStream, type StreamParts } from './stream'
+export { IdeWatch, type IdeEvent, type IdeOpen } from './ide'
 export { WorktreeWatch, type WatchRequests } from './worktrees'
 export {
   deviceAccess,

@@ -2,8 +2,11 @@
 import type {
   SettingsLayer,
   WelcomeWorkspace,
+  WorkspaceGroup,
+  WorkspaceList,
   WorkspaceTabs,
 } from '../src/pages/workbench'
+import type { EngineList } from '../src/shared/api'
 import type { TerminalSession } from '../src/shared/api'
 import { terminals } from './terminals'
 
@@ -21,6 +24,151 @@ declare global {
     endedTerminals?: string[]
     /** The terminal profile of each sample layer, for the tests. */
     layerProfiles?: Record<string, string | null>
+    /** Each action of the Workspaces view: its name, engine and key. */
+    workspaceActions?: [string, string | null, string][]
+    /** The number of requests to read the workspace list again. */
+    workspaceRefreshes?: number
+    refuseWorkspaceSwitch?: string
+    /**
+     * Gives the local engine of the sample workspace list these workspaces,
+     * in this order, as a new read of the list would.
+     */
+    reorderWorkspaces?: (keys: string[]) => void
+  }
+}
+
+/** The engines of the sample workspace list: one answers, one does not. */
+export const workspaceEngines: EngineList = {
+  engines: [
+    { id: 'build', name: 'Build box', address: '127.0.0.1:7878' },
+    { id: 'lab', name: 'Lab server', address: '127.0.0.1:7879' },
+  ],
+  current: null,
+}
+
+/**
+ * The sample workspace list in a store. After `reset`,
+ * `window.reorderWorkspaces` changes it as a new read of the list would: the
+ * local workspaces of its keys, in their order, and the others leave the
+ * list.
+ */
+export function workspaceListStore() {
+  let list = sampleWorkspaceList()
+  const listeners = new Set<() => void>()
+  return {
+    get: () => list,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener)
+      return () => void listeners.delete(listener)
+    },
+    reset: () => {
+      list = sampleWorkspaceList()
+      window.reorderWorkspaces = (keys) => {
+        list = {
+          ...list,
+          groups: list.groups.map((group) =>
+            group.engine === null
+              ? {
+                  ...group,
+                  entries: keys.flatMap((key) =>
+                    group.entries.filter((entry) => entry.key === key),
+                  ),
+                }
+              : group,
+          ),
+        }
+        for (const listener of listeners) listener()
+      }
+    },
+  }
+}
+
+/**
+ * The workspaces of the local engine and of two remote engines that the
+ * windows use, with terminals, unsaved edits and the windows that show
+ * them. The second remote engine does not answer. Each action goes to
+ * `window.workspaceActions`.
+ */
+export function sampleWorkspaceList(): WorkspaceList {
+  const groups: WorkspaceGroup[] = [
+    {
+      engine: null,
+      current: true,
+      entries: [
+        {
+          key: '~/code/vvorkflow.vvorkflow-workspace',
+          name: 'vvorkflow',
+          path: '~/code/vvorkflow.vvorkflow-workspace',
+          file: true,
+          terminals: 2,
+          drafts: 0,
+          window: 'this',
+        },
+        {
+          key: '~/code/atlas-api',
+          name: 'atlas-api',
+          path: '~/code/atlas-api',
+          file: false,
+          terminals: 1,
+          drafts: 1,
+        },
+        {
+          key: '~/code/atlas-web',
+          name: 'atlas-web',
+          path: '~/code/atlas-web',
+          file: false,
+          terminals: 0,
+          window: 'other',
+        },
+        {
+          key: '~/code/notes',
+          name: 'notes',
+          path: '~/code/notes',
+          file: false,
+          terminals: 0,
+          drafts: 0,
+        },
+      ],
+    },
+    {
+      engine: 'build',
+      current: false,
+      entries: [
+        {
+          key: '/srv/ci/runner',
+          name: 'runner',
+          path: '/srv/ci/runner',
+          file: false,
+          terminals: 3,
+        },
+      ],
+    },
+    {
+      engine: 'lab',
+      current: false,
+      entries: [],
+      error: 'The engine does not answer.',
+    },
+  ]
+  const record =
+    (name: string) =>
+    (group: WorkspaceGroup, entry: { key: string }): Promise<void> => {
+      window.workspaceActions = [
+        ...(window.workspaceActions ?? []),
+        [name, group.engine, entry.key],
+      ]
+      if (name === 'switch' && window.refuseWorkspaceSwitch)
+        return Promise.reject(new Error(window.refuseWorkspaceSwitch))
+      return Promise.resolve()
+    }
+  return {
+    groups,
+    refresh: () => {
+      window.workspaceRefreshes = (window.workspaceRefreshes ?? 0) + 1
+    },
+    switchTo: record('switch'),
+    openInWindow: record('window'),
+    forget: record('forget'),
   }
 }
 
@@ -148,6 +296,59 @@ export function manyTabs(): WorkspaceTabs {
   }
 }
 
+/**
+ * A group with two pinned tabs at its start, a file and a terminal, and
+ * three other files after them; the last file is active.
+ */
+export function pinnedTabs(): WorkspaceTabs {
+  return {
+    groups: [
+      {
+        tabs: [
+          { kind: 'file', worktree, path: 'README.md', pinned: true },
+          { kind: 'terminal', sessionId: 'shell-terminal-tabs', pinned: true },
+          { kind: 'file', worktree, path: 'package.json' },
+          {
+            kind: 'file',
+            worktree,
+            path: 'apps/desktop/src/pages/workbench/editor-area.tsx',
+          },
+          { kind: 'file', worktree, path: 'scratch.md' },
+        ],
+        active: 4,
+      },
+    ],
+  }
+}
+
+/**
+ * One file in two groups side by side: the panes of `scratch.md`, each with
+ * its own place in the text. The left group has another file too.
+ */
+export function splitFile(): WorkspaceTabs {
+  const scratch = (anchor: number) =>
+    ({
+      kind: 'file',
+      worktree,
+      path: 'scratch.md',
+      editor: { anchor, head: anchor, top: 0, left: 0 },
+    }) as const
+  return {
+    groups: [
+      {
+        tabs: [{ kind: 'file', worktree, path: 'README.md' }, scratch(0)],
+        active: 1,
+      },
+      {
+        tabs: [scratch(12)],
+        position: { reference: 0, direction: 'right', width: 0.5, height: 1 },
+        active: 0,
+      },
+    ],
+    activeGroup: 1,
+  }
+}
+
 /** The terminal sessions of each sample workspace. */
 export const workspaceTerminals: Record<string, TerminalSession[]> = {
   '~/code/vvorkflow.vvorkflow-workspace': terminals,
@@ -184,6 +385,7 @@ export function sampleLayers(
     'project-vvorkflow': 'bash',
     'project-atlas-api': null,
   }
+  const editors: Record<string, SettingsLayer['editor']> = {}
   const make = (): SettingsLayer[] =>
     [
       ['workspace', 'Workspace vvorkflow'],
@@ -193,6 +395,13 @@ export function sampleLayers(
       id: id!,
       label: label!,
       terminalProfile: profiles[id!] ?? null,
+      editor: editors[id!],
+      setEditor: async (
+        patch: Parameters<NonNullable<SettingsLayer['setEditor']>>[0],
+      ) => {
+        editors[id!] = { ...editors[id!], ...patch }
+        update(make())
+      },
       setTerminalProfile: async (profile: string | null) => {
         profiles[id!] = profile
         window.layerProfiles = { ...profiles }

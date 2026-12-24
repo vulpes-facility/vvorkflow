@@ -7,6 +7,7 @@ import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Platform } from '@/shared/lib'
 import { Button, EmptyState } from '@/shared/ui'
 import type { CloseGuard } from '../../model/close-guard'
+import { documentKey } from '../../model/editor-documents'
 import { useOpenFile, type FileSource } from '../../model/files'
 import {
   CodeEditor,
@@ -62,10 +63,14 @@ export function FileView({
   const { reread, save } = file
   const editor = useRef<EditorHandle>(null)
   const name = path.split('/').at(-1) ?? path
+  // The panes of the file, and its diff, show one text.
+  const key = documentKey(worktree, path)
   const [changed, setChanged] = useState(false)
 
+  const [visible, setVisible] = useState(() => panel.isVisible)
   useEffect(() => {
     const visibility = panel.onDidVisibilityChange(({ isVisible }) => {
+      setVisible(isVisible)
       if (isVisible) void reread()
     })
     return () => visibility.dispose()
@@ -76,23 +81,25 @@ export function FileView({
     if (initial?.draft)
       guard.mark(panel.id, {
         title: name,
+        documentKey: key,
         save: async () => {
           panel.setActive()
           return false
         },
       })
     return () => guard.mark(panel.id, undefined)
-  }, [guard, panel, name, initial?.draft])
+  }, [guard, panel, name, key, initial?.draft])
 
-  // A match shows once the editor has the text; the same match again shows
-  // again, with a new `at`.
+  // A match shows once the editor has the text and its tab shows, so that a
+  // line that an agent opens in a background tab shows when the user opens
+  // it; the same match again shows again, with a new `at`.
   const shown = useRef<number | undefined>(undefined)
   const ready = file.disk !== undefined
   useEffect(() => {
-    if (!reveal || !ready || shown.current === reveal.at) return
+    if (!reveal || !ready || !visible || shown.current === reveal.at) return
     shown.current = reveal.at
     editor.current?.reveal(reveal)
-  }, [reveal, ready])
+  }, [reveal, ready, visible])
 
   // The user drops the edits: the editor takes the text of a new read.
   const takeDisk = () => {
@@ -146,7 +153,7 @@ export function FileView({
     ref: editor,
     blame: git && { git, worktree, panel },
     path,
-    documentId: panel.id,
+    documentKey: key,
     location: { worktree, panel },
     language,
     memory: journal && { id: panel.id, journal, initial },
@@ -161,6 +168,7 @@ export function FileView({
         dirty
           ? {
               title: name,
+              documentKey: key,
               save: () => {
                 const content = editor.current?.take()
                 return content

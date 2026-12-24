@@ -286,6 +286,9 @@ pub(super) struct Ledger {
     pub(super) workspace: String,
     #[serde(default)]
     pub(super) entries: VecDeque<Entry>,
+    /// The terminals that the agent launched. An earlier engine skips them.
+    #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
+    pub(super) launches: VecDeque<LaunchEntry>,
     #[serde(default)]
     pub(super) rooms: rooms::Rooms,
     /// The last change. The rooms end a day after it.
@@ -305,6 +308,10 @@ impl Shard for Ledger {
         let (owner, oldest) = (self.address, now.saturating_sub(DAY_MS));
         if self.updated_ms < oldest {
             self.rooms.clear();
+        }
+        self.launches.retain(|launch| launch.time_ms >= oldest);
+        while self.launches.len() > AGENT_LAUNCHES {
+            self.launches.pop_front();
         }
         self.unsaved = Unsaved::expired(self.unsaved, oldest);
         let mut lost = false;
@@ -329,7 +336,11 @@ impl Shard for Ledger {
     }
 
     fn is_empty(&self) -> bool {
-        self.entries.is_empty() && self.rooms.is_empty() && !self.lost && self.unsaved.is_none()
+        self.entries.is_empty()
+            && self.launches.is_empty()
+            && self.rooms.is_empty()
+            && !self.lost
+            && self.unsaved.is_none()
     }
 }
 
@@ -465,6 +476,18 @@ impl Shard for RoomLog {
     fn is_empty(&self) -> bool {
         self.records.is_empty() && self.unsaved.is_none()
     }
+}
+
+/// The most launches that a ledger keeps.
+const AGENT_LAUNCHES: usize = 64;
+
+/// A terminal that an agent launched, in the ledger of the agent.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(super) struct LaunchEntry {
+    pub(super) id: Uuid,
+    pub(super) time_ms: u64,
+    pub(super) from: Party,
+    pub(super) launch: vvorkflow_protocol::MailLaunch,
 }
 
 /// A local address whose ledger keeps a record.
@@ -874,6 +897,13 @@ impl History {
         });
     }
 
+    /// A terminal that `owner` launched, in its ledger.
+    pub(super) fn launched(&self, owner: &Owner, launch: LaunchEntry) {
+        let touches = vec![Touch::owner(owner, false)];
+        let owner = owner.clone();
+        self.change(touches, move |archive| archive.launched(&owner, launch));
+    }
+
     pub(super) fn room_event(&self, room: &str, record: Record) {
         let room = room.to_owned();
         let touches = vec![Touch::room(&room)];
@@ -1133,6 +1163,14 @@ impl Archive {
 
     pub(super) fn room_event(&self, room: &str, record: Record) {
         self.room(room, |log| log.records.push_back(record));
+    }
+
+    fn launched(&self, owner: &Owner, launch: LaunchEntry) {
+        self.agent(owner.address, |ledger| {
+            ledger.agent = Some(owner.agent);
+            ledger.workspace.clone_from(&owner.workspace);
+            ledger.launches.push_back(launch);
+        });
     }
 
     pub(super) fn keep_rooms(&self, owner: &Owner, rooms: &rooms::Rooms) {

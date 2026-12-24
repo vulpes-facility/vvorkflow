@@ -18,8 +18,8 @@ use vvorkflow_protocol::{
 };
 use vvorkflow_server::EngineClient;
 use vvorkflow_server::{
-    Credential, Device, DirectListener, Endpoint, Limits, Remote, Token, configure_connections,
-    configure_mail, serve_with_direct,
+    Credential, Device, DirectListener, Endpoint, Limits, RemoteListener, Token,
+    configure_connections, configure_mail, serve_with_direct,
 };
 
 #[test]
@@ -256,7 +256,7 @@ fn execute(command: Command, args: &[&str], input: Option<Value>) -> Value {
 }
 
 /// Waits until the engine `server` listens on `endpoint`. A hook that cannot
-/// reach the engine is silent, so a terminal is ready only then.
+/// reach the engine can time out, so a terminal is ready only then.
 async fn listening(endpoint: &Endpoint, server: &mut tokio::task::JoinHandle<Result<(), String>>) {
     let listens = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
@@ -277,6 +277,14 @@ async fn listening(endpoint: &Endpoint, server: &mut tokio::task::JoinHandle<Res
     }
 }
 
+/// A remote listener on a free port of 127.0.0.1, and its port. The engine
+/// takes it bound, so that no other program can take the port first.
+async fn remote_listener(token: &Token) -> (RemoteListener, u16) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    (RemoteListener::new(listener, token.clone()).unwrap(), port)
+}
+
 /// The engine of a terminal. A terminal that restarts its engine runs it on
 /// its own runtime, so that the end of the runtime closes each connection,
 /// as the end of the engine process does.
@@ -289,7 +297,7 @@ impl Server {
     fn start(
         endpoint: &Endpoint,
         engine: &Arc<Engine>,
-        remote: Option<Remote>,
+        remote: Option<RemoteListener>,
         direct: Option<DirectListener>,
         restartable: bool,
     ) -> Self {
@@ -346,7 +354,7 @@ impl Drop for Terminal {
 }
 
 impl Terminal {
-    async fn new(workspace: &str, remote: Option<Remote>) -> Self {
+    async fn new(workspace: &str, remote: Option<RemoteListener>) -> Self {
         Self::open(workspace, remote, None, false).await
     }
 
@@ -357,7 +365,7 @@ impl Terminal {
 
     async fn open(
         workspace: &str,
-        remote: Option<Remote>,
+        remote: Option<RemoteListener>,
         direct: Option<DirectListener>,
         restartable: bool,
     ) -> Self {
@@ -471,10 +479,8 @@ impl Terminal {
         execute(command, args, None)
     }
 
-    /// Runs the hook of Claude Code for `event`. The hook of SessionStart is
-    /// silent when it cannot reach the engine, as a host expects, so a
-    /// SessionStart that registers no agent fails the test here, with the
-    /// output of the hook.
+    /// A successful SessionStart in this workspace must also return an ID.
+    /// Report the hook output if the harness received none.
     fn hook(&self, native: &str, event: &str) {
         let run = finish(
             self.agents(),
@@ -587,7 +593,7 @@ async fn codex_plugin_uses_the_host_hook_command_and_only_joins_workspace_termin
     let manifest: Value = serde_json::from_str(include_str!("../mail/codex.json")).unwrap();
     let id = Uuid::new_v4().to_string();
     let turn = Uuid::new_v4();
-    let start = |event: &str, workspace: bool| {
+    let start = |event: &str, workspace: bool, drained: bool| {
         eprintln!("Checking Codex {event} with workspace={workspace}");
         let handler = &manifest["hooks"]["hooks"][event][0]["hooks"][0];
         #[cfg(windows)]
@@ -630,11 +636,12 @@ async fn codex_plugin_uses_the_host_hook_command_and_only_joins_workspace_termin
             &[handler[field].as_str().unwrap()],
             Some(json!({
                 "hook_event_name":event, "session_id":id, "turn_id":turn, "cwd":cwd,
-                "tool_name":"Bash", "tool_response":"{\"remaining\":0}\n"
+                "prompt": if event == "UserPromptSubmit" { "vvorkflow: new mail." } else { "" },
+                "tool_name":"Bash", "tool_response":if drained { "{\"remaining\":0}\n" } else { "" }
             })),
         )
     };
-    let hook = async |event: &str, workspace: bool| start(event, workspace).await.value();
+    let hook = async |event: &str, workspace: bool| start(event, workspace, true).await.value();
     assert!(hook("SessionStart", false).await.is_null());
     let registered = hook("SessionStart", true).await;
     assert_eq!(
@@ -663,11 +670,16 @@ async fn codex_plugin_uses_the_host_hook_command_and_only_joins_workspace_termin
             manifest["hooks"]["hooks"][event][0]["hooks"][0]["async"],
             true
         );
+        if event == "UserPromptSubmit" {
+            // The queued notice starts a real turn but cannot answer the
+            // permission prompt that was already open when the turn began.
+            assert!(hook("PermissionRequest", true).await.is_null());
+        }
         // One of two identical subscriptions must return immediately. This
         // gives us a readiness barrier without sleeps or a real Codex client.
-        let (returned, waiting) = match futures_util::future::select(
-            Box::pin(start(event, true)),
-            Box::pin(start(event, true)),
+        let (returned, mut waiting) = match futures_util::future::select(
+            Box::pin(start(event, true, true)),
+            Box::pin(start(event, true, true)),
         )
         .await
         {
@@ -680,6 +692,9 @@ async fn codex_plugin_uses_the_host_hook_command_and_only_joins_workspace_termin
             let waiting = waiting.await;
             panic!("No subscription returned at once.\n{returned}\n{waiting}");
         }
+        if event == "PostToolUse" {
+            assert!(hook("PermissionRequest", true).await.is_null());
+        }
         let sent = run(
             terminal.agent(&sender),
             &["dm", "send", recipient, "private", "--key", event],
@@ -687,6 +702,12 @@ async fn codex_plugin_uses_the_host_hook_command_and_only_joins_workspace_termin
         )
         .await
         .value();
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(150), &mut waiting)
+                .await
+                .is_err()
+        );
+        assert!(start("PostToolUse", true, false).await.value().is_null());
         assert_eq!(
             waiting.await.value(),
             json!({"hookSpecificOutput":{
@@ -844,21 +865,10 @@ async fn hooks_and_cli_exchange_mail_and_release_registrations() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn trusted_engines_exchange_mail_across_workspaces_until_removed() {
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
     let token = Token::new(&Uuid::new_v4().to_string()).unwrap();
+    let (remote, port) = remote_listener(&token).await;
     let left = Terminal::new("code", None).await;
-    let right = Terminal::new(
-        "checks",
-        Some(Remote {
-            port,
-            token: token.clone(),
-        }),
-    )
-    .await;
+    let right = Terminal::new("checks", Some(remote)).await;
     exchange(
         &left,
         &right,
@@ -1188,6 +1198,7 @@ async fn status_line_keeps_stdin_and_updates_only_the_authenticated_engine() {
     });
     let read = || {
         client.request(Request::ReadAgentUsage(ReadAgentUsage {
+            refresh: false,
             agent: MailAgent::Claude,
         }))
     };
@@ -2002,24 +2013,49 @@ async fn antigravity_qualifies_only_its_own_vv_commands() {
     assert!(start.to_string().contains(me["id"].as_str().unwrap()));
 }
 
-// The hook of SessionStart is silent when it cannot reach the engine, as a
-// host expects, so the fixture itself checks that the hook registered the
-// agent, and fails the test with the output of the hook.
+// In a workspace the hook must report an outage after the retry deadline.
+// A detached hook outside a workspace still exits silently.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_fixture_fails_a_session_start_that_registers_no_agent() {
+async fn a_workspace_start_reports_a_missing_engine_after_the_retry_deadline() {
     let mut terminal = Terminal::new("no-engine", None).await;
     terminal.server.task.abort();
     let _ = (&mut terminal.server.task).await;
     let native = Uuid::new_v4().to_string();
-    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        terminal.hook(&native, "SessionStart");
-    }))
-    .expect_err("A SessionStart without an engine passed");
-    let message = failed.downcast_ref::<String>().map_or("", String::as_str);
+    let result = run(
+        terminal.agents(),
+        &["hook", "claude"],
+        Some(json!({"hook_event_name":"SessionStart","session_id":native})),
+    )
+    .await;
     assert!(
-        message.contains("registered no agent") && message.contains("stdout:"),
-        "{message}"
+        result.closed && result.status.is_some_and(|s| !s.success()),
+        "{result}"
     );
+    assert!(result.stdout.is_empty(), "{result}");
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("The vvorkflow engine is not available."),
+        "{result}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_workspace_start_retries_an_engine_that_is_restarting() {
+    let mut terminal = Terminal::restartable("starting").await;
+    let native = Uuid::new_v4().to_string();
+    let start = run(
+        terminal.agents(),
+        &["hook", "claude"],
+        Some(json!({"hook_event_name":"SessionStart","session_id":native})),
+    );
+    let ((), result) = tokio::join!(biased; terminal.restart(Duration::from_millis(600)), start);
+    let value = result.value();
+    assert!(
+        value["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap()
+            .starts_with("Workspace mail ID ")
+    );
+    assert!(terminal.list("CLAUDE_CODE_SESSION_ID", &native)["self"].is_string());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2096,21 +2132,10 @@ async fn resumed_agent_keeps_pending_mail_but_never_retargets_old_replies() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn two_engines_resume_with_a_pending_batch() {
     use std::io::{BufRead, BufReader};
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
     let token = Token::new(&Uuid::new_v4().to_string()).unwrap();
+    let (remote, port) = remote_listener(&token).await;
     let left = Terminal::new("alpha", None).await;
-    let right = Terminal::new(
-        "beta",
-        Some(Remote {
-            port,
-            token: token.clone(),
-        }),
-    )
-    .await;
+    let right = Terminal::new("beta", Some(remote)).await;
     let a = Uuid::new_v4().to_string();
     let b = Uuid::new_v4().to_string();
     let send = |args: &[&str]| execute(left.agent(&a), args, None);
@@ -2672,4 +2697,144 @@ fn the_monitor_command_stays_silent_without_a_workspace_terminal() {
         "The command ended: {output:?}"
     );
     assert_eq!(output, "");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_claude_question_and_permission_defer_the_monitor_together() {
+    let t = Terminal::new("claude-holds", None).await;
+    let (native, sender) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
+    t.hook(&native, "SessionStart");
+    register_sender(&t, &sender);
+    let mut monitor = Monitor::of(&t, &native);
+    let hook = |event: &str, name: &str| {
+        t.hook_input(json!({
+            "session_id":native, "hook_event_name":event,"tool_name":name,
+            "tool_use_id":"call", "tool_input":{}, "prompt":"vvorkflow: new mail."
+        }))
+    };
+    hook("PreToolUse", "AskUserQuestion");
+    hook("PermissionRequest", "Bash");
+    mail(&t, &sender, &native);
+    hook("UserPromptSubmit", "");
+    hook("PostToolUseFailure", "AskUserQuestion");
+    monitor.runs(0, "permission still open").await;
+    hook("PostToolUse", "Bash");
+    monitor.notified(1).await;
+    hook("Stop", "");
+    monitor.runs(1, "repeated clear").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_antigravity_question_defers_event_listen_until_its_own_end() {
+    let t = Terminal::new("agy-holds", None).await;
+    let (native, from) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
+    agy_hook(
+        &t,
+        json!({"hookEventName":"SessionStart","conversationId":native}),
+    );
+    register_sender(&t, &from);
+    let cli = || {
+        let mut c = t.cli();
+        c.args(["--session", "agy", &native]);
+        c
+    };
+    let address = execute(cli(), &["agent", "whoami"], None)["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let mut command = cli();
+    command.args(["event", "listen"]);
+    let mut listener = Monitor::start(command);
+    let hook = |event: &str, id: &str| {
+        agy_hook(
+            &t,
+            json!({
+                "hookEventName":event, "conversationId":native,
+                "toolCall":{"id":id,"name":"ask_question"}
+            }),
+        )
+    };
+    hook("PreToolUse", "first");
+    execute(
+        sender(&t, &from, "dm"),
+        &["send", &address, "waiting"],
+        None,
+    );
+    hook("PostToolUse", "other");
+    listener.runs(0, "another tool ended").await;
+    hook("PostToolUse", "first");
+    listener.notified(1).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn optional_prompt_hooks_succeed_with_a_stale_registration_or_no_engine() {
+    let mut t = Terminal::restartable("prompt-outage").await;
+    let native = Uuid::new_v4().to_string();
+    t.hook(&native, "SessionStart");
+    let file = std::fs::read_dir(t.endpoint.folder())
+        .unwrap()
+        .flatten()
+        .find(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .contains("-mail-Claude-")
+        })
+        .unwrap()
+        .path();
+    // Model a credential left behind by a previous engine.
+    t.restart(Duration::from_millis(100)).await;
+    for offline in [false, true] {
+        if offline {
+            t.server.stop();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        std::fs::write(&file, Uuid::new_v4().as_bytes()).unwrap();
+        for event in [
+            "PreToolUse",
+            "PermissionRequest",
+            "PostToolUse",
+            "UserPromptSubmit",
+            "Stop",
+        ] {
+            assert!(t.hook_input(json!({"session_id":native, "hook_event_name":event, "tool_name":"AskUserQuestion", "tool_use_id":"call"})).is_null());
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn optional_hooks_are_silent_when_an_older_cli_rejects_the_event() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let cli = dir.path().join("old cli");
+    std::fs::write(
+        &cli,
+        "#!/bin/sh\ntouch called\necho 'Unsupported mailbox hook.' >&2\nexit 1\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let claude: Value = serde_json::from_str(include_str!("../mail/claude.json")).unwrap();
+    let agy: Value = serde_json::from_str(include_str!("../mail/hooks.json")).unwrap();
+    let codex: Value = serde_json::from_str(include_str!("../mail/codex.json")).unwrap();
+    assert!(claude["hooks"].get("Notification").is_none());
+    for handler in [
+        &claude["hooks"]["PermissionRequest"][0]["hooks"][0],
+        &codex["hooks"]["hooks"]["PermissionRequest"][0]["hooks"][0],
+        &agy["vpager"]["PostToolUse"][0]["hooks"][0],
+        &agy["vpager"]["Stop"][0],
+    ] {
+        let output = Command::new("/bin/sh")
+            .current_dir(dir.path())
+            .env("VVORKFLOW_SESSION", "terminal")
+            .env("VVORKFLOW_CLI", &cli)
+            .args(["-c", handler["command"].as_str().unwrap()])
+            .output()
+            .unwrap();
+        std::fs::remove_file(dir.path().join("called")).unwrap();
+        assert!(
+            output.status.success() && output.stdout.is_empty() && output.stderr.is_empty(),
+            "{output:?}"
+        );
+    }
 }

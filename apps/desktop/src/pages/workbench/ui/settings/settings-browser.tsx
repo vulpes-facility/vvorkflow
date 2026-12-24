@@ -17,18 +17,41 @@ import { ChoiceButton } from '../command-palette/command-palette'
 
 const groups = [
   { id: 'appearance', name: 'Appearance', icon: Palette, items: ['theme'] },
-  { id: 'editor', name: 'Editor', icon: FileCode2, items: ['languages'] },
+  {
+    id: 'editor',
+    name: 'Editor',
+    icon: FileCode2,
+    items: [
+      'previews',
+      'editorFontFamily',
+      'editorFontSize',
+      'editorLineHeight',
+      'editorWordWrap',
+      'editorTabSize',
+      'editorWhitespace',
+      'languages',
+    ],
+  },
   {
     id: 'terminal',
     name: 'Terminal',
     icon: SquareTerminal,
-    items: ['profile', 'external', 'reader'],
+    items: [
+      'profile',
+      'external',
+      'reader',
+      'terminalFontFamily',
+      'terminalFontSize',
+      'terminalLineHeight',
+      'terminalScrollback',
+      'terminalCursorStyle',
+    ],
   },
   {
     id: 'harnesses',
     name: 'Agents',
     icon: Bot,
-    items: ['claude', 'codex', 'agy'],
+    items: ['claude', 'codex', 'agy', 'launches'],
   },
   { id: 'plugins', name: 'Plugins', icon: Plug, items: ['mail', 'statusLine'] },
   { id: 'git', name: 'Source Control', icon: GitBranch, items: ['worktrees'] },
@@ -47,6 +70,7 @@ interface Setting {
   section?: boolean
   showHint?: boolean
   overrides?: ReactNode
+  overridesLabel?: string
   inputId?: string
   control: ReactNode
 }
@@ -289,7 +313,7 @@ function SettingRow({
           }}
         >
           <summary className="min-h-7 cursor-pointer content-center text-ui text-muted-foreground hover:text-foreground focus-visible:outline-ring">
-            Workspace and project profiles
+            {item.overridesLabel ?? 'Workspace and project profiles'}
           </summary>
           <div className="mt-2 grid min-w-0 grid-cols-1 items-center gap-x-5 gap-y-2 @lg/content:grid-cols-2">
             {item.overrides}

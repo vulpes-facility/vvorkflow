@@ -3,8 +3,18 @@ import { readTerminalSelection } from '@/shared/api'
 import type { Platform } from '@/shared/lib'
 import { legacyKeys } from '@/shared/ui'
 import { localKey } from '../../model/command-input'
-import { controlLetter, terminalKeyTarget } from '../../model/terminal-keys'
-import { orderedPaste, type Send } from './ordered-paste'
+import { controlKey, terminalKeyTarget } from '../../model/terminal-keys'
+import { orderedPaste, type PasteCheck, type Send } from './ordered-paste'
+import {
+  filterPaste,
+  pastePreview,
+  pasteWarning,
+  trimPaste,
+  type PasteWarning,
+} from '../../model/terminal-paste'
+import { pastePathsEvent } from '../../model/os-drop'
+import { wheelStep, zoomEvent, type ZoomStep } from '../../model/zoom'
+import { terminalFindEvent } from '../../model/terminal-find'
 
 function copy(terminal: Terminal, clear: boolean) {
   const text = terminal.getSelection()
@@ -23,9 +33,19 @@ export interface TerminalMenuRequest extends Point {
   copy?: () => void
   paste?: () => void
   selectAll: () => void
+  find?: () => void
 }
 
 type Point = Pick<MouseEvent, 'clientX' | 'clientY'>
+
+/** The question before a paste that Windows Terminal warns about. */
+export interface PasteWarningRequest {
+  warning: PasteWarning
+  /** The start of the text, which the question shows. */
+  preview: string
+  /** The input of the terminal, which takes the focus back. */
+  target: HTMLTextAreaElement
+}
 
 function bindMouse(
   platform: Platform,
@@ -77,6 +97,9 @@ function bindMouse(
 export function terminalBindings(
   platform: Platform,
   show: (request: TerminalMenuRequest) => void,
+  ask: (request: PasteWarningRequest, signal: AbortSignal) => Promise<boolean>,
+  zoom: (step: ZoomStep) => void,
+  find?: () => void,
 ) {
   return (
     terminal: Terminal,
@@ -84,12 +107,98 @@ export function terminalBindings(
     send: Send,
     commit: () => void,
   ) => {
+    // Each paste, also of dropped paths, sends its text through the filter
+    // of the system (docs/architecture/terminals.md, "Paste filter").
     const { paste, write, focusMenu } = orderedPaste(
       terminal,
       signal,
       send,
       commit,
+      (text) => filterPaste(text, platform),
     )
+    // On Windows a paste of the clipboard follows Windows Terminal: a text
+    // of one line loses the white space at its end, and a paste of lines or
+    // of more than 5 KiB asks first, before the filter (docs/architecture/
+    // terminals.md, "Paste warnings"). A drop of paths is no paste of the
+    // clipboard.
+    const clipboard: PasteCheck | undefined =
+      platform === 'windows'
+        ? (text, bracketed, asked) => {
+            const pasted = trimPaste(text, bracketed)
+            const warning = pasteWarning(pasted, bracketed)
+            if (!warning) return pasted
+            return ask(
+              {
+                warning,
+                preview: pastePreview(pasted),
+                target: terminal.textarea!,
+              },
+              asked,
+            ).then((yes) => (yes ? pasted : undefined))
+          }
+        : undefined
+    // The paste of the WebView, from Ctrl+V, Ctrl+Shift+V and Shift+Insert
+    // on Windows and from the Edit menu, goes in the order of the input too,
+    // with the check and the filter. macOS keeps the paste of xterm.js.
+    if (platform !== 'macos')
+      terminal.element?.addEventListener(
+        'paste',
+        (event) => {
+          const text = (event as ClipboardEvent).clipboardData?.getData(
+            'text/plain',
+          )
+          event.preventDefault()
+          event.stopPropagation()
+          if (text !== undefined) paste(async () => text, clipboard)
+        },
+        { capture: true, signal },
+      )
+    // A drop of files from the system pastes their paths, in the order of
+    // the other pastes.
+    terminal.element?.closest('[data-drop-zone]')?.addEventListener(
+      pastePathsEvent,
+      (event) => {
+        const { detail } = event as CustomEvent<string>
+        paste(async () => detail)
+      },
+      { signal },
+    )
+    // A zoom command of the window zooms the terminal with the focus
+    // (docs/architecture/terminals.md, "Zoom").
+    const root = terminal.element?.closest('[data-terminal]')
+    root?.addEventListener(
+      zoomEvent,
+      (event) => zoom((event as CustomEvent<ZoomStep>).detail),
+      { signal },
+    )
+    // Find, by its key, its menu item or the palette, opens the find of the
+    // terminal of the active tab (docs/architecture/terminals.md, "Find").
+    if (find) root?.addEventListener(terminalFindEvent, find, { signal })
+    // Windows Terminal zooms with Ctrl and the wheel the terminal under the
+    // pointer, a step for each notch. A program that reads the mouse gets the
+    // wheel with Ctrl, and Shift makes no zoom, as in
+    // `ControlInteractivity::MouseWheel` of Windows Terminal; nor do Alt and
+    // the Windows key.
+    if (platform === 'windows')
+      root?.addEventListener(
+        'wheel',
+        (event) => {
+          if (
+            !(event instanceof WheelEvent) ||
+            !event.ctrlKey ||
+            event.shiftKey ||
+            event.altKey ||
+            event.metaKey ||
+            terminal.modes.mouseTrackingMode !== 'none'
+          )
+            return
+          event.preventDefault()
+          event.stopPropagation()
+          const step = wheelStep(event)
+          if (step) zoom(step)
+        },
+        { capture: true, passive: false, signal },
+      )
     function pasteSelection() {
       if (platform === 'linux') {
         paste(() => readTerminalSelection(true))
@@ -125,9 +234,10 @@ export function terminalBindings(
             : run(() => {
                 // On Windows, Enter copies a selection instead of submitting.
                 if (platform === 'windows') terminal.clearSelection()
-                paste(read)
+                paste(read, clipboard)
               }),
         selectAll: run(() => terminal.selectAll()),
+        find: find && run(find),
       })
     }
     bindMouse(platform, terminal, signal, pasteSelection, menu)
@@ -147,7 +257,8 @@ export function terminalBindings(
       // Preserve xterm's handling of the IME process key.
       if (target === 'ime') return event.keyCode === 229
       // Let the browser dispatch a single paste event. xterm handles
-      // line endings and bracketed paste on that event.
+      // line endings and bracketed paste on that event, and on Windows the
+      // queue takes it first, with the check and the filter.
       if (target === 'paste' || (platform === 'macos' && target === 'copy'))
         return false
       if (target === 'selection' || target === 'clipboard') {
@@ -159,6 +270,11 @@ export function terminalBindings(
       if (target === 'selectAll') {
         event.preventDefault()
         terminal.selectAll()
+        return false
+      }
+      if (target === 'find') {
+        event.preventDefault()
+        if (!event.repeat) find?.()
         return false
       }
       if (target === 'clear' && terminal.hasSelection()) {
@@ -177,16 +293,19 @@ export function terminalBindings(
         if (!event.repeat) copy(terminal, platform === 'windows')
         return false
       }
-      if (platform === 'macos') return target !== 'workbench'
-      if (platform === 'linux' && event.altKey) return true
       // Registered shortcuts have already run in the window capture phase.
       // The keyboard modes send these keys themselves.
-      const data = controlLetter(event, platform)
+      // A control key ends the IME edit first, as a paste does: the program
+      // gets the syllable, then the control character.
+      const data = controlKey(event, platform)
       if (data && legacyKeys(terminal)) {
         event.preventDefault()
+        commit()
         terminal.input(data)
         return false
       }
+      // A Command key of no command makes no input on macOS.
+      if (platform === 'macos') return target !== 'workbench' || !event.metaKey
       return true
     })
     return write

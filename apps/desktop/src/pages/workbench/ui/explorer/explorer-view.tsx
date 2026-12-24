@@ -16,6 +16,7 @@ import {
 import {
   canTransfer,
   buildTree,
+  directoryQuery,
   entryNodeId,
   folderOf,
   joinPath,
@@ -32,7 +33,7 @@ import { ChangesContext } from '../../model/changes'
 import { NameDialog } from '../name-dialog/name-dialog'
 import { ExplorerTree, type RowActions } from './explorer-tree'
 import { TrashDialog } from './trash-dialog'
-import { errorText } from '@/shared/lib'
+import { errorText, useClipboardCopy } from '@/shared/lib'
 
 interface ExplorerViewProps {
   platform: Platform
@@ -40,6 +41,7 @@ interface ExplorerViewProps {
   /** The accessible name of the tree. */
   label: string
   repositories: ExplorerRepository[]
+  onFindInFolder?: (worktree: string, folder: string) => void
   onMove?: ExplorerSource['renameEntry']
   source: ExplorerSource
   /**
@@ -47,13 +49,22 @@ interface ExplorerViewProps {
    * repository and its current worktree open when they appear.
    */
   defaultExpanded?: string[]
-  onOpenFile?: (id: string) => void
+  /** Opens a file, in preview or as a normal tab (`ExplorerTree`). */
+  onOpenFile?: (id: string, preview: boolean) => void
   /** Tells the id of each row that the user selects. */
   onSelect?: (id: string) => void
   /** Opens a folder in the external terminal, from the menu of its row. */
   onOpenInTerminal?: (folder: string) => void
   /** Takes a repository away from the workspace, from the menu of its row. */
   onRemoveRepository?: (repository: ExplorerRepository) => void
+  /**
+   * A folder of a worktree, or the worktree for an empty path, to show and
+   * focus, as a file link of a terminal asks, or a file (`kind`), as Reveal
+   * in Explorer of a tab asks; `at` is new for each request.
+   */
+  reveal?: { worktree: string; path: string; kind?: 'file'; at: number }
+  /** Tells that the row of `reveal` took the focus. */
+  onRevealed?: () => void
 }
 
 /** The ids that open by default for a repository that appears. */
@@ -76,8 +87,8 @@ type Asked =
 
 const nameOf = (path: string) => path.split('/').at(-1) ?? path
 
-/** The id of the row of a folder of a worktree, or of the worktree itself. */
-const folderNodeId = (worktree: string, folder: string) =>
+/** The row of an entry, or of its worktree for an empty path. */
+const placeNodeId = (worktree: string, folder: string) =>
   folder ? entryNodeId(worktree, folder) : worktreeNodeId(worktree)
 
 /** Refuses a name with a separator: the dialogs ask for one name. */
@@ -98,11 +109,14 @@ export function ExplorerView({
   repositories,
   source,
   onMove,
+  onFindInFolder,
   defaultExpanded,
   onOpenFile,
   onSelect,
   onOpenInTerminal,
   onRemoveRepository,
+  reveal,
+  onRevealed,
 }: ExplorerViewProps) {
   const journal = useContext(JournalContext)
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(
@@ -125,6 +139,29 @@ export function ExplorerView({
       if (added.length > 0)
         setExpanded(new Set([...expanded, ...added.flatMap(opened)]))
     }
+  }
+  // A folder to reveal opens with its repository, its worktree, and each
+  // folder above it, also when the view mounts for it. A file to reveal
+  // opens each folder above it.
+  const [revealed, setRevealed] = useState<number>()
+  if (reveal && reveal.at !== revealed) {
+    setRevealed(reveal.at)
+    const { worktree, path } = reveal
+    const repository = repositories.find((candidate) =>
+      candidate.worktrees.some((tree) => tree.path === worktree),
+    )
+    const names = path ? path.split('/') : []
+    if (reveal.kind === 'file') names.pop()
+    setExpanded(
+      new Set([
+        ...expanded,
+        ...(repository ? [repositoryNodeId(repository)] : []),
+        worktreeNodeId(worktree),
+        ...names.map((_, index) =>
+          entryNodeId(worktree, names.slice(0, index + 1).join('/')),
+        ),
+      ]),
+    )
   }
 
   // Each read watches its worktree first, so that no change is lost.
@@ -149,23 +186,10 @@ export function ExplorerView({
   // reaches more of them after each answer. A folder that the cache already
   // has counts at once, so a deep branch that opens again takes one pass.
   const queryClient = useQueryClient()
-  const directoryKey = (folder: FolderToRead) => [
-    'explorer',
-    source.id,
-    'directory',
-    folder.worktree,
-    folder.path,
-  ]
+  const directory = (folder: FolderToRead) =>
+    directoryQuery(source, changes, folder.worktree, folder.path)
   const [wanted, setWanted] = useState<FolderToRead[]>([])
-  const folders = useQueries({
-    queries: wanted.map((folder) => ({
-      queryKey: directoryKey(folder),
-      queryFn: async () => {
-        await changes?.watch(folder.worktree)
-        return source.listDirectory(folder.worktree, folder.path)
-      },
-    })),
-  })
+  const folders = useQueries({ queries: wanted.map(directory) })
   const read = new Map<string, DirectoryItem[] | undefined>(
     wanted.map((folder, index) => [folderKey(folder), folders[index]?.data]),
   )
@@ -178,7 +202,7 @@ export function ExplorerView({
       reached.push(folder)
       return (
         read.get(folderKey(folder)) ??
-        queryClient.getQueryData<DirectoryItem[]>(directoryKey(folder))
+        queryClient.getQueryData<DirectoryItem[]>(directory(folder).queryKey)
       )
     },
     (worktree) => statuses[gitWorktrees.indexOf(worktree)]?.data,
@@ -202,7 +226,20 @@ export function ExplorerView({
         },
       )
     })
-  const [copied, copy] = useState<RowPlace>()
+  const paths = useClipboardCopy()
+  const [clipboard, setClipboard] = useState<{
+    mode: 'copy' | 'cut'
+    place: RowPlace
+  }>()
+  function clearSource(worktree: string, path: string) {
+    setClipboard((current) => {
+      const from = current?.place
+      return from?.worktree === worktree &&
+        (from.path === path || from.path.startsWith(path + '/'))
+        ? undefined
+        : current
+    })
+  }
   const ask =
     (kind: 'new-file' | 'new-folder' | 'rename' | 'trash') =>
     (place: RowPlace) =>
@@ -210,15 +247,37 @@ export function ExplorerView({
   const actions: RowActions = {
     newFile: source.createFile && ask('new-file'),
     newFolder: source.createDirectory && ask('new-folder'),
-    copy: source.copyEntry && copy,
-    paste:
-      source.copyEntry && copied
-        ? (place) => {
-            if (canTransfer(copied, place, false))
-              setAsked({ kind: 'copy', from: copied, place })
-          }
+    copy:
+      source.copyEntry && ((place) => setClipboard({ mode: 'copy', place })),
+    cut:
+      source.renameEntry && ((place) => setClipboard({ mode: 'cut', place })),
+    cutId:
+      clipboard?.mode === 'cut'
+        ? entryNodeId(clipboard.place.worktree, clipboard.place.path)
         : undefined,
-    copied,
+    cancel: clipboard && (() => setClipboard(undefined)),
+    canPaste:
+      clipboard &&
+      ((place) =>
+        canTransfer(clipboard.place, place, clipboard.mode === 'cut')),
+    paste:
+      clipboard &&
+      ((place) =>
+        setAsked({
+          kind: clipboard.mode === 'cut' ? 'move' : 'copy',
+          from: clipboard.place,
+          place,
+        })),
+    copyPath: (place, relative) => {
+      target.current = placeNodeId(place.worktree, place.path)
+      paths.copy(
+        relative
+          ? place.path
+          : displayPath(childPath(place.worktree, place.path)),
+      )
+    },
+    findInFolder:
+      onFindInFolder && ((place) => onFindInFolder(place.worktree, place.path)),
     move:
       source.renameEntry &&
       ((from, place) => {
@@ -258,7 +317,7 @@ export function ExplorerView({
   }
   /** Shows a folder open, so that its new entry shows. */
   const open = (worktree: string, folder: string) =>
-    setExpanded(new Set([...expanded, folderNodeId(worktree, folder)]))
+    setExpanded(new Set([...expanded, placeNodeId(worktree, folder)]))
 
   async function submit(name: string) {
     if (!asked || asked.kind === 'trash') return
@@ -277,12 +336,12 @@ export function ExplorerView({
     else {
       const from = asked.kind === 'move' ? asked.from.path : place.path
       await (onMove ?? source.renameEntry)?.(worktree, from, path)
-      copy(undefined)
+      clearSource(worktree, from)
     }
     if (asked.kind !== 'rename') open(worktree, folder)
     await readAgain()
     target.current = entryNodeId(worktree, path)
-    if (asked.kind === 'new-file') onOpenFile?.(target.current)
+    if (asked.kind === 'new-file') onOpenFile?.(target.current, false)
   }
 
   const pending = repositories.flatMap(({ pending, project }) =>
@@ -391,19 +450,28 @@ export function ExplorerView({
           onOpenFile={onOpenFile}
           onSelect={onSelect}
           actions={actions}
+          reveal={reveal && placeNodeId(reveal.worktree, reveal.path)}
+          onRevealed={onRevealed}
         />
       </div>
       <Dialog
-        open={openError !== undefined}
+        open={openError !== undefined || paths.failed !== undefined}
         onOpenChange={(next) => {
-          if (!next) setOpenError(undefined)
+          if (!next) {
+            setOpenError(undefined)
+            paths.reset()
+          }
         }}
       >
         <DialogContent finalFocus={() => rowFocus() ?? true}>
           <DialogHeader>
-            <DialogTitle>Could not open the item</DialogTitle>
+            <DialogTitle>
+              {paths.failed === undefined
+                ? 'Could not open the item'
+                : 'Could not copy the path'}
+            </DialogTitle>
             <DialogDescription className="wrap-anywhere">
-              {openError}
+              {paths.failed ?? openError}
             </DialogDescription>
           </DialogHeader>
         </DialogContent>
@@ -442,6 +510,7 @@ export function ExplorerView({
         onConfirm={async () => {
           if (asked?.kind !== 'trash') return
           await source.deleteEntry?.(asked.place.worktree, asked.place.path)
+          clearSource(asked.place.worktree, asked.place.path)
           target.current = undefined
           await readAgain()
         }}

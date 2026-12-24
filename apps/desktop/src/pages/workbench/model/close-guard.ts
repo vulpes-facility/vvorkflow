@@ -5,6 +5,12 @@ import { createContext } from 'react'
 export interface UnsavedPanel {
   title: string
   /**
+   * The key of the document of the panel (`documentKey`). The panels of one
+   * document show one text: their close asks one question and saves once,
+   * and asks nothing while another panel of the document stays open.
+   */
+  documentKey?: string
+  /**
    * Saves the edits.
    *
    * @returns Whether the disk has them, so that the panel can close.
@@ -55,6 +61,8 @@ export class CloseGuard {
   private end: (sessionId: string) => void | Promise<void> = () => {}
   private checkpoint?: () => Promise<boolean>
   private failed: (error: unknown) => void = () => {}
+  /** Keeps a panel that the user closes, for Reopen closed tab. */
+  private closed?: (panel: IDockviewPanel) => void
   /** The question that waits for its answer. */
   private open?: CloseRequest
 
@@ -69,6 +77,14 @@ export class CloseGuard {
     this.checkpoint = checkpoint
     this.failed = failed
   }
+  /**
+   * Sets what keeps each panel that the user closes, just before it goes:
+   * only a close through {@link CloseGuard.close}, never a release.
+   */
+  recordClosesWith(record: ((panel: IDockviewPanel) => void) | undefined) {
+    this.closed = record
+  }
+
   /** Sets how the close of a terminal panel ends its terminal. */
   endTerminalsWith(
     end: ((sessionId: string) => void | Promise<void>) | undefined,
@@ -85,6 +101,37 @@ export class CloseGuard {
 
   has(id: string): boolean {
     return this.unsaved.has(id)
+  }
+
+  /** Whether a panel of the document of `key` has unsaved edits. */
+  hasDocument(key: string): boolean {
+    return [...this.unsaved.values()].some((panel) => panel.documentKey === key)
+  }
+
+  /**
+   * The unsaved panels of `ids` by their document, for a question: one entry
+   * for the panels of one document, with the panel that saves their edits.
+   * A panel of a document that a panel outside `ids` shows is in no entry,
+   * because that panel keeps the edits open.
+   */
+  private byDocument(ids: readonly string[]) {
+    const asked = new Set(ids)
+    const documents = new Map<string | symbol, { id: string; ids: string[] }>()
+    for (const id of ids) {
+      const key = this.unsaved.get(id)?.documentKey
+      if (
+        key !== undefined &&
+        [...this.unsaved].some(
+          ([other, panel]) => panel.documentKey === key && !asked.has(other),
+        )
+      )
+        continue
+      const group = key ?? Symbol(id)
+      const entry = documents.get(group)
+      if (entry) entry.ids.push(id)
+      else documents.set(group, { id, ids: [id] })
+    }
+    return [...documents.values()]
   }
 
   /**
@@ -151,18 +198,28 @@ export class CloseGuard {
       | 'session-ended'
       | 'workspace-saved'
       | 'project-removed'
-      | 'preview-hidden',
+      | 'preview-hidden'
+      | 'preview-replaced'
+      | 'entry-moved',
   ) {
     if (!panel || this.released.has(panel)) return
     const kind = panel.params?.kind
     if (reason === 'session-ended' && kind !== 'terminal') return
     if (reason === 'preview-hidden' && kind !== 'preview') return
+    // A tab that the next preview replaces, or that a move replaces, never
+    // drops edits.
+    if (
+      (reason === 'preview-replaced' || reason === 'entry-moved') &&
+      this.unsaved.has(panel.id)
+    )
+      return
     if (kind === 'settings' || kind === 'welcome') return
     this.remove(panel)
   }
 
-  private remove(panel: IDockviewPanel) {
+  private remove(panel: IDockviewPanel, closed = false) {
     if (this.released.has(panel)) return
+    if (closed) this.closed?.(panel)
     this.released.add(panel)
     this.mark(panel.id, undefined)
     panel.api.close()
@@ -179,30 +236,31 @@ export class CloseGuard {
         const session = sessionOf(panel)
         const ending = session === undefined ? undefined : this.end(session)
         if (ending)
-          void ending.then(() => this.remove(panel)).catch(this.failed)
-        else this.remove(panel)
+          void ending.then(() => this.remove(panel, true)).catch(this.failed)
+        else this.remove(panel, true)
       }
     }
-    const unsaved = panels.filter((panel) => this.unsaved.has(panel.id))
+    const documents = this.byDocument(
+      panels.filter((panel) => this.unsaved.has(panel.id)).map(({ id }) => id),
+    )
     const terminals = panels.filter((panel) => sessionOf(panel) !== undefined)
-    if (unsaved.length === 0 && terminals.length === 0) {
+    if (documents.length === 0 && terminals.length === 0) {
       closeAll(panels)
       return
     }
     this.question({
-      titles: unsaved.map((panel) => this.unsaved.get(panel.id)!.title),
+      titles: documents.map(({ id }) => this.unsaved.get(id)!.title),
       terminals: terminals.map((panel) => panel.title ?? 'Terminal'),
       save: async () => {
         const saved = await Promise.all(
-          unsaved.map((panel) => this.saveForAnswer(panel.id)),
+          documents.map(({ id }) => this.saveForAnswer(id)),
         )
-        // A panel whose save did not go through stays open, with its edits.
-        closeAll(
-          panels.filter((panel) => {
-            const index = unsaved.indexOf(panel)
-            return index < 0 || saved[index]
-          }),
+        // The panels of a document whose save did not go through stay open,
+        // with their edits.
+        const kept = new Set(
+          documents.flatMap(({ ids }, index) => (saved[index] ? [] : ids)),
         )
+        closeAll(panels.filter((panel) => !kept.has(panel.id)))
       },
       discard: () => closeAll(panels),
       cancel: () => {},
@@ -221,15 +279,17 @@ export class CloseGuard {
   }
 
   confirmEdits(ids?: ReadonlySet<string>): Promise<boolean> {
-    const unsaved = [...this.unsaved].filter(([id]) => !ids || ids.has(id))
-    if (unsaved.length === 0) return Promise.resolve(true)
+    const documents = this.byDocument(
+      [...this.unsaved.keys()].filter((id) => !ids || ids.has(id)),
+    )
+    if (documents.length === 0) return Promise.resolve(true)
     return new Promise((resolve) => {
       this.question({
-        titles: unsaved.map(([, panel]) => panel.title),
+        titles: documents.map(({ id }) => this.unsaved.get(id)!.title),
         terminals: [],
         save: async () => {
           const saved = await Promise.all(
-            unsaved.map(([id]) => this.saveForAnswer(id)),
+            documents.map(({ id }) => this.saveForAnswer(id)),
           )
           resolve(saved.every(Boolean))
         },

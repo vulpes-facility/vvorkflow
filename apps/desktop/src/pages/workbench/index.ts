@@ -1,9 +1,13 @@
 export { Workbench } from './ui/workbench'
 export { WorkbenchPage } from './ui/workbench-page'
-export { GitStatusMark } from './ui/explorer/git-status-mark'
 export type { WelcomeProject, WelcomeWorkspace } from './ui/welcome/welcome'
 export { parseTabs, terminalsOf } from './model/workspace-tabs'
 export type { WorkspaceTabs } from './model/workspace-tabs'
+export type {
+  WorkspaceEntry,
+  WorkspaceGroup,
+  WorkspaceList,
+} from './model/workspace-list'
 export type { StatusItem } from './ui/status-bar/status-bar'
 export type { WindowContext } from './ui/title-bar/title-bar'
 export {
@@ -33,6 +37,12 @@ export type {
 } from './model/settings'
 export type { SearchMatch, SearchOptions, SearchResult } from './model/search'
 export type { UsageSource } from './model/agent-usage'
+export type { AppAbout } from './model/about'
+export type {
+  AgentCatalog,
+  AgentLaunchPolicy,
+  LaunchSource,
+} from './model/agent-launches'
 export type {
   MailHistory,
   MailRecord,
@@ -45,7 +55,7 @@ export { CodeEditor } from './ui/editor/code-editor'
 export type { CodeEditorProps, EditorHandle } from './ui/editor/code-editor'
 export { DiffEditor } from './ui/editor/diff-editor'
 export type { DiffEditorProps } from './ui/editor/diff-editor'
-export { MarkdownPreview } from './ui/markdown-preview/markdown-preview'
-export type { MarkdownPreviewProps } from './ui/markdown-preview/markdown-preview'
+export { MarkdownPreview } from '@/shared/markdown'
+export type { MarkdownPreviewProps } from '@/shared/markdown'
 export { MediaViewer } from './ui/media-viewer/media-viewer'
 export type { MediaViewerProps } from './ui/media-viewer/media-viewer'

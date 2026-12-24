@@ -5,6 +5,7 @@ import type { Command } from './commands'
 /** An item of a menu, before the window gives it its state. */
 type ItemSource =
   | { command: string }
+  | { submenu: string }
   | { edit: EditAction }
   | { system: SystemItem }
   | 'separator'
@@ -23,7 +24,11 @@ export interface MenuBarSource {
 }
 
 /** A command of the window, with `run` only when the window can do it now. */
-export type CommandEntry = Omit<Command, 'run'> & { run?: () => void }
+export type CommandEntry = Omit<Command, 'run'> & {
+  run?: () => void
+  /** The menu resolves this id, but the palette has a separate list of choices. */
+  menuOnly?: boolean
+}
 
 const editItems: ItemSource[] = [
   { edit: 'undo' },
@@ -33,8 +38,11 @@ const editItems: ItemSource[] = [
   { edit: 'copy' },
   { edit: 'paste' },
   { edit: 'selectAll' },
+  { command: 'terminal-clear' },
   'separator',
   { command: 'find' },
+  { command: 'replace' },
+  { command: 'replace-in-files' },
 ]
 
 const fileItems: ItemSource[] = [
@@ -43,6 +51,7 @@ const fileItems: ItemSource[] = [
   { command: 'quick-open' },
   { command: 'open-folder' },
   { command: 'open-workspace' },
+  { submenu: 'open-recent' },
   { command: 'add-project' },
   'separator',
   { command: 'new-terminal' },
@@ -52,6 +61,7 @@ const fileItems: ItemSource[] = [
   { command: 'save' },
   'separator',
   { command: 'close-tab' },
+  { command: 'reopen-closed-tab' },
   { command: 'close-window' },
 ]
 
@@ -59,6 +69,7 @@ const viewItems: ItemSource[] = [
   { command: 'command-palette' },
   'separator',
   { command: 'show-explorer' },
+  { command: 'show-workspaces' },
   { command: 'show-search' },
   { command: 'show-source-control' },
   { command: 'show-agents' },
@@ -67,6 +78,21 @@ const viewItems: ItemSource[] = [
   { command: 'markdown-preview' },
   { command: 'markdown-split' },
   { command: 'language-mode' },
+  { command: 'toggle-word-wrap' },
+  'separator',
+  { command: 'go-back' },
+  { command: 'go-forward' },
+  'separator',
+  { command: 'split-editor-right' },
+  { command: 'split-editor-down' },
+  { command: 'split-editor-left' },
+  { command: 'split-editor-up' },
+  { command: 'focus-next-group' },
+  { command: 'focus-previous-group' },
+  'separator',
+  { command: 'zoom-in' },
+  { command: 'zoom-out' },
+  { command: 'zoom-reset' },
   'separator',
   { command: 'engines' },
 ]
@@ -121,7 +147,14 @@ function sources(platform: Platform): { label: string; items: ItemSource[] }[] {
     },
     { label: 'Edit', items: editItems },
     { label: 'View', items: viewItems },
-    { label: 'Help', items: [{ command: 'check-for-updates' }] },
+    {
+      label: 'Help',
+      items: [
+        { command: 'check-for-updates' },
+        'separator',
+        { command: 'about' },
+      ],
+    },
   ]
 }
 
@@ -141,7 +174,11 @@ export const editNames: Record<EditAction, string> = {
  * @param commands Each command of the window, with `run` only when the
  *   window can do it now.
  */
-export function menusFor(platform: Platform, commands: CommandEntry[]): Menu[] {
+export function menusFor(
+  platform: Platform,
+  commands: CommandEntry[],
+  submenus: Readonly<Record<string, MenuItem[]>> = {},
+): Menu[] {
   const byId = new Map(commands.map((command) => [command.id, command]))
   return sources(platform).map(({ label, items }) => ({
     label,
@@ -152,6 +189,10 @@ export function menusFor(platform: Platform, commands: CommandEntry[]): Menu[] {
           { kind: 'edit', action: source.edit, name: editNames[source.edit] },
         ]
       if ('system' in source) return [{ kind: 'system', item: source.system }]
+      if ('submenu' in source)
+        return [
+          openRecent(submenus[source.submenu], byId.get('switch-workspace')),
+        ]
       const command = byId.get(source.command)
       if (!command) return []
       return [
@@ -165,4 +206,31 @@ export function menusFor(platform: Platform, commands: CommandEntry[]): Menu[] {
       ]
     }),
   }))
+}
+
+/** More follows the shortcut of Switch workspace, including a user binding. */
+function openRecent(entries: MenuItem[] = [], more?: CommandEntry): MenuItem {
+  const empty: MenuItem = {
+    kind: 'command',
+    id: 'recent-empty',
+    name: 'No recent workspaces',
+    enabled: false,
+  }
+  return {
+    kind: 'submenu',
+    id: 'open-recent',
+    name: 'Open Recent',
+    enabled: true,
+    items: [
+      ...(entries.length ? entries : [empty]),
+      { kind: 'separator' },
+      {
+        kind: 'command',
+        id: 'switch-workspace',
+        name: 'More…',
+        shortcut: more?.shortcut,
+        enabled: !!more?.run,
+      },
+    ],
+  }
 }

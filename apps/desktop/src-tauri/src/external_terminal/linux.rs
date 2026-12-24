@@ -27,7 +27,8 @@ pub(super) fn found() -> Vec<Found> {
         .chain(std::env::split_paths(&data_dirs))
         .filter(|folder| folder.is_absolute())
         .map(|folder| folder.join("applications"));
-    let default = in_path("x-terminal-emulator").and_then(|path| std::fs::canonicalize(path).ok());
+    let real = |path: &Path| vvorkflow_engine::RealPath::resolve(path).ok();
+    let default = in_path("x-terminal-emulator").and_then(|path| real(&path));
     let mut seen: Vec<String> = Vec::new();
     let mut found = Vec::new();
     for folder in folders {
@@ -60,7 +61,7 @@ pub(super) fn found() -> Vec<Found> {
             }) else {
                 continue;
             };
-            let is_default = default.is_some() && std::fs::canonicalize(&program).ok() == default;
+            let is_default = default.is_some() && real(&program) == default;
             found.push(Found {
                 terminal: ExternalTerminal {
                     id,

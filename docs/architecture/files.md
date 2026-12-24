@@ -121,7 +121,9 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
    The app stops the watches for checkouts that leave the active workspace.\
    The end of the connection ends its watches.\
    The web UI watches a worktree before it reads it, so that no change is lost between the read and the watch.\
-   After `connection.closed`, it watches each worktree again when the engine answers, and then reads each path of it again, because the changes in between are lost ([Protocol](protocol.md#protocol), rule 14).
+   After `connection.closed`, a new engine can have no open folders.\
+   When the engine answers, the desktop MUST wait for `folder.open` for the projects of the current workspace before it restores the watches.\
+   The web UI then reads each path again because the changes in between are lost ([Protocol](protocol.md#protocol), rule 14).
 2. The engine watches a worktree while a connection watches it, with one watch of the system for all its connections.\
    It does not watch the folders that git ignores.\
    On Linux, the engine removes the watches of a folder and its children when the folder moves, disappears or becomes ignored.\
@@ -141,7 +143,8 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
    It does these reads a few at a time, in the limit of 16 open requests, and one read of a thing stands for all the events before it.
 7. An open file with no unsaved edits takes the new text.\
    An open file with unsaved edits keeps them, and shows that the file changed on the disk as a [notice](../conventions/design.md#shell) of its tab, with **Use disk version**.\
-   **Use disk version** replaces the edits with the text of the disk as one step of the undo history, and a save still asks before it overwrites the file.
+   **Use disk version** replaces the edits with the text of the disk as one step of the undo history, and a save still asks before it overwrites the file.\
+   The panes of a file and its diff show one text, so they take a new text or keep their edits together ([Tabs](workbench.md#tabs), rule 18).
 8. Known limit: the system can refuse a watch, for example at the limit of inotify watches on Linux, and a change in an ignored folder sends no event.\
    So the web UI also reads all again when the window gets the focus, and reads an open file again when its tab shows.\
    The engine writes a refused watch to its log.
@@ -165,9 +168,18 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
    The engine MUST refuse links, special files, Git data, nested worktrees, and a destination inside the source folder.
    It builds a temporary copy and publishes it with the same operation as a rename.
    A destination that already exists MUST remain unchanged.
-6. Explorer keeps its copy selection while the view is mounted.
+6. The Explorer keeps one cut or copied entry while the view is open.
+   On a file or folder, `mod+X` cuts and `mod+C` copies.
+   Escape cancels either action.
+   After a successful paste with `mod+V` or the menu, a cut entry moves and the cut ends.
+   A copied entry stays available for another paste.
    Pasting and dragging into a folder MUST ask for the destination name before changing files.
    A move MUST stop if a source tab has unsaved edits.
+7. On a file or folder, Enter on macOS and F2 on Windows and Linux ask for a new name.
+   Cmd+Backspace on macOS and Delete on Windows and Linux MUST ask before they move an entry to the trash.
+8. **Copy path** copies the path as the app shows it.
+   **Copy relative path** copies the path from the worktree with slash separators.
+   **Find in folder** opens Search with the worktree and folder of the row and selects the query.
 
 Status: `file.read`, `file.write`, and `git.show` are done (M5), in `crates/vvorkflow-engine/src/files.rs`, with the three error codes and the messages of 32 MiB.\
 The web UI opens a text file of the Explorer in a tab, saves it with `mod+S` from the version that its edits started from, asks after a `conflict`, asks before a tab with unsaved edits closes, and reads an open file again when the window gets the focus and when its tab shows (Text, rules 6 to 8, and Changes, rule 8).\

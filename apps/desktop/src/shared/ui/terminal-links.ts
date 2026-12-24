@@ -1,0 +1,465 @@
+import type { ILink, Terminal } from '@xterm/xterm'
+
+/**
+ * The links in the output of a terminal program
+ * (docs/architecture/terminals.md, "Links"): web addresses, and file
+ * references: absolute Windows and Unix paths, paths relative to the current
+ * folder of the terminal, and file URLs, each with an optional line and
+ * column. One rule set serves every program; the engine decides later if a
+ * reference names a file.
+ */
+
+/** A file, and a place in it: the line and the column count from 1. */
+export interface FileTarget {
+  path: string
+  line?: number
+  column?: number
+}
+
+/** A part of a line of text: its text and its place. */
+export interface TextSpan {
+  text: string
+  /** The first and the end index of the part in the line. */
+  start: number
+  end: number
+}
+
+/** A reference in a line of text, and its file. */
+export interface FileLink extends TextSpan {
+  target: FileTarget
+}
+
+/** A web address in a line of text, and the URL that it opens. */
+export interface WebLink extends TextSpan {
+  url: string
+}
+
+// A web address starts with its scheme after a character that cannot be part
+// of a scheme, so `myhttp://` is not one, and runs to a space, an angle
+// bracket, a double quote, a backtick, or a control character.
+const webAddress = /(?<![A-Za-z0-9+.-])https?:\/\/[^\s<>"`\p{Cc}]+/giu
+// The opening bracket of each closing bracket.
+const opening: Record<string, string> = { ')': '(', ']': '[', '}': '{' }
+
+/**
+ * The end of a web address in text, without the characters that end the
+ * text around it: a sentence can end right after the address, and quotes
+ * or brackets can enclose it. A closing bracket stays while it closes a
+ * bracket of the address, as in
+ * `https://en.wikipedia.org/wiki/Rust_(programming_language)` and
+ * `http://[::1]:8080/`. Each character counts once, so a long line takes
+ * linear time.
+ */
+function webAddressEnd(text: string): number {
+  const counts = new Map<string, number>()
+  for (const char of text)
+    if ("()[]{}'".includes(char)) counts.set(char, (counts.get(char) ?? 0) + 1)
+  const count = (char: string) => counts.get(char) ?? 0
+  let end = text.length
+  while (end > 0) {
+    const last = text[end - 1]
+    const open = opening[last]
+    const trailing =
+      '.,:;!?'.includes(last) ||
+      (last === "'" && (count(last) % 2 === 1 || text[end - 2] === "'")) ||
+      (open !== undefined && count(last) > count(open))
+    if (!trailing) break
+    if (counts.has(last)) counts.set(last, count(last) - 1)
+    end--
+  }
+  return end
+}
+
+/** The URL of a web address, or nothing for an address without a host. */
+function webUrl(text: string): string | undefined {
+  try {
+    const url = new URL(text)
+    return /^https?:$/.test(url.protocol) && url.hostname ? url.href : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Finds each web address in a line of terminal output, in order: an `http:`
+ * or `https:` URL with a host, as Windows Terminal, GNOME Terminal and
+ * Terminal.app find them.
+ */
+export function findWebLinks(text: string): WebLink[] {
+  const links: WebLink[] = []
+  for (const match of text.matchAll(webAddress)) {
+    const start = match.index ?? 0
+    const link = match[0].slice(0, webAddressEnd(match[0]))
+    const url = webUrl(link)
+    if (url) links.push({ text: link, start, end: start + link.length, url })
+  }
+  return links
+}
+
+// A name in a path: no space, no separator, and none of the characters that
+// end a path in text, such as quotes, brackets, and the colon of a line.
+const name = String.raw`[^\s\\/:*?"'<>|()[\]{},;]+`
+// A reference starts at the start of the text or after a character that
+// cannot be part of a path, so a part of a URL, such as `ftp://host/path`,
+// is never a reference.
+const boundary = String.raw`(?<=^|[\s(\[{'"<>,;=])`
+const place = String.raw`(?::(?<line>\d+)(?::(?<column>\d+))?|\((?<pline>\d+)(?:,\s?(?<pcolumn>\d+))?\))?`
+const paths = [
+  // C:\dir\file and C:/dir/file
+  String.raw`[A-Za-z]:[\\/](?:${name}[\\/])*${name}`,
+  // \\server\share\file
+  String.raw`\\\\${name}\\${name}(?:\\${name})*`,
+  // /dir/file
+  String.raw`/(?:${name}/)*${name}`,
+  // dir/file, ./file, ../dir/file, and dir\file
+  String.raw`(?:\.{1,2}[\\/])?(?:${name}[\\/])+${name}`,
+  // file.ext, only with a line
+  String.raw`${name}\.[A-Za-z0-9]+(?=:\d|\(\d)`,
+]
+const reference = new RegExp(
+  String.raw`${boundary}(?:(?<url>file://[^\s'"<>()]+)|(?<path>${paths.join('|')})${place})`,
+  'gu',
+)
+
+/**
+ * Finds each file reference in a line of terminal output, in order. A part of
+ * a web address, such as a path in its query, is not a reference.
+ */
+export function findFileLinks(text: string): FileLink[] {
+  const web = findWebLinks(text)
+  const links: FileLink[] = []
+  for (const match of text.matchAll(reference)) {
+    const groups = match.groups ?? {}
+    const start = match.index ?? 0
+    let link = match[0]
+    let target: FileTarget | undefined
+    if (groups.url) {
+      target = fileUrlTarget(groups.url)
+    } else if (groups.path) {
+      const line = groups.line ?? groups.pline
+      const column = groups.column ?? groups.pcolumn
+      let path = groups.path
+      // A sentence can end right after a path.
+      if (!line) {
+        path = path.replace(/\.+$/, '')
+        link = path
+      }
+      const relative = !/^(?:[A-Za-z]:|[\\/])/.test(path)
+      // A word with a slash, such as 3/4, is not a path.
+      if (!relative || /\p{L}/u.test(path))
+        target = {
+          path,
+          ...(line && { line: Number(line) }),
+          ...(column && { column: Number(column) }),
+        }
+    }
+    const end = start + link.length
+    if (target && !web.some((span) => start < span.end && span.start < end))
+      links.push({ text: link, start, end, target })
+  }
+  return links
+}
+
+/**
+ * The decoded path of a file URL and its fragment: `file:///C:/dir` on
+ * Windows and `file://host/dir` on Unix. The program runs on the engine
+ * computer, so the host does not change the path.
+ */
+function fileUrl(uri: string): { path: string; hash: string } | undefined {
+  try {
+    const url = new URL(uri)
+    if (url.protocol !== 'file:') return undefined
+    const path = decodeURIComponent(url.pathname)
+    return {
+      path: /^\/[A-Za-z]:[\\/]/.test(path) ? path.slice(1) : path,
+      hash: url.hash,
+    }
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Reads the file of a file URL, as a hyperlink of a program names it
+ * (OSC 8). A line and a column can follow the path (`:12:4`) or be the
+ * fragment (`#L12`, `#L12C4`).
+ */
+export function fileUrlTarget(uri: string): FileTarget | undefined {
+  const url = fileUrl(uri)
+  if (!url) return undefined
+  let { path } = url
+  let place = /^#L?(\d+)(?:[C:,](\d+))?$/i.exec(url.hash)
+  if (!place) {
+    place = /:(\d+)(?::(\d+))?$/.exec(path)
+    if (place) path = path.slice(0, place.index)
+  }
+  if (path === '' || path === '/') return undefined
+  return {
+    path,
+    ...(place && { line: Number(place[1]) }),
+    ...(place?.[2] && { column: Number(place[2]) }),
+  }
+}
+
+/** What a terminal does with the files that its program names. */
+export interface FileLinkActions {
+  /** Tells whether a path in the output names a file or a folder to open. */
+  check: (target: FileTarget, folder: string) => Promise<boolean>
+  /** Opens a file or a folder, or tells why it cannot. */
+  open: (target: FileTarget, folder: string) => void
+}
+
+interface Cell {
+  x: number
+  y: number
+  width: number
+}
+
+/**
+ * The text of the line of the buffer row `y` (from 1), with the rows that
+ * wrap into it, and the cell of each UTF-16 unit, so that a wide character
+ * takes its two cells.
+ *
+ * The empty cells at the end of a row that wraps are not text: a wide
+ * character that does not fit at the end of a row goes to the next row and
+ * leaves one, and a terminal that grows without a reflow of the line, such
+ * as the line of the cursor, leaves the rest of the row. A space that the
+ * program writes is text.
+ */
+export function lineAt(terminal: Pick<Terminal, 'buffer'>, y: number) {
+  const buffer = terminal.buffer.active
+  let first = y - 1
+  while (first > 0 && buffer.getLine(first)?.isWrapped) first--
+  let last = y - 1
+  while (buffer.getLine(last + 1)?.isWrapped) last++
+  let text = ''
+  const cells: Cell[] = []
+  const cell = buffer.getNullCell()
+  for (let row = first; row <= last; row++) {
+    const line = buffer.getLine(row)
+    if (!line) break
+    let end = line.length
+    while (row < last && end > 0) {
+      line.getCell(end - 1, cell)
+      if (cell.getWidth() !== 1 || cell.getChars()) break
+      end--
+    }
+    for (let x = 0; x < end; x++) {
+      line.getCell(x, cell)
+      const width = cell.getWidth()
+      if (width === 0) continue
+      const chars = cell.getChars() || ' '
+      for (let unit = 0; unit < chars.length; unit++)
+        cells.push({ x: x + 1, y: row + 1, width })
+      text += chars
+    }
+  }
+  return { text, cells }
+}
+
+/**
+ * The current folder that the shell reports: OSC 7 (`file://host/path`), as
+ * in Terminal.app and GNOME Terminal, or OSC 9;9 (`path`), as in Windows
+ * Terminal. A folder has no line, so its whole path counts, also the root.
+ */
+export function reportedFolder(code: 7 | 9, data: string): string | undefined {
+  if (code === 7) return fileUrl(data)?.path || undefined
+  const path = /^9;(.+)$/.exec(data)?.[1]
+  return path?.replace(/^"(.*)"$/, '$1')
+}
+
+/** Tells if a part of the text of `lineAt` has a cell on the buffer row `y`. */
+const onRow =
+  (cells: Cell[], y: number) =>
+  ({ start, end }: TextSpan) =>
+    cells[start].y <= y && cells[end - 1].y >= y
+
+/**
+ * The link of a part of the text of `lineAt`, with the pointer cursor and an
+ * underline: a click with the modifier of `activates` calls `open`.
+ */
+function outputLink(
+  cells: Cell[],
+  { text, start, end }: TextSpan,
+  activates: (event: MouseEvent) => boolean,
+  open: () => void,
+): ILink {
+  const last = cells[end - 1]
+  return {
+    range: {
+      start: { x: cells[start].x, y: cells[start].y },
+      end: { x: last.x + last.width - 1, y: last.y },
+    },
+    text,
+    decorations: { pointerCursor: true, underline: true },
+    activate(event) {
+      if (activates(event)) open()
+    },
+  }
+}
+
+/**
+ * Makes the web addresses in the output links of the terminal
+ * (docs/architecture/terminals.md, "Links"): a click with the modifier of
+ * `activates` gives the URL to the function of `opener`, which opens it
+ * outside the app. Without that function, a web address is no link.
+ */
+export function linkWebAddresses(
+  terminal: Terminal,
+  opener: () => ((url: string) => void) | undefined,
+  activates: (event: MouseEvent) => boolean,
+) {
+  return terminal.registerLinkProvider({
+    provideLinks(y, callback) {
+      if (!opener()) return callback(undefined)
+      const { text, cells } = lineAt(terminal, y)
+      const links = findWebLinks(text)
+        .filter(onRow(cells, y))
+        .map((link) =>
+          outputLink(cells, link, activates, () => opener()?.(link.url)),
+        )
+      callback(links.length > 0 ? links : undefined)
+    },
+  })
+}
+
+/**
+ * The URL of the web address on a cell of the terminal: the cell of the
+ * column `x` on the buffer row `y`, both from 1. A wide character covers
+ * both of its cells.
+ */
+export function webLinkAt(
+  terminal: Pick<Terminal, 'buffer'>,
+  x: number,
+  y: number,
+): string | undefined {
+  const { text, cells } = lineAt(terminal, y)
+  return findWebLinks(text).find(({ start, end }) =>
+    cells
+      .slice(start, end)
+      .some((cell) => cell.y === y && cell.x <= x && x < cell.x + cell.width),
+  )?.url
+}
+
+/**
+ * The cell of the terminal under a point of the window: its column and its
+ * buffer row, both from 1, or none outside the screen of the terminal.
+ */
+function cellAt(terminal: Terminal, clientX: number, clientY: number) {
+  const screen = terminal.element?.querySelector('.xterm-screen')
+  if (!screen) return
+  const box = screen.getBoundingClientRect()
+  const column = Math.floor(((clientX - box.left) / box.width) * terminal.cols)
+  const row = Math.floor(((clientY - box.top) / box.height) * terminal.rows)
+  if (column < 0 || column >= terminal.cols || row < 0 || row >= terminal.rows)
+    return
+  return { x: column + 1, y: terminal.buffer.active.viewportY + row + 1 }
+}
+
+/**
+ * Makes a tap of a finger on a web address in the output give its URL to
+ * the function of `opener` (docs/architecture/terminals.md, "Links"): a
+ * touch screen has no modifier key for a click. A tap is as the tap of
+ * xterm.js: it ends in 700 ms and moves less than 30 px each way, so a
+ * scroll and a long press are no taps. A press on a web address makes no
+ * mouse events, so the terminal does not take the focus for it, and a press
+ * on other text stays as it is. Without that function, a tap does nothing.
+ */
+export function tapWebLinks(
+  terminal: Terminal,
+  element: HTMLElement,
+  opener: () => ((url: string) => void) | undefined,
+  signal: AbortSignal,
+) {
+  let tap: { id: number; x: number; y: number; time: number } | undefined
+  const linkAt = (x: number, y: number) => {
+    const cell = cellAt(terminal, x, y)
+    return cell && webLinkAt(terminal, cell.x, cell.y)
+  }
+  const listen = <K extends keyof HTMLElementEventMap>(
+    type: K,
+    listener: (event: HTMLElementEventMap[K]) => void,
+  ) => element.addEventListener(type, listener, { capture: true, signal })
+  listen('pointerdown', (event) => {
+    tap = undefined
+    if (event.pointerType !== 'touch' || !event.isPrimary || !opener()) return
+    if (!linkAt(event.clientX, event.clientY)) return
+    event.preventDefault()
+    tap = {
+      id: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      time: event.timeStamp,
+    }
+  })
+  listen('pointermove', (event) => {
+    if (
+      tap?.id === event.pointerId &&
+      (Math.abs(event.clientX - tap.x) >= 30 ||
+        Math.abs(event.clientY - tap.y) >= 30)
+    )
+      tap = undefined
+  })
+  listen('pointercancel', () => (tap = undefined))
+  listen('pointerup', (event) => {
+    const start = tap
+    tap = undefined
+    if (start?.id !== event.pointerId || event.timeStamp - start.time >= 700)
+      return
+    const url = linkAt(start.x, start.y)
+    const open = opener()
+    if (url && open) open(url)
+  })
+}
+
+/**
+ * Makes the files that the program names links of the terminal
+ * (docs/architecture/terminals.md, "Links"): each reference in the
+ * output that `actions` accepts, relative to the current folder, which
+ * starts at `folder`. A click with the modifier of `activates` opens it.
+ * Answers the current folder, for the hyperlinks of the program.
+ */
+export function linkFiles(
+  terminal: Terminal,
+  folder: string,
+  actions: () => FileLinkActions | undefined,
+  activates: (event: MouseEvent) => boolean,
+) {
+  let current = folder
+  const reports = ([7, 9] as const).map((code) =>
+    terminal.parser.registerOscHandler(code, (data) => {
+      const reported = reportedFolder(code, data)
+      if (reported) current = reported
+      return reported !== undefined
+    }),
+  )
+  const provider = terminal.registerLinkProvider({
+    provideLinks(y, callback) {
+      const act = actions()
+      if (!act) return callback(undefined)
+      const { text, cells } = lineAt(terminal, y)
+      const found = findFileLinks(text).filter(onRow(cells, y))
+      if (found.length === 0) return callback(undefined)
+      const place = current
+      void Promise.all(
+        found.map(({ target }) => act.check(target, place).catch(() => false)),
+      ).then((accepted) => {
+        const links = found
+          .filter((_, index) => accepted[index])
+          .map((link) =>
+            outputLink(cells, link, activates, () =>
+              act.open(link.target, place),
+            ),
+          )
+        callback(links.length > 0 ? links : undefined)
+      })
+    },
+  })
+  return {
+    folder: () => current,
+    dispose() {
+      for (const report of reports) report.dispose()
+      provider.dispose()
+    },
+  }
+}

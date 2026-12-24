@@ -1,0 +1,276 @@
+// Real input of the system in the app on Windows: a drag of a tab with the
+// mouse, the keys of the tabs from the keyboard of the system
+// (docs/architecture/workbench.md, "Tabs"), and a drag of a file from
+// another program ("Drops from the system"). The tests through WebDriver give
+// their keys to WebView2 through its automation input, not through the
+// messages of the window. It runs with `VVORKFLOW_APP` only on a runner of
+// CI (`CI`), because it moves the mouse, presses keys and takes the
+// foreground. It runs after the foreground test, which needs a computer with
+// no input in the last minutes.
+import assert from 'node:assert/strict'
+import { spawnSync, type ChildProcess } from 'node:child_process'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { after, before, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { runEnvironment, stopRun } from './profile.ts'
+import { activeTitle, screen } from './terminal.ts'
+import { Key, Session, startDriver, stopDriver, until } from './webdriver.ts'
+
+const app = process.env.VVORKFLOW_APP
+const runs = !!app && process.platform === 'win32' && !!process.env.CI
+const driver = 'http://127.0.0.1:4444'
+const here = dirname(fileURLToPath(import.meta.url))
+const script = join(here, 'system-input.ps1')
+const dragScript = join(here, 'file-drag.ps1')
+const base = runs ? mkdtempSync(join(tmpdir(), 'vv-input-')) : ''
+const environment = runs ? runEnvironment(base) : {}
+let started: ChildProcess | undefined
+
+before(async () => {
+  if (runs) started = await startDriver(driver, environment)
+})
+
+after(() => {
+  if (!runs) return
+  stopDriver(started)
+  stopRun([], base, app!)
+})
+
+/** A step of `system-input.ps1`, with points in CSS pixels of the page. */
+type Step =
+  | { click: [number, number] }
+  | { drag: [number, number, number, number] }
+  | { keys: string[] }
+
+/** Sends real input of the system to the window of the app. */
+async function input(session: Session, steps: Step[]) {
+  const scale = await session.run<number>('return devicePixelRatio')
+  const sent = spawnSync(
+    'pwsh',
+    [
+      '-NoProfile',
+      '-File',
+      script,
+      '-App',
+      String(session.app!.pid),
+      '-Scale',
+      String(scale),
+    ],
+    {
+      encoding: 'utf8',
+      env: { ...process.env, VVORKFLOW_INPUT_STEPS: JSON.stringify(steps) },
+    },
+  )
+  assert.equal(sent.status, 0, sent.stderr || sent.stdout)
+}
+
+/**
+ * A script of the page that listens to the drag events of Tauri, as
+ * `onDragDropEvent` does, and keeps them in `window.vvDragLog`: the type, the
+ * paths, the point in device pixels and in CSS pixels, and the drop zone and
+ * the row of the Explorer under it. It keeps only the first and the last
+ * moves over the window.
+ */
+const dragLog = `
+  const done = arguments[arguments.length - 1]
+  const internals = window.__TAURI_INTERNALS__
+  const log = (window.vvDragLog = [])
+  Promise.all(['enter', 'over', 'drop', 'leave'].map((type) =>
+    internals.invoke('plugin:event|listen', {
+      event: 'tauri://drag-' + type,
+      target: { kind: 'Any' },
+      handler: internals.transformCallback(({ payload }) => {
+        const point = payload.position
+        const css = point && { x: point.x / devicePixelRatio, y: point.y / devicePixelRatio }
+        const under = css && document.elementFromPoint(css.x, css.y)
+        if (type === 'over' && log.at(-1)?.type === 'over' && log.at(-2)?.type === 'over') log.pop()
+        log.push({
+          type,
+          paths: payload.paths,
+          point,
+          css,
+          zone: under?.closest('[data-drop-zone]')?.getAttribute('data-drop-zone'),
+          row: under?.closest('[role="treeitem"]')?.textContent?.trim().slice(0, 40),
+        })
+      }),
+    }),
+  )).then(() => done(true), (error) => done(String(error)))
+`
+
+/** The tabs of the active group in the order of the strip, with their middle. */
+const strip = (session: Session) =>
+  session.run<{ title: string; x: number; y: number; left: number }[]>(
+    `return [...document.querySelectorAll('.dv-active-group [role="tab"]')].map((tab) => {
+       const box = tab.getBoundingClientRect()
+       return { title: tab.textContent, x: box.left + box.width / 2, y: box.top + box.height / 2, left: box.left }
+     })`,
+  )
+const titles = async (session: Session) =>
+  (await strip(session)).map(({ title }) => title)
+
+test(
+  'a drag of the mouse and the keys of the keyboard of the system move and switch the tabs',
+  { skip: !runs, timeout: 180_000 },
+  async () => {
+    const folder = join(environment.VVORKFLOW_ROOT!, 'tab-input')
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(join(folder, 'notes.md'), '# tab-input\n')
+    const session = await Session.start(driver, app!, [folder], environment)
+    try {
+      // A file tab, and a terminal tab with the keyboard.
+      const row = await until(
+        () => session.findText('[role="treeitem"]', 'notes.md'),
+        'notes.md shows in the Explorer',
+      )
+      await row.click()
+      await session.keys([Key.enter])
+      await until(
+        async () => (await activeTitle(session)) === 'notes.md',
+        'the tab of notes.md is active',
+      )
+      await session.keys([Key.control, Key.shift, 't'])
+      await until(
+        async () => (await screen(session)).trim().length > 0,
+        'the prompt shows',
+      )
+      const terminal = await activeTitle(session)
+      const tabs = await strip(session)
+      const order = tabs.map(({ title }) => title)
+      assert.ok(order.length >= 2 && order.includes(terminal), String(order))
+
+      // A press on the terminal tab gives the window the foreground and the
+      // terminal the keyboard. Ctrl+Tab then goes to the next tab.
+      const at = order.indexOf(terminal)
+      const tab = tabs[at]!
+      const next = order[(at + 1) % order.length]
+      await input(session, [
+        { click: [tab.x, tab.y] },
+        { keys: ['Control', 'Tab'] },
+      ])
+      await until(
+        async () => (await activeTitle(session)) === next,
+        `Ctrl+Tab moves from ${terminal} to ${next}`,
+      )
+
+      // Ctrl+Shift+PageUp moves the active tab one place to the left, or
+      // Ctrl+Shift+PageDown to the right from the first place.
+      const from = order.indexOf(next!)
+      const step = from > 0 ? -1 : 1
+      const moved = [...order]
+      moved.splice(from, 1)
+      moved.splice(from + step, 0, next!)
+      await input(session, [
+        { keys: ['Control', 'Shift', step < 0 ? 'PageUp' : 'PageDown'] },
+      ])
+      await until(
+        async () => (await titles(session)).join('\n') === moved.join('\n'),
+        `the move of ${next} gives ${moved.join(', ')}`,
+      )
+
+      // A drag of the last tab onto the left part of the first tab.
+      const now = await strip(session)
+      const last = now.at(-1)!
+      const first = now[0]!
+      await input(session, [
+        { drag: [last.x, last.y, first.left + 6, first.y] },
+      ])
+      const dragged = [
+        last.title,
+        ...now.slice(0, -1).map(({ title }) => title),
+      ]
+      await until(
+        async () => (await titles(session)).join('\n') === dragged.join('\n'),
+        `the drag of ${last.title} gives ${dragged.join(', ')}`,
+      )
+    } finally {
+      await session.close()
+    }
+  },
+)
+
+test(
+  'a file that another program drags into the app drops on the row under the pointer',
+  { skip: !runs, timeout: 180_000 },
+  async () => {
+    const folder = join(environment.VVORKFLOW_ROOT!, 'drop-input')
+    mkdirSync(join(folder, 'inbox'), { recursive: true })
+    writeFileSync(join(folder, 'notes.md'), '# drop-input\n')
+    const outside = mkdtempSync(join(tmpdir(), 'vv-drop-'))
+    const dropped = join(outside, 'dropped.txt')
+    writeFileSync(dropped, 'from another program\n')
+    const session = await Session.start(driver, app!, [folder], environment)
+    try {
+      await until(
+        () => session.findText('[role="treeitem"]', 'inbox'),
+        'inbox shows in the Explorer',
+      )
+      // The middle of the row of the folder, in CSS pixels of the page: the
+      // drop handler of Tauri gives the point in device pixels, which the
+      // web UI divides by the device pixel ratio.
+      const row = await session.run<{ x: number; y: number }>(
+        `const row = [...document.querySelectorAll('[role="treeitem"]')].find((item) => item.textContent.trim().startsWith('inbox'))
+         const box = row.getBoundingClientRect()
+         return { x: box.left + box.width / 2, y: box.top + box.height / 2 }`,
+      )
+      const scale = await session.run<number>('return devicePixelRatio')
+      // What the page sees of the drag: each event of the drop handler of
+      // Tauri, with its point in CSS pixels and the zone under it.
+      const listening = await session.runAsync<true | string>(dragLog)
+      assert.equal(listening, true, String(listening))
+      const sent = spawnSync(
+        'pwsh',
+        [
+          '-NoProfile',
+          '-STA',
+          '-File',
+          dragScript,
+          '-App',
+          String(session.app!.pid),
+          '-Scale',
+          String(scale),
+          '-X',
+          String(row.x),
+          '-Y',
+          String(row.y),
+          '-Path',
+          dropped,
+        ],
+        { encoding: 'utf8' },
+      )
+      assert.equal(sent.status, 0, sent.stderr || sent.stdout)
+      try {
+        await until(
+          () => session.findText('[role="dialog"]', 'Copy 1 item into inbox?'),
+          'the question of the copy shows',
+        )
+      } catch (thrown) {
+        const seen = await session.run<string>(
+          'return JSON.stringify(window.vvDragLog ?? [])',
+        )
+        throw new Error(
+          `${String(thrown)}\nThe row: ${JSON.stringify(row)} in CSS pixels, scale ${scale}\nThe drag: ${sent.stdout.trim()}\nThe page: ${seen}`,
+          { cause: thrown },
+        )
+      }
+      await session.run(
+        `[...document.querySelectorAll('[role="dialog"] button')].find((button) => button.textContent === 'Copy').click()`,
+      )
+      const copy = join(folder, 'inbox', 'dropped.txt')
+      await until(
+        async () => existsSync(copy) || undefined,
+        'the copy is in inbox',
+      )
+      assert.equal(readFileSync(copy, 'utf8'), 'from another program\n')
+    } finally {
+      await session.close()
+    }
+  },
+)

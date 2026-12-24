@@ -42,7 +42,7 @@ use vvorkflow_engine::Engine;
 use vvorkflow_engine::session::{ClientId, Delivery, Session};
 use vvorkflow_protocol::{
     ClientMessage, Done, EngineError, ErrorCode, Event, Frame, MAX_OPEN_REQUESTS, Request,
-    Response, ServerMessage, SessionEnded, SessionResized, WorktreeChanged,
+    Response, ServerMessage, SessionEnded, SessionResized, WatchIde, WorktreeChanged,
 };
 
 use crate::{Client, MAX_MESSAGE, Stop, Token};
@@ -100,6 +100,12 @@ pub(crate) struct Shared {
     pub(crate) greeted: AtomicBool,
     pub(crate) mail: Arc<crate::mailbox::Mail>,
     pub(crate) usage: Arc<crate::agent_tools::usage::Usage>,
+    pub(crate) launch: Arc<crate::agent_tools::launch::LaunchPolicy>,
+    pub(crate) catalog: Arc<crate::agent_tools::catalog::Catalog>,
+    pub(crate) ide: Arc<crate::ide::Ide>,
+    /// The settings file of the app (`--app-settings`), with the commands of
+    /// the agent programs that the owner set, or none.
+    pub(crate) settings: Option<std::path::PathBuf>,
     pub(crate) engine: Arc<Engine>,
     /// The blocking threads of all clients.
     pub(crate) workers: Arc<Semaphore>,
@@ -513,7 +519,14 @@ async fn read<S>(
     let mut mail = shared.mail.updates();
     let mut watching_mail = false;
     let mut usage = shared.usage.updates();
-    let mut watching_usage = false;
+    // The launch policy and the catalog work as the mail does.
+    let mut launch = shared.launch.updates();
+    let mut watching_launch = false;
+    let mut catalog = shared.catalog.updates();
+    let mut watching_catalog = false;
+    // The IDE events stay on until the connection ends or watches again.
+    let mut ide = None;
+    let mut searches = crate::search::Searches::default();
     let workspace = Arc::new(Mutex::new(vvorkflow_engine::WorkspaceWatch::default()));
     let changed = Arc::new(Notify::new());
     let mut watching_workspace = false;
@@ -542,15 +555,34 @@ async fn read<S>(
                 if send.send(event(Event::WorkspaceChanged(Done {}))).await.is_err() { return; }
                 continue;
             }
-            _ = usage.changed(), if watching_usage => {
-                watching_usage = false;
-                let changed = vvorkflow_protocol::ReadAgentUsage { agent: vvorkflow_protocol::MailAgent::Claude };
+            agent = usage.changed() => {
+                let changed = vvorkflow_protocol::AgentUsageChanged { agent };
                 if send.send(event(Event::AgentUsageChanged(changed))).await.is_err() { return; }
                 continue;
             }
             _ = mail.changed(), if watching_mail => {
                 watching_mail = false;
                 if send.send(event(Event::MailChanged(vvorkflow_protocol::MailChanged {}))).await.is_err() { return; }
+                continue;
+            }
+            _ = launch.changed(), if watching_launch => {
+                watching_launch = false;
+                let changed = Event::LaunchPolicyChanged(vvorkflow_protocol::LaunchPolicyChanged {});
+                if send.send(event(changed)).await.is_err() { return; }
+                continue;
+            }
+            _ = catalog.changed(), if watching_catalog => {
+                watching_catalog = false;
+                let changed = Event::AgentCatalogChanged(vvorkflow_protocol::AgentCatalogChanged {});
+                if send.send(event(changed)).await.is_err() { return; }
+                continue;
+            }
+            next = crate::ide::next(&mut ide) => {
+                let Some(next) = next else {
+                    ide = None;
+                    continue;
+                };
+                if send.send(event(next)).await.is_err() { return; }
                 continue;
             }
         };
@@ -574,7 +606,9 @@ async fn read<S>(
         }
         let target = match &request {
             Request::AttachSession(r) => Some(&r.session),
-            Request::DetachSession(r) | Request::KillSession(r) => Some(&r.session),
+            Request::DetachSession(r) | Request::ClearSession(r) | Request::KillSession(r) => {
+                Some(&r.session)
+            }
             Request::ResizeSession(r) => Some(&r.session),
             Request::WriteSession(r) => Some(&r.session),
             _ => None,
@@ -654,6 +688,39 @@ async fn read<S>(
                 watching_mail = true;
                 let snapshot = shared.mail.snapshot();
                 answer(send, id, Ok(Response::Mail(snapshot))).await;
+            }
+            Request::ReadLaunchPolicy(_) => {
+                launch.borrow_and_update();
+                watching_launch = true;
+                answer(send, id, Ok(Response::LaunchPolicy(shared.launch.get()))).await;
+            }
+            Request::WatchIde(WatchIde { workspace: None }) => {
+                // A watch of no workspace ends the watch of the connection.
+                ide = None;
+                answer(send, id, Ok(Response::Done(Done {}))).await;
+            }
+            Request::WatchIde(watch) => {
+                let value = if attached.remote.is_some() {
+                    let request = Request::WatchIde(watch.clone());
+                    shared.engine.refuse_outside_projects(&request)
+                } else {
+                    Ok(())
+                }
+                .map(|()| {
+                    // A peer gets `session.created` only with the terminal
+                    // grant; a local client has each grant.
+                    let terminal = attached
+                        .permissions
+                        .as_ref()
+                        .is_none_or(|rights| rights.0.contains(&crate::Permission::Terminal));
+                    let scope = crate::ide::IdeScope {
+                        workspace: watch.workspace.unwrap_or_default(),
+                        terminal,
+                    };
+                    ide = Some(shared.ide.watch(scope));
+                    Response::Done(Done {})
+                });
+                answer(send, id, value).await;
             }
             Request::ListSessions(list) => {
                 // Register before returning each id. A shell that already
@@ -739,7 +806,10 @@ async fn read<S>(
                             format!("The data is not Base64: {error}."),
                         )
                     })
-                    .and_then(|data| shared.engine.sessions().get(&write.session)?.write(&data))
+                    .and_then(|data| {
+                        vvorkflow_engine::input_trace::mark("engine", &data);
+                        shared.engine.sessions().get(&write.session)?.write(&data)
+                    })
                     .map(|()| Response::Done(Done {}));
                 answer(send, id, value).await;
             }
@@ -758,6 +828,15 @@ async fn read<S>(
                 });
                 answer(send, id, value).await;
             }
+            Request::ClearSession(clear) => {
+                let value = shared
+                    .engine
+                    .sessions()
+                    .get(&clear.session)
+                    .and_then(|session| session.clear())
+                    .map(|()| Response::Done(Done {}));
+                answer(send, id, value).await;
+            }
             Request::ResizeSession(resize) => {
                 let value = shared
                     .engine
@@ -773,6 +852,60 @@ async fn read<S>(
                 if requests.len() >= MAX_OPEN_REQUESTS {
                     close(send, CloseCode::Policy, "Too many open requests.").await;
                     return;
+                }
+                if let Request::SearchFiles(files) = request {
+                    let stop = searches.list();
+                    let engine = Arc::clone(&shared.engine);
+                    let workers = Arc::clone(&shared.workers);
+                    let (send, remote) = (send.clone(), attached.remote.is_some());
+                    requests.spawn(async move {
+                        let Ok(worker) = workers.acquire_owned().await else {
+                            return;
+                        };
+                        let value = tokio::task::spawn_blocking(move || {
+                            let _worker = worker;
+                            if remote {
+                                let request = Request::SearchFiles(files.clone());
+                                engine.refuse_outside_projects(&request)?;
+                            }
+                            engine.search_files(&files, &stop)
+                        })
+                        .await
+                        .unwrap_or_else(|error| {
+                            let message = format!("The request stopped: {error}");
+                            Err(refusal(ErrorCode::FailedPrecondition, message))
+                        });
+                        answer(&send, id, value.map(Response::FileMatches)).await;
+                    });
+                    continue;
+                }
+                if let Request::SearchText(_) | Request::SearchMore(_) | Request::CancelSearch(_) =
+                    &request
+                {
+                    let search = match request {
+                        Request::SearchText(text) => {
+                            let search = searches.start();
+                            run_search(&shared.engine, &shared.workers, attached, text, &search);
+                            Some(search)
+                        }
+                        Request::SearchMore(more) => searches.get(more.search),
+                        Request::CancelSearch(cancel) => {
+                            searches.stop(cancel.search);
+                            answer(send, id, Ok(Response::Done(Done {}))).await;
+                            continue;
+                        }
+                        _ => unreachable!(),
+                    };
+                    let Some(search) = search else {
+                        let message = "The search ended.".to_owned();
+                        answer(send, id, Err(refusal(ErrorCode::NotFound, message))).await;
+                        continue;
+                    };
+                    let send = send.clone();
+                    requests.spawn(async move {
+                        answer(&send, id, search.page().await.map(Response::Search)).await;
+                    });
+                    continue;
                 }
                 if let Request::ReadMailHistory(_) | Request::ClearMailHistory(_) = &request {
                     // A read arms the same `mail.changed` as `mail.read`.
@@ -798,18 +931,69 @@ async fn read<S>(
                     });
                     continue;
                 }
-                if let Request::ReadAgentUsage(query) = request {
-                    if query.agent == vvorkflow_protocol::MailAgent::Claude {
-                        usage.borrow_and_update();
-                        watching_usage = true;
+                if let Request::SetLaunchPolicy(_) | Request::ReadAgentCatalog(_) = &request {
+                    if let Request::ReadAgentCatalog(_) = &request {
+                        catalog.borrow_and_update();
+                        watching_catalog = true;
                     }
+                    // A write of a private file, or a refresh that runs the
+                    // agent programs, waits on a blocking thread.
+                    let (launch, catalog) =
+                        (Arc::clone(&shared.launch), Arc::clone(&shared.catalog));
+                    let settings = shared.settings.clone();
+                    let send = send.clone();
+                    requests.spawn(async move {
+                        let value = tokio::task::spawn_blocking(move || match request {
+                            Request::SetLaunchPolicy(policy) => {
+                                // The arguments that the owner set for each
+                                // agent program in the settings of the app.
+                                let owner = |agent: &str| {
+                                    let settings = settings.as_deref();
+                                    let (_, args) =
+                                        crate::ide::commands::owner_command(settings, agent);
+                                    crate::ide::spawn::owner_choices(&args)
+                                };
+                                launch.set(policy, &owner).map(Response::LaunchPolicySaved)
+                            }
+                            Request::ReadAgentCatalog(read) if read.refresh == Some(true) => {
+                                Ok(Response::AgentCatalogs(catalog.refresh()))
+                            }
+                            // A read reads a program again after its update.
+                            Request::ReadAgentCatalog(_) => {
+                                Ok(Response::AgentCatalogs(catalog.read_current()))
+                            }
+                            _ => unreachable!(),
+                        })
+                        .await
+                        .unwrap_or_else(|error| {
+                            let message = format!("The request stopped: {error}");
+                            Err(refusal(ErrorCode::FailedPrecondition, message))
+                        });
+                        answer(&send, id, value).await;
+                    });
+                    continue;
+                }
+                if let Request::ReadAgentUsage(query) = request {
+                    let complete = usage.begin(query.agent);
                     // Each provider allows one in-flight read. Keep the
                     // worker pool and this connection free for terminal I/O.
                     let usage = Arc::clone(&shared.usage);
                     let send = send.clone();
                     requests.spawn(async move {
-                        let value = usage.read(query.agent).await;
+                        let (version, value) = usage.read(query.agent, query.refresh).await;
                         answer(&send, id, Ok(Response::AgentUsage(value))).await;
+                        // Queue this reply before an event for a newer version.
+                        complete(version);
+                    });
+                    continue;
+                }
+                if let Request::ForgetWorkspace(forget) = request {
+                    let earlier = crate::router::SessionRouter::earlier(shared);
+                    let (engine, ide) = (Arc::clone(&shared.engine), Arc::clone(&shared.ide));
+                    let (send, remote) = (send.clone(), attached.remote.is_some());
+                    requests.spawn(async move {
+                        let value = forget_workspace(engine, &ide, earlier, forget, remote).await;
+                        answer(&send, id, value).await;
                     });
                     continue;
                 }
@@ -890,6 +1074,90 @@ async fn read<S>(
             }
         }
     }
+}
+
+/// Takes a workspace out of the recent workspaces of the engine, after the
+/// checks that only the engine process can do: no workbench shows it, and no
+/// terminal of an earlier engine runs in it. The engine checks its own
+/// terminals and drafts. A remote client gets no answer about a workspace
+/// out of its reach.
+async fn forget_workspace(
+    engine: Arc<Engine>,
+    ide: &crate::ide::Ide,
+    earlier: Option<crate::router::SessionRouter>,
+    forget: vvorkflow_protocol::ForgetWorkspace,
+    remote: bool,
+) -> Result<Response, EngineError> {
+    let blocking = |work: Box<dyn FnOnce() -> Result<(), EngineError> + Send>| async move {
+        tokio::task::spawn_blocking(work)
+            .await
+            .unwrap_or_else(|error| {
+                let message = format!("The request stopped: {error}");
+                Err(refusal(ErrorCode::FailedPrecondition, message))
+            })
+    };
+    if remote {
+        let (engine, request) = (
+            Arc::clone(&engine),
+            Request::ForgetWorkspace(forget.clone()),
+        );
+        blocking(Box::new(move || engine.refuse_outside_projects(&request))).await?;
+    }
+    let refused = |message: &str| Err(refusal(ErrorCode::FailedPrecondition, message.into()));
+    if ide.watched(&forget.key) {
+        return refused("A workbench shows this workspace.");
+    }
+    if let Some(router) = earlier
+        && router
+            .list_sessions(Vec::new())
+            .await
+            .iter()
+            .any(|info| info.workspace.as_deref() == Some(forget.key.as_str()))
+    {
+        return refused("A terminal of this workspace runs.");
+    }
+    blocking(Box::new(move || engine.forget_workspace(forget))).await?;
+    Ok(Response::Done(Done {}))
+}
+
+/// Runs a search on a worker, out of the requests of the connection, so
+/// that the search does not take the place of a request while the client
+/// reads its pages.
+fn run_search(
+    engine: &Arc<vvorkflow_engine::Engine>,
+    workers: &Arc<Semaphore>,
+    attached: &Attached,
+    text: vvorkflow_protocol::SearchText,
+    search: &Arc<crate::search::TextSearch>,
+) {
+    let (engine, workers) = (Arc::clone(engine), Arc::clone(workers));
+    let remote = attached.remote.is_some();
+    let search = Arc::clone(search);
+    tokio::spawn(crate::search::TextSearch::stop_when_idle(Arc::downgrade(
+        &search,
+    )));
+    tokio::spawn(async move {
+        let Ok(worker) = workers.acquire_owned().await else {
+            let message = "The engine stops.".to_owned();
+            search.end(Err(refusal(ErrorCode::FailedPrecondition, message)));
+            return;
+        };
+        let searching = Arc::clone(&search);
+        let end = tokio::task::spawn_blocking(move || {
+            let _worker = worker;
+            if remote {
+                let request = Request::SearchText(text.clone());
+                engine.refuse_outside_projects(&request)?;
+            }
+            engine.search_text(&text, &searching.stop, |found| searching.found(found))
+        })
+        .await
+        .unwrap_or_else(|error| {
+            let message = format!("The request stopped: {error}");
+            Err(refusal(ErrorCode::FailedPrecondition, message))
+        });
+        search.end(end);
+    });
 }
 
 /// What the reader does with a message of the client.

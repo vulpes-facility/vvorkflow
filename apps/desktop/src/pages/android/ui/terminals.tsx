@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  Eraser,
   Plus,
   RefreshCw,
   SquareTerminal,
@@ -20,7 +21,7 @@ import {
   type TerminalSession,
   type Workspace,
 } from '@/shared/api'
-import { Button, TerminalSurface } from '@/shared/ui'
+import { Button, TerminalSurface, type TerminalInput } from '@/shared/ui'
 import type { Checkout } from '../api/workspace'
 import { Failure, IconAction, Note, Row, TopBar } from './controls'
 
@@ -162,16 +163,23 @@ export function Shell({
   info,
   back,
   offline,
+  confirmLink,
 }: {
   session: TerminalSession
   info: SessionInfo
   back: () => void
   offline: boolean
+  /** Asks before a web address of the output opens outside the app. */
+  confirmLink: (url: string) => void
 }) {
   const [confirm, setConfirm] = useState(false)
   const [ending, setEnding] = useState(false)
   // The title that the program of the session sets, as a terminal tab shows it.
   const [title, setTitle] = useState(info.title)
+  // The keys of the toolbar go through the input of the terminal, after the
+  // IME commits its syllable (docs/architecture/android.md, "Terminals and
+  // recovery").
+  const [input, setInput] = useState<TerminalInput>()
   const [error, setError] = useState<unknown>()
   async function end() {
     if (ending || offline || !confirm) return
@@ -187,6 +195,14 @@ export function Shell({
   return (
     <>
       <TopBar title={title || 'Terminal'} detail={info.folder} back={back}>
+        {/* The hub keeps the rule of the desktop: only an engine that does
+            not know the request clears the view alone. */}
+        <IconAction
+          label="Clear terminal"
+          icon={Eraser}
+          action={() => session.clear?.()}
+          disabled={offline || confirm || !session.clear}
+        />
         <IconAction
           label="End terminal"
           icon={Trash2}
@@ -226,10 +242,14 @@ export function Shell({
       <div className="min-h-0 flex-1 overflow-hidden bg-terminal">
         <TerminalSurface
           session={session}
-          readOnly={offline || confirm}
+          readOnly={confirm}
+          pauseInput={offline}
           screenReaderMode
           description="Press Back to leave this terminal running on the PC."
           onTitleChange={setTitle}
+          onInput={setInput}
+          onOpenLink={confirmLink}
+          tapLinks
         />
       </div>
       <div
@@ -243,9 +263,9 @@ export function Shell({
             variant="ghost"
             className="h-12 min-w-12 flex-1 rounded-none px-2 font-mono"
             aria-label={label}
-            disabled={offline || confirm}
+            disabled={offline || confirm || !input}
             onPointerDown={(e) => e.preventDefault()}
-            onClick={() => session.write?.(value)}
+            onClick={() => input?.send(value)}
           >
             {Icon ? <Icon className="size-5" /> : label}
           </Button>

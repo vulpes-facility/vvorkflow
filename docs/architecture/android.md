@@ -6,6 +6,43 @@ The Android app is a client of a PC engine.\
 Use it to check a workspace, change a text file or use a running terminal on the PC.\
 The PC owns all files and processes.
 
+## Release APK
+
+The `android:release` script in `apps/desktop` builds an APK for ARM64.\
+Gradle reads the version name and code from the `tauri.properties` file that Tauri generates.\
+A release build MUST have the [Android signing key](../conventions/release.md#android-signing-key) and its credentials.\
+The debug app keeps its own key and the `.debug` application ID suffix.\
+For each release, the release workflow builds the signed APK, checks its v2 and v3 signatures, and adds it to the release of the desktop packages as `vvorkflow_<version>_arm64.apk`.\
+After the APK, it adds `android.json`, which holds only the version, such as `{"version":"0.17.0"}`.
+
+Only the bundled Android view can call `open_release_page(tag)`.\
+Omit the tag to open the [releases page](https://github.com/vulpes-facility/vvorkflow/releases).\
+For a specific release, Rust and the Android plugin MUST accept only a tag with a lower-case `v` and three groups of ASCII digits separated by periods, such as `v0.16.0`.\
+The plugin adds `/tag/<tag>` to the fixed address and sends `ACTION_VIEW` to Android.\
+The WebView cannot supply a URL.
+
+## Update notice
+
+The screen of the PCs shows one update notice or none.
+
+1. The app core reads `android.json` of the latest release until one read succeeds in each start of the app.\
+   The release workflow adds this manifest only after the APK, so a release without an APK, or before its APK, shows no notice.\
+   The app does not read `latest.json` of the desktop updater, which comes before the APK.\
+   It uses HTTPS with the root certificates of the Mozilla program that the app includes, because the certificate verifier of the platform needs a Kotlin part on Android.\
+   It compares the version of the manifest with the version of the app by the precedence of semantic versions, and gives the tag of a newer release or none.\
+   A manifest without a version of three numbers is not valid.\
+   After redirects, HTTP 404 means that no Android release is available yet.\
+   If the manifest is invalid or the request fails, the app shows no release and checks again when the list of PCs opens again.
+2. A PC of another protocol refuses the connection with both protocol versions ([Connection](#connection), rule 1).\
+   A newer protocol on the PC shows **Update this app**, and an older one shows **Update the PC**.\
+   Otherwise, a newer release shows **Update available** with its version.\
+   The same protocol works with each release, so the notice does not compare the release of the engine.
+3. A press on the notice calls `open_release_page` with the tag of the newer release, or with no tag when the app knows no newer release.
+4. **Dismiss notice** hides the notice until its release or its protocols change.\
+   The WebView keeps this choice when the app stops.
+5. The notice has a row below the list of PCs, and below the pairing form.\
+   The row keeps its height when it has no notice, so a notice MUST NOT move other content.
+
 ## PC preview
 
 The macOS [preview build](../../README.md#android-preview) uses a separate Tauri identifier.\
@@ -18,6 +55,8 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
 
 1. The Tauri app loads a mobile React entry in Android System WebView.\
    The native client uses the same protocol and certificate checks as the desktop app.\
+   The phone and the PC MUST use the same protocol version.\
+   A PC of another version refuses `hello` with `failedPrecondition` and a message that names both versions, such as `The protocols differ: client 17, engine 18. Update the older one.` ([Protocol](protocol.md#protocol), rule 3).\
    It MUST NOT start a local engine, listen for peers or expose Pager messages, administration or local OS commands.
 2. Start [pairing](peers.md#desktop-access-and-pairing) on the PC.\
    The phone sends port zero to identify a client with no return route.\
@@ -47,6 +86,44 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
   A clean editor takes the new text and line endings.\
   An open IME composition is an unsaved edit, as in the [editor](../conventions/design.md#editor) of the desktop: a new text of the PC does not replace the content, which becomes a draft of the version it came from, and the conflict shows.\
   An edit MUST keep its original version until the PC accepts a save.
+- **Quick Open** in the top bar of the files finds a file of the workspace by its name or path, with the request and the order of the desktop ([Tools](tools.md), rule 9).\
+  A press on a file opens it in the editor, and Back from the editor goes to the folder of the file.\
+  The query takes the text of the input only after the IME commits it, so a Korean syllable counts only when it is whole.\
+  A keyboard that keeps a whole word in one composition, such as the Korean layout of Gboard, runs the query when it commits the word: at a space, at Search, or when the focus leaves the input.\
+  With more than one worktree, one control limits the list to one worktree, and the list of all the worktrees shows the worktree of each file.\
+  A new text replaces the list of the text before, which the PC stops.\
+  Back closes Quick Open, and a list that comes after Back opens nothing.\
+  The input and the control keep their places, and the state of the list shows in the list.
+- **Search** in the top bar of the files finds a text in the files of the workspace, read-only, with the requests and the pages of the Search view of the desktop ([Tools](tools.md#search), rule 1).\
+  It has **Match case**, **Match whole word** and **Use regular expression**, and the worktree control of Quick Open, but no replacement and no filters of files.\
+  A search of a large workspace takes the processor of the PC for seconds, so a search starts on the submit of the form of the input, and not while the user types.\
+  The submit comes from Enter or from the Search key of the soft keyboard, as on the desktop (the implicit submission of HTML), and each submit searches again.\
+  A submit during a composition, such as from the Search key of Gboard, which comes before the end of the composition, waits for that end, and searches the committed word once.\
+  An Enter that only ends a composition, as on a desktop, gives no submit and does not search.\
+  After a search, a toggle or the worktree control runs the query again.\
+  The matches of each file come under its name as each page comes, and a status of one height tells the state, so the matches do not move.\
+  A press on a match opens the file at the line and the column of the match, in the middle of the editor, without the focus, so the soft keyboard stays closed.\
+  Back from that file goes to the matches as they were, and Back from the matches goes to the files.\
+  A new search, Back and the end of the view stop the search on the PC at once, also while a page is on its way, and no later worktree starts.\
+  While the PC cannot be reached, the matches so far stay, and the search starts again when the PC comes back.
+- The files and **Changes** show the git status of each file with the mark and the color of the desktop Explorer.\
+  A screen reader hears the status after the name, such as "modified", or "contains modified files" for a folder.\
+  **Changes** in the top bar lists the changed files of each worktree, without the ignored files.\
+  The first lists of all the worktrees show together, after the last of them comes, so that no list moves the sections below it.\
+  A worktree whose list fails shows the failure in its section.\
+  Changes watches each worktree, a diff watches only the worktree of its file, and the files watch the worktree of their folder.\
+  When the view changes, only the watches that the new view does not use stop.\
+  A folder that git reports as a whole, such as an untracked folder, opens in the files.
+- A changed file opens its changes since `HEAD` in one read-only column, as the unified diff of the desktop: the lines of `HEAD` that the file no longer has come above the lines that replace them.\
+  The column has the line numbers of the file and collapses the unchanged lines far from a change.\
+  Long lines scroll sideways.\
+  The phone shows a diff of at most 20,000 lines and 2,000,000 characters for its two texts together.\
+  The diff makes a small chunk of each group of changed lines, as on the desktop ([Design](../conventions/design.md), "Editor", rule 5).\
+  The editor draws all the removed lines of a chunk when a part of the chunk is in sight, so the phone also shows at most 2,000 removed lines.\
+  A larger diff shows a message with its size, and stays on the PC.
+- The app core sends the PC only the requests of these views (`pc_requests.rs`), such as `search.files`, `search.text`, `search.more`, `search.cancel`, `git.status` and `git.show`.\
+  It refuses `search.replace` and each request that changes git.
+- **Save** saves the text that the keyboard has delivered: the press on it takes the focus from the editor, which ends an open IME composition before the click.
 - Keep unsaved text and its base version in a [local backup](workspaces.md#workspace-backups) for the PC and workspace.\
   Start a backup 400 ms after the first edit and request a flush when the app goes into the background.\
   Finish pending writes before leaving a workspace.\
@@ -59,6 +136,25 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
   The owner can copy the draft before discarding it.\
   A successful save MUST retain edits made during the request.
 
+## Markdown preview
+
+**Preview** and **Edit** switch views of the same open Markdown file.\
+The preview reads the draft when one exists and the text from the PC otherwise.\
+It MUST NOT request the file again, save the draft or change its base version.\
+The two clients share the Markdown worker and the renderer in `src/shared/markdown/`.\
+Tables and code blocks scroll horizontally inside the preview.
+
+- A local image shows its alternative text or its path.\
+  The phone MUST NOT request local or remote images.
+- A heading or footnote link moves within the preview.\
+  A relative file link opens the editor in the same worktree.\
+  A path above its root does not open.
+- A web link opens a confirmation sheet over the preview.\
+  Show the host and the full URL before the user selects **Open link**.\
+  The app core MUST accept only HTTP and HTTPS URLs with a host and without credentials.\
+  It passes its serialization to Android, which MUST match the scheme and host before it sends a browsable intent.\
+  **Cancel** and Back close the sheet without opening the link.
+
 ## Terminals and recovery
 
 - Show the sessions of the current workspace only.\
@@ -69,12 +165,40 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
   A PC session that ends MUST disappear from the list without polling.\
   Reuse the desktop terminal renderer, ordered input, screen snapshots and acknowledgments.\
   The top bar of a terminal shows the title that its program sets, as a terminal tab of the desktop does ([Terminals](terminals.md)).
+- The soft keyboard of a phone sends text and IME compositions with the key code 229, not the keys of a hardware keyboard.\
+  So the terminal takes no keyboard mode of Windows Terminal, neither the win32 input records nor the Kitty keyboard protocol, also for a session of a PC on Windows ([Keys on Windows](terminals.md#keys-on-windows)).\
+  The page gives the terminal its keyboard mode, and the terminal does not read the system from the folder of the session.
+- The keys of the toolbar (Esc, Tab, Ctrl+C, the arrows and Enter) go through the input of the terminal after the IME ends the syllable that it composes, so the program gets the syllable once, before `\r`, `\t` or `\x03`.\
+  A press on the toolbar does not end the composition of a soft keyboard such as Gboard: without more, the key goes first, and the keyboard commits the syllable at its next key.\
+  So the terminal moves the focus out of its input and back, the browser ends the composition and the syllable goes once, and the keyboard starts the next syllable with no composition.\
+  The program gets no focus report of this cycle.\
+  The terminal gives the page this input as a narrow handle; the page does not write to the session directly.
+- **Clear terminal** in the top bar of a terminal clears it as on the desktop ([Clear terminal](terminals.md#clear-terminal)): the app core lets `session.clear` go to the PC (`pc_requests.rs`).\
+  It is off while the PC cannot be reached, while **End terminal** asks, and after the session ends.
+- A tap on a web address in the output opens the confirmation sheet of the web links of a Markdown preview ([Links](terminals.md#links), rule 14).\
+  The tap does not give the focus to the terminal, so the soft keyboard does not open behind the sheet.\
+  A touch on other text does not change, and a mouse or a hardware keyboard keeps the modifier of rule 1.
 - Back detaches the view.\
   Only a confirmed **End terminal** request from this view stops a shell.\
   Closing the app or switching workspaces MUST NOT end a session.
+- A transient notice MUST NOT move interactive content or resize a terminal.\
+  Use an overlay above the bottom controls and the soft keyboard, a reserved slot, or a stable footer inside the scroll area.
 - Open the pinned connection again when the app comes back to the front or the network comes back.\
   After `connection.closed`, the one recovery of the web UI probes the PC with `hello` ([Protocol](protocol.md#protocol), rule 14).\
   While the PC cannot be reached, the page shows only **Reconnecting…**, and keeps the draft.\
   When a probe reaches the PC, the page attaches the terminal again, restores the file watches and the workspace, takes the permissions of the answer, and reads the lists and the files again, with no action of the user.\
   A probe that the PC refuses, for example after it revoked the trust of the device, shows its failure with **Retry**, which opens the connection again.\
+  **Reconnecting…** and that failure show over the page, above the bar of the workspace and the soft keyboard, so they never move the page or change the size of a terminal.\
+  The terminal keeps the soft keyboard open and discards offline input, including an unfinished composition.\
+  On a new attachment, the terminal MUST NOT request the same grid size again if the restored screen already fits.\
   The client MUST NOT replay a file write or terminal input after a disconnect.
+
+## Checks
+
+CI runs the Android job in the full suite and for each change that reaches the Android app ([CI selection](../conventions/git.md#ci-selection)).\
+The job runs clippy on the app core for ARM64 Android and builds the debug APK for ARM64 devices.\
+It then builds a debug APK for x86_64, starts an emulator of Android 17 (API 37.2) with KVM on the Linux runner, and runs `apps/desktop/e2e-app/android.test.ts` there with a disposable loopback PC engine.\
+The emulator uses the image for automated tests (`aosp_atd`), because SurfaceFlinger of the images with the Google APIs restarts again and again in emulator 37.3 on the runner.\
+With `VVORKFLOW_ANDROID_RELEASE_CHECK=1`, the check also calls `check_release` and requires a tag or none, which tests the HTTPS path of the app core on Android.\
+CI does not set the variable, so its result does not depend on GitHub.\
+The check on an emulator before a release and the check on a phone set it.

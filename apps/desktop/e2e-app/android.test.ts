@@ -10,6 +10,10 @@ import { test } from 'node:test'
 import { chromium, expect, type Browser, type Page } from '@playwright/test'
 import { until } from './webdriver.ts'
 
+declare const window: {
+  __TAURI_INTERNALS__: { invoke: typeof import('@tauri-apps/api/core').invoke }
+}
+
 const serial = process.env.VVORKFLOW_ANDROID_SERIAL
 const pkg = 'io.github.vulpesfacility.vvorkflow'
 const app = pkg + '.debug'
@@ -139,6 +143,27 @@ test(
     await expect(page.getByText(/private-project/)).toHaveCount(0)
     await expect(button(/^another /)).toBeVisible()
     await tap(/^sample /)
+    await tap('README.md')
+    const readme = page.getByRole('textbox', { name: 'README.md' })
+    await expect(readme).toContainText('Workflow')
+    await readme.focus()
+    await page.keyboard.press('Control+Home')
+    await page.keyboard.press('End')
+    await page.keyboard.insertText(
+      ' draft [PC](src/main.ts) [Web](https://example.org/)',
+    )
+    await tap('Preview')
+    const preview = page.getByRole('region', { name: 'Markdown preview' })
+    await expect(preview.getByRole('heading')).toContainText('Workflow draft')
+    await preview.getByRole('link', { name: 'Web' }).click()
+    await expect(page.getByRole('dialog')).toContainText('example.org')
+    await tap('Cancel')
+    await tap('Edit')
+    await expect(readme).toContainText('Workflow draft')
+    await tap('Discard')
+    await tap('Discard changes')
+    await expect(readme).not.toContainText('Workflow draft')
+    await back()
     await expect(button('README.md')).toBeVisible()
     await tap('Terminal')
     await expect(page.getByRole('combobox')).toHaveValue(/\/sample$/)
@@ -287,5 +312,62 @@ test(
     await tap('Forget ' + label)
     await tap('Forget PC')
     await expect(button('Forget ' + label)).toHaveCount(0)
+
+    // Exercise the app core and Android intent, independent of the sheet.
+    const openLink = (url: string) =>
+      page.evaluate(
+        (url) => window.__TAURI_INTERNALS__.invoke('open_link', { url }),
+        url,
+      )
+    for (const url of [
+      'intent://example.org',
+      'file:///etc/passwd',
+      'https://user@example.org/',
+      'mailto:a@example.org',
+    ]) {
+      await assert.rejects(openLink(url), /scheme|user name|absolute HTTP/)
+    }
+    await openLink('HTTPS://Example.org/docs')
+    launch()
+
+    // Only the two valid release requests can leave the app.
+    const openRelease = (tag?: string) =>
+      page.evaluate(
+        (tag) =>
+          window.__TAURI_INTERNALS__.invoke('open_release_page', { tag }),
+        tag,
+      )
+    for (const tag of [
+      'v1.2.3?x',
+      'v1.2.3#x',
+      'v1.2.3%5c',
+      'v1.2.3%2f',
+      'v1.2.3//',
+      'https://GITHUB.COM/vulpes-facility/vvorkflow/releases',
+      'https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.16.0',
+      'v1.2',
+      'v1.2.3-rc',
+    ]) {
+      await assert.rejects(openRelease(tag), /Invalid release tag/)
+    }
+    await openRelease()
+    launch()
+    await openRelease('v0.16.0')
+    launch()
+
+    // The app core reads the Android manifest of the latest release over
+    // HTTPS. Only a run that asks for it checks the answer, so the result of
+    // CI does not depend on an outside host (docs/architecture/android.md,
+    // "Checks").
+    if (process.env.VVORKFLOW_ANDROID_RELEASE_CHECK === '1') {
+      const newer = await page.evaluate(() =>
+        window.__TAURI_INTERNALS__.invoke('check_release'),
+      )
+      assert.ok(
+        newer === null || /^v\d+\.\d+\.\d+$/.test(String(newer)),
+        String(newer),
+      )
+      t.diagnostic('check_release returned ' + JSON.stringify(newer))
+    }
   },
 )

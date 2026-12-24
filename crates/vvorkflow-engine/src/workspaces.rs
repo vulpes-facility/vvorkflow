@@ -4,6 +4,7 @@
 //! state of the tabs of each workspace, and the recent workspaces, in
 //! `.vvorkflow/state/` of the projects root, through the handle of the root.
 
+use std::collections::HashMap;
 use std::io::{Read as _, Write as _};
 use std::path::{Component, Path, PathBuf};
 
@@ -12,11 +13,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use vvorkflow_protocol::{
-    EngineError, ErrorCode, ListRecentWorkspaces, OpenWorkspace, RecentWorkspace,
+    EngineError, ErrorCode, ForgetWorkspace, ListRecentWorkspaces, OpenWorkspace, RecentWorkspace,
     SaveWorkspaceState, Workspace, WorkspaceSettings, WriteWorkspace,
 };
 
-use crate::{Engine, absolute, display, error, io_error, utf8};
+use crate::{Engine, RealPath, absolute, display, error, io_error, resolved};
 
 /// The end of the name of a workspace file.
 pub const WORKSPACE_EXTENSION: &str = ".vvorkflow-workspace";
@@ -89,13 +90,13 @@ impl WorkspaceWatch {
         if self.active.as_ref().is_none_or(|(file, _)| file != &path) {
             self.active = None;
             if !path.is_dir() && request.path.ends_with(WORKSPACE_EXTENSION) {
-                let parent = path
-                    .parent()
-                    .unwrap_or(&path)
-                    .canonicalize()
-                    .map_err(|e| io_error(e, &request.path))?;
-                let target = parent.join(path.file_name().unwrap_or_default());
+                let parent = resolved(path.parent().unwrap_or(&path), &request.path)?;
+                let name = path.file_name().unwrap_or_default().to_owned();
                 if remote {
+                    let target = name
+                        .to_str()
+                        .and_then(|name| parent.child(name))
+                        .ok_or_else(|| crate::not_shared(&request.path))?;
                     engine.remote_project(&target, &request.path)?;
                 }
                 let failed = |e: notify::Error| {
@@ -115,7 +116,7 @@ impl WorkspaceWatch {
                                 && !event
                                     .paths
                                     .iter()
-                                    .any(|p| p.file_name() == target.file_name())
+                                    .any(|p| p.file_name() == Some(name.as_os_str()))
                             {
                                 return;
                             }
@@ -124,7 +125,7 @@ impl WorkspaceWatch {
                     })
                     .map_err(failed)?;
                 watcher
-                    .watch(&parent, RecursiveMode::NonRecursive)
+                    .watch(parent.as_path(), RecursiveMode::NonRecursive)
                     .map_err(failed)?;
                 self.active = Some((path, watcher));
             }
@@ -165,17 +166,16 @@ impl Engine {
         remote: bool,
     ) -> Result<Workspace, EngineError> {
         let path = absolute(&request.path)?;
-        let canonical = path
-            .canonicalize()
-            .map_err(|error| io_error(error, &request.path))?;
+        let canonical = resolved(&path, &request.path)?;
         if remote {
             self.remote_project(&canonical, &request.path)?;
         }
-        let key = utf8(&canonical)?;
+        let key = canonical.as_str().to_owned();
         let name = canonical
+            .as_path()
             .file_name()
             .map_or_else(|| key.clone(), |name| name.to_string_lossy().into_owned());
-        let mut workspace = if canonical.is_dir() {
+        let mut workspace = if canonical.as_path().is_dir() {
             Workspace {
                 key: key.clone(),
                 name,
@@ -192,20 +192,12 @@ impl Engine {
                     format!("{} is not a workspace file or a folder.", request.path),
                 ));
             };
-            let (file, version) = read_workspace_file(&canonical, &request.path)?;
-            let folder = canonical.parent().unwrap_or(&canonical);
+            let (file, version) = read_workspace_file(canonical.as_path(), &request.path)?;
+            let folder = canonical.as_path().parent().unwrap_or(canonical.as_path());
             let projects = file
                 .projects
-                .into_iter()
-                .map(|project| {
-                    let path = Path::new(&project.path);
-                    let path = if path.is_absolute() {
-                        path.to_path_buf()
-                    } else {
-                        folder.join(path)
-                    };
-                    display(&path.canonicalize().unwrap_or_else(|_| plain(&path)))
-                })
+                .iter()
+                .map(|project| project_text(entry_path(folder, &project.path)))
                 .collect();
             Workspace {
                 key: key.clone(),
@@ -250,6 +242,16 @@ impl Engine {
         peer: Option<&[u8; 32]>,
     ) -> Result<Workspace, EngineError> {
         let path = absolute(&request.path)?;
+        if request
+            .settings
+            .editor_tab_size
+            .is_some_and(|width| !(1..=8).contains(&width))
+        {
+            return Err(error(
+                ErrorCode::InvalidArgument,
+                "The editor tab size must be between 1 and 8.".to_owned(),
+            ));
+        }
         let file_name = path
             .file_name()
             .and_then(|name| name.to_str())
@@ -265,25 +267,46 @@ impl Engine {
                 )
             })?
             .to_owned();
-        let folder = path
-            .parent()
-            .unwrap_or(&path)
-            .canonicalize()
-            .map_err(|error| io_error(error, &request.path))?;
+        let folder = resolved(path.parent().unwrap_or(&path), &request.path)?;
+        let file = folder
+            .child(&file_name)
+            .ok_or_else(|| crate::not_shared(&request.path))?;
+        // A project that is gone keeps the exact entry of the file, so that a
+        // file that other computers share or that git tracks does not change
+        // where one computer misses the folder. The version check below
+        // refuses the write when the file changed after this read.
+        let gone: HashMap<String, String> = read_workspace_file(file.as_path(), &request.path)
+            .map(|(current, _)| {
+                current
+                    .projects
+                    .into_iter()
+                    .filter_map(|entry| {
+                        let lost = entry_path(folder.as_path(), &entry.path).err()?;
+                        Some((display(&lost), entry.path))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         let projects = request
             .projects
             .iter()
             .map(|project| {
                 let path = absolute(project)?;
-                let path = path.canonicalize().unwrap_or_else(|_| plain(&path));
-                let relative = match path.strip_prefix(&folder) {
-                    Ok(inside) if inside.as_os_str().is_empty() => ".".to_owned(),
-                    Ok(inside) => inside
+                // A project that is gone is never compared with the folder of
+                // the file.
+                let Ok(real) = RealPath::resolve(&path) else {
+                    let lost = display(&plain(&path));
+                    let path = gone.get(&lost).cloned().unwrap_or(lost);
+                    return Ok(ProjectEntry { path });
+                };
+                let relative = match real.relative_to(&folder) {
+                    Some(inside) if inside.as_os_str().is_empty() => ".".to_owned(),
+                    Some(inside) => inside
                         .components()
                         .map(|part| part.as_os_str().to_string_lossy().into_owned())
                         .collect::<Vec<_>>()
                         .join("/"),
-                    Err(_) => display(&path),
+                    None => real.as_str().to_owned(),
                 };
                 Ok(ProjectEntry { path: relative })
             })
@@ -301,7 +324,6 @@ impl Engine {
                 "A workspace file has at most 1 MiB.".to_owned(),
             ));
         }
-        let file = folder.join(&file_name);
         {
             let _changes = self.changes();
             if peer.is_some() {
@@ -314,8 +336,8 @@ impl Engine {
                 error(ErrorCode::Conflict,
                 "The workspace changed. Review the current projects and settings and try again.".to_owned())
             };
-            let mut temporary =
-                tempfile::NamedTempFile::new_in(&folder).map_err(|e| io_error(e, &request.path))?;
+            let mut temporary = tempfile::NamedTempFile::new_in(folder.as_path())
+                .map_err(|e| io_error(e, &request.path))?;
             temporary
                 .write_all(text.as_bytes())
                 .and_then(|()| temporary.as_file().sync_all())
@@ -323,13 +345,13 @@ impl Engine {
             if let Some(expected) = request.expected_version.filter(|v| !v.is_empty()) {
                 // Reject a symlink substituted for the file, and recheck the
                 // remote scope and the unfiltered list under the write lock.
-                if !file.symlink_metadata().is_ok_and(|m| m.is_file()) {
+                if !file.as_path().symlink_metadata().is_ok_and(|m| m.is_file()) {
                     return Err(conflict());
                 }
                 let current = self.workspace_definition(
                     &OpenWorkspace {
                         watch: None,
-                        path: display(&file),
+                        path: file.as_str().to_owned(),
                     },
                     peer.is_some(),
                 )?;
@@ -337,10 +359,10 @@ impl Engine {
                     return Err(conflict());
                 }
                 temporary
-                    .persist(&file)
+                    .persist(file.as_path())
                     .map_err(|e| io_error(e.error, &request.path))?;
             } else {
-                temporary.persist_noclobber(&file).map_err(|e| {
+                temporary.persist_noclobber(file.as_path()).map_err(|e| {
                     if e.error.kind() == std::io::ErrorKind::AlreadyExists {
                         conflict()
                     } else {
@@ -348,7 +370,8 @@ impl Engine {
                     }
                 })?;
             }
-            match cap_std::fs::Dir::open_ambient_dir(&folder, cap_std::ambient_authority()) {
+            match cap_std::fs::Dir::open_ambient_dir(folder.as_path(), cap_std::ambient_authority())
+            {
                 Ok(folder) => sync_folder(&folder),
                 Err(error) => refused_sync(&error),
             }
@@ -356,7 +379,7 @@ impl Engine {
         self.open_scoped_workspace(
             OpenWorkspace {
                 watch: None,
-                path: display(&file),
+                path: file.as_str().to_owned(),
             },
             peer,
         )
@@ -381,10 +404,11 @@ impl Engine {
         request: SaveWorkspaceState,
         peer: Option<&[u8; 32]>,
     ) -> Result<(), EngineError> {
-        let file = scoped_state_file(&request.key, peer);
+        let SaveWorkspaceState { key, state, drafts } = request;
+        let file = scoped_state_file(&key, peer);
         let text = serde_json::to_string(&Kept {
-            key: request.key,
-            state: request.state,
+            key: key.clone(),
+            state,
         })
         .map_err(|failure| error(ErrorCode::InvalidArgument, failure.to_string()))?;
         if text.len() as u64 > MAX_STATE {
@@ -393,7 +417,65 @@ impl Engine {
                 "The state of a workspace has at most 16 MiB.".to_owned(),
             ));
         }
-        self.write_state(&file, &text)
+        self.write_state(&file, &text)?;
+        // Only a client on this computer keeps the drafts of the owner here.
+        if peer.is_none()
+            && let Some(drafts) = drafts
+        {
+            self.update_recent(|recent| {
+                let entry = recent.iter_mut().find(|entry| entry.key == key)?;
+                (entry.drafts != Some(drafts)).then(|| entry.drafts = Some(drafts))
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Takes the workspace `key` out of the recent workspaces, and keeps its
+    /// state, so that its drafts and its tabs come back when it opens again.
+    /// A key that is not in the list changes nothing.
+    ///
+    /// Refuses (`failedPrecondition`) while a terminal of this engine runs
+    /// in the workspace, and while its last state has an unsaved draft. The
+    /// engine process checks the terminals of the earlier engines and the
+    /// workbenches that show it before.
+    pub fn forget_workspace(&self, forget: ForgetWorkspace) -> Result<(), EngineError> {
+        let refused = |message: &str| Err(error(ErrorCode::FailedPrecondition, message.to_owned()));
+        if self
+            .sessions
+            .list()
+            .iter()
+            .any(|info| info.workspace.as_deref() == Some(forget.key.as_str()))
+        {
+            return refused("A terminal of this workspace runs.");
+        }
+        let mut drafts = false;
+        self.update_recent(|recent| {
+            let at = recent.iter().position(|entry| entry.key == forget.key)?;
+            drafts = recent[at].drafts.is_some_and(|count| count > 0);
+            (!drafts).then(|| {
+                recent.remove(at);
+            })
+        })?;
+        if drafts {
+            return refused("This workspace has unsaved edits.");
+        }
+        Ok(())
+    }
+
+    /// Changes the recent workspaces with `change`, and writes them when it
+    /// gives a value, under the lock of the changes.
+    fn update_recent(
+        &self,
+        change: impl FnOnce(&mut Vec<RecentWorkspace>) -> Option<()>,
+    ) -> Result<(), EngineError> {
+        let _changes = self.changes();
+        let mut recent = self.recent();
+        if change(&mut recent.workspaces).is_none() {
+            return Ok(());
+        }
+        let text = serde_json::to_string(&recent)
+            .map_err(|failure| error(ErrorCode::InvalidArgument, failure.to_string()))?;
+        self.write_in_state(RECENT, &text)
     }
 
     /// The state of a workspace that the engine kept, or none.
@@ -409,23 +491,27 @@ impl Engine {
             .unwrap_or_default()
     }
 
-    /// Makes a workspace the first of the recent workspaces.
+    /// Makes a workspace the first of the recent workspaces. It keeps the
+    /// count of the drafts of its last state.
     fn remember(&self, workspace: &Workspace) -> Result<(), EngineError> {
-        let _changes = self.changes();
-        let mut recent = self.recent();
-        recent.workspaces.retain(|known| known.key != workspace.key);
-        recent.workspaces.insert(
-            0,
-            RecentWorkspace {
-                key: workspace.key.clone(),
-                name: workspace.name.clone(),
-                file: workspace.file.clone(),
-            },
-        );
-        recent.workspaces.truncate(MAX_RECENT);
-        let text = serde_json::to_string(&recent)
-            .map_err(|failure| error(ErrorCode::InvalidArgument, failure.to_string()))?;
-        self.write_in_state(RECENT, &text)
+        self.update_recent(|recent| {
+            let drafts = recent
+                .iter()
+                .find(|known| known.key == workspace.key)
+                .and_then(|known| known.drafts);
+            recent.retain(|known| known.key != workspace.key);
+            recent.insert(
+                0,
+                RecentWorkspace {
+                    key: workspace.key.clone(),
+                    name: workspace.name.clone(),
+                    file: workspace.file.clone(),
+                    drafts,
+                },
+            );
+            recent.truncate(MAX_RECENT);
+            Some(())
+        })
     }
 
     fn write_state(&self, file: &str, text: &str) -> Result<(), EngineError> {
@@ -547,12 +633,19 @@ fn read_workspace_file(path: &Path, name: &str) -> Result<(WorkspaceFile, String
             format!("{name} has more than 1 MiB."),
         ));
     }
-    let parsed = serde_json::from_str(&text).map_err(|failure| {
+    let mut parsed: WorkspaceFile = serde_json::from_str(&text).map_err(|failure| {
         error(
             ErrorCode::InvalidArgument,
             format!("{name} is not a workspace file: {failure}."),
         )
     })?;
+    if parsed
+        .settings
+        .editor_tab_size
+        .is_some_and(|size| !(1..=8).contains(&size))
+    {
+        parsed.settings.editor_tab_size = None;
+    }
     Ok((parsed, format!("{:x}", Sha256::digest(text.as_bytes()))))
 }
 
@@ -572,6 +665,26 @@ fn scoped_state_file(key: &str, peer: Option<&[u8; 32]>) -> String {
 /// The name of the file of the state of a workspace: the SHA-256 of its key.
 fn state_file(key: &str) -> String {
     format!("{:x}.json", Sha256::digest(key.as_bytes()))
+}
+
+/// The project of the entry `entry` of a workspace file in `folder`: its
+/// real path, or, for a project that is gone, its path with no `.` and no
+/// `..`.
+fn entry_path(folder: &Path, entry: &str) -> Result<RealPath, PathBuf> {
+    let path = Path::new(entry);
+    let path = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        folder.join(path)
+    };
+    RealPath::resolve(&path).map_err(|_| plain(&path))
+}
+
+/// The text of a project in a workspace. A project that is gone keeps the
+/// text of its path, which compares with no path
+/// (`Engine::workspace_worktrees` resolves each project).
+fn project_text(project: Result<RealPath, PathBuf>) -> String {
+    project.map_or_else(|lost| display(&lost), |real| real.as_str().to_owned())
 }
 
 /// A path with no `.` and no `..`, for a project that is gone, whose path

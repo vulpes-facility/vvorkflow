@@ -316,6 +316,9 @@ fn machine_labels_are_optional_and_do_not_include_the_domain() {
     let peer = snapshot.runs[0].remote.as_ref().unwrap();
     assert_eq!(peer.machine.as_deref(), Some("build-pc"));
     assert_eq!(peer.workspace, "other");
+    // The terminal and the launch of a run stay on its engine.
+    assert_eq!(snapshot.runs[0].terminal, None);
+    assert_eq!(snapshot.runs[0].launched_by, None);
 }
 
 #[tokio::test]
@@ -545,4 +548,84 @@ async fn ambiguous_addresses_and_replaced_runs_cannot_redirect_a_send() {
     assert!(replacement.outgoing.try_recv().is_err());
     assert!(matches!(send("new"), Ok(Answer::Forward(_))));
     assert_eq!(delivery(replacement.outgoing.recv().await).to, new);
+}
+
+#[tokio::test]
+async fn a_peer_retries_an_unconfirmed_delivery_across_a_live_handover() {
+    let sender = Mail::default();
+    let old = Mail::default();
+    let new = Mail::default();
+    let (_, access, _) = sender.join("first".into(), Agent::Claude);
+    let (to, _, _) = old.join("second".into(), Agent::Claude);
+    let send = || {
+        sender.call(
+            access,
+            Command::Send {
+                target: Target::Agent(to.to_string()),
+                key: "retry".into(),
+                body: "during update".into(),
+            },
+        )
+    };
+    let saved = "192.0.2.7:7879".parse().unwrap();
+    let mut original = None;
+    for (mail, retry) in [(&old, false), (&new, true)] {
+        let mut outgoing = route(&sender, to);
+        let Ok(Answer::Forward(receipt)) = send() else {
+            panic!()
+        };
+        let out = delivery(outgoing.outgoing.recv().await);
+        let id = out.letter.id;
+        assert_eq!(*original.get_or_insert(id), id);
+        let (link, channel, mut peer) = accept_engine(mail, sender.peers.instance, saved).await;
+        let exchange = link.exchange(channel, None);
+        tokio::pin!(exchange);
+        let deliver = async {
+            peer.send_roster(sender.roster()).await.unwrap();
+            peer.send(&Packet::Deliver {
+                to,
+                letter: out.letter.clone(),
+                group: None,
+            })
+            .await
+            .unwrap();
+            loop {
+                if let Packet::Receipt {
+                    id: received,
+                    result,
+                } = peer.read().await.unwrap()
+                {
+                    assert_eq!(received, id);
+                    break result;
+                }
+            }
+        };
+        let result = tokio::select! {
+            result = deliver => result,
+            _ = &mut exchange => panic!("peer link closed before receipt"),
+            _ = tokio::time::sleep(Duration::from_secs(3)) => panic!("no receipt"),
+        };
+        if retry {
+            assert!(matches!(result, Delivery::Duplicate));
+            outgoing.finish(out, result);
+            assert_eq!(receipt.await.unwrap().unwrap()["duplicate"], true);
+        } else {
+            assert!(matches!(result, Delivery::Accepted));
+            // The link ends before the receipt reaches the sending engine.
+            let snapshot = handover::MailboxSnapshot::parse(&old.freeze().await.unwrap()).unwrap();
+            assert!(
+                timeout(Duration::from_secs(2), exchange)
+                    .await
+                    .unwrap()
+                    .is_err()
+            );
+            drop(out);
+            assert!(receipt.await.is_err());
+            old.finish_transfer(true);
+            snapshot.restore_test_runs(&new);
+        }
+    }
+    let members = new.members();
+    assert_eq!(members[&to].pending.len(), 1);
+    assert_eq!(members[&to].signal.borrow().batch, original);
 }

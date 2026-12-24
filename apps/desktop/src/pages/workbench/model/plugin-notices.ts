@@ -14,14 +14,14 @@ function approvalNotice(hooks: Hooks) {
   const reason = {
     unapproved: 'Pager needs hook approval.',
     disabled: 'A Pager hook is disabled.',
-    incomplete: 'Codex did not list all six Pager hooks exactly once.',
+    incomplete: 'Codex did not list all seven Pager hooks exactly once.',
     unavailable: 'Codex hooks/list did not return a usable approval status.',
     timeout: 'The Codex hooks/list request timed out.',
     noProgram: 'Cannot find the Codex executable.',
   }[hooks]
   return (
     reason +
-    ' Open /hooks in Codex and review, enable and approve the six vpager hooks for Pager notifications.'
+    ' Open /hooks in Codex and review, enable and approve the seven vpager hooks for Pager notifications.'
   )
 }
 

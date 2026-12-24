@@ -4,17 +4,21 @@ import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { Terminal, type ITheme } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import type { TerminalSession, TerminalSink } from '@/shared/api'
-import {
-  isWindowsPath,
-  readColorToken,
-  readPixelToken,
-  readToken,
-} from '@/shared/lib'
+import { readColorToken, readPixelToken, readToken } from '@/shared/lib'
 import { Button } from './button'
 import { bridgeHangulComposition } from './hangul-composition'
+import { terminalFind, type TerminalFind } from './terminal-find'
+import { refocus, terminalInput, type TerminalInput } from './terminal-input'
 import { holdKeyUps, windowsKeys } from './terminal-keyboard'
+import {
+  fileUrlTarget,
+  linkFiles,
+  linkWebAddresses,
+  tapWebLinks,
+  type FileLinkActions,
+} from './terminal-links'
 import { limitRepeat } from './terminal-repeat'
 
 /** The theme of the terminal, from the color tokens of the current scheme. */
@@ -49,10 +53,17 @@ function terminalTheme(): ITheme {
 type SendInput = (data: string, binary: boolean) => void
 
 export interface TerminalSurfaceProps {
+  fontFamily?: string
+  fontSize?: number
+  lineHeight?: number
+  scrollback?: number
+  cursorStyle?: 'block' | 'bar' | 'underline'
   session: TerminalSession
   mac?: boolean
   webgl?: boolean
   readOnly?: boolean
+  /** Drop input while the connection recovers, without closing the IME. */
+  pauseInput?: boolean
   description: string
   bindInput?: (
     terminal: Terminal,
@@ -67,10 +78,40 @@ export interface TerminalSurfaceProps {
   /** Keeps the text of the terminal for screen readers. */
   screenReaderMode?: boolean
   /**
-   * Opens a hyperlink that the program writes (OSC 8) outside the app, such
-   * as in the browser. Without it, such a link does nothing.
+   * Opens a web hyperlink that the program writes (OSC 8) outside the app,
+   * such as in the browser. Without it, such a link does nothing.
    */
   onOpenLink?: (url: string) => void
+  /**
+   * A tap of a finger on a web address in the output gives it to
+   * `onOpenLink`, as on a phone, where a touch screen has no modifier key.
+   * Without it, a web address opens only on a click with the modifier.
+   */
+  tapLinks?: boolean
+  /**
+   * Checks and opens the files that the program names: a file hyperlink
+   * (OSC 8) or a path in its output. Without it, neither is a link.
+   */
+  fileLinks?: FileLinkActions
+  /**
+   * Gets the find of the terminal after the terminal opens, and undefined
+   * when the terminal closes. Without it, the terminal has no find.
+   */
+  onFind?: (find: TerminalFind | undefined) => void
+  /**
+   * Gets the input of the terminal for the keys of the page, and undefined
+   * when the terminal closes.
+   */
+  onInput?: (input: TerminalInput | undefined) => void
+  /**
+   * The keyboard modes of Windows Terminal 1.25: win32 input records
+   * (DECSET 9001) and the Kitty keyboard protocol, for a session in ConPTY
+   * that gets the keys of a hardware keyboard. The page decides it; without
+   * it, the terminal sends the keys as Terminal.app and GNOME Terminal do.
+   */
+  windowsKeyboard?: boolean
+  /** The content over the terminal, such as its find bar. */
+  children?: ReactNode
 }
 
 /**
@@ -81,17 +122,48 @@ export function TerminalSurface({
   mac = false,
   webgl = false,
   readOnly = false,
+  pauseInput = false,
   description,
   bindInput,
   onTitleChange,
   onEnd,
   screenReaderMode = false,
+  fontFamily,
+  fontSize,
+  lineHeight,
+  scrollback = 5000,
+  cursorStyle = 'block',
   onOpenLink,
+  tapLinks = false,
+  fileLinks,
+  onFind,
+  onInput,
+  windowsKeyboard = false,
+  children,
 }: TerminalSurfaceProps) {
   const [problem, setProblem] = useState<string>()
   const host = useRef<HTMLDivElement>(null)
   // The terminal stays when the mode changes: only its option changes.
   const terminalRef = useRef<Terminal | undefined>(undefined)
+  // Appearance changes must preserve the live terminal and its subscription.
+  const appearance = useRef({
+    fontFamily,
+    fontSize,
+    lineHeight,
+    scrollback,
+    cursorStyle,
+  })
+  const refresh = useRef<(() => void) | undefined>(undefined)
+  useEffect(() => {
+    appearance.current = {
+      fontFamily,
+      fontSize,
+      lineHeight,
+      scrollback,
+      cursorStyle,
+    }
+    refresh.current?.()
+  }, [fontFamily, fontSize, lineHeight, scrollback, cursorStyle])
   const readerMode = useRef(screenReaderMode)
   useEffect(() => {
     readerMode.current = screenReaderMode
@@ -99,6 +171,15 @@ export function TerminalSurface({
       terminalRef.current.options.screenReaderMode = screenReaderMode
   }, [screenReaderMode])
   const endedRef = useRef(false)
+  const paused = useRef(pauseInput)
+  const finishComposition = useRef<(() => void) | undefined>(undefined)
+  useEffect(() => {
+    // End an offline composition while the write gate is still closed.
+    // Setting disableStdin instead makes the textarea read-only, dismisses
+    // the soft keyboard and changes the size of the terminal.
+    if (paused.current && !pauseInput) finishComposition.current?.()
+    paused.current = pauseInput
+  }, [pauseInput])
   const blocked = useRef(readOnly)
   useEffect(() => {
     blocked.current = readOnly || !!problem
@@ -120,41 +201,84 @@ export function TerminalSurface({
   useEffect(() => {
     openLink.current = onOpenLink
   })
+  const taps = useRef(tapLinks)
+  useEffect(() => {
+    taps.current = tapLinks
+  })
+  const files = useRef(fileLinks)
+  useEffect(() => {
+    files.current = fileLinks
+  })
+  const findChange = useRef(onFind)
+  useEffect(() => {
+    findChange.current = onFind
+  })
+  const inputChange = useRef(onInput)
+  useEffect(() => {
+    inputChange.current = onInput
+  })
 
   useEffect(() => {
     const element = host.current
     if (!element) return
+    const activates = (event: MouseEvent) =>
+      mac ? event.metaKey : event.ctrlKey
     // Read the font from the token: a hidden panel is detached, and a
     // detached element has no computed font.
-    const fontFamily = readToken('--vv-font-mono', 'monospace')
-    const fontSize = readPixelToken('--vv-terminal-font-size', 13)
+    function options() {
+      const next = appearance.current
+      const mono = readToken('--vv-font-mono', 'monospace')
+      return {
+        fontFamily: next.fontFamily
+          ? next.fontFamily + ', ' + mono
+          : readToken('--vv-terminal-font-family', mono),
+        fontSize:
+          next.fontSize ?? readPixelToken('--vv-terminal-font-size', 13),
+        lineHeight:
+          next.lineHeight ??
+          Number(readToken('--vv-terminal-line-height', '1.2')),
+        cursorStyle: next.cursorStyle,
+        scrollback: next.scrollback,
+      }
+    }
     const terminal = new Terminal({
-      fontFamily,
-      fontSize,
-      lineHeight: Number(readToken('--vv-terminal-line-height', '1.2')),
+      ...options(),
       // Raise the contrast of each color that a program picks (WCAG 2.2 SC 1.4.3).
       minimumContrastRatio: 4.5,
       // A blinking cursor is motion that does not stop (WCAG 2.2 SC 2.2.2).
       cursorBlink: false,
-      scrollback: 5000,
       allowProposedApi: true,
       disableStdin: blocked.current,
       theme: terminalTheme(),
       screenReaderMode: readerMode.current,
       // A hyperlink of the program opens on Command+click on macOS, as in
       // iTerm2 and Terminal.app, and on Ctrl+click elsewhere, as in Windows
-      // Terminal and GNOME Terminal. xterm.js activates only http and https.
+      // Terminal and GNOME Terminal: a web link outside the app, and a file
+      // link in the app (docs/architecture/terminals.md, "Links").
       linkHandler: {
+        allowNonHttpProtocols: true,
         activate(event, uri) {
-          if (mac ? event.metaKey : event.ctrlKey) openLink.current?.(uri)
+          if (!activates(event)) return
+          const file = fileUrlTarget(uri)
+          if (file) files.current?.open(file, links.folder())
+          else if (/^https?:/i.test(uri)) openLink.current?.(uri)
         },
       },
     })
-    // A session on Windows runs in ConPTY, which asks for win32 input records
-    // (DECSET 9001), and its programs can ask for the Kitty keyboard protocol,
-    // as in Windows Terminal 1.25. Terminal.app and GNOME Terminal have
-    // neither, so a session on macOS or Linux does not either.
-    const records = isWindowsPath(session.folder ?? '') && windowsKeys(terminal)
+    // xterm.js takes the link of a provider only after each provider before
+    // it answers, and the file links wait for the engine, so the web
+    // addresses come first.
+    const web = linkWebAddresses(terminal, () => openLink.current, activates)
+    const links = linkFiles(
+      terminal,
+      session.folder ?? '',
+      () => files.current,
+      activates,
+    )
+    // ConPTY asks for win32 input records (DECSET 9001), and its programs can
+    // ask for the Kitty keyboard protocol, as in Windows Terminal 1.25.
+    // Terminal.app and GNOME Terminal have neither. The page tells which.
+    const records = windowsKeyboard && windowsKeys(terminal)
     terminalRef.current = terminal
     const fit = new FitAddon()
     terminal.loadAddon(fit)
@@ -173,21 +297,55 @@ export function TerminalSurface({
       }),
     )
 
+    const find = findChange.current && terminalFind(terminal)
+
     const bindings = new AbortController()
     // The scheme changes the class of the root, so follow it.
     const scheme = new MutationObserver(() => {
       terminal.options.theme = terminalTheme()
+      find?.refresh()
     })
     scheme.observe(document.documentElement, { attributeFilter: ['class'] })
 
     endedRef.current = false
     const direct: SendInput = (data, binary) => {
-      if (data && !disposed && !endedRef.current && !blocked.current)
+      if (
+        data &&
+        !disposed &&
+        !endedRef.current &&
+        !blocked.current &&
+        !paused.current
+      )
         session.write?.(data, binary)
     }
     const keyUps = records ? holdKeyUps(direct) : undefined
     const send = keyUps?.send ?? direct
     let write = send
+    // The keys of the page go as the keys of the keyboard go, after the IME
+    // ends the syllable that it composes. Until the terminal opens, nothing
+    // is composed.
+    let commit = () => {}
+    // A soft keyboard composes until its field loses the focus, and a press
+    // on the toolbar does not end the composition. The browser ends it on
+    // blur, which sends the syllable once, and the IME starts again with no
+    // composition on focus, so that its next key does not commit the
+    // syllable again (docs/architecture/android.md). The program gets no
+    // focus report of this cycle.
+    let cycling = false
+    function endComposition() {
+      const textarea = terminal.textarea
+      if (
+        !textarea ||
+        document.activeElement !== textarea ||
+        !terminal.element?.querySelector('.composition-view.active')
+      )
+        return commit()
+      refocus(textarea, commit, (on) => (cycling = on))
+    }
+    finishComposition.current = endComposition
+    inputChange.current?.(
+      terminalInput(endComposition, (data) => terminal.input(data)),
+    )
     // xterm emits onUserInput immediately before onData for keys, IME,
     // paste and mouse reports. onData alone cannot tell a pasted reply
     // from a real one. If the private event goes away, preserve all input.
@@ -220,7 +378,9 @@ export function TerminalSurface({
     const input = terminal.onData((data) => {
       const typed = userInput
       userInput = false
-      if (restoredFocusMode && (data === '\x1b[I' || data === '\x1b[O')) {
+      const focusReport = data === '\x1b[I' || data === '\x1b[O'
+      if (cycling && focusReport) return
+      if (restoredFocusMode && focusReport) {
         restoredFocusMode = false
         return
       }
@@ -271,7 +431,7 @@ export function TerminalSurface({
       })
     }
     let asked: string | undefined
-    function fitHost() {
+    function fitHost(screenSize?: { columns: number; rows: number }) {
       const size = fit.proposeDimensions()
       if (!size || Number.isNaN(size.cols) || Number.isNaN(size.rows)) return
       if (endedRef.current || !session.resize) {
@@ -289,8 +449,16 @@ export function TerminalSurface({
         height: Math.round((screen.clientHeight * size.rows) / terminal.rows),
       }
       const key = `${size.cols}x${size.rows}:${pixels.width}x${pixels.height}`
-      if (key === asked) return
+      // A restored screen gives the actual PTY grid. If it still fits,
+      // do not resize it for a rounding difference in the pixel estimate.
+      // Another client may have changed the grid while we were away.
+      const unchanged = screenSize
+        ? asked !== undefined &&
+          screenSize.columns === size.cols &&
+          screenSize.rows === size.rows
+        : key === asked
       asked = key
+      if (unchanged) return
       session.resize(size.cols, size.rows, pixels)
     }
 
@@ -309,13 +477,17 @@ export function TerminalSurface({
           restoring = false
           restoredFocusMode = false
           done()
-          // The session takes the size of this terminal.
-          asked = undefined
-          if (opened) fitHost()
+          if (opened) fitHost({ columns, rows })
         })
       },
       output,
       resize: takeSize,
+      clear: () => {
+        if (!endedRef.current && terminal.buffer.active.type === 'normal') {
+          terminal.clearSelection()
+          terminal.clear()
+        }
+      },
       end(code, signal) {
         endedRef.current = true
         setProblem(undefined)
@@ -377,12 +549,19 @@ export function TerminalSurface({
       opened = true
       attached.disconnect()
       terminal.open(element)
+      tapWebLinks(
+        terminal,
+        element,
+        () => (taps.current ? openLink.current : undefined),
+        bindings.signal,
+      )
+      if (find) findChange.current?.(find)
       // A paused terminal must let Tab reach the resume button.
       element.addEventListener('keydown', tabWhilePaused, true)
       loadRenderer()
       terminal.textarea?.setAttribute('data-tab-focus', '')
       terminal.textarea?.setAttribute('aria-describedby', hint)
-      const commit = bridgeHangulComposition(terminal, bindings.signal)
+      commit = bridgeHangulComposition(terminal, bindings.signal)
       write = bindInput?.(terminal, bindings.signal, send, commit) ?? send
       fitHost()
     }
@@ -433,16 +612,34 @@ export function TerminalSurface({
     // The load of a font that is already loaded ends before the next task.
     // Do not use document.fonts.check(): WebKit also counts a font that still
     // loads with font-display: swap, and the cells then take the fallback size.
-    void document.fonts
-      .load(`${fontSize}px ${fontFamily}`)
-      .catch(() => [])
-      .then(() => {
-        fontReady = true
-        openWhenReady()
-      })
+    let generation = 0
+    function loadFont() {
+      generation += 1
+      const current = generation
+      const next = options()
+      void document.fonts
+        .load(next.fontSize + 'px ' + next.fontFamily)
+        .catch(() => [])
+        .then(() => {
+          if (disposed || current !== generation) return
+          terminal.options = next
+          fontReady = true
+          if (!opened) openWhenReady()
+          else if (
+            !hidden &&
+            element?.isConnected &&
+            element.clientWidth &&
+            element.clientHeight
+          )
+            fitHost()
+        })
+    }
+    refresh.current = loadFont
+    loadFont()
 
     return () => {
       disposed = true
+      refresh.current = undefined
       keyUps?.dispose()
       element.removeEventListener('keydown', tabWhilePaused, true)
       bindings.abort()
@@ -452,6 +649,14 @@ export function TerminalSurface({
       attached.disconnect()
       user?.dispose()
       focusMode.dispose()
+      if (find) {
+        find.dispose()
+        findChange.current?.(undefined)
+      }
+      finishComposition.current = undefined
+      inputChange.current?.(undefined)
+      web.dispose()
+      links.dispose()
       input.dispose()
       binary.dispose()
       title.dispose()
@@ -459,14 +664,16 @@ export function TerminalSurface({
       terminal.dispose()
       terminalRef.current = undefined
     }
-  }, [session, mac, webgl, hint, bindInput])
+  }, [session, mac, windowsKeyboard, webgl, hint, bindInput])
 
   return (
     <div
       data-terminal
+      data-drop-zone="terminal"
       className="relative h-full min-h-0 bg-terminal py-1 pl-3 font-mono"
     >
       <div ref={host} className="h-full" />
+      {children}
       {problem && (
         <div className="absolute inset-x-0 bottom-0 z-10 flex flex-wrap items-center gap-2 bg-chrome p-2 font-sans text-ui text-foreground">
           <span role="alert" className="min-w-0 flex-1">
@@ -474,7 +681,7 @@ export function TerminalSurface({
           </span>
           <Button
             className="min-h-12"
-            disabled={readOnly}
+            disabled={readOnly || pauseInput}
             onClick={() => {
               session.resumeInput?.()
               terminalRef.current?.focus()

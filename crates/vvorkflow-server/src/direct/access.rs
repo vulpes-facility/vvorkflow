@@ -13,6 +13,7 @@ use tokio::{
 };
 use tokio_tungstenite::{WebSocketStream, tungstenite::Message};
 use uuid::Uuid;
+use vvorkflow_engine::RealPath;
 mod primary;
 pub(crate) use primary::{Profile, SECONDARY};
 
@@ -92,6 +93,10 @@ impl Review {
 }
 #[derive(Serialize, Deserialize)]
 struct Handover {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mail_handover: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    host_proof: Option<Vec<u8>>,
     profile: String,
     release: String,
     first: u32,
@@ -143,6 +148,8 @@ struct Waiting {
 enum Reply {
     View(State),
     Released(bool),
+    Transfer(String, primary::Grants),
+    Hosts(primary::Grants),
     Ready(Waiting),
     Done,
 }
@@ -280,9 +287,22 @@ fn addresses() -> Vec<String> {
         .collect()
 }
 
-pub(crate) struct Manager {
+// Access owns the transport and the lock. The mail implementation validates
+// the private snapshot before the previous engine can give up ownership.
+pub(crate) trait MailHandover: Send + Sync + Sized {
+    type Snapshot: Send + Sync;
+    fn parse_snapshot(text: &str) -> Option<Self::Snapshot>;
+    fn freeze(&self) -> impl Future<Output = Result<String, String>> + Send;
+    fn finish_transfer(&self, commit: bool);
+    fn set_peers(self: &Arc<Self>, enabled: bool, peers: Vec<Peer>);
+    fn connection_status(&self, discover: bool) -> impl Future<Output = MailStatus> + Send;
+}
+
+pub(crate) struct Manager<M: MailHandover> {
     pub(crate) profile: Option<Arc<Profile>>,
     primary: Option<std::fs::File>,
+    pub(crate) cold: bool,
+    pub(crate) snapshot: Option<M::Snapshot>,
     transferring: bool,
     retired: Option<(RecommendedWatcher, RecommendedWatcher)>,
     file: Option<PathBuf>,
@@ -292,14 +312,14 @@ pub(crate) struct Manager {
     delay: u64,
     generation: Uuid,
     problem: Option<String>,
-    root: PathBuf,
+    root: RealPath,
     // An unconfirmed grant never survives a handover.
     unconfirmed: Vec<Unconfirmed>,
 }
-impl Manager {
+impl<M: MailHandover> Manager<M> {
     pub async fn start(
         endpoint: Option<&Endpoint>,
-        root: &Path,
+        root: &RealPath,
         settings: Option<&Path>,
         direct: &mut Option<DirectListener>,
     ) -> Result<Self, String> {
@@ -309,8 +329,10 @@ impl Manager {
         let mut manager = Self {
             profile: endpoint
                 .zip(file.as_deref())
-                .map(|(ep, path)| Arc::new(Profile::new(ep, root, path))),
+                .map(|(ep, path)| Arc::new(Profile::new(ep, root.as_path(), path))),
             primary: None,
+            cold: true,
+            snapshot: None,
             transferring: false,
             retired: None,
             file,
@@ -320,7 +342,7 @@ impl Manager {
             delay: 1,
             generation: Uuid::new_v4(),
             problem: None,
-            root: root.to_owned(),
+            root: root.clone(),
             unconfirmed: Vec::new(),
         };
         manager.start_primary(direct).await?;
@@ -375,7 +397,11 @@ impl Manager {
                 }
                 format!("Cannot listen on {address}: {e}")
             })?;
-            *direct = Some(DirectListener::from_bound(&self.root, listener, false)?);
+            *direct = Some(DirectListener::from_bound(
+                self.root.as_path(),
+                listener,
+                false,
+            )?);
             self.delay = 1;
             Ok::<(), String>(())
         }
@@ -383,7 +409,7 @@ impl Manager {
         .err();
     }
 
-    pub fn sync(&self, direct: &Option<DirectListener>, mail: &Arc<crate::mailbox::Mail>) {
+    pub fn sync(&self, direct: &Option<DirectListener>, mail: &Arc<M>) {
         if self.file.is_some() {
             // A malformed trust file revokes routes in both directions.
             let peers = direct
@@ -397,14 +423,34 @@ impl Manager {
         &mut self,
         cmd: Command,
         direct: &mut Option<DirectListener>,
-        mail: &Arc<crate::mailbox::Mail>,
+        mail: &Arc<M>,
     ) {
         if !cmd.reply.is_closed() {
             let changed = !matches!(
                 cmd.change,
                 Change::Settings(Action::Read) | Change::Begin { .. } | Change::Check { .. }
             );
-            let result = self.change(cmd.change, direct).await;
+            let transfer = matches!(&cmd.change, Change::Handover(h) if h.mail_handover==Some(1)
+                && self.owner_for(h).is_ok());
+            let finishing = matches!(cmd.change, Change::Finish(_));
+            let result = if transfer {
+                match mail.freeze().await {
+                    Ok(snapshot) => match self.change(cmd.change, direct).await {
+                        Ok(Reply::Hosts(grants)) => Ok(Reply::Transfer(snapshot, grants)),
+                        other => {
+                            mail.finish_transfer(false);
+                            other
+                        }
+                    },
+                    Err(e) => Err(e),
+                }
+            } else {
+                self.change(cmd.change, direct).await
+            };
+            if finishing {
+                // A failed confirmation can still leave the new engine holding the lock.
+                mail.finish_transfer(self.secondary());
+            }
             if changed && result.is_ok() {
                 self.sync(direct, mail);
             }
@@ -419,7 +465,7 @@ impl Manager {
     ) -> Result<Reply, String> {
         let managed = self.file.is_some();
         match change {
-            Change::Handover(claim) => return self.release(claim, direct),
+            Change::Handover(claim) => return self.release(claim, direct).await,
             Change::Finish(success) => return self.finish(success, direct).await,
             Change::Settle { pairing, saved } => {
                 return self.settle(pairing, saved, direct.as_ref());
@@ -462,9 +508,9 @@ impl Manager {
                     let preferred = next.or(self.preferred);
                     let changed = async {
                         let listener = match next {
-                            Some(address) => {
-                                Some(DirectListener::open(&self.root, address, true).await?)
-                            }
+                            Some(address) => Some(
+                                DirectListener::open(self.root.as_path(), address, true).await?,
+                            ),
                             None => None,
                         };
                         let preference = Preference::Remote {
@@ -816,17 +862,31 @@ async fn pair_device<S: AsyncRead + AsyncWrite + Unpin>(
 pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     mut ws: WebSocketStream<S>,
     tx: &Sender,
-    mail: &crate::mailbox::Mail,
+    mail: &Arc<impl MailHandover>,
 ) {
     match timeout(Duration::from_secs(5), read(&mut ws)).await {
         Ok(Ok(Local::Handover(claim))) => {
-            if let Ok(Reply::Released(listening)) = dispatch(tx, Change::Handover(claim)).await {
-                let success = timeout(primary::DEADLINE, async {
-                    send(&mut ws, &listening).await?;
-                    read::<_, bool>(&mut ws).await
-                })
-                .await;
-                let _ = dispatch(tx, Change::Finish(matches!(success, Ok(Ok(true))))).await;
+            let deadline = tokio::time::Instant::now() + primary::DEADLINE;
+            let Ok(reply) = dispatch(tx, Change::Handover(claim)).await else {
+                return;
+            };
+            let transfer = matches!(reply, Reply::Transfer(..));
+            let result = tokio::time::timeout_at(deadline, async {
+                match reply {
+                    Reply::Released(listening) => send(&mut ws, &listening).await?,
+                    Reply::Hosts(grants) => send(&mut ws, &grants).await?,
+                    Reply::Transfer(snapshot, grants) => {
+                        ws.send(Message::text(snapshot)).await.map_err(error)?;
+                        send(&mut ws, &grants).await?
+                    }
+                    _ => return Err("Invalid handover.".into()),
+                }
+                read::<_, bool>(&mut ws).await
+            })
+            .await;
+            let accepted = matches!(result, Ok(Ok(true)));
+            if dispatch(tx, Change::Finish(accepted)).await.is_ok() && transfer && accepted {
+                let _ = send(&mut ws, &true).await;
             }
         }
         Ok(Ok(Local::Settings(action))) => {
@@ -860,9 +920,16 @@ async fn connect(
     action: Local,
 ) -> Result<WebSocketStream<ClientStream>, String> {
     let stream = endpoint.connect().await.map_err(|_| STOPPED)?;
-    let (mut ws, _) = tokio_tungstenite::client_async(format!("ws://localhost{PATH}"), stream)
-        .await
-        .map_err(error)?;
+    let config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
+        .max_message_size(Some(crate::MAX_MESSAGE))
+        .max_frame_size(Some(crate::MAX_MESSAGE));
+    let (mut ws, _) = tokio_tungstenite::client_async_with_config(
+        format!("ws://localhost{PATH}"),
+        stream,
+        Some(config),
+    )
+    .await
+    .map_err(error)?;
     send(&mut ws, &action).await?;
     Ok(ws)
 }

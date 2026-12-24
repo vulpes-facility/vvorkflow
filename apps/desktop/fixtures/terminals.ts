@@ -98,6 +98,9 @@ function transcript(
         sinks.delete(sink)
       }
     },
+    clear() {
+      for (const sink of sinks) sink.clear?.()
+    },
     write(data) {
       ;(window.terminalInput ??= []).push(data)
       if (data !== '\r') line += data
@@ -170,6 +173,7 @@ export const lateSizeTerminal: TerminalSession = (() => {
     detach: async () => {},
     hide: async () => {},
     acknowledge: () => {},
+    clear: async () => {},
     resize: async () => {},
     write: async (_, data) => {
       await window.beforeTerminalWrite?.()
@@ -215,6 +219,7 @@ export const windowsTerminal: TerminalSession = (() => {
     detach: async () => {},
     hide: async () => {},
     acknowledge: () => {},
+    clear: async () => {},
     resize: async () => {},
     write: async (_, data) => {
       ;(window.terminalInput ??= []).push(data)
@@ -232,6 +237,34 @@ export const windowsTerminal: TerminalSession = (() => {
       const stop = session.subscribe(next)
       next.output(`${esc}?9001h${esc}?1004hPS C:\\code> `, () => {})
       const hide = exposeSink(next)
+      return () => {
+        stop()
+        hide()
+      }
+    },
+  }
+})()
+
+/**
+ * A shell after a test run of 120 cases with an error in three of them,
+ * for the find of a terminal, which also takes the output of the tests
+ * (`window.terminalOutput`).
+ */
+export const findTerminal: TerminalSession = (() => {
+  const session = transcript('find', 'zsh find', [
+    `${prompt('~/code/vvorkflow.terminal-tabs', 'feat/terminal-tabs')}pnpm test`,
+    ...Array.from({ length: 120 }, (_, index) =>
+      index % 40 === 39
+        ? ` ${color(31, '✗')} case-${index + 1} Error: timeout`
+        : ` ${color(32, '✓')} case-${index + 1}`,
+    ),
+    `${prompt('~/code/vvorkflow.terminal-tabs', 'feat/terminal-tabs')}`,
+  ])
+  return {
+    ...session,
+    subscribe(sink) {
+      const stop = session.subscribe(sink)
+      const hide = exposeSink(sink)
       return () => {
         stop()
         hide()
@@ -259,6 +292,40 @@ export const twentyTerminals: TerminalSession[] = Array.from(
     ]),
 )
 
+/**
+ * A shell in a worktree whose program names files and web addresses, as
+ * Claude Code and Codex do: each line holds one reference, a path with a
+ * line and a column, a file hyperlink (OSC 8), a folder, a file outside the
+ * open folders, a file that is not there, a web address at the end of a
+ * sentence, and a web address that wraps.
+ */
+export function linkTerminal(windows: boolean): TerminalSession {
+  const root = windows
+    ? 'C:\\code\\vvorkflow.terminal-tabs'
+    : '/code/vvorkflow.terminal-tabs'
+  const path = (relative: string) =>
+    windows ? relative.replaceAll('/', '\\') : relative
+  const url = (relative: string) =>
+    `file://${windows ? '/' : ''}${root.replaceAll('\\', '/')}/${relative}`
+  return {
+    ...transcript('file-links', windows ? 'pwsh' : 'zsh', [
+      `${windows ? '> ' : prompt(root, 'feat/terminal-tabs')}pnpm test`,
+      path('apps/desktop/src/pages/workbench/editor-area.tsx:3:5'),
+      link(url('scratch.md'), 'scratch.md'),
+      `${root}${path('/apps/desktop/src')}`,
+      link(
+        windows ? 'file:///C:/Windows/win.ini' : 'file:///etc/hosts',
+        'hosts',
+      ),
+      path('apps/desktop/src/gone.tsx:1'),
+      'https://en.wikipedia.org/wiki/Rust_(programming_language).',
+      // Longer than a row of the terminal, so it wraps.
+      `https://example.com/${'a'.repeat(300)}/end`,
+    ]),
+    folder: root,
+  }
+}
+
 /** Two terminal sessions; the last one is the active tab. */
 export const terminals: TerminalSession[] = [
   transcript('agent-explorer', 'codex feat/explorer', [
@@ -266,3 +333,11 @@ export const terminals: TerminalSession[] = [
   ]),
   transcript('shell-terminal-tabs', 'zsh feat/terminal-tabs', shellLines),
 ]
+
+/** A terminal that an agent launched, which opens behind the active tab. */
+export const launchedTerminal: TerminalSession = {
+  ...transcript('launched-claude', 'claude', [
+    `${prompt('~/code/vvorkflow.terminal-tabs', 'feat/terminal-tabs')}claude --model sonnet`,
+  ]),
+  fromAgent: true,
+}

@@ -1,3 +1,4 @@
+import { useEditorSettings } from './use-editor-settings'
 import { historyField } from '@codemirror/commands'
 import {
   getSearchQuery,
@@ -15,27 +16,42 @@ import {
 import {
   ChangeSet,
   EditorState,
+  StateEffect,
   Text,
   type EditorSelection,
 } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
-import { useEffect, useId, useImperativeHandle, useRef, useState } from 'react'
+import {
+  useContext,
+  useEffect,
+  useId,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from 'react'
 import { readPixelToken } from '@/shared/lib'
 import {
   changedSpan,
   detectIndent,
+  diffConfig,
+  unifiedDiffOptions,
   withSeparator,
   type LineSeparator,
 } from '@/shared/editor'
 import { editorHint, type CodeEditorProps } from './code-editor'
 import { revealMatch } from './reveal'
-import { openSearchPanelQuietly } from './search-panel'
+import {
+  openSearchPanelQuietly,
+  replaceOpen,
+  showReplace,
+} from './search-panel'
 import {
   accessExtension,
   clearHistory,
   createKit,
   editorExtensions,
   indentExtension,
+  whitespaceExtension,
   loadLanguage,
   platformEffects,
   schemeExtension,
@@ -45,6 +61,7 @@ import { rememberEditor } from './remember-editor'
 import { addDiffDivider } from './diff-divider'
 import { keepScroll } from './keep-scroll'
 import { TextSession } from './text-session'
+import { EditorDocuments, shareDocument } from './shared-document'
 
 /** The props of the diff editor. */
 export interface DiffEditorProps extends CodeEditorProps {
@@ -75,7 +92,7 @@ interface Carry {
   history: unknown
   /** The line separator of the content, which can differ from the one of the disk text during a conflict. */
   separator: LineSeparator
-  search?: { query: SearchQuery }
+  search?: { query: SearchQuery; replace: boolean }
   focus?: FocusRole
 }
 
@@ -96,16 +113,19 @@ function layoutFor(width: number): Layout {
  *
  * - A changed line has a tint and a mark in the gutter, a plus or a minus, so that color is not the only sign.
  * - Unchanged lines far from a change collapse; `mod+Alt+U` opens the collapsed regions that show.
- * - The layout switch keeps the content, the cursor, the focus, the unsaved edits, the search, and the undo history. It waits for the end of an IME composition.
+ * - The layout switch keeps the content, the cursor, the focus, the unsaved edits, the search with its replace row, and the undo history. It waits for the end of an IME composition.
  * - The text follows the same contract as `CodeEditor`: a new `text` never discards unsaved edits.
  */
 export function DiffEditor({
+  location,
+  settingsTree,
   path,
   text,
   version,
   original,
   memory,
   language: mode,
+  documentKey,
   readOnly = false,
   platform,
   onDirtyChange,
@@ -113,9 +133,13 @@ export function DiffEditor({
   onSave,
   ref,
 }: DiffEditorProps) {
+  const hub = useContext(EditorDocuments)
   const split = useRef(50)
   const paneId = useId()
   const initialMemory = useRef(memory)
+  const { wordWrap, tabSize, whitespace } = useEditorSettings(
+    settingsTree ?? location?.worktree,
+  )
   const host = useRef<HTMLDivElement>(null)
   const area = useRef<HTMLDivElement>(null)
   const hint = useId()
@@ -230,9 +254,10 @@ export function DiffEditor({
     const editable = editorExtensions(parts, first.platform, hooks.current, {
       diff: true,
       separator,
-      initialHistory: kept
-        ? historyField.init(() => previousHistory)
-        : undefined,
+      initialHistory:
+        previousHistory === undefined
+          ? undefined
+          : historyField.init(() => previousHistory),
     })
     let made: Handle
     if (layout === 'wide') {
@@ -252,6 +277,7 @@ export function DiffEditor({
         gutter: true,
         highlightChanges: true,
         collapseUnchanged: { margin: 3, minSize: 4 },
+        diffConfig,
       })
       addDiffDivider(merge, split, paneId)
       made = {
@@ -268,13 +294,7 @@ export function DiffEditor({
           selection,
           extensions: [
             editable,
-            unifiedMergeView({
-              original: originalDoc,
-              mergeControls: false,
-              gutter: true,
-              highlightChanges: true,
-              collapseUnchanged: { margin: 3, minSize: 4 },
-            }),
+            unifiedMergeView({ original: originalDoc, ...unifiedDiffOptions }),
           ],
         }),
       })
@@ -289,17 +309,26 @@ export function DiffEditor({
       initialMemory.current,
       !kept,
     )
+    // The editable side shows the text of the other editors of the file.
+    const shared =
+      hub && documentKey
+        ? shareDocument(
+            hub,
+            documentKey,
+            current,
+            () => made.main,
+            parts.history,
+          )
+        : undefined
+    if (shared)
+      made.main.dispatch({ effects: StateEffect.appendConfig.of(shared.relay) })
+    // The backup put the cursor on the disk text, and a new pane of a dirty
+    // file now has the longer text of the open panes: the cursor goes there.
+    const initial = kept ? undefined : initialMemory.current?.initial
+    if (shared && initial && !initial.draft) current.restore(made.main, initial)
     const views = [made.main, made.original].filter(
       (view): view is EditorView => view !== undefined,
     )
-    for (const view of views) {
-      view.dispatch({
-        effects: parts.indent.reconfigure(
-          indentExtension(detectIndent(first.text)),
-        ),
-      })
-    }
-
     if (kept) {
       // The search panel, and then the focus, in the new layout. React does
       // not allow a synchronous render inside an effect, and the panel needs
@@ -311,6 +340,7 @@ export function DiffEditor({
           if (kept.focus === 'search') openSearchPanel(made.main)
           else openSearchPanelQuietly(made.main)
           made.main.dispatch({ effects: setSearchQuery.of(kept.search.query) })
+          if (kept.search.replace) showReplace(made.main, true)
         }
         if (kept.focus === 'main') made.main.focus()
         else if (kept.focus === 'original') (made.original ?? made.main).focus()
@@ -334,6 +364,7 @@ export function DiffEditor({
     })
 
     return () => {
+      shared?.leave()
       forget?.()
       stopScroll()
       scheme.disconnect()
@@ -351,17 +382,18 @@ export function DiffEditor({
       carry.current = {
         doc: state.doc,
         selection: state.selection,
-        history: state.field(historyField),
+        // A pane that does not own the history of its file has none.
+        history: state.field(historyField, false),
         separator: state.lineBreak as LineSeparator,
         search: searchPanelOpen(state)
-          ? { query: getSearchQuery(state) }
+          ? { query: getSearchQuery(state), replace: replaceOpen(made.main) }
           : undefined,
         focus,
       }
       made.destroy()
       handle.current = null
     }
-  }, [layout, paneId])
+  }, [layout, paneId, hub, documentKey])
 
   // The platform changes the keys. The content, the selection, and the history stay.
   useEffect(() => {
@@ -418,10 +450,21 @@ export function DiffEditor({
     applied.current = version
     const next = latest.current.text
     session.current.applyDisk(made.main, next, version)
-    const indent = indentExtension(detectIndent(next))
-    for (const view of [made.main, made.original])
-      view?.dispatch({ effects: kit.current.indent.reconfigure(indent) })
   }, [version, layout])
+
+  useEffect(() => {
+    const indent = indentExtension(detectIndent(latest.current.text), tabSize)
+    const made = handle.current
+    if (!made) return
+    for (const current of [made.main, made.original])
+      current?.dispatch({
+        effects: [
+          kit.current.indent.reconfigure(indent),
+          kit.current.wrap.reconfigure(wordWrap ? EditorView.lineWrapping : []),
+          kit.current.whitespace.reconfigure(whitespaceExtension(whitespace)),
+        ],
+      })
+  }, [version, tabSize, wordWrap, whitespace, layout])
 
   // A new original replaces the left side, and never touches the edits.
   useEffect(() => {

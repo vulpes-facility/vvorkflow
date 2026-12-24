@@ -151,6 +151,7 @@ export function Review({
       ) : (
         <div data-await-editor className="min-h-0 flex-1">
           <DiffEditor
+            settingsTree={tree}
             readOnly
             path={path}
             platform={platform}

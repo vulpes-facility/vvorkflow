@@ -37,12 +37,13 @@ impl Permissions {
         use Request::*;
         let required = match request {
             Hello(_) => return self.app(),
-            Shutdown(_) | ReadMail(_) | ReadMailHistory(_) | ClearMailHistory(_) => {
-                Permission::Admin
-            }
+            Shutdown(_) | ReadMail(_) | ReadMailHistory(_) | ClearMailHistory(_)
+            | ReadLaunchPolicy(_) | SetLaunchPolicy(_) | ReadAgentCatalog(_) => Permission::Admin,
             CreateSession(_) | ListSessions(_) | ListProfiles(_) | ListAgents(_)
             | ReadAgentUsage(_) | AttachSession(_) | DetachSession(_) | HideSession(_)
-            | WriteSession(_) | ResizeSession(_) | KillSession(_) => Permission::Terminal,
+            | WriteSession(_) | ResizeSession(_) | ClearSession(_) | KillSession(_) => {
+                Permission::Terminal
+            }
             CreateProject(_)
             | GitUpdate(_)
             | WriteFile(_)
@@ -52,7 +53,8 @@ impl Permissions {
             | DeleteEntry(_)
             | ReplaceMatches(_)
             | WriteWorkspace(_)
-            | SaveWorkspaceState(_) => Permission::Write,
+            | SaveWorkspaceState(_)
+            | ForgetWorkspace(_) => Permission::Write,
             ListProjects(_)
             | OpenFolder(_)
             | ListDirectory(_)
@@ -70,9 +72,12 @@ impl Permissions {
             | WatchWorktree(_)
             | UnwatchWorktree(_)
             | SearchText(_)
+            | SearchMore(_)
+            | CancelSearch(_)
             | SearchFiles(_)
             | OpenWorkspace(_)
-            | ListRecentWorkspaces(_) => Permission::Read,
+            | ListRecentWorkspaces(_)
+            | WatchIde(_) => Permission::Read,
         };
         self.0.contains(&required)
     }
@@ -81,11 +86,15 @@ impl Permissions {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vvorkflow_protocol::{ClearMailHistory, MailAgent, ReadAgentUsage, ReadMailHistory};
+    use vvorkflow_protocol::{
+        AgentLaunchPolicy, ClearMailHistory, MailAgent, ReadAgentCatalog, ReadAgentUsage,
+        ReadLaunchPolicy, ReadMailHistory, WatchIde,
+    };
 
     #[test]
     fn account_usage_requires_the_terminal_grant() {
         let request = Request::ReadAgentUsage(ReadAgentUsage {
+            refresh: false,
             agent: MailAgent::Codex,
         });
         for permission in [
@@ -116,6 +125,55 @@ mod tests {
                 assert!(!Permissions([permission].into()).allows(request));
             }
             assert!(Permissions([Permission::Admin].into()).allows(request));
+        }
+    }
+
+    // Only the owner reads and changes what agents may launch, and reads the
+    // models of the agent programs (docs/architecture/peers.md).
+    #[test]
+    fn the_launch_policy_and_the_catalog_require_the_admin_grant() {
+        let requests = [
+            Request::ReadLaunchPolicy(ReadLaunchPolicy {}),
+            Request::SetLaunchPolicy(AgentLaunchPolicy::default()),
+            Request::ReadAgentCatalog(ReadAgentCatalog::default()),
+        ];
+        for request in &requests {
+            for permission in [
+                Permission::Read,
+                Permission::Write,
+                Permission::Mail,
+                Permission::Terminal,
+            ] {
+                assert!(!Permissions([permission].into()).allows(request));
+            }
+            assert!(Permissions([Permission::Admin].into()).allows(request));
+        }
+    }
+
+    #[test]
+    fn clearing_a_session_requires_the_terminal_grant() {
+        let request = Request::ClearSession(vvorkflow_protocol::SessionRef {
+            session: "s".into(),
+        });
+        assert!(Permissions([Permission::Terminal].into()).allows(&request));
+        for permission in [
+            Permission::Read,
+            Permission::Write,
+            Permission::Mail,
+            Permission::Admin,
+        ] {
+            assert!(!Permissions([permission].into()).allows(&request));
+        }
+    }
+
+    // A client that reads files watches the IDE events of a workspace; the
+    // connection adds `session.created` only with the terminal grant.
+    #[test]
+    fn the_ide_watch_requires_the_read_grant() {
+        let request = Request::WatchIde(WatchIde::default());
+        assert!(Permissions([Permission::Read].into()).allows(&request));
+        for permission in [Permission::Mail, Permission::Terminal, Permission::Admin] {
+            assert!(!Permissions([permission].into()).allows(&request));
         }
     }
 }

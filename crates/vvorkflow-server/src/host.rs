@@ -1,7 +1,6 @@
 //! Native daemon startup and connection lifetimes.
 use super::*;
 use crate::connection::Origin;
-use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -67,17 +66,18 @@ impl Limits {
 
 /// Serves the engine on the endpoint until a client sends `shutdown`, or
 /// until no client is connected and no session runs for the idle time of the
-/// `limits`. With `remote`, it also serves the remote clients on
-/// `127.0.0.1`, and does not stop for the idle time.
+/// `limits`. With `remote`, it also serves the remote clients on its
+/// loopback listener ([`RemoteListener`]), and does not stop for the idle
+/// time.
 ///
 /// Returns after the last answer is sent, and removes the socket. Refuses an
-/// endpoint whose folder is not safe, an endpoint where another engine
-/// listens, and a remote port where it cannot listen.
+/// endpoint whose folder is not safe, and an endpoint where another engine
+/// listens.
 pub async fn serve(
     endpoint: &Endpoint,
     engine: Arc<Engine>,
     limits: Limits,
-    remote: Option<Remote>,
+    remote: Option<RemoteListener>,
 ) -> Result<(), String> {
     serve_with_direct(endpoint, engine, limits, remote, None).await
 }
@@ -87,7 +87,7 @@ pub async fn serve_with_direct(
     endpoint: &Endpoint,
     engine: Arc<Engine>,
     limits: Limits,
-    remote: Option<Remote>,
+    remote: Option<RemoteListener>,
     direct: Option<DirectListener>,
 ) -> Result<(), String> {
     serve_configured(endpoint, engine, limits, remote, direct, None).await
@@ -99,17 +99,22 @@ pub async fn serve_configured(
     endpoint: &Endpoint,
     engine: Arc<Engine>,
     limits: Limits,
-    remote: Option<Remote>,
+    remote: Option<RemoteListener>,
     mut direct: Option<DirectListener>,
     settings: Option<std::path::PathBuf>,
 ) -> Result<(), String> {
     endpoint.prepare()?;
     // The lock stays held until this function returns, after the listener
     // removes the socket.
-    let _lock = endpoint.lock()?;
-    if let Err(error) = mailbox::clear_stale_credentials(endpoint) {
-        eprintln!("Could not remove stale workspace mail credentials: {error}");
-    }
+    let _lock = take_lock(endpoint).await?;
+    // The status file goes before the lock, when this function returns. A
+    // status that a crashed engine left goes at once.
+    let mut status = crate::local_engines::StatusFile::new(endpoint).map_err(|error| {
+        format!(
+            "The engine cannot use {}: {error}.",
+            endpoint.folder().display()
+        )
+    })?;
     let listener = endpoint.bind().map_err(|error| {
         format!(
             "The engine cannot listen in {}: {error}.",
@@ -129,23 +134,26 @@ pub async fn serve_configured(
             None
         }
     };
-    let mut remote = match remote {
-        Some(Remote { port, token }) => {
-            let address = (Ipv4Addr::LOCALHOST, port);
-            let listener = TcpListener::bind(address).await.map_err(|error| {
-                format!("The engine cannot listen on 127.0.0.1:{port}: {error}.")
-            })?;
-            Some((listener, token))
-        }
-        None => None,
-    };
-    let mut manager = access::Manager::start(
+    let mut remote = remote.map(|remote| (remote.listener, remote.token));
+    let mut manager = access::Manager::<mailbox::Mail>::start(
         remote.is_none().then_some(endpoint),
         engine.canonical_projects_root(),
         settings.as_deref(),
         &mut direct,
     )
     .await?;
+    if !manager.secondary() {
+        let key = manager.profile.as_ref().map(|p| p.key.as_str());
+        if manager.cold
+            && let Err(error) = mailbox::clear_stale_credentials(endpoint, key)
+        {
+            eprintln!("Could not remove stale workspace mail credentials: {error}");
+        }
+        match mailbox::discovery::publish(endpoint, key) {
+            Ok(profile) => engine.sessions().set_mail_profile(profile),
+            Err(error) => eprintln!("Could not publish the mail profile: {error}"),
+        }
+    }
     // Only the engine of the user's endpoint that takes new connections names
     // the CLI for hooks. An isolated endpoint, an earlier release or a failed
     // handover leaves the file of the user as it is.
@@ -164,21 +172,50 @@ pub async fn serve_configured(
     // client reaches an engine that stops.
     let mut listener = Some(listener);
     let stop = Arc::new(Stop::default());
-    let empty = Arc::new(Notify::new());
+    // Each start and end of a shell wakes the engine, also without a client,
+    // for its status and its idle stop.
+    let sessions_changed = Arc::new(Notify::new());
     {
-        let wake = empty.clone();
+        let wake = sessions_changed.clone();
         engine
             .sessions()
-            .on_empty(Arc::new(move || wake.notify_one()));
+            .on_ended(Arc::new(move || wake.notify_one()));
     }
+    let ide = Arc::new(crate::ide::Ide::default());
+    {
+        let ide = Arc::clone(&ide);
+        let wake = sessions_changed.clone();
+        engine.sessions().on_created(Arc::new(move |info| {
+            ide.send(crate::ide::IdeEvent::session_created(
+                vvorkflow_engine::session_info(info),
+            ));
+            wake.notify_one();
+        }));
+    }
+    // The private files of the agent tools are beside `listener.json`, so an
+    // isolated endpoint keeps its own copy.
+    let beside = |name: &str| settings.as_ref().map(|path| path.with_file_name(name));
     let shared = Arc::new(connection::Shared {
         endpoint: endpoint.clone(),
         profile: manager.profile.clone(),
         access,
         greeted: Default::default(),
         usage: Arc::default(),
+        launch: Arc::new(crate::agent_tools::launch::LaunchPolicy::load(beside(
+            crate::agent_tools::launch::FILE,
+        ))),
+        catalog: Arc::new(crate::agent_tools::catalog::Catalog::load(
+            beside(crate::agent_tools::catalog::FILE),
+            Some(Box::new(crate::agent_tools::discovery::Discovery::new(
+                settings.clone(),
+            ))),
+        )),
+        ide,
+        settings: settings.clone(),
         mail: Arc::new(
-            mailbox::Mail::new(direct.as_ref().map(|d| d.device.clone())).with_history(endpoint),
+            mailbox::Mail::new(direct.as_ref().map(|d| d.device.clone()))
+                .with_profile(manager.profile.clone())
+                .with_history(endpoint),
         ),
         engine,
         workers: Arc::new(Semaphore::new(limits.workers)),
@@ -186,6 +223,9 @@ pub async fn serve_configured(
         hello: limits.hello,
         stop: Arc::clone(&stop),
     });
+    if let Some(snapshot) = manager.snapshot.take() {
+        shared.mail.adopt(&shared, snapshot).await;
+    }
     manager.sync(&direct, &shared.mail);
     let (clients, mut count) = watch::channel(0_usize);
     let clients = Clients {
@@ -195,6 +235,11 @@ pub async fn serve_configured(
     let mut starting_session = false;
     let mut retire_at = None;
     loop {
+        status.update(crate::EngineStatus {
+            version: crate::ENGINE_VERSION.to_owned(),
+            primary: !manager.secondary(),
+            sessions: shared.engine.sessions().count(),
+        });
         let alone = *count.borrow_and_update() == 0;
         let draining = manager.secondary() && !manager.pending();
         let idle = (alone || draining)
@@ -246,7 +291,7 @@ pub async fn serve_configured(
                 stop.closed.notify_one();
             }
             () = stop.done.notified() => return Ok(()),
-            () = empty.notified() => starting_session = false,
+            () = sessions_changed.notified() => starting_session = false,
             () = idle_delay(settings.as_deref(), can_stop_now, delay), if idle => {
                 // Reserve the gate against a session starting on a worker
                 // after its client disconnected.
@@ -260,6 +305,19 @@ pub async fn serve_configured(
             }
         }
     }
+}
+
+/// Takes the lock of the endpoint, as [`Endpoint::lock`] does. A reader
+/// that probes the lock ([`Endpoint::is_running`]) holds it for a moment, so
+/// a busy lock gets a few short waits before the engine gives up.
+async fn take_lock(endpoint: &Endpoint) -> Result<std::fs::File, String> {
+    for _ in 0..4 {
+        if let Some(lock) = endpoint.try_take()? {
+            return Ok(lock);
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    endpoint.lock()
 }
 
 /// Read the latest saved choice only on transition to idle. A new

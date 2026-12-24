@@ -4,7 +4,11 @@ import { useContext, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { FileText } from 'lucide-react'
 import { ChangesContext } from '../../model/changes'
-import type { ExplorerRepository, ExplorerSource } from '../../model/explorer'
+import {
+  directoryQuery,
+  type ExplorerRepository,
+  type ExplorerSource,
+} from '../../model/explorer'
 import { ChoiceButton } from '../command-palette/command-palette'
 
 export interface AgentFilesProps {
@@ -106,11 +110,7 @@ function Folder({
 }) {
   const changes = useContext(ChangesContext)
   const listing = useQuery({
-    queryKey: ['explorer', source.id, 'directory', tree, folder],
-    queryFn: async () => {
-      await changes?.watch(tree)
-      return source.listDirectory(tree, folder)
-    },
+    ...directoryQuery(source, changes, tree, folder),
     retry: false,
   })
   if (listing.error)

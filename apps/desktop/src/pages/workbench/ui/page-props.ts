@@ -4,23 +4,28 @@ import type { Platform } from '@/shared/lib'
 import type { BrowserSource } from '../model/browser'
 import type { ChangeSource } from '../model/changes'
 import type { EngineSource } from '../model/engines'
+import type { AgentActionSource } from '../model/ide-actions'
 import type {
   ExplorerRepository,
   ExplorerSource,
   OpenExternalEntry,
 } from '../model/explorer'
 import type { HarnessSource, TerminalStart } from '../model/harnesses'
+import type { TerminalFileHost } from '../model/terminal-files'
 import type { FileSource } from '../model/files'
+import type { FileDropSource } from '../model/os-drop'
 import type { MenuBarSource } from '../model/menus'
 import type {
   ExternalTerminalApp,
   SettingsLayer,
+  Settings,
   SettingsRequest,
   SettingsSource,
 } from '../model/settings'
 import type { UpdateSource } from '../model/updates'
 import type { WorkspaceJournal } from '../model/workspace-journal'
 import type { WorkspaceView } from '../model/workspace-tabs'
+import type { WorkspaceList } from '../model/workspace-list'
 import type { StatusItem } from './status-bar/status-bar'
 import type { WindowContext } from './title-bar/title-bar'
 import type { WelcomeProject, WelcomeWorkspace } from './welcome/welcome'
@@ -53,6 +58,13 @@ export interface WorkbenchPageProps {
   engineError?: string
   /** The release reported by the active engine during hello. */
   engineVersion?: string
+  /** The protocol of the active engine, once it answered hello. */
+  engineProtocol?: number
+  /**
+   * Reads the facts of the app, the system and the web view. With it,
+   * About vvorkflow shows them.
+   */
+  about?: () => Promise<import('../model/about').AppAbout>
   status?: { start?: StatusItem[]; end?: StatusItem[] }
   /** The open repositories of the Explorer. Without them, the view shows its empty state. */
   repositories?: ExplorerRepository[]
@@ -80,10 +92,24 @@ export interface WorkbenchPageProps {
   recentWorkspaces?: WelcomeWorkspace[]
   /** Opens a recent workspace. */
   onOpenRecentWorkspace?: (workspace: WelcomeWorkspace) => void
+  /**
+   * The recent workspaces of each engine that a window uses, for the
+   * Workspaces view, the Switch workspace list and the status bar.
+   */
+  workspaceList?: WorkspaceList
   /** Asks for a workspace file, and opens it. */
   onOpenWorkspace?: () => void
   /** Asks for a folder, and adds it to the current workspace. */
   onAddProject?: () => void
+  /**
+   * Adds a folder to the current workspace, or opens it when the window
+   * shows no workspace.
+   */
+  onAddFolder?: (folder: string) => Promise<void>
+  /** Opens a folder or a workspace file of the engine in this window. */
+  onOpenPath?: (path: string) => void
+  /** The files and folders that the user drops from the system. */
+  fileDrops?: FileDropSource
   /**
    * Takes the project of a repository of the Explorer away from the current
    * workspace. Without it, the Explorer has no Remove from workspace.
@@ -109,6 +135,11 @@ export interface WorkbenchPageProps {
    */
   changes?: ChangeSource
   /**
+   * The actions of agents in the workspace. With it, an agent opens a file
+   * or a terminal in a background tab, with a notice in the status bar.
+   */
+  agentActions?: AgentActionSource
+  /**
    * The engines of the connection manager. With it, the status bar starts
    * with the engine that the app uses, which opens Settings at Engine.
    */
@@ -118,6 +149,8 @@ export interface WorkbenchPageProps {
   listAgents?: typeof import('@/shared/api').listAgents
   agentHome?: typeof import('@/shared/api').agentHome
   agentUsage?: import('../model/agent-usage').UsageSource
+  /** The launch policy and the catalog of the models of the engine. */
+  agentLaunches?: import('../model/agent-launches').LaunchSource
   /**
    * The settings of the app. With it, `mod+,` and the Settings button open
    * the Settings tab, and the terminals follow their screen reader mode.
@@ -213,6 +246,7 @@ type PanelProps = Pick<
   | 'recentWorkspaces'
   | 'agentHome'
   | 'agentUsage'
+  | 'agentLaunches'
   | 'terminalProfiles'
   | 'defaultTerminalProfile'
   | 'externalTerminals'
@@ -227,7 +261,18 @@ type PanelProps = Pick<
  * when one of them changes, not at each render of the page.
  */
 export const PageProps = createContext<
-  (PanelProps & { terminalScreenReader: boolean }) | null
+  | (PanelProps & {
+      appearance?: Settings
+      terminalScreenReader: boolean
+      /** What the file links of the terminals do in the workspace. */
+      terminalFiles?: TerminalFileHost
+      /** Gets the zoom of the terminal of a tab, or none at the setting. */
+      onTerminalZoom?: (
+        tab: string,
+        zoom: import('./terminal/terminal-view').TerminalZoom | undefined,
+      ) => void
+    })
+  | null
 >(null)
 
 /**

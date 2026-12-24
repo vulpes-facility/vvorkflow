@@ -28,9 +28,12 @@ import {
   separatorHistory,
   tabSize,
 } from '@/shared/editor'
+import { Eye, Pencil } from 'lucide-react'
+import { isMarkdown } from '@/shared/markdown'
+import { MarkdownFile } from './markdown-file'
 import { Button } from '@/shared/ui'
 import { sameFile, type DraftBook, type FileRef } from '../model/drafts'
-import { Failure, Note, TopBar } from './controls'
+import { Failure, IconAction, Note, TopBar } from './controls'
 
 /**
  * A new text from the PC replaces a clean buffer only, by the rule of the
@@ -41,17 +44,22 @@ import { Failure, Note, TopBar } from './controls'
  */
 function Source({
   name,
+  hidden,
   text,
   version,
   readOnly,
   change,
+  reveal,
 }: {
   name: string
+  hidden: boolean
   text: string
   /** The version of the file that `text` comes from. */
   version: string
   readOnly: boolean
   change: (text: string, base: string) => void
+  /** The place that the editor opens at, such as a match of a search. */
+  reveal?: Place
 }) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | undefined>(undefined)
@@ -60,10 +68,10 @@ function Source({
   const base = useRef(version)
   const [access] = useState(() => new Compartment())
   const edit = useEffectEvent(change)
-  const initial = useEffectEvent(() => ({ text, version }))
+  const initial = useEffectEvent(() => ({ text, version, reveal }))
   useEffect(() => {
     if (!host.current) return
-    const { text: doc, version: from } = initial()
+    const { text: doc, version: from, reveal: place } = initial()
     displayed.current = doc
     base.current = from
     const syntax = new Compartment()
@@ -101,6 +109,17 @@ function Source({
       ],
     })
     view.current = editor
+    if (place) {
+      // The cursor goes to the place, in the middle of the view; the editor
+      // takes no focus, so the soft keyboard stays closed.
+      const { doc } = editor.state
+      const line = doc.line(Math.min(Math.max(place.line, 1), doc.lines))
+      const at = line.from + Math.min(place.column, line.length)
+      editor.dispatch({
+        selection: { anchor: at },
+        effects: EditorView.scrollIntoView(at, { y: 'center' }),
+      })
+    }
     const language = LanguageDescription.matchFilename(languages, name)
     void language
       ?.load()
@@ -139,13 +158,23 @@ function Source({
   return (
     <div
       ref={host}
+      hidden={hidden}
       className="min-h-0 flex-1 overflow-hidden select-text [--vv-editor-font-size:var(--vv-text-lg)] [--vv-editor-line-height:var(--vv-leading-lg)]"
     />
   )
 }
 
+/** A place in a file: the line from 1, and the column in UTF-16 code units from 0. */
+export interface Place {
+  line: number
+  column: number
+}
+
 export function FileEditor({
   file,
+  reveal,
+  openFile,
+  confirmLink,
   book,
   readOnly,
   watch,
@@ -155,6 +184,10 @@ export function FileEditor({
   offline,
 }: {
   file: FileRef
+  /** The place that the editor opens at. */
+  reveal?: Place
+  openFile: (path: string) => void
+  confirmLink: (url: string) => void
   book: DraftBook
   readOnly: boolean
   watch: WorktreeWatch
@@ -179,6 +212,7 @@ export function FileEditor({
   const drafts = useSyncExternalStore(book.subscribe, book.snapshot)
   const draft = drafts.find((d) => sameFile(file, d))
   const [error, setError] = useState<unknown>()
+  const [preview, setPreview] = useState(false)
   const [discard, setDiscard] = useState(false)
   const conflict = draft && disk.data && draft.version !== disk.data.version
   const text = draft?.text ?? disk.data?.text
@@ -230,6 +264,14 @@ export function FileEditor({
         title={name}
         detail={draft ? 'Unsaved changes' : path}
       >
+        {isMarkdown(path) && (
+          <IconAction
+            label={preview ? 'Edit' : 'Preview'}
+            icon={preview ? Pencil : Eye}
+            action={() => setPreview(!preview)}
+            disabled={text === undefined || discard}
+          />
+        )}
         {draft && !discard && (
           <Button
             variant="ghost"
@@ -303,11 +345,24 @@ export function FileEditor({
       )}
       {text !== undefined && version !== undefined && (
         <Source
+          hidden={preview}
           name={name}
           text={text}
           version={version}
           readOnly={readOnly}
           change={change}
+          reveal={reveal}
+        />
+      )}
+      {preview && text !== undefined && (
+        <MarkdownFile
+          path={path}
+          text={text}
+          openFile={(target) => {
+            if (target === path) setPreview(false)
+            else openFile(target)
+          }}
+          confirmLink={confirmLink}
         />
       )}
     </>

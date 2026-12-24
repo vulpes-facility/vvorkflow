@@ -14,7 +14,7 @@ use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use vvorkflow_engine::Engine;
 use vvorkflow_engine::terminal::Terminal;
 use vvorkflow_protocol::{MAX_OPEN_REQUESTS, PROTOCOL_VERSION};
-use vvorkflow_server::{ClientStream, Endpoint, Limits, Remote, Token, serve};
+use vvorkflow_server::{ClientStream, Endpoint, Limits, RemoteListener, Token, serve};
 
 type Socket = WebSocketStream<ClientStream>;
 
@@ -94,6 +94,51 @@ async fn hello(socket: &mut Socket, protocol: u32) -> Value {
     let message = json!({"id": 1, "method": "hello", "params": {"protocol": protocol}});
     send(socket, message).await;
     receive(socket).await.unwrap()
+}
+
+// A workspace leaves the recent workspaces only when no workbench shows it:
+// the engine process knows the watches of the workbenches.
+#[tokio::test]
+async fn a_workspace_that_a_workbench_shows_stays_in_the_recent_list() {
+    let place = place();
+    let server = start(&place, limits());
+    let project = place.root.join("app");
+    std::fs::create_dir(&project).unwrap();
+    let ask = async |socket: &mut Socket, id: u64, method: &str, params: Value| {
+        send(
+            socket,
+            json!({"id": id, "method": method, "params": params}),
+        )
+        .await;
+        receive(socket).await.unwrap()
+    };
+    let mut owner = connect(&place.endpoint).await;
+    hello(&mut owner, PROTOCOL_VERSION).await;
+    let opened = ask(
+        &mut owner,
+        2,
+        "workspace.open",
+        json!({"path": project.to_str().unwrap()}),
+    )
+    .await;
+    let key = opened["result"]["key"].clone();
+    let mut workbench = connect(&place.endpoint).await;
+    hello(&mut workbench, PROTOCOL_VERSION).await;
+    let watch = ask(&mut workbench, 2, "ide.watch", json!({"workspace": key})).await;
+    assert_eq!(watch["result"], json!({}));
+
+    let refused = ask(&mut owner, 3, "workspace.forget", json!({"key": key})).await;
+    assert_eq!(refused["error"]["code"], "failedPrecondition");
+    let listed = ask(&mut owner, 4, "workspace.recent", json!({})).await;
+    assert_eq!(listed["result"][0]["key"], key);
+
+    let none = ask(&mut workbench, 3, "ide.watch", json!({"workspace": null})).await;
+    assert_eq!(none["result"], json!({}));
+    let forgot = ask(&mut owner, 5, "workspace.forget", json!({"key": key})).await;
+    assert_eq!(forgot["result"], json!({}));
+    let listed = ask(&mut owner, 6, "workspace.recent", json!({})).await;
+    assert_eq!(listed["result"], json!([]));
+    server.abort();
 }
 
 // The app client pings a connection that is silent, and ends it when no
@@ -231,6 +276,102 @@ async fn shutdown_works_before_hello() {
         json!({"id": 9, "result": {}})
     );
     server.await.unwrap().unwrap();
+}
+
+/// The status of the only engine of the folder, once it has `sessions`.
+async fn status_with(endpoint: &Endpoint, sessions: usize) -> vvorkflow_server::LocalEngine {
+    for _ in 0..500 {
+        if let [engine] = vvorkflow_server::local_engines(endpoint)
+            .unwrap()
+            .as_slice()
+            && engine
+                .status
+                .as_ref()
+                .is_some_and(|s| s.sessions == sessions)
+        {
+            return engine.clone();
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("the status of the engine has no {sessions} sessions");
+}
+
+// The tray of the desktop app reads the status and the lock of an engine,
+// with no connection, and stops it with one.
+#[tokio::test]
+async fn an_engine_tells_its_sessions_in_its_status_file_until_it_stops() {
+    let place = place();
+    let server = start(&place, limits());
+    let engine = status_with(&place.endpoint, 0).await;
+    let status = engine.status.clone().unwrap();
+    assert!(status.primary);
+    assert_eq!(status.version, vvorkflow_server::ENGINE_VERSION);
+    assert_eq!(engine.sessions().await.unwrap(), 0);
+
+    let mut socket = connect(&place.endpoint).await;
+    hello(&mut socket, PROTOCOL_VERSION).await;
+    let create = json!({"columns": 80, "rows": 24});
+    let mut sessions = Vec::new();
+    for id in [2, 3, 4] {
+        send(
+            &mut socket,
+            json!({"id": id, "method": "session.create", "params": create}),
+        )
+        .await;
+        sessions.push(receive(&mut socket).await.unwrap()["result"]["id"].clone());
+    }
+    status_with(&place.endpoint, 3).await;
+    // The end of a shell changes the status too.
+    send(
+        &mut socket,
+        json!({"id": 5, "method": "session.kill", "params": {"session": sessions[0]}}),
+    )
+    .await;
+    let engine = status_with(&place.endpoint, 2).await;
+    assert_eq!(engine.sessions().await.unwrap(), 2);
+    let refused = engine.stop(false).await.unwrap_err();
+    assert_eq!(
+        refused.code,
+        vvorkflow_protocol::ErrorCode::FailedPrecondition
+    );
+    assert!(place.endpoint.is_running().unwrap());
+
+    engine.stop(true).await.unwrap();
+    server.await.unwrap().unwrap();
+    assert!(!place.endpoint.is_running().unwrap());
+    assert!(
+        vvorkflow_server::local_engines(&place.endpoint)
+            .unwrap()
+            .is_empty()
+    );
+    let names: Vec<_> = std::fs::read_dir(place.endpoint.folder())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert!(
+        !names.iter().any(|name| name.ends_with(".status")),
+        "{names:?}"
+    );
+}
+
+// The tray probes the lock of an engine with a shared lock for a moment
+// (`Endpoint::is_running`): an engine that starts in that moment waits for
+// it, and does not stop.
+#[tokio::test]
+async fn an_engine_takes_its_lock_after_a_probe_of_it() {
+    let place = place();
+    place.endpoint.prepare().unwrap();
+    let lock = place
+        .endpoint
+        .folder()
+        .join(format!("{}.lock", place.endpoint.name()));
+    let probe = std::fs::File::create(lock).unwrap();
+    probe.try_lock_shared().unwrap();
+    let server = start(&place, limits());
+    tokio::time::sleep(Duration::from_millis(15)).await;
+    drop(probe);
+    let _socket = connect(&place.endpoint).await;
+    assert!(!server.is_finished());
 }
 
 #[tokio::test]
@@ -790,6 +931,41 @@ async fn create_session(socket: &mut Socket) -> String {
     answer["result"]["id"].as_str().unwrap().to_owned()
 }
 
+#[tokio::test]
+async fn a_client_clears_a_session_and_receives_a_fresh_screen() {
+    let place = place();
+    let _server = start(&place, limits());
+    let mut socket = connect(&place.endpoint).await;
+    hello(&mut socket, PROTOCOL_VERSION).await;
+    let session = create_session(&mut socket).await;
+
+    for (id, method) in [(3, "session.attach"), (4, "session.clear")] {
+        send(
+            &mut socket,
+            json!({"id": id, "method": method, "params": {"session": session}}),
+        )
+        .await;
+        let mut answered = false;
+        let mut screen = false;
+        while !answered || !screen {
+            match receive_any(&mut socket)
+                .await
+                .expect("a reply and a screen")
+            {
+                Received::Text(value) if value["id"] == id => {
+                    assert!(value.get("result").is_some(), "{value}");
+                    answered = true;
+                }
+                Received::Binary(frame) if frame[0] == 1 => {
+                    assert_eq!(&frame[1..17], session.as_bytes());
+                    screen = true;
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
 /// A client hides its terminal of an attached session, and attaches again
 /// for the screen. A session that the client did not attach has nothing to
 /// hide.
@@ -1122,25 +1298,195 @@ async fn a_watched_worktree_sends_its_changes() {
     server.await.unwrap().unwrap();
 }
 
-const TOKEN: &str = "0123456789abcdefghijklmnopqrstuvwxyz-_ABCDEF";
-
-/// A free port on 127.0.0.1 for the remote listener.
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+/// The answer of the request `id`, after the answers of other requests.
+async fn answer_of(socket: &mut Socket, id: u64, others: &mut Vec<Value>) -> Value {
+    loop {
+        let value = receive(socket).await.expect("the engine answers");
+        if value["id"] == id {
+            return value;
+        }
+        others.push(value);
+    }
 }
 
-fn start_remote(place: &Place, limits: Limits, port: u16) -> JoinHandle<Result<(), String>> {
+#[tokio::test]
+async fn a_search_answers_in_pages_and_a_new_search_stops_the_one_before() {
+    let place = place();
+    let folder = place.root.join("app");
+    std::fs::create_dir(&folder).unwrap();
+    for n in 0..300 {
+        std::fs::write(folder.join(format!("f{n:03}.txt")), "job\n").unwrap();
+    }
+    let worktree = folder.to_string_lossy().into_owned();
+    let server = start(&place, limits());
+    let mut socket = connect(&place.endpoint).await;
+    hello(&mut socket, PROTOCOL_VERSION).await;
+    send(
+        &mut socket,
+        json!({"id": 2, "method": "folder.open", "params": {"path": worktree}}),
+    )
+    .await;
+    assert_eq!(receive(&mut socket).await.unwrap()["id"], 2);
+    let search = |id: u64, query: &str| {
+        json!({"id": id, "method": "search.text", "params": {
+            "worktree": worktree, "query": query,
+            "matchCase": false, "wholeWord": false, "regex": false,
+        }})
+    };
+
+    // The second search stops the first one, whose page ends it.
+    send(&mut socket, search(3, "job")).await;
+    send(&mut socket, search(4, "f2")).await;
+    let mut others = Vec::new();
+    let first = answer_of(&mut socket, 3, &mut others).await;
+    assert_eq!(first["result"]["search"], 1);
+    assert_eq!(first["result"]["done"], true);
+    assert_eq!(first["result"]["truncated"], true);
+
+    // The pages of the second search hold each match once, in the order of
+    // the files, until the page that ends it.
+    let mut page = answer_of(&mut socket, 4, &mut others).await["result"].clone();
+    let mut paths = Vec::new();
+    let mut id = 5;
+    loop {
+        assert_eq!(page["search"], 2);
+        for found in page["matches"].as_array().unwrap() {
+            paths.push(found["path"].as_str().unwrap().to_owned());
+        }
+        if page["done"] == true {
+            break;
+        }
+        let more = json!({"id": id, "method": "search.more", "params": {"search": 2}});
+        send(&mut socket, more).await;
+        page = answer_of(&mut socket, id, &mut others).await["result"].clone();
+        id += 1;
+    }
+    assert_eq!(page["truncated"], false);
+    assert!(others.is_empty(), "{others:?}");
+    // No file holds "f2"; the search reads the text, not the names.
+    assert!(paths.is_empty(), "{paths:?}");
+
+    send(&mut socket, search(20, "job")).await;
+    let mut paths = Vec::new();
+    let mut page = answer_of(&mut socket, 20, &mut others).await["result"].clone();
+    let mut id = 21;
+    loop {
+        for found in page["matches"].as_array().unwrap() {
+            paths.push(found["path"].as_str().unwrap().to_owned());
+        }
+        if page["done"] == true {
+            break;
+        }
+        let more = json!({"id": id, "method": "search.more", "params": {"search": 3}});
+        send(&mut socket, more).await;
+        page = answer_of(&mut socket, id, &mut others).await["result"].clone();
+        id += 1;
+    }
+    let expected: Vec<String> = (0..300).map(|n| format!("f{n:03}.txt")).collect();
+    assert_eq!(paths, expected);
+
+    // Quick Open ranks the files in the engine: the name first, then the
+    // shorter path.
+    let list = json!({"id": 80, "method": "search.files", "params": {"worktrees": [worktree], "query": "F29"}});
+    send(&mut socket, list).await;
+    let listed = answer_of(&mut socket, 80, &mut others).await;
+    let files = listed["result"]["files"].as_array().unwrap();
+    let starts: Vec<String> = (290..300).map(|n| format!("f{n}.txt")).collect();
+    assert_eq!(
+        files[..10]
+            .iter()
+            .map(|f| f["path"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        starts
+    );
+    assert!(files[..10].iter().all(|f| f["score"] == 1));
+    // Then the files with the letters in order, such as f029.txt.
+    assert!(
+        files[10..]
+            .iter()
+            .all(|f| f["score"].as_u64().unwrap() >= 4)
+    );
+
+    // A search that is not the search of the connection has no page, and a
+    // cancel of it changes nothing.
+    let more = json!({"id": 90, "method": "search.more", "params": {"search": 1}});
+    send(&mut socket, more).await;
+    let refused = answer_of(&mut socket, 90, &mut others).await;
+    assert_eq!(refused["error"]["code"], "notFound");
+    let cancel = json!({"id": 91, "method": "search.cancel", "params": {"search": 1}});
+    send(&mut socket, cancel).await;
+    assert_eq!(
+        answer_of(&mut socket, 91, &mut others).await,
+        json!({"id": 91, "result": {}})
+    );
+
+    send(
+        &mut socket,
+        json!({"id": 99, "method": "shutdown", "params": {}}),
+    )
+    .await;
+    assert_eq!(answer_of(&mut socket, 99, &mut others).await["id"], 99);
+    server.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn quick_open_lists_the_files_of_each_worktree_in_one_answer() {
+    let place = place();
+    let server = start(&place, limits());
+    let mut socket = connect(&place.endpoint).await;
+    hello(&mut socket, PROTOCOL_VERSION).await;
+    let mut worktrees = Vec::new();
+    for (id, name, filler) in [(2, "a", 1_000), (3, "b", 0)] {
+        let folder = place.root.join(name);
+        std::fs::create_dir_all(folder.join("fill")).unwrap();
+        std::fs::write(folder.join("needle.txt"), "").unwrap();
+        for n in 0..filler {
+            std::fs::write(folder.join(format!("fill/{n}.txt")), "").unwrap();
+        }
+        let worktree = folder.to_string_lossy().into_owned();
+        let open = json!({"id": id, "method": "folder.open", "params": {"path": worktree}});
+        send(&mut socket, open).await;
+        assert_eq!(receive(&mut socket).await.unwrap()["id"], id);
+        worktrees.push(worktree);
+    }
+    let list = json!({"id": 4, "method": "search.files", "params": {"worktrees": worktrees, "query": "needle"}});
+    send(&mut socket, list).await;
+    let listed = receive(&mut socket).await.unwrap();
+    assert_eq!(
+        listed["result"]["files"],
+        json!([
+            {"worktree": worktrees[0], "path": "needle.txt", "score": 1},
+            {"worktree": worktrees[1], "path": "needle.txt", "score": 1},
+        ]),
+        "{listed}"
+    );
+    send(
+        &mut socket,
+        json!({"id": 99, "method": "shutdown", "params": {}}),
+    )
+    .await;
+    assert_eq!(receive(&mut socket).await.unwrap()["id"], 99);
+    server.await.unwrap().unwrap();
+}
+
+const TOKEN: &str = "0123456789abcdefghijklmnopqrstuvwxyz-_ABCDEF";
+
+/// A remote listener on a free port of 127.0.0.1, and its port. The engine
+/// takes it bound, so that no other program can take the port first.
+async fn remote_listener() -> (RemoteListener, u16) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let remote = RemoteListener::new(listener, Token::new(TOKEN).unwrap()).unwrap();
+    (remote, port)
+}
+
+/// An engine with remote access, and the port of its remote listener.
+async fn start_remote(place: &Place, limits: Limits) -> (JoinHandle<Result<(), String>>, u16) {
     let engine = Arc::new(Engine::new(&place.root).unwrap());
     let endpoint = place.endpoint.clone();
-    let remote = Remote {
-        port,
-        token: Token::new(TOKEN).unwrap(),
-    };
-    tokio::spawn(async move { serve(&endpoint, engine, limits, Some(remote)).await })
+    let (remote, port) = remote_listener().await;
+    let server = tokio::spawn(async move { serve(&endpoint, engine, limits, Some(remote)).await });
+    (server, port)
 }
 
 type RemoteSocket = WebSocketStream<tokio::net::TcpStream>;
@@ -1192,8 +1538,7 @@ async fn request(socket: &mut RemoteSocket, id: u64, method: &str, params: Value
 #[tokio::test]
 async fn a_remote_client_needs_the_token() {
     let place = place();
-    let port = free_port();
-    let server = start_remote(&place, limits(), port);
+    let (server, port) = start_remote(&place, limits()).await;
 
     assert_eq!(connect_remote(port, None).await.err(), Some(401));
     let wrong = format!("Bearer {TOKEN}x");
@@ -1227,8 +1572,7 @@ async fn a_remote_client_reaches_only_the_projects_root() {
     let outside = place.root.parent().unwrap().join("outside");
     std::fs::create_dir(&outside).unwrap();
     std::os::unix::fs::symlink(&outside, place.root.join("link")).unwrap();
-    let port = free_port();
-    let server = start_remote(&place, limits(), port);
+    let (server, port) = start_remote(&place, limits()).await;
     let mut local = connect(&place.endpoint).await;
     hello(&mut local, PROTOCOL_VERSION).await;
     let header = format!("Bearer {TOKEN}");
@@ -1272,12 +1616,11 @@ async fn a_remote_client_reaches_only_the_projects_root() {
 #[tokio::test]
 async fn remote_access_keeps_the_engine() {
     let place = place();
-    let port = free_port();
     let limits = Limits {
         idle: Duration::from_millis(100),
         ..Limits::default()
     };
-    let server = start_remote(&place, limits, port);
+    let (server, port) = start_remote(&place, limits).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(!server.is_finished());
     let header = format!("Bearer {TOKEN}");
@@ -1352,13 +1695,7 @@ async fn idle_preference_never_stops_an_engine_that_accepts_remote_connections()
             let direct = DirectListener::new(listener, Device::generate().unwrap(), trust).unwrap();
             (None, Some(direct))
         } else {
-            (
-                Some(Remote {
-                    port: free_port(),
-                    token: Token::new(TOKEN).unwrap(),
-                }),
-                None,
-            )
+            (Some(remote_listener().await.0), None)
         };
         let engine = Arc::new(Engine::new(&place.root).unwrap());
         let endpoint = place.endpoint.clone();
@@ -1582,4 +1919,169 @@ async fn a_local_client_connects_while_the_listener_manager_waits() {
     drop(busy);
     legacy.abort();
     server.abort();
+}
+
+/// Protocol 15: a read of the launch policy arms one notice of its next
+/// change, the policy is in a private file beside the settings, and a watch
+/// of the IDE events gets each new terminal.
+#[tokio::test]
+async fn the_launch_policy_notices_its_change_and_a_watch_gets_each_new_terminal() {
+    let place = place();
+    let engine = Arc::new(Engine::new(&place.root).unwrap());
+    let shared = engine.clone();
+    let endpoint = place.endpoint.clone();
+    let config = place._base.path().join("config");
+    let settings = config.join("settings.json");
+    let server = tokio::spawn(async move {
+        vvorkflow_server::serve_configured(&endpoint, shared, limits(), None, None, Some(settings))
+            .await
+    });
+    let ask = async |socket: &mut Socket, id: u64, method: &str, params: Value| {
+        send(
+            socket,
+            json!({"id": id, "method": method, "params": params}),
+        )
+        .await;
+        receive(socket).await.unwrap()
+    };
+    let mut owner = connect(&place.endpoint).await;
+    hello(&mut owner, PROTOCOL_VERSION).await;
+    let mut watcher = connect(&place.endpoint).await;
+    hello(&mut watcher, PROTOCOL_VERSION).await;
+    let policy = ask(&mut watcher, 2, "agent.launchPolicy", json!({})).await;
+    assert_eq!(policy["result"]["enabled"], false);
+    assert_eq!(policy["result"]["maxConcurrent"], 2);
+    let watch = ask(&mut watcher, 3, "ide.watch", json!({"workspace": "w"})).await;
+    assert_eq!(watch["result"], json!({}));
+
+    let bad = ask(
+        &mut owner,
+        2,
+        "agent.setLaunchPolicy",
+        json!({"maxConcurrent": 9}),
+    )
+    .await;
+    // The engine keeps the policy before, and names the field of the
+    // problem.
+    assert_eq!(bad["result"]["policy"]["enabled"], false);
+    assert_eq!(bad["result"]["problems"][0]["field"], "maxConcurrent");
+    let set = ask(
+        &mut owner,
+        3,
+        "agent.setLaunchPolicy",
+        json!({"enabled": true, "maxConcurrent": 3}),
+    )
+    .await;
+    assert_eq!(set["result"]["policy"]["maxConcurrent"], 3);
+    assert_eq!(set["result"]["problems"], json!([]));
+    assert!(config.join("agent-launch.json").is_file());
+    let notice = receive(&mut watcher).await.unwrap();
+    assert_eq!(
+        notice,
+        json!({"event": "agent.launchPolicyChanged", "params": {}})
+    );
+
+    // A session of another workspace, and then one of the watched one.
+    let in_workspace = |workspace: &str| json!({"columns": 80, "rows": 24, "workspace": workspace});
+    let other = ask(&mut owner, 5, "session.create", in_workspace("x")).await;
+    let session = ask(&mut owner, 6, "session.create", in_workspace("w")).await;
+    let session = session["result"]["id"].as_str().unwrap().to_owned();
+    let created = receive(&mut watcher).await.unwrap();
+    assert_eq!(created["event"], "session.created");
+    assert_eq!(created["params"]["id"], session.as_str());
+    assert!(created["params"].get("launched").is_none());
+    // A watch of no workspace ends the watch: the next session gives no
+    // event, so the next message is the next answer.
+    let none = ask(&mut watcher, 5, "ide.watch", json!({"workspace": null})).await;
+    assert_eq!(none["result"], json!({}));
+    let later = ask(&mut owner, 7, "session.create", in_workspace("w")).await;
+    // One notice for each read: the next change waits for a read.
+    let again = ask(&mut owner, 4, "agent.setLaunchPolicy", json!({})).await;
+    assert_eq!(again["result"]["policy"]["enabled"], false);
+    let catalog = ask(&mut watcher, 4, "agent.catalog", json!({})).await;
+    assert_eq!(catalog["id"], 4);
+    assert_eq!(catalog["result"].as_array().unwrap().len(), 3);
+    for id in [&other["result"]["id"], &later["result"]["id"]] {
+        engine.sessions().get(id.as_str().unwrap()).unwrap().kill();
+    }
+    engine.sessions().get(&session).unwrap().kill();
+    let stop = json!({"id": 9, "method": "shutdown", "params": {"force": true}});
+    send(&mut owner, stop).await;
+    server.await.unwrap().unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn usage_refresh_notifies_another_connection_without_a_second_provider_read() {
+    use std::os::unix::fs::PermissionsExt;
+    use tokio::time::timeout;
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    std::fs::create_dir(base.join("projects")).unwrap();
+    let agy = base.join("agy");
+    let script = r#"#!/bin/sh
+[ "$*" = "usage --json" ] || exit 1
+echo read >> "$HOME/calls"
+echo '{"command":{"data":{"groups":[{"name":"test","buckets":[{"window":"5h","remaining_fraction":0.5}]}]}}}'
+"#;
+    std::fs::write(&agy, script).unwrap();
+    std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let _child = Child(
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "isolated_engine_fixture"])
+            .env_clear()
+            .env("HOME", &base)
+            .env("PATH", &base)
+            .env("VVORKFLOW_TEST_ENDPOINT", &base)
+            .spawn()
+            .unwrap(),
+    );
+    let endpoint = Endpoint::in_folder(base.join("run"));
+    let mut a = connect(&endpoint).await;
+    let mut b = connect(&endpoint).await;
+    for client in [&mut a, &mut b] {
+        hello(client, PROTOCOL_VERSION).await;
+    }
+    let read = json!({"id":2,"method":"agent.usage","params":{"agent":"agy"}});
+    for client in [&mut a, &mut b] {
+        send(client, read.clone()).await;
+        let reply = receive(client).await.unwrap();
+        assert_eq!(
+            reply["result"]["windows"][0]["remainingBps"], 5000,
+            "{reply}"
+        );
+    }
+    send(
+        &mut a,
+        json!({"id":3,"method":"agent.usage","params":{"agent":"agy","refresh":true}}),
+    )
+    .await;
+    assert_eq!(receive(&mut a).await.unwrap()["id"], 3);
+    assert_eq!(
+        timeout(Duration::from_secs(3), receive(&mut b))
+            .await
+            .unwrap()
+            .unwrap(),
+        json!({"event":"agent.usageChanged","params":{"agent":"agy"}})
+    );
+    send(&mut b, read.clone()).await;
+    assert_eq!(receive(&mut b).await.unwrap()["id"], 2);
+    assert!(
+        timeout(Duration::from_millis(100), receive(&mut a))
+            .await
+            .is_err()
+    );
+    drop(a);
+    drop(b);
+    let mut reopened = connect(&endpoint).await;
+    hello(&mut reopened, PROTOCOL_VERSION).await;
+    send(&mut reopened, read).await;
+    assert_eq!(
+        receive(&mut reopened).await.unwrap()["result"]["windows"][0]["remainingBps"],
+        5000
+    );
+    assert_eq!(
+        std::fs::read_to_string(base.join("calls")).unwrap(),
+        "read\nread\n"
+    );
 }

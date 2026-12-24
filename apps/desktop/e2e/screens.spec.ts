@@ -25,16 +25,30 @@ const screens = [
   'screens-android--pair',
   'screens-android--computers',
   'screens-android--computers-forget',
+  'screens-android--computers-update',
+  'screens-android--computers-old-app',
   'screens-android--workspaces',
   'screens-android--files',
+  'screens-android--quick-open',
+  'screens-android--quick-open-worktrees',
+  'screens-android--search',
+  'screens-android--changes',
+  'screens-android--diff',
+  'screens-android--markdown',
   'screens-android--editor',
   'screens-android--read-only',
   'screens-android--terminal',
   'screens-android--pair-landscape',
   'screens-android--computers-landscape',
   'screens-android--computers-forget-landscape',
+  'screens-android--computers-update-landscape',
   'screens-android--workspaces-landscape',
   'screens-android--files-landscape',
+  'screens-android--quick-open-landscape',
+  'screens-android--search-landscape',
+  'screens-android--changes-landscape',
+  'screens-android--diff-landscape',
+  'screens-android--markdown-landscape',
   'screens-android--editor-landscape',
   'screens-android--read-only-landscape',
   'screens-android--terminal-landscape',
@@ -42,18 +56,38 @@ const screens = [
   'screens-workbench--zoomed-200',
   'screens-workbench--reflow-320',
   'screens-workbench--explorer',
+  'screens-workbench--explorer-cut',
   'screens-workbench--remote-explorer',
   'screens-workbench--explorer-light',
   'screens-workbench--recent-workspaces',
   'screens-workbench--recent-workspaces-light',
+  'screens-workbench--workspace-switch',
+  'screens-workbench--workspace-switch-light',
+  'screens-workbench--workspace-switch-menu',
+  'screens-workbench--workspace-switch-reflow-320',
+  'screens-workbench--workspace-switch-palette',
   'screens-workbench--terminal',
+  'screens-workbench--agent-actions',
+  'screens-workbench--agent-actions-light',
+  'screens-workbench--agent-actions-reflow-320',
   'screens-workbench--terminal-light',
+  'screens-workbench--terminal-paste-warning',
   'screens-workbench--long-tab-names',
   'screens-workbench--long-tab-names-light',
   'screens-workbench--long-tab-names-reflow-320',
   'screens-workbench--many-tabs',
   'screens-workbench--many-tabs-light',
   'screens-workbench--many-tabs-reflow-320',
+  'screens-workbench--pinned-tabs',
+  'screens-workbench--pinned-tabs-light',
+  'screens-workbench--pinned-tabs-menu',
+  'screens-workbench--pinned-tabs-reflow-320',
+  'screens-workbench--split-file',
+  'screens-workbench--split-file-light',
+  'screens-workbench--file-drop',
+  'screens-workbench--file-drop-light',
+  'screens-workbench--file-drop-row',
+  'screens-workbench--file-drop-copy',
   'screens-workbench--macos-dark',
   'screens-workbench--macos-light',
   'screens-workbench--macos-full-screen',
@@ -68,12 +102,17 @@ const screens = [
   'screens-workbench--new-project-error',
   'screens-workbench--new-project-error-reflow-320',
   'screens-workbench--settings-tab',
+  'screens-workbench--settings-editor',
+  'screens-workbench--settings-terminal',
   'screens-workbench--settings-tab-light',
   'screens-workbench--settings-layers',
   'screens-workbench--settings-reflow-320',
   'screens-workbench--settings-plugins',
   'screens-workbench--settings-plugins-light',
   'screens-workbench--settings-plugins-reflow-320',
+  'screens-workbench--settings-plugins-custom-line',
+  'screens-workbench--settings-plugins-custom-line-light',
+  'screens-workbench--settings-plugins-custom-line-reflow-320',
   'screens-workbench--settings-harnesses',
   'screens-workbench--settings-harnesses-light',
   'screens-workbench--notice',
@@ -84,6 +123,12 @@ const screens = [
   'screens-workbench--file-notice-light',
   'screens-workbench--file-notice-reflow-320',
   'screens-workbench--settings-harnesses-reflow-320',
+  'screens-workbench--settings-launches',
+  'screens-workbench--settings-launches-light',
+  'screens-workbench--settings-launches-reflow-320',
+  'screens-workbench--about',
+  'screens-workbench--about-light',
+  'screens-workbench--about-reflow-320',
   'screens-workbench--settings-hotkeys',
   'screens-workbench--settings-hotkeys-reflow-320',
   'screens-workbench--command-palette',
@@ -142,6 +187,7 @@ const screens = [
   'screens-editor--diff-wide-dark',
   'screens-editor--diff-wide-light',
   'screens-editor--diff-narrow',
+  'screens-editor--diff-large',
   'screens-editor--harness',
   'screens-editor--diff-harness',
   'screens-editor--strict-harness',
@@ -173,8 +219,16 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-android--pair': { width: 320, height: 640 },
   'screens-android--computers': { width: 390, height: 844 },
   'screens-android--computers-forget': { width: 320, height: 640 },
+  'screens-android--computers-update': { width: 320, height: 640 },
+  'screens-android--computers-old-app': { width: 320, height: 640 },
   'screens-android--workspaces': { width: 390, height: 844 },
   'screens-android--files': { width: 390, height: 844 },
+  'screens-android--quick-open': { width: 390, height: 844 },
+  'screens-android--quick-open-worktrees': { width: 390, height: 844 },
+  'screens-android--search': { width: 390, height: 844 },
+  'screens-android--changes': { width: 390, height: 844 },
+  'screens-android--diff': { width: 390, height: 844 },
+  'screens-android--markdown': { width: 390, height: 844 },
   'screens-android--editor': { width: 320, height: 640 },
   'screens-android--read-only': { width: 320, height: 640 },
   'screens-android--terminal': { width: 390, height: 844 },
@@ -182,8 +236,14 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-android--pair-landscape': { width: 640, height: 320 },
   'screens-android--computers-landscape': { width: 844, height: 390 },
   'screens-android--computers-forget-landscape': { width: 640, height: 320 },
+  'screens-android--computers-update-landscape': { width: 640, height: 320 },
   'screens-android--workspaces-landscape': { width: 844, height: 390 },
   'screens-android--files-landscape': { width: 844, height: 390 },
+  'screens-android--quick-open-landscape': { width: 844, height: 390 },
+  'screens-android--search-landscape': { width: 844, height: 390 },
+  'screens-android--changes-landscape': { width: 844, height: 390 },
+  'screens-android--diff-landscape': { width: 844, height: 390 },
+  'screens-android--markdown-landscape': { width: 640, height: 320 },
   'screens-android--editor-landscape': { width: 640, height: 320 },
   'screens-android--read-only-landscape': { width: 640, height: 320 },
   'screens-android--terminal-landscape': { width: 844, height: 390 },
@@ -193,6 +253,7 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-workbench--long-tab-names-reflow-320': { width: 320, height: 640 },
   'screens-workbench--many-tabs-reflow-320': { width: 320, height: 640 },
   'screens-workbench--notice-reflow-320': { width: 320, height: 256 },
+  'screens-workbench--agent-actions-reflow-320': { width: 320, height: 256 },
   'screens-workbench--file-notice-reflow-320': { width: 320, height: 256 },
   'screens-editor--reflow-320': { width: 320, height: 256 },
   'screens-editor--search-reflow-320': { width: 320, height: 320 },
@@ -201,11 +262,20 @@ const viewports: Record<string, { width: number; height: number }> = {
     width: 320,
     height: 640,
   },
+  'screens-workbench--settings-plugins-custom-line-reflow-320': {
+    width: 320,
+    height: 640,
+  },
   'screens-workbench--settings-harnesses-reflow-320': {
     width: 320,
     height: 640,
   },
   'screens-workbench--settings-hotkeys-reflow-320': { width: 320, height: 640 },
+  'screens-workbench--settings-launches-reflow-320': {
+    width: 320,
+    height: 640,
+  },
+  'screens-workbench--about-reflow-320': { width: 320, height: 640 },
   'screens-workbench--engines-remove-reflow-320': { width: 320, height: 560 },
   'screens-workbench--engines-permissions-reflow-320': {
     width: 320,
@@ -230,6 +300,11 @@ const viewports: Record<string, { width: number; height: number }> = {
   },
   'screens-workbench--pdf-reader-reflow-320': { width: 320, height: 640 },
   'screens-workbench--drawer-reflow-320': { width: 320, height: 640 },
+  'screens-workbench--pinned-tabs-reflow-320': { width: 320, height: 640 },
+  'screens-workbench--workspace-switch-reflow-320': {
+    width: 320,
+    height: 640,
+  },
 }
 
 for (const id of screens) {
@@ -250,8 +325,16 @@ for (const id of screens) {
         computers: 'Your PCs',
         'computers-forget':
           'This also deletes 3 unsaved drafts that this device keeps for this PC.',
+        'computers-update': 'Update available',
+        'computers-old-app': 'Update this app',
         workspaces: 'Workspaces',
         files: 'README.md',
+        'quick-open': '한국어-안내.md',
+        'quick-open-worktrees': '한국어-안내.md',
+        search: '3 results in 2 files.',
+        changes: 'old-guide.md',
+        diff: 'const RETRY_DELAY_MS = 100',
+        markdown: 'Atlas API',
         editor: 'job-queue.ts',
         'read-only': 'job-queue.ts',
         terminal: 'Ctrl+C',
@@ -261,6 +344,7 @@ for (const id of screens) {
         .getByText(ready[screen as keyof typeof ready], {
           exact: true,
         })
+        .filter({ visible: true })
         .first()
         .waitFor()
       if (screen === 'editor' || screen === 'read-only') {
@@ -321,6 +405,7 @@ for (const id of screens) {
       const area = {
         editor: '.cm-scroller',
         'read-only': '.cm-scroller',
+        diff: '.cm-scroller',
         terminal: '.xterm-screen',
       }[screen]
       if (area)
@@ -339,6 +424,31 @@ for (const id of screens) {
         .first()
         .waitFor()
     }
+    if (id === 'screens-workbench--terminal-paste-warning') {
+      await page.getByRole('textbox', { name: 'Terminal input' }).focus()
+      await page.evaluate(() => {
+        const data = new DataTransfer()
+        data.setData(
+          'text/plain',
+          'git fetch origin\ngit reset --hard origin/main\n',
+        )
+        document.activeElement!.dispatchEvent(
+          new ClipboardEvent('paste', {
+            clipboardData: data,
+            bubbles: true,
+            cancelable: true,
+          }),
+        )
+      })
+      await page
+        .getByRole('dialog', { name: 'Paste more than one line?' })
+        .waitFor()
+      await page.evaluate(() =>
+        Promise.allSettled(
+          document.getAnimations().map((animation) => animation.finished),
+        ),
+      )
+    }
 
     // The tab screens wait for the editor of their selected tab.
     // The long titles show the tooltip of the selected tab.
@@ -352,6 +462,19 @@ for (const id of screens) {
     }
     if (id.startsWith('screens-workbench--many-tabs'))
       await page.locator('.cm-content').first().waitFor()
+    // An agent opens a file and starts a terminal behind the active one.
+    if (id.startsWith('screens-workbench--agent-actions')) {
+      await page.locator('.xterm-screen').locator('visible=true').waitFor()
+      await page.evaluate(() => {
+        window.agentActions!.open()
+        window.agentActions!.launch()
+      })
+      await page
+        .locator('[data-slot="status-notice"]')
+        .getByRole('button', { name: 'Show' })
+        .waitFor()
+      await page.getByRole('tab', { name: 'claude', exact: true }).waitFor()
+    }
     // A notice waits for its actions and the tabs of its workspace.
     if (id.startsWith('screens-workbench--notice')) {
       await page
@@ -377,7 +500,7 @@ for (const id of screens) {
         await page.getByRole('tab', { name: 'Explorer' }).click()
       }
       await row.focus()
-      await page.keyboard.press('Enter')
+      await page.keyboard.press('Meta+ArrowDown')
       const editor = page.getByRole('textbox', { name: 'scratch.md' })
       await expect(editor).toContainText('# Job queue')
       // Escape closes the drawer, so the editor takes the keys.
@@ -417,6 +540,22 @@ for (const id of screens) {
         await expect(page.locator('[data-slot="tooltip-content"]')).toHaveCount(
           0,
         )
+      }
+      // A large diff with changes far apart makes a small chunk of each
+      // change, and the unified column draws only a few lines: one chunk of
+      // the whole range would draw its 9,801 removed lines, also out of
+      // sight (docs/conventions/design.md, "Editor", rule 5).
+      if (id === 'screens-editor--diff-large') {
+        await page.locator('.cm-changedLine').first().waitFor()
+        const drawn = await page.evaluate(() => ({
+          lines: document.querySelectorAll('.cm-line').length,
+          removed: document.querySelectorAll(
+            '.cm-deletedChunk > .cm-deletedLine',
+          ).length,
+        }))
+        expect(drawn.removed).toBeGreaterThan(0)
+        expect(drawn.removed).toBeLessThanOrEqual(141)
+        expect(drawn.lines + drawn.removed).toBeLessThan(600)
       }
     }
 
@@ -485,7 +624,15 @@ for (const id of screens) {
           await page
             .getByRole('button', { name: 'Plugins', exact: true })
             .click()
-        await page.getByRole('button', { name: 'Enable status line' }).waitFor()
+        const statusLine = page.getByRole('button', {
+          name: id.includes('custom-line')
+            ? 'Copy prompt'
+            : 'Enable status line',
+        })
+        await statusLine.waitFor()
+        // The capture of the custom status line shows its prompt.
+        if (id.includes('custom-line'))
+          await statusLine.scrollIntoViewIfNeeded()
       }
       if (id.includes('settings-harnesses')) {
         if (viewport) {
@@ -497,6 +644,28 @@ for (const id of screens) {
             .click()
         }
         await page.getByPlaceholder('/Users/dev/.local/bin/codex').waitFor()
+      }
+      if (id.includes('settings-launches')) {
+        if (viewport) {
+          await page.getByRole('button', { name: /Settings category/ }).click()
+          await page.getByRole('option', { name: 'Agents' }).click()
+        } else {
+          await page
+            .getByRole('button', { name: 'Agents', exact: true })
+            .click()
+        }
+        // The engine refuses Claude Code with models, and the refusal shows
+        // at the models of Claude Code, with its message on keyboard focus.
+        const claude = page.getByRole('region', { name: 'Claude Code' })
+        await claude.getByRole('button', { name: 'Add model…' }).click()
+        await page.getByRole('option', { name: /^Opus \(opus\)/ }).click()
+        await claude.getByRole('switch', { name: 'Claude Code' }).click()
+        const problem = claude.getByRole('button', { name: 'Models error' })
+        await problem.scrollIntoViewIfNeeded()
+        await problem.focus()
+        await tabToControl(page, true)
+        await tabToControl(page)
+        await tooltipShown(page)
       }
       if (id.includes('settings-hotkeys')) {
         if (viewport) {
@@ -517,6 +686,14 @@ for (const id of screens) {
         }
         await page.getByRole('table', { name: 'Hotkeys' }).waitFor()
       }
+      if (id.endsWith('settings-editor') || id.endsWith('settings-terminal')) {
+        await page
+          .getByRole('navigation', { name: 'Settings categories' })
+          .getByRole('button', {
+            name: id.endsWith('settings-editor') ? 'Editor' : 'Terminal',
+          })
+          .click()
+      }
       if (id.endsWith('settings-layers')) {
         await page
           .getByRole('navigation', { name: 'Settings categories' })
@@ -524,6 +701,17 @@ for (const id of screens) {
           .click()
         await page.getByText('Workspace and project profiles').click()
       }
+    }
+    if (id.startsWith('screens-workbench--about')) {
+      await page.locator('body').press('F1')
+      await page.getByRole('combobox', { name: 'Command' }).fill('About')
+      await page.keyboard.press('Enter')
+      await page.getByRole('dialog', { name: 'About vvorkflow' }).waitFor()
+      await page.evaluate(() =>
+        Promise.allSettled(
+          document.getAnimations().map((animation) => animation.finished),
+        ),
+      )
     }
     if (id.startsWith('screens-workbench--command-palette')) {
       await page.locator('body').press('F1')
@@ -575,8 +763,101 @@ for (const id of screens) {
         )
       }
     }
+    if (id.startsWith('screens-workbench--file-drop')) {
+      const onRow = id.endsWith('-row') || id.endsWith('-copy')
+      const target = onRow
+        ? page.getByRole('treeitem', { name: /^apps\b/ })
+        : page.getByRole('main', { name: 'Editor' })
+      const box = (await target.boundingBox())!
+      await page.evaluate(
+        ({ x, y, paths, drop }) => {
+          const drag = (
+            window as unknown as { dragFiles: (drag: object) => void }
+          ).dragFiles
+          drag({ type: 'enter', paths, x, y })
+          if (drop) drag({ type: 'drop', paths, x, y })
+        },
+        {
+          x: box.x + box.width / 2,
+          y: box.y + box.height / 2,
+          paths: onRow
+            ? ['/home/kim/notes.txt']
+            : ['~/code/vvorkflow.terminal-tabs/README.md'],
+          drop: id.endsWith('-copy'),
+        },
+      )
+      if (id.endsWith('-copy'))
+        await page
+          .getByRole('dialog', { name: 'Copy 1 item into apps?' })
+          .waitFor()
+      else
+        await page
+          .getByText(onRow ? 'Copy into apps' : 'Open file', { exact: true })
+          .waitFor()
+      await page.evaluate(() =>
+        Promise.allSettled(
+          document.getAnimations().map((animation) => animation.finished),
+        ),
+      )
+    }
+    if (id.startsWith('screens-workbench--pinned-tabs')) {
+      await page.getByRole('tab', { name: 'README.md, pinned' }).waitFor()
+      if (id.endsWith('-menu')) {
+        await page
+          .getByRole('tab', { name: 'package.json', exact: true })
+          .click({ button: 'right' })
+        await page.getByRole('menuitem', { name: 'Copy path' }).waitFor()
+      }
+      await page.evaluate(() =>
+        Promise.allSettled(
+          document.getAnimations().map((animation) => animation.finished),
+        ),
+      )
+    }
+    if (id.startsWith('screens-workbench--split-file')) {
+      await expect(
+        page.getByRole('textbox', { name: 'scratch.md' }),
+      ).toHaveCount(2)
+      for (const editor of await page
+        .getByRole('textbox', { name: 'scratch.md' })
+        .all())
+        await expect(editor).toContainText('# Job queue')
+    }
+    if (id.startsWith('screens-workbench--workspace-switch')) {
+      if (id.endsWith('-palette')) {
+        await page
+          .locator('footer[aria-label="Status"]')
+          .getByRole('button', { name: /^vvorkflow/ })
+          .click()
+        await page.getByRole('option', { name: /^atlas-api/ }).waitFor()
+      } else {
+        await page.getByRole('tab', { name: 'Workspaces' }).click()
+        const row = page
+          .getByRole('listbox', { name: 'Local engine' })
+          .getByRole('option', { name: /^atlas-api/ })
+        await row.waitFor()
+        if (id.endsWith('-menu')) {
+          await row.click({ button: 'right' })
+          await page
+            .getByRole('menuitem', { name: /^Remove from recent/ })
+            .waitFor()
+        }
+      }
+      await page.evaluate(() =>
+        Promise.allSettled(
+          document.getAnimations().map((animation) => animation.finished),
+        ),
+      )
+    }
+    if (id === 'screens-workbench--explorer-cut') {
+      const file = page.getByRole('treeitem', { name: /^scratch\.md/ })
+      await file.press('Meta+x')
+      await expect(file).toHaveAccessibleName(/, cut/)
+    }
     if (id === 'screens-workbench--source-control') {
-      await page.getByRole('treeitem', { name: /^scratch\.md/ }).press('Enter')
+      await page
+        .getByRole('treeitem', { name: /^scratch\.md/ })
+        .press('Meta+ArrowDown')
       await page.locator('.cm-line-blame').waitFor()
       await page.getByRole('tab', { name: 'Source Control' }).click()
       await page.getByRole('button', { name: 'Stage scratch.md' }).waitFor()
@@ -613,7 +894,9 @@ for (const id of screens) {
       await page.getByRole('checkbox', { name: /Select hunk/ }).waitFor()
     }
     if (id === 'screens-workbench--line-history') {
-      await page.getByRole('treeitem', { name: /^scratch\.md/ }).press('Enter')
+      await page
+        .getByRole('treeitem', { name: /^scratch\.md/ })
+        .press('Meta+ArrowDown')
       await page.locator('.cm-line-blame').click()
       await page
         .getByRole('dialog', { name: 'scratch.md' })

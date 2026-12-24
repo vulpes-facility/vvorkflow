@@ -12,7 +12,9 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use vvorkflow_engine::{Engine, projects_root_from_env};
-use vvorkflow_server::{Device, DirectListener, Endpoint, Limits, Remote, serve_configured};
+use vvorkflow_server::{
+    Device, DirectListener, Endpoint, Limits, Remote, RemoteListener, serve_configured,
+};
 
 fn main() -> ExitCode {
     match run() {
@@ -48,7 +50,7 @@ fn run() -> Result<(), String> {
             .block_on(vvorkflow_server::status_line(args.collect()));
     }
     if let Some(
-        group @ ("agent" | "dm" | "room" | "event" | "--session" | "inbox" | "ack" | "help"
+        group @ ("agent" | "dm" | "room" | "event" | "ide" | "--session" | "inbox" | "ack" | "help"
         | "--help" | "-h"),
     ) = command.as_deref().and_then(|arg| arg.to_str())
     {
@@ -86,6 +88,10 @@ fn run() -> Result<(), String> {
         .runtime()
         .map_err(|error| format!("The engine cannot start its runtime: {error}."))?
         .block_on(async {
+            let remote = match remote {
+                Some(remote) => Some(RemoteListener::bind(remote).await?),
+                None => None,
+            };
             let direct = DirectListener::from_env(&root).await?;
             serve_configured(
                 &endpoint,

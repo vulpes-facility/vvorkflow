@@ -1,0 +1,438 @@
+{
+  "$comment": "The browser specs that a change of a source reaches. CI on develop runs the changed specs and the specs of each entry whose sources match a changed file; a changed file under apps/desktop that matches no entry, or that matches `full`, runs every spec. `noBrowser` files reach no spec. Paths are relative to apps/desktop; `*` matches within a folder and `**` across folders. See docs/conventions/git.md, \"CI selection\".",
+  "full": [
+    "src/app/**",
+    "src/shared/lib/**",
+    "src/shared/ui/button.tsx",
+    "src/shared/ui/checkbox.tsx",
+    "src/shared/ui/context-menu.tsx",
+    "src/shared/ui/dialog.tsx",
+    "src/shared/ui/empty-state.tsx",
+    "src/shared/ui/error-mark.tsx",
+    "src/shared/ui/final-focus.ts",
+    "src/shared/ui/icon-button.tsx",
+    "src/shared/ui/index.ts",
+    "src/shared/ui/input.tsx",
+    "src/shared/ui/kbd.tsx",
+    "src/shared/ui/logo.tsx",
+    "src/shared/ui/menubar.tsx",
+    "src/shared/ui/open-menus.ts",
+    "src/shared/ui/popover.tsx",
+    "src/shared/ui/popup.tsx",
+    "src/shared/ui/resizable.tsx",
+    "src/shared/ui/shortcut.tsx",
+    "src/shared/ui/tooltip.tsx",
+    "src/shared/api/engine.ts",
+    "src/shared/api/ide.ts",
+    "src/shared/api/index.ts",
+    "src/shared/api/protocol.gen.ts",
+    "src/shared/api/window.ts",
+    "src/pages/workbench/index.ts",
+    "src/pages/workbench/ui/activity-bar/**",
+    "src/pages/workbench/ui/editor-area/editor-area.tsx",
+    "src/pages/workbench/ui/editor-area/focus-tab.ts",
+    "src/pages/workbench/ui/editor-area/panels.tsx",
+    "src/pages/workbench/ui/editor-area/tabs.ts",
+    "src/pages/workbench/ui/page-props.ts",
+    "src/pages/workbench/ui/side-bar/**",
+    "src/pages/workbench/ui/status-bar/**",
+    "src/pages/workbench/ui/workbench-page.tsx",
+    "src/pages/workbench/model/command-input.ts",
+    "src/pages/workbench/model/display-path.ts",
+    "src/pages/workbench/model/layout.ts",
+    "src/pages/workbench/model/navigation.ts",
+    "src/pages/workbench/model/notices.ts",
+    "src/pages/workbench/model/settings.ts",
+    "src/pages/workbench/model/shortcuts.ts",
+    "src/pages/workbench/model/use-focus-rescue.ts",
+    "src/pages/workbench/model/use-narrow-window.ts",
+    "src/pages/workbench/model/use-region-shortcuts.ts",
+    "src/pages/workbench/model/use-workbench-commands.ts",
+    "src/pages/workbench/model/views.ts",
+    "stories/foundations/**",
+    "stories/screens/workbench.stories.tsx",
+    "fixtures/mac-traffic-lights.tsx",
+    "fixtures/repositories.ts",
+    "fixtures/sample-workbench.tsx",
+    "fixtures/workbench.ts",
+    "e2e/editor-helpers.ts",
+    "e2e/keyboard.ts",
+    "e2e/screen-checks.ts",
+    "e2e/spec-map.json",
+    "e2e/tab-strip.ts",
+    ".storybook/**",
+    "index.html",
+    "package.json",
+    "playwright.config.ts",
+    "tsconfig.app.json",
+    "tsconfig.e2e.json",
+    "tsconfig.json",
+    "tsconfig.node.json",
+    "vite.config.ts"
+  ],
+  "noBrowser": [
+    ".gitignore",
+    ".oxlintrc.json",
+    ".prettierignore",
+    ".prettierrc.json",
+    "components.json",
+    "e2e-app/**",
+    "scripts/**",
+    "src-tauri/**",
+    "steiger.config.ts",
+    "tests/**",
+    "tsconfig.test.json",
+    "turbo.json"
+  ],
+  "fullOnly": ["e2e/screens.spec.ts"],
+  "entries": [
+    {
+      "sources": [
+        "src/shared/ui/hangul-composition.ts",
+        "src/shared/ui/terminal-*",
+        "src/shared/api/session-list.ts",
+        "src/shared/api/sessions.ts",
+        "src/shared/api/stream.ts",
+        "fixtures/terminals.ts"
+      ],
+      "specs": [
+        "e2e/terminal*.spec.ts",
+        "e2e/android-ime.spec.ts",
+        "e2e/android.spec.ts",
+        "e2e/os-drop.spec.ts",
+        "e2e/zoom.spec.ts"
+      ]
+    },
+    {
+      "sources": [
+        "src/pages/workbench/ui/terminal/**",
+        "src/pages/workbench/model/terminal-*.ts",
+        "src/pages/workbench/api/engine-terminals.ts",
+        "src/pages/workbench/api/external-terminals.ts"
+      ],
+      "specs": [
+        "e2e/terminal*.spec.ts",
+        "e2e/os-drop.spec.ts",
+        "e2e/tab-menu.spec.ts",
+        "e2e/zoom.spec.ts"
+      ]
+    },
+    {
+      "sources": [
+        "src/pages/workbench/ui/edit-action.ts",
+        "src/pages/workbench/ui/edit-menu.tsx",
+        "src/pages/workbench/ui/title-bar/**",
+        "src/pages/workbench/model/menus.ts",
+        "src/pages/workbench/model/recent-menu.ts",
+        "src/pages/workbench/api/menu-bar.ts",
+        "src/shared/api/menu.ts"
+      ],
+      "specs": [
+        "e2e/edit-menu.spec.ts",
+        "e2e/editor-commands.spec.ts",
+        "e2e/terminal-clear.spec.ts",
+        "e2e/menu-bar.spec.ts",
+        "e2e/terminal-find.spec.ts",
+        "e2e/terminal-paste-rules.spec.ts",
+        "e2e/workbench.spec.ts",
+        "e2e/zoom.spec.ts"
+      ]
+    },
+    {
+      "sources": ["src/pages/workbench/model/zoom.ts"],
+      "specs": ["e2e/media-viewer.spec.ts", "e2e/zoom.spec.ts"]
+    },
+    {
+      "sources": [
+        "src/pages/workbench/ui/editor/**",
+        "src/pages/workbench/model/documents.ts",
+        "src/pages/workbench/model/editor-documents.ts",
+        "src/pages/workbench/model/languages.ts",
+        "fixtures/editor-harness.tsx",
+        "fixtures/editor.ts",
+        "stories/screens/editor.stories.tsx"
+      ],
+      "specs": [
+        "e2e/editor*.spec.ts",
+        "e2e/edit-menu.spec.ts",
+        "e2e/line-blame.spec.ts",
+        "e2e/search.spec.ts"
+      ]
+    },
+    {
+      "sources": [
+        "src/pages/workbench/ui/find/**",
+        "src/pages/workbench/model/match-count.ts"
+      ],
+      "specs": ["e2e/editor*.spec.ts", "e2e/terminal-find.spec.ts"]
+    },
+    {
+      "sources": ["src/shared/editor/**"],
+      "specs": [
+        "e2e/editor*.spec.ts",
+        "e2e/android-ime.spec.ts",
+        "e2e/android.spec.ts",
+        "e2e/line-blame.spec.ts"
+      ]
+    },
+    {
+      "sources": [
+        "src/pages/workbench/ui/editor-area/close-dialog.tsx",
+        "src/pages/workbench/ui/editor-area/editor-tab.tsx",
+        "src/pages/workbench/model/close-guard.ts",
+        "src/pages/workbench/model/closed-tabs.ts",
+        "src/pages/workbench/model/preview-tab.ts",
+        "src/pages/workbench/model/tab-*.ts",
+        "src/pages/workbench/model/use-tab-menu-keys.ts",
+        "src/pages/workbench/model/workspace-tabs.ts"
+      ],
+      "specs": [
+        "e2e/tab-*.spec.ts",
+        "e2e/editor-groups.spec.ts",
+        "e2e/editor-lifecycle.spec.ts",
+        "e2e/preview-tabs.spec.ts",
+        "e2e/workbench.spec.ts"
+      ]
+    },
+    {
+      "sources": [
+        "src/pages/workbench/ui/file/**",
+        "src/pages/workbench/model/files.ts",
+        "src/pages/workbench/api/engine-files.ts",
+        "fixtures/files.ts"
+      ],
+      "specs": [
+        "e2e/files.spec.ts",
+        "e2e/editor*.spec.ts",
+        "e2e/markdown-preview.spec.ts",
+        "e2e/media-viewer.spec.ts",
+        "e2e/preview-tabs.spec.ts"
+      ]
+    },
+    {
+      "sources": [
+        "src/pages/workbench/ui/explorer/**",
+        "src/pages/workbench/model/explorer.ts",
+        "src/pages/workbench/api/engine-explorer.ts",
+        "src/shared/api/workspace-watch.ts",
+        "src/shared/api/worktrees.ts"
+      ],
+      "specs": [
+        "e2e/android.spec.ts",
+        "e2e/explorer-menu.spec.ts",
+        "e2e/files.spec.ts",
+        "e2e/linked-worktree.spec.ts",
+        "e2e/os-drop.spec.ts",
+        "e2e/workbench.spec.ts"
+      ]
+    },
+    {
+      "sources": ["src/shared/git/**"],
+      "specs": [
+        "e2e/android.spec.ts",
+        "e2e/explorer-menu.spec.ts",
+        "e2e/files.spec.ts",
+        "e2e/linked-worktree.spec.ts",
+        "e2e/workbench.spec.ts"
+      ]
+    },
+    {
+      "sources": [
+        "src/pages/workbench/ui/file-drop/**",
+        "src/pages/workbench/model/os-drop.ts",
+        "src/pages/workbench/api/file-drops.ts",
+        "fixtures/file-drops.ts"
+      ],
+      "specs": ["e2e/os-drop.spec.ts", "e2e/terminal-paste-rules.spec.ts"]
+    },
+    {
+      "sources": [
+        "src/shared/markdown/**",
+        "fixtures/markdown.ts",
+        "stories/screens/markdown-preview.stories.tsx"
+      ],
+      "specs": [
+        "e2e/markdown-preview.spec.ts",
+        "e2e/files.spec.ts",
+        "e2e/android.spec.ts"
+      ]
+    },
+    {
+      "sources": [
+        "src/pages/workbench/ui/media-viewer/**",
+        "src/pages/workbench/model/image-zoom.ts",
+        "src/pages/workbench/model/media.ts",
+        "fixtures/media/**",
+        "stories/screens/media-viewer.stories.tsx"
+      ],
+      "specs": ["e2e/media-viewer.spec.ts"]
+    },
+    {
+      "sources": [
+        "src/pages/workbench/ui/search/**",
+        "src/pages/workbench/model/search.ts"
+      ],
+      "specs": [
+        "e2e/search.spec.ts",
+        "e2e/edit-menu.spec.ts",
+        "e2e/preview-tabs.spec.ts"
+      ]
+    },
+    {
+      "sources": ["src/shared/search/**"],
+      "specs": [
+        "e2e/android.spec.ts",
+        "e2e/search.spec.ts",
+        "e2e/edit-menu.spec.ts",
+        "e2e/preview-tabs.spec.ts"
+      ]
+    },
+    {
+      "sources": [
+        "src/pages/workbench/ui/settings/**",
+        "src/pages/workbench/api/app-settings.ts",
+        "src/pages/workbench/api/settings-layers.ts",
+        "src/shared/api/project-settings.ts",
+        "fixtures/settings.ts"
+      ],
+      "specs": [
+        "e2e/settings.spec.ts",
+        "e2e/agent-launches.spec.ts",
+        "e2e/editor-settings.spec.ts"
+      ]
+    },
+    {
+      "sources": [
+        "src/pages/workbench/ui/source-control/**",
+        "src/pages/workbench/model/changes.ts",
+        "src/pages/workbench/model/graph.ts",
+        "src/pages/workbench/model/source-control.ts",
+        "fixtures/git.ts"
+      ],
+      "specs": ["e2e/source-control.spec.ts", "e2e/line-blame.spec.ts"]
+    },
+    {
+      "sources": [
+        "src/pages/workbench/ui/agents/**",
+        "src/pages/workbench/model/agent-*.ts",
+        "src/pages/workbench/model/harness*.ts",
+        "src/pages/workbench/model/ide-actions.ts",
+        "src/pages/workbench/model/plugin-notices.ts",
+        "src/pages/workbench/model/status-line.ts",
+        "src/shared/api/agent-home.ts",
+        "fixtures/agent-*.ts"
+      ],
+      "specs": [
+        "e2e/agent*.spec.ts",
+        "e2e/settings.spec.ts",
+        "e2e/source-control.spec.ts"
+      ]
+    },
+    {
+      "sources": [
+        "src/pages/workbench/ui/mail/**",
+        "src/pages/workbench/model/mail.ts",
+        "src/pages/workbench/model/pager-runs.ts",
+        "fixtures/mail.ts"
+      ],
+      "specs": ["e2e/pager*.spec.ts", "e2e/source-control.spec.ts"]
+    },
+    {
+      "sources": [
+        "src/pages/workbench/ui/browser/**",
+        "src/pages/workbench/model/browser.ts",
+        "src/pages/workbench/api/browser-pages.ts",
+        "src/shared/api/browser.ts",
+        "fixtures/browser.ts"
+      ],
+      "specs": ["e2e/browser.spec.ts", "e2e/tab-titles.spec.ts"]
+    },
+    {
+      "sources": [
+        "src/pages/workbench/ui/command-palette/**",
+        "src/pages/workbench/model/commands.ts"
+      ],
+      "specs": [
+        "e2e/command-palette.spec.ts",
+        "e2e/edit-menu.spec.ts",
+        "e2e/terminal-find.spec.ts",
+        "e2e/zoom.spec.ts"
+      ]
+    },
+    {
+      "sources": [
+        "src/pages/workbench/ui/engines/**",
+        "src/pages/workbench/model/engines.ts",
+        "src/pages/workbench/api/engine-connections.ts",
+        "src/shared/api/access.ts",
+        "src/shared/api/recovery.ts",
+        "fixtures/access.ts",
+        "fixtures/engines.ts"
+      ],
+      "specs": ["e2e/engines.spec.ts", "e2e/engine-windows.spec.ts"]
+    },
+    {
+      "sources": [
+        "src/pages/workbench/ui/workbench.tsx",
+        "src/pages/workbench/api/**",
+        "fixtures/fake-engine.ts",
+        "stories/screens/engine-windows.stories.tsx"
+      ],
+      "specs": ["e2e/engine-windows.spec.ts"]
+    },
+    {
+      "sources": [
+        "src/pages/workbench/ui/welcome/**",
+        "src/pages/workbench/ui/workspaces/**",
+        "src/pages/workbench/ui/name-dialog/**",
+        "src/pages/workbench/model/workspace-journal.ts",
+        "src/pages/workbench/model/workspace-list.ts",
+        "src/pages/workbench/model/workspace-switch.ts",
+        "src/pages/workbench/api/engine-projects.ts",
+        "src/pages/workbench/api/engine-workspace.ts",
+        "src/pages/workbench/api/engine-workspaces.ts",
+        "src/pages/workbench/api/workspace-edit.ts",
+        "fixtures/workspaces.ts"
+      ],
+      "specs": [
+        "e2e/welcome.spec.ts",
+        "e2e/workspaces.spec.ts",
+        "e2e/new-project.spec.ts",
+        "e2e/preview-tabs.spec.ts",
+        "e2e/tab-move.spec.ts",
+        "e2e/workbench.spec.ts"
+      ]
+    },
+    {
+      "sources": [
+        "src/pages/workbench/ui/about/**",
+        "src/pages/workbench/model/about.ts",
+        "fixtures/about.ts"
+      ],
+      "specs": ["e2e/menu-bar.spec.ts"]
+    },
+    {
+      "sources": [
+        "src/pages/workbench/model/updates.ts",
+        "src/pages/workbench/api/app-updates.ts",
+        "fixtures/updates.ts"
+      ],
+      "specs": ["e2e/updates.spec.ts"]
+    },
+    {
+      "sources": [
+        "src/pages/android/**",
+        "fixtures/android.ts",
+        "stories/screens/android.stories.tsx"
+      ],
+      "specs": ["e2e/android-ime.spec.ts", "e2e/android.spec.ts"]
+    },
+    {
+      "sources": [
+        "fixtures/details.tsx",
+        "stories/screens/details.stories.tsx"
+      ],
+      "specs": ["e2e/details.spec.ts", "e2e/screen-checks.spec.ts"]
+    }
+  ]
+}

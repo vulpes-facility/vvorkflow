@@ -26,6 +26,7 @@ function recorder() {
     hide: async (session: string) => void sent.push(`hide ${session}`),
     write: async (session: string, data: string, binary: boolean) =>
       void sent.push(`write ${session} ${JSON.stringify(data)} ${binary}`),
+    clear: async (session: string) => void sent.push(`clear ${session}`),
     resize: async (session: string, columns: number, rows: number) =>
       void sent.push(`resize ${session} ${columns}x${rows}`),
     acknowledge: (bytes: number) => void acknowledged.push(bytes),
@@ -494,5 +495,63 @@ describe('the session hub', () => {
     hub.session(info).subscribe(shown.sink)
     await flush()
     expect(shown.got).toEqual(['end null null', `listener ${info.id}`])
+  })
+})
+
+describe('clearing a session', () => {
+  it('keeps the clear between writes and ignores it after the end', async () => {
+    const { requests, sent } = recorder()
+    const hub = new SessionHub(requests)
+    const session = hub.session(info)
+    const clear = vi.fn()
+    session.subscribe({ ...terminal().sink, clear })
+    session.write?.('a')
+    session.clear?.()
+    session.write?.('b')
+    await flush()
+    expect(sent).toEqual([
+      `attach ${info.id}`,
+      `write ${info.id} "a" false`,
+      `clear ${info.id}`,
+      `write ${info.id} "b" false`,
+    ])
+    expect(clear).not.toHaveBeenCalled()
+    const delayed = session.clear
+    hub.receive({
+      event: {
+        event: 'session.ended',
+        params: { session: info.id, exitCode: 0, signal: null },
+      },
+      size: 10,
+    })
+    expect(session.clear).toBeUndefined()
+    delayed?.()
+    await flush()
+    expect(sent).toHaveLength(4)
+  })
+  it('only clears locally when the earlier engine does not know session.clear', async () => {
+    const { requests } = recorder()
+    const clear = vi.fn()
+    const send = vi
+      .fn()
+      .mockRejectedValueOnce(new EngineRequestError('permissionDenied', 'no'))
+      .mockRejectedValueOnce(
+        new EngineRequestError('invalidArgument', 'bad session'),
+      )
+      .mockRejectedValueOnce(new Error('closed'))
+      .mockRejectedValueOnce(
+        new EngineRequestError(
+          'invalidArgument',
+          'The request is not valid: unknown variant `session.clear`.',
+        ),
+      )
+    const session = new SessionHub({ ...requests, clear: send }).session(info)
+    session.subscribe({ ...terminal().sink, clear })
+    for (let n = 0; n < 3; n++) session.clear?.()
+    await flush()
+    expect(clear).not.toHaveBeenCalled()
+    session.clear?.()
+    await flush()
+    expect(clear).toHaveBeenCalledTimes(1)
   })
 })

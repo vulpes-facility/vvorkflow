@@ -8,7 +8,7 @@ import { errorText } from '../lib/error-text'
 const types = protocol.shape
 
 /** The protocol version of this client, which `hello` sends to the engine. */
-export const PROTOCOL_VERSION = 14
+export const PROTOCOL_VERSION = 18
 
 /**
  * The params and the value of each method of the engine. The generator types
@@ -69,6 +69,19 @@ export const methods = {
     params: types.list_agents,
     result: types.agent_program.array(),
   },
+  'agent.launchPolicy': {
+    params: types.read_launch_policy,
+    result: types.agent_launch_policy,
+  },
+  'agent.setLaunchPolicy': {
+    params: types.agent_launch_policy,
+    result: types.launch_policy_saved,
+  },
+  'agent.catalog': {
+    params: types.read_agent_catalog,
+    result: types.agent_catalog.array(),
+  },
+  'ide.watch': { params: types.watch_ide, result: types.done },
   'session.profiles': {
     params: types.list_profiles,
     result: types.terminal_profile.array(),
@@ -81,6 +94,7 @@ export const methods = {
   'session.hide': { params: types.session_ref, result: types.done },
   'session.write': { params: types.write_session, result: types.done },
   'session.resize': { params: types.resize_session, result: types.done },
+  'session.clear': { params: types.session_ref, result: types.done },
   'session.kill': { params: types.session_ref, result: types.done },
   'file.read': { params: types.read_file, result: types.file_text },
   'file.write': { params: types.write_file, result: types.file_version },
@@ -96,12 +110,14 @@ export const methods = {
   },
   'worktree.watch': { params: types.worktree_ref, result: types.done },
   'worktree.unwatch': { params: types.worktree_ref, result: types.done },
-  'search.files': { params: types.worktree_ref, result: types.file_list },
+  'search.files': { params: types.search_files, result: types.file_matches },
   'search.replace': {
     params: types.replace_matches,
-    result: types.file_version,
+    result: types.search_result,
   },
   'search.text': { params: types.search_text, result: types.search_result },
+  'search.more': { params: types.search_ref, result: types.search_result },
+  'search.cancel': { params: types.search_ref, result: types.done },
   'workspace.open': { params: types.open_workspace, result: types.workspace },
   'workspace.write': { params: types.write_workspace, result: types.workspace },
   'workspace.recent': {
@@ -112,6 +128,7 @@ export const methods = {
     params: types.save_workspace_state,
     result: types.done,
   },
+  'workspace.forget': { params: types.forget_workspace, result: types.done },
   shutdown: { params: types.shutdown, result: types.done },
 } as const
 
@@ -251,12 +268,43 @@ const appSettings = z.object({
   hotkeys: z.record(z.string(), z.string()).optional(),
   colorTheme: z.enum(['system', 'light', 'dark']),
   stopEngineWhenIdle: z.boolean().optional(),
+  previewTabs: z.boolean().optional(),
+  editorFontFamily: z.string().nullish(),
+  editorFontSize: z.number().nullish(),
+  editorLineHeight: z.number().nullish(),
+  editorWordWrap: z.boolean().optional(),
+  editorTabSize: z.number().nullish(),
+  editorWhitespace: z.enum(['none', 'selection', 'trailing', 'all']).optional(),
+  terminalFontFamily: z.string().nullish(),
+  terminalFontSize: z.number().nullish(),
+  terminalLineHeight: z.number().nullish(),
+  terminalScrollback: z.number().nullish(),
+  terminalCursorStyle: z.enum(['block', 'bar', 'underline']).optional(),
   terminalScreenReader: z.boolean(),
   terminalProfile: z.string().nullable(),
   externalTerminal: z.string().nullable(),
+  windowZoom: z.number().int().nullish(),
 })
 /** The settings of the app, which the app core keeps. */
 export type AppSettings = z.infer<typeof appSettings>
+
+const aboutApp_ = z.object({
+  version: z.string(),
+  debug: z.boolean(),
+  system: z.string(),
+  arch: z.string(),
+  webview: z.string(),
+  webviewVersion: z.string().nullable(),
+  license: z.string(),
+  copyright: z.string(),
+})
+/** The app, its build, the system and the web view, for About vvorkflow. */
+export type AppAbout = z.infer<typeof aboutApp_>
+
+/** What About vvorkflow shows of this computer, which the app core reads with no network. */
+export function aboutApp(): Promise<AppAbout> {
+  return command('about_app', {}, aboutApp_)
+}
 
 /**
  * The version of an update of the app, or `null`: also for an app with no
@@ -389,8 +437,8 @@ export async function pickEngine(id: string | null): Promise<void> {
 
 /**
  * Opens a link of the Markdown preview outside the app: a web link in the
- * browser, and a mail link in the mail app. The app core checks the link
- * again.
+ * browser, and on desktop a mail link in the mail app. The app core checks
+ * the link again.
  *
  * @throws {EngineRequestError} `invalidArgument` for a link that is not an
  *   absolute `http`, `https`, or `mailto` URL, or that has a user name or a
@@ -600,30 +648,66 @@ export async function deleteEntry(
  *
  * @returns Each changed path; an ignored or untracked folder ends with `/`.
  */
-/** The matches of a search, and whether the engine stopped at its limit. */
+/** A page of the matches of a search. */
 export type SearchResult = z.infer<typeof types.search_result>
 
 export function replaceMatches(edit: z.input<typeof types.replace_matches>) {
   return request('search.replace', edit)
 }
 
-export function searchFiles(worktree: string) {
-  return request('search.files', { worktree })
+/**
+ * The best files of the open worktrees for the text of Quick Open, at most
+ * 100, the best first, each with its worktree, and stops the list before it
+ * on the connection.
+ *
+ * @throws {EngineRequestError} `failedPrecondition` when a newer text
+ *   replaced this one.
+ */
+export function searchFiles(worktrees: string[], query: string) {
+  return request('search.files', { worktrees, query })
 }
 
 /**
- * Finds a text in the files of an open worktree that git does not ignore.
+ * Finds a text in the files of an open worktree that git does not ignore,
+ * and stops the search before it on the connection.
  *
- * @returns At most 2,000 matches of at most 20,000 files. Throws
- *   `invalidArgument` for a query that is empty, longer than 1,000
- *   characters, or not a valid expression, with the reason.
+ * @param signal - Its abort stops the search at once, also while a page is
+ *   on its way, and ends the pages: an aborted signal sends no request.
+ * @returns Each page of at most 2,000 matches in all, as the engine finds
+ *   them, until the last page. A caller that leaves before the last page
+ *   stops the search. Throws `invalidArgument` for a query that is empty,
+ *   longer than 1,000 characters, or not a valid expression, with the
+ *   reason.
  */
-export function searchText(
+export async function* searchText(
   worktree: string,
   query: string,
   options: Omit<z.input<typeof types.search_text>, 'worktree' | 'query'>,
-): Promise<SearchResult> {
-  return request('search.text', { worktree, query, ...options })
+  signal?: AbortSignal,
+): AsyncGenerator<SearchResult, void, undefined> {
+  if (signal?.aborted) return
+  let page = await request('search.text', { worktree, query, ...options })
+  // One stop for the search: the abort and the end of the pages share it.
+  let stopped: Promise<void> | undefined
+  const cancel = () =>
+    (stopped ??= request('search.cancel', { search: page.search }).then(
+      () => {},
+      () => {},
+    ))
+  const stop = () => void cancel()
+  signal?.addEventListener('abort', stop)
+  try {
+    if (signal?.aborted) return
+    yield page
+    while (!page.done && !signal?.aborted) {
+      page = await request('search.more', { search: page.search })
+      if (signal?.aborted) return
+      yield page
+    }
+  } finally {
+    signal?.removeEventListener('abort', stop)
+    if (!page.done) await cancel()
+  }
 }
 
 /**
@@ -641,6 +725,15 @@ export async function watchWorktree(worktree: string): Promise<void> {
 
 export async function unwatchWorktree(worktree: string): Promise<void> {
   await request('worktree.unwatch', { worktree })
+}
+
+/**
+ * Sends the IDE events of `workspace` to this connection, in place of those
+ * of the last watch, or with none ends the watch
+ * (`docs/architecture/protocol.md`, "IDE actions of agents").
+ */
+export async function watchIde(workspace: string | undefined): Promise<void> {
+  await request('ide.watch', { workspace })
 }
 
 export function readStatus(worktree: string): Promise<ChangedPath[]> {
@@ -680,6 +773,92 @@ export async function claimWorkspace(
     z.array(z.string()).nullable(),
   )
   return kept ?? undefined
+}
+
+const workspaceSection = z.object({
+  engine: z.string().nullable(),
+  /** Whether this window uses the engine. */
+  current: z.boolean(),
+  error: z.string().nullable(),
+  workspaces: z
+    .object({
+      key: z.string(),
+      name: z.string(),
+      file: z.string().nullable(),
+      drafts: z.number().int().nonnegative().nullable(),
+      terminals: z.number().int().nonnegative(),
+      window: z.enum(['this', 'other']).nullable(),
+    })
+    .array(),
+})
+/**
+ * The recent workspaces of one engine that a window of the app uses, with
+ * the running terminals, the unsaved drafts and the window of each
+ * (`docs/architecture/workbench.md`, "Workspaces view").
+ */
+export type WorkspaceSection = z.infer<typeof workspaceSection>
+
+/** The workspaces of each engine that a window uses, the local engine first. */
+export function listWorkspaces(): Promise<WorkspaceSection[]> {
+  return command('list_workspaces', {}, workspaceSection.array())
+}
+
+/**
+ * Shows the workspace `key` of another engine (`null` for the local one) in
+ * this window: the window that owns it gets the focus, or this window loads
+ * again on that engine and opens `path`. Write the backup before.
+ */
+export async function switchWorkspace(
+  engine: string | null,
+  key: string,
+  path: string,
+): Promise<void> {
+  const moved = await command(
+    'switch_workspace',
+    { engine, key, path },
+    z.boolean(),
+  )
+  if (moved) window.location.reload()
+}
+
+/**
+ * Gives the focus to the other window that owns the workspace `key` of an
+ * engine (`null` for the local one), with no backup before.
+ *
+ * @returns Whether a window got the focus.
+ */
+export function focusWorkspace(
+  engine: string | null,
+  key: string,
+): Promise<boolean> {
+  return command('focus_workspace', { engine, key }, z.boolean())
+}
+
+/**
+ * Opens the workspace `key` of an engine (`null` for the local one) in a new
+ * window at `path`, or gives the focus to the window that owns it.
+ */
+export function openWorkspaceWindow(
+  engine: string | null,
+  key: string,
+  path: string,
+): Promise<null> {
+  return command('open_workspace_window', { engine, key, path }, z.null())
+}
+
+/**
+ * Takes the workspace `key` out of the recent workspaces of an engine
+ * (`null` for the local one). The engine keeps its state.
+ *
+ * @throws {EngineRequestError} `failedPrecondition` while a terminal of the
+ *   workspace runs, while it has unsaved drafts, or while a workbench shows
+ *   it.
+ */
+export function forgetWorkspace(
+  engine: string | null,
+  key: string,
+): Promise<null> {
+  return command('forget_workspace', { engine, key }, z.null())
 }
 
 /** A binary frame of a terminal session (docs/architecture.md, "Attach, output, and input"). */
@@ -928,10 +1107,33 @@ export function listAgents() {
   return request('agent.list', {})
 }
 
+export type AgentLaunchPolicy = z.infer<typeof types.agent_launch_policy>
+export type LaunchPolicySaved = z.infer<typeof types.launch_policy_saved>
+export type AgentCatalog = z.infer<typeof types.agent_catalog>
+
+/** The launch policy of the engine (`docs/architecture/limits.md`). */
+export function readLaunchPolicy() {
+  return request('agent.launchPolicy', {})
+}
+
+/**
+ * Sends a launch policy to the engine, which keeps it or answers why not at
+ * its fields.
+ */
+export function saveLaunchPolicy(policy: AgentLaunchPolicy) {
+  return request('agent.setLaunchPolicy', policy)
+}
+
+/** The models and the efforts of the agent programs, read again with `refresh`. */
+export function readAgentCatalog(refresh?: boolean) {
+  return request('agent.catalog', refresh ? { refresh } : {})
+}
+
 export function readAgentUsage(
   agent: z.input<typeof types.read_agent_usage>['agent'],
+  refresh = false,
 ) {
-  return request('agent.usage', { agent })
+  return request('agent.usage', refresh ? { agent, refresh } : { agent })
 }
 
 /** Lists the terminal sessions of the engine, in the order of their start. */
@@ -996,6 +1198,11 @@ export async function resizeSession(
   pixels?: TerminalPixels,
 ): Promise<void> {
   await request('session.resize', { session, columns, rows, pixels })
+}
+
+/** Clears the normal screen and scrollback of a session for every client. */
+export async function clearSession(session: string): Promise<void> {
+  await request('session.clear', { session })
 }
 
 /** Ends a session, as the close of a terminal window does. */

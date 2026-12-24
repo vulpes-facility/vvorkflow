@@ -14,6 +14,7 @@ export {
   MenubarItem,
   MenubarMenu,
   MenubarSeparator,
+  MenubarSubmenu,
   MenubarTrigger,
 } from './menubar'
 export {
@@ -30,6 +31,7 @@ export {
 } from './dialog'
 export { EmptyState } from './empty-state'
 export { ErrorMark } from './error-mark'
+export { focusBeforePopups } from './final-focus'
 export { IconButton } from './icon-button'
 export { Input } from './input'
 export { Kbd, KbdGroup } from './kbd'
@@ -58,3 +60,11 @@ export {
 } from './tooltip'
 export { TerminalSurface, type TerminalSurfaceProps } from './terminal-surface'
 export { legacyKeys } from './terminal-keyboard'
+export type { TerminalInput } from './terminal-input'
+export {
+  TERMINAL_FIND_LIMIT,
+  type TerminalFind,
+  type TerminalFindOptions,
+  type TerminalFindResults,
+} from './terminal-find'
+export type { FileLinkActions, FileTarget } from './terminal-links'

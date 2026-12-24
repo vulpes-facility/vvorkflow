@@ -10,6 +10,7 @@ const {
   listProjects,
   openFolder,
   readStatus,
+  searchText,
   EngineRequestError,
   PROTOCOL_VERSION,
 } = await import('../src/shared/api/engine.ts')
@@ -182,5 +183,126 @@ describe('the stream of the engine', () => {
     await vi.runAllTimersAsync()
     expect(invoke).toHaveBeenCalledWith('ack', { bytes: 120 })
     vi.useRealTimers()
+  })
+
+  it('reads the pages of a search until the last one, and stops a search that the caller leaves', async () => {
+    const found = (path: string) => ({
+      version: 'v1',
+      path,
+      line: 1,
+      column: 0,
+      preview: 'job',
+      start: 0,
+      length: 3,
+    })
+    const options = { matchCase: false, wholeWord: false, regex: false }
+    const methods = () =>
+      invoke.mock.calls.map(
+        ([, value]) =>
+          (value as { request: { method: string } }).request.method,
+      )
+    invoke
+      .mockResolvedValueOnce({
+        search: 4,
+        matches: [found('a.ts')],
+        done: false,
+        truncated: false,
+      })
+      .mockResolvedValueOnce({
+        search: 4,
+        matches: [found('b.ts')],
+        done: true,
+        truncated: false,
+      })
+    const pages = []
+    for await (const page of searchText('/w', 'job', options)) pages.push(page)
+    expect(pages.map((page) => page.matches.map(({ path }) => path))).toEqual([
+      ['a.ts'],
+      ['b.ts'],
+    ])
+    expect(methods()).toEqual(['search.text', 'search.more'])
+    expect(invoke).toHaveBeenLastCalledWith('request', {
+      request: { method: 'search.more', params: { search: 4 } },
+    })
+
+    // A caller that leaves after the first page stops the search.
+    invoke.mockReset()
+    invoke
+      .mockResolvedValueOnce({
+        search: 5,
+        matches: [found('a.ts')],
+        done: false,
+        truncated: false,
+      })
+      .mockResolvedValueOnce({})
+    for await (const page of searchText('/w', 'job', options)) {
+      expect(page.matches).toHaveLength(1)
+      break
+    }
+    expect(methods()).toEqual(['search.text', 'search.cancel'])
+    expect(invoke).toHaveBeenLastCalledWith('request', {
+      request: { method: 'search.cancel', params: { search: 5 } },
+    })
+
+    // An abort stops the search while its next page is on its way, and no
+    // page comes after it.
+    invoke.mockReset()
+    let more: (page: unknown) => void = () => {}
+    invoke
+      .mockResolvedValueOnce({
+        search: 6,
+        matches: [found('a.ts')],
+        done: false,
+        truncated: false,
+      })
+      .mockReturnValueOnce(new Promise((resolve) => (more = resolve)))
+      .mockResolvedValueOnce({})
+    const abort = new AbortController()
+    const seen: unknown[] = []
+    const search = (async () => {
+      for await (const page of searchText('/w', 'job', options, abort.signal))
+        seen.push(page)
+    })()
+    await vi.waitFor(() =>
+      expect(methods()).toEqual(['search.text', 'search.more']),
+    )
+    abort.abort()
+    expect(methods()).toEqual(['search.text', 'search.more', 'search.cancel'])
+    more({ search: 6, matches: [], done: true, truncated: true })
+    await search
+    expect(seen).toHaveLength(1)
+    expect(methods()).toEqual(['search.text', 'search.more', 'search.cancel'])
+
+    // A page that comes after the abort asks for no next page.
+    invoke.mockReset()
+    invoke
+      .mockResolvedValueOnce({
+        search: 7,
+        matches: [found('a.ts')],
+        done: false,
+        truncated: false,
+      })
+      .mockReturnValueOnce(new Promise((resolve) => (more = resolve)))
+      .mockResolvedValueOnce({})
+    const late = new AbortController()
+    const pending = (async () => {
+      for await (const page of searchText('/w', 'job', options, late.signal))
+        expect(page.search).toBe(7)
+    })()
+    await vi.waitFor(() =>
+      expect(methods()).toEqual(['search.text', 'search.more']),
+    )
+    late.abort()
+    more({ search: 7, matches: [found('b.ts')], done: false, truncated: false })
+    await pending
+    expect(methods()).toEqual(['search.text', 'search.more', 'search.cancel'])
+
+    // An aborted signal sends no request.
+    invoke.mockReset()
+    const stopped = new AbortController()
+    stopped.abort()
+    for await (const page of searchText('/w', 'job', options, stopped.signal))
+      expect.unreachable(String(page.search))
+    expect(invoke).not.toHaveBeenCalled()
   })
 })

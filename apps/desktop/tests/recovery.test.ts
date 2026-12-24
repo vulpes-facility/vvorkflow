@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { QueryClient, QueryObserver } from '@tanstack/react-query'
+import { readsAgain } from '@/pages/workbench/model/changes'
 import type { SessionInfo, TerminalSink } from '@/shared/api'
 
 // The process boundary: the IPC of Tauri. Behind it, a fake app core and
@@ -61,9 +63,9 @@ function appCore() {
     return {}
   })
   // A batch of one event: its length as 4 bytes in big-endian order, then its JSON.
-  const event = (name: string) => {
+  const event = (name: string, params = {}) => {
     const json = new TextEncoder().encode(
-      JSON.stringify({ event: name, params: {} }),
+      JSON.stringify({ event: name, params }),
     )
     const batch = new Uint8Array(4 + json.byteLength)
     new DataView(batch.buffer).setUint32(0, json.byteLength)
@@ -73,6 +75,7 @@ function appCore() {
   return {
     sent,
     state,
+    event,
     /** The network drops: the app core ends the connection. */
     drop() {
       state.up = false
@@ -99,6 +102,14 @@ async function desktop() {
   return import('@/pages/workbench/api/engine-stream')
 }
 
+function deferred() {
+  let resolve!: () => void
+  const promise = new Promise<void>((finish) => {
+    resolve = finish
+  })
+  return { resolve, promise }
+}
+
 const advance = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 
 beforeEach(() => {
@@ -110,6 +121,127 @@ afterEach(() => {
 })
 
 describe('the restore after a loss of the connection', () => {
+  it('opens the project folders before watching and reading a cold engine', async () => {
+    const core = appCore()
+    const { openEngineStream, worktreeWatch } = await desktop()
+    await openEngineStream()
+    worktreeWatch.sync(new Set(['/code/a', '/linked']))
+    await advance(0)
+
+    const folders = deferred()
+    const reopen = vi.fn(() => folders.promise)
+    worktreeWatch.onReopen(reopen)
+    const reads: string[] = []
+    worktreeWatch.subscribe(({ worktree }) => reads.push(worktree))
+    core.drop()
+    await advance(100)
+    expect(reopen).not.toHaveBeenCalled()
+    core.state.up = true
+    await advance(400)
+    expect(reopen).toHaveBeenCalledExactlyOnceWith()
+    // A file that becomes visible during recovery also waits for folder.open.
+    const visible = worktreeWatch.watch('/linked').then(() => reads.push('tab'))
+    await advance(0)
+    expect(core.of('worktree.watch', 100)).toEqual([])
+    expect(reads).toEqual([])
+
+    folders.resolve()
+    await visible
+    await advance(0)
+    expect(core.of('worktree.watch', 100)).toHaveLength(2)
+    expect(reads.sort()).toEqual(['/code/a', '/linked', 'tab'])
+    // The synthetic refresh must not open the same folders a second time.
+    expect(reopen).toHaveBeenCalledTimes(1)
+    worktreeWatch.receive({ worktree: '/linked', paths: null })
+    expect(reopen).toHaveBeenLastCalledWith('/linked')
+  })
+
+  it('clears a failed reread and delivers later changes to the file and Explorer', async () => {
+    const core = appCore()
+    const { openEngineStream, worktreeWatch } = await desktop()
+    await openEngineStream()
+    const tree = '/code/a'
+    const client = new QueryClient()
+    const observe = (queryKey: string[]) => {
+      const query = new QueryObserver(client, {
+        queryKey,
+        retry: false,
+        queryFn: async () => {
+          await worktreeWatch.watch(tree)
+          if (core.state.refused.has('worktree.watch'))
+            throw new Error('Folder is not open.')
+          return revision
+        },
+      })
+      query.subscribe(() => {})
+      return query
+    }
+    let revision = 1
+    const file = observe(['file', 'engine', tree, 'a.txt'])
+    const folder = observe(['explorer', 'engine', 'directory', tree, ''])
+    worktreeWatch.subscribe((change) => {
+      void client.invalidateQueries({
+        predicate: (query) => readsAgain(change, query.queryKey),
+      })
+    })
+    await advance(0)
+    core.state.refused.add('worktree.watch')
+    core.close()
+    await advance(0)
+    expect(file.getCurrentResult().error?.message).toBe('Folder is not open.')
+    expect(file.getCurrentResult().data).toBe(1)
+
+    revision++
+    worktreeWatch.onReopen(async () => {
+      await Promise.resolve()
+      core.state.refused.clear()
+    })
+    const before = core.of('worktree.watch').length
+    core.close()
+    await advance(0)
+    expect(core.of('worktree.watch')).toHaveLength(before + 1)
+    expect(file.getCurrentResult().error).toBeNull()
+    expect(file.getCurrentResult().data).toBe(2)
+    revision++
+    core.event('worktree.changed', {
+      worktree: tree,
+      paths: ['a.txt', 'b.txt'],
+    })
+    await advance(0)
+    expect(file.getCurrentResult().data).toBe(3)
+    expect(folder.getCurrentResult().data).toBe(3)
+    file.destroy()
+    folder.destroy()
+    client.clear()
+  })
+
+  it('drops an obsolete folder restore and only refreshes the current worktrees', async () => {
+    const core = appCore()
+    const { openEngineStream, worktreeWatch } = await desktop()
+    await openEngineStream()
+    await worktreeWatch.watch('/old')
+    const first = deferred()
+    const second = deferred()
+    worktreeWatch.onReopen(
+      vi.fn(() => second.promise).mockReturnValueOnce(first.promise),
+    )
+    const reads: string[] = []
+    worktreeWatch.subscribe(({ worktree }) => reads.push(worktree))
+    core.close()
+    await advance(0)
+    core.close()
+    await advance(0)
+    worktreeWatch.sync(new Set(['/new']))
+    first.resolve()
+    await advance(0)
+    expect(core.of('worktree.watch')).toHaveLength(1)
+    expect(reads).toEqual([])
+    second.resolve()
+    await advance(0)
+    expect(core.of('worktree.watch')).toHaveLength(2)
+    expect(reads).toEqual(['/new'])
+  })
+
   it('watches the worktrees again and attaches the shown terminals when the network returns', async () => {
     const core = appCore()
     const { openEngineStream, worktreeWatch, sessionHub } = await desktop()

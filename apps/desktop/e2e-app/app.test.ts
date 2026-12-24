@@ -13,6 +13,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -23,9 +24,27 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { engineIds, running, runEnvironment, stopRun } from './profile.ts'
-import { activeTitle, screen, typeInTerminal } from './terminal.ts'
-import { Key, listens, Session, until } from './webdriver.ts'
+import {
+  engineIds,
+  engineLogs,
+  running,
+  runEnvironment,
+  stopRun,
+} from './profile.ts'
+import { activePanel, activeTitle, screen, typeInTerminal } from './terminal.ts'
+import {
+  closeApp,
+  exited,
+  Key,
+  listens,
+  Session,
+  startDriver,
+  stopDriver,
+  startApp,
+  until,
+  warmWebView,
+  windowShown,
+} from './webdriver.ts'
 
 /** The app of this commit, built without a bundle. */
 const app = process.env.VVORKFLOW_APP
@@ -38,6 +57,8 @@ const driver = 'http://127.0.0.1:4444'
 // A temporary folder only when the tests run.
 const base = app ? mkdtempSync(join(tmpdir(), 'vv-app-')) : ''
 const root = join(base, 'projects')
+/** The run folder of the warm start of the app on Windows (`warmWebView`). */
+const warm = join(base, 'warm')
 let tauriDriver: ChildProcess | undefined
 
 /**
@@ -91,36 +112,23 @@ before(async () => {
     mkdirSync(shapes)
     writeFileSync(join(shapes, 'agy.cmd'), fakeAgy.replaceAll('\n', '\r\n'))
   }
+  if (process.platform === 'win32') {
+    // The first start of WebView2 and of the new build on a computer takes
+    // much longer than a later start, so it happens here, in a folder of its
+    // own, and not in the time of the first test. Each run tells its time.
+    const took = await warmWebView(app, runEnvironment(warm))
+    console.log(`# The warm start of WebView2 took ${Math.round(took)} ms.`)
+    stopRun([], warm, app)
+  }
   // The apps and their engines get these folders from the driver.
-  // The driver, WebKitWebDriver, and the apps are one process group, which
-  // the end of the tests stops: a process that stays would hold the output
-  // of the CI step open.
-  const native = process.env.VVORKFLOW_NATIVE_DRIVER
-  // On Windows, the WebDriver of Edge listens itself.
-  tauriDriver = spawn(native ?? 'tauri-driver', native ? ['--port=4444'] : [], {
-    detached: process.platform !== 'win32',
-    stdio: ['ignore', 'inherit', 'inherit'],
-    env: environment(),
-  })
-  await until(
-    async () => (await fetch(`${driver}/status`)).ok,
-    'tauri-driver listens',
-  )
+  tauriDriver = await startDriver(driver, environment())
 })
 
 after(() => {
   if (!app) return
-  const pid = tauriDriver?.pid
-  if (pid !== undefined && process.platform === 'win32') {
-    spawnSync('taskkill', ['/T', '/F', '/PID', String(pid)])
-  } else if (pid !== undefined) {
-    try {
-      process.kill(-pid, 'SIGKILL')
-    } catch {
-      // The group ended.
-    }
-  }
+  stopDriver(tauriDriver)
   stopRun([], base, app)
+  if (process.platform === 'win32') stopRun([], warm, app)
 })
 
 /** The titles of the tabs and the text of the Welcome tab, for an error. */
@@ -142,10 +150,11 @@ const ready = (session: Session) => session.wait('.dv-tab')
  * Waits until the folder of a project shows in the Explorer: its workspace
  * is then current, and its change no longer closes the tabs that open after.
  */
-const opened = (session: Session, name: string) =>
+const opened = (session: Session, name: string, timeout?: number) =>
   until(
     () => session.findText('[role="treeitem"]', name),
     `the folder ${name} shows in the Explorer`,
+    timeout,
   )
 
 /**
@@ -157,21 +166,28 @@ const printLine = (tail: string) => `node -e "console.log(6*7+'${tail}')"`
 /**
  * Starts a terminal with the shortcut, and runs `line` in it.
  *
- * @returns The title of its tab.
+ * @returns The title of its tab when `shows` shows, and the panel id of the
+ *   tab, which stays when the program changes the title.
  */
 async function runInNewTerminal(
   session: Session,
   line: string,
   shows: string,
-): Promise<string> {
+): Promise<{ title: string; panel: string }> {
   await ready(session)
+  const before = await activePanel(session)
   await session.keys([Key.control, Key.shift, 't'])
+  // The tab of the new terminal is active before the line runs.
+  const panel = await until(async () => {
+    const id = await activePanel(session)
+    return id.startsWith('terminal:') && id !== before ? id : undefined
+  }, 'the new terminal is active')
   await typeInTerminal(session, line)
   await until(
     async () => (await screen(session)).includes(shows),
     `${shows} shows`,
   )
-  return activeTitle(session)
+  return { title: await activeTitle(session), panel }
 }
 
 /** Opens a file of the Explorer with the keyboard. */
@@ -557,9 +573,15 @@ test(
     writeFileSync(join(folder, 'notes.md'), '# later run\n')
     session = await Session.start(driver, app!, [folder], runEnvironment(later))
     try {
-      await opened(session, 'later-run').catch(async (thrown: unknown) => {
-        throw new Error(`${String(thrown)}: ${await describe(session)}`)
-      })
+      // The first start of a new profile makes its WebView2 data and starts
+      // its engine, which has 10 s to listen and 10 s to answer.
+      await opened(session, 'later-run', 60_000).catch(
+        async (thrown: unknown) => {
+          throw new Error(
+            `${String(thrown)}: ${await describe(session)}\n${engineLogs(later)}`,
+          )
+        },
+      )
     } finally {
       await session.close()
     }
@@ -602,17 +624,65 @@ test(
       // Narrow windows hide the category sidebar. Search works at both widths.
       const search = await session.wait('input[aria-label="Search settings"]')
       await search.type('Terminal')
-      for (const label of ['App', 'Project ' + name, 'External terminal']) {
+      // Hidden editor overrides also start with the project name. Only the
+      // shell picker says "Not set". The two defaults can include a name.
+      for (const picker of [
+        '[aria-label^="App Default"]',
+        `[aria-label="Project ${name} Not set"]`,
+        '[aria-label^="External terminal Default"]',
+      ]) {
         const button = await session.wait(
-          `button[aria-haspopup="dialog"][aria-label^="${label} "]`,
+          `button[aria-haspopup="dialog"]${picker}`,
         )
         await button.click()
         await until(
           () => session.findText('[role="option"]', 'Windows PowerShell'),
-          `${label} offers Windows PowerShell`,
+          `${picker} offers Windows PowerShell`,
         )
         await session.keys([Key.escape])
       }
+    } finally {
+      await session.close()
+    }
+  },
+)
+
+test(
+  'a zoom key outside a terminal zooms the window, and the next start keeps the zoom',
+  { skip: !app || process.platform === 'darwin', timeout },
+  async () => {
+    const folder = project('window-zoom')
+    // The zoom of the webview makes the CSS pixels of the page larger.
+    const zoomOf = async (session: Session, width: number) =>
+      width / (await session.run<number>('return window.innerWidth'))
+    const zoomed = (session: Session, width: number, zoom: number) =>
+      until(
+        async () => Math.abs((await zoomOf(session, width)) - zoom) < 0.02,
+        `the window shows at ${zoom}`,
+      )
+    let session = await Session.start(driver, app!, [folder], environment())
+    let width = 0
+    try {
+      await opened(session, 'window-zoom')
+      width = await session.run<number>('return window.innerWidth')
+      await (await session.wait('[role="tab"][aria-label="Explorer"]')).click()
+      await session.keys([Key.control, '='])
+      await zoomed(session, width, 1.2)
+      await until(
+        () => session.findText('footer[aria-label="Status"] button', '120%'),
+        'the status bar shows the zoom',
+      )
+    } finally {
+      await session.close()
+    }
+    session = await Session.start(driver, app!, [folder], environment())
+    try {
+      await opened(session, 'window-zoom')
+      await zoomed(session, width, 1.2)
+      // The other tests start at the default zoom.
+      await (await session.wait('[role="tab"][aria-label="Explorer"]')).click()
+      await session.keys([Key.control, '0'])
+      await zoomed(session, width, 1)
     } finally {
       await session.close()
     }
@@ -779,6 +849,53 @@ process.stdin.on('data', (data) => {
 )
 
 test(
+  'clear keeps the terminal usable and the cleared lines stay gone after reattach',
+  { skip: !app, timeout },
+  async () => {
+    const session = await Session.start(
+      driver,
+      app!,
+      [project('terminal-clear')],
+      environment(),
+    )
+    try {
+      await openFile(session, 'notes.md')
+      const { panel } = await runInNewTerminal(
+        session,
+        printLine('-before-clear'),
+        '42-before-clear',
+      )
+      await session.keys([Key.control, Key.shift, 'p'])
+      await (
+        await session.wait('[role="dialog"] input')
+      ).type(`Clear terminal${Key.enter}`)
+      await until(async () => {
+        const text = await screen(session)
+        return text.trim().length > 0 && !text.includes('42-before-clear')
+      }, 'only the prompt remains')
+      await typeInTerminal(session, printLine('-after-clear'))
+      const printed = async () =>
+        (await screen(session)).includes('42-after-clear')
+      await until(printed, 'the shell still accepts input')
+      const file = await until(
+        () => session.findText('[role="tab"]', 'notes.md'),
+        'the file tab shows',
+      )
+      await file.click()
+      await until(
+        async () => (await activePanel(session)) !== panel,
+        'the terminal hides',
+      )
+      await (await session.wait(`[data-tab-panel-id="${panel}"]`)).click()
+      await until(printed, 'the terminal shows the new output again')
+      assert.ok(!(await screen(session)).includes('42-before-clear'))
+    } finally {
+      await session.close()
+    }
+  },
+)
+
+test(
   'a terminal and the tabs of a workspace stay when the app starts again',
   { skip: !app, timeout },
   async () => {
@@ -787,7 +904,7 @@ test(
     let title = ''
     try {
       await openFile(session, 'notes.md')
-      title = await runInNewTerminal(session, printLine('-vv'), '42-vv')
+      title = (await runInNewTerminal(session, printLine('-vv'), '42-vv')).title
       // The state of the tabs goes to the engine at most once a second.
       await new Promise((resolve) => setTimeout(resolve, 1500))
     } finally {
@@ -810,6 +927,90 @@ test(
       await until(
         async () => (await screen(session)).includes('42-vv'),
         'the screen of the session comes back',
+      )
+    } finally {
+      await session.close()
+    }
+  },
+)
+
+/** The titles of the tabs of the active group, in the order of the strip. */
+const strip = (session: Session) =>
+  session.run<string[]>(
+    `return [...document.querySelectorAll('.dv-active-group [role="tab"]')].map((tab) => tab.textContent)`,
+  )
+
+/** Whether the input of the terminal of the active tab has the keyboard focus. */
+const inTerminal = (session: Session) =>
+  session.run<boolean>(
+    `return document.activeElement?.matches('.dv-active-group textarea[aria-label="Terminal input"]') ?? false`,
+  )
+
+// The keys of Next tab and Previous tab (docs/architecture/workbench.md,
+// "Tabs") in the webview of the app, which the screen stories do not use:
+// WebView2 and WebKitGTK give them to the page, also from a terminal.
+test(
+  'the keys of the tabs move along the strip in the webview of the app, also from a terminal',
+  { skip: !app, timeout },
+  async () => {
+    const folder = project('tab-keys')
+    const session = await Session.start(driver, app!, [folder], environment())
+    try {
+      await openFile(session, 'notes.md')
+      const { title: terminal } = await runInNewTerminal(
+        session,
+        printLine('-tabs'),
+        '42-tabs',
+      )
+      const tabs = await strip(session)
+      assert.ok(tabs.includes(terminal) && tabs.length >= 2, String(tabs))
+      let at = tabs.indexOf(terminal)
+      for (const [name, keys, step] of [
+        ['Ctrl+Tab', [Key.control, Key.tab], 1],
+        ['Ctrl+PageDown', [Key.control, Key.pageDown], 1],
+        ['Ctrl+Shift+Tab', [Key.control, Key.shift, Key.tab], -1],
+        ['Ctrl+PageUp', [Key.control, Key.pageUp], -1],
+      ] as const) {
+        // Once around the strip: each key starts from each tab, also from
+        // the terminal, whose input has the focus.
+        for (const _ of tabs) {
+          const from = tabs[at]
+          at = (at + step + tabs.length) % tabs.length
+          await session.keys([...keys])
+          await until(
+            async () => (await activeTitle(session)) === tabs[at],
+            `${name} moves from ${from} to ${tabs[at]}`,
+          ).catch(async (thrown: unknown) => {
+            throw new Error(`${String(thrown)}: ${await describe(session)}`)
+          })
+          if (tabs[at] === terminal)
+            await until(
+              () => inTerminal(session),
+              `the input of ${terminal} has the focus after ${name}`,
+            )
+        }
+      }
+      // Move tab left and Move tab right, from the terminal, which keeps the
+      // keyboard.
+      const step = at > 0 ? -1 : 1
+      const name = step < 0 ? 'Ctrl+Shift+PageUp' : 'Ctrl+Shift+PageDown'
+      const moved = [...tabs]
+      moved.splice(at, 1)
+      moved.splice(at + step, 0, terminal)
+      await session.keys([
+        Key.control,
+        Key.shift,
+        step < 0 ? Key.pageUp : Key.pageDown,
+      ])
+      await until(
+        async () => (await strip(session)).join('\n') === moved.join('\n'),
+        `${name} gives ${moved.join(', ')}`,
+      ).catch(async (thrown: unknown) => {
+        throw new Error(`${String(thrown)}: ${await describe(session)}`)
+      })
+      await until(
+        () => inTerminal(session),
+        `the input of ${terminal} keeps the focus after ${name}`,
       )
     } finally {
       await session.close()
@@ -1088,6 +1289,58 @@ test(
   },
 )
 
+test(
+  'Help > About vvorkflow shows the version of the build',
+  { skip: !app, timeout },
+  async () => {
+    const config = join(
+      dirname(fileURLToPath(import.meta.url)),
+      '../src-tauri/tauri.conf.json',
+    )
+    const { version } = JSON.parse(readFileSync(config, 'utf8')) as {
+      version: string
+    }
+    const session = await Session.start(
+      driver,
+      app!,
+      [project('about')],
+      environment(),
+    )
+    try {
+      await opened(session, 'about')
+      const help = await until(
+        () => session.findText('[role="menubar"] [role="menuitem"]', 'Help'),
+        'the menu bar shows',
+      )
+      await help.click()
+      const item = await until(
+        () =>
+          session.findText(
+            '[role="menu"] [role="menuitem"]',
+            'About vvorkflow',
+          ),
+        'the Help menu opens',
+      )
+      await item.click()
+      await session.wait('[role="dialog"][data-open] dl')
+      const text = await session.run<string>(
+        `return document.querySelector('[role="dialog"][data-open]').innerText`,
+      )
+      assert.match(
+        text,
+        new RegExp(`Version\\s+${version.replaceAll('.', '\\.')}\\b`),
+      )
+      assert.match(text, /Engine\s+\S+, protocol \d+/)
+      assert.match(
+        text,
+        process.platform === 'win32' ? /WebView2 \d/ : /WebKitGTK/,
+      )
+    } finally {
+      await session.close()
+    }
+  },
+)
+
 /** A free port of `127.0.0.1`. */
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -1135,6 +1388,174 @@ async function endProcess(pid: number) {
   }
   await until(async () => !alive(pid), `the process ${pid} ends`)
 }
+
+/** The conversation of the fake agent, as Claude Code names it. */
+const conversation = '33333333-3333-4333-8333-333333333333'
+
+/**
+ * A fake agent for a terminal of a workspace: it registers as Claude Code
+ * does at its start, opens a file of its project and launches a shell
+ * through `vv ide` (docs/architecture/workbench.md, "IDE actions of
+ * agents"), and writes each answer to `answers`.
+ */
+const fakeAgent = (
+  answers: string,
+) => `import { spawnSync } from 'node:child_process'
+import { writeFileSync } from 'node:fs'
+const env = { ...process.env, CLAUDE_CODE_SESSION_ID: '${conversation}' }
+const run = (args, input) => {
+  const done = spawnSync(process.env.VVORKFLOW_CLI, args, { env, input, encoding: 'utf8' })
+  return { args, status: done.status, out: done.stdout, err: done.stderr }
+}
+const start = { hook_event_name: 'SessionStart', session_id: '${conversation}' }
+const answered = [
+  run(['agent', 'hook', 'claude'], JSON.stringify(start)),
+  run(['ide', 'open', 'notes.md:1:3']),
+  run(['ide', 'launch', 'shell']),
+]
+writeFileSync(${JSON.stringify(answers)}, JSON.stringify(answered))
+console.log('agent ' + 'done')
+`
+
+/**
+ * The tabs of the editor area: the panel id and the title of each one, and
+ * whether it is the active one.
+ */
+const editorTabs = (session: Session) =>
+  session.run<{ panel: string; title: string; active: boolean }[]>(
+    `return [...document.querySelectorAll('.dv-tab')].map((tab) => ({
+      panel: tab.dataset.tabPanelId,
+      title: tab.textContent.trim(),
+      active: tab.classList.contains('dv-active-tab'),
+    }))`,
+  )
+
+test(
+  'an agent opens a file and a terminal behind its own terminal, which keeps the keyboard',
+  { skip: !app, timeout },
+  async () => {
+    const folder = project('agent-actions')
+    const answers = join(base, 'agent-answers.json')
+    const agent = join(base, 'agent.mjs')
+    writeFileSync(agent, fakeAgent(answers))
+    const session = await Session.start(driver, app!, [folder], environment())
+    try {
+      await opened(session, 'agent-actions')
+      // The owner lets agents launch a shell (docs/architecture/limits.md).
+      const policy = await session.runAsync<string>(
+        `const done = arguments[arguments.length - 1]
+        const params = { enabled: true, maxConcurrent: 1, profiles: { shell: { enabled: true } } }
+        window.__TAURI_INTERNALS__
+          .invoke('request', { request: { method: 'agent.setLaunchPolicy', params } })
+          .then(() => done('set'), (error) => done(JSON.stringify(error)))`,
+      )
+      assert.equal(policy, 'set')
+      // The tab of the agent by its panel id: cmd.exe gives the tab its own
+      // title again when the agent ends.
+      const { panel: caller } = await runInNewTerminal(
+        session,
+        `node "${agent}"`,
+        'agent done',
+      )
+      const answered = JSON.parse(readFileSync(answers, 'utf8')) as {
+        status: number
+        out: string
+      }[]
+      const said = JSON.stringify(answered)
+      assert.equal(answered[0]?.status, 0, said)
+      assert.match(answered[1]?.out ?? '', /"opened":\s*true/, said)
+      assert.match(answered[2]?.out ?? '', /"launched":\s*true/, said)
+
+      // Both tabs open behind the terminal of the agent, which stays the
+      // active tab: Welcome, the agent, the file and the launched shell.
+      const tabs = await until(async () => {
+        const all = await editorTabs(session)
+        return all.length === 4 ? all : undefined
+      }, 'the tabs of the agent open').catch(async (thrown: unknown) => {
+        throw new Error(`${String(thrown)}: ${await describe(session)}`)
+      })
+      assert.deepEqual(
+        tabs.filter((tab) => tab.active).map((tab) => tab.panel),
+        [caller],
+        JSON.stringify(tabs),
+      )
+      assert.ok(
+        tabs.some((tab) => tab.title === 'notes.md' && !tab.active),
+        JSON.stringify(tabs),
+      )
+      await until(
+        () =>
+          session.findText(
+            '[data-slot="status-notice"]',
+            'claude started a terminal',
+          ),
+        'the status bar tells the launch',
+      )
+
+      // The keyboard stays in the terminal of the agent, which runs the next
+      // line.
+      const focus = await session.run<string>(
+        `const input = document.activeElement
+        return input?.getAttribute('aria-label') === 'Terminal input' &&
+          input.closest('.dv-active-group') ? 'terminal' : String(input?.outerHTML).slice(0, 120)`,
+      )
+      assert.equal(focus, 'terminal')
+      await typeInTerminal(session, printLine('-kept'))
+      await until(
+        async () => (await screen(session)).includes('42-kept'),
+        'the terminal of the agent runs the next line',
+      )
+      assert.equal(await activePanel(session), caller)
+    } finally {
+      await session.close()
+    }
+  },
+)
+
+// The Linux app job runs in a new D-Bus session under Xvfb with no tray
+// host. Observe the actual app before ending the WebDriver session, since
+// the driver can stop the app itself.
+test(
+  'without a tray host the last window exits the app and leaves its engine running',
+  { skip: !app || process.platform !== 'linux' || !process.env.CI, timeout },
+  async () => {
+    const folder = project('no-tray-host')
+    const session = await Session.start(driver, app!, [folder])
+    try {
+      await opened(session, 'no-tray-host')
+      const pidOf = (program: string) => {
+        const expected = realpathSync(program)
+        const pid = readdirSync('/proc').find((id) => {
+          try {
+            return (
+              /^\d+$/.test(id) &&
+              realpathSync(`/proc/${id}/exe`) === expected &&
+              readFileSync(`/proc/${id}/environ`, 'utf8')
+                .split('\0')
+                .includes(`XDG_RUNTIME_DIR=${join(base, 'run')}`)
+            )
+          } catch {
+            return false
+          }
+        })
+        assert.ok(pid, `the test started ${program}`)
+        return Number(pid)
+      }
+      const desktop = pidOf(app!)
+      const engine = pidOf(join(dirname(app!), 'vvorkflow-server'))
+      await session.run(
+        `setTimeout(() => window.__TAURI_INTERNALS__.invoke('plugin:window|destroy'), 100)`,
+      )
+      await until(
+        async () => !alive(desktop),
+        'the app exits without a tray host',
+      )
+      assert.ok(alive(engine), 'the local engine outlives the app')
+    } finally {
+      await session.close().catch(() => undefined)
+    }
+  },
+)
 
 // It runs last: each later start of the app uses the remote engine.
 test(
@@ -1270,6 +1691,71 @@ test(
       }
     } finally {
       if (engine.pid !== undefined) await endProcess(engine.pid)
+    }
+  },
+)
+
+// The tray of the engines (docs/architecture/workbench.md, "Tray"): the app
+// stays with no window while its engine runs, and ends when the engine
+// stops. The test has its own folders, so that it stops only its own
+// engine, and no engine that an earlier test picked is current.
+test(
+  'the app stays in the tray after its last window while its engine runs, and ends when the engine stops',
+  { skip: !app || process.platform !== 'win32', timeout },
+  async () => {
+    const own = mkdtempSync(join(tmpdir(), 'vv-app-'))
+    const folder = join(own, 'projects', 'tray')
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(join(folder, 'notes.md'), '# tray\n')
+    const ownEnvironment = runEnvironment(own)
+    const session = await Session.start(driver, app!, [folder], ownEnvironment)
+    const started = session.app!
+    try {
+      // The first start of a new profile makes its WebView2 data.
+      await opened(session, 'tray', 60_000)
+      await runInNewTerminal(session, printLine('-tray'), '42-tray')
+      assert.equal(await windowShown(started.pid!, true, 5_000), true)
+      // The close button of the title bar, as a user closes the window.
+      await (
+        await session.wait(
+          '[role="group"][aria-label="Window"] [aria-label="Close"]',
+        )
+      ).click()
+      assert.equal(await windowShown(started.pid!, false, 20_000), false)
+      await pause(5_000)
+      assert.equal(exited(started), false, 'the app stays for its tray')
+      // A later start of the app opens a window in the app of the tray, and
+      // the close of that window keeps the tray again.
+      const later = startApp(app!, [], ownEnvironment)
+      await new Promise((resolve) => later.once('exit', resolve))
+      assert.equal(
+        await windowShown(started.pid!, true, 60_000),
+        true,
+        'a later start opens a window',
+      )
+      spawnSync('taskkill', ['/PID', String(started.pid)])
+      assert.equal(await windowShown(started.pid!, false, 20_000), false)
+      await pause(3_000)
+      assert.equal(exited(started), false, 'the app stays for its tray again')
+      const engine = join(dirname(app!), 'vvorkflow-server.exe')
+      assert.ok(
+        running(engineIds(own), [engine]).length > 0,
+        'the engine keeps its session',
+      )
+      // With its engine stopped, the app ends by itself.
+      const end = new Promise<number | null>((resolve) =>
+        started.once('exit', (code) => resolve(code)),
+      )
+      stopRun([], own, app!)
+      assert.equal(
+        await Promise.race([end, pause(15_000).then(() => 'late')]),
+        0,
+        'the app ends when its engine stops',
+      )
+    } finally {
+      await session.close().catch(() => undefined)
+      await closeApp(started)
+      stopRun([], own, app!)
     }
   },
 )

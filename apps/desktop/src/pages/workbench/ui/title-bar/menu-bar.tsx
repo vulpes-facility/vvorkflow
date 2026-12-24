@@ -9,6 +9,7 @@ import {
   MenubarItem,
   MenubarMenu,
   MenubarSeparator,
+  MenubarSubmenu,
   MenubarTrigger,
 } from '@/shared/ui'
 import { keyOwner } from '../../model/command-input'
@@ -17,6 +18,7 @@ import { runEditAction } from '../edit-action'
 interface MenuBarProps {
   menus: Menu[]
   platform: Platform
+  onFileOpen?: () => void
   onCommand: (id: string) => void
 }
 
@@ -28,7 +30,12 @@ interface MenuBarProps {
  * close the menu, which gives the focus back. A terminal and a dialog keep
  * them, by the rule of `keyOwner`.
  */
-export function MenuBar({ menus, platform, onCommand }: MenuBarProps) {
+export function MenuBar({
+  menus,
+  platform,
+  onCommand,
+  onFileOpen,
+}: MenuBarProps) {
   const root = useRef<HTMLDivElement>(null)
   const before = useRef<Element | null>(null)
   const escape = useRef(false)
@@ -80,17 +87,64 @@ export function MenuBar({ menus, platform, onCommand }: MenuBarProps) {
         event.key === 'Alt' && plain(event) && !!keyOwner(event, platform)
       if (event.key === 'F10' && !event.altKey && plain(event)) act(event)
     }
+    // Each other key ends Alt alone, also a key that its handler stops before
+    // it reaches the window, such as Alt+Z in the editor.
+    const other = (event: KeyboardEvent) => {
+      if (event.key !== 'Alt') altAlone = false
+    }
     const up = (event: KeyboardEvent) => {
       if (event.key === 'Alt' && altAlone && plain(event)) act(event)
       altAlone = false
     }
+    window.addEventListener('keydown', other, true)
     window.addEventListener('keydown', down)
     window.addEventListener('keyup', up)
     return () => {
+      window.removeEventListener('keydown', other, true)
       window.removeEventListener('keydown', down)
       window.removeEventListener('keyup', up)
     }
   }, [platform])
+
+  const renderItems = (items: Menu['items']): React.ReactNode =>
+    items.map((item, index) => {
+      if (item.kind === 'separator')
+        return <MenubarSeparator key={`separator-${index}`} />
+      if (item.kind === 'edit')
+        return (
+          <MenubarItem
+            key={item.action}
+            onClick={() => runEditAction(item.action, before.current)}
+          >
+            {item.name}
+          </MenubarItem>
+        )
+      if (item.kind === 'system') return null
+      if (item.kind === 'submenu')
+        return (
+          <MenubarSubmenu
+            key={item.id}
+            name={item.name}
+            disabled={!item.enabled}
+          >
+            {renderItems(item.items)}
+          </MenubarSubmenu>
+        )
+      return (
+        <MenubarItem
+          key={item.id}
+          disabled={!item.enabled}
+          onClick={() => onCommand(item.id)}
+        >
+          <span className="flex-1 truncate">{item.name}</span>
+          {item.shortcut && (
+            <span className="text-xs text-muted-foreground">
+              {formatShortcut(item.shortcut, platform)}
+            </span>
+          )}
+        </MenubarItem>
+      )
+    })
 
   return (
     <Menubar
@@ -111,7 +165,8 @@ export function MenuBar({ menus, platform, onCommand }: MenuBarProps) {
       {menus.map((menu) => (
         <MenubarMenu
           key={menu.label}
-          onOpenChange={(_, details) => {
+          onOpenChange={(open, details) => {
+            if (open && menu.label === 'File') onFileOpen?.()
             // Escape closes the popup first. A second Escape leaves the bar.
             escape.current = details.reason === 'escape-key'
           }}
@@ -120,34 +175,7 @@ export function MenuBar({ menus, platform, onCommand }: MenuBarProps) {
             {menu.label}
           </MenubarTrigger>
           <MenubarContent finalFocus={() => escape.current || back()}>
-            {menu.items.map((item, index) => {
-              if (item.kind === 'separator')
-                return <MenubarSeparator key={`separator-${index}`} />
-              if (item.kind === 'edit')
-                return (
-                  <MenubarItem
-                    key={item.action}
-                    onClick={() => runEditAction(item.action, before.current)}
-                  >
-                    {item.name}
-                  </MenubarItem>
-                )
-              if (item.kind === 'system') return null
-              return (
-                <MenubarItem
-                  key={item.id}
-                  disabled={!item.enabled}
-                  onClick={() => onCommand(item.id)}
-                >
-                  <span className="flex-1">{item.name}</span>
-                  {item.shortcut && (
-                    <span className="text-xs text-muted-foreground">
-                      {formatShortcut(item.shortcut, platform)}
-                    </span>
-                  )}
-                </MenubarItem>
-              )
-            })}
+            {renderItems(menu.items)}
           </MenubarContent>
         </MenubarMenu>
       ))}

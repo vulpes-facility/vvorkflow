@@ -9,6 +9,7 @@ import {
   type ExplorerSource,
   type GitStatus,
   type SearchMatch,
+  type SearchOptions,
   type FileSource,
 } from '../src/pages/workbench'
 
@@ -219,6 +220,20 @@ export function sampleRepositories(
  * The id stays the same for new samples, so the queries keep their answers
  * until they read again.
  */
+/**
+ * Whether a sample file has the letters of the text of Quick Open in order.
+ * The engine ranks the files for the app.
+ */
+function hasLetters(path: string, query: string) {
+  let at = 0
+  for (const letter of query.trim().toLowerCase()) {
+    at = path.toLowerCase().indexOf(letter, at)
+    if (at < 0) return false
+    at += letter.length
+  }
+  return true
+}
+
 export function sampleSource(
   original: SampleRepository[],
   read?: FileSource['read'],
@@ -272,21 +287,52 @@ export function sampleSource(
         ? [prefix + entry.name]
         : filesOf(entry.children, `${prefix}${entry.name}/`),
     )
-  /** The search of the engine, on the texts of `read`, with no limit. */
-  const searchText: ExplorerSource['searchText'] = async (
-    path,
-    query,
-    { matchCase, wholeWord, regex, folder, include, exclude },
+  /**
+   * The search of the engine, on the texts of `read`, with no limit: one
+   * page for each file with matches.
+   */
+  const matcherOf = (
+    query: string,
+    { matchCase, wholeWord, regex }: SearchOptions,
   ) => {
     let pattern = regex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     if (wholeWord) pattern = `\\b(?:${pattern})\\b`
-    let matcher: RegExp
     try {
-      matcher = new RegExp(pattern, matchCase ? 'g' : 'gi')
+      return new RegExp(pattern, matchCase ? 'g' : 'gi')
     } catch (error) {
       throw new Error(`The query is not a valid expression: ${String(error)}`)
     }
+  }
+  /** The matches of the text of a file, as the engine gives them. */
+  const matchesOf = (
+    file: string,
+    { text, version }: { text: string; version: string },
+    matcher: RegExp,
+  ) => {
     const matches: SearchMatch[] = []
+    for (const found of text.matchAll(matcher)) {
+      if (!found[0]) continue
+      const before = text.slice(0, found.index).split('\n')
+      const column = before.at(-1)!.length
+      matches.push({
+        version,
+        path: file,
+        line: before.length,
+        column,
+        preview: text.slice(found.index - column).split('\n')[0]!,
+        start: column,
+        length: found[0].length,
+      })
+    }
+    return matches
+  }
+  const searchText: ExplorerSource['searchText'] = async function* (
+    path,
+    query,
+    options,
+  ) {
+    const { folder, include, exclude } = options
+    const matcher = matcherOf(query, options)
     for (const file of filesOf(worktree(path)?.children ?? [])) {
       const fits = (glob: string) =>
         glob.split(',').some((part) => {
@@ -305,53 +351,54 @@ export function sampleSource(
         continue
       const snapshot = await read!(path, file).catch(() => undefined)
       if (!snapshot) continue
-      const { text, version } = snapshot
-      for (const found of text.matchAll(matcher)) {
-        if (!found[0]) continue
-        const before = text.slice(0, found.index).split('\n')
-        const column = before.at(-1)!.length
-        matches.push({
-          version,
-          path: file,
-          line: before.length,
-          column,
-          preview: text.slice(found.index - column).split('\n')[0]!,
-          start: column,
-          length: found[0].length,
-        })
-      }
+      const matches = matchesOf(file, snapshot, matcher)
+      if (matches.length) yield { matches, truncated: false }
     }
-    return { matches, truncated: false }
   }
   return {
     id: 'sample',
     searchFiles:
       read &&
-      (async (path) => ({
-        paths: filesOf(worktree(path)?.children ?? []),
-        truncated: false,
+      (async (paths, query) => ({
+        files: paths
+          .flatMap((path) =>
+            filesOf(worktree(path)?.children ?? []).map((file) => ({
+              worktree: path,
+              path: file,
+            })),
+          )
+          .filter(({ path }) => hasLetters(path, query))
+          // The shorter paths first, as most of the best ones are.
+          .sort((a, b) => a.path.length - b.path.length)
+          .slice(0, 100),
       })),
     replaceMatches:
       read &&
       write &&
-      (async ({ search, path, expected, replacement }) => {
+      (async ({ search, path, expected, replacement, count, index }) => {
         const { text } = await read(search.worktree, path)
-        const pattern = search.regex
-          ? search.query
-          : search.query.replace(/[.*+?^{}$()|[\]\\]/g, '\\$&')
-        const re = new RegExp(
-          search.wholeWord ? '\\b(?:' + pattern + ')\\b' : pattern,
-          search.matchCase ? 'gm' : 'gmi',
-        )
-        const result = await write(
-          search.worktree,
-          path,
-          search.regex
-            ? text.replace(re, replacement)
-            : text.replace(re, () => replacement),
-          expected,
-        )
+        const matcher = matcherOf(search.query, search)
+        if (matchesOf(path, { text, version: '' }, matcher).length !== count)
+          throw new Error('The results changed. Search again.')
+        // Each match, or only the match `index`, as the engine replaces.
+        let seen = -1
+        const written = text.replace(matcher, (...found: string[]) => {
+          seen += 1
+          if (index !== undefined && seen !== index) return found[0]!
+          return search.regex
+            ? found[0]!.replace(matcherOf(search.query, search), replacement)
+            : replacement
+        })
+        const result = await write(search.worktree, path, written, expected)
         if ('conflict' in result) throw new Error('File changed.')
+        return {
+          matches: matchesOf(
+            path,
+            await read(search.worktree, path),
+            matcherOf(search.query, search),
+          ),
+          truncated: false,
+        }
       }),
     searchText: read && searchText,
     listDirectory: (path, relative) =>

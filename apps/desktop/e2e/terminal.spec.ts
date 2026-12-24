@@ -60,11 +60,10 @@ test('on Linux, the Ctrl keys, Tab, and F6 go to the program, and Ctrl+Shift+E l
   await expect(page.getByRole('tabpanel', { name: 'Explorer' })).toBeVisible()
 
   // A Ctrl+Shift letter goes to the workbench, as in other terminal emulators.
-  await page.keyboard.press('Control+Shift+F')
-  await expect(page.getByRole('tab', { name: 'Search' })).toHaveAttribute(
-    'aria-selected',
-    'true',
-  )
+  await page.keyboard.press('Control+Shift+G')
+  await expect(
+    page.getByRole('tab', { name: 'Source Control' }),
+  ).toHaveAttribute('aria-selected', 'true')
 
   // The function keys go to the program, as Midnight Commander uses them.
   await input.focus()
@@ -213,6 +212,12 @@ for (const platform of ['macos', 'linux', 'windows'] as const) {
     await expect(menu).toBeFocused()
     await page.keyboard.press('End')
     await expect(
+      menu.getByRole('menuitem', { name: 'Clear terminal' }),
+    ).toBeFocused()
+    await page.keyboard.press('ArrowUp')
+    await expect(menu.getByRole('menuitem', { name: 'Find' })).toBeFocused()
+    await page.keyboard.press('ArrowUp')
+    await expect(
       menu.getByRole('menuitem', { name: 'Select all' }),
     ).toBeFocused()
     await page.keyboard.press('Enter')
@@ -254,12 +259,13 @@ test('Linux routes the two selections once and leaves an unbound Ctrl+Shift key 
   await page.keyboard.press('Control+c')
   await page.keyboard.press('Control+v')
   await page.keyboard.press('Control+Shift+j')
+  await page.keyboard.press('Control+Shift+v')
   await page.keyboard.press('Control+Shift+Insert')
   await page.keyboard.press('Shift+Insert')
   const screen = page.locator('.xterm-screen')
   await screen.click({ button: 'middle' })
   await page.keyboard.press('Enter')
-  const before = '\x03\x16\nclipboardprimaryprimary\r'
+  const before = '\x03\x16\nclipboardclipboardprimaryprimary\r'
   await expect.poll(sent).toBe(before)
   await page.evaluate(() =>
     window.terminalOutput!('\x1b[?2004h\x1b[?1000h\x1b[?1006h'),
@@ -273,6 +279,36 @@ test('Linux routes the two selections once and leaves an unbound Ctrl+Shift key 
   const mouse = await sent()
   await screen.click({ button: 'middle', modifiers: ['Shift'] })
   await expect.poll(sent).toBe(mouse + '\x1b[200~primary\x1b[201~')
+})
+
+test('a window switch cancels a pending Linux Ctrl+Shift+V paste and queued input', async ({
+  page,
+}) => {
+  await interactiveTerminal(page, 'linux')
+  await page.evaluate(() => {
+    Object.defineProperty(window, '__TAURI_INTERNALS__', {
+      value: {
+        invoke: (command: string, { primary }: { primary: boolean }) => {
+          if (command !== 'read_terminal_selection' || primary)
+            throw Error(command)
+          return new Promise<string>((resolve) => {
+            window.finishRead = resolve
+          })
+        },
+      },
+    })
+  })
+  const sent = async () => (await inputOf(page)).join('')
+  await page.keyboard.press('Control+Shift+v')
+  await page.keyboard.press('q')
+  await page.keyboard.press('Enter')
+  expect(await sent()).toBe('')
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('blur'))
+    window.finishRead('late')
+  })
+  await page.keyboard.press('r')
+  await expect.poll(sent).toBe('r')
 })
 
 test('a pending Linux selection paste waits for a new composition or its cancellation', async ({
@@ -760,11 +796,12 @@ test('a passive terminal draws output and sends input but only the designated te
   )
   await page.keyboard.press('a')
   await page.keyboard.press('ArrowUp')
-  // Paste the exact bytes of a cursor report from the passive view.
+  // Paste the bytes of a cursor report from the passive view. They go as
+  // a paste, not as an answer, with ESC as U+241B by the filter of VTE.
   await page.keyboard.press('Control+Shift+Insert')
   await expect
     .poll(async () => (await inputOf(page)).join(''))
-    .toBe('\x1b[4;8R\x1b[5;16Ra\x1b[A\x1b[4;8R')
+    .toBe('\x1b[4;8R\x1b[5;16Ra\x1b[A\u241b[4;8R')
 })
 
 test('the terminal draws split SIXEL, Kitty and iTerm2 images and answers capability queries', async ({

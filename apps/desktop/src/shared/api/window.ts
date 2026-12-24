@@ -1,5 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
+import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { getCurrentWindow } from '@tauri-apps/api/window'
+import { detectPlatform, type Platform } from '../lib/platform'
 
 // Linux has two independent selections. The browser exposes only CLIPBOARD.
 export function readTerminalSelection(primary: boolean) {
@@ -12,6 +14,12 @@ export interface WindowControls {
   minimize: () => void
   toggleMaximize: () => void
   close: () => void
+  /**
+   * Quits the app: each window asks about its unsaved edits as it closes,
+   * and the app ends after the last one. The engines and their terminal
+   * sessions keep running.
+   */
+  quit: () => void
   /**
    * Calls `listener` with the maximized state now, and again after each resize.
    *
@@ -65,6 +73,16 @@ export function onWindowEvent(
   }
 }
 
+/**
+ * Calls `changed` each time a window of the app shows another workspace, or
+ * closes, so that a list of the workspaces reads them again.
+ *
+ * @returns The end of the subscription.
+ */
+export function onWorkspaceClaims(changed: () => void): () => void {
+  return onWindowEvent('workspace-claims', () => changed())
+}
+
 /** Whether the web UI runs in a Tauri window, and not in a browser. */
 export function isTauri(): boolean {
   return '__TAURI_INTERNALS__' in window
@@ -116,9 +134,13 @@ export function currentWindowControls(): WindowControls | undefined {
     minimize: () => void window.minimize(),
     toggleMaximize: () => void window.toggleMaximize(),
     close: () => void window.close(),
+    quit: () => void invoke('quit_app'),
     guardClose: (canClose) => {
       const unlisten = window.onCloseRequested(async (event) => {
-        if (!(await canClose())) event.preventDefault()
+        if (await canClose()) return
+        event.preventDefault()
+        // A Quit stops at the window that stays.
+        void invoke('cancel_quit').catch(() => {})
       })
       return () => void unlisten.then((stop) => stop())
     },
@@ -127,4 +149,109 @@ export function currentWindowControls(): WindowControls | undefined {
     watchFullscreen: (listener) =>
       watchState(window, () => window.isFullscreen(), listener),
   }
+}
+
+/** A drag of files from the system over this window, in CSS pixels of the page. */
+export type SystemFileDrag =
+  | { type: 'enter'; paths: string[]; x: number; y: number }
+  | { type: 'over'; x: number; y: number }
+  | { type: 'drop'; paths: string[]; x: number; y: number }
+  | { type: 'leave' }
+
+/**
+ * Wry gives Tauri Win32 client pixels, AppKit points or GTK widget
+ * coordinates. Tauri labels all three as physical without converting them.
+ * Only the Windows point still includes the display scale. The pixel ratio
+ * also includes the current page zoom.
+ */
+export function fileDropPoint(
+  position: { x: number; y: number },
+  platform: Platform,
+  scale: number,
+  pixelRatio: number,
+) {
+  const ratio = platform === 'windows' ? pixelRatio : pixelRatio / scale
+  return { x: position.x / ratio, y: position.y / ratio }
+}
+
+/**
+ * Calls `listener` with each drag in CSS pixels of the current webview.
+ *
+ * @returns The end of the calls, also before the listener is ready.
+ */
+export function watchFileDrop(
+  listener: (drag: SystemFileDrag) => void,
+): () => void {
+  let ended = false
+  let stop: (() => void) | undefined
+  const platform = detectPlatform(navigator.userAgent)
+  let scale: number | undefined
+  // Keep IPC out of drag motion. A scale change takes precedence over a
+  // late initial read when the user moves a window between displays.
+  const current = getCurrentWindow()
+  let stopScale: (() => void) | undefined
+  if (platform !== 'windows')
+    void current
+      .onScaleChanged(({ payload }) => {
+        scale = payload.scaleFactor
+      })
+      .then(async (unlisten) => {
+        if (ended) return unlisten()
+        stopScale = unlisten
+        const initial = await current.scaleFactor()
+        scale ??= initial
+      })
+      .catch(() => {
+        // The window can close during either request.
+      })
+  void getCurrentWebview()
+    .onDragDropEvent(({ payload }) => {
+      if (ended) return
+      if (payload.type === 'leave') return listener({ type: 'leave' })
+      const ratio = window.devicePixelRatio || 1
+      const { x, y } = fileDropPoint(
+        payload.position,
+        platform,
+        scale ?? ratio,
+        ratio,
+      )
+      listener(
+        payload.type === 'over'
+          ? { type: 'over', x, y }
+          : { type: payload.type, paths: payload.paths, x, y },
+      )
+    })
+    .then((unlisten) => {
+      if (ended) unlisten()
+      else stop = unlisten
+    })
+  return () => {
+    ended = true
+    stop?.()
+    stopScale?.()
+  }
+}
+
+/** A dropped path, its real path, and its kind, from the app core. */
+export interface DroppedPath {
+  path: string
+  real: string
+  kind: 'file' | 'folder'
+}
+
+/** The real path and the kind of each dropped path. */
+export function inspectDroppedPaths(paths: string[]) {
+  return invoke<DroppedPath[]>('inspect_dropped_paths', { paths })
+}
+
+/**
+ * Copies dropped paths into a folder of an open worktree of the local engine
+ * of this window. It copies nothing when a name exists there.
+ */
+export function importDroppedEntries(
+  sources: string[],
+  worktree: string,
+  folder: string,
+) {
+  return invoke<void>('import_dropped_entries', { sources, worktree, folder })
 }

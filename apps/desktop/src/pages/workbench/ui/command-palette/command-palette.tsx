@@ -1,11 +1,9 @@
-import { displayPath, childPath } from '../../model/display-path'
 import { Check, ChevronDown } from 'lucide-react'
-import { useQueries } from '@tanstack/react-query'
-import { matchFiles } from '../../model/quick-open'
 import type { ExplorerSource } from '../../model/explorer'
 import { localKey } from '../../model/command-input'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
-import { cn, type Platform } from '@/shared/lib'
+import { flushSync } from 'react-dom'
+import { cn, useQuickOpen, type Platform } from '@/shared/lib'
 import {
   Button,
   Dialog,
@@ -182,47 +180,49 @@ function Palette({
   )
   const list = useId()
   const optionId = (index: number) => `${list}-${index}`
-  const lists = useQueries({
-    queries: (files?.worktrees ?? []).map((worktree) => ({
-      queryKey: ['quick-open', files?.source, worktree],
-      queryFn: async () => ({ worktree, ...(await files!.list(worktree)) }),
-      gcTime: 0,
-      retry: false,
-      refetchOnWindowFocus: false,
-    })),
+  const listed = useQuickOpen({
+    source: files?.source,
+    worktrees: files?.worktrees ?? [],
+    text,
+    list: files?.list,
   })
-  const notice = lists.some((item) => item.isPending)
+  const notice = listed.pending
     ? 'Finding files…'
-    : (lists.find((item) => item.error)?.error?.message ??
-      (lists.some((item) => item.data?.truncated)
-        ? 'File limit reached. Some paths are omitted.'
-        : ''))
+    : (listed.error?.message ?? '')
   const shown: (Command & { detail?: string })[] =
     'files' in source
-      ? matchFiles(
-          lists.flatMap((item) => (item.data ? [item.data] : [])),
-          text,
-        ).map(({ worktree, path }) => ({
-          id: worktree + '\0' + path,
-          name: path.split('/').at(-1)!,
-          detail: displayPath(
-            childPath(
-              source.files.worktrees.length > 1 ? worktree : '',
-              path.split('/').slice(0, -1).join('/'),
-            ),
-          ),
+      ? listed.files.map(({ id, name, detail, worktree, path }) => ({
+          id,
+          name,
+          detail,
           run: () => source.files.open(worktree, path),
         }))
       : 'choices' in source
-        ? matchChoices(source.choices.options, text).map(({ id, name }) => ({
-            id,
-            name,
-            run: () => source.choices.choose(id),
-          }))
+        ? matchChoices(source.choices.options, text).map(
+            ({ id, name, detail }) => ({
+              id,
+              name,
+              detail,
+              run: () => source.choices.choose(id),
+            }),
+          )
         : matchCommands(source.commands, text)
   const title = choices?.label ?? (files ? 'Quick Open' : 'Commands')
   const current = Math.min(active, shown.length - 1)
   const input = useRef<HTMLInputElement>(null)
+  // The files of the text before can still show: Enter then waits for the
+  // files of the text, and runs the first of them.
+  const stale = listed.stale
+  const chosen = useRef(false)
+  useEffect(() => {
+    const command = shown[current]
+    if (!chosen.current || stale || !command) return
+    chosen.current = false
+    // As after the key press, the palette closes and the file opens in one
+    // update, so that the dialog gives the focus back before the editor
+    // takes it.
+    setTimeout(() => flushSync(() => onRun(command)))
+  })
 
   // Base UI focuses a popup only at its next frame, which a busy window draws
   // late. The combobox takes the focus when it mounts, so that the keys typed
@@ -272,6 +272,7 @@ function Palette({
         onChange={(event) => {
           setText(event.target.value)
           setActive(0)
+          chosen.current = false
         }}
         onKeyDown={(event) => {
           // Portals still bubble to the enclosing form or Search view.
@@ -282,6 +283,8 @@ function Palette({
             setActive((current + 1) % count)
           } else if (event.key === 'ArrowUp' && count > 0) {
             setActive((current - 1 + count) % count)
+          } else if (event.key === 'Enter' && stale) {
+            chosen.current = true
           } else if (event.key === 'Enter' && shown[current]) {
             onRun(shown[current])
           } else {

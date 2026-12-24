@@ -13,6 +13,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import { runEnvironment, stopRun } from './profile.ts'
+import { startApp, windowShown } from './webdriver.ts'
 
 const app = process.env.VVORKFLOW_APP
 const probe = join(
@@ -54,24 +55,14 @@ test(
       return path
     }
     const started: ChildProcess[] = []
-    const first = spawn(app!, [folder('first')], { env, stdio: 'ignore' })
+    const first = startApp(app!, [folder('first')], env)
     started.push(first)
     try {
       // The app listens for later starts before it opens its window.
-      for (let tries = 0; ; tries++) {
-        const window = spawnSync(
-          'pwsh',
-          [
-            '-NoProfile',
-            '-Command',
-            `(Get-Process -Id ${first.pid}).MainWindowHandle`,
-          ],
-          { encoding: 'utf8' },
-        ).stdout.trim()
-        if (window && window !== '0') break
-        assert.ok(tries < 120, 'the app opens its window')
-        await pause(500)
-      }
+      assert.ok(
+        await windowShown(first.pid!, true, 60_000),
+        'the app opens its window',
+      )
       const ready = join(base, 'ready')
       const done = join(base, 'done')
       const watch = spawn(
@@ -102,7 +93,7 @@ test(
       // foreground, so Windows decides whether the app gets the foreground.
       while (!existsSync(ready) && watch.exitCode === null) await pause(100)
       if (existsSync(ready)) {
-        const third = spawn(app!, [folder('third')], { env, stdio: 'ignore' })
+        const third = startApp(app!, [folder('third')], env)
         started.push(third)
         await new Promise((resolve) => third.on('exit', resolve))
         writeFileSync(done, 'done')

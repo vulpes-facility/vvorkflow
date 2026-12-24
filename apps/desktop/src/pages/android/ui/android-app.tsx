@@ -5,6 +5,7 @@ import {
   PanelsTopLeft,
   RefreshCw,
   Unplug,
+  X,
 } from 'lucide-react'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import {
@@ -15,6 +16,7 @@ import {
   listProjects,
   listRecentWorkspaces,
 } from '@/shared/api'
+import { cn } from '@/shared/lib'
 import { disconnect, resume, type Connection } from '../api/computers'
 import { loadProjects, openProjects, type Opened } from '../api/workspace'
 import { useSystemBack } from '../model/back'
@@ -35,6 +37,10 @@ export function AndroidApp() {
       }}
     />
   )
+}
+
+function legacyWorkspace(opened: Opened) {
+  return !!opened.workspace.file && opened.workspace.version === undefined
 }
 
 function Connected({
@@ -60,10 +66,8 @@ function Connected({
   const access = welcome.permissions
   const [problem, setProblem] = useState<unknown>()
   const [notice, setNotice] = useState<string>()
-  const legacy =
-    !!opened?.workspace.file && opened.workspace.version === undefined
   useEffect(() => {
-    if (!opened || legacy || offline) return
+    if (!opened || legacyWorkspace(opened) || offline) return
     // Only the answer to the last read counts.
     const latest = { read: 0 }
     const stop = connection.workspaceWatch.subscribe({
@@ -88,7 +92,7 @@ function Connected({
       latest.read += 1
       stop()
     }
-  }, [connection, opened, legacy, offline])
+  }, [connection, opened, offline])
 
   // Each probe that reaches the PC reads the lists and the files again.
   useEffect(
@@ -112,17 +116,7 @@ function Connected({
     }
   }, [])
   return (
-    <main className="flex h-full min-h-0 flex-col bg-background">
-      {reconnecting ? (
-        <Note>Reconnecting…</Note>
-      ) : (
-        refused != null && <Failure error={refused} retry={resume} />
-      )}
-      {legacy && <Note>{legacyWorkspaceMessage}</Note>}
-      {notice && <Note>{notice}</Note>}
-      {problem != null && (
-        <Failure error={problem} retry={connection.workspaceWatch.changed} />
-      )}
+    <main className="relative flex h-full min-h-0 flex-col bg-background">
       {opened ? (
         <Workspace
           opened={opened}
@@ -137,9 +131,75 @@ function Connected({
           }}
         />
       ) : (
-        <Projects connection={connection} open={setOpened} leave={leave} />
+        <Projects
+          connection={connection}
+          open={(next) => {
+            setNotice(
+              legacyWorkspace(next) ? legacyWorkspaceMessage : undefined,
+            )
+            setOpened(next)
+          }}
+          leave={leave}
+        />
       )}
+      <ConnectionState
+        reconnecting={reconnecting}
+        error={refused ?? problem}
+        retry={refused != null ? resume : connection.workspaceWatch.changed}
+        notice={notice}
+        dismiss={() => setNotice(undefined)}
+      />
     </main>
+  )
+}
+
+/**
+ * The state of the connection to the PC, over the page, above the bar of
+ * the workspace and the soft keyboard: it never moves the page or resizes a
+ * terminal (docs/architecture/android.md, "Terminals and recovery").
+ */
+function ConnectionState({
+  reconnecting,
+  error,
+  retry,
+  notice,
+  dismiss,
+}: {
+  reconnecting: boolean
+  error: unknown
+  retry: () => void
+  notice?: string
+  dismiss: () => void
+}) {
+  return (
+    <div className="pointer-events-none absolute inset-x-0 bottom-20 z-20 flex flex-col items-center px-3">
+      {/* The live region stays, so that each new state is heard. */}
+      <p
+        role="status"
+        aria-live="polite"
+        className={cn(
+          'pointer-events-auto text-sm',
+          reconnecting &&
+            'rounded-full border border-hairline bg-popover px-4 py-2 text-popover-foreground shadow-overlay',
+        )}
+      >
+        {reconnecting && 'Reconnecting…'}
+      </p>
+      {!reconnecting && (error != null || notice) && (
+        <div className="pointer-events-auto max-h-[50dvh] w-full max-w-md overflow-y-auto rounded-lg border border-hairline bg-popover shadow-overlay">
+          {error != null ? (
+            <Failure error={error} retry={retry} />
+          ) : (
+            <div className="flex items-start">
+              <div className="min-w-0 flex-1 wrap-anywhere">
+                <Note>{notice}</Note>
+              </div>
+              <IconAction label="Dismiss notice" icon={X} action={dismiss} />
+            </div>
+          )}
+        </div>
+      )}
+    </div>
   )
 }
 

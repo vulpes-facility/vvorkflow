@@ -1,8 +1,9 @@
+import type { Platform } from '@/shared/lib'
+import type { ChangeSource } from './changes'
 import { displayPath } from './display-path'
 import type { SearchOptions, SearchResult } from './search'
-/** The git status of a path, as the Explorer shows it. */
-export type GitStatus =
-  'added' | 'modified' | 'deleted' | 'untracked' | 'conflict' | 'ignored'
+import { pathStatus, type GitStatus } from '@/shared/git'
+export { gitStatusNames, pathStatus, type GitStatus } from '@/shared/git'
 
 /** One worktree of a repository: in vvorkflow, one worktree is one project. */
 export interface ExplorerWorktree {
@@ -32,6 +33,26 @@ export interface DirectoryItem {
 }
 
 /**
+ * The query of the entries of a folder, which the Explorer, the Agents view,
+ * and the file links of the terminals share. It watches the worktree before
+ * the read, so that a change reads the folder again.
+ */
+export function directoryQuery(
+  source: Pick<ExplorerSource, 'id' | 'listDirectory'>,
+  changes: ChangeSource | undefined,
+  worktree: string,
+  path: string,
+) {
+  return {
+    queryKey: ['explorer', source.id, 'directory', worktree, path],
+    queryFn: async () => {
+      await changes?.watch(worktree)
+      return source.listDirectory(worktree, path)
+    },
+  }
+}
+
+/**
  * A path with a git status, relative to its worktree. A folder that git
  * reports as a whole, such as an ignored folder, ends with `/`.
  */
@@ -50,19 +71,26 @@ export interface ExplorerSource {
   id: string
   listDirectory: (worktree: string, path: string) => Promise<DirectoryItem[]>
   replaceMatches?: import('./search').ReplaceMatches
+  /**
+   * The best files of the worktrees for the text of Quick Open, the best
+   * first, each with its worktree.
+   */
   searchFiles?: (
-    worktree: string,
-  ) => Promise<{ paths: string[]; truncated: boolean }>
+    worktrees: string[],
+    query: string,
+  ) => Promise<{ files: { worktree: string; path: string }[] }>
   readStatus: (worktree: string) => Promise<ChangedItem[]>
   /**
-   * Finds a text in the files of a worktree that git does not ignore. Rejects
-   * a query that is not a valid expression, with the reason.
+   * Finds a text in the files of a worktree that git does not ignore, and
+   * gives each page of its matches as it comes. A caller that leaves before
+   * the last page stops the search. Rejects a query that is not a valid
+   * expression, with the reason.
    */
   searchText?: (
     worktree: string,
     query: string,
     options: SearchOptions,
-  ) => Promise<SearchResult>
+  ) => AsyncIterable<SearchResult>
   /**
    * The changes of the entries, which the menu of the Explorer shows when
    * they are there. Each one rejects with an error whose message tells why,
@@ -90,6 +118,18 @@ export type OpenExternalEntry = (
   path: string,
   action: 'open' | 'reveal',
 ) => Promise<void>
+
+/**
+ * The name of the action that shows a file or a folder in the file manager
+ * of a system, as the system names it.
+ */
+export function revealName(platform: Platform): string {
+  return platform === 'macos'
+    ? 'Reveal in Finder'
+    : platform === 'windows'
+      ? 'Show in File Explorer'
+      : 'Show in File Manager'
+}
 
 /** The place of a row, or none for the row of a repository. */
 export function placeOf(
@@ -132,65 +172,6 @@ export interface TreeNode {
   expandable: boolean
   /** The rows in it, when they are known. */
   children?: TreeNode[]
-}
-
-export const gitStatusNames: Record<GitStatus, string> = {
-  added: 'added',
-  modified: 'modified',
-  deleted: 'deleted',
-  untracked: 'untracked',
-  conflict: 'conflict',
-  ignored: 'ignored',
-}
-
-/** The order of importance, from the most important status. */
-const importance: GitStatus[] = [
-  'conflict',
-  'deleted',
-  'modified',
-  'added',
-  'untracked',
-]
-
-/**
- * Finds the status of a path from the changed paths of its worktree.
- *
- * @param path The path relative to the worktree; empty for the worktree.
- * @returns The most important status of the path itself, of the paths in
- * it for a folder, and of a folder above it that git reports as a whole, such
- * as an untracked or an ignored folder. An ignored path in a folder does not
- * make the folder ignored. A path with no change has none.
- */
-export function pathStatus(
-  changes: readonly ChangedItem[] | undefined,
-  path: string,
-  folder: boolean,
-): GitStatus | undefined {
-  if (!changes) return undefined
-  const asFolder = `${path}/`
-  const statuses = new Set<GitStatus>()
-  for (const change of changes) {
-    // The path itself, as a file, or as a folder that git reports as a whole.
-    const own = change.path === path || change.path === asFolder
-    // A path in the folder; an ignored one does not make the folder ignored.
-    const inside =
-      folder &&
-      (path === '' || change.path.startsWith(asFolder)) &&
-      change.status !== 'ignored'
-    // A folder above, that git reports as a whole, holds the path.
-    const above =
-      path !== '' &&
-      change.path.endsWith('/') &&
-      change.path !== asFolder &&
-      path.startsWith(change.path)
-    if (own || inside || above) statuses.add(change.status)
-  }
-  // The most important status wins, so a deletion in an untracked or an
-  // ignored folder still shows; ignored shows only when nothing else does.
-  return (
-    importance.find((status) => statuses.has(status)) ??
-    (statuses.has('ignored') ? 'ignored' : undefined)
-  )
 }
 
 // The ids of the rows name the kind of the row, and join their parts with

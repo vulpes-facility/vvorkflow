@@ -7,6 +7,7 @@ import {
   useSyncExternalStore,
 } from 'react'
 import {
+  aboutApp,
   agentHome,
   gitSource,
   listAgents,
@@ -23,10 +24,13 @@ import { browserPages } from '../api/browser-pages'
 import { engineConnections } from '../api/engine-connections'
 import { projectQuery, useEngineExplorer } from '../api/engine-explorer'
 import { engineFiles } from '../api/engine-files'
+import { fileDrops } from '../api/file-drops'
 import { useEngineProjects } from '../api/engine-projects'
 import {
+  engineLaunches,
   engineMail,
   engineUsage,
+  ideWatch,
   recovery,
   worktreeWatch,
 } from '../api/engine-stream'
@@ -34,6 +38,8 @@ import { terminalWorktree } from '../model/terminal-owner'
 import { WorkspaceJournal } from '../model/workspace-journal'
 import { useEngineTerminals, useSessionList } from '../api/engine-terminals'
 import { useEngineWorkspace } from '../api/engine-workspace'
+import { useEngineWorkspaces } from '../api/engine-workspaces'
+import { displayPath } from '../model/display-path'
 import { useExternalTerminals } from '../api/external-terminals'
 import { systemMenuBar } from '../api/menu-bar'
 import { useSettingsLayers } from '../api/settings-layers'
@@ -56,15 +62,48 @@ export function Workbench({ platform, windowControls }: WorkbenchProps) {
     recovery.reconnecting,
   )
   const workspaces = useEngineWorkspace(journal, list.refresh)
+  const workspaceList = useEngineWorkspaces(workspaces.openPath, list.sessions)
+  // The Welcome tab shows the recent workspaces of this window's engine.
+  const recent = workspaceList?.groups.find((group) => group.current)
+  const recentWorkspaces = useMemo(
+    () =>
+      (recent?.entries ?? []).map((entry) => ({
+        id: entry.key,
+        name: entry.name,
+        detail: displayPath(entry.path),
+        file: entry.file,
+        path: entry.path,
+      })),
+    [recent],
+  )
+  const { openPath: openWorkspacePath } = workspaces
+  const openRecent = useCallback(
+    (workspace: { id: string }) =>
+      openWorkspacePath(
+        recentWorkspaces.find(({ id }) => id === workspace.id)?.path ??
+          workspace.id,
+      ),
+    [recentWorkspaces, openWorkspacePath],
+  )
   const current = workspaces.workspace
+  // The window gets the actions of agents in the workspace that it shows.
+  const key = current?.key
+  useEffect(() => {
+    if (isTauri()) ideWatch.watch(key)
+  }, [key])
   const { repositories, errors, explorer } = useEngineExplorer(
     current?.projects ?? [],
   )
   const projectErrors = workspaces.openError
     ? [workspaces.openError, ...errors]
     : errors
-  const { projects, engineError, engineVersion, createProject } =
-    useEngineProjects()
+  const {
+    projects,
+    engineError,
+    engineVersion,
+    engineProtocol,
+    createProject,
+  } = useEngineProjects()
   const { openPath, saveState, continues } = workspaces
   const workspace: WorkspaceView | undefined = useMemo(
     () =>
@@ -153,6 +192,8 @@ export function Workbench({ platform, windowControls }: WorkbenchProps) {
       projects={projects}
       engineError={engineError}
       engineVersion={engineVersion}
+      engineProtocol={engineProtocol}
+      about={isTauri() ? aboutApp : undefined}
       onOpenProject={(project) => openPath(project.id)}
       onCreateProject={
         createProject &&
@@ -164,10 +205,14 @@ export function Workbench({ platform, windowControls }: WorkbenchProps) {
       repositories={repositories}
       projectErrors={projectErrors}
       workspace={workspace}
-      recentWorkspaces={workspaces.recentWorkspaces}
-      onOpenRecentWorkspace={workspaces.openRecent}
+      recentWorkspaces={recentWorkspaces}
+      onOpenRecentWorkspace={workspaceList && openRecent}
+      workspaceList={workspaceList}
       onOpenWorkspace={workspaces.openWorkspace}
       onAddProject={workspaces.addProject}
+      onAddFolder={workspaces.addFolder}
+      onOpenPath={isTauri() ? openPath : undefined}
+      fileDrops={isTauri() ? fileDrops : undefined}
       onRemoveProject={
         workspaces.removeProject &&
         ((repository, detached) =>
@@ -179,10 +224,12 @@ export function Workbench({ platform, windowControls }: WorkbenchProps) {
       explorer={explorer}
       files={isTauri() ? engineFiles : undefined}
       changes={isTauri() ? worktreeWatch : undefined}
+      agentActions={isTauri() ? ideWatch : undefined}
       engines={isTauri() ? engineConnections : undefined}
       mail={isTauri() ? engineMail : undefined}
       listAgents={isTauri() ? listAgents : undefined}
       agentUsage={isTauri() ? engineUsage : undefined}
+      agentLaunches={isTauri() ? engineLaunches : undefined}
       agentHome={isTauri() ? agentHome : undefined}
       settings={isTauri() ? appSettings : undefined}
       settingsLayers={layers}

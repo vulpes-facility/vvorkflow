@@ -10,6 +10,17 @@ use vvorkflow_protocol::{
     Response,
 };
 
+/// The paths that Quick Open lists with no text, or its error.
+fn listed(engine: &Engine, worktree: &str) -> Result<Vec<String>, vvorkflow_protocol::EngineError> {
+    let request = vvorkflow_protocol::SearchFiles {
+        worktrees: vec![worktree.to_owned()],
+        query: String::new(),
+    };
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let found = engine.search_files(&request, &stop)?;
+    Ok(found.files.into_iter().map(|file| file.path).collect())
+}
+
 /// Runs git in `directory` without the global or system settings of the
 /// machine, such as commit signing. An argument need not be UTF-8.
 fn git<S: AsRef<std::ffi::OsStr>>(directory: &Path, arguments: &[S]) -> bool {
@@ -89,7 +100,7 @@ fn a_repository_opens_with_its_worktrees_and_the_current_one() {
     assert_eq!(initial.pending, std::slice::from_ref(&sibling));
     assert_eq!(initial.worktrees.len(), 1);
     assert_eq!(
-        engine.search_files(&sibling).unwrap_err().code,
+        listed(&engine, &sibling).unwrap_err().code,
         ErrorCode::PermissionDenied
     );
 
@@ -683,12 +694,17 @@ fn hello_answers_the_root_and_refuses_another_protocol() {
     assert_eq!(welcome.protocol, PROTOCOL_VERSION);
     assert_eq!(welcome.root, root.to_string_lossy());
 
-    let refused = engine
-        .hello(Hello {
-            protocol: PROTOCOL_VERSION + 1,
-        })
-        .unwrap_err();
-    assert_eq!(refused.code, ErrorCode::FailedPrecondition);
+    // The error names both versions, so the owner knows which one to update.
+    for protocol in [PROTOCOL_VERSION - 1, PROTOCOL_VERSION + 1] {
+        let refused = engine.hello(Hello { protocol }).unwrap_err();
+        assert_eq!(refused.code, ErrorCode::FailedPrecondition);
+        assert_eq!(
+            refused.message,
+            format!(
+                "The protocols differ: client {protocol}, engine {PROTOCOL_VERSION}. Update the older one."
+            )
+        );
+    }
 }
 
 #[test]
@@ -879,10 +895,8 @@ fn linked_checkouts_are_separate_from_their_parent_and_git_data() {
     assert_eq!(opened.worktrees.len(), 3);
     for path in [&nested, &managed] {
         assert!(
-            engine
-                .search_files(&text(path))
+            listed(&engine, &text(path))
                 .unwrap()
-                .paths
                 .contains(&"README.md".into())
         );
     }
@@ -905,10 +919,8 @@ fn linked_checkouts_are_separate_from_their_parent_and_git_data() {
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].name, "notes.txt");
     assert!(
-        !engine
-            .search_files(&text(&main))
+        !listed(&engine, &text(&main))
             .unwrap()
-            .paths
             .iter()
             .any(|p| p.starts_with(".claude/worktrees/task/"))
     );
@@ -946,10 +958,10 @@ fn add_worktree(main: &Path, path: &Path) {
     assert!(git(main, &[&arguments[..], &[path.as_os_str()]].concat()));
 }
 
-/// The engine keeps each path that git writes exact, and leaves out one that
-/// is not UTF-8 only in its answers. So a registered worktree whose path is
-/// not UTF-8 never stands for an ordinary folder whose name has a
-/// replacement character in its place.
+/// The engine never reads a path that git writes with a replacement
+/// character, and leaves out a worktree whose path is not UTF-8. So a
+/// registered worktree whose path is not UTF-8 never stands for an ordinary
+/// folder whose name has a replacement character in its place.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_worktree_that_is_not_utf8_never_stands_for_another_folder() {
@@ -1114,7 +1126,7 @@ fn remote_discovery_omits_even_approved_paths_outside_the_projects_root() {
     assert_eq!(opened.worktrees.len(), 1);
     assert!(opened.pending.is_empty());
     assert_eq!(
-        engine.search_files(&outside).unwrap_err().code,
+        listed(&engine, &outside).unwrap_err().code,
         ErrorCode::PermissionDenied
     );
 }

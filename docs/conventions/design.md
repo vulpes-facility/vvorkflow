@@ -16,7 +16,9 @@ There is no separate design file.
 4. Map each third-party theme, such as dockview, to the semantic variables, as `src/app/styles/dockview-theme.css` does.
 5. The app icon is the exception to rule 1, because an icon file cannot read `tokens.css`.\
    Its source, `apps/desktop/src-tauri/icons/icon.svg`, keeps the sRGB values of the tokens that it uses.\
-   After a change to it, run `pnpm --filter @vvorkflow/desktop tauri icon src-tauri/icons/icon.svg -o src-tauri/icons`, and keep only the desktop sizes.
+   After a change to it, run `pnpm --filter @vvorkflow/desktop tauri icon src-tauri/icons/icon.svg -o src-tauri/icons`, and keep only the desktop sizes.\
+   For the macOS tray template, keep the two paths and their group from the same SVG, use black strokes on transparency and set the view box to `148 148 728 728`.\
+   Run the icon command on that SVG with `-p 22 -p 44` and save the outputs as `trayTemplate.png` and `trayTemplate@2x.png` in the same icon folder.
 6. `apps/desktop/tests/design-tokens.test.ts` checks these rules in part:\
    the structure of `tokens.css` (rules 1 and 2), raw color values, raw lengths in arbitrary values and Tailwind palette colors in `src/` (rule 3), and the contrast rules below.\
    It does not check opacity modifiers such as `bg-primary/80`, so check those in review.\
@@ -66,7 +68,8 @@ The app MUST conform to WCAG 2.2 Level AA.
 5. Do not show a meaning with color alone.\
    For example, a git status has a color and a shape.
 6. Each action that uses a drag MUST also have a way that does not use a drag, for example a context menu item or a command.\
-   A tab moves with the items of its menu: split right, and move to the next or the previous group.\
+   A tab moves with the items of its menu: move to the next or the previous group, and split right.\
+   Split right moves a terminal, a browser page, Welcome or Settings to a new group, and opens a file in a new pane there, after which **Close** takes the old tab away.\
    Shift+F10 or the Menu key opens the menu of the focused tab (`useTabMenuKeys`).\
    The side bar width changes with the menu of its header row, or with the arrow keys on the separator.
 7. A control that is inside a tab or a row, such as the close icon of a tab, is a pointer target only.\
@@ -87,7 +90,8 @@ The app MUST conform to WCAG 2.2 Level AA.
 10. `pnpm screens` checks each screen story with axe-core, for the rules of WCAG 2.0, 2.1, and 2.2 at Level A and AA.\
     It also measures each pointer target, and finds horizontal scroll in the page and in each scroll area.\
     A screen MUST pass all of these checks.\
-    The checks leave out the focus guards of Base UI (`[data-base-ui-focus-guard]`), visually hidden spans of 1 by 1 CSS pixels that keep the focus order of a popup, because they are not controls: in WebKit on macOS, Base UI gives them `role="button"` only so that its focus trap catches the cursor of VoiceOver (`e2e/screen-checks.ts`).
+    The checks leave out the focus guards of Base UI (`[data-base-ui-focus-guard]`), visually hidden spans of 1 by 1 CSS pixels that keep the focus order of a popup, because they are not controls: in WebKit on macOS, Base UI gives them `role="button"` only so that its focus trap catches the cursor of VoiceOver (`e2e/screen-checks.ts`).\
+    Each axe-core check of a spec MUST use the same audit, `audit` in `e2e/screen-checks.ts`: the same rules, the open popups in their portals, and no focus guard.
 
 ## Shell
 
@@ -148,7 +152,7 @@ The shell follows value 5 of the [core values](../core-values.md).
 8. A notice of the workbench, such as a failed workspace backup, a failed save, a file that changed on the disk, a problem with the workspace file, a failed action or a terminal problem, MUST NOT move or resize the editor area, the content of a tab or another region.\
    It shows in the status bar (`Notice`), never as a row above or below a region.\
    The status bar shows one notice at a time, by one rule (`firstNotice`).\
-   It shows first the notice that can lose edits, then the result of the last action, and then the state of a file, the workspace or a terminal.\
+   It shows first the notice that can lose edits, then the result of the last action, also an action of an agent, and then the state of a file, the workspace or a terminal.\
    A notice of a tab, such as a change on the disk, shows only while its tab is active (`PanelNotices`).\
    Until then it waits on the tab: the tab shows the icon of the notice in the place of the unsaved mark, and gives the message after "Unsaved changes" in its description.\
    The notice takes only the free space after the start items, on their row, so it never adds a row to the status bar.\
@@ -216,6 +220,11 @@ These rules apply to each kind of tab in each group of the editor area: a file, 
    The count of the hidden tabs keeps its width, so that a scroll does not change the width of the row.
 6. The focus ring and the accent line of the active tab follow the bounds of the tab.\
    The keyboard navigation, the tab menu, the middle button, a drag and a press on a tab do not change (see item 3 of [Accessibility](#accessibility)).
+7. A pinned tab shows a pin in the place of the close icon, and an unpin icon while the pointer is over the pin; the pin is a pointer target only, as the close icon is.\
+   Its unsaved mark or its notice mark shows next to the pin, so that the pin never hides it (WCAG 2.2 SC 1.4.1).\
+   A pinned tab keeps the width rule of item 1, so that its title stays readable.
+8. The menu of a tab has, in this order: **Pin tab** or **Unpin tab** and **Keep open**; the close actions; the split and the moves; the paths of a file; and the actions of a file, such as **Open changes**.\
+   A separator divides the parts, and the menu shows only the actions that apply.
 
 ## Settings
 
@@ -241,7 +250,8 @@ These rules apply to each kind of tab in each group of the editor area: a file, 
    The editor tabs, settings search and category controls MUST stay in place when the user scrolls the results.
 5. **Hotkeys** MUST show a search field above a table with **Command** and **Hotkey** columns.\
    Include commands with no assigned key.\
-   Show the reset action in each row that has a user shortcut.
+   Show the reset action in each row that has a user shortcut.\
+   The field of a command shows its first key, and the other keys of the command show under the field, as the description of the field.
 
 ## Agents
 
@@ -271,7 +281,7 @@ These rules apply to each kind of tab in each group of the editor area: a file, 
    It shows **Install** or **Uninstall** beside the version, and **Use** with the IDE version when a switch is available.\
    A dot on **Settings** and an icon beside each agent show what needs attention.\
    On hover and keyboard focus, the dot shows a summary, and the icon shows the agent, the versions, the session information, and the action.\
-   For Pager in Codex, the `/hooks` action stays until Codex confirms the approval of all six hooks.\
+   For Pager in Codex, the `/hooks` action stays until Codex confirms the approval of all seven hooks.\
    A failure to read the approval state shows its reason.\
    Both marks go away when the problem is solved.
 9. **Settings > Plugins** shows the usage source and the last Claude Code report.\
@@ -302,6 +312,19 @@ These rules apply to each kind of tab in each group of the editor area: a file, 
    **Show older** at the end of **Messages** adds the next page.
 6. **Clear history** opens a modal dialog, which names the scope and the engine and says that unacknowledged messages stay.\
    The scope is the selected room, the selected agent, or the whole history when the dialog opens (item 2 of [Side bar views](#side-bar-views)).
+
+## Workspaces
+
+1. The view has one section for each engine that a window uses, named as the connection manager names the engine, with the local engine first (item 1 of [Side bar views](#side-bar-views)).\
+   Each header shows the count of its workspaces.\
+   An engine that gives no list shows its error as the text of its section, and has no count.
+2. A row shows the icon of a workspace file or a folder, the name, and the path, which loses its start first when the row is too narrow.\
+   Under the name, the row tells its facts in words: its running terminals, its unsaved edits, and its window.\
+   A row with no fact has one line.\
+   The workspace of the window has a heavier font and `aria-current`.
+3. A disabled item of the menu of a row shows its reason under its name, in the same item.\
+   The palette list shows the engine and the window of each choice after its name, and marks the workspace of the window.
+4. The status bar shows the name of the workspace of the window after the engine, with the icon of a workspace file.
 
 ## Explorer
 
@@ -363,19 +386,20 @@ An agent runs its real TUI in it (value 3).
      A drag selects text without copying it. Ctrl+Shift+A selects all text. Escape clears a selection.\
      Ctrl+C, Ctrl+Shift+C, Ctrl+Insert and Enter copy selected text and clear the selection.\
      Without a selection, Ctrl+C interrupts the program and Enter goes to the program.\
-     Ctrl+V, Ctrl+Shift+V and Shift+Insert let the WebView paste once through xterm.js.\
+     Ctrl+V, Ctrl+Shift+V and Shift+Insert let the WebView paste once, in the order of the input and with the [paste warnings](../architecture/terminals.md#paste-warnings) and the [paste filter](../architecture/terminals.md#paste-filter) of Windows Terminal.\
      A middle click does not paste.\
      Send clipboard reads and subsequent input in user order. Keep at most 1 MiB of data behind a pending read.\
      If a read fails, the terminal loses focus or the limit is exceeded, discard pending reads and input, including Enter.\
      If the program requests mouse events, give it the mouse unless the user holds Shift.\
-     Only registered Ctrl+Shift letter shortcuts run workbench commands. Send other Ctrl+Shift letters to the program.\
+     Only registered Ctrl+Shift letter and digit shortcuts run workbench commands. Send other Ctrl+Shift letters to the program.\
+     Ctrl+Shift with a digit from 1 to 9 goes to the workbench, as Windows Terminal keeps it for its tabs.\
      An IME keeps its keys during composition. A character from AltGr stays a character.\
      A terminal of a session on Windows sends the keys as Windows Terminal 1.25: win32 input records, and the Kitty keys after a program pushes flags ([Keys on Windows](../architecture/terminals.md#keys-on-windows)).\
      Use the same rules for all programs and clipboard formats. Remote programs have no access to the local clipboard through this feature.
    - On Linux, follow GNOME Terminal. Selecting text sets PRIMARY and leaves CLIPBOARD unchanged.\
      Ctrl+Shift+C and Ctrl+Insert copy to CLIPBOARD. Ctrl+Shift+V and Ctrl+Shift+Insert paste CLIPBOARD.\
      Shift+Insert and the middle button paste PRIMARY. Only a focused workbench can request either selection from GTK.\
-     Other registered Ctrl+Shift letters go to the workbench. Send the remaining Ctrl keys to the program.
+     Other registered Ctrl+Shift letters and digits go to the workbench. Send the remaining Ctrl keys to the program.
    - The terminal MUST prevent the default browser menu for both pointer and keyboard requests.\
      A right click MUST send the press and release to a program that requests mouse reports unless the user holds Shift.
    - On all desktop systems, a right click that does not go to the program, Shift+right click, the Menu key and Shift+F10 MUST open the terminal menu.\
@@ -385,6 +409,8 @@ An agent runs its real TUI in it (value 3).
      The menu belongs to the terminal for pending reads. Cancel the queue when focus leaves both.
    - On macOS and Linux, a program that requests mouse reports gets the middle button unless Shift is down.\
      Keep the order of reads and later input, and use the same limits and cancellation rules as on Windows.
+   - On each system, Ctrl+Tab, Ctrl+PageUp and Ctrl+PageDown, also with Shift, go to the workbench, because the terminals of the systems keep them for their tabs: Windows Terminal Ctrl+Tab, GNOME Terminal Ctrl+PageUp and Ctrl+PageDown, and Terminal.app Ctrl+Tab.\
+     Only such a key of a command runs the command, and the program gets each other such key ([Tabs](../architecture/workbench.md#tabs)).
    - The shortcut of the Explorer (`mod+Shift+E`) is one of those keys, and it moves the focus out of the terminal (SC 2.1.2).
 4. The Explorer tooltip and the **Show Explorer** command in the palette show the shortcut.\
    The accessible description of the terminal input explains how to move focus to the Explorer.\
@@ -403,7 +429,9 @@ An agent runs its real TUI in it (value 3).
    If a new composition starts during a clipboard read, keep the edit until it ends. Send it after the paste.\
    In WebKit, a direct edit after a syllable can have no preceding key event. Send that edit with the syllable, also in screen reader mode.\
    The IME can move the caret of the input back into the text that it holds. Take each syllable at the caret, not at the end of that text.\
-   In Chromium, the IME can end a syllable with a key and then insert the character of that key, such as a digit or a period, outside a composition. Send that character after the syllable, also in screen reader mode.\
+   A key that the IME processes has the key code 229 (UI Events). Send the text that the IME inserts for this key outside a composition once, at its input event, also in screen reader mode.\
+   This text can be the character of a key that ends a syllable, such as a space, a digit or a period, and Android can deliver it after the timer of xterm.js for that key.\
+   A composition update outside a composition starts a composition at the caret, so the text before the caret does not go again. A compositionend after the end of a composition sends nothing.\
    If the engine does not confirm a write, show an alert outside the output stream and pause input until the user selects **Resume input**.\
    Tab MUST reach this button while input is paused.
 8. A hyperlink that a program writes (OSC 8) opens in the browser on Command+click on macOS, as in iTerm2, and on Ctrl+click on Windows and Linux.\
@@ -437,11 +465,17 @@ Both are CodeMirror 6, in `apps/desktop/src/pages/workbench/ui/editor/`.
      A pressed toggle has `aria-pressed`, a surface, and a border.
    - A regular expression that does not compile shows `aria-invalid` on the field and an `ErrorMark` with the message.
    - Enter and Shift+Enter move to the next and the previous match, Escape closes the panel and gives the focus back to the editor, and `mod+F` opens it with the selection as the query.\
+     **Replace** (`Ctrl+H`, and `Option+Command+F` on macOS) opens it with the second row, or shows the row of the open panel: with a query, the replace field takes the focus, and with none, the find field keeps it.\
+     A layout switch of a diff keeps the row.\
      The rows wrap at 320 CSS pixels.
 5. The diff shows `original` at the left and the editable text at the right when the editor is wider than `--vv-narrow-max-w` (640 CSS pixels), and one unified column when it is not.\
    The width of the editor decides, and not the width of the window (`ResizeObserver`).\
    A changed line has a tint and a mark in the gutter, a plus for an added line and a minus for a removed line, and a removed text has a strike.\
    Unchanged lines far from a change collapse.\
+   The diff finds the changed lines first, with the patience diff and the diff of Myers between its anchors, and then the changed text in each group of changed lines (`src/shared/editor/grouped-diff.ts`).\
+   So a few changes far apart in a large file make a small chunk each, and the unified column draws only the chunks in sight, where one chunk of the whole range would draw all of its removed lines.\
+   A group with no line in common over 1,000 line edits, or with more than 16,000 characters on its shorter side, is one chunk of whole lines.\
+   The diff of lines takes at most 2,000,000 steps for one diff, after which each part that is left is one chunk of whole lines ([Resource rules](../architecture/limits.md#memory-limits)).\
    `mod+Alt+U` opens the collapsed regions that show, because a region opens by a click only.\
    In both editable and read-only comparisons, drag the divider or focus it and press Left or Right to adjust the panes.
    Each pane keeps at least 20% of the available width.
@@ -544,6 +578,14 @@ The only loads that they allow are the URLs that the host gives (`resolveImage` 
    A table and a code block scroll inside themselves.
 7. The image viewer fits the view and never enlarges.\
    Its buttons and the keys `+`, `-`, and `0` zoom, and its pixel size shows as data.\
+   The wheel with Ctrl, or with Option on macOS, zooms one step for each wheel event around the point under the pointer, with the keys of the image preview of VS Code.\
+   A touchpad pinch zooms the image around the pointer by the scale of the pinch, in the range of the steps (the pinch rule of the [terminal zoom](../architecture/terminals.md#zoom), rule 8).\
+   Chromium sends a wheel event with Ctrl.\
+   On macOS, WKWebView gives the scale since the start of the gesture.\
+   For each change, multiply the image scale by the new gesture scale divided by the previous gesture scale.\
+   Only the scroll area of the image takes these events.\
+   It cancels the gesture so that a wheel event for the same pinch cannot zoom the image again.\
+   The wheel without a zoom key scrolls.\
    A transparent image sits on a checkerboard of two surface colors (`checkerboard`).
 8. A video and an audio file use the native controls, with no autoplay and `preload="metadata"`.\
    A tab that is not active pauses, remembers the position, and removes the source (`load()` frees the decoder).\

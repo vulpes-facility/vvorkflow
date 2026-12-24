@@ -35,6 +35,19 @@ function terminal(id: string, session: string, closed: string[]) {
 }
 
 describe('the close guard', () => {
+  it('tells each panel that the user closes, and no panel that a release takes away', () => {
+    const { guard: closing } = guard()
+    const recorded: string[] = []
+    closing.recordClosesWith((panel) => recorded.push(panel.id))
+    const closed: string[] = []
+    const kept = panel('a', closed)
+    const replaced = panel('b', closed)
+    closing.close([kept])
+    closing.release(replaced, 'preview-replaced')
+    expect(closed).toEqual(['a', 'b'])
+    expect(recorded).toEqual(['a'])
+  })
+
   it('asks before it closes a terminal panel, and ends its terminal only when the user agrees', () => {
     const { guard: closing, asked } = guard()
     const ended: string[] = []
@@ -115,6 +128,61 @@ describe('the close guard', () => {
     const failed = closing.confirmAll()
     await asked[2]?.save()
     await expect(failed).resolves.toBe(false)
+  })
+})
+
+describe('the panes of one file', () => {
+  /** An unsaved pane of the file `key`, which counts its saves. */
+  const pane = (key: string, saves: string[], ok = true) => ({
+    title: key,
+    documentKey: key,
+    save: () => {
+      saves.push(key)
+      return Promise.resolve(ok)
+    },
+  })
+
+  it('close a pane with no question while another pane keeps its edits', () => {
+    const { guard: closing, asked } = guard()
+    const closed: string[] = []
+    const saves: string[] = []
+    closing.mark('left', pane('a.ts', saves))
+    closing.mark('right', pane('a.ts', saves))
+    expect(closing.hasDocument('a.ts')).toBe(true)
+    closing.close([panel('left', closed)])
+    expect(asked).toEqual([])
+    expect(closed).toEqual(['left'])
+    expect(closing.hasDocument('a.ts')).toBe(true)
+  })
+
+  it('ask once and save once for the panes of a file that close together', async () => {
+    const { guard: closing, asked } = guard()
+    const closed: string[] = []
+    const saves: string[] = []
+    closing.mark('left', pane('a.ts', saves))
+    closing.mark('right', pane('a.ts', saves))
+    closing.mark('other', pane('b.ts', saves, false))
+    closing.close([
+      panel('left', closed),
+      panel('right', closed),
+      panel('other', closed),
+    ])
+    expect(asked[0]?.titles).toEqual(['a.ts', 'b.ts'])
+    await asked[0]?.save()
+    expect(saves).toEqual(['a.ts', 'b.ts'])
+    expect(closed).toEqual(['left', 'right'])
+  })
+
+  it('ask once for a file with two panes before the window closes', async () => {
+    const { guard: closing, asked } = guard()
+    const saves: string[] = []
+    closing.mark('left', pane('a.ts', saves))
+    closing.mark('right', pane('a.ts', saves))
+    const quit = closing.confirmAll()
+    expect(asked[0]?.titles).toEqual(['a.ts'])
+    await asked[0]?.save()
+    await expect(quit).resolves.toBe(true)
+    expect(saves).toEqual(['a.ts'])
   })
 })
 

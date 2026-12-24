@@ -30,13 +30,13 @@ impl Root {
             .git_dir
             .as_ref()
             .ok_or_else(|| failed("This folder has no Git repository."))?;
-        if !same_folder(&self.dir, &self.path) {
+        if !same_folder(&self.dir, self.path.as_path()) {
             return Err(error(
                 ErrorCode::PermissionDenied,
                 "The open worktree moved.".into(),
             ));
         }
-        let mut cmd = git::in_worktree(dir, &self.path);
+        let mut cmd = git::in_worktree(dir, self.path.as_path());
         cmd.arg("--literal-pathspecs").args(args);
         Ok(cmd)
     }

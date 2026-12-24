@@ -7,6 +7,7 @@ import {
   sampleSource,
   type SampleRepository,
 } from './repositories'
+import { addFolder, openPath, sampleFileDrops } from './file-drops'
 
 export type SampleWorkbenchProps = Omit<
   ComponentProps<typeof WorkbenchPage>,
@@ -41,6 +42,9 @@ export function SampleWorkbench({
   )
   return (
     <WorkbenchPage
+      fileDrops={sampleFileDrops}
+      onAddFolder={addFolder}
+      onOpenPath={openPath}
       {...props}
       repositories={repositories ? opened : undefined}
       explorer={repositories ? source : undefined}

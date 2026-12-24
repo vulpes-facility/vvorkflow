@@ -18,8 +18,8 @@ use tokio::{
     time::{sleep, timeout},
 };
 use vvorkflow_protocol::{
-    CreateSession, ErrorCode, Hello, ListProjects, ListSessions, PROTOCOL_VERSION, Request,
-    SessionRef,
+    CreateSession, ErrorCode, ForgetWorkspace, Hello, ListProjects, ListSessions, PROTOCOL_VERSION,
+    Request, SessionRef,
 };
 use vvorkflow_server::{
     Device, DirectClient, Endpoint, EngineClient, Permission, Permissions,
@@ -34,18 +34,16 @@ impl Drop for Server {
     }
 }
 async fn engine(program: &Path, home: &Path, endpoint: &Endpoint) -> Server {
-    let server = Server(
-        Command::new(program)
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .env("HOME", home)
-            .env("XDG_RUNTIME_DIR", home)
-            .env("VVORKFLOW_ROOT", home.join("projects"))
-            .arg("--app-settings")
-            .arg(home.join("config/settings.json"))
-            .spawn()
-            .unwrap(),
-    );
+    let mut command = Command::new(program);
+    command
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", home)
+        .env("XDG_RUNTIME_DIR", home)
+        .env("VVORKFLOW_ROOT", home.join("projects"))
+        .arg("--app-settings")
+        .arg(home.join("config/settings.json"));
+    let server = Server(support::start(&mut command).unwrap());
     timeout(Duration::from_secs(5), async {
         while access::settings(endpoint, Action::Read).await.is_err() {
             sleep(Duration::from_millis(20)).await;
@@ -55,6 +53,29 @@ async fn engine(program: &Path, home: &Path, endpoint: &Endpoint) -> Server {
     .unwrap();
     server
 }
+
+/// A listener on `address` that the test frees, so that the port is free to
+/// bind again: the bind holds [`support::starts`], so no child that another
+/// test starts keeps the socket. A port that is still in use names the
+/// sockets that hold it, also one that is bound and does not listen.
+fn listen(address: &str) -> std::net::TcpListener {
+    let bound = {
+        let _starts = support::starts();
+        std::net::TcpListener::bind(address)
+    };
+    bound.unwrap_or_else(|error| {
+        let port = address.rsplit_once(':').map_or(address, |(_, port)| port);
+        let holders = Command::new("lsof")
+            .args(["-nP", &format!("-iTCP:{port}")])
+            .output()
+            .map_or_else(
+                |failed| format!("lsof does not run: {failed}"),
+                |output| String::from_utf8_lossy(&output.stdout).into_owned(),
+            );
+        panic!("The test cannot listen on {address}: {error}. The sockets of the port:\n{holders}")
+    })
+}
+
 fn review() -> (
     Review,
     oneshot::Receiver<access::Prompt>,
@@ -102,11 +123,16 @@ fn machine_port() -> u16 {
         if KNOWN_PORTS.contains(&port) {
             continue;
         }
-        let socket = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
-        if socket
-            .bind(&std::net::SocketAddr::from(([127, 0, 0, 1], port)).into())
-            .is_ok()
-        {
+        // A child that another test starts while the probe is made keeps
+        // the bound socket, and the port stays taken ([`support::starts`]).
+        let free = {
+            let _starts = support::starts();
+            let socket = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
+            socket
+                .bind(&std::net::SocketAddr::from(([127, 0, 0, 1], port)).into())
+                .is_ok()
+        };
+        if free {
             return port;
         }
     }
@@ -238,7 +264,7 @@ impl Machine {
 async fn a_busy_address_keeps_the_preference_and_recovers_after_the_port_is_free() {
     let mut pc = Machine::start().await;
     pc.server.take();
-    let blocker = std::net::TcpListener::bind(&pc.address).unwrap();
+    let blocker = listen(&pc.address);
     pc.restart().await;
     let state = read(&pc.ep).await;
     assert!(state.address.is_none());
@@ -265,7 +291,7 @@ async fn a_busy_address_keeps_the_preference_and_recovers_after_the_port_is_free
     .expect("the engine reopens the saved listener");
 
     pc.server.take();
-    let blocker = std::net::TcpListener::bind(&pc.address).unwrap();
+    let blocker = listen(&pc.address);
     pc.restart().await;
     pc.toggle(false).await;
     drop(blocker);
@@ -475,7 +501,7 @@ impl Legacy {
     fn start(pc: &Machine) -> Legacy {
         use futures_util::{SinkExt, StreamExt};
         use tokio_tungstenite::{accept_async, tungstenite::Message};
-        let held = std::net::TcpListener::bind(&pc.address).unwrap();
+        let held = listen(&pc.address);
         let legacy = Legacy {
             port: Arc::new(Mutex::new(Some(held))),
             asked: Arc::default(),
@@ -498,7 +524,7 @@ impl Legacy {
                                 let address = action["address"].as_str().map(str::to_owned);
                                 asked.lock().unwrap().push(address.clone());
                                 held.take();
-                                *held = address.map(|a| std::net::TcpListener::bind(a).unwrap());
+                                *held = address.as_deref().map(listen);
                             }
                             let address = held
                                 .as_ref()
@@ -598,8 +624,10 @@ async fn an_explicit_change_takes_the_address_of_a_legacy_engine() {
 #[tokio::test]
 async fn a_failed_change_gives_the_address_back_to_the_legacy_engine() {
     let (pc, legacy) = waiting_for_a_legacy_engine().await;
-    // No computer has an address of TEST-NET-1 (RFC 5737).
-    let address = Some("192.0.2.1:7879".to_owned());
+    // The change fails at its bind, after the legacy engine gave its
+    // address up: another listener holds the new port on this computer.
+    let busy = listen(&format!("127.0.0.1:{}", machine_port()));
+    let address = Some(busy.local_addr().unwrap().to_string());
     assert!(
         access::settings(&pc.ep, Action::Bind { address })
             .await
@@ -627,6 +655,36 @@ async fn a_secondary_retires_when_its_last_shell_exits_without_a_workbench() {
     drop(local);
     retired(&mut old).await;
     assert_eq!(read(&pc.ep).await.address, Some(pc.address.clone()));
+}
+
+/// The engine of a newer release keeps a workspace in its recent list while
+/// a terminal of an earlier engine runs in it, and forgets it after that
+/// terminal ends (`docs/architecture/workspaces.md`, "Workspace", rule 11).
+#[tokio::test]
+async fn forget_waits_for_the_terminal_of_an_earlier_engine() {
+    let mut pc = Machine::start().await;
+    let earlier = EngineClient::new(pc.ep.clone(), || panic!("engine is running"));
+    let session = earlier.request(create_terminal()).await.unwrap();
+    let (_, _old) = upgrade(&mut pc, "1.10.0-d12").await;
+    assert_eq!(read(&pc.ep).await.address, Some(pc.address.clone()));
+    let current = EngineClient::new(pc.ep.clone(), || panic!("engine is running"));
+    let forget = || Request::ForgetWorkspace(ForgetWorkspace { key: "demo".into() });
+    let refused = current.request(forget()).await.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::FailedPrecondition);
+    assert_eq!(refused.message, "A terminal of this workspace runs.");
+    earlier
+        .request(Request::KillSession(SessionRef {
+            session: session["id"].as_str().unwrap().to_owned(),
+        }))
+        .await
+        .unwrap();
+    timeout(Duration::from_secs(6), async {
+        while current.request(forget()).await.is_err() {
+            sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await
+    .expect("the workspace goes after the terminal of the earlier engine ends");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -932,14 +990,19 @@ async fn pairing_configures_one_mail_link_and_both_owners_can_stop_it() {
                 sleep(Duration::from_millis(20)).await;
             }
         }
+        // The runs of the peer come after its link shows as connected: wait
+        // for them, within the time limit of the test.
         for client in [&left.0, &right.0] {
-            assert_eq!(
+            let count = || async {
                 client.request(runs()).await.unwrap()["runs"]
                     .as_array()
                     .unwrap()
-                    .len(),
-                2
-            );
+                    .len()
+            };
+            while count().await < 2 {
+                sleep(Duration::from_millis(20)).await;
+            }
+            assert_eq!(count().await, 2);
         }
         b.update(&a, Permissions::default()).await;
         assert!(read(&b.ep).await.mail.unwrap().connected.is_empty());
@@ -1081,6 +1144,7 @@ async fn workspace_watches_share_definitions_and_keep_access_checks() {
                 projects: vec![two.to_string_lossy().into_owned()],
                 settings: WorkspaceSettings {
                     terminal_profile: Some("sh".to_owned()),
+                    ..WorkspaceSettings::default()
                 },
             })
         };

@@ -27,8 +27,17 @@ See the [README](../../README.md#install-the-pager-plugin) for installation and 
    Codex can use a shared daemon without the workspace variables.
    The CLI skips detached hooks that identify another terminal through `TERM_PROGRAM` or `WT_SESSION`.
    Other detached Codex hooks still need a matching live workspace.
+   Each workspace terminal gets its mail profile in `VVORKFLOW_PROFILE`.\
+   The CLI reads `primary-<profile>.json` in the checked endpoint folder to find the current engine.\
+   A detached hook first reads the profile from `mail-profile-<engine>.json` for its CLI version.\
+   Without a pointer the CLI uses the endpoint of its own version.\
+   The CLI MUST keep debug and release profiles separate.\
+   A standalone engine or an explicit listener uses `standalone-<engine>` as its own profile.
    The CLI connects through `/mailbox/v1` on the same user's local endpoint on the engine host.
-   A connection through the remote TCP listener cannot use it.
+   A connection through the remote TCP listener cannot use it.\
+   Each version MUST keep the existing requests and replies of `/mailbox/v1` compatible with earlier versions.\
+   If the primary closes the connection for an unknown request, the CLI reports the closed mailbox.\
+   It MUST NOT send a different command or try an earlier engine.
 2. The CLI captures its Unix session leader or Windows console processes before it starts the registration owner.\
    On macOS and Linux, Claude Code starts a new session for each hook and tool shell.\
    For Claude Code on these systems, the CLI also reads the session ID of the parent of its session leader.\
@@ -39,6 +48,16 @@ See the [README](../../README.md#install-the-pager-plugin) for installation and 
    It MUST NOT capture ancestors if it cannot read its console processes.\
    Other harnesses use only their Unix session or Windows console, because a shared Codex daemon can be the child of the shell of a different terminal.\
    The engine matches that information to a live terminal's shell process.\
+   The primary asks each earlier engine of the same profile to match the processes and the monitor key.\
+   A handover request proves access to the private profile key with an HMAC over the two versions.\
+   The previous owner issues a random 256-bit token for its session host and forwards the tokens of earlier hosts to the successor.\
+   The tokens stay in memory. A rollback revokes the new token. A legacy Boolean reply grants no access.\
+   Only the local mailbox of a secondary accepts `session.matchProcesses`. It MUST check the profile and that host's token before it looks up any process.\
+   A local shell match or a local usage key needs no remote request. Other short requests wait at most 350 ms for all earlier hosts together.\
+   A registration receives only the sessions of the matching shell or monitor and their `session.ended` events.\
+   A detached registration with neither proof can match only candidates in the requested folder, workspace and terminal scope.\
+   The primary keeps the engine name with each session ID.\
+   If a session host stops, only the sessions of that host end.\
    If it matches more than one shell, the engine refuses the request.\
    Several agents can share a terminal, and terminals in the same folder have independent lifetimes.\
    When no captured process matches a shell, the engine matches the canonical working directory to the deepest enclosing start folder of a live workspace terminal.\
@@ -90,9 +109,31 @@ See the [README](../../README.md#install-the-pager-plugin) for installation and 
    Codex reports each end with the reason `other` and a `clear` start only at its next turn, so a Codex `/clear` cannot move a mailbox.\
    A restored letter retains its original sender run for replies and its mute state.\
    If the terminal is ambiguous, the terminal watch ends when the last original candidate exits.\
-   At startup, the engine holds its endpoint lock while it removes stale credential files for its own version.\
+   A managed engine stores each credential in `mail-<profile>-<agent>-<hash>`.\
+   Only the primary MAY change these files. It MUST stop all writes and removals before it releases the profile lock.\
+   The primary removes stale credentials only on a cold start, after it takes the lock.\
+   A standalone engine or an explicit listener uses its own versioned files under its endpoint lock.\
    Switching workspaces or closing the window leaves a live terminal registered.\
-   Restarting the engine invalidates all registrations and clears the saved mailboxes in memory.\
+   During a [managed handover](engine.md#engine-versions), the previous engine stops peer links and freezes changes before it exports the mailboxes.\
+   The local snapshot keeps the run IDs, addresses, credentials, original terminal IDs, rooms and revisions, subscriptions, pending mail, retry receipts, unconfirmed deliveries and saved mailboxes.\
+   The snapshot MUST stay on the local access connection. It MUST NOT exceed 32 MiB.\
+   If the export is too large, the previous owner keeps the mailboxes and resumes delivery.\
+   The new owner takes the credential files, locks the pending mail markers when available and watches the original terminals.\
+   It requests only the session IDs in the snapshot from each original host, with that host's token.\
+   A second handover keeps these tokens even if the intermediate engine has no sessions and exits.\
+   Each registration owner has ten seconds to reconnect with the same agent, conversation and credential.\
+   The new engine MUST accept only one owner of each transferred run.\
+   It ends an unclaimed run at the deadline or when the last original terminal exits, whichever comes first.\
+   The previous engine waits up to four seconds for the profile pointer to name a newer version.\
+   The CLI MUST verify the redirect against that pointer in the private endpoint folder.\
+   It MAY repeat a short command once when the previous engine explicitly refused it before execution.\
+   A lost reply alone MUST NOT cause the CLI to repeat a send.\
+   A session start retries an unavailable engine for up to four seconds and reports the failure in a workspace terminal.\
+   A listener, a Claude Code monitor and a Codex owner carry the last batch ID through the redirect.\
+   A pending Codex hook MAY resume only the same active turn. It MUST NOT replace a later turn.\
+   The owner keeps its queue entry so it can withdraw the same notice if the agent acknowledged the batch during the move.\
+   The new engine opens peer links with a new engine ID and the same run IDs. A sender can retry an interrupted delivery with the same key.\
+   A cold restart invalidates registrations and clears the saved mailboxes in memory.\
    A new registration for the same public address, harness and full workspace key then gets its rooms and unacknowledged letters from the history.\
    It MUST NOT get them while another live engine holds the file of rule 3.\
    Before it accepts the first pending letter, the engine MUST create or own a locked, empty file in the private profile, or find that another live engine holds it.\
@@ -171,15 +212,67 @@ See the [README](../../README.md#install-the-pager-plugin) for installation and 
    An opened batch MUST NOT trigger a second notice when the turn ends.\
    After an inbox read, new mail MUST reach the registration process if no hook is waiting, even if the user has not acknowledged the first batch.\
    Pending subscribed items MUST wake a listener after registration resumes.\
-   The `SessionEnd` hooks of Claude Code and Codex remove their registrations.\
-   Like a command without `--session`, the hook sends its captured processes.\
-   If the engine identifies a different terminal, `SessionEnd` MUST leave the registration in place.\
-   If the engine cannot identify the caller's terminal, the hook still removes the registration.\
+   A `SessionEnd` hook sends its captured processes like a command without `--session`.\
+   If the engine identifies a different terminal, it MUST leave the registration in place.\
+   Otherwise, except for the handoff on `clear`, the engine asks the registration owner to verify the exit.\
+   The hook MUST return without waiting for this check.\
+   The owner ends the run by closing its socket.\
+   Claude Code and a Codex thread outside a reachable daemon close it at once.\
+   When the Codex owner starts, it checks whether a running daemon has the thread loaded.\
+   It uses `codex --disable plugins app-server proxy` to read the process ID and list loaded threads.\
+   This check MUST NOT start a daemon, load a thread or change settings.\
+   After a hook end, allow two seconds for the same daemon to unload the thread.\
+   If it has unloaded the thread, close the registration.\
+   If the daemon disappears or its process ID changes, allow up to 15 seconds from the hook end for the thread to return.\
+   Keep the run, rooms and pending mail during the check.\
+   When the thread returns, send one deferred notice if still needed, through the daemon queue.\
+   If the check expires, close the registration.\
+   An idle resume can omit `SessionStart` until the next turn.\
+   Until another registration or `UserPromptSubmit`, the owner checks again on `thread/closed` for this thread or loss of the proxy connection.\
+   Explicit removal and terminal shutdown MUST NOT wait for a daemon check.\
    Antigravity uses `PreToolUse` to insert the current conversation selector into a direct `vv` command.
    It MUST leave other tools, arguments and approval policy unchanged.
    The agent starts a background wait from the startup instructions.\
    The CLI tracks the exit of its hook's parent with a kernel event on macOS and Linux.\
    The agent shell needs access to the local credential and engine endpoint.
+
+## Waiting for a person
+
+A mail notice MUST NEVER count as an answer, a choice, an approval or a cancellation.\
+The agent MUST keep the question open until the user answers it.\
+This rule also applies when a harness cannot report that it waits for a person.
+
+A registered run can hold its notices for a question, a permission request, an elicitation or other user input.\
+The engine checks the registration key, agent and conversation for each change.\
+Each hold has an ID. Repeated requests with the same ID count once.\
+A hold has no time limit. The primary engine transfers the holds with the live run during handover.\
+Mail still reaches the inbox. The user or agent can read and acknowledge it.
+
+While any hold remains, the engine MUST suppress monitor, listener, turn and queue notices.\
+If Codex already has a queued notice, the engine asks its owner to withdraw it.\
+The owner MUST check the submission ID, client ID, input and metadata before deletion.\
+When the last hold ends, a pending batch that needs a notice gets one notice. An empty inbox gets none.
+
+A session start or a turn stop clears stale holds. Claude Code and Codex also clear them on a user prompt, except for the fixed mail notice.\
+An ordinary question in the final text of a turn has no distinct hook in any of the three harnesses.
+
+- [Claude Code hooks](https://code.claude.com/docs/en/hooks) report `AskUserQuestion` and `ExitPlanMode` before tool use.
+  Completion or failure releases the matching hold.\
+  `PermissionRequest` starts a hold. There is no separate approval hook.
+  Completion, failure or `PermissionDenied` releases it.
+  Identical tool names and inputs share a permission ID when the request has no tool use ID.\
+  `ElicitationResult` ends an `Elicitation` hold.
+  A delayed notification can arrive after the dialog closes, so it MUST NOT start a hold.
+- [Codex hooks](https://developers.openai.com/codex/hooks/) report `PermissionRequest`.
+  `PostToolUse` releases the matching permission. An interrupt clears the holds.\
+  Before it adds a notice, the owner uses [the app server](https://developers.openai.com/codex/app-server/) to read the thread without turns.
+  If the active flags include `waitingOnApproval` or `waitingOnUserInput`, it removes its own notice, skips the addition and reports a hold until tool completion or a turn or session boundary.\
+  An older CLI with only `codex queue` cannot check these flags or withdraw a notice.
+  A separate app server can report an unloaded thread.
+  An input widget without a hook can also open while an asynchronous turn wait is active.
+- Antigravity pairs the start and end of `ask_question` by tool call ID.
+  Every stop reason clears the holds, including cancellation and error.\
+  The harness has no hook for a tool approval or an artifact review.
 
 ## Event subscriptions
 

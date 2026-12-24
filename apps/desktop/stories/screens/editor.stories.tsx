@@ -6,6 +6,8 @@ import { CodeEditor, DiffEditor } from '../../src/pages/workbench'
 import { detectPlatform } from '../../src/shared/lib'
 import {
   crlfFile,
+  largeFile,
+  largeOriginal,
   markdownFile,
   typeScriptFile,
   typeScriptOriginal,
@@ -89,6 +91,17 @@ export const DiffWideLight: Story = {
 /** The diff in a narrow editor (560 CSS pixels): one unified column. */
 export const DiffNarrow: Story = {
   ...DiffWideDark,
+  parameters: { width: '560px' },
+}
+
+/**
+ * A diff of 9,900 lines with a change in each 70 lines, in one unified
+ * column: each change is a small chunk, and the unchanged lines between them
+ * collapse, so the column draws few lines.
+ */
+export const DiffLarge: Story = {
+  args: { path: largeFile.path, text: largeFile.text },
+  render: (args) => <DiffEditor {...args} original={largeOriginal} />,
   parameters: { width: '560px' },
 }
 

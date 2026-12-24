@@ -313,9 +313,26 @@ test(
   },
 )
 
+// NSRunningApplication reads only the policy of this process. No input or
+// accessibility permission is needed to check whether it has a Dock icon.
+function activationPolicy(pid: number) {
+  const result = spawnSync(
+    '/usr/bin/osascript',
+    [
+      '-l',
+      'JavaScript',
+      '-e',
+      `ObjC.import('AppKit'); $.NSRunningApplication.runningApplicationWithProcessIdentifier(${pid}).activationPolicy`,
+    ],
+    { encoding: 'utf8' },
+  )
+  if (result.status !== 0) throw new Error(result.stderr)
+  return result.stdout.trim()
+}
+
 test(
-  'workspace windows keep separate streams and reject duplicate workspace claims',
-  { skip: !app, timeout: 60_000 },
+  'workspace windows keep separate streams, reject duplicate claims and return from the tray',
+  { skip: !app, timeout: 100_000 },
   async () => {
     const base = mkdtempSync('/tmp/vv-windows-')
     const root = join(base, 'projects')
@@ -343,15 +360,18 @@ test(
     await new Promise<void>((resolve) =>
       server.listen(port, '127.0.0.1', resolve),
     )
-    const proc = spawn(app!, [folder], {
-      env: {
-        PATH: process.env.PATH,
-        HOME: base,
-        VVORKFLOW_ROOT: root,
-        XDG_RUNTIME_DIR: join(base, 'run'),
-      },
-      stdio: ['ignore', 'inherit', 'inherit'],
-    })
+    const launch = (path: string) =>
+      spawn(app!, [path], {
+        env: {
+          PATH: process.env.PATH,
+          HOME: base,
+          VVORKFLOW_ROOT: root,
+          XDG_RUNTIME_DIR: join(base, 'run'),
+        },
+        stdio: ['ignore', 'inherit', 'inherit'],
+      })
+    const proc = launch(folder)
+    let later: ChildProcess | undefined
     try {
       await until(
         async () => {
@@ -365,7 +385,31 @@ test(
       )
       for (const end of ['first', 'second'])
         assert.equal(reports.get(end + '-received'), true)
+
+      // Regular = 0, Accessory = 1. The first window destroys itself.
+      const policy = (value: string) =>
+        until(
+          async () =>
+            proc.exitCode === null && activationPolicy(proc.pid!) === value,
+          `the original app has activation policy ${value}`,
+          10_000,
+        )
+      await policy('0')
+      reports.set('close-last', true)
+      await policy('1')
+      const next = join(root, 'tray-return')
+      mkdirSync(next)
+      later = launch(next)
+      await until(
+        async () => later?.exitCode === 0 && reports.has('tray-returned'),
+        'the later start hands its window to the original app',
+        15_000,
+      )
+      await policy('0')
+      reports.set('stop-engine', true)
+      await until(async () => reports.has('tray-stopped'), 'the engine stops')
     } finally {
+      later?.kill()
       proc.kill()
       server.close()
       if (!reports.get('windows-done'))

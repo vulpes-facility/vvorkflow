@@ -547,6 +547,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "cap-fs-ext"
+version = "4.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "56ff379b70af8e08307a8f65e7040c7301cb4a572538ade16b4984f0da77847f"
+dependencies = [
+ "cap-primitives",
+ "cap-std",
+ "io-lifetimes 3.0.1",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "cap-primitives"
 version = "4.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5562,14 +5574,18 @@ name = "vvorkflow-desktop"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "cap-std",
  "conpty-bin-vendored",
  "core-foundation 0.10.1",
  "dirs",
- "dunce",
  "getrandom 0.3.4",
  "gtk",
  "keyring",
+ "libc",
+ "libloading",
  "log",
+ "muda",
+ "objc2-foundation",
  "reqwest",
  "rustls",
  "security-framework",
@@ -5588,7 +5604,9 @@ dependencies = [
  "vvorkflow-engine",
  "vvorkflow-protocol",
  "vvorkflow-server",
+ "webpki-root-certs",
  "windows-sys 0.61.2",
+ "windows-version",
 ]
 
 [[package]]
@@ -5596,6 +5614,7 @@ name = "vvorkflow-engine"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "cap-fs-ext",
  "cap-std",
  "core-foundation-sys",
  "dirs",

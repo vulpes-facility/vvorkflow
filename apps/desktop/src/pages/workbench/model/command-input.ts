@@ -1,29 +1,8 @@
-import type { Platform } from '@/shared/lib'
+import { commandKey, type Platform } from '@/shared/lib'
+import { terminalFindKey } from './terminal-find'
 import { terminalKeyTarget } from './terminal-keys'
 
-/** Ignore input already handled by a control, or still owned by the IME. */
-export function commandKey(event: KeyboardEvent, allowRepeat = false) {
-  return (
-    !event.defaultPrevented &&
-    !event.isComposing &&
-    event.keyCode !== 229 &&
-    (allowRepeat || !event.repeat)
-  )
-}
-
-/** Local controls accept plain keys. Only navigation can auto-repeat. */
-export function localKey(event: KeyboardEvent, shift = false) {
-  return (
-    commandKey(
-      event,
-      /^(Arrow(Up|Down|Left|Right)|Home|End)$/.test(event.key),
-    ) &&
-    !event.ctrlKey &&
-    !event.metaKey &&
-    !event.altKey &&
-    event.shiftKey === shift
-  )
-}
+export { commandKey, localKey } from '@/shared/lib'
 
 /**
  * A modal dialog. A popover is a dialog that is not modal: it never blocks
@@ -48,7 +27,8 @@ export function hasModal() {
  *   Windows and Linux, `F10` and `Alt` close it (`MenuBar`).
  * - `undefined`: a control or the IME has the key, a modal dialog is open,
  *   the focus is in a key recorder or an inert part, or a terminal keeps the
- *   key: each key that `terminalKeyTarget` does not give to the workbench.
+ *   key: each key that `terminalKeyTarget` does not give to the workbench,
+ *   and each key of its find bar (`terminalFindKey`).
  */
 export function keyOwner(
   event: KeyboardEvent,
@@ -62,6 +42,11 @@ export function keyOwner(
   if (
     target?.closest('.xterm') &&
     terminalKeyTarget(event, platform) !== 'workbench'
+  )
+    return
+  if (
+    target?.closest('[data-terminal-find]') &&
+    terminalFindKey(event, platform)
   )
     return
   return target?.closest('[role=menubar]') ? 'menubar' : 'window'

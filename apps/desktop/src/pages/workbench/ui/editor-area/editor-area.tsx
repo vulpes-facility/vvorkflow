@@ -26,6 +26,7 @@ export function EditorArea({ components, onReady }: EditorAreaProps) {
   return (
     <main
       aria-label="Editor"
+      data-drop-zone="editor"
       className="h-full min-h-0 min-w-0"
       onKeyDownCapture={(event) => {
         // Dockview closes a focused tab directly on these keys, bypassing
@@ -42,6 +43,11 @@ export function EditorArea({ components, onReady }: EditorAreaProps) {
     >
       <DockviewReact
         className="h-full"
+        // A press on a tab gives the focus to its content in the event of
+        // the press (`focusContentOnPress`), and a webview starts no HTML5
+        // drag after a focus that moves in that event. A drag of pointer
+        // events also needs no drop handler of the system.
+        dndStrategy="pointer"
         theme={theme}
         components={components}
         defaultTabComponent={EditorTab}

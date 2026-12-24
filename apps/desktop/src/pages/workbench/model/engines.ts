@@ -28,6 +28,14 @@ export interface EngineSource {
 
 /** The name of the engine that the app uses. */
 export function currentEngineName(list: EngineList | undefined): string {
-  const current = list?.engines.find((engine) => engine.id === list.current)
-  return current?.name ?? 'Local engine'
+  return engineName(list, list?.current ?? null)
+}
+
+/** The name of an engine of the connection manager, or of the local engine. */
+export function engineName(
+  list: EngineList | undefined,
+  id: string | null,
+): string {
+  if (id === null) return 'Local engine'
+  return list?.engines.find((engine) => engine.id === id)?.name ?? id
 }

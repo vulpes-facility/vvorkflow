@@ -1,63 +1,79 @@
 import { errorText } from '@/shared/lib'
+import type {
+  SearchFile,
+  SearchMatch,
+  SearchOptions,
+  SearchResult,
+} from '@/shared/search'
 
-/** The options of a search. */
-export interface SearchOptions {
-  matchCase: boolean
-  wholeWord: boolean
-  regex: boolean
-  include?: string
-  exclude?: string
-  folder?: string
-  includeIgnored?: boolean
-}
+export type { SearchFile, SearchMatch, SearchOptions, SearchResult }
 
-/** One match. Each column, start, and length counts UTF-16 code units. */
-export interface SearchMatch {
-  version: string
-  /** The file, relative to its worktree. */
-  path: string
-  /** The line, from 1. */
-  line: number
-  /** The column of the match in the line, from 0. */
-  column: number
-  /** A part of the line around the match. */
-  preview: string
-  /** The match in `preview`. */
-  start: number
-  length: number
-}
-
-/** The matches of a worktree, and whether the engine stopped at its limit. */
-export interface SearchResult {
-  matches: SearchMatch[]
-  truncated: boolean
-}
-
-/** The matches of one file of one worktree. */
-export interface SearchFile {
-  worktree: string
-  path: string
-  matches: SearchMatch[]
-}
-
-/** The matches of a result, by file, in the order of the engine. */
-export function filesOf(worktree: string, result: SearchResult): SearchFile[] {
-  const files: SearchFile[] = []
-  for (const match of result.matches) {
-    const last = files.at(-1)
-    if (last?.path === match.path) last.matches.push(match)
-    else files.push({ worktree, path: match.path, matches: [match] })
-  }
-  return files
-}
-
+/**
+ * Replaces the matches of a search in one file, or only the match `index`
+ * of them, and answers the matches of the file after the write.
+ */
 export type ReplaceMatches = (request: {
   search: SearchOptions & { query: string; worktree: string }
   path: string
   replacement: string
   count: number
   expected: string
-}) => Promise<unknown>
+  index?: number
+}) => Promise<SearchResult>
+
+/** The longest query of a search, in characters (docs/architecture/tools.md). */
+export const QUERY_LIMIT = 1000
+
+/**
+ * The query of a search from the selection of an editor, with its line breaks
+ * as LF, and escaped for a regular expression of the Rust crate `regex` as
+ * `regex::escape` escapes: none for an empty selection or one longer than a
+ * query.
+ */
+export function seedQuery(selection: string, regex: boolean) {
+  const text = selection.replace(/\r\n?/g, '\n')
+  const length = [...text].length
+  if (length === 0 || length > QUERY_LIMIT) return
+  return regex ? text.replace(/[\\.+*?()|[\]{}^$#&\-~]/g, '\\$&') : text
+}
+
+/**
+ * The files of a result after a replacement in one file, with the matches
+ * that the engine found in the written file: none drops the file.
+ */
+export function withFileMatches(
+  files: SearchFile[],
+  worktree: string,
+  path: string,
+  matches: SearchMatch[],
+): SearchFile[] {
+  return files.flatMap((file) =>
+    file.worktree !== worktree || file.path !== path
+      ? [file]
+      : matches.length
+        ? [{ ...file, matches }]
+        : [],
+  )
+}
+
+/**
+ * The row that takes the focus after the replacement of the match `index`
+ * of `file`, the file at `place` of the result before: the match at the same
+ * place in the file, or else the file that takes its place, or the file
+ * before it.
+ */
+export function nextAfterReplace(
+  next: SearchFile[],
+  place: number,
+  file: SearchFile,
+  index: number,
+): { file: SearchFile; match?: number } | undefined {
+  const same = next[place]
+  if (same?.worktree === file.worktree && same.path === file.path)
+    return { file: same, match: Math.min(index, same.matches.length - 1) }
+  const other = next[place] ?? next[place - 1]
+  return other && { file: other }
+}
 
 /** Apply only the snapshots in the confirmed result set. Partial failures
  * leave the other files intact and are reported individually. */

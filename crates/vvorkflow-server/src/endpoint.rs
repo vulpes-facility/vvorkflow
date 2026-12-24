@@ -193,6 +193,41 @@ impl Endpoint {
         self.file("log")
     }
 
+    /// The status file of the engine ([`crate::EngineStatus`]), in the
+    /// folder that [`Endpoint::check`] gives.
+    pub(crate) fn status(&self) -> io::Result<PathBuf> {
+        self.file("status")
+    }
+
+    /// The status that the engine wrote, or none when it wrote none, or
+    /// when the file is not a status.
+    pub(crate) fn read_status(&self) -> Option<crate::EngineStatus> {
+        serde_json::from_slice(&std::fs::read(self.status().ok()?).ok()?).ok()
+    }
+
+    /// Whether an engine holds the lock of the endpoint, with no connection
+    /// to it: the probe takes a shared lock of the file, and gives it back at
+    /// once. An engine that starts in that moment does not get its lock and
+    /// stops, and the app that starts it tries again ([`EngineClient`]
+    /// waits for a lock that an engine at the end of its idle time holds).
+    ///
+    /// Fails with `NotFound` when the folder does not exist, and when
+    /// [`Endpoint::check`] refuses it.
+    ///
+    /// [`EngineClient`]: crate::EngineClient
+    pub fn is_running(&self) -> io::Result<bool> {
+        let file = match File::open(self.file("lock")?) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        match file.try_lock_shared() {
+            Ok(()) => Ok(false),
+            Err(std::fs::TryLockError::WouldBlock) => Ok(true),
+            Err(std::fs::TryLockError::Error(error)) => Err(error),
+        }
+    }
+
     /// Makes the folder when it does not exist, then checks it.
     ///
     /// Refuses a folder that [`Endpoint::check`] refuses.
@@ -445,6 +480,25 @@ pub(crate) fn owned_folder(folder: &Path) -> io::Result<PathBuf> {
     let canonical = resolved(folder)?;
     walk(&canonical, effective_user(), Others::Read)?;
     Ok(canonical)
+}
+
+/// Checks `folder` as [`owned_folder`] does, without making it, and returns
+/// its path through the canonical path of its parent, or none when it does
+/// not exist.
+#[cfg(unix)]
+pub(crate) fn existing_owned_folder(folder: &Path) -> io::Result<Option<PathBuf>> {
+    let canonical = match resolved(folder) {
+        Ok(canonical) => canonical,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    match std::fs::symlink_metadata(&canonical) {
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    }
+    walk(&canonical, effective_user(), Others::Read)?;
+    Ok(Some(canonical))
 }
 
 /// The path of `folder` through the canonical path of its parent. Its last

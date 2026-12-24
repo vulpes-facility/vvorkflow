@@ -1,15 +1,20 @@
 import {
   clearMailHistory,
+  IdeWatch,
   listSessions,
   openStream,
   readMail,
   readMailHistory,
   readAgentUsage,
+  readAgentCatalog,
+  readLaunchPolicy,
+  saveLaunchPolicy,
   Recovery,
   routeStream,
   SessionHub,
   SessionList,
   unwatchWorktree,
+  watchIde,
   watchWorktree,
   WorktreeWatch,
   WorkspaceWatch,
@@ -17,6 +22,7 @@ import {
 } from '@/shared/api'
 import type { UsageAgent, UsageSource } from '../model/agent-usage'
 import type { MailSource } from '../model/mail'
+import type { LaunchSource } from '../model/agent-launches'
 
 const usageListeners = new Set<(agent: UsageAgent) => void>()
 function usageChanged(agent: UsageAgent) {
@@ -24,9 +30,9 @@ function usageChanged(agent: UsageAgent) {
 }
 
 export const engineUsage: UsageSource = {
-  async read(agent) {
+  async read(agent, options) {
     await openEngineStream()
-    return readAgentUsage(agent)
+    return readAgentUsage(agent, options?.refresh)
   },
   subscribe(notify) {
     usageListeners.add(notify)
@@ -52,6 +58,28 @@ export const engineMail: MailSource = {
   subscribe(notify) {
     mailListeners.add(notify)
     return () => mailListeners.delete(notify)
+  },
+}
+
+const launchListeners = new Set<() => void>()
+function launchChanged() {
+  for (const notify of launchListeners) notify()
+}
+
+/** The launch policy and the catalog of the engine of the window. */
+export const engineLaunches: LaunchSource = {
+  async read() {
+    await openEngineStream()
+    return readLaunchPolicy()
+  },
+  save: saveLaunchPolicy,
+  async catalog(refresh) {
+    await openEngineStream()
+    return readAgentCatalog(refresh)
+  },
+  subscribe(notify) {
+    launchListeners.add(notify)
+    return () => launchListeners.delete(notify)
   },
 }
 
@@ -83,6 +111,20 @@ export const sessionList = new SessionList(async () => {
 sessionHub.onEnd((id) => sessionList.change(id, null))
 
 /**
+ * The actions of agents in the workspace of the window. A watch starts after
+ * the stream, so that no event is lost. A terminal that an agent launched
+ * joins the session list at once, as one that the user starts.
+ */
+export const ideWatch = new IdeWatch(async (workspace) => {
+  await openEngineStream()
+  await watchIde(workspace)
+})
+ideWatch.subscribe((event) => {
+  if (event.event === 'session.created' && event.params.launched)
+    sessionList.change(event.params.id, event.params)
+})
+
+/**
  * The restore after the end of the connection
  * (`docs/architecture/protocol.md`, rule 14): the session list is the probe,
  * so that it shows the sessions of the engine again; then the watches, the
@@ -90,11 +132,13 @@ sessionHub.onEnd((id) => sessionList.change(id, null))
  */
 export const recovery = new Recovery(sessionList.refresh, [
   worktreeWatch,
+  ideWatch,
   {
     closed: () => sessionHub.closed(),
     restored: () => sessionHub.restored(sessionList.get()),
   },
   { restored: mailChanged },
+  { restored: launchChanged },
   { restored: workspaceWatch.changed },
 ])
 
@@ -111,7 +155,9 @@ export function openEngineStream(): Promise<void> {
       hub: sessionHub,
       watch: worktreeWatch,
       recovery,
+      ide: ideWatch,
       mailChanged,
+      launchChanged,
       usageChanged,
       workspaceChanged: workspaceWatch.changed,
     }),

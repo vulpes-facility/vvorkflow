@@ -1,6 +1,6 @@
-import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
 import { tabToControl } from './keyboard.js'
+import { audit } from './screen-checks.js'
 
 // The settings (docs/architecture.md, "Tools", "Settings").
 declare global {
@@ -120,10 +120,7 @@ test('the Settings button opens the Settings tab, and a change is kept at once',
       .getByRole('tabpanel', { name: 'Settings', exact: true })
       .getByRole('region', { name: 'Settings', exact: true }),
   ).toBeFocused()
-  const results = await new AxeBuilder({ page })
-    .include('.dv-content-container')
-    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
-    .analyze()
+  const results = await audit(page).include('.dv-content-container').analyze()
   expect(results.violations.map(({ id }) => id)).toEqual([])
 
   await theme.getByRole('radio', { name: 'Light' }).check()
@@ -254,10 +251,7 @@ test('the terminal profile has a control for the app, the workspace, and each pr
   await expect(
     group.getByRole('button', { name: 'Project atlas-api' }),
   ).toHaveText('Not set')
-  const results = await new AxeBuilder({ page })
-    .include('.dv-content-container')
-    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
-    .analyze()
+  const results = await audit(page).include('.dv-content-container').analyze()
   expect(results.violations.map(({ id }) => id)).toEqual([])
 
   await workspace.click()
@@ -324,23 +318,39 @@ test('settings filters keep a draft and search across categories', async ({
 test('Hotkeys shows the name of each command as the palette shows it', async ({
   page,
 }) => {
+  // The palette lists only commands that can run on the active tab.
+  const namesInPalette = async () => {
+    await page.keyboard.press('Meta+Shift+p')
+    const options = page
+      .getByRole('listbox', { name: 'Commands' })
+      .getByRole('option')
+    await expect(options.first()).toBeVisible()
+    const names = await options.evaluateAll((all) =>
+      all.map((option) => option.firstElementChild?.textContent ?? ''),
+    )
+    await page.keyboard.press('Escape')
+    return names
+  }
+  await page.goto(story('terminal-screen-reader'))
+  await page.getByRole('textbox', { name: 'Terminal input' }).focus()
+  const terminal = await namesInPalette()
+  expect(terminal).toContain('Clear terminal')
+
   await page.goto(story('all-commands'))
+  const readme = page.getByRole('treeitem', { name: /^README\.md/ }).first()
+  const editor = page.getByRole('textbox', { name: 'README.md' })
+  // A closed tab makes Reopen closed tab available.
+  await readme.press('Meta+ArrowDown')
+  await expect(editor).toBeFocused()
+  await page.keyboard.press('Meta+w')
+  await expect(editor).toHaveCount(0)
   // A Markdown file makes the commands of the editor and of the preview
   // available.
-  await page
-    .getByRole('treeitem', { name: /^README\.md/ })
-    .first()
-    .press('Enter')
-  await expect(page.getByRole('textbox', { name: 'README.md' })).toBeFocused()
-  await page.keyboard.press('F1')
-  const options = page
-    .getByRole('listbox', { name: 'Commands' })
-    .getByRole('option')
-  await expect(options.first()).toBeVisible()
-  const palette = await options.evaluateAll((all) =>
-    all.map((option) => option.firstElementChild?.textContent ?? ''),
-  )
-  await page.keyboard.press('Escape')
+  await readme.press('Meta+ArrowDown')
+  await expect(editor).toBeFocused()
+  const markdown = await namesInPalette()
+  expect(markdown).not.toContain('Clear terminal')
+  const palette = new Set([...markdown, ...terminal])
 
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   await page.getByRole('button', { name: 'Hotkeys' }).click()
@@ -348,8 +358,8 @@ test('Hotkeys shows the name of each command as the palette shows it', async ({
     .getByRole('table', { name: 'Hotkeys' })
     .getByRole('rowheader')
     .allTextContents()
-  expect(hotkeys.length).toBeGreaterThan(0)
-  expect(hotkeys.filter((name) => !palette.includes(name))).toEqual([])
+  expect(hotkeys).toContain('Clear terminal')
+  expect(hotkeys.filter((name) => !palette.has(name))).toEqual([])
 })
 
 test('Hotkeys filters the table by command or key and edits the matching row', async ({
@@ -783,10 +793,41 @@ test('plugin notices work with hover and focus and status line changes need cons
 
 test('an existing Claude status line stays in place and reports show up live', async ({
   page,
+  browserName,
 }) => {
+  // The clipboard of WebKit is not readable in Playwright: stub the write.
+  if (browserName === 'chromium')
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  else
+    await page.addInitScript(() => {
+      const copied: string[] = []
+      ;(window as never as { copied: string[] }).copied = copied
+      Object.defineProperty(navigator, 'clipboard', {
+        value: { writeText: async (text: string) => void copied.push(text) },
+      })
+    })
   await page.goto(story('agents-custom-line'))
   await settingsPlugins(page)
-  await expect(page.getByText(/usage claude --passthrough/)).toBeVisible()
+  const prompt =
+    "/statusline Keep my status line as it is, but pipe its stdin through this command first: '/Applications/vvorkflow.app/Contents/MacOS/vvorkflow-server' usage claude --passthrough"
+  await expect(
+    page.getByText(
+      'Paste this into Claude Code to keep your status line and report usage to vvorkflow.',
+    ),
+  ).toBeVisible()
+  await expect(page.getByText(prompt, { exact: true })).toBeVisible()
+  await expect(page.getByText(/Existing status line/)).toHaveCount(0)
+  await page.getByRole('button', { name: 'Copy prompt' }).click()
+  await expect(
+    page.getByRole('status').filter({ hasText: 'Copied' }),
+  ).toHaveText('Copied')
+  const copied =
+    browserName === 'chromium'
+      ? await page.evaluate(() => navigator.clipboard.readText())
+      : await page.evaluate(() =>
+          (window as never as { copied: string[] }).copied.at(-1),
+        )
+  expect(copied).toBe(prompt)
   await expect(
     page.getByRole('button', { name: /^(Enable|Remove) status line/ }),
   ).toHaveCount(0)
@@ -942,7 +983,7 @@ test('Pager keeps the Codex approval notice until hooks/list confirms approval',
   await page.mouse.move(800, 400)
   await tabToControl(page)
   await settings.focus()
-  await expect(tip).toContainText('six vpager hooks')
+  await expect(tip).toContainText('seven vpager hooks')
   await settingsPlugins(page)
   const icon = page.getByRole('button', { name: 'Codex Pager status' })
   await icon.hover()
@@ -950,7 +991,7 @@ test('Pager keeps the Codex approval notice until hooks/list confirms approval',
   await page.mouse.move(800, 400)
   await tabToControl(page)
   await icon.focus()
-  await expect(tip).toContainText('six vpager hooks')
+  await expect(tip).toContainText('seven vpager hooks')
   await page.evaluate(() =>
     document.documentElement.setAttribute('data-approved', ''),
   )

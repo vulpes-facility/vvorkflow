@@ -5,29 +5,47 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import type { ReactNode } from 'react'
+import {
+  GitStatusMark,
+  gitStatusLabel,
+  gitStatusTint,
+  type GitStatus,
+} from '@/shared/git'
 import { Button } from '@/shared/ui'
 import { EngineRequestError } from '@/shared/api'
-import { errorText } from '@/shared/lib'
+import { cn, errorText } from '@/shared/lib'
+import type { Checkout } from '../api/workspace'
 
 export function IconAction({
   label,
   icon: Icon,
   action,
   disabled,
+  pressed,
 }: {
   label: string
   icon: LucideIcon
   action: () => void
   disabled?: boolean
+  /**
+   * For a toggle: true draws the button with an outline, as the toggles of
+   * the desktop, so that the state is not only a color, and sets
+   * `aria-pressed`.
+   */
+  pressed?: boolean
 }) {
   return (
     <Button
       type="button"
       variant="ghost"
       size="icon"
-      className="size-12"
+      className={cn(
+        'size-12',
+        pressed && 'bg-selection text-foreground ring-1 ring-input ring-inset',
+      )}
       title={label}
       aria-label={label}
+      aria-pressed={pressed}
       onClick={action}
       disabled={disabled}
     >
@@ -76,6 +94,8 @@ export function Row({
   action,
   disabled,
   changed,
+  status,
+  folder = false,
 }: {
   icon: LucideIcon
   title: string
@@ -83,23 +103,44 @@ export function Row({
   action: () => void
   disabled?: boolean
   changed?: boolean
+  /** The git status, with the mark and the color of the desktop Explorer. */
+  status?: GitStatus
+  /** The row is a folder: its status is the status of the files in it. */
+  folder?: boolean
 }) {
+  const tint = status && gitStatusTint[status]
+  // `relative` keeps the label for screen readers in the box of the row, so
+  // a row at the end of a scroll area does not make the page scroll.
   return (
     <Button
       variant="ghost"
-      className="h-auto min-h-14 w-full min-w-0 flex-1 justify-start gap-3 rounded-none px-4 py-2 text-start whitespace-normal"
+      className="relative h-auto min-h-14 w-full min-w-0 flex-1 justify-start gap-3 rounded-none px-4 py-2 text-start whitespace-normal"
       disabled={disabled}
       onClick={action}
     >
       <Icon aria-hidden className="size-5 text-muted-foreground" />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="text-lg font-medium wrap-anywhere">{title}</span>
+        <span
+          className={cn(
+            'text-lg font-medium wrap-anywhere',
+            tint,
+            status === 'ignored' && 'italic',
+          )}
+        >
+          {title}
+        </span>
         {detail && (
           <span className="text-xs font-normal wrap-anywhere text-muted-foreground">
             {detail}
           </span>
         )}
       </span>
+      {status && (
+        <>
+          <GitStatusMark status={status} className={tint} />
+          <span className="sr-only">, {gitStatusLabel(status, folder)}</span>
+        </>
+      )}
       {changed && <span className="text-xs text-muted-foreground">Draft</span>}
       <ChevronRight aria-hidden className="size-4 text-muted-foreground" />
     </Button>
@@ -155,5 +196,38 @@ export function Note({ children }: { children: ReactNode }) {
     <p role="status" className="px-4 py-3 text-sm text-muted-foreground">
       {children}
     </p>
+  )
+}
+
+/**
+ * The worktree that a view of the workspace limits its list to, or all of
+ * them: one control of one height for any number of worktrees. Android
+ * shows its choices in a dialog of the system.
+ */
+export function WorktreeSelect({
+  trees,
+  value,
+  choose,
+}: {
+  trees: Checkout[]
+  value: string | undefined
+  choose: (worktree: string | undefined) => void
+}) {
+  return (
+    <label className="flex shrink-0 items-center gap-3 border-b border-hairline px-3 py-2 text-sm font-medium">
+      Worktree
+      <select
+        value={value ?? ''}
+        onChange={(event) => choose(event.target.value || undefined)}
+        className="h-12 min-w-0 flex-1 rounded-md border border-input bg-background px-3 text-base text-foreground"
+      >
+        <option value="">All worktrees</option>
+        {trees.map((tree) => (
+          <option key={tree.worktree} value={tree.worktree}>
+            {[tree.name, tree.branch].filter(Boolean).join(' · ')}
+          </option>
+        ))}
+      </select>
+    </label>
   )
 }

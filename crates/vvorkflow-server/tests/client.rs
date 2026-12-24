@@ -21,7 +21,7 @@ use vvorkflow_protocol::{
     EngineError, ErrorCode, Hello, ListProjects, MAX_OPEN_REQUESTS, OpenFolder, PROTOCOL_VERSION,
     ReadFile, Request, Shutdown, WriteFile,
 };
-use vvorkflow_server::{Endpoint, EngineClient, Limits, Remote, Token, serve};
+use vvorkflow_server::{Endpoint, EngineClient, Limits, RemoteListener, Token, serve};
 
 /// A projects root, and the folder of the user's endpoint, in temporary
 /// folders that the test keeps until it ends.
@@ -696,38 +696,20 @@ async fn the_plain_websocket_client_requires_a_loopback_endpoint() {
     assert!(error.message.contains("a port on this computer"));
 }
 
-/// A remote engine in the test process on a free port of 127.0.0.1. Another process can
-/// take the port between its pick and the start of the engine: then the
-/// engine stops, and the next attempt picks another port.
+/// A remote engine in the test process on a free port of 127.0.0.1. The
+/// engine takes the listener bound, so that no other program can take the
+/// port first.
 async fn remote_engine(place: &Place) -> (JoinHandle<Result<(), String>>, String) {
-    for _ in 0..10 {
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
-        let engine = Arc::new(Engine::new(&place.root).unwrap());
-        let endpoint = endpoint(place);
-        let remote = Remote {
-            port,
-            token: Token::new(TOKEN).unwrap(),
-        };
-        let server =
-            tokio::spawn(
-                async move { serve(&endpoint, engine, Limits::default(), Some(remote)).await },
-            );
-        let address = format!("127.0.0.1:{port}");
-        loop {
-            if server.is_finished() {
-                break;
-            }
-            if tokio::net::TcpStream::connect(&address).await.is_ok() {
-                return (server, address);
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    }
-    panic!("the remote engine does not start on a free port");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let remote = RemoteListener::new(listener, Token::new(TOKEN).unwrap()).unwrap();
+    let engine = Arc::new(Engine::new(&place.root).unwrap());
+    let endpoint = endpoint(place);
+    let server =
+        tokio::spawn(
+            async move { serve(&endpoint, engine, Limits::default(), Some(remote)).await },
+        );
+    (server, address)
 }
 
 /// The client reaches a remote engine with its token, and tells why it
@@ -936,6 +918,7 @@ async fn a_direct_device_reads_its_workspace_state_after_it_reconnects() {
         Request::SaveWorkspaceState(SaveWorkspaceState {
             key: key.as_str().unwrap().to_owned(),
             state: json!({ "tabs": [text] }),
+            drafts: None,
         })
     };
     let remote_files = || {

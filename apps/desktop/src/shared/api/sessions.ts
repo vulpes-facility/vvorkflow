@@ -1,6 +1,7 @@
 import {
   acknowledge,
   attachSession,
+  clearSession,
   detachSession,
   EngineRequestError,
   hideSession,
@@ -34,6 +35,8 @@ export interface TerminalSink {
   ) => void
   /** The size of the session changed: the output after it is for this size. */
   resize: (columns: number, rows: number) => void
+  /** Clear only this view when an earlier engine lacks session.clear. */
+  clear?: () => void
   /** Input is paused until the user acknowledges the loss. */
   inputError?: (message: string | undefined) => void
   /** The shell ended: the terminal keeps its text and takes no more input. */
@@ -50,6 +53,11 @@ export interface TerminalSession {
   /** The title of the tab, for example the agent and the branch. */
   title: string
   /**
+   * An agent launched the session, so its tab opens in the background
+   * (`docs/architecture/workbench.md`, "IDE actions of agents").
+   */
+  fromAgent?: boolean
+  /**
    * Sends the screen and the output of the session to `sink`, until the
    * returned function stops it.
    */
@@ -59,6 +67,8 @@ export interface TerminalSession {
    * in each character, as an old mouse report.
    */
   write?: (data: string, binary?: boolean) => void
+  /** Clear the shared screen while the session is live. */
+  clear?: () => void
   /** Accept only new input. Never resend a failed write. */
   resumeInput?: () => void
   /** Tells the process the new size of the terminal. */
@@ -78,6 +88,7 @@ export interface SessionRequests {
   detach: (session: string) => Promise<unknown>
   hide: (session: string) => Promise<unknown>
   write: (session: string, data: string, binary: boolean) => Promise<unknown>
+  clear: typeof clearSession
   resize: typeof resizeSession
   acknowledge: (bytes: number) => void
 }
@@ -107,6 +118,7 @@ const engineRequests: SessionRequests = {
   detach: detachSession,
   hide: hideSession,
   write: writeSession,
+  clear: clearSession,
   resize: resizeSession,
   acknowledge,
 }
@@ -162,6 +174,7 @@ export class SessionHub implements RecoveryPart {
         id,
         title: info.title,
         folder: info.folder,
+        fromAgent: Boolean(info.launched),
         subscribe: (sink) => {
           if (!entry.sinks.has(sink)) entry.sinks.set(sink, new Set())
           if (entry.inputError) sink.inputError?.(entry.inputError)
@@ -192,6 +205,25 @@ export class SessionHub implements RecoveryPart {
           if (shown) entry.hiddenSinks.delete(sink)
           else entry.hiddenSinks.add(sink)
           this.showOrHide(entry)
+        },
+        clear: () => {
+          if (entry.ended || entry.ending) return
+          this.barrier(entry, async () => {
+            if (entry.ended) return
+            try {
+              await this.requests.clear(id)
+            } catch (error) {
+              // Only an older engine that does not know the method permits
+              // a local clear. Never hide a denial or an ambiguous failure.
+              if (
+                !entry.ended &&
+                error instanceof EngineRequestError &&
+                error.code === 'invalidArgument' &&
+                error.message.includes('unknown variant `session.clear`')
+              )
+                for (const sink of entry.sinks.keys()) sink.clear?.()
+            }
+          })
         },
         resumeInput: () => {
           if (!entry.inputError || entry.ended) return
@@ -344,6 +376,7 @@ export class SessionHub implements RecoveryPart {
     // The engine may report an end before the list of a workspace arrives.
     if (entry) {
       entry.ended = true
+      entry.session.clear = undefined
       entry.pendingBytes = 0
       entry.inputError = undefined
       for (const sink of entry.sinks.keys()) sink.end(code, signal)
@@ -400,7 +433,7 @@ export class SessionHub implements RecoveryPart {
   }
 
   private barrier(entry: Entry, request: () => Promise<unknown>) {
-    // Attach and detach separate batches and wait for both streams. Neither
+    // Attach, detach and clear separate batches and wait for both streams. Neither
     // a resize nor a write can cross one of these operations.
     entry.nextWrite = undefined
     entry.nextSize = undefined

@@ -1,9 +1,10 @@
 import { expect, test, type Page } from '@playwright/test'
-import AxeBuilder from '@axe-core/playwright'
+import { audit } from './screen-checks.js'
 
 declare global {
   interface Window {
     usageReads?: string[]
+    usageRefreshes?: string[]
   }
 }
 
@@ -65,11 +66,8 @@ test('the view has three sections that fold as a whole and open again after a re
   ])
     await expect(content).not.toContainText(text)
   await expect(
-    (
-      await new AxeBuilder({ page })
-        .include('[data-region="side-bar"]')
-        .analyze()
-    ).violations,
+    (await audit(page).include('[data-region="side-bar"]').analyze())
+      .violations,
   ).toEqual([])
 
   await header('Allowance').click()
@@ -185,9 +183,9 @@ test('usage survives view changes, expires on demand, and the header Refresh rea
   await page.evaluate(() =>
     window.dispatchEvent(new Event('example-status-line')),
   )
-  expect(await reads(page)).toEqual(['claude', 'claude', 'codex'])
+  expect(await reads(page)).toEqual(['claude', 'codex'])
   await page.clock.fastForward(6 * 60_000)
-  expect(await reads(page)).toEqual(['claude', 'claude', 'codex'])
+  expect(await reads(page)).toEqual(['claude', 'codex'])
   await agents.click()
   await expect(claude).toContainText('76.5% left')
   await expect
@@ -204,6 +202,7 @@ test('usage survives view changes, expires on demand, and the header Refresh rea
   await expect
     .poll(() => reads(page))
     .toEqual(['claude', 'claude', 'claude', 'codex', 'codex', 'codex'])
+  expect(await page.evaluate(() => window.usageRefreshes)).toEqual(['codex'])
   // A folded Allowance reads nothing until it opens again.
   const allowance = page.getByRole('button', { name: 'Allowance', exact: true })
   await allowance.click()
@@ -215,6 +214,25 @@ test('usage survives view changes, expires on demand, and the header Refresh rea
   await expect(codex.getByRole('meter', { name: '5h' })).toBeVisible()
   await expect.poll(async () => (await reads(page)).length).toBe(8)
   expect(await page.evaluate(() => window.startedProfiles ?? [])).toEqual([])
+})
+
+test('a refresh in another window updates the visible report without forcing another fetch', async ({
+  page,
+}) => {
+  const codex = row(page, 'Codex')
+  await expect(codex).toContainText('62% left')
+  await page.getByRole('button', { name: 'Refresh Agents' }).click()
+  await expect
+    .poll(() => page.evaluate(() => window.usageRefreshes))
+    .toEqual(['codex'])
+  await expect(
+    page.getByRole('button', { name: 'Refresh Agents' }),
+  ).toBeEnabled()
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event('example-usage-refresh')),
+  )
+  await expect(codex).toContainText('41% left')
+  expect(await page.evaluate(() => window.usageRefreshes)).toEqual(['codex'])
 })
 
 test('a stale Antigravity balance keeps its model groups and a real zero', async ({
@@ -237,6 +255,10 @@ test('a stale Antigravity balance keeps its model groups and a real zero', async
   expect(await sidebar.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
     true,
   )
+  await page.getByRole('button', { name: 'Refresh Agents' }).click()
+  await expect
+    .poll(() => page.evaluate(() => window.usageRefreshes?.sort()))
+    .toEqual(['agy', 'codex'])
 })
 
 test('agent files use the active worktree and reuse an edited file tab', async ({

@@ -1,7 +1,44 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
+import { useState } from 'react'
 import { fn } from 'storybook/test'
-import { AndroidApp, AndroidTerminal } from '../../src/pages/android'
-import { phoneIPC, phoneSession, phoneTerminal } from '../../fixtures/android'
+import {
+  AndroidApp,
+  AndroidTerminal,
+  ExternalLinkSheet,
+} from '../../src/pages/android'
+import {
+  openLink,
+  type SessionInfo,
+  type TerminalSession,
+} from '../../src/shared/api'
+import {
+  phoneIPC,
+  phoneSession,
+  phoneTerminal,
+  phoneWindowsSession,
+} from '../../fixtures/android'
+
+/** A terminal of the PC, whose web addresses open after the app asks. */
+function PhoneTerminal(props: { session: TerminalSession; info: SessionInfo }) {
+  const [link, setLink] = useState<string>()
+  return (
+    <>
+      {link && (
+        <ExternalLinkSheet
+          url={link}
+          onOpen={openLink}
+          onClose={() => setLink(undefined)}
+        />
+      )}
+      <AndroidTerminal
+        {...props}
+        back={fn()}
+        offline={false}
+        confirmLink={setLink}
+      />
+    </>
+  )
+}
 
 const meta = {
   title: 'Screens/Android',
@@ -10,6 +47,7 @@ const meta = {
     phoneIPC(
       context.parameters.saved !== false,
       context.parameters.readOnly === true,
+      context.parameters.release as string | null | undefined,
     ),
   decorators: [
     (Story) => (
@@ -37,6 +75,20 @@ export const ComputersForget: Story = {
     await canvas.findByText(/unsaved drafts/)
   },
 }
+/** A newer release, in the row below the PCs. */
+export const ComputersUpdate: Story = { parameters: { release: 'v0.17.0' } }
+/** A PC of a newer protocol refuses the connection. */
+export const ComputersOldApp: Story = {
+  parameters: { release: null },
+  play: async ({ canvas, userEvent }) => {
+    window.phoneLink!.refusal =
+      'The protocols differ: client 18, engine 19. Update the older one.'
+    await userEvent.click(
+      await canvas.findByRole('button', { name: /^Studio Mac / }),
+    )
+    await canvas.findByText('Update this app')
+  },
+}
 export const Workspaces: Story = {
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(
@@ -51,6 +103,79 @@ export const Files: Story = {
     await Workspaces.play!(context)
     await context.userEvent.click(await context.canvas.findByText('atlas-api'))
     await context.canvas.findByText('README.md')
+  },
+}
+/** Quick Open lists the files of the workspace before a text. */
+export const QuickOpen: Story = {
+  play: async (context) => {
+    await Files.play!(context)
+    await context.userEvent.click(
+      await context.canvas.findByRole('button', { name: 'Quick Open' }),
+    )
+    await context.canvas.findByText('한국어-안내.md')
+  },
+}
+/** Quick Open of a workspace with two worktrees, which it can take one of. */
+export const QuickOpenWorktrees: Story = {
+  play: async (context) => {
+    await Files.play!(context)
+    window.phoneLink!.projects([
+      '/home/alex/projects/atlas-api',
+      '/home/alex/projects/atlas-web',
+    ])
+    await context.userEvent.click(
+      await context.canvas.findByRole('button', { name: 'Quick Open' }),
+    )
+    await context.canvas.findByRole('combobox', { name: 'Worktree' })
+  },
+}
+/** The text search of the workspace, with the matches of two files. */
+export const Search: Story = {
+  play: async (context) => {
+    await Files.play!(context)
+    const { canvas, userEvent } = context
+    await userEvent.click(
+      await canvas.findByRole('button', { name: /^Search$/ }),
+    )
+    await userEvent.type(
+      await canvas.findByRole('searchbox', { name: 'Text to find' }),
+      'RETRY_DELAY_MS{Enter}',
+    )
+    await canvas.findByText('3 results in 2 files.')
+  },
+}
+/** The changed files of the workspace, with the marks of the Explorer. */
+export const Changes: Story = {
+  play: async (context) => {
+    await Files.play!(context)
+    await context.userEvent.click(
+      await context.canvas.findByRole('button', { name: 'Changes' }),
+    )
+    await context.canvas.findByText('old-guide.md')
+  },
+}
+/** The unified diff of a changed file, read-only. */
+export const Diff: Story = {
+  play: async (context) => {
+    await Changes.play!(context)
+    await context.userEvent.click(
+      await context.canvas.findByText('job-queue.ts'),
+    )
+    await context.canvas.findByRole('textbox', {
+      name: 'Changes of job-queue.ts',
+    })
+  },
+}
+export const Markdown: Story = {
+  play: async (context) => {
+    await Files.play!(context)
+    const { canvas, userEvent } = context
+    await userEvent.click(await canvas.findByText('README.md'))
+    await canvas.findByRole('textbox', { name: 'README.md' })
+    await userEvent.click(
+      await canvas.findByRole('button', { name: 'Preview' }),
+    )
+    await canvas.findByRole('heading', { name: 'Atlas API' })
   },
 }
 export const Editor: Story = {
@@ -69,12 +194,14 @@ export const ReadOnly: Story = {
   globals: { colorScheme: 'light' },
 }
 export const Terminal: Story = {
+  render: () => <PhoneTerminal session={phoneSession} info={phoneTerminal} />,
+}
+/** A terminal of a PC on Windows, whose shell asks for win32 input records. */
+export const TerminalWindows: Story = {
   render: () => (
-    <AndroidTerminal
-      session={phoneSession}
-      info={phoneTerminal}
-      back={fn()}
-      offline={false}
+    <PhoneTerminal
+      session={phoneWindowsSession}
+      info={{ ...phoneTerminal, folder: 'C:\\Users\\alex\\atlas-api' }}
     />
   ),
 }
@@ -84,8 +211,14 @@ export const Terminal: Story = {
 export const PairLandscape: Story = { ...Pair }
 export const ComputersLandscape: Story = { ...Computers }
 export const ComputersForgetLandscape: Story = { ...ComputersForget }
+export const ComputersUpdateLandscape: Story = { ...ComputersUpdate }
 export const WorkspacesLandscape: Story = { ...Workspaces }
 export const FilesLandscape: Story = { ...Files }
+export const QuickOpenLandscape: Story = { ...QuickOpen }
+export const SearchLandscape: Story = { ...Search }
+export const ChangesLandscape: Story = { ...Changes }
+export const DiffLandscape: Story = { ...Diff }
+export const MarkdownLandscape: Story = { ...Markdown }
 export const EditorLandscape: Story = { ...Editor }
 export const ReadOnlyLandscape: Story = { ...ReadOnly }
 export const TerminalLandscape: Story = { ...Terminal }

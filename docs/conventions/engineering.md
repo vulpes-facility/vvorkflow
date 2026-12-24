@@ -1,0 +1,46 @@
+# Engineering rules for designs and reviews
+
+## Dependency inversion
+
+You MUST check dependency inversion in each design and review.\
+Does the code depend on the behavior of a specific host, operating system, or external tool?\
+Can the host call an interface that vvorkflow owns?
+
+Each subsystem SHOULD own a small, stable interface for the operations that it needs.\
+The code that connects a platform or an external tool to the subsystem MUST adapt to this interface.\
+It MUST NOT expose the internal formats or conventions of the platform or tool to the rest of the code.
+
+If the code requires behavior specific to a host, you MUST keep that dependency in one module.\
+Document the reason and test the interface to the host.
+
+## Start programs without a shell
+
+The code SHOULD start programs without a shell.\
+Pass the path of the executable and an array of arguments directly to the operating system.
+
+If a host or hook requires a command string, use only the shell code necessary to start a script or executable that ships with vvorkflow.\
+Put the program logic in that script or executable.\
+If the interface accepts separate arguments, the code MUST NOT quote paths or user arguments at run time to build a command string for the host.
+
+## Normalize paths at each boundary
+
+Each boundary MUST have one normalized path type.\
+Use that type or a dedicated helper to convert external paths to a single form at the boundary.\
+Convert a path before you store it, compare it, or use it as a key.\
+On Windows, macOS, and Linux, each lookup and comparison MUST use the form for that boundary.
+
+The code MUST NOT compare raw paths from different sides of a boundary.\
+For example, on Windows, `std::fs::canonicalize` can add the verbatim prefix `\\?\` to a path.\
+The strings `\\?\C:\work` and `C:\work` differ even when they name the same folder.
+
+The type of a local path in the Rust code is `RealPath` (`crates/vvorkflow-engine/src/paths.rs`):
+
+1. Its text is the text of `std::fs::canonicalize`, with each link resolved and, on Windows, the prefix `\\?\`, and it is always UTF-8.\
+   It is the only form for keys, comparisons, and the protocol.\
+   A value compares only with another value, never with a raw path.
+2. `RealPath::resolve` converts a path from a shell, an agent, another program, or a client, once, where the path comes in.
+3. A text that this code wrote from a value, such as the base of the linked worktrees or an approved worktree, becomes a value again with no call to the file system, so a link at that path cannot widen an access.\
+   A text in another form matches nothing.
+4. `RealPath::for_external` gives the form for a shell, another program, or a person, on Windows without `\\?\` where a plain path names the same entry.\
+   The code MUST NOT store or compare that form.
+5. A key of another engine, such as the key of a workspace of a remote PC, stays opaque text: this computer never resolves it.

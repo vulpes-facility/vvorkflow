@@ -19,7 +19,7 @@
    Each operation on the endpoint does these checks again on the canonical path, from `/` down, and does not follow a link.\
    A folder that passes cannot change under the next one, because no other user can rename an entry in it.\
    So no other user can replace the folder or lead an operation to another folder.
-4. The folder holds the files of each engine, with the version of its `vvorkflow-server` in their names, such as `engine-<version>.lock`, `engine-<version>.log`, and the socket `engine-<version>.sock` ([Engine versions](#engine-versions)), and `engine.turn` of the apps.\
+4. The folder holds the files of each engine, with the version of its `vvorkflow-server` in their names, such as `engine-<version>.lock`, `engine-<version>.log`, `engine-<version>.status` ([Engine status](#engine-status)), and the socket `engine-<version>.sock` ([Engine versions](#engine-versions)), and `engine.turn` of the apps.\
    A client does the same checks of the folder before it connects.\
    Each side refuses the other side when it runs as another user (the peer credentials of the socket).
 5. On Windows, the folder is in the profile of the user, which other users cannot open.\
@@ -79,6 +79,15 @@ local workbench ─────► primary engine ◄───── paired work
    The connection manager shows the problem, and the new owner retries a busy or unavailable address as [Desktop access and pairing](peers.md#desktop-access-and-pairing) describes, also while the previous owner still frees the port as it drains.\
    If the connection closes before confirmation, the previous owner tries to take the lock and restore the listener.\
    The previous owner waits at most four seconds for confirmation.\
+   An engine that can take live mail includes `mail_handover: 1` in its local request.\
+   The previous owner MUST verify the handover proof before it freezes mail or sends a snapshot.\
+   It sends `mailbox.handover.v1` and the session host tokens in two frames in place of the legacy Boolean reply.\
+   The new owner accepts either reply within the same four seconds.\
+   After confirmation it waits at most one second for the old owner to release its mail markers.\
+   If the new owner cannot take the lock, it refuses the transfer.\
+   The previous owner resumes mail only if it has the lock again.\
+   The new engine publishes the profile pointer and restores the mailboxes before it serves the waiting clients.\
+   See [Workspace messages](mail.md#workspace-messages) for the state that moves and how each registration owner reconnects.\
    A handover MUST NOT write the connection preference.\
    A standalone engine or an explicit listener under operator control does not participate.
 2. The version in the names of an engine is the version of its release, which release-please writes to the configuration of Tauri; the build script of `vvorkflow-server` reads it, so the engine and the app core of one release have the same version.\
@@ -140,10 +149,28 @@ The handover and routing tests in `crates/vvorkflow-server/tests/managed_access.
 CI checks the router with the engine of the last release whose endpoint differs from that of the commit as a real process, from its Linux package (`crates/vvorkflow-server/tests/earlier_release.rs`); on this Mac, the engine of v0.3.0 passed the same test.\
 The `app` job of CI checks it in the real apps on Linux: a terminal of the app of that release keeps its session, its tab, and its screen after the update to the app of the commit (`apps/desktop/e2e-app/app.test.ts`).
 
+### Engine status
+
+1. Each engine writes `engine-<version>.status` beside its lock: a JSON object with its release (`version`), whether it is the primary (`primary`, which is `false` for an earlier engine after a handover), and the count of its sessions whose shell did not end (`sessions`).\
+   It writes the file at start, after a handover, and after each start and end of a session, but only when the status changes.\
+   It writes the status to a file beside it, and then gives that file the name, so a reader never reads a part of a status.\
+   It removes the file when it stops.\
+   As soon as it holds its lock, it removes the file that an engine of its version left when it crashed, so that no reader takes that status for it.
+2. A reader, such as the tray of the desktop app ([Tray](workbench.md#tray)), finds the engines that run through their locks, with no connection.\
+   It takes a shared lock of `engine-<version>.lock`, and gives it back at once: an engine holds its lock while it runs, so a lock that the reader cannot take is an engine that runs.\
+   So a status file that an engine left when it crashed counts for nothing.\
+   An engine that starts at that moment tries its lock four times, 10 ms apart, before it stops as a second engine of its version, so the probe never stops it.
+3. A connection keeps an engine from its idle stop ([Memory limits](limits.md#memory-limits)), so a reader MUST NOT keep a connection to an engine or poll it.\
+   An engine of a release before the status files has only its lock: the reader knows its release from the names of its files.\
+   The reader asks it for its sessions through one connection that ends at once, and only for an action of the user, such as Stop.
+4. A reader MUST NOT start an engine.
+
+Status: done, in `crates/vvorkflow-server/src/local_engines.rs` (`vvorkflow_server::local_engines`), with the test of the status file and the stop in `crates/vvorkflow-server/tests/server.rs`.
+
 ## Child processes
 
 1. The app and the engine start each program through one module, `vvorkflow_engine::process` (`crates/vvorkflow-engine/src/process.rs`).\
-   A test of that module fails when other code starts a process in another way: `Command::new`, creation flags, a process group, `CreateProcess`, `ShellExecute`, or a pseudo console.\
+   A test of that module fails when other code starts a process in another way: `Command::new`, `pre_exec`, creation flags, a process group, `CreateProcess`, `ShellExecute`, or a pseudo console.\
    The terminal sessions are the exception: each one starts its shell in a pseudo console, which has no window ([Terminals](terminals.md)).
 2. A helper program MUST NOT show a window on Windows.\
    Helpers are git, the agent CLIs of the Agents view and of Settings, such as the usage and the Pager check, the version checks, the converter of documents for a preview, and the owner of a mail registration.\
@@ -165,5 +192,12 @@ The `app` job of CI checks it in the real apps on Linux: a terminal of the app o
    No setting of the spawn of the helper stops it, which a run of CI showed for such a program (run 50924316146 of the pull request #242).\
    Neither a hidden show state, a job with each restriction of the user interface, nor a pseudo console stopped it; a desktop or a window station of its own stopped it only with the console host as the default terminal, and Windows Terminal still showed the console on the desktop of the user.\
    Such a window comes from the agent program itself, and the fix belongs to that program.
+8. On macOS, another thread can start a child between the creation of a socket and the call that sets its close-on-exec flag.\
+   A child that keeps the socket can prevent the new primary engine from binding the direct listener or delay the end of a connection.\
+   The command factory reads the soft `RLIMIT_NOFILE` in the parent.\
+   Before exec, the child MUST set `FD_CLOEXEC` on open descriptors from 3 up to that limit, exclusive.\
+   The scan stops before Darwin `OPEN_MAX` (10,240), even for a higher or unlimited setting.\
+   Descriptors at or above this bound are outside the scan.\
+   The child keeps its standard streams and can still report an exec failure through the pipe of the Rust standard library.
 
 Status: done, in `crates/vvorkflow-engine/src/process.rs`.

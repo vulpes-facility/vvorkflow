@@ -95,6 +95,50 @@ test('a project that became a workspace keeps its terminals in its window', asyn
   })
 })
 
+// A workspace that the window only continues names no window in the
+// Workspaces view, so a click switches back to it; another window sees it
+// in another window (docs/architecture/workbench.md, "Workspaces view").
+test('the Workspaces view switches back to a workspace that the window continues', async ({
+  context,
+}) => {
+  const engine = new FakeEngine([api, web], [api])
+  engine.startup.set('main', [])
+  const first = await openWindow(context, engine, 'main')
+  await expect(project(first, 'atlas-api')).toBeVisible()
+  await runCommand(first, 'New terminal')
+  await expect(terminalTab(first, 'T1')).toBeVisible()
+  engine.picks.push(web, file)
+  await first.getByRole('menuitem', { name: 'File' }).click()
+  await first
+    .getByRole('menuitem', { name: /^Add project to workspace/ })
+    .click()
+  await expect(project(first, 'atlas-web')).toBeVisible()
+  expect(engine.owners.get('main')).toEqual([file, api])
+
+  const row = (page: Page, name: string) =>
+    page
+      .getByRole('listbox', { name: 'Local engine' })
+      .getByRole('option', { name: new RegExp(`^${name}`) })
+  await first.getByRole('tab', { name: 'Workspaces' }).click()
+  await expect(row(first, 'atlas ')).toContainText('open in this window')
+  await expect(row(first, 'atlas ')).toHaveAttribute('aria-current', 'true')
+  await expect(row(first, 'atlas-api')).toContainText('1 terminal')
+  await expect(row(first, 'atlas-api')).not.toContainText('window')
+  await expect(row(first, 'atlas-api')).not.toHaveAttribute('aria-current')
+
+  const second = await openWindow(context, engine, 'workbench-1')
+  await second.getByRole('tab', { name: 'Workspaces' }).click()
+  await expect(row(second, 'atlas-api')).toContainText('open in another window')
+  await row(second, 'atlas-api').click()
+  await expect.poll(() => engine.focused).toEqual(['main'])
+
+  await row(first, 'atlas-api').click()
+  await expect(first.getByRole('navigation', { name: 'Location' })).toHaveText(
+    'atlas-api',
+  )
+  await expect(row(first, 'atlas-api')).toContainText('open in this window')
+})
+
 test('a workspace file keeps the terminals of its saved tabs in its window', async ({
   context,
 }) => {
@@ -167,6 +211,83 @@ test('New terminal starts in the project that the user views', async ({
   expect(engine.sessions.map(({ folder }) => folder)).toEqual([web, api])
 })
 
+test('a folder of the command line opens when the engine refuses the recent workspaces', async ({
+  context,
+}) => {
+  // A new engine can miss its start time under load: the folder opens with
+  // no answer of `workspace.recent`.
+  const engine = new FakeEngine([api, web], [api])
+  engine.startup.set('main', [web])
+  engine.refusals.set('workspace.recent', {
+    code: 'failedPrecondition',
+    message: 'The engine did not start in time.',
+  })
+  const page = await openWindow(context, engine, 'main')
+  await expect(project(page, 'atlas-web')).toBeVisible()
+  await expect(project(page, 'atlas-api')).toHaveCount(0)
+})
+
+test('a failed reopen of the last workspace shows in the status bar, and Retry reopens it', async ({
+  context,
+}) => {
+  const engine = new FakeEngine([api, web], [api])
+  engine.startup.set('main', [])
+  engine.refusals.set('workspace.recent', {
+    code: 'failedPrecondition',
+    message: 'The engine did not start in time.',
+  })
+  const page = await openWindow(context, engine, 'main')
+  const notice = page.locator('[data-slot="status-notice"]')
+  await expect(notice).toContainText(
+    'The last workspace did not reopen. The engine did not start in time.',
+  )
+  await expect(project(page, 'atlas-api')).toHaveCount(0)
+  engine.refusals.delete('workspace.recent')
+  await notice.getByRole('button', { name: 'Retry' }).click()
+  await expect(project(page, 'atlas-api')).toBeVisible()
+  // The place of the notice stays, so the layout does not move.
+  await expect(notice).not.toContainText('did not reopen')
+})
+
+test('a project that the user opens before the answer of a Retry stays', async ({
+  context,
+}) => {
+  const engine = new FakeEngine([api, web], [api])
+  engine.startup.set('main', [])
+  engine.refusals.set('workspace.recent', {
+    code: 'failedPrecondition',
+    message: 'The engine did not start in time.',
+  })
+  const page = await openWindow(context, engine, 'main')
+  const notice = page.locator('[data-slot="status-notice"]')
+  await expect(notice).toContainText('The last workspace did not reopen.')
+  engine.refusals.delete('workspace.recent')
+  let release = () => {}
+  engine.holds.set(
+    'workspace.recent',
+    new Promise<void>((resolve) => {
+      release = resolve
+    }),
+  )
+  const recent = () =>
+    engine.answered.filter((method) => method === 'workspace.recent').length
+  const before = recent()
+  await notice.getByRole('button', { name: 'Retry' }).click()
+  await page
+    .getByRole('region', { name: 'Projects' })
+    .getByRole('button', { name: /^atlas-web/ })
+    .click()
+  await expect(project(page, 'atlas-web')).toBeVisible()
+  engine.holds.delete('workspace.recent')
+  release()
+  // The held answer of the Retry comes after the open of the user, and the
+  // window then has the time to act on it.
+  await expect.poll(recent).toBeGreaterThan(before)
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 200)))
+  expect(engine.recent[0]).toBe(web)
+  await expect(project(page, 'atlas-web')).toBeVisible()
+  await expect(project(page, 'atlas-api')).toHaveCount(0)
+})
 test('a change of the workspace during a slow start leaves no terminal in the previous one', async ({
   context,
 }) => {
@@ -175,9 +296,12 @@ test('a change of the workspace during a slow start leaves no terminal in the pr
   const page = await openWindow(context, engine, 'main')
   await expect(project(page, 'atlas-api')).toBeVisible()
   let release = () => {}
-  engine.hold = new Promise<void>((resolve) => {
-    release = resolve
-  })
+  engine.holds.set(
+    'session.create',
+    new Promise<void>((resolve) => {
+      release = resolve
+    }),
+  )
   await runCommand(page, 'New terminal')
   await openRecent(page, 'atlas-web')
   await expect(project(page, 'atlas-web')).toBeVisible()

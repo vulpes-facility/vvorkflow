@@ -1,6 +1,7 @@
-import { redo, selectAll, undo } from '@codemirror/commands'
+import { selectAll } from '@codemirror/commands'
 import { EditorView } from '@codemirror/view'
 import type { EditAction } from '@/shared/api'
+import { redoDocument, undoDocument } from './editor/shared-document'
 
 function editor(target: Element) {
   const content = target.closest<HTMLElement>('.cm-content')
@@ -66,6 +67,21 @@ async function paste(target: HTMLElement, view: EditorView | null) {
   const end = input?.selectionEnd
   const text = await navigator.clipboard?.readText()
   if (!text || document.activeElement !== target) return
+  // A terminal takes the text as a paste of the WebView, with the bracketed
+  // paste of its program, its order and the warnings of its system
+  // (docs/architecture/terminals.md, "Paste warnings").
+  if (target.closest('.xterm')) {
+    const clipboardData = new DataTransfer()
+    clipboardData.setData('text/plain', text)
+    target.dispatchEvent(
+      new ClipboardEvent('paste', {
+        clipboardData,
+        bubbles: true,
+        cancelable: true,
+      }),
+    )
+    return
+  }
   if (view) {
     if (
       view.state.doc === state?.doc &&
@@ -104,8 +120,8 @@ function edit(action: EditAction, target: Element | null) {
     return
   if (action === 'paste') {
     void paste(target, view).catch(() => {})
-  } else if (view && action === 'undo') undo(view)
-  else if (view && action === 'redo') redo(view)
+  } else if (view && action === 'undo') undoDocument(view)
+  else if (view && action === 'redo') redoDocument(view)
   else if (view && action === 'selectAll') selectAll(view)
   else document.execCommand(action)
 }

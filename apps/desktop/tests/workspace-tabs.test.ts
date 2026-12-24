@@ -97,6 +97,80 @@ describe('the tabs of a workspace', () => {
     expect(parseTabs({ layout: {} })).toBeUndefined()
   })
 
+  it('keeps the preview tab of a group, and only one with no draft', () => {
+    const preview = { params: { ...readme.params, preview: true } }
+    const other = {
+      params: { ...readme.params, path: 'notes.md', preview: true },
+    }
+    const drafted = {
+      params: {
+        ...readme.params,
+        path: 'draft.md',
+        preview: true,
+        editor: {
+          ...{ anchor: 0, head: 0, top: 0, left: 0 },
+          draft: { text: 'edited', expected: 'v1' },
+        },
+      },
+    }
+    const snapshot = captureTabs([
+      { panels: [readme, drafted, preview], activePanel: preview },
+      { panels: [{ params: { ...diff.params, preview: true } }] },
+    ])
+    expect(snapshot.groups.map((group) => group.tabs)).toEqual([
+      [
+        readme.params,
+        { ...drafted.params, preview: undefined },
+        { ...readme.params, preview: true },
+      ].map((tab) => JSON.parse(JSON.stringify(tab)) as unknown),
+      [diff.params],
+    ])
+    // A state that another writer gave two preview tabs in one group keeps
+    // the first one.
+    const kept = parseTabs({
+      groups: [{ tabs: [preview.params, other.params], active: 0 }],
+    })
+    expect(kept?.groups[0]?.tabs).toEqual([
+      preview.params,
+      { kind: 'file', worktree: '/code/app', path: 'notes.md' },
+    ])
+    expect(parseTabs(JSON.parse(JSON.stringify(snapshot)))).toEqual(snapshot)
+  })
+
+  it('keeps the pinned tabs of a group first, with no preview among them', () => {
+    const pin = <T extends { params: object }>(tab: T) => ({
+      params: { ...tab.params, pinned: true },
+    })
+    const snapshot = captureTabs([
+      { panels: [pin(shell), pin(page), readme], activePanel: readme },
+    ])
+    expect(snapshot.groups[0]).toEqual({
+      tabs: [
+        { kind: 'terminal', sessionId: shell.params.sessionId, pinned: true },
+        { ...page.params, pinned: true },
+        readme.params,
+      ],
+      active: 2,
+    })
+    // A state of another writer: the pinned tabs move first, and the active
+    // tab stays the same tab.
+    const kept = parseTabs({
+      groups: [
+        {
+          tabs: [
+            readme.params,
+            { ...diff.params, pinned: true, preview: true },
+          ],
+          active: 0,
+        },
+      ],
+    })
+    expect(kept?.groups[0]).toEqual({
+      tabs: [{ ...diff.params, pinned: true }, readme.params],
+      active: 1,
+    })
+  })
+
   it('names the terminal sessions of a state', () => {
     const state = captureTabs([
       { panels: [readme, shell], activePanel: readme },

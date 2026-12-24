@@ -1,19 +1,23 @@
+mod about;
 mod access;
 mod agent_home;
 mod browser;
 mod document;
+mod dropped;
 use crate::drafts;
 mod engine_file;
 mod engines;
 mod external_entry;
 mod external_terminal;
 mod instance;
-mod links;
+use crate::links;
 mod media;
 mod media_listener;
 mod menu;
 mod settings;
+mod tray;
 mod workbenches;
+mod workspace_list;
 use std::sync::Arc;
 use tauri::{Webview, Window};
 use workbenches::{Workbench, Workbenches};
@@ -108,12 +112,20 @@ async fn request(
     settings: State<'_, SettingsFile>,
     mut request: Request,
 ) -> Result<serde_json::Value, EngineError> {
+    if let Request::WriteSession(write) = &request {
+        vvorkflow_engine::input_trace::mark_base64("app", &write.data);
+    }
     let (router, current) = views.route(window.label())?;
     views
         .check_workspace_write(window.label(), current.as_deref(), &request)
         .await?;
     if let Request::OpenFolder(open) = &mut request {
         settings.read().scope_folder(open, current.as_deref());
+    }
+    // The engine keeps the count of the drafts of the last backup, so that a
+    // list of the workspaces reads no backup (`workspaces.md`, rule 10).
+    if let Request::SaveWorkspaceState(save) = &mut request {
+        save.drafts = Some(u32::try_from(drafts::unsaved(&save.state)).unwrap_or(u32::MAX));
     }
     let refresh = matches!(request, Request::Hello(_) | Request::CreateSession(_));
     let result = if let Some(id) = current {
@@ -154,17 +166,21 @@ fn ack(window: Window, views: State<'_, Workbenches>, bytes: u64) {
 }
 
 /// The folders to open at start: each argument of the command line, as an
-/// absolute path, for example `vvorkflow-desktop ~/workspaces/app`. Another
-/// window opens the folders that a later start of the app handed to it, or
-/// none.
+/// absolute path, for example `vvorkflow-desktop ~/workspaces/app`. A window
+/// opens the folders that a later start of the app or a switch to a
+/// workspace of another engine handed to it, or else, for another window
+/// than the first, none.
 #[tauri::command]
 fn startup_folders(
     window: Window,
     folders: State<'_, StartupFolders>,
     views: State<'_, Workbenches>,
 ) -> Option<Vec<String>> {
+    if let Some(handed) = views.startup(window.label()) {
+        return Some(handed);
+    }
     if window.label() != MAIN_WEBVIEW {
-        return views.startup(window.label());
+        return None;
     }
     Some(if views.current(window.label()).is_none() {
         folders.0.clone()
@@ -295,6 +311,7 @@ async fn add_engine(
 /// The local backups of the workspaces of a remote engine.
 pub(crate) fn drafts_of(views: &Workbenches, id: String) -> drafts::Drafts {
     drafts::Drafts::new(views.settings.with_file_name("peer-workspaces"), id)
+        .sharing(std::sync::Arc::clone(&views.drafts))
 }
 
 /// The unsaved drafts that removing an engine deletes, for the question
@@ -376,13 +393,115 @@ async fn use_engine(
     engines: State<'_, Engines>,
     id: Option<String>,
 ) -> Result<(), EngineError> {
-    let _change = engines.change.lock().await;
-    let target = if let Some(id) = id.as_deref() {
-        access::require_enabled(&app).await?;
-        Some(engines.target(&engines.find(id)?, engines::Prompt::Allow)?)
-    } else {
-        None
+    change_engine(&app, &window, &views, &engines, id, None).await
+}
+
+/// Gives the focus to the window, other than `except`, that owns the
+/// workspace `key` of the engine `engine`, the local engine for none.
+///
+/// Returns whether a window got the focus.
+fn focus_owner(
+    app: &AppHandle,
+    views: &Workbenches,
+    engine: Option<&str>,
+    key: &str,
+    except: Option<&str>,
+) -> Result<bool, EngineError> {
+    match views
+        .owner(engine, key)
+        .filter(|owner| Some(owner.as_str()) != except)
+    {
+        Some(owner) => workbenches::focus(app, &owner).map(|()| true),
+        None => Ok(false),
+    }
+}
+
+/// Gives the focus to the other window that owns the workspace `key` of the
+/// engine `engine`, with no change of this window and no backup before.
+///
+/// Returns whether a window got the focus.
+#[tauri::command]
+fn focus_workspace(
+    app: AppHandle,
+    window: Window,
+    views: State<'_, Workbenches>,
+    engine: Option<String>,
+    key: String,
+) -> Result<bool, EngineError> {
+    focus_owner(&app, &views, engine.as_deref(), &key, Some(window.label()))
+}
+
+/// Shows the workspace `key` of the engine `engine`, the local engine for
+/// none, in this window: the window that owns it gets the focus, and this
+/// window stays as it is; else this window moves to that engine and opens
+/// `path` there (`docs/architecture/workbench.md`, "Workspaces view"). The
+/// web UI writes its backup before.
+///
+/// Returns whether this window moved, so that the web UI loads again.
+#[tauri::command]
+async fn switch_workspace(
+    app: AppHandle,
+    window: Window,
+    views: State<'_, Workbenches>,
+    engines: State<'_, Engines>,
+    engine: Option<String>,
+    key: String,
+    path: String,
+) -> Result<bool, EngineError> {
+    if focus_owner(&app, &views, engine.as_deref(), &key, Some(window.label()))? {
+        return Ok(false);
+    }
+    change_engine(&app, &window, &views, &engines, engine, Some(vec![path])).await?;
+    Ok(true)
+}
+
+/// Opens the workspace `key` of the engine `engine` in a new window, with
+/// `path`, or gives the focus to the window that owns it.
+#[tauri::command]
+async fn open_workspace_window(
+    app: AppHandle,
+    views: State<'_, Workbenches>,
+    engines: State<'_, Engines>,
+    engine: Option<String>,
+    key: String,
+    path: String,
+) -> Result<(), EngineError> {
+    if focus_owner(&app, &views, engine.as_deref(), &key, None)? {
+        return Ok(());
+    }
+    let target = engine_target(&app, &engines, engine.as_deref()).await?;
+    let router = engine_client(target, views.settings.clone());
+    workbenches::open_on(&app, router, engine, Some(vec![path])).map(drop)
+}
+
+/// The address and the credential of a remote engine, or none for the local
+/// engine.
+async fn engine_target(
+    app: &AppHandle,
+    engines: &Engines,
+    id: Option<&str>,
+) -> Result<Option<(String, vvorkflow_server::Credential)>, EngineError> {
+    let Some(id) = id else {
+        return Ok(None);
     };
+    access::require_enabled(app).await?;
+    Ok(Some(
+        engines.target(&engines.find(id)?, engines::Prompt::Allow)?,
+    ))
+}
+
+/// Moves the window to the engine `id`, the local engine for none, with the
+/// folders that it opens when it loads again.
+async fn change_engine(
+    app: &AppHandle,
+    window: &Window,
+    views: &Workbenches,
+    engines: &Engines,
+    id: Option<String>,
+    startup: Option<Vec<String>>,
+) -> Result<(), EngineError> {
+    let _change = engines.change.lock().await;
+    let target = engine_target(app, engines, id.as_deref()).await?;
     let router = engine_client(target, views.settings.clone())?;
     if id.is_some() {
         use vvorkflow_protocol::{Hello, PROTOCOL_VERSION};
@@ -395,11 +514,14 @@ async fn use_engine(
         .await
         .map_err(|_| browser_error("The peer did not respond.".into()))??;
     }
-    let next = Workbench::new(Ok(router), id.clone())?;
+    let mut next = Workbench::new(Ok(router), id.clone())?;
+    next.startup = startup;
     if window.label() == MAIN_WEBVIEW {
         engines.select(id.as_deref())?;
     }
+    // The new view owns no workspace, so the claims of the window end here.
     views.replace(window.label(), next)?;
+    workbenches::claims_changed(app);
     for page in window
         .webviews()
         .into_iter()
@@ -431,12 +553,14 @@ fn address_error(message: String) -> EngineError {
 async fn browser_open(
     window: Window,
     webview: Webview,
+    settings: State<'_, SettingsFile>,
     id: String,
     address: String,
     bounds: browser::Bounds,
 ) -> Result<(), EngineError> {
     let app = web_ui(&webview)?;
     browser::page_url(&address, &app).map_err(address_error)?;
+    let bounds = bounds.zoomed(settings.zoom_factor());
     browser::open(&window, &id, &address, &app, bounds).map_err(browser_error)
 }
 
@@ -452,10 +576,12 @@ fn web_ui(webview: &Webview) -> Result<tauri::Url, EngineError> {
 #[tauri::command]
 async fn browser_place(
     window: Window,
+    settings: State<'_, SettingsFile>,
     id: String,
     bounds: browser::Bounds,
     visible: bool,
 ) -> Result<(), EngineError> {
+    let bounds = bounds.zoomed(settings.zoom_factor());
     browser::place(&window, &id, bounds, visible).map_err(browser_error)
 }
 
@@ -571,11 +697,32 @@ async fn install_update(app: AppHandle, updates: State<'_, Updates>) -> Result<(
         .await
         .map_err(|error| update_error(format!("The app cannot check for updates: {error}.")))?
         .ok_or_else(|| update_error("No update is there.".to_owned()))?;
-    update
-        .download_and_install(|_, _| {}, || {})
-        .await
-        .map_err(|error| update_error(format!("The app cannot install the update: {error}.")))?;
+    // The installer of Windows closes the windows: from the end of the
+    // download on, their close ends the app, with no tray.
+    let installing = app.clone();
+    let installed = update
+        .download_and_install(|_, _| {}, move || tray::ending(&installing))
+        .await;
+    if let Err(error) = installed {
+        tray::quit_canceled(&app);
+        return Err(update_error(format!(
+            "The app cannot install the update: {error}."
+        )));
+    }
     app.restart()
+}
+
+/// File > Exit: see [`tray::quit`].
+#[tauri::command]
+fn quit_app(app: AppHandle) {
+    tray::quit(&app);
+}
+
+/// A window stays after its question about unsaved edits: see
+/// [`tray::quit_canceled`].
+#[tauri::command]
+fn cancel_quit(app: AppHandle) {
+    tray::quit_canceled(&app);
 }
 
 /// The settings of the app, or their defaults.
@@ -584,13 +731,20 @@ fn read_settings(settings: State<'_, SettingsFile>) -> Settings {
     settings.read()
 }
 
-/// Keeps new settings of the app. See [`SettingsFile::write`].
+/// Keeps new settings of the app. See [`SettingsFile::write`]. A new window
+/// zoom zooms each workbench window.
 #[tauri::command]
 fn write_settings(
+    app: AppHandle,
     settings: State<'_, SettingsFile>,
     next: Settings,
 ) -> Result<Settings, EngineError> {
-    settings.write(next)
+    let zoom = settings.zoom_factor();
+    let kept = settings.write(next)?;
+    if kept.zoom_factor() != zoom {
+        workbenches::zoom(&app, kept.zoom_factor());
+    }
+    Ok(kept)
 }
 
 /// The terminal apps of this computer, for the setting of the external
@@ -649,10 +803,10 @@ pub fn run() {
     let builder = builder.menu(menu::build);
     builder
         .plugin(tauri_plugin_dialog::init())
-        .on_window_event(|window, event| {
-            if matches!(event, tauri::WindowEvent::Destroyed) {
-                workbenches::destroyed(window);
-            }
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::Destroyed => workbenches::destroyed(window),
+            tauri::WindowEvent::Focused(true) => tray::focused(window),
+            _ => {}
         })
         .manage(StartupFolders(folders))
         .manage(access::Pairing::default())
@@ -670,6 +824,8 @@ pub fn run() {
             read_terminal_selection,
             open_link,
             external_entry::open_external_entry,
+            dropped::inspect_dropped_paths,
+            dropped::import_dropped_entries,
             external_terminals,
             open_external_terminal,
             list_engines,
@@ -685,6 +841,11 @@ pub fn run() {
             add_engine,
             authorize_engine,
             engine_drafts,
+            switch_workspace,
+            focus_workspace,
+            open_workspace_window,
+            workspace_list::list_workspaces,
+            workspace_list::forget_workspace,
             remove_engine,
             use_engine,
             read_settings,
@@ -695,7 +856,10 @@ pub fn run() {
             browser_history,
             browser_close,
             check_update,
-            install_update
+            install_update,
+            quit_app,
+            cancel_quit,
+            about::about_app
         ])
         // The images, videos, and sounds of the worktrees, off the thread of
         // the web UI (`docs/architecture.md`, "Files", "Ranges").
@@ -758,6 +922,7 @@ pub fn run() {
             app.manage(engine_client(None, config.join("settings.json")));
             app.manage(Workbenches::new(config.join("settings.json")));
             app.manage(engines);
+            tray::start(app.handle());
             if cfg!(debug_assertions) {
                 app.handle().plugin(
                     tauri_plugin_log::Builder::default()
@@ -765,19 +930,29 @@ pub fn run() {
                         .build(),
                 )?;
             }
-            let (handle, settings) = (app.handle().clone(), config.join("settings.json"));
-            let reader = handle.clone();
-            workbenches::first(
-                move || workbenches::picked(&reader.state::<Engines>(), &settings),
-                move |picked| {
-                    if let Err(error) = workbenches::open_first(&handle, picked) {
-                        eprintln!("The app cannot open its window: {}", error.message);
-                        handle.exit(1);
-                    }
-                },
-            )?;
+            workbenches::open_picked(app.handle(), |handle, error| {
+                eprintln!("The app cannot open its window: {}", error.message);
+                handle.exit(1);
+            })?;
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while building tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen {
+                has_visible_windows: false,
+                ..
+            } = event
+            {
+                tray::reopen(app);
+            }
+            // The app stays for the tray of its engines when its last window
+            // closes.
+            if let tauri::RunEvent::ExitRequested { code, api, .. } = event
+                && tray::stays(app, code)
+            {
+                api.prevent_exit();
+            }
+        });
 }
