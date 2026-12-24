@@ -316,6 +316,16 @@ impl Peers {
         }
     }
 
+    /// Visits each remote run with its public address, its rooms and the
+    /// name of its workspace.
+    pub(super) fn each_run(&self, mut visit: impl FnMut(Uuid, &rooms::Rooms, &str)) {
+        for route in self.routes().values() {
+            for (&id, run) in &route.runs {
+                visit(run.address.unwrap_or(id), &run.rooms, &run.workspace);
+            }
+        }
+    }
+
     pub(super) fn describe(&self, run: Uuid) -> Option<MailRun> {
         let routes = self.routes();
         routes

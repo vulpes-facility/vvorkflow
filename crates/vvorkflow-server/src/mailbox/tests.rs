@@ -1019,12 +1019,36 @@ fn muting_suppresses_wakes_without_losing_mail_or_blocking_other_events() {
     assert_eq!(json!(signal.borrow_and_update().batch), fresh["id"]);
 }
 
+fn scoped(topic: &str, scopes: &[subscriptions::Scope<String>], enabled: bool) -> Command {
+    Command::SubscribeScoped {
+        topic: topic.to_owned(),
+        scopes: scopes.to_vec(),
+        enabled,
+    }
+}
+
+/// The events and the agents of the pending changes of a run.
+fn changes(mail: &Mail, access: Access) -> Vec<(String, Value)> {
+    data(mail, access, Command::Inbox)
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|change| {
+            (
+                change["event"].as_str().unwrap().to_owned(),
+                change["agent"].clone(),
+            )
+        })
+        .collect()
+}
+
 #[test]
 fn agent_subscription_starts_now_and_tracks_other_runs_only() {
+    use subscriptions::Scope;
     let mail = Mail::default();
     let (_, a, mut signal) = mail.join("one".into(), Agent::Claude);
     let (b, _, _) = mail.join("two".into(), Agent::Agy);
-    data(&mail, a, subscription("agent.*", true));
+    data(&mail, a, scoped("agent.*", &[Scope::All], true));
     assert_eq!(data(&mail, a, Command::Inbox), json!([]));
     let (c, _, _) = mail.join("three".into(), Agent::Agy);
     mail.unregister(&mut mail.members(), b);
@@ -1042,6 +1066,229 @@ fn agent_subscription_starts_now_and_tracks_other_runs_only() {
     mail.unregister(&mut mail.members(), c);
     assert!(signal.borrow_and_update().batch.is_none());
     assert_eq!(data(&mail, a, Command::Inbox), json!([]));
+}
+
+#[test]
+fn contacts_cover_the_workspace_the_rooms_and_the_partners_of_dms() {
+    let mail = Mail::default();
+    let (run, a, _) = mail.join("work".into(), Agent::Claude);
+    let address = mail.members()[&run].address;
+    data(&mail, a, join_room("team"));
+    // A subscription without scopes covers the contacts of the run.
+    let list = data(&mail, a, subscription("agent.*", true));
+    assert_eq!(
+        list["scopes"],
+        json!({"agent.online":["contacts"],"agent.offline":["contacts"]})
+    );
+    let (same, _, _) = mail.join("work".into(), Agent::Codex);
+    let (other, _, _) = mail.join("other".into(), Agent::Codex);
+    let (member, m, _) = mail.join("far".into(), Agent::Codex);
+    let (target, _, _) = mail.join("far".into(), Agent::Agy);
+    let (sender, s, _) = mail.join("near".into(), Agent::Agy);
+    // An agent of another workspace comes outside the scope: no change.
+    assert_eq!(changes(&mail, a), [("agent.online".into(), json!(same))]);
+    data(&mail, m, join_room("team"));
+    data(&mail, a, send(target, "to target"));
+    data(&mail, s, send(address, "to a"));
+    for id in [other, member, target, sender, same] {
+        mail.unregister(&mut mail.members(), id);
+    }
+    let gone: Vec<_> = changes(&mail, a).into_iter().skip(1).collect();
+    assert_eq!(
+        gone,
+        [member, target, sender, same].map(|id| ("agent.offline".to_owned(), json!(id)))
+    );
+}
+
+#[test]
+fn scopes_add_remove_combine_and_have_a_limit() {
+    use subscriptions::Scope;
+    let mail = Mail::default();
+    let (_, a, _) = mail.join("one".into(), Agent::Claude);
+    let (b, _, _) = mail.join("two".into(), Agent::Codex);
+    let prefix = b.simple().to_string()[..8].to_owned();
+    let list = data(
+        &mail,
+        a,
+        scoped(
+            "agent.online",
+            &[Scope::Room("team".into()), Scope::Agent(prefix.clone())],
+            true,
+        ),
+    );
+    assert_eq!(
+        list["scopes"],
+        json!({"agent.online":[{"agent":b},{"room":"team"}]})
+    );
+    let list = data(
+        &mail,
+        a,
+        scoped("agent.online", &[Scope::Room("team".into())], false),
+    );
+    assert_eq!(list["scopes"], json!({"agent.online":[{"agent":b}]}));
+    // The last scope of a topic turns it off.
+    let list = data(
+        &mail,
+        a,
+        scoped("agent.online", &[Scope::Agent(prefix)], false),
+    );
+    assert_eq!(
+        list["subscriptions"],
+        json!(["dm.received", "room.message"])
+    );
+    // All covers each other scope.
+    data(&mail, a, scoped("agent.*", &[Scope::All], true));
+    let list = data(
+        &mail,
+        a,
+        scoped("agent.online", &[Scope::Room("team".into())], true),
+    );
+    assert_eq!(
+        list["scopes"],
+        json!({"agent.online":["all"],"agent.offline":["all"]})
+    );
+    data(&mail, a, subscription("agent.*", false));
+    // A group changes only its topics that take the scope.
+    let list = data(
+        &mail,
+        a,
+        scoped("room.*", &[Scope::Room("build".into())], true),
+    );
+    assert_eq!(
+        list["scopes"],
+        json!({"room.join":[{"room":"build"}],"room.leave":[{"room":"build"}],"room.describe":[{"room":"build"}]})
+    );
+    for (topic, scopes) in [
+        ("agent.online", vec![Scope::All, Scope::Room("team".into())]),
+        ("dm.received", vec![Scope::Room("team".into())]),
+        ("room.message", vec![Scope::Room("team".into())]),
+        ("room.join", vec![Scope::Contacts]),
+        ("agent.online", vec![Scope::Joined]),
+        ("agent.online", vec![Scope::Room("bad room".into())]),
+        ("agent.online", vec![Scope::Workspace(String::new())]),
+        ("agent.online", vec![Scope::Agent("zzzz".into())]),
+        ("agent.nothing", vec![Scope::All]),
+    ] {
+        assert!(
+            mail.call(a, scoped(topic, &scopes, true)).is_err(),
+            "{topic}"
+        );
+    }
+    // 3 room topics have a scope; 29 more fit, and the next one does not.
+    for n in 0..29 {
+        data(
+            &mail,
+            a,
+            scoped("agent.online", &[Scope::Room(format!("room-{n}"))], true),
+        );
+    }
+    let before = data(&mail, a, Command::Subscriptions);
+    assert!(
+        mail.call(
+            a,
+            scoped("agent.offline", &[Scope::Room("room-x".into())], true)
+        )
+        .is_err()
+    );
+    assert_eq!(data(&mail, a, Command::Subscriptions), before);
+}
+
+#[test]
+fn room_scopes_narrow_the_changes_of_joined_rooms() {
+    use subscriptions::Scope;
+    let mail = Mail::default();
+    let (_, a, _) = mail.join("one".into(), Agent::Claude);
+    let (b, other, _) = mail.join("two".into(), Agent::Codex);
+    for room in ["build", "chat"] {
+        data(&mail, a, join_room(room));
+    }
+    data(
+        &mail,
+        a,
+        scoped("room.join", &[Scope::Room("build".into())], true),
+    );
+    for room in ["build", "chat"] {
+        data(&mail, other, join_room(room));
+    }
+    assert_eq!(changes(&mail, a), [("room.join".into(), json!(b))]);
+}
+
+#[test]
+fn an_agent_comes_and_goes_by_its_state_then() {
+    use subscriptions::Scope;
+    let mail = Mail::default();
+    let (_, a, _) = mail.join("one".into(), Agent::Claude);
+    data(
+        &mail,
+        a,
+        scoped("agent.offline", &[Scope::Room("team".into())], true),
+    );
+    data(
+        &mail,
+        a,
+        scoped("agent.online", &[Scope::Workspace("beta".into())], true),
+    );
+    let (left, l, _) = mail.join("two".into(), Agent::Codex);
+    let (stayed, s, _) = mail.join("/projects/beta".into(), Agent::Codex);
+    for key in [l, s] {
+        data(&mail, key, join_room("team"));
+    }
+    // The run left the room before it ended: no longer in the scope.
+    data(&mail, l, Command::Leave("team".into()));
+    for id in [left, stayed] {
+        mail.unregister(&mut mail.members(), id);
+    }
+    assert_eq!(
+        changes(&mail, a),
+        [
+            ("agent.online".into(), json!(stayed)),
+            ("agent.offline".into(), json!(stayed)),
+        ]
+    );
+}
+
+#[test]
+fn the_subscription_of_an_earlier_engine_keeps_each_agent() {
+    let mail = Mail::default();
+    let (run, a, _) = mail.join("one".into(), Agent::Claude);
+    let (gone, _, _) = mail.join("two".into(), Agent::Codex);
+    let (kept, _, _) = mail.join("three".into(), Agent::Codex);
+    // The state of an earlier engine: no scopes, and only the IDs.
+    let earlier: subscriptions::Subscriptions = serde_json::from_value(json!({
+        "topics": ["dm.received", "room.message", "agent.offline"],
+        "agents": [gone, kept, run],
+        "rooms": null,
+        "known": {},
+    }))
+    .unwrap();
+    mail.members().get_mut(&run).unwrap().subscriptions = earlier;
+    assert_eq!(
+        data(&mail, a, Command::Subscriptions)["scopes"],
+        json!({"agent.offline":["all"]})
+    );
+    mail.unregister(&mut mail.members(), gone);
+    assert_eq!(changes(&mail, a), [("agent.offline".into(), json!(gone))]);
+    // A change keeps the scope of the earlier engine.
+    let list = data(&mail, a, subscription("agent.online", true));
+    assert_eq!(
+        list["scopes"],
+        json!({"agent.online":["contacts"],"agent.offline":["all"]})
+    );
+}
+
+#[test]
+fn a_run_keeps_the_partners_of_its_last_dms() {
+    let mut subscriptions = subscriptions::Subscriptions::default();
+    let ids: Vec<_> = (0..65).map(|_| Uuid::new_v4()).collect();
+    for id in &ids {
+        subscriptions.partner(*id);
+    }
+    subscriptions.partner(ids[1]);
+    let partners = serde_json::to_value(&subscriptions).unwrap()["partners"].clone();
+    let partners: Vec<Uuid> = serde_json::from_value(partners).unwrap();
+    assert_eq!(partners.len(), 64);
+    assert!(!partners.contains(&ids[0]));
+    assert_eq!(partners.last(), Some(&ids[1]));
 }
 
 #[test]

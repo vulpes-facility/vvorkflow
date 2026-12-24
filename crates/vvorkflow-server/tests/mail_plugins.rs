@@ -1144,7 +1144,8 @@ async fn exchange(left: &Terminal, right: &Terminal, address: String, credential
         read(&["dm", "list", "--cursor", cursor])["messages"][0]["id"],
         later
     );
-    event(&["sub", "agent.*"]);
+    // Each visible agent: the later run of the other engine is no contact.
+    event(&["sub", "agent.*", "--all"]);
     let agent_inbox = || run(&["inbox"]);
     assert_eq!(agent_inbox(), json!([]));
     right.hook(&b, "SessionEnd");

@@ -134,6 +134,13 @@ enum Command {
         topic: String,
         enabled: bool,
     },
+    // A new command, so that an earlier engine refuses it, and a CLI never
+    // turns a scoped subscription into a wider one.
+    SubscribeScoped {
+        topic: String,
+        scopes: Vec<subscriptions::Scope<String>>,
+        enabled: bool,
+    },
     Join {
         room: String,
         description: Option<String>,
@@ -374,6 +381,7 @@ impl Member {
         let topic = if letter.room.is_some() {
             "room.message"
         } else {
+            self.subscriptions.partner(address);
             "dm.received"
         };
         letter.muted = !self.subscriptions.contains(topic);
@@ -382,6 +390,14 @@ impl Member {
         }
         self.pending.push_back(letter);
         Ok(())
+    }
+
+    /// Keeps the receipt of a send, and the partner of a DM.
+    fn sent(&mut self, key: String, receipt: Receipt, partner: Option<Uuid>) {
+        if let Some(partner) = partner {
+            self.subscriptions.partner(partner);
+        }
+        self.sent.insert(key, receipt);
     }
 
     fn remaining(&self) -> usize {
@@ -722,6 +738,21 @@ impl Mail {
                 self.refresh_subscriptions(&mut members, None);
                 members[&id].subscriptions.list()
             }
+            Command::SubscribeScoped {
+                topic,
+                scopes,
+                enabled,
+            } => {
+                let agents = self.visible_agents(&members);
+                let scopes = scopes
+                    .into_iter()
+                    .map(|scope| scope.resolve(&agents))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let member = members.get_mut(&id).unwrap();
+                member.subscriptions.change(&topic, &scopes, enabled)?;
+                self.refresh_subscriptions(&mut members, None);
+                members[&id].subscriptions.list()
+            }
             Command::Inbox => {
                 // Muted mail must not hide the items that triggered a wake.
                 let mut batch = member
@@ -815,6 +846,11 @@ impl Mail {
         broadcast: Option<(&str, Uuid)>,
     ) -> Result<Answer, &'static str> {
         let member = &members[&id];
+        // The target of a DM becomes a partner of the sender (contacts).
+        let partner = match (&target, broadcast) {
+            (Target::Agent(to), None) => Some(*to),
+            _ => None,
+        };
         let digest: [u8; 32] = Sha256::digest(body.as_bytes()).into();
         let (message, to, previous, room) = if let Some(receipt) = member.sent.get(&key) {
             if receipt.target != target || receipt.digest != digest {
@@ -906,7 +942,7 @@ impl Mail {
             }
             let (link, rx) = forwarded?;
             receipt.pending = Some((link, to));
-            members.get_mut(&id).unwrap().sent.insert(key, receipt);
+            members.get_mut(&id).unwrap().sent(key, receipt, partner);
             return Ok(Answer::Forward(rx));
         }
         let recipient = members
@@ -927,7 +963,7 @@ impl Mail {
         self.history
             .record(&entry, &delivered, Some(&owner), receiver.as_ref());
         enqueued?;
-        members.get_mut(&id).unwrap().sent.insert(key, receipt);
+        members.get_mut(&id).unwrap().sent(key, receipt, partner);
         Ok(Answer::Once(json!({"id":message,"duplicate":false})))
     }
 }
