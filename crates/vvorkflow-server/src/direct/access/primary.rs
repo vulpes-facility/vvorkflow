@@ -188,9 +188,12 @@ impl Profile {
             .ok_or(std::io::ErrorKind::PermissionDenied.into())
     }
 
-    fn claim(&self) -> Result<Option<std::fs::File>, String> {
+    /// The lock of the primary engine of the profile. A release unlocks it
+    /// also while a child between fork and exec has a copy of its
+    /// descriptor, so a rollback can take it again at once.
+    fn claim(&self) -> Result<Option<crate::endpoint::HeldLock>, String> {
         self.endpoint
-            .try_lock(&format!("primary-{}.lock", self.key))
+            .try_hold(&format!("primary-{}.lock", self.key))
     }
 
     // Only the current owner can release the port. A process with an older
@@ -303,9 +306,10 @@ impl<M: MailHandover> Manager<M> {
                 .ok()
                 .flatten();
             self.primary = profile.claim()?;
-            // The previous owner closed its file, but a child between fork
-            // and exec can briefly retain a copy. Only a positive handover
-            // reply permits waiting, within the original handshake deadline.
+            // A previous owner of an earlier release closed its file with no
+            // unlock, and a child between fork and exec can briefly retain a
+            // copy. Only a positive handover reply permits waiting, within
+            // the original handshake deadline.
             if previous.is_some() && self.primary.is_none() {
                 let until = deadline.min(tokio::time::Instant::now() + Duration::from_millis(250));
                 while self.primary.is_none() && tokio::time::Instant::now() < until {
@@ -510,6 +514,18 @@ mod tests {
         (manager, Some(direct.unwrap()), trust)
     }
 
+    // A copy of the descriptor of the primary lock, as a child between fork
+    // and exec has one while another test of the process starts a program.
+    fn inherited(manager: &Manager) -> std::fs::File {
+        manager
+            .primary
+            .as_ref()
+            .unwrap()
+            .file()
+            .try_clone()
+            .unwrap()
+    }
+
     // A Unix socket path has a short limit, and the macOS TMPDIR is long.
     fn folder() -> tempfile::TempDir {
         #[cfg(unix)]
@@ -534,7 +550,12 @@ mod tests {
     // answer of the new owner.
     fn owner(manager: &Manager, release: &str, linger: bool) -> tokio::task::JoinHandle<bool> {
         let profile = manager.profile.as_ref().unwrap();
-        let lock = profile.claim().unwrap().unwrap();
+        // An earlier release closes the file of its lock with no unlock.
+        let lock = profile
+            .endpoint
+            .try_lock(&format!("primary-{}.lock", profile.key))
+            .unwrap()
+            .unwrap();
         let mut listener = profile.endpoint.of_version(release).bind().unwrap();
         tokio::spawn(async move {
             let (mut ws, local) = request(&mut listener).await;
@@ -653,6 +674,8 @@ mod tests {
     async fn a_refused_mail_transfer_restores_the_previous_owner() {
         let dir = folder();
         let (mut manager, mut direct, _) = primary(dir.path()).await;
+        // The rollback takes the lock again also while a copy is open.
+        let _child = inherited(&manager);
         let mail = Arc::new(crate::mailbox::Mail::default());
         let profile = manager.profile.as_ref().unwrap();
         let claim = Handover {
@@ -763,6 +786,8 @@ mod tests {
     async fn only_a_proven_successor_gets_a_token_and_a_rollback_revokes_it() {
         let dir = folder();
         let (mut manager, mut direct, _) = primary(dir.path()).await;
+        // The rollback takes the lock again also while a copy is open.
+        let _child = inherited(&manager);
         let profile = manager.profile.clone().unwrap();
         let release = "999.0.0";
         let request = |host_proof| {
