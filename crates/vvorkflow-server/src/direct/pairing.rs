@@ -105,8 +105,21 @@ impl Pair {
     /// A client has no return route. Port zero tells the host to keep a
     /// device grant without dialing the phone or advertising a mail route.
     pub async fn client(device: &Device, address: DirectAddress) -> Result<Self, String> {
-        let stream = address
-            .connect()
+        let addresses = address
+            .lookup()
+            .await
+            .map_err(|e| format!("Cannot reach {address}. {e}"))?;
+        Self::client_at(device, address, addresses).await
+    }
+
+    /// A client of `address` that connects to `addresses`, the answer of a
+    /// lookup that the caller made and checked.
+    pub async fn client_at(
+        device: &Device,
+        address: DirectAddress,
+        addresses: Vec<SocketAddr>,
+    ) -> Result<Self, String> {
+        let stream = address::connect_to(addresses)
             .await
             .map_err(|e| format!("Cannot reach {address}. {e}"))?;
         Self::start(stream, device, address, 0).await
@@ -140,7 +153,10 @@ impl Pair {
             } else {
                 tokio::net::TcpSocket::new_v6()
             }?;
-            socket.bind(SocketAddr::new(local.ip(), 0))?;
+            // The whole address keeps the scope of a link-local IPv6.
+            let mut from = local;
+            from.set_port(0);
+            socket.bind(from)?;
             socket.connect(remote).await
         })
         .await
@@ -186,7 +202,7 @@ impl Pair {
 
     #[cfg(feature = "host")]
     pub(super) async fn accept(mut stream: TcpStream, device: &Device) -> Result<Self, String> {
-        let ip = stream.peer_addr().map_err(lost)?.ip();
+        let observed = stream.peer_addr().map_err(lost)?;
         let mut prefix = [0; 4];
         stream.read_exact(&mut prefix).await.map_err(lost)?;
         if prefix != *PREFIX {
@@ -224,8 +240,13 @@ impl Pair {
             return Err("Pairing verification failed.".into());
         }
         let port = tls.read_u16().await.map_err(lost)?;
+        // The observed address with the port of the peer, scope included.
         let address = (port != 0)
-            .then(|| listen_address(&SocketAddr::new(ip, port).to_string()))
+            .then(|| {
+                let mut route = observed;
+                route.set_port(port);
+                DirectAddress::try_from(route).map(|_| route)
+            })
             .transpose()?;
         Ok(Self {
             peer,
@@ -233,7 +254,7 @@ impl Pair {
                 address: address
                     .as_ref()
                     .map(|v| v.to_string())
-                    .unwrap_or_else(|| ip.to_string()),
+                    .unwrap_or_else(|| observed.ip().to_string()),
                 client_only: address.is_none(),
                 code: code(&key, &client, &server),
             },
@@ -297,9 +318,10 @@ mod tests {
             let dest = listener.local_addr().unwrap();
             let origin: SocketAddr = "127.0.0.1:7879".parse().unwrap();
             for cancel in [true, false] {
-                let (a, b) = tokio::join!(Pair::dial(&left, origin, dest.into()), async {
-                    Pair::accept(listener.accept().await.unwrap().0, &right).await
-                });
+                let (a, b) = tokio::join!(
+                    Pair::dial(&left, origin, DirectAddress::try_from(dest).unwrap()),
+                    async { Pair::accept(listener.accept().await.unwrap().0, &right).await }
+                );
                 let (mut a, mut b) = (a.unwrap(), b.unwrap());
                 assert_eq!(a.peer, right.certificate());
                 assert_eq!(b.peer, left.certificate());

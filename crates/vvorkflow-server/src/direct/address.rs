@@ -6,13 +6,14 @@
 use std::fmt;
 use std::future::Future;
 use std::io;
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 use std::str::FromStr;
 use std::time::Duration;
 
 use futures_util::StreamExt;
 use futures_util::stream::FuturesUnordered;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use tokio::time::Instant;
 
 const EXAMPLES: &str = "Use a host name or an IP address with a port, such as build-box:7879, \
                         100.64.0.2:7879 or [fd7a:115c:a1e0::1]:7879.";
@@ -21,45 +22,51 @@ const EXAMPLES: &str = "Use a host name or an IP address with a port, such as bu
 /// earlier attempts go on (RFC 8305, "Connection Attempt Delay").
 const STAGGER: Duration = Duration::from_millis(250);
 
+/// The least time between two starts, also after a fast failure (RFC 8305,
+/// "Minimum Connection Attempt Delay").
+const MIN_GAP: Duration = Duration::from_millis(10);
+
+/// A route: a host name with a port, or a whole socket address, which keeps
+/// the scope of an IPv6 link-local address.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct DirectAddress {
-    host: Host,
-    port: u16,
-}
+pub struct DirectAddress(Route);
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-enum Host {
-    Ip(IpAddr),
+enum Route {
+    Socket(SocketAddr),
     // ASCII lowercase, so one name has one spelling.
-    Name(String),
+    Name(String, u16),
 }
 
 impl DirectAddress {
     pub fn port(&self) -> u16 {
-        self.port
+        match &self.0 {
+            Route::Socket(socket) => socket.port(),
+            Route::Name(_, port) => *port,
+        }
     }
 
     /// The socket address of an IP literal. A name has none until it
     /// resolves.
     pub fn socket(&self) -> Option<SocketAddr> {
-        match self.host {
-            Host::Ip(ip) => Some(SocketAddr::new(ip, self.port)),
-            Host::Name(_) => None,
+        match &self.0 {
+            Route::Socket(socket) => Some(*socket),
+            Route::Name(..) => None,
         }
     }
 
     /// Each usable socket address of this route, in the order to try. The
     /// caller names the route in an error.
     pub(crate) async fn resolve(&self, resolver: &impl Resolve) -> Result<Vec<SocketAddr>, String> {
-        let name = match &self.host {
-            Host::Ip(ip) => return Ok(vec![SocketAddr::new(*ip, self.port)]),
-            Host::Name(name) => name,
+        let (name, port) = match &self.0 {
+            Route::Socket(socket) => return Ok(vec![*socket]),
+            Route::Name(name, port) => (name, *port),
         };
         let found = resolver
-            .resolve(name, self.port)
+            .resolve(name, port)
             .await
             .map_err(|e| e.to_string())?;
-        let usable = interleave(found.into_iter().filter(|a| usable(a.ip())).collect());
+        let usable = interleave(found.into_iter().filter(usable).collect());
         if usable.is_empty() {
             return Err("The name has no usable IP address.".into());
         }
@@ -71,28 +78,36 @@ impl DirectAddress {
     pub async fn lookup(&self) -> Result<Vec<SocketAddr>, String> {
         self.resolve(&System).await
     }
-
-    /// A TCP connection to the first address of this route that answers.
-    pub(crate) async fn connect(&self) -> Result<tokio::net::TcpStream, String> {
-        let addresses = self.lookup().await?;
-        first_answer(addresses, tokio::net::TcpStream::connect)
-            .await
-            .map_err(|e| e.to_string())
-    }
 }
 
-impl From<SocketAddr> for DirectAddress {
-    fn from(address: SocketAddr) -> Self {
-        Self {
-            host: Host::Ip(address.ip()),
-            port: address.port(),
+/// A TCP connection to the first of `addresses` that answers.
+pub(crate) async fn connect_to(
+    addresses: Vec<SocketAddr>,
+) -> Result<tokio::net::TcpStream, String> {
+    first_answer(addresses, tokio::net::TcpStream::connect)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// A saved or observed socket address is a route only when it can be one:
+/// no zero port, no unspecified or multicast IP, also in its mapped form.
+impl TryFrom<SocketAddr> for DirectAddress {
+    type Error = String;
+
+    fn try_from(socket: SocketAddr) -> Result<Self, String> {
+        if usable(&socket) {
+            Ok(Self(Route::Socket(socket)))
+        } else {
+            Err(format!(
+                "{socket} is not an address of another computer. {EXAMPLES}"
+            ))
         }
     }
 }
 
-fn usable(ip: IpAddr) -> bool {
-    let ip = ip.to_canonical();
-    !ip.is_unspecified() && !ip.is_multicast()
+fn usable(socket: &SocketAddr) -> bool {
+    let ip = socket.ip().to_canonical();
+    !ip.is_unspecified() && !ip.is_multicast() && socket.port() != 0
 }
 
 impl FromStr for DirectAddress {
@@ -100,9 +115,7 @@ impl FromStr for DirectAddress {
 
     fn from_str(value: &str) -> Result<Self, String> {
         if let Ok(socket) = value.parse::<SocketAddr>() {
-            return (usable(socket.ip()) && socket.port() != 0)
-                .then(|| socket.into())
-                .ok_or_else(|| EXAMPLES.into());
+            return Self::try_from(socket).map_err(|_| EXAMPLES.into());
         }
         let (host, port) = value.rsplit_once(':').ok_or(EXAMPLES)?;
         let port = port
@@ -113,10 +126,7 @@ impl FromStr for DirectAddress {
         if !is_name(host) {
             return Err(EXAMPLES.into());
         }
-        Ok(Self {
-            host: Host::Name(host.to_ascii_lowercase()),
-            port,
-        })
+        Ok(Self(Route::Name(host.to_ascii_lowercase(), port)))
     }
 }
 
@@ -144,9 +154,9 @@ fn is_name(host: &str) -> bool {
 
 impl fmt::Display for DirectAddress {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match &self.host {
-            Host::Ip(ip) => SocketAddr::new(*ip, self.port).fmt(f),
-            Host::Name(name) => write!(f, "{name}:{}", self.port),
+        match &self.0 {
+            Route::Socket(socket) => socket.fmt(f),
+            Route::Name(name, port) => write!(f, "{name}:{port}"),
         }
     }
 }
@@ -211,9 +221,10 @@ fn interleave(addresses: Vec<SocketAddr>) -> Vec<SocketAddr> {
     }
 }
 
-/// The first attempt that succeeds. An attempt starts when the one before
-/// it fails, or after [`STAGGER`] while the earlier ones go on (RFC 8305,
-/// section 5). The caller sets the deadline of the whole connection.
+/// The first attempt that succeeds. An attempt starts after [`STAGGER`]
+/// while the earlier ones go on, or after [`MIN_GAP`] when one failed since
+/// the last start (RFC 8305, section 5). The caller sets the deadline of the
+/// whole connection.
 pub(crate) async fn first_answer<T, F>(
     addresses: Vec<SocketAddr>,
     mut attempt: impl FnMut(SocketAddr) -> F,
@@ -224,22 +235,31 @@ where
     let mut waiting = addresses.into_iter();
     let mut running = FuturesUnordered::new();
     let mut failure = None;
+    let mut started: Option<Instant> = None;
+    let mut failed_since = false;
     loop {
-        match waiting.next() {
-            Some(address) => running.push(attempt(address)),
-            None if running.is_empty() => {
-                return Err(failure.unwrap_or_else(|| io::ErrorKind::NotFound.into()));
-            }
-            None => {}
+        if running.is_empty() && waiting.as_slice().is_empty() {
+            return Err(failure.unwrap_or_else(|| io::ErrorKind::NotFound.into()));
+        }
+        let due = started.map(|at| at + if failed_since { MIN_GAP } else { STAGGER });
+        if !waiting.as_slice().is_empty() && due.is_none_or(|due| Instant::now() >= due) {
+            running.push(attempt(waiting.next().expect("an address waits")));
+            started = Some(Instant::now());
+            failed_since = false;
+            continue;
         }
         // Wait for an answer, a failure, or the turn of the next address.
+        let next = due.unwrap_or_else(Instant::now);
         tokio::select! {
-            result = running.next() => match result {
+            result = running.next(), if !running.is_empty() => match result {
                 Some(Ok(value)) => return Ok(value),
-                Some(Err(e)) => failure = Some(e),
+                Some(Err(e)) => {
+                    failure = Some(e);
+                    failed_since = true;
+                }
                 None => {}
             },
-            () = tokio::time::sleep(STAGGER), if !waiting.as_slice().is_empty() => {}
+            () = tokio::time::sleep_until(next), if !waiting.as_slice().is_empty() => {}
         }
     }
 }
@@ -275,6 +295,15 @@ mod tests {
             address("100.64.0.2:7879").unwrap().socket(),
             Some("100.64.0.2:7879".parse().unwrap())
         );
+        // The scope of a link-local address stays.
+        let scoped = address("[fe80::1%7]:7879").unwrap();
+        assert_eq!(scoped.to_string(), "[fe80::1%7]:7879");
+        let std::net::SocketAddr::V6(v6) = scoped.socket().unwrap() else {
+            panic!("an IPv6 address");
+        };
+        assert_eq!(v6.scope_id(), 7);
+        let observed: SocketAddr = "[fe80::1%7]:7879".parse().unwrap();
+        assert_eq!(DirectAddress::try_from(observed).unwrap(), scoped);
         assert_eq!(address("build-box:7879").unwrap().socket(), None);
     }
 
@@ -329,6 +358,15 @@ mod tests {
             r#""build-box:7879""#
         );
         assert!(serde_json::from_str::<DirectAddress>(r#""0.0.0.0:7879""#).is_err());
+        for socket in [
+            "0.0.0.0:7879",
+            "[::ffff:0.0.0.0]:7879",
+            "[ff02::1]:7879",
+            "127.0.0.1:0",
+        ] {
+            let socket: SocketAddr = socket.parse().unwrap();
+            assert!(DirectAddress::try_from(socket).is_err(), "{socket}");
+        }
     }
 
     struct Fixed(io::Result<Vec<&'static str>>, Mutex<Vec<String>>);
@@ -471,7 +509,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_refused_address_starts_the_next_one_at_once() {
+    async fn a_refused_address_starts_the_next_one_after_the_least_gap() {
         const ANSWERS: &[(&str, u64, bool)] =
             &[("[fd7a::1]:7879", 5, false), ("100.64.0.2:7879", 20, true)];
         let log = Log::default();
@@ -481,7 +519,33 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(won, "100.64.0.2:7879");
-        assert_eq!(start.elapsed(), Duration::from_millis(25));
+        // The refusal comes at 5 ms, and the next start waits until 10 ms.
+        assert_eq!(start.elapsed(), Duration::from_millis(30));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn fast_failures_start_the_next_addresses_ten_milliseconds_apart() {
+        const ANSWERS: &[(&str, u64, bool)] = &[
+            ("[fd7a::1]:7879", 0, false),
+            ("100.64.0.2:7879", 0, false),
+            ("[fd7a::2]:7879", 300, false),
+            ("100.64.0.3:7879", 1, true),
+        ];
+        let log = Log::default();
+        let start = Instant::now();
+        let order = sockets(&[
+            "[fd7a::1]:7879",
+            "100.64.0.2:7879",
+            "[fd7a::2]:7879",
+            "100.64.0.3:7879",
+        ]);
+        let won = first_answer(order, attempt(&log, start, ANSWERS))
+            .await
+            .unwrap();
+        assert_eq!(won, "100.64.0.3:7879");
+        let starts: Vec<u64> = log.lock().unwrap().iter().map(|(at, _)| *at).collect();
+        // The third address is silent, so the fourth waits the whole turn.
+        assert_eq!(starts, [0, 10, 20, 270]);
     }
 
     #[tokio::test(start_paused = true)]
@@ -510,7 +574,7 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         let accept = tokio::spawn(async move { listener.accept().await.map(|_| ()) });
         let route = address(&format!("localhost:{port}")).unwrap();
-        route.connect().await.unwrap();
+        connect_to(route.lookup().await.unwrap()).await.unwrap();
         accept.await.unwrap().unwrap();
     }
 }

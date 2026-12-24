@@ -503,7 +503,13 @@ async fn try_accept_engine(
         channel
     };
     tokio::join!(
-        Link::open(mail, server, &[1; 32], None, Some(saved.into())),
+        Link::open(
+            mail,
+            server,
+            &[1; 32],
+            None,
+            Some(DirectAddress::try_from(saved).unwrap())
+        ),
         remote
     )
 }

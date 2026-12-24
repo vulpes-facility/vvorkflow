@@ -227,13 +227,15 @@ pub(super) fn routes(entries: &[Entry]) -> Result<Vec<Peer>, String> {
     entries
         .iter()
         .filter_map(|entry| {
-            let address = entry.route()?;
-            Some(fingerprint(entry).map(|id| Peer {
-                id,
-                name: entry.name.clone(),
-                address,
-                certificate: entry.certificate.clone(),
-                permissions: entry.permissions.clone(),
+            let route = entry.route().transpose()?;
+            Some(route.and_then(|address| {
+                Ok(Peer {
+                    id: fingerprint(entry)?,
+                    name: entry.name.clone(),
+                    address,
+                    certificate: entry.certificate.clone(),
+                    permissions: entry.permissions.clone(),
+                })
             }))
         })
         .collect()
@@ -619,10 +621,10 @@ impl<M: MailHandover> Manager<M> {
                     return Err(EXPIRED.into());
                 }
                 let mut all = entries(direct.as_ref())?;
-                if all.iter().any(|e| {
-                    e.certificate == entry.certificate
-                        || (entry.address.is_some() && e.address == entry.address)
-                }) {
+                let route = entry.route()?;
+                if all.iter().any(|e| e.certificate == entry.certificate)
+                    || route.is_some_and(|route| taken(&all, None, entry.address, &route))
+                {
                     return Err("This device or address is already paired. Remove the previous pairing first.".into());
                 }
                 if let Some(pairing) = persist {
@@ -641,7 +643,7 @@ impl<M: MailHandover> Manager<M> {
                     Ok(PairedDevice {
                         client_only: entry.client_only,
                         id: fingerprint(&entry)?,
-                        address: entry.route().map(|a| a.to_string()),
+                        address: entry.route()?.map(|a| a.to_string()),
                         name: entry.name,
                         permissions: entry.permissions,
                     })
@@ -719,16 +721,30 @@ fn set_route(
     if all[index].client_only {
         return Err("A client device has no return address.".into());
     }
-    let route = name.clone().unwrap_or(DirectAddress::from(socket));
-    let taken = all.iter().enumerate().any(|(i, e)| {
-        i != index && (e.address == Some(socket) || e.route().as_ref() == Some(&route))
-    });
-    if taken {
+    let ip = DirectAddress::try_from(socket)?;
+    let route = name.clone().unwrap_or(ip);
+    if taken(all, Some(index), Some(socket), &route) {
         return Err("Another paired device uses this address.".into());
     }
     all[index].address = Some(socket);
     all[index].name_route = name;
     Ok(())
+}
+
+/// Whether a device other than the one at `skip` has this IP or this
+/// route. The Pager workers are keyed by route, so two devices never share
+/// one, also when a name now resolves to the IP of another.
+fn taken(
+    all: &[Entry],
+    skip: Option<usize>,
+    socket: Option<SocketAddr>,
+    route: &DirectAddress,
+) -> bool {
+    all.iter().enumerate().any(|(i, e)| {
+        Some(i) != skip
+            && ((socket.is_some() && e.address == socket)
+                || e.route().ok().flatten().as_ref() == Some(route))
+    })
 }
 
 /// The IP and, for a host name, the name of an address that the owner
@@ -1121,7 +1137,19 @@ mod tests {
         }
     }
 
-    // The trust file of 0.17.0, which refuses each unknown field. An
+    fn named(entry: &mut Entry, name: &str) {
+        entry.name_route = Some(direct_address(name).unwrap());
+    }
+
+    fn shown(trust: &Path) -> Vec<Option<String>> {
+        Trust::entries(trust)
+            .unwrap()
+            .iter()
+            .map(|e| e.route().unwrap().map(|r| r.to_string()))
+            .collect()
+    }
+
+    // The trust entry of 0.17.0, which refuses each unknown field. An
     // earlier engine of the same profile reads the file while its sessions
     // last (`docs/architecture/engine.md`, "Engine versions").
     #[derive(Deserialize)]
@@ -1135,7 +1163,7 @@ mod tests {
         certificate: String,
         #[serde(default)]
         address: Option<SocketAddr>,
-        permissions: Vec<String>,
+        permissions: Permissions,
     }
 
     #[test]
@@ -1147,7 +1175,7 @@ mod tests {
             device("ip", Some("100.64.0.3:7879"), false),
             device("phone", None, true),
         ];
-        all[0].name_route = Some(direct_address("build-box:7879").unwrap());
+        named(&mut all[0], "build-box:7879");
         Trust::write(&trust, &all).unwrap();
         let earlier: Vec<EarlierEntry> =
             serde_json::from_slice(&std::fs::read(&trust).unwrap()).unwrap();
@@ -1160,42 +1188,99 @@ mod tests {
                 None
             ]
         );
-        let read = Trust::entries(&trust).unwrap();
-        let routes: Vec<_> = read
-            .iter()
-            .map(|e| e.route().map(|r| r.to_string()))
-            .collect();
         assert_eq!(
-            routes,
+            shown(&trust),
             [
                 Some("build-box:7879".to_string()),
                 Some("100.64.0.3:7879".to_string()),
                 None
             ]
         );
-        // Without the name, the routes file keeps no entry for the device.
+        // Without the name, the routes file keeps no binding of the device.
         all[0].name_route = None;
         Trust::write(&trust, &all).unwrap();
-        let names = std::fs::read_to_string(super::super::routes::path(&trust)).unwrap();
-        assert_eq!(names.trim(), "{}");
-        assert_eq!(Trust::entries(&trust).unwrap()[0].route(), all[0].route());
+        assert!(routes::load(&trust).unwrap().is_empty());
+        assert_eq!(shown(&trust)[0].as_deref(), Some("100.64.0.2:7879"));
     }
 
     #[test]
-    fn a_name_of_a_device_that_the_trust_file_lacks_does_not_count() {
+    fn a_name_counts_only_with_the_same_device_and_the_same_ip() {
         let folder = tempfile::tempdir().unwrap();
         let trust = folder.path().join("trusted.json");
-        let mut all = vec![device("named", Some("100.64.0.2:7879"), false)];
-        all[0].name_route = Some(direct_address("build-box:7879").unwrap());
-        // A crash after the routes file and before the trust file.
+        let mut all = vec![device("box", Some("127.0.0.1:7879"), false)];
         Trust::write(&trust, &all).unwrap();
+        // An edit whose trust file write failed: the routes file already has
+        // the new binding, and the trust file still the old IP.
+        let mut edited = all.clone();
+        edited[0].address = Some("127.0.0.1:8888".parse().unwrap());
+        named(&mut edited[0], "new-name:8888");
+        routes::store(&trust, &routes::bindings(&edited).unwrap()).unwrap();
+        assert_eq!(shown(&trust), [Some("127.0.0.1:7879".to_string())]);
+        // A device that the trust file lacks has no name either.
         std::fs::write(&trust, "[]").unwrap();
-        assert!(Trust::entries(&trust).unwrap().is_empty());
-        // A device without an IP in the trust file has no name either.
-        let mut without = all.clone();
-        without[0].address = None;
-        write(&trust, &without).unwrap();
-        assert_eq!(Trust::entries(&trust).unwrap()[0].route(), None);
+        assert!(shown(&trust).is_empty());
+        all[0].address = None;
+        write(&trust, &all).unwrap();
+        assert_eq!(shown(&trust), [None]);
+    }
+
+    #[test]
+    fn a_failed_edit_or_removal_keeps_the_earlier_name_of_the_earlier_ip() {
+        let folder = tempfile::tempdir().unwrap();
+        let trust = folder.path().join("trusted.json");
+        let mut all = vec![
+            device("box", Some("100.64.0.2:7879"), false),
+            device("other", Some("100.64.0.3:7879"), false),
+        ];
+        named(&mut all[0], "build-box:7879");
+        Trust::write(&trust, &all).unwrap();
+        let saved = std::fs::read(&trust).unwrap();
+        // An edit to another name and IP, and a removal, each stopped after
+        // the first write of the routes file.
+        let mut edited = all.clone();
+        edited[0].address = Some("100.64.0.9:7879".parse().unwrap());
+        named(&mut edited[0], "new-box:7879");
+        let removed = vec![all[1].clone()];
+        for next in [&edited, &removed] {
+            let new = routes::bindings(next).unwrap();
+            let old = routes::load(&trust).unwrap();
+            routes::store(&trust, &routes::merge(&new, &old)).unwrap();
+            assert_eq!(std::fs::read(&trust).unwrap(), saved);
+            assert_eq!(
+                shown(&trust),
+                [
+                    Some("build-box:7879".to_string()),
+                    Some("100.64.0.3:7879".to_string())
+                ]
+            );
+        }
+        // A whole edit then gives the new name, and keeps no earlier one.
+        Trust::write(&trust, &edited).unwrap();
+        assert_eq!(
+            shown(&trust),
+            [
+                Some("new-box:7879".to_string()),
+                Some("100.64.0.3:7879".to_string())
+            ]
+        );
+        let names = routes::load(&trust).unwrap();
+        assert_eq!(names.values().map(Vec::len).sum::<usize>(), 1);
+    }
+
+    #[test]
+    fn a_saved_ip_that_cannot_be_a_route_makes_the_trust_file_invalid() {
+        let folder = tempfile::tempdir().unwrap();
+        let trust = folder.path().join("trusted.json");
+        for address in [
+            "0.0.0.0:7879",
+            "[::ffff:0.0.0.0]:7879",
+            "[ff02::1]:7879",
+            "127.0.0.1:0",
+        ] {
+            write(&trust, &vec![device("bad", Some(address), false)]).unwrap();
+            let entries = Trust::entries(&trust).unwrap();
+            assert!(routes(&entries).is_err(), "{address}");
+        }
     }
 
     #[test]
@@ -1209,14 +1294,23 @@ mod tests {
         let ip: SocketAddr = "100.64.0.9:7879".parse().unwrap();
         let name = direct_address("build-box:7879").unwrap();
         set_route(&mut all, &id, ip, Some(name.clone())).unwrap();
-        assert_eq!((all[0].address, all[0].route()), (Some(ip), Some(name)));
+        assert_eq!(
+            (all[0].address, all[0].route().unwrap()),
+            (Some(ip), Some(name.clone()))
+        );
         set_route(&mut all, &id, ip, None).unwrap();
-        assert_eq!(all[0].route(), Some(ip.into()));
+        assert_eq!(all[0].route().unwrap().unwrap().to_string(), ip.to_string());
         let taken = "100.64.0.3:7879".parse().unwrap();
         assert_eq!(
             set_route(&mut all, &id, taken, None).unwrap_err(),
             "Another paired device uses this address."
         );
+        // A name of another device is taken too, also with a new IP.
+        let other = fingerprint(&all[1]).unwrap();
+        set_route(&mut all, &other, taken, Some(name.clone())).unwrap();
+        assert!(set_route(&mut all, &id, ip, Some(name)).is_err());
+        let wildcard = "0.0.0.0:7879".parse().unwrap();
+        assert!(set_route(&mut all, &id, wildcard, None).is_err());
         let phone = fingerprint(&all[2]).unwrap();
         assert!(set_route(&mut all, &phone, ip, None).is_err());
         assert!(set_route(&mut all, "unknown", ip, None).is_err());

@@ -798,7 +798,14 @@ async fn direct_authentication_permissions_revocation_and_reattachment() {
         serve_with_direct(&endpoint, engine, Limits::default(), None, Some(direct)).await
     });
     let connect = |device: &Device, pin: &str| {
-        EngineClient::direct(DirectClient::new(device, address.into(), pin).unwrap())
+        EngineClient::direct(
+            DirectClient::new(
+                device,
+                vvorkflow_server::DirectAddress::try_from(address).unwrap(),
+                pin,
+            )
+            .unwrap(),
+        )
     };
     assert!(connect(&unknown, &cert).request(hello()).await.is_err());
     assert!(
@@ -914,7 +921,14 @@ async fn a_direct_device_reads_its_workspace_state_after_it_reconnects() {
         serve_with_direct(&endpoint, engine, Limits::default(), None, Some(direct)).await
     });
     let connect = |device: &Device| {
-        EngineClient::direct(DirectClient::new(device, address.into(), &cert).unwrap())
+        EngineClient::direct(
+            DirectClient::new(
+                device,
+                vvorkflow_server::DirectAddress::try_from(address).unwrap(),
+                &cert,
+            )
+            .unwrap(),
+        )
     };
     let open = || {
         Request::OpenWorkspace(OpenWorkspace {

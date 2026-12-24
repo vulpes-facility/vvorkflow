@@ -45,8 +45,9 @@ app core ──WebSocket──► 127.0.0.1:7878 ══secure forwarding══�
    A short name, a Tailscale MagicDNS name, a full domain name, and a dynamic DNS name are all DNS names: the resolver of the operating system finds them, with its search domains and its hosts file.\
    A name MUST NOT end with a label that is a number, such as `10.1`, because some resolvers read it as an IPv4 address.\
    The app and the engine keep a name in lowercase and find its addresses again at each connection, so a new IP of the other computer does not need a new pairing.\
-   The client tries each address of the answer, IPv6 and IPv4 in turn, and starts the next address when an attempt fails or after 250 ms, while the earlier attempts continue ([RFC 8305](https://www.rfc-editor.org/rfc/rfc8305.html)).\
-   The client MUST NOT connect to an unspecified or multicast address, in an answer or as a literal.\
+   The client tries each address of the answer, IPv6 and IPv4 in turn, and starts the next address 250 ms after the previous start, or 10 ms after it when an attempt failed, while the earlier attempts continue ([RFC 8305](https://www.rfc-editor.org/rfc/rfc8305.html)).\
+   The client MUST NOT connect to an unspecified or multicast address or to port zero, in an answer, as a literal or in a saved route.\
+   An IPv6 link-local address keeps its scope, such as `[fe80::1%7]:7879`.\
    The pinned device certificate identifies the other engine, not its address.\
    A token connection uses a port on the loopback interface of the app computer: `127.0.0.1`, `[::1]`, or `localhost`, with the port.\
    The app MUST check each saved address before it reads the token.\
@@ -142,6 +143,9 @@ A device MUST NOT take a return route from an address that the other device send
 The owner can change the saved route of a paired device on this computer with **Change address** in Settings > Engine, to a host name or to another IP.\
 A name MUST resolve when the owner saves it.\
 `trusted.json` keeps an IP for each route, and `routes.json` beside it keeps the name, because an engine of an earlier version still reads `trusted.json` for its sessions and refuses unknown fields ([Engine versions](engine.md#engine-versions)).\
+Each name in `routes.json` is bound to the device and to its exact IP in `trusted.json`, and it counts only while both match, so a failed or partial write never gives an old IP a new name.\
+A change first adds the new bindings beside the earlier ones, then writes `trusted.json`, then removes the earlier bindings.\
+Two paired devices MUST NOT have the same IP or the same route, also when a name resolves again to another IP.\
 Each connection checks the pinned certificate, whatever the route.\
 Both peers MUST confirm the code before either can save a new grant and return route.\
 A failed exchange MUST roll back the new pairing on the side that detected the failure.\

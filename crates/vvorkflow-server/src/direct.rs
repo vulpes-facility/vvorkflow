@@ -78,6 +78,9 @@ pub fn validate_certificate(text: &str) -> Result<(), String> {
 #[derive(Clone)]
 pub struct DirectClient {
     address: DirectAddress,
+    // The addresses of one lookup that a caller already checked, for the
+    // next connection only. Each later connection looks the name up again.
+    primed: Arc<std::sync::Mutex<Option<Vec<SocketAddr>>>>,
     expected: CertificateDer<'static>,
     tls: TlsConnector,
 }
@@ -92,19 +95,32 @@ impl DirectClient {
             .map_err(|e| e.to_string())?;
         Ok(Self {
             address,
+            primed: Arc::default(),
             expected,
             tls: TlsConnector::from(Arc::new(config)),
         })
     }
 
-    pub(crate) fn address(&self) -> &DirectAddress {
+    pub fn address(&self) -> &DirectAddress {
         &self.address
+    }
+
+    /// Gives the next connection these addresses of this route, from a
+    /// lookup that the caller made and checked, so that the check and the
+    /// connection use one answer.
+    pub fn prime(&self, addresses: Vec<SocketAddr>) {
+        *self.primed.lock().unwrap_or_else(|p| p.into_inner()) = Some(addresses);
     }
 
     pub(crate) async fn connect(
         &self,
     ) -> Result<(tokio_rustls::client::TlsStream<TcpStream>, [u8; 32]), String> {
-        let stream = self.address.connect().await?;
+        let primed = self.primed.lock().unwrap_or_else(|p| p.into_inner()).take();
+        let addresses = match primed {
+            Some(addresses) => addresses,
+            None => self.address.lookup().await?,
+        };
+        let stream = address::connect_to(addresses).await?;
         self.handshake(stream, MAIL_LABEL).await
     }
 
@@ -156,62 +172,110 @@ struct Entry {
 
 #[cfg(feature = "host")]
 impl Entry {
-    /// The return endpoint: the host name, or else the IP.
-    fn route(&self) -> Option<DirectAddress> {
-        self.name_route
-            .clone()
-            .or_else(|| self.address.map(DirectAddress::from))
+    /// The return endpoint: the host name, or else the IP. A saved IP that
+    /// cannot be a route makes the trust file invalid, as before.
+    fn route(&self) -> Result<Option<DirectAddress>, String> {
+        let Some(socket) = self.address else {
+            return Ok(None);
+        };
+        let ip = DirectAddress::try_from(socket)?;
+        Ok(Some(self.name_route.clone().unwrap_or(ip)))
     }
 }
 
-/// The host names of the return endpoints, by device fingerprint, in
-/// `routes.json` beside the trust file. An earlier engine refuses each
-/// unknown field of the trust file, so a name stays out of it, and the trust
-/// file keeps an IP of the same endpoint.
+/// The host names of the return endpoints, in `routes.json` beside the trust
+/// file. An earlier engine refuses each unknown field of the trust file, so a
+/// name stays out of it, and the trust file keeps an IP of the same endpoint.
+/// Each name is bound to that exact IP: a name counts only while the trust
+/// file has the same device with the same IP, so a failed or partial write
+/// never pairs a new name with an old address.
 #[cfg(feature = "host")]
 mod routes {
     use super::*;
     use std::collections::BTreeMap;
 
-    type Names = BTreeMap<String, DirectAddress>;
+    #[derive(Clone, PartialEq, Serialize, Deserialize)]
+    pub(super) struct Binding {
+        address: SocketAddr,
+        name: DirectAddress,
+    }
+
+    /// The bindings of each device fingerprint.
+    pub(super) type Names = BTreeMap<String, Vec<Binding>>;
+
+    // A device keeps its current binding and the ones of a write that did
+    // not finish.
+    const KEPT: usize = 4;
 
     pub(super) fn path(trust: &Path) -> PathBuf {
         trust.with_file_name("routes.json")
     }
 
-    /// The entries of a trust file with the names of their routes. A name
-    /// of a device that is not in the trust file, or that has no IP there,
-    /// does not count.
-    pub(super) fn read(trust: &Path, mut entries: Vec<Entry>) -> Result<Vec<Entry>, String> {
+    pub(super) fn load(trust: &Path) -> Result<Names, String> {
         let file = path(trust);
-        let names: Names = match std::fs::read(&file) {
+        match std::fs::read(&file) {
             Ok(data) => serde_json::from_slice(&data)
-                .map_err(|e| format!("Cannot read {}: {e}", file.display()))?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(entries),
-            Err(e) => return Err(format!("Cannot read {}: {e}", file.display())),
-        };
+                .map_err(|e| format!("Cannot read {}: {e}", file.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Names::new()),
+            Err(e) => Err(format!("Cannot read {}: {e}", file.display())),
+        }
+    }
+
+    /// The entries of a trust file with the names that are bound to their
+    /// exact IPs.
+    pub(super) fn read(trust: &Path, mut entries: Vec<Entry>) -> Result<Vec<Entry>, String> {
+        let names = load(trust)?;
+        if names.is_empty() {
+            return Ok(entries);
+        }
         for entry in &mut entries {
-            if entry.address.is_some() {
-                entry.name_route = names.get(&access::fingerprint(entry)?).cloned();
-            }
+            let Some(address) = entry.address else {
+                continue;
+            };
+            entry.name_route = names
+                .get(&access::fingerprint(entry)?)
+                .and_then(|bound| bound.iter().find(|b| b.address == address))
+                .map(|b| b.name.clone());
         }
         Ok(entries)
     }
 
-    /// Writes the names first: a name of a device that the trust file does
-    /// not have yet does not count.
-    pub(super) fn write(trust: &Path, entries: &[Entry]) -> Result<(), String> {
+    pub(super) fn bindings(entries: &[Entry]) -> Result<Names, String> {
         let mut names = Names::new();
         for entry in entries {
-            if let (Some(name), Some(_)) = (&entry.name_route, entry.address) {
-                names.insert(access::fingerprint(entry)?, name.clone());
+            if let (Some(name), Some(address)) = (&entry.name_route, entry.address) {
+                names.insert(
+                    access::fingerprint(entry)?,
+                    vec![Binding {
+                        address,
+                        name: name.clone(),
+                    }],
+                );
             }
         }
+        Ok(names)
+    }
+
+    /// The new bindings first, then the earlier ones of the same devices.
+    pub(super) fn merge(new: &Names, old: &Names) -> Names {
+        let mut all = new.clone();
+        for (device, bound) in old {
+            let list = all.entry(device.clone()).or_default();
+            for binding in bound {
+                if list.len() < KEPT && !list.iter().any(|b| b.address == binding.address) {
+                    list.push(binding.clone());
+                }
+            }
+        }
+        all
+    }
+
+    pub(super) fn store(trust: &Path, names: &Names) -> Result<(), String> {
         let file = path(trust);
         if names.is_empty() && !file.try_exists().map_err(|e| e.to_string())? {
             return Ok(());
         }
-        access::write(&file, &names)
+        access::write(&file, names)
     }
 }
 
@@ -251,10 +315,20 @@ impl Trust {
         )
     }
 
-    /// Writes the grants of a trust file and the names of their routes.
+    /// Writes the grants of a trust file and the names of their routes. The
+    /// routes file first keeps the earlier bindings too, so a reader of
+    /// either trust file finds the name of its IP; after the trust file, it
+    /// keeps only the new ones.
     fn write(path: &Path, entries: &[Entry]) -> Result<(), String> {
-        routes::write(path, entries)?;
-        access::write(path, &entries)
+        let new = routes::bindings(entries)?;
+        let old = routes::load(path).unwrap_or_default();
+        routes::store(path, &routes::merge(&new, &old))?;
+        access::write(path, &entries)?;
+        if let Err(e) = routes::store(path, &new) {
+            // An earlier binding that stays has no IP in the trust file.
+            eprintln!("Cannot prune the routes file: {e}");
+        }
+        Ok(())
     }
     /// The trust of `entries`. A grant that does not change keeps its state.
     fn next(&self, entries: Vec<Entry>, device: &Device) -> Result<Self, String> {
@@ -274,7 +348,7 @@ impl Trust {
                     return Err("A client cannot have a return address.".into());
                 }
             }
-            let route = entry.route();
+            let route = entry.route()?;
             let Entry {
                 certificate: text,
                 permissions,

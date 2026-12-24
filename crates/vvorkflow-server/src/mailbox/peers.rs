@@ -58,7 +58,7 @@ pub async fn configure_connections(
     for (address, credential) in engines {
         let (address, key) = match credential {
             Credential::Loopback(token) => (
-                crate::loopback_endpoint(&address)?.into(),
+                DirectAddress::try_from(crate::loopback_endpoint(&address)?)?,
                 MailKey::Loopback(token.mail_key()),
             ),
             Credential::Direct(cert) => {
