@@ -6,11 +6,10 @@ mod update;
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::time::{Instant, sleep, timeout};
-use vvorkflow_engine::{Engine, RealPath, projects_root_from_env};
+use vvorkflow_engine::{RealPath, projects_root_from_env};
 use vvorkflow_server::{ENGINE_VERSION, Endpoint, Limits, LocalEngine, access, local_engines};
 
 use crate::admin::{check_environment, display, settings_path};
@@ -53,7 +52,7 @@ pub(super) fn run(group: &str, args: Vec<OsString>, failure: &mut ExitCode) -> R
         }
         let endpoint = Endpoint::of_user()?;
         let root = projects_root_from_env().map_err(|e| e.message)?;
-        let engine = Arc::new(Engine::new(&root).map_err(|e| e.message)?);
+        let engine = crate::local_engine(&root)?;
         let limits = Limits::default();
         let runtime = limits.runtime().map_err(error)?;
         let result = runtime.block_on(vvorkflow_server::serve_service(

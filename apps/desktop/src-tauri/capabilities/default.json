@@ -41,6 +41,7 @@
     "allow-check-mail-plugin",
     "allow-read-agent-instruction",
     "allow-local-access",
+    "allow-local-sharing",
     "allow-pair-device",
     "allow-pairing-decision",
     "allow-add-engine",

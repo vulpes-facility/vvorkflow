@@ -2086,6 +2086,88 @@ echo '{"command":{"data":{"groups":[{"name":"test","buckets":[{"window":"5h","re
     );
 }
 
+/// The owner hides a shared workspace on the local access endpoint: the
+/// answer comes after the remote connection ended, and a new remote
+/// connection cannot reach it; a show shares it again.
+#[tokio::test]
+async fn a_hide_of_the_owner_ends_the_remote_connections_before_its_answer() {
+    use vvorkflow_server::HiddenStore;
+    use vvorkflow_server::access::{ShareStatus, SharingAction};
+    let place = place();
+    let outside = place.root.parent().unwrap().join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    let engine = Arc::new(Engine::new(&place.root).unwrap());
+    engine.set_hidden_workspaces(Arc::new(HiddenStore::new(&place.root)));
+    let workspace = engine
+        .open_workspace(vvorkflow_protocol::OpenWorkspace {
+            approve: Some(true),
+            watch: None,
+            path: outside.to_string_lossy().into_owned(),
+        })
+        .unwrap();
+    let endpoint = place.endpoint.clone();
+    let (remote, port) = remote_listener().await;
+    let server = {
+        let engine = Arc::clone(&engine);
+        tokio::spawn(async move { serve(&endpoint, engine, limits(), Some(remote)).await })
+    };
+    let header = format!("Bearer {TOKEN}");
+    let hello = json!({"protocol": PROTOCOL_VERSION});
+    let open = json!({"path": outside.to_string_lossy()});
+    let mut first = connect_remote(port, Some(&header)).await.unwrap();
+    request(&mut first, 1, "hello", hello.clone()).await;
+    assert!(request(&mut first, 2, "folder.open", open.clone()).await["result"].is_object());
+
+    let state = vvorkflow_server::access::sharing(
+        &place.endpoint,
+        SharingAction::HideWorkspace {
+            key: workspace.key.clone(),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(state.problem, None);
+    let entry = state
+        .workspaces
+        .iter()
+        .find(|entry| entry.key == workspace.key)
+        .unwrap();
+    assert_eq!(entry.status, ShareStatus::Hidden);
+    // The connection already ended when the answer came.
+    let ended = loop {
+        match first.next().await {
+            Some(Ok(
+                Message::Text(_) | Message::Binary(_) | Message::Ping(_) | Message::Pong(_),
+            )) => {}
+            other => break other,
+        }
+    };
+    assert!(!matches!(ended, Some(Ok(Message::Text(_)))), "{ended:?}");
+    let mut second = connect_remote(port, Some(&header)).await.unwrap();
+    request(&mut second, 1, "hello", hello.clone()).await;
+    let refused = request(&mut second, 2, "folder.open", open.clone()).await;
+    assert_eq!(refused["error"]["code"], "permissionDenied", "{refused}");
+
+    let state = vvorkflow_server::access::sharing(
+        &place.endpoint,
+        SharingAction::ShowWorkspace {
+            key: workspace.key.clone(),
+        },
+    )
+    .await
+    .unwrap();
+    let entry = state
+        .workspaces
+        .iter()
+        .find(|entry| entry.key == workspace.key)
+        .unwrap();
+    assert_eq!(entry.status, ShareStatus::Shared);
+    assert!(request(&mut second, 3, "folder.open", open).await["result"].is_object());
+
+    request(&mut second, 4, "shutdown", json!({})).await;
+    server.await.unwrap().unwrap();
+}
+
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_service_stays_up_without_remote_access_until_shutdown() {
