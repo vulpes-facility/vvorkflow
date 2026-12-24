@@ -1,5 +1,6 @@
-import { hasOpenWith, revealName, type DirectoryItem } from './explorer'
+import { openWithItem, revealName, type DirectoryItem } from './explorer'
 import type {
+  ExternalEntryApps,
   ExternalAction,
   ExternalTarget,
   Location,
@@ -112,6 +113,7 @@ export interface TerminalFileHost {
    * Opens a file or a folder of an engine on this computer in another app.
    * A host with none, such as a story, has no such menu items.
    */
+  apps?: ExternalEntryApps
   external?: (target: ExternalTarget, action: ExternalAction) => void
   /** Whether the engine runs on another computer. */
   remote?: boolean
@@ -200,7 +202,7 @@ async function isRemoteProgram(
 export function linkMenu(
   kind: 'file' | 'folder',
   target: ExternalTarget,
-  host: Pick<TerminalFileHost, 'external' | 'remote' | 'platform'>,
+  host: Pick<TerminalFileHost, 'external' | 'apps' | 'remote' | 'platform'>,
   program = false,
 ): FileLinkItem[] {
   if (host.remote && kind === 'folder')
@@ -215,11 +217,15 @@ export function linkMenu(
   })
   const reveal = item(revealName(host.platform), 'reveal')
   if (kind === 'folder') return [reveal]
-  return [
-    item('Open in default app', 'open'),
-    ...(hasOpenWith(host.platform) ? [item('Open with…', 'openWith')] : []),
-    ...(host.remote ? [] : [reveal]),
-  ]
+  const open = item('Open in default app', 'open')
+  const openWith = openWithItem(host.platform, target, host.apps, (action) =>
+    external(target, action),
+  )
+  // A copy has no file manager. Only the chooser of Windows needs no list of
+  // the apps of a file before the copy is there.
+  if (host.remote)
+    return host.platform === 'windows' ? [open, openWith] : [open]
+  return [open, openWith, reveal]
 }
 
 /** What a path that a terminal names leads to. */

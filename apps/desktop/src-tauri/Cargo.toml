@@ -62,10 +62,15 @@ windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Syste
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = "0.10.1"
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSProcessInfo"] }
+block2 = "0.6.2"
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSWorkspace", "NSRunningApplication", "NSOpenPanel", "NSPanel", "NSSavePanel", "NSResponder", "NSApplication", "NSWindow", "block2"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSProcessInfo", "NSArray", "NSBundle", "NSURL", "NSString", "NSError"] }
 security-framework = "3.7.0"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+zbus = "5.19.0"
+futures-util = "0.3"
 dirs = "7"
 gtk = "0.19"
 libloading = "0.9.1"

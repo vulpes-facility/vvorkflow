@@ -17,7 +17,7 @@ if [ -z "$tag" ]; then
 fi
 folder="$RUNNER_TEMP/earlier"
 gh release download "$tag" --repo "$GITHUB_REPOSITORY" \
-  --pattern '*_amd64.deb' --dir "$folder"
+  --pattern "vvorkflow_${tag#v}_amd64.deb" --dir "$folder"
 dpkg-deb -x "$folder"/*.deb "$folder/root"
 echo "Took $tag."
 echo "VVORKFLOW_EARLIER_ENGINE=$folder/root/usr/bin/vvorkflow-server" >> "$GITHUB_ENV"

@@ -198,7 +198,7 @@ function NoticeSlot({ notice }: { notice?: StatusNotice }) {
             {notice.action && (
               <button
                 type="button"
-                onClick={notice.action.run}
+                onClick={(event) => notice.action?.run(event.currentTarget)}
                 className="flex h-statusbar min-w-6 shrink-0 items-center px-2 whitespace-nowrap outline-none hover:bg-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
               >
                 {notice.action.label}

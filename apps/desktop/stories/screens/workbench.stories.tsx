@@ -23,6 +23,7 @@ import {
   sampleEngines,
   sampleEngineList,
 } from '../../fixtures/engines'
+import { sampleSharing } from '../../fixtures/access'
 import { sampleAgentActions } from '../../fixtures/agent-actions'
 import { sampleUsage } from '../../fixtures/agent-usage'
 import { launchesOn, sampleLaunches } from '../../fixtures/agent-launches'
@@ -117,6 +118,11 @@ const meta = {
     onNewTerminalWith: startProfile,
     externalTerminals,
     onOpenExternalTerminal: openInTerminal,
+    externalEntryApps: () =>
+      Promise.resolve([
+        { name: 'Notes', app: 'file:///Applications/Notes.app/' },
+        { name: 'TextEdit', app: 'file:///System/Applications/TextEdit.app/' },
+      ]),
     onOpenExternalEntry: (target, action) => {
       // A loose file outside the worktrees comes with its token.
       const [worktree, path] =
@@ -125,7 +131,11 @@ const meta = {
         return Promise.reject(new Error('old-shell.tsx does not exist.'))
       window.externalEntries = [
         ...(window.externalEntries ?? []),
-        [worktree, path, action],
+        [
+          worktree,
+          path,
+          typeof action === 'string' ? action : action.openWithApp.app,
+        ],
       ]
       return Promise.resolve()
     },
@@ -304,6 +314,36 @@ export const EnginesLight: Story = {
   globals: { colorScheme: 'light' },
 }
 
+/**
+ * Engine settings with the shared workspaces of the local engine: shared,
+ * hidden and not shared ones, each with the action that changes it.
+ */
+export const EnginesSharing: Story = {
+  ...Engines,
+  args: { engines: { ...sampleEngines(), sharing: sampleSharing() } },
+}
+export const EnginesSharingLight: Story = {
+  ...EnginesSharing,
+  globals: { colorScheme: 'light' },
+}
+export const EnginesSharingReflow320: Story = { ...EnginesSharing }
+
+/**
+ * A list of hidden workspaces that cannot be read: each workspace is
+ * hidden, and the owner can reset the list.
+ */
+export const EnginesSharingProblem: Story = {
+  ...Engines,
+  args: {
+    engines: {
+      ...sampleEngines(),
+      sharing: sampleSharing(
+        'The list of the hidden workspaces cannot be read, so each workspace is hidden. Reset the list to show them again.',
+      ),
+    },
+  },
+}
+
 /** The screen tests open each dialog from Engine settings. The engine to
  * remove has unsaved drafts in the local backups. */
 const withDrafts = () =>
@@ -386,6 +426,19 @@ export const Explorer: Story = { args: { repositories, expandedPaths } }
 
 /** A file ready to move. The screen check cuts it in the tree. */
 export const ExplorerCut: Story = { ...Explorer }
+
+export const OpenWithApps: Story = { ...Explorer }
+export const OpenWithWindows: Story = {
+  args: { ...Explorer.args, platform: 'windows', windowControls },
+}
+export const OpenWithUnavailable: Story = {
+  args: {
+    ...Explorer.args,
+    platform: 'linux',
+    windowControls,
+    externalEntryApps: () => Promise.reject(new Error('No portal.')),
+  },
+}
 
 /** A folder of 2,000 files, closed: the Explorer renders only the rows near its scroll area. */
 export const LargeFolder: Story = {
@@ -1116,6 +1169,11 @@ export const TerminalLinks: Story = {
       />
     )
   },
+}
+
+export const TerminalLinkMenu: Story = {
+  ...TerminalLinks,
+  args: { ...TerminalLinks.args, platform: 'linux', windowControls },
 }
 
 /**

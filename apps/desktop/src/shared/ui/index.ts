@@ -4,6 +4,7 @@ export {
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
+  FileMenuItem,
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from './context-menu'

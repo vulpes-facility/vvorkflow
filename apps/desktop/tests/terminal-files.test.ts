@@ -287,11 +287,33 @@ describe('the menu of a file link', () => {
       'Open with…',
       'Show in File Explorer',
     ])
-    expect(labels('macos')).toEqual(['Open in default app', 'Reveal in Finder'])
+    expect(labels('macos')).toEqual([
+      'Open in default app',
+      'Open with',
+      'Reveal in Finder',
+    ])
     expect(labels('linux')).toEqual([
       'Open in default app',
+      'Open with…',
       'Show in File Manager',
     ])
+  })
+
+  it('lists and opens an app with the same loose token', async () => {
+    const apps = vi.fn().mockResolvedValue([{ name: 'Notes', app: 'notes' }])
+    const item = linkMenu(
+      'file',
+      { token: 'test' },
+      { platform: 'macos', external, apps },
+    )[1]
+    expect(apps).not.toHaveBeenCalled()
+    const choices = await item.chooser?.load()
+    expect(apps).toHaveBeenCalledWith({ token: 'test' })
+    choices?.[0].run()
+    expect(external).toHaveBeenLastCalledWith(
+      { token: 'test' },
+      { openWithApp: { app: 'notes' } },
+    )
   })
 
   it('has only the file manager for a folder', () => {

@@ -17,6 +17,8 @@ import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
+  FileMenuItem,
+  type FileLinkItem,
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from '@/shared/ui'
@@ -74,7 +76,7 @@ export interface RowActions {
   trash?: (place: RowPlace) => void
   openInApp?: (place: RowPlace) => void
   /** Opens a file with the app that the user picks in the chooser. */
-  openWith?: (place: RowPlace) => void
+  openWith?: (place: RowPlace) => FileLinkItem
   reveal?: (place: RowPlace) => void
   /** Opens a worktree or a folder in the external terminal. */
   openInTerminal?: (place: RowPlace) => void
@@ -614,9 +616,7 @@ export function ExplorerTree({
           </ContextMenuItem>
         )}
         {place?.kind === 'file' && actions.openWith && (
-          <ContextMenuItem onClick={() => actions.openWith?.(place)}>
-            Open with…
-          </ContextMenuItem>
+          <FileMenuItem item={actions.openWith(place)} />
         )}
         {canReveal && place && (
           <ContextMenuItem onClick={() => canReveal(place)}>

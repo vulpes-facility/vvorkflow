@@ -221,6 +221,7 @@ export interface WorkbenchPageProps {
    * Explorer offer it only while the app uses the local engine.
    */
   onOpenExternalTerminal?: (folder?: string) => void
+  externalEntryApps?: TerminalFileHost['apps']
   /**
    * Opens a file or a folder in another app. The Explorer offers it only
    * while the app uses the local engine; a terminal link of another

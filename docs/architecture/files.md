@@ -202,7 +202,11 @@ The [roadmap](../roadmap.md#roadmap) includes these actions in the Explorer menu
 2. **Open with…** MUST show the chooser of the system, which opens the selected file with the app that the user picks.\
    On Windows it is the "Open with" dialog (`SHOpenWithDialog` with `OAIF_EXEC`) over the window of the app, on a thread of its own with COM in a single thread apartment.\
    Windows 10 and later ignore the flags that would change the default app, so the chooser never changes it, and a cancel of the chooser is no error.\
-   On macOS and Linux the menu has no such item until their choosers come.
+   On macOS, **Open with** MUST list the application bundles from `NSWorkspace.URLsForApplicationsToOpenURL`.\
+   The app core MUST check the selected URL against a new list for the file.\
+   **Other…** MUST accept only the bundle that the user selects in `NSOpenPanel`.\
+   On Linux, the app core MUST pass a file descriptor and `ask=true` to [OpenURI.OpenFile](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.OpenURI.html).\
+   If the portal is unavailable or its OpenURI version is below 3, the menu MUST disable the action and show the reason.
 3. **Reveal in Finder** on macOS, **Show in File Explorer** on Windows, and **Show in File Manager** on Linux MUST show the selected file or folder in its parent folder.\
    If the file manager cannot select the entry, the action MUST open the parent folder.
 
@@ -217,7 +221,7 @@ The engine resolves symbolic links through the handle of the worktree and checks
 It refuses remote requests, paths outside the worktree, and paths in the git data.\
 The operating system takes a path, so the time between the check and the operation has the same limit as a move to the trash ([Engine rules](../conventions/engine.md), rule 8).
 
-Status: done (M10), with **Open with…** on Windows.\
+The `external_entry_apps` command lists the apps on macOS and checks the portal on Linux.\
 The `open_external_entry` command in `apps/desktop/src-tauri/src/external_entry.rs` calls the system opener.\
 The web UI has no direct permission to start an external app.
 

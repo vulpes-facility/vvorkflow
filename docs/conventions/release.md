@@ -67,6 +67,62 @@ The label MUST stay out of the version files.\
 Engine endpoints, handover order, profile selection, updates and package versions MUST continue to use the configured release.\
 The label MUST NOT change protocol checks.
 
+## Linux service files
+
+Keep the Linux engine and its Pager command in a folder named for the configured release.
+A service instance MUST always start the binary of that release.\
+The [unit template](../../crates/vvorkflow-server/vvorkflow-engine@.service) is shared by the user installations.
+A package MUST leave service activation and removal to the user.
+An update MUST keep the earlier binary until the [previous service](../architecture/engine.md#linux-user-service) has no sessions and exits.
+
+## Linux engine packages
+
+CI and the release use the same [build steps](../../.github/actions/engine/action.yml) on native Ubuntu 24.04 runners for x64 and ARM64.\
+Each build uses the pinned Rust toolchain, the lock file, the native musl target and the configured version.
+CI supplies the corresponding tag for the label check.
+The release MUST use the actual release tag.\
+Each binary MUST be ELF64 for its target and have no program interpreter or dynamic library dependencies.
+An isolated container starts the server with the files of the archive alone.
+It checks the exact version, the local greeting and the disabled listener.
+
+Each target has a tar archive, a versioned Debian package and an exact-dependency metapackage.
+The archive contains `vvorkflow-server`, `vvorkflow-engine@.service` and `LICENSE`.
+The versioned package puts the same files in `/usr/lib/vvorkflow/<version>`.
+Neither package installs a system unit or runs service commands.
+See the [installation instructions](../../README.md#manage-a-headless-engine-on-linux).
+
+After both builds pass, one release job checks all six packages again.
+It writes `SHA256SUMS` for the packages and `engine.json` with schema 1, product `vvorkflow-server`, version, protocol and first compatible session protocol.\
+Each asset has a Rust target, format (`tar.gz`, `deb` or `deb-meta`), file name, release URL, byte count, SHA-256 digest and signature name.
+The archive and versioned package also give the digest of their common executable.
+The manifest gives the name, URL, size, digest and signature name of the checksums file.
+
+The signing step alone gets the updater key and password.
+It signs the packages, checksums and manifest with the pinned Tauri CLI and `--app-version`.
+It verifies each signature against the desktop updater key and checks the signed file name and version.\
+The job uploads the packages and checksums with their signatures, then `engine.json.sig`, then `engine.json`.
+A missing manifest means that this release has no published engine update yet.
+
+The [Linux updater](../architecture/engine.md#linux-engine-updates) embeds the public key from `plugins.updater.pubkey` in `tauri.bundle.json`.
+It verifies the original bytes of the latest manifest before it reads any release fields.
+The release MUST use a stable semantic version.
+Each URL MUST identify the corresponding file under the exact release tag.
+The signed checksums MUST list all six packages in manifest order.
+The client verifies the size, signature, signed name and version, and digest of each selected download.
+
+For a manual check, set `file` to the package name and download its matching `.sig` file.
+Use the public key from a trusted checkout.
+From the repository root on Linux, run these commands for each file before you install it.
+
+```sh
+jq -er '.plugins.updater.pubkey' apps/desktop/src-tauri/tauri.bundle.json | base64 --decode > engine.pub
+base64 --decode < "$file.sig" > engine.minisig
+minisign -V -m "$file" -p engine.pub -x engine.minisig
+```
+
+The signature MUST verify.
+The trusted comment MUST name the exact file and version you chose.
+
 ## Android signing key
 
 The owner MUST keep the [app signing key](https://developer.android.com/studio/publish/app-signing) for each update of `io.github.vulpesfacility.vvorkflow`.\

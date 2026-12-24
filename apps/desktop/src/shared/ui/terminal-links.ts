@@ -208,6 +208,11 @@ export function fileUrlTarget(uri: string): FileTarget | undefined {
  * item with no `run` is off, and its label tells why.
  */
 export interface FileLinkItem {
+  chooser?: {
+    key: string
+    submenu: boolean
+    load: () => Promise<{ label: string; key: string; run: () => void }[]>
+  }
   label: string
   run?: () => void
 }

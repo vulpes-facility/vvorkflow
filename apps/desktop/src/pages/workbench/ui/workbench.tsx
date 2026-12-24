@@ -13,6 +13,7 @@ import {
   listAgents,
   isTauri,
   openExternalEntry,
+  externalEntryApps,
   openLink,
   remoteFileClass,
   setWindowTitle,
@@ -251,6 +252,7 @@ export function Workbench({ platform, windowControls }: WorkbenchProps) {
       onNewTerminalWith={workspaces.starting ? undefined : newTerminalWith}
       externalTerminals={externalTerminals.apps}
       onOpenExternalTerminal={externalTerminals.open}
+      externalEntryApps={isTauri() ? externalEntryApps : undefined}
       onOpenExternalEntry={isTauri() ? openExternalEntry : undefined}
       onRemoteFileClass={isTauri() ? remoteFileClass : undefined}
       onKillTerminal={killTerminal}

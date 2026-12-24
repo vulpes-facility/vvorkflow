@@ -11,7 +11,7 @@ use tokio::time::timeout;
 use vvorkflow_engine::RealPath;
 use vvorkflow_server::{
     Endpoint, Permissions, Prompt,
-    access::{self, Action, Review, State},
+    access::{self, Action, Review, ShareStatus, SharingAction, SharingState, State},
     direct_address, listen_address,
 };
 
@@ -20,6 +20,8 @@ const USAGE: &str = "Use vvorkflow-server with one of these commands:
   pair allow [--grant LIST] | pair connect NAME wss://HOST:PORT [--grant LIST]
   devices list | devices grant ID LIST | devices forget ID
   devices address ID HOST:PORT
+  workspaces | workspaces hide KEY | workspaces show KEY | workspaces share KEY
+  workspaces reset [--yes]
 LIST is none or a comma-separated list of files.read, files.write, terminal, mail, admin.";
 
 enum Command {
@@ -28,6 +30,8 @@ enum Command {
     Choose,
     List,
     Change(Action),
+    Sharing(SharingAction),
+    ConfirmReset,
     Pair(Option<(String, String)>, Option<Permissions>),
 }
 
@@ -47,6 +51,24 @@ fn grants(list: &str) -> Result<Permissions, String> {
 
 fn parse(group: &str, args: &[&str]) -> Result<Command, String> {
     Ok(match (group, args) {
+        ("workspaces", []) => Command::Sharing(SharingAction::ReadSharing),
+        ("workspaces", ["hide", key]) if !key.trim().is_empty() => {
+            Command::Sharing(SharingAction::HideWorkspace {
+                key: key.to_string(),
+            })
+        }
+        ("workspaces", ["show", key]) if !key.trim().is_empty() => {
+            Command::Sharing(SharingAction::ShowWorkspace {
+                key: key.to_string(),
+            })
+        }
+        ("workspaces", ["share", key]) if !key.trim().is_empty() => {
+            Command::Sharing(SharingAction::ShareWorkspace {
+                key: key.to_string(),
+            })
+        }
+        ("workspaces", ["reset"]) => Command::ConfirmReset,
+        ("workspaces", ["reset", "--yes"]) => Command::Sharing(SharingAction::ResetHidden),
         ("remote", ["status"]) => Command::Status,
         ("remote", ["off"]) => Command::Bind(None),
         ("remote", ["on"]) => Command::Choose,
@@ -251,7 +273,46 @@ async fn pair(
     .map_err(|_| "Pairing expired.")?
 }
 
-fn settings_path() -> Result<PathBuf, String> {
+async fn confirm_reset(input: impl AsyncFn(&str) -> Result<String, String>) -> Result<(), String> {
+    let answer = input("Reset the unreadable list? Previously hidden workspaces may become visible to other devices. [y/N]").await?;
+    if matches!(answer.to_ascii_lowercase().as_str(), "y" | "yes") {
+        Ok(())
+    } else {
+        Err("Reset cancelled.".into())
+    }
+}
+
+fn show_workspaces(state: SharingState) {
+    if let Some(problem) = state.problem {
+        eprintln!("Problem: {}", display(&problem));
+    }
+    if state.workspaces.is_empty() {
+        println!("No recent workspaces.");
+    }
+    for entry in state.workspaces {
+        let status = match entry.status {
+            ShareStatus::Shared => "Shared",
+            ShareStatus::Hidden => "Hidden",
+            ShareStatus::NotShared => "Not shared",
+        };
+        // Keep path separators and quotes literal so the key can be copied.
+        let key = if entry.key.chars().any(char::is_control) {
+            display(&entry.key)
+        } else {
+            entry.key
+        };
+        println!("{status}\t{}\t{key}", display(&entry.name));
+    }
+}
+
+fn sharing_failure(message: String, owner: Result<Endpoint, String>) -> String {
+    match owner {
+        Ok(owner) => format!("{message} The owner engine is {}.", owner.name()),
+        Err(problem) => format!("{message} Cannot identify the owner engine. {problem}"),
+    }
+}
+
+pub(super) fn settings_path() -> Result<PathBuf, String> {
     Ok(dirs::config_dir()
         .ok_or("Cannot find the configuration folder.")?
         .join(if vvorkflow_server::PROFILE_DIR == "vvorkflow-preview" {
@@ -262,19 +323,7 @@ fn settings_path() -> Result<PathBuf, String> {
         .join("settings.json"))
 }
 
-pub(super) async fn run(group: &str, args: impl Iterator<Item = OsString>) -> Result<(), String> {
-    let args = args
-        .map(|a| a.into_string().map_err(|_| "Use UTF-8 arguments."))
-        .collect::<Result<Vec<_>, _>>()?;
-    let args = args.iter().map(String::as_str).collect::<Vec<_>>();
-    if matches!(&args[..], [] | ["--help" | "-h"]) {
-        println!("{USAGE}");
-        return Ok(());
-    }
-    let command = parse(group, &args)?;
-    if matches!(command, Command::Pair(..) | Command::Choose) {
-        tty()?;
-    }
+pub(super) fn check_environment() -> Result<(), String> {
     if [
         "VVORKFLOW_DIRECT_ADDR",
         "VVORKFLOW_REMOTE_PORT",
@@ -287,12 +336,63 @@ pub(super) async fn run(group: &str, args: impl Iterator<Item = OsString>) -> Re
             "Unset explicit listener and token variables to manage the desktop profile.".into(),
         );
     }
+    Ok(())
+}
+
+pub(super) async fn run(group: &str, args: impl Iterator<Item = OsString>) -> Result<(), String> {
+    let args = args
+        .map(|a| a.into_string().map_err(|_| "Use UTF-8 arguments."))
+        .collect::<Result<Vec<_>, _>>()?;
+    let args = args.iter().map(String::as_str).collect::<Vec<_>>();
+    if (group != "workspaces" && args.is_empty()) || matches!(&args[..], ["--help" | "-h"]) {
+        println!("{USAGE}");
+        return Ok(());
+    }
+    let command = parse(group, &args)?;
+    if matches!(
+        command,
+        Command::Pair(..) | Command::Choose | Command::ConfirmReset
+    ) {
+        tty()?;
+    }
+    check_environment()?;
     let root = vvorkflow_engine::projects_root_from_env().map_err(|e| e.message)?;
     let root = RealPath::resolve(root).map_err(|e| e.to_string())?;
     let settings = settings_path()?;
     let local = Endpoint::of_user()?;
     let (endpoint, hello, state) = access::managed(&local, &root, &settings).await?;
     let action = match command {
+        Command::Sharing(_) | Command::ConfirmReset => {
+            let action = if let Command::Sharing(action) = command {
+                action
+            } else {
+                timeout(Duration::from_secs(90), confirm_reset(ask))
+                    .await
+                    .map_err(|_| "Reset confirmation expired.")??;
+                let (current, _, _) = access::managed(&local, &root, &settings).await?;
+                if current.name() != endpoint.name() {
+                    return Err(format!(
+                        "The owner engine changed to {}. Confirm the reset again.",
+                        current.name()
+                    ));
+                }
+                SharingAction::ResetHidden
+            };
+            return match access::sharing(&endpoint, action).await {
+                Ok(state) => {
+                    show_workspaces(state);
+                    Ok(())
+                }
+                Err(message) => {
+                    // A handover may have completed since discovery. Identify
+                    // the current owner but never replay a change on it.
+                    let owner = access::managed(&local, &root, &settings)
+                        .await
+                        .map(|(e, _, _)| e);
+                    Err(sharing_failure(message, owner))
+                }
+            };
+        }
         Command::Status => {
             println!(
                 "Engine: {}  Protocol: {}",
@@ -411,6 +511,50 @@ mod tests {
             ),
             Ok(Command::Pair(Some(_), Some(_)))
         ));
+    }
+
+    #[tokio::test]
+    async fn reset_requires_an_explicit_confirmation_or_the_exact_flag() {
+        assert!(matches!(
+            parse("workspaces", &["reset"]),
+            Ok(Command::ConfirmReset)
+        ));
+        assert!(matches!(
+            parse("workspaces", &["reset", "--yes"]),
+            Ok(Command::Sharing(SharingAction::ResetHidden))
+        ));
+        for args in [
+            &["reset", "yes"][..],
+            &["reset", "--yes", "extra"],
+            &["share"],
+            &["hide", ""],
+            &["show", "a", "b"],
+        ] {
+            assert!(parse("workspaces", args).is_err());
+        }
+        for answer in ["", "no", "Y", "yes", "maybe"] {
+            assert_eq!(
+                confirm_reset(async |question| {
+                    assert!(question.contains("visible"));
+                    Ok(answer.to_owned())
+                })
+                .await
+                .is_ok(),
+                matches!(answer, "Y" | "yes")
+            );
+        }
+        assert!(confirm_reset(async |_| Err("EOF".into())).await.is_err());
+    }
+
+    #[test]
+    fn a_secondary_error_identifies_the_current_owner() {
+        let endpoint = Endpoint::in_folder(PathBuf::from("/runtime")).of_version("0.2.0");
+        let message = sharing_failure(
+            "A newer engine handles new connections.".into(),
+            Ok(endpoint),
+        );
+        assert!(message.contains("engine-0.2.0"));
+        assert!(message.contains("newer engine"));
     }
 
     fn prompt() -> Prompt {

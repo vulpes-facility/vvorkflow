@@ -71,6 +71,8 @@ export {
   openFolder,
   openExternalEntry,
   remoteFileClass,
+  externalEntryApps,
+  type ExternalEntryApps,
   type ExternalAction,
   type ExternalTarget,
   type RemoteFileClass,
@@ -157,11 +159,16 @@ export { IdeWatch, type IdeEvent, type IdeOpen } from './ide'
 export { WorktreeWatch, type WatchRequests } from './worktrees'
 export {
   deviceAccess,
+  localSharing,
   type Permission,
   type DeviceAccess,
   type AccessState,
   type PairTarget,
   type PairPrompt,
+  type LocalSharing,
+  type ShareStatus,
+  type SharingAction,
+  type SharingState,
 } from './access'
 export { agentHome } from './agent-home'
 export {

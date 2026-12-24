@@ -1,4 +1,9 @@
-import type { ExternalAction, ExternalTarget } from '@/shared/api'
+import type { FileLinkItem } from '@/shared/ui'
+import type {
+  ExternalEntryApps,
+  ExternalAction,
+  ExternalTarget,
+} from '@/shared/api'
 import type { Platform } from '@/shared/lib'
 import type { ChangeSource } from './changes'
 import { displayPath } from './display-path'
@@ -128,12 +133,34 @@ export type OpenExternalEntry = (
   action: ExternalAction,
 ) => Promise<void>
 
-/**
- * Whether the system has a chooser of the app that opens a file: the "Open
- * with" dialog of Windows. The choosers of macOS and Linux come with their
- * own openers.
- */
-export const hasOpenWith = (platform: Platform) => platform === 'windows'
+/** Every desktop offers Open with. Linux checks the portal on menu open. */
+export function openWithItem(
+  platform: Platform,
+  target: ExternalTarget,
+  list: ExternalEntryApps | undefined,
+  open: (action: ExternalAction) => void,
+): FileLinkItem {
+  const item = {
+    label: platform === 'macos' ? 'Open with' : 'Open with…',
+    run: () => open('openWith'),
+  }
+  if (platform === 'windows') return item
+  return {
+    ...item,
+    chooser: {
+      key: JSON.stringify(target),
+      submenu: platform === 'macos',
+      load: async () => {
+        if (!list) throw new Error('No app chooser.')
+        return (await list(target)).map(({ name, app }) => ({
+          label: name,
+          key: app,
+          run: () => open({ openWithApp: { app } }),
+        }))
+      },
+    },
+  }
+}
 
 /**
  * The name of the action that shows a file or a folder in the file manager

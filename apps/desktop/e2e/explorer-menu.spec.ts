@@ -53,6 +53,7 @@ test('a right click on a file opens its menu, which renames the file', async ({
     'Rename…',
     'Move to trash',
     'Open in default app',
+    'Open with',
     'Reveal in Finder',
   ])
   // The popup fades in, and its colors are final only after the animation.
@@ -98,6 +99,41 @@ test('local actions send the selected entry and worktree to the app core', async
     [worktree, 'scratch.md', 'reveal'],
     [worktree, 'apps/desktop', 'reveal'],
     [worktree, '', 'reveal'],
+  ])
+})
+
+test('the Mac submenu opens a listed app or asks for another app', async ({
+  page,
+}) => {
+  await page.goto(story('open-with-apps'))
+  for (const name of ['TextEdit', 'Other…']) {
+    const menu = await menuOf(page, /^scratch\.md/)
+    const trigger = menu.getByRole('menuitem', { name: 'Open with' })
+    await trigger.focus()
+    await page.keyboard.press('ArrowRight')
+    await page.getByRole('menuitem', { name }).click()
+    await expect(row(page, /^scratch\.md/)).toBeFocused()
+  }
+  expect(await page.evaluate(() => window.externalEntries)).toEqual([
+    [
+      '~/code/vvorkflow.terminal-tabs',
+      'scratch.md',
+      'file:///System/Applications/TextEdit.app/',
+    ],
+    ['~/code/vvorkflow.terminal-tabs', 'scratch.md', 'openWith'],
+  ])
+})
+
+test('Linux requires a portal with the app chooser', async ({ page }) => {
+  await page.goto(story('open-with-unavailable'))
+  const menu = await menuOf(page, /^scratch\.md/)
+  await expect(
+    menu.getByRole('menuitem', { name: /desktop portal unavailable/ }),
+  ).toBeDisabled()
+  await page.goto(story('explorer') + '&args=platform:linux')
+  await chooseAndReturn(page, /^scratch\.md/, 'Open with…')
+  expect(await page.evaluate(() => window.externalEntries)).toEqual([
+    ['~/code/vvorkflow.terminal-tabs', 'scratch.md', 'openWith'],
   ])
 })
 

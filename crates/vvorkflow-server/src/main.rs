@@ -5,9 +5,12 @@
 //! `VVORKFLOW_REMOTE_PORT` and a token in `VVORKFLOW_TOKEN`, it also serves
 //! remote clients on 127.0.0.1. `VVORKFLOW_DIRECT_ADDR` enables a separate
 //! listener for mutual TLS. Either disables idle shutdown. It writes each
-//! error to stderr and stops with exit code 1.
+//! error to stderr. The Linux service reserves exit codes 73 and 78 for
+//! an occupied endpoint and invalid startup settings.
 
 mod admin;
+#[cfg(target_os = "linux")]
+mod service;
 
 use std::io::Write;
 use std::process::ExitCode;
@@ -15,21 +18,22 @@ use std::sync::Arc;
 
 use vvorkflow_engine::{Engine, projects_root_from_env};
 use vvorkflow_server::{
-    Device, DirectListener, Endpoint, Limits, Remote, RemoteListener, serve_configured,
+    Device, DirectListener, Endpoint, HiddenStore, Limits, Remote, RemoteListener, serve_configured,
 };
 
 fn main() -> ExitCode {
-    match run() {
+    let mut failure = ExitCode::FAILURE;
+    match run(&mut failure) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             // Stderr can be a closed pipe; the process stops in any case.
             let _ = writeln!(std::io::stderr(), "{message}");
-            ExitCode::FAILURE
+            failure
         }
     }
 }
 
-fn run() -> Result<(), String> {
+fn run(_failure: &mut ExitCode) -> Result<(), String> {
     let mut args = std::env::args_os();
     let is_vv = args.next().is_some_and(|path| {
         std::path::Path::new(&path)
@@ -65,6 +69,12 @@ fn run() -> Result<(), String> {
     if is_vv {
         return Err("Unknown command. Use vv help.".into());
     }
+    #[cfg(target_os = "linux")]
+    if let Some(group @ ("service" | "--service" | "update")) =
+        command.as_deref().and_then(|s| s.to_str())
+    {
+        return service::run(group, args.collect(), _failure).map_err(|e| admin::display(&e));
+    }
     if command.as_deref() == Some(std::ffi::OsStr::new("device")) {
         let device = Device::load()?;
         println!("Certificate: {}", device.certificate());
@@ -72,7 +82,7 @@ fn run() -> Result<(), String> {
         println!("Trust file: {}", Device::trust_path()?.display());
         return Ok(());
     }
-    if let Some(group @ ("remote" | "devices" | "pair")) =
+    if let Some(group @ ("remote" | "devices" | "pair" | "workspaces")) =
         command.as_deref().and_then(|s| s.to_str())
     {
         return tokio::runtime::Builder::new_current_thread()
@@ -92,7 +102,7 @@ fn run() -> Result<(), String> {
         None
     };
     let root = projects_root_from_env().map_err(|error| error.message)?;
-    let engine = Engine::new(&root).map_err(|error| error.message)?;
+    let engine = local_engine(&root)?;
     let endpoint = Endpoint::of_user()?;
     let remote = Remote::from_env()?;
     let limits = Limits::default();
@@ -105,14 +115,13 @@ fn run() -> Result<(), String> {
                 None => None,
             };
             let direct = DirectListener::from_env(&root).await?;
-            serve_configured(
-                &endpoint,
-                Arc::new(engine),
-                limits,
-                remote,
-                direct,
-                settings,
-            )
-            .await
+            serve_configured(&endpoint, engine, limits, remote, direct, settings).await
         })
+}
+
+/// Both launch paths use the hidden list of the same projects root.
+fn local_engine(root: &std::path::Path) -> Result<Arc<Engine>, String> {
+    let engine = Engine::new(root).map_err(|error| error.message)?;
+    engine.set_hidden_workspaces(HiddenStore::of_engine(engine.canonical_projects_root()));
+    Ok(Arc::new(engine))
 }

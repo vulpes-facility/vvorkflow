@@ -140,11 +140,12 @@ for (const [platform, modifier] of [
       position: { x: 12, y: 6 },
     })
     await expect(page.getByRole('menu')).toBeVisible()
-    expect(await items()).toEqual(
-      windows
-        ? ['Open in default app', 'Open with…', reveal, 'Copy']
-        : ['Open in default app', reveal, 'Copy', 'Paste'],
-    )
+    expect(await items()).toEqual([
+      'Open in default app',
+      platform === 'macos' ? 'Open with' : 'Open with…',
+      reveal,
+      'Copy',
+    ])
     const action = windows ? 'Open with…' : 'Open in default app'
     await page.getByRole('menuitem', { name: action }).click()
     await expect
@@ -165,6 +166,8 @@ for (const [platform, modifier] of [
     await expect(page.getByRole('menu')).toBeVisible()
     expect((await items()).slice(0, 2)).toEqual([reveal, 'Copy'])
     await page.keyboard.press('Escape')
+    await expect(page.getByRole('menu')).toBeHidden()
+    await expect(page.locator('.xterm-helper-textarea:visible')).toBeFocused()
     // A menu from the keyboard has no link.
     await page.keyboard.press('Shift+F10')
     await expect(page.getByRole('menu')).toBeVisible()

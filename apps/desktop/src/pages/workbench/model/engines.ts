@@ -1,4 +1,9 @@
-import type { DeviceAccess, EngineList, RemoteEngine } from '@/shared/api'
+import type {
+  DeviceAccess,
+  EngineList,
+  LocalSharing,
+  RemoteEngine,
+} from '@/shared/api'
 export type { EngineList, RemoteEngine } from '@/shared/api'
 
 /**
@@ -7,6 +12,8 @@ export type { EngineList, RemoteEngine } from '@/shared/api'
  */
 export interface EngineSource {
   access?: DeviceAccess
+  /** What the local engine shares with the other devices. */
+  sharing?: LocalSharing
   list: () => Promise<EngineList>
   certificate: () => Promise<string>
   /**
