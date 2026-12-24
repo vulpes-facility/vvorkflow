@@ -28,6 +28,13 @@ describe('workspace list', () => {
     expect(workspaceFacts(entry('/w/app', { window: 'this' }))).toEqual([
       'open in this window',
     ])
+    // Only a hidden workspace of the local engine tells it under its name.
+    expect(workspaceFacts(entry('/w/app', { sharing: 'hidden' }))).toEqual([
+      'hidden from other devices',
+    ])
+    expect(workspaceFacts(entry('/w/app', { sharing: 'notShared' }))).toEqual(
+      [],
+    )
   })
 
   it('keeps a workspace that a window shows, or with a terminal or an edit', () => {

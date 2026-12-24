@@ -262,6 +262,9 @@ async fn run_host(
             }
         });
     }
+    // A hide on the primary engine reaches the connections that this
+    // engine keeps after a handover.
+    let _hidden = crate::hidden::watch(&engine);
     // The private files of the agent tools are beside `listener.json`, so an
     // isolated endpoint keeps its own copy.
     let beside = |name: &str| settings.as_ref().map(|path| path.with_file_name(name));
@@ -289,6 +292,7 @@ async fn run_host(
         ),
         engine,
         contracted,
+        remotes: Arc::default(),
         workers: Arc::new(Semaphore::new(limits.workers)),
         places: connection::Places::new(&limits),
         hello: limits.hello,

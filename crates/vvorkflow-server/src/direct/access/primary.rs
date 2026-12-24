@@ -550,6 +550,38 @@ mod tests {
         })
     }
 
+    /// A change of the shared workspaces runs only on the primary engine,
+    /// between its handovers: a secondary engine, also one that released
+    /// its listener to a newer engine, refuses it before it runs.
+    #[tokio::test]
+    async fn only_the_primary_engine_changes_the_shared_workspaces() {
+        let ran = Arc::new(AtomicBool::new(false));
+        let change = || -> SharingChange {
+            let ran = Arc::clone(&ran);
+            Box::new(move || {
+                ran.store(true, Ordering::Release);
+                Ok(())
+            })
+        };
+        let first = folder();
+        let mut secondary = engine(first.path());
+        let refused = secondary.change(Change::Sharing(change()), &mut None).await;
+        assert_eq!(refused.err().as_deref(), Some(SECONDARY));
+        assert!(!ran.load(Ordering::Acquire));
+        let second = folder();
+        let (mut owner, mut direct, _) = primary(second.path()).await;
+        let done = owner.change(Change::Sharing(change()), &mut direct).await;
+        assert!(matches!(done, Ok(Reply::Done)));
+        assert!(ran.swap(false, Ordering::AcqRel));
+        assert!(matches!(
+            owner.release_listener(&mut direct),
+            Ok(Reply::Released(true))
+        ));
+        let refused = owner.change(Change::Sharing(change()), &mut direct).await;
+        assert_eq!(refused.err().as_deref(), Some(SECONDARY));
+        assert!(!ran.load(Ordering::Acquire));
+    }
+
     #[tokio::test]
     async fn a_hung_or_crashed_previous_owner_cannot_hold_the_new_owner_after_commit() {
         for hang in [false, true] {

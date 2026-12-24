@@ -6,6 +6,7 @@ import { audit } from './screen-checks.js'
 declare global {
   interface Window {
     pickedEngine?: string | null
+    sharingActions?: ({ action: string; key?: string } | undefined)[]
   }
 }
 
@@ -614,3 +615,71 @@ for (const trigger of [
     expect(await page.evaluate(() => window.pickedEngine)).toBeUndefined()
   })
 }
+
+// The shared workspaces of the local engine in Engine settings
+// (docs/architecture/peers.md, "Shared workspaces").
+test('Engine settings hides, shows and shares the workspaces of this computer', async ({
+  page,
+}) => {
+  const { connections } = await openEngines(
+    page,
+    story.replace('--engines', '--engines-sharing'),
+  )
+  const shared = page.getByRole('region', { name: 'Shared workspaces' })
+  await expect(connections).toBeVisible()
+  const list = shared.getByRole('list', {
+    name: 'Recent workspaces of this computer',
+  })
+  await expect(list.getByRole('listitem')).toHaveCount(4)
+  await shared.getByRole('button', { name: 'Hide atlas-api' }).click()
+  await expect(
+    shared.getByRole('button', { name: 'Show atlas-api' }),
+  ).toBeVisible()
+  await shared.getByRole('button', { name: 'Share atlas-web' }).click()
+  await expect(
+    shared.getByRole('button', { name: 'Hide atlas-web' }),
+  ).toBeVisible()
+  const changes = await page.evaluate(() =>
+    window.sharingActions?.filter((change) => change?.action !== 'readSharing'),
+  )
+  expect(changes).toEqual([
+    { action: 'hideWorkspace', key: '~/projects/atlas-api' },
+    { action: 'shareWorkspace', key: '~/code/atlas-web' },
+  ])
+})
+
+// The problem and its action are in the status bar, so the rows never move
+// (docs/conventions/design.md, "Shell", item 8).
+test('a list of hidden workspaces that cannot be read resets from the status bar after a question', async ({
+  page,
+}) => {
+  await openEngines(
+    page,
+    story.replace('--engines', '--engines-sharing-problem'),
+  )
+  const shared = page.getByRole('region', { name: 'Shared workspaces' })
+  const notice = page.locator('[data-slot="status-notice"]')
+  await expect(notice.getByRole('alert')).toContainText('cannot be read')
+  await expect(shared.getByRole('alert')).toHaveCount(0)
+  await expect(
+    shared.getByRole('button', { name: 'Show notes' }),
+  ).toBeDisabled()
+  const before = await shared.getByRole('listitem').first().boundingBox()
+  const reset = notice.getByRole('button', { name: 'Reset list' })
+  await reset.click()
+  const question = page.getByRole('dialog', {
+    name: 'Reset the list of hidden workspaces',
+  })
+  await question.getByRole('button', { name: 'Cancel' }).click()
+  await expect(reset).toBeFocused()
+  await reset.click()
+  await question.getByRole('button', { name: 'Reset list' }).click()
+  await expect(question).toHaveCount(0)
+  await expect(notice.getByRole('alert')).toHaveText('')
+  const hide = shared.getByRole('button', { name: 'Hide vvorkflow' })
+  await expect(hide).toBeEnabled()
+  await expect(hide).toBeFocused()
+  expect(await shared.getByRole('listitem').first().boundingBox()).toEqual(
+    before,
+  )
+})
