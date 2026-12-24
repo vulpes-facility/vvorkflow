@@ -130,9 +130,8 @@ async fn pc_forget(
     copies: State<'_, RemoteCopies>,
     id: String,
 ) -> Result<(), String> {
-    pcs.forget(&id).await?;
     copies.forget(&id);
-    Ok(())
+    pcs.forget(&id).await
 }
 
 #[tauri::command]
