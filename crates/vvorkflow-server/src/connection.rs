@@ -107,6 +107,10 @@ pub(crate) struct Shared {
     /// the agent programs that the owner set, or none.
     pub(crate) settings: Option<std::path::PathBuf>,
     pub(crate) engine: Arc<Engine>,
+    /// Changes after each contraction of what the engine shares with remote
+    /// clients, which ends each remote connection (`sharing.rs` of the
+    /// engine).
+    pub(crate) contracted: Arc<tokio::sync::watch::Sender<u64>>,
     /// The blocking threads of all clients.
     pub(crate) workers: Arc<Semaphore>,
     pub(crate) places: Places,
@@ -478,9 +482,13 @@ where
     let greeted = AtomicBool::new(false);
     let stopping = AtomicBool::new(false);
 
+    // A local client keeps its connection when the sharing contracts.
+    let mut contracted = shared.contracted.subscribe();
+    let remote = !matches!(origin, Origin::Local);
     let writer_ended = tokio::select! {
         biased;
         () = origin.revoked() => { writer.abort(); true },
+        Ok(()) = contracted.changed(), if remote => { writer.abort(); true },
         () = read(&mut source, &send, &mut requests, &greeted, &stopping, &shared, &attached) => false,
         () = hello_expires(&greeted, deadline) => false,
         _ = &mut writer => true,

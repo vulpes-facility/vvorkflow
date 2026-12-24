@@ -81,7 +81,7 @@ impl WorkspaceWatch {
         remote: bool,
         changed: impl Fn() + Send + 'static,
     ) -> Result<Workspace, EngineError> {
-        let _changes = engine.changes();
+        let _changes = engine.changes()?;
         // Check the whole remote path before the engine reads anything for it.
         if remote {
             engine.check_remote_workspace(&request.path)?;
@@ -92,12 +92,13 @@ impl WorkspaceWatch {
             if !path.is_dir() && request.path.ends_with(WORKSPACE_EXTENSION) {
                 let parent = resolved(path.parent().unwrap_or(&path), &request.path)?;
                 let name = path.file_name().unwrap_or_default().to_owned();
-                if remote {
-                    let target = name
+                if remote
+                    && !name
                         .to_str()
                         .and_then(|name| parent.child(name))
-                        .ok_or_else(|| crate::not_shared(&request.path))?;
-                    engine.remote_project(&target, &request.path)?;
+                        .is_some_and(|target| engine.shows_workspace(&target))
+                {
+                    return Err(crate::not_shared(&request.path));
                 }
                 let failed = |e: notify::Error| {
                     error(
@@ -157,6 +158,10 @@ impl Engine {
         let workspace = self.workspace_definition(&request, peer.is_some())?;
         let state = self.read_state(&workspace.key, peer);
         self.remember(&workspace)?;
+        // The owner shares what this open shows (`sharing.rs`).
+        if peer.is_none() && request.approve == Some(true) {
+            self.share_workspace(&workspace)?;
+        }
         Ok(Workspace { state, ..workspace })
     }
 
@@ -167,8 +172,8 @@ impl Engine {
     ) -> Result<Workspace, EngineError> {
         let path = absolute(&request.path)?;
         let canonical = resolved(&path, &request.path)?;
-        if remote {
-            self.remote_project(&canonical, &request.path)?;
+        if remote && !self.shows_workspace(&canonical) {
+            return Err(crate::not_shared(&request.path));
         }
         let key = canonical.as_str().to_owned();
         let name = canonical
@@ -325,9 +330,9 @@ impl Engine {
             ));
         }
         {
-            let _changes = self.changes();
+            let changes = self.changes()?;
             if peer.is_some() {
-                self.remote_project(&file, &request.path)?;
+                self.check_remote_workspace_file(&file, &request.path)?;
                 for project in &request.projects {
                     self.check_remote_project(project)?;
                 }
@@ -350,6 +355,7 @@ impl Engine {
                 }
                 let current = self.workspace_definition(
                     &OpenWorkspace {
+                        approve: None,
                         watch: None,
                         path: file.as_str().to_owned(),
                     },
@@ -375,9 +381,12 @@ impl Engine {
                 Ok(folder) => sync_folder(&folder),
                 Err(error) => refused_sync(&error),
             }
+            // A shared workspace stays shared after the engine wrote it.
+            self.rebind_shared(changes, file.as_str(), &request.projects, peer.is_some())?;
         }
         self.open_scoped_workspace(
             OpenWorkspace {
+                approve: None,
                 watch: None,
                 path: file.as_str().to_owned(),
             },
@@ -459,7 +468,7 @@ impl Engine {
         if drafts {
             return refused("This workspace has unsaved edits.");
         }
-        Ok(())
+        self.unshare(self.changes()?, &[forget.key])
     }
 
     /// Changes the recent workspaces with `change`, and writes them when it
@@ -468,7 +477,7 @@ impl Engine {
         &self,
         change: impl FnOnce(&mut Vec<RecentWorkspace>) -> Option<()>,
     ) -> Result<(), EngineError> {
-        let _changes = self.changes();
+        let _changes = self.changes()?;
         let mut recent = self.recent();
         if change(&mut recent.workspaces).is_none() {
             return Ok(());
@@ -494,6 +503,7 @@ impl Engine {
     /// Makes a workspace the first of the recent workspaces. It keeps the
     /// count of the drafts of its last state.
     fn remember(&self, workspace: &Workspace) -> Result<(), EngineError> {
+        let mut evicted = Vec::new();
         self.update_recent(|recent| {
             let drafts = recent
                 .iter()
@@ -509,19 +519,27 @@ impl Engine {
                     drafts,
                 },
             );
-            recent.truncate(MAX_RECENT);
+            evicted = recent
+                .drain(recent.len().min(MAX_RECENT)..)
+                .map(|known| known.key)
+                .collect();
             Some(())
-        })
+        })?;
+        // A workspace that leaves the recent workspaces is no longer shared.
+        if evicted.is_empty() {
+            return Ok(());
+        }
+        self.unshare(self.changes()?, &evicted)
     }
 
     fn write_state(&self, file: &str, text: &str) -> Result<(), EngineError> {
-        let _changes = self.changes();
+        let _changes = self.changes()?;
         self.write_in_state(file, text)
     }
 
     /// Reads a file of [`STATE`] through the handle of the projects root, or
     /// none when it is missing, larger than the limit, or not readable.
-    fn read_in_state(&self, file: &str) -> Option<String> {
+    pub(crate) fn read_in_state(&self, file: &str) -> Option<String> {
         let state = self.projects.dir.open_dir(STATE).ok()?;
         let mut text = String::new();
         state
@@ -536,7 +554,7 @@ impl Engine {
     /// Writes a file of [`STATE`] through the handle of the projects root, as
     /// a new name and then a rename over the file. Call it with the lock of
     /// the changes held.
-    fn write_in_state(&self, file: &str, text: &str) -> Result<(), EngineError> {
+    pub(crate) fn write_in_state(&self, file: &str, text: &str) -> Result<(), EngineError> {
         let failed = |failure: std::io::Error| {
             error(
                 ErrorCode::FailedPrecondition,

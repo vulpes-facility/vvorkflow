@@ -27,12 +27,12 @@
    The engine lists other paths as pending until the user selects and confirms a path in Explorer.\
    The app keeps this approval for the engine, project and exact checkout path in app settings.\
    Project and workspace settings MUST NOT grant approval.\
-   The engine MUST omit paths outside the remote projects root from both lists on a remote connection.\
+   The engine MUST omit paths out of the reach of a remote client from both lists on a remote connection ([Shared workspaces](peers.md#shared-workspaces)).\
    A nested checkout has its own Explorer tree, search results and file events.\
    A checkout refuses the requests for each registered checkout inside it, also for a checkout that is pending or that a later open of another checkout leaves out.\
    Git stores registration data in `.git/worktrees`. The app MUST NOT open this directory as a checkout.
 6. The desktop app can also open other folders on its own computer, as in VS Code.\
-   A remote client can open only the projects in the root.
+   A remote client can open only the projects in the root and the projects of the workspaces that the owner shared ([Shared workspaces](peers.md#shared-workspaces)).
 
 Status: done (M3), with the methods `project.list` and `project.create`.\
 The Welcome tab shows the projects, or the message of a root that is not correct.\
@@ -78,10 +78,11 @@ open another one ──► its tabs take the place of the last tabs; the termina
    The Welcome tab lists the recent workspaces of the engine, and the projects of the root.
 8. `workspace.open` takes the path of a workspace file or of a folder, and answers the key, the name, the projects as absolute paths, the settings, and the state of the workspace.\
    `workspace.write` writes the projects and the settings to a workspace file, and `workspace.recent` lists the recent workspaces of the engine with their keys and their names.\
-   A remote client opens and writes only the workspace files in the projects root, and opens only the projects in it ([Remote engine](peers.md#remote-engine), rule 5).
+   An open that the user asks for sends `approve`, which shares the workspace with the other devices; the restore of the last workspace does not.\
+   A remote client opens and writes only the workspaces that it can name, and opens only the projects in its reach ([Shared workspaces](peers.md#shared-workspaces)).
 9. When a project of a workspace is gone, the workspace opens with its other projects, and the app shows the error for that project.\
-   For a remote client too, a gone project in the projects root stays in the list, with the version of the file, so the client can write that list back.\
-   Only a project outside the projects root leaves the list of a remote client.
+   For a remote client too, a gone project in its reach stays in the list, with the version of the file, so the client can write that list back.\
+   Only a project out of the reach leaves the list of a remote client.
 10. A recent workspace has `drafts`, the number of the unsaved drafts in its last state that a client on the computer of the engine kept.\
     The client counts them and sends the count with `workspace.saveState`, so that the engine never reads the state; the app core counts them with the same rule as the question before the removal of an engine ([Workspace backups](#workspace-backups)).\
     The engine keeps the count in its list of the recent workspaces, so `workspace.recent` reads no state.\
@@ -92,6 +93,7 @@ open another one ──► its tabs take the place of the last tabs; the termina
     It refuses (`failedPrecondition`) while a terminal of the workspace runs, on this engine or on an earlier engine of the same computer, while the count of its last state is more than zero, and while a workbench shows it, so that nothing of it becomes hard to reach.\
     The engine process checks the terminals of the earlier engines and the workbenches ([Engine versions](engine.md#engine-versions)), and the engine checks its own terminals and the count.\
     A remote client forgets only a workspace in its list, and needs `files.write` ([Remote engine](peers.md#remote-engine), rule 5).\
+    A forgotten workspace is no longer shared ([Shared workspaces](peers.md#shared-workspaces)).\
     The desktop app refuses to forget a remote workspace while its own backup of it has a draft, before it sends the request.
 
 ### Workspace file changes
@@ -119,7 +121,7 @@ open another one ──► its tabs take the place of the last tabs; the termina
    The app retries independent additions, removals and settings changes on the latest definition.\
    If two users change the same setting to different values, the app shows both choices and lets the user retry or dismiss the change.
 5. A remote watch requires `files.read` and a save requires `files.write`.\
-   The engine MUST check the projects root on each read and write.\
+   The engine MUST check the reach of the client on each read and write ([Shared workspaces](peers.md#shared-workspaces)).\
    A remote client MUST NOT replace a workspace file with a filtered project list.
 
 ### Tabs
@@ -177,7 +179,7 @@ A folder that refuses that sync, as some file systems do, does not fail the writ
 So a file that a stopped engine left never stops a later write.\
 The engine writes a workspace file in the same way.\
 The file contains plain text, including drafts, and only its owner has access on Unix.\
-The remote workspace list omits entries outside the projects root and the private engine folder.\
+The remote workspace list omits the workspaces that the client cannot name and the private engine folder.\
 The engine also filters the project paths in a remote workspace.\
 Older clients that send backups to the engine use separate files keyed by device and workspace.\
 The device key is the SHA-256 hash of the device certificate, so a device reads the same backup on each connection.\

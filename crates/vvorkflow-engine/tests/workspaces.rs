@@ -59,6 +59,7 @@ fn open(place: &Place, path: &Path) -> vvorkflow_protocol::Workspace {
     place
         .engine
         .open_workspace(OpenWorkspace {
+            approve: None,
             watch: None,
             path: text(path),
         })
@@ -303,6 +304,7 @@ fn a_remote_client_keeps_a_gone_project_in_the_projects_root() {
     std::fs::remove_dir(&api).unwrap();
     let owner = open(&place, &file);
     let opened = OpenWorkspace {
+        approve: None,
         watch: None,
         path: text(&file),
     };
@@ -424,7 +426,11 @@ fn a_path_that_is_not_a_workspace_is_refused() {
     ] {
         let refused = place
             .engine
-            .open_workspace(OpenWorkspace { watch: None, path })
+            .open_workspace(OpenWorkspace {
+                approve: None,
+                watch: None,
+                path,
+            })
             .unwrap_err();
         assert_eq!(refused.code, code, "{}", refused.message);
     }
@@ -450,6 +456,7 @@ fn a_remote_client_reaches_only_the_workspaces_in_the_projects_root() {
     let engine = &place.engine;
     let open = |path: &Path| {
         Request::OpenWorkspace(OpenWorkspace {
+            approve: None,
             watch: None,
             path: text(path),
         })
@@ -621,6 +628,7 @@ fn a_remote_workspace_shares_only_its_project_paths_and_never_the_owners_drafts(
     let b = &[2; 32];
     let from = |peer| {
         let request = Request::OpenWorkspace(OpenWorkspace {
+            approve: None,
             watch: None,
             path: key.clone(),
         });

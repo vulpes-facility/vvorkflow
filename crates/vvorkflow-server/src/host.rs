@@ -192,6 +192,12 @@ pub async fn serve_configured(
             wake.notify_one();
         }));
     }
+    // A contraction of what the engine shares ends each remote connection.
+    let contracted = Arc::new(watch::channel(0_u64).0);
+    {
+        let contracted = Arc::clone(&contracted);
+        engine.on_sharing_contracted(move || contracted.send_modify(|count| *count += 1));
+    }
     // The private files of the agent tools are beside `listener.json`, so an
     // isolated endpoint keeps its own copy.
     let beside = |name: &str| settings.as_ref().map(|path| path.with_file_name(name));
@@ -218,6 +224,7 @@ pub async fn serve_configured(
                 .with_history(endpoint),
         ),
         engine,
+        contracted,
         workers: Arc::new(Semaphore::new(limits.workers)),
         places: connection::Places::new(&limits),
         hello: limits.hello,
