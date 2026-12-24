@@ -437,7 +437,9 @@ mod tests {
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
 
-    use super::{EngineList, Engines, Prompt, Secrets, SystemSecrets, loopback_address};
+    use super::{
+        EngineList, Engines, Prompt, Secrets, SystemSecrets, checked_address, loopback_address,
+    };
 
     /// The tokens in memory, for a test.
     #[derive(Clone, Default)]
@@ -631,6 +633,32 @@ mod tests {
             "[::]:7878",
         ] {
             assert!(loopback_address(address).is_err(), "{address}");
+        }
+    }
+
+    #[test]
+    fn a_direct_address_keeps_a_host_name_and_a_token_address_stays_on_loopback() {
+        for (text, saved) in [
+            ("wss://Build-Box:7879", "wss://build-box:7879"),
+            (
+                "wss://host.tail1234.ts.net:7879",
+                "wss://host.tail1234.ts.net:7879",
+            ),
+            ("wss://100.64.0.2:7879", "wss://100.64.0.2:7879"),
+            (
+                "wss://[fd7a:115c:a1e0::1]:7879",
+                "wss://[fd7a:115c:a1e0::1]:7879",
+            ),
+        ] {
+            assert_eq!(checked_address(text).unwrap(), saved);
+        }
+        for text in [
+            "wss://0.0.0.0:7879",
+            "wss://build-box",
+            "wss://10.1:7879",
+            "build-box:7879",
+        ] {
+            assert!(checked_address(text).is_err(), "{text}");
         }
     }
 

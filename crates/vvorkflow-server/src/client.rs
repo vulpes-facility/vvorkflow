@@ -498,6 +498,26 @@ impl EngineClient {
         matches!(answer, Ok(Some(ServerMessage::Result { .. })))
     }
 
+    /// Check the profile header before sending hello. Session routing also
+    /// supports engines without this header, but administration requires it.
+    #[cfg(feature = "host")]
+    pub(crate) async fn profile_hello(
+        endpoint: Endpoint,
+        profile: String,
+    ) -> Option<vvorkflow_protocol::Welcome> {
+        let client = Self::other(
+            endpoint,
+            Arc::default(),
+            Arc::new(|_| ()),
+            crate::router::Scope {
+                profile: Some(profile),
+                require_profile: true,
+            },
+        );
+        let (_, welcome) = client.say_hello().await.ok()?;
+        serde_json::from_value(welcome).ok()
+    }
+
     /// Check the projects root of the desktop listener of a previous
     /// release. Reuse that connection for an idle check.
     #[cfg(feature = "host")]

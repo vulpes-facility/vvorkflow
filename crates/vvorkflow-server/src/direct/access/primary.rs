@@ -37,14 +37,90 @@ pub(crate) struct Profile {
     files: std::sync::RwLock<()>,
 }
 
+/// Compute the same identifier for discovery and handover. A probe must
+/// never create the private handover key.
+fn profile_key(root: &Path, settings: &Path) -> String {
+    let mut hash = Sha256::new();
+    hash.update(root.as_os_str().as_encoded_bytes());
+    hash.update([0]);
+    hash.update(settings.as_os_str().as_encoded_bytes());
+    hash.update([u8::from(cfg!(debug_assertions))]);
+    format!("{:x}", hash.finalize())
+}
+
+/// Find the primary that manages the desktop profile. Even a CLI of an
+/// earlier version must find the owner, never start its own engine.
+pub async fn managed(
+    endpoint: &Endpoint,
+    root: &RealPath,
+    settings: &Path,
+) -> Result<(Endpoint, vvorkflow_protocol::Welcome, State), String> {
+    let key = profile_key(root.as_path(), &settings.with_file_name("listener.json"));
+    let mut probes = futures_util::stream::FuturesUnordered::new();
+    for engine in crate::local_engines(endpoint).map_err(error)? {
+        let Some(status) = engine.status.filter(|s| s.primary) else {
+            continue;
+        };
+        let endpoint = engine.endpoint;
+        let profile = key.clone();
+        probes.push(async move {
+            let hello = crate::EngineClient::profile_hello(endpoint.clone(), profile).await?;
+            let expected = if cfg!(debug_assertions) {
+                format!("engine-{}-d{}", status.version, hello.protocol)
+            } else {
+                format!("engine-{}", status.version)
+            };
+            if endpoint.name() != expected
+                || hello.engine_version.as_ref() != Some(&status.version)
+                || !(vvorkflow_protocol::FIRST_SESSION_PROTOCOL
+                    ..=vvorkflow_protocol::PROTOCOL_VERSION)
+                    .contains(&hello.protocol)
+            {
+                return None;
+            }
+            let path = hello.root.clone();
+            let actual = tokio::task::spawn_blocking(move || RealPath::resolve(path))
+                .await
+                .ok()?
+                .ok()?;
+            if &actual != root {
+                return None;
+            }
+            let state = super::settings(&endpoint, Action::Read).await.ok()?;
+            if !state.managed
+                || state.version.as_ref().is_some_and(|v| *v != status.version)
+                || !endpoint.is_running().ok()?
+                || !endpoint
+                    .read_status()
+                    .is_some_and(|s| s.primary && s.version == status.version)
+            {
+                return None;
+            }
+            Some((endpoint, hello, state))
+        });
+    }
+    timeout(Duration::from_secs(15), async {
+        let mut found = None;
+        while let Some(candidate) = probes.next().await {
+            if let Some(primary) = candidate
+                && found.replace(primary).is_some()
+            {
+                return Err("More than one engine reports ownership of this profile.".into());
+            }
+        }
+        found.ok_or_else(|| {
+            "No compatible primary engine manages this profile. Check the running release, \
+             projects root, configuration and runtime folders."
+                .into()
+        })
+    })
+    .await
+    .map_err(|_| "The local engines did not answer in time.")?
+}
+
 impl Profile {
     pub(super) fn new(endpoint: &Endpoint, root: &Path, settings: &Path) -> Self {
-        let mut hash = Sha256::new();
-        hash.update(root.as_os_str().as_encoded_bytes());
-        hash.update([0]);
-        hash.update(settings.as_os_str().as_encoded_bytes());
-        hash.update([u8::from(cfg!(debug_assertions))]);
-        let key = format!("{:x}", hash.finalize());
+        let key = profile_key(root, settings);
         // The profile name is public. Authenticate requests for new
         // privileges with a separate user-private key. Never send this key.
         let handover_key = endpoint
@@ -632,6 +708,7 @@ mod tests {
             certificate: Device::generate().unwrap().certificate().into(),
             address: Some(address.parse().unwrap()),
             permissions: Permissions([Permission::Read].into()),
+            name_route: None,
         }
     }
 

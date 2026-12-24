@@ -513,7 +513,7 @@ The same mailbox limits apply to messages from another engine.
 ## Remote engine
 
 The engine can run headless on a remote machine with [remote access](docs/architecture/peers.md#remote-access) enabled.\
-The app and the remote engine MUST use the same protocol version (currently 16).\
+The app and the remote engine MUST use the same protocol version.\
 When you update from protocol 11 or earlier, rebuild the remote engine from the same release as the app.
 
 On macOS, vvorkflow reads saved connection credentials from Keychain without opening a dialog at startup.\
@@ -528,6 +528,46 @@ Limit access to the intended devices and ports with firewall rules or [Tailscale
 On a home network, check the router's inbound rules, port forwards and IPv6 firewall.\
 [NAT alone does not guarantee isolation](https://www.rfc-editor.org/rfc/rfc4864.html#section-2.2).
 
+### Manage a headless engine on Linux
+
+Run the engine as the user who owns the projects.\
+Use the desktop settings path to let the engine manage connections.\
+Keep the same projects root, configuration folder and runtime folder in each shell.\
+Leave `VVORKFLOW_DIRECT_ADDR`, `VVORKFLOW_REMOTE_PORT` and `VVORKFLOW_TOKEN` unset.
+
+```sh
+config="${XDG_CONFIG_HOME:-$HOME/.config}/io.github.vulpes-facility.vvorkflow"
+vvorkflow-server --app-settings "$config/settings.json"
+```
+
+In another terminal on the same computer, run `vvorkflow-server remote status`.\
+The command finds the primary engine of this profile and shows its release, protocol, saved address and active listener.\
+If it cannot find a compatible primary, check the paths above and use the CLI from the same release.\
+The commands do not start an engine.
+
+1. Run `vvorkflow-server remote on` and select an address on your private network.\
+   To specify the address and port directly, use `vvorkflow-server remote on --address 100.64.0.2:7879` with your own IP address.
+2. Run `vvorkflow-server pair allow` and start pairing on the other device within two minutes.\
+   To start pairing from this computer instead, run `vvorkflow-server pair connect build-box wss://build-box:7879` with the name and address of the other computer.
+3. Compare all eight digits on both devices.\
+   Confirm the match and select the permissions on each device within 90 seconds.\
+   To specify the local permissions in advance, add `--grant files.read,terminal` to either pairing command.\
+   You MUST still confirm the code in an interactive terminal.\
+   Terminal access lets the other device run commands as your OS user.
+
+Use `vvorkflow-server devices list` to find the device ID.\
+Run `vvorkflow-server devices address ID build-box:7879` to change the address that this engine uses for the paired computer.\
+Specify a host name that resolves now or an IP address, followed by the port.\
+The certificate and permissions stay the same.\
+Use `vvorkflow-server devices grant ID files.read` to replace all its local permissions or `vvorkflow-server devices forget ID` to remove it.\
+The permission names are `files.read`, `files.write`, `terminal`, `mail` and `admin`.\
+Use `none` for a paired computer that needs no access to this computer.\
+A mobile client needs `files.read` and can also have `files.write` and `terminal`.
+
+Run `vvorkflow-server remote off` to disconnect peers and stop the listener.\
+The engine keeps the saved address and pairings.\
+Use the full program name for these commands. The `vv` command in agent terminals is for Pager.
+
 ### Pair two computers
 
 On both computers, open **Settings > Engine**.\
@@ -540,7 +580,9 @@ Select the engine name in the status bar to go directly to this category.
    Select **Custom address…** to enter a different port.
 2. On either computer, select **Allow pairing**.\
    The engine waits up to two minutes for a new device.\
-   On the other computer, select **Pair a device**, enter a name and the displayed address, such as `wss://100.64.0.2:7879`, and select **Pair**.
+   On the other computer, select **Pair a device**, enter a name and the displayed address, such as `wss://100.64.0.2:7879`, and select **Pair**.\
+   You can also enter a host name of the computer instead of its IP, such as `wss://build-box:7879` or a Tailscale MagicDNS name.\
+   The app finds the IP of the name again at each connection.
 3. Compare all eight digits on both computers.\
    If the codes differ or you did not start the request, select **Reject**.\
    On each computer, select what to share from that computer.\
@@ -557,6 +599,7 @@ Select the engine name in the status bar to go directly to this category.
 Older engines can show **Pager status unavailable**.
 
 Use **Manage permissions** to change what this computer shares.\
+Use **Change address** to give a paired device a host name or a new IP on this computer.\
 Use **Forget device** to remove the local pairing and revoke its access.\
 If the saved address is busy or unavailable, **Remote connections** stays on.\
 The engine retries automatically.\
@@ -592,7 +635,7 @@ Keep the configuration folder outside the projects root.
    From a source checkout, run `cargo run --locked -p vvorkflow-server -- device`.\
    This prints the public certificate, its SHA-256 fingerprint and the path to `trusted.json`.
 2. On the app computer, turn on **Remote connections** in **Settings > Engine** and select **Advanced > Device certificate**.\
-   Enter a name and an address such as `wss://100.64.0.2:7879`.\
+   Enter a name and an address such as `wss://build-box:7879`, `wss://100.64.0.2:7879` or `wss://[fd7a:115c:a1e0::1]:7879`.\
    Select **Show this computer’s certificate**.\
    Copy the public certificate from each computer to the other through a trusted channel.\
    Verify both values before accepting them.\
@@ -611,6 +654,7 @@ Keep the configuration folder outside the projects root.
    ```
 
 4. Start the engine with its own IP address and port.\
+   The engine listens on an IP address, never on a name.\
    Replace the example IP with an address on the selected interface.
 
    ```sh

@@ -24,7 +24,7 @@ pub(crate) const STANDALONE: &str = "standalone";
 #[derive(Clone, Default)]
 pub(crate) struct Scope {
     pub(crate) profile: Option<String>,
-    pub(crate) remote: bool,
+    pub(crate) require_profile: bool,
 }
 
 impl Scope {
@@ -33,7 +33,7 @@ impl Scope {
             Some(key) => self.profile.as_deref().unwrap_or(STANDALONE).as_bytes() == key,
             // Keep the previous local behavior for pre-handover releases.
             // Never extend a remote grant to an unidentified local engine.
-            None => !self.remote,
+            None => !self.require_profile,
         }
     }
 }
@@ -120,7 +120,7 @@ impl SessionRouter {
             shared.endpoint.clone(),
             Scope {
                 profile: shared.profile.as_ref().map(|p| p.key.clone()),
-                remote: false,
+                require_profile: false,
             },
             Arc::new(Notify::new()),
         ))

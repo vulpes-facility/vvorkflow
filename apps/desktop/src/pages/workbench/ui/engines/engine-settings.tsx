@@ -9,7 +9,7 @@ import {
 } from 'lucide-react'
 import { useContext, useRef, useState } from 'react'
 import { draftWarning, errorText } from '@/shared/lib'
-import { Button, DialogDescription, IconButton } from '@/shared/ui'
+import { Button, DialogDescription, IconButton, Input } from '@/shared/ui'
 import { CloseGuardContext } from '../../model/close-guard'
 import { AccessSettings } from './access-settings'
 import { EngineDialog } from './engine-dialog'
@@ -39,7 +39,7 @@ const questions = {
   },
 }
 
-type EngineAction = keyof typeof questions | 'permissions'
+type EngineAction = keyof typeof questions | 'permissions' | 'route'
 
 function mailStatus(mail: AccessState['mail'], address: string) {
   if (!mail) return 'Pager status unavailable'
@@ -80,6 +80,8 @@ export function EngineSettings({
     open: boolean
     action: EngineAction
     grants?: Permission[]
+    /** The address that the owner enters for a paired device. */
+    address?: string
     id: string | null
     name: string
   }>()
@@ -165,6 +167,16 @@ export function EngineSettings({
       })
       cache.setQueryData(['local-access'], next)
       return
+    } else if (action === 'route') {
+      if (!access || !device) return
+      const next = await access.change({
+        action: 'route',
+        id: device.id,
+        address: confirm.address ?? '',
+      })
+      cache.setQueryData(['local-access'], next)
+      await refresh()
+      return
     } else if (id !== null) {
       if (action === 'forget') {
         if (!access || !device) return
@@ -231,6 +243,13 @@ export function EngineSettings({
       forget: !selected && !!device && !!access,
       remove: !selected && engine.id !== null && !device,
       permissions: !!device && !!access && localState?.managed,
+      // Only the owner of this computer enters the address of a device
+      // that has a return route. Pairing never sends one.
+      route:
+        !!device?.address &&
+        !device.clientOnly &&
+        !!access &&
+        localState?.managed,
     }
   })
   // A refresh can take away the row or change which actions it offers.
@@ -239,7 +258,7 @@ export function EngineSettings({
   const available = !!(confirm && target?.[confirm.action] && !blocked)
   if (confirm?.open && !available) setConfirm({ ...confirm, open: false })
   const question =
-    confirm && confirm.action !== 'permissions'
+    confirm && confirm.action !== 'permissions' && confirm.action !== 'route'
       ? questions[confirm.action]
       : undefined
   const status = localState?.mail
@@ -340,6 +359,10 @@ export function EngineSettings({
                       action === 'permissions'
                         ? device?.permissions
                         : undefined,
+                    address:
+                      action === 'route'
+                        ? (device?.address ?? undefined)
+                        : undefined,
                     id: engine.id,
                     name: engine.name,
                   })
@@ -438,19 +461,34 @@ export function EngineSettings({
                         </div>
                       )}
                     </div>
-                    {engine.permissions && (
-                      <div>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          aria-haspopup="dialog"
-                          disabled={blocked}
-                          onClick={(event) =>
-                            ask(event.currentTarget, 'permissions')
-                          }
-                        >
-                          Manage permissions
-                        </Button>
+                    {(engine.permissions || engine.route) && (
+                      <div className="flex flex-wrap gap-1">
+                        {engine.permissions && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-haspopup="dialog"
+                            disabled={blocked}
+                            onClick={(event) =>
+                              ask(event.currentTarget, 'permissions')
+                            }
+                          >
+                            Manage permissions
+                          </Button>
+                        )}
+                        {engine.route && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-haspopup="dialog"
+                            disabled={blocked}
+                            onClick={(event) =>
+                              ask(event.currentTarget, 'route')
+                            }
+                          >
+                            Change address
+                          </Button>
+                        )}
                       </div>
                     )}
                   </li>
@@ -518,6 +556,7 @@ export function EngineSettings({
           open={confirm.open}
           disabled={
             counting ||
+            (confirm.action === 'route' && !confirm.address?.trim()) ||
             (confirm.grants &&
               (device?.clientOnly
                 ? !confirm.grants.includes('files.read')
@@ -526,9 +565,14 @@ export function EngineSettings({
           title={
             question
               ? `${question.title} ${confirm.name}?`
-              : `Manage permissions for ${confirm.name}`
+              : confirm.action === 'route'
+                ? `Change address of ${confirm.name}`
+                : `Manage permissions for ${confirm.name}`
           }
-          action={question?.action ?? 'Save permissions'}
+          action={
+            question?.action ??
+            (confirm.action === 'route' ? 'Save address' : 'Save permissions')
+          }
           destructive={
             confirm.action === 'forget' || confirm.action === 'remove'
           }
@@ -542,6 +586,27 @@ export function EngineSettings({
                 ? `${question.description} ${warning}`
                 : question.description}
             </DialogDescription>
+          ) : confirm.action === 'route' ? (
+            <>
+              <label className="grid min-w-0 gap-1 text-xs font-medium">
+                Address
+                <Input
+                  autoFocus
+                  value={confirm.address ?? ''}
+                  placeholder="build-box:7879"
+                  spellCheck={false}
+                  autoComplete="off"
+                  onChange={(event) =>
+                    setConfirm({ ...confirm, address: event.target.value })
+                  }
+                />
+              </label>
+              <DialogDescription className="text-xs">
+                Enter a host name or an IP address of the other computer, with
+                its port. This computer checks the certificate of the device on
+                each connection.
+              </DialogDescription>
+            </>
           ) : (
             confirm.grants &&
             device && (
