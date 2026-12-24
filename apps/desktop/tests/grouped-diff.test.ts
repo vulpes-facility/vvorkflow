@@ -148,6 +148,22 @@ describe('the grouped diff', () => {
     expect(work.left).toBeGreaterThanOrEqual(-5_000)
   })
 
+  it('splits a range at many anchors', () => {
+    // 150,000 lines that come once on each side, between two changed ends:
+    // one part between each two anchors.
+    const kept = Array.from(
+      { length: 150_000 },
+      (_, i) => i.toString(36) + '\n',
+    ).join('')
+    const [a, b] = [`old\n${kept}endA\n`, `new\n${kept}endB\n`]
+    for (const work of [undefined, { left: 1 }]) {
+      const changes = checked(a, b, work)
+      expect(
+        changes.every(({ toA, fromA }) => toA <= 4 || fromA >= 4 + kept.length),
+      ).toBe(true)
+    }
+  })
+
   it('takes a hunk over its bound as one change of whole lines', () => {
     const long = (mark: string) =>
       Array.from({ length: 200 }, () => mark.repeat(100) + '\n').join('')

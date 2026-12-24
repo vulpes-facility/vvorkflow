@@ -210,14 +210,17 @@ function lineHunks(a: Int32Array, b: Int32Array, work: LineWork): Range[] {
       work.left -= toA - fromA + toB - fromB
       const found = anchors(a, b, range)
       if (found.length) {
-        const parts: Range[] = []
-        let [lineA, lineB] = [fromA, fromB]
-        for (const [anchorA, anchorB] of found) {
-          parts.push([lineA, anchorA, lineB, anchorB])
-          ;[lineA, lineB] = [anchorA + 1, anchorB + 1]
+        // The parts between the anchors that are not empty, from the last
+        // one, with one push each:
+        // a spread of so many parts would pass the size of the call stack.
+        let [endA, endB] = [toA, toB]
+        for (let at = found.length - 1; at >= 0; at--) {
+          const [anchorA, anchorB] = found[at]!
+          if (anchorA + 1 < endA || anchorB + 1 < endB)
+            todo.push([anchorA + 1, endA, anchorB + 1, endB])
+          ;[endA, endB] = [anchorA, anchorB]
         }
-        parts.push([lineA, toA, lineB, toB])
-        todo.push(...parts.reverse())
+        if (fromA < endA || fromB < endB) todo.push([fromA, endA, fromB, endB])
         continue
       }
       const split = middle(a, b, range, work)
