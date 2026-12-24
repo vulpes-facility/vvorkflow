@@ -192,9 +192,9 @@ const categories = new Map([
 const generic: FileIcon = { icon: 'file', tone: 'plain' }
 
 /**
- * The extensions of a lowercase file name, the longest first: `a.test.ts`
- * has `test.ts` and `ts`. The leading dot of a dotfile does not start an
- * extension, so `.bashrc` has `bashrc`.
+ * The suffixes of a lowercase file name, the longest first: `a.test.ts`
+ * has `test.ts` and `ts`. The leading dot of a dotfile starts a suffix, so
+ * `.bashrc` has the suffix `bashrc`.
  */
 function suffixes(name: string): string[] {
   const parts = name.split('.')

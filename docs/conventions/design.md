@@ -338,7 +338,7 @@ These rules apply to each kind of tab in each group of the editor area: a file, 
    the longest known extension, such as `d.ts` or `test.ts` before `ts`;\
    the category of an extension;\
    and then the generic file icon.\
-   The leading dot of a dotfile does not start an extension, so `.bashrc` has the extension `bashrc`.\
+   The leading dot of a dotfile starts a suffix, so `.bashrc` has the suffix `bashrc`.\
    A lock file, such as `Cargo.lock` or `pnpm-lock.yaml`, shows the lock, and a Cargo manifest shows Rust.
 3. A language or a tool has the icon of the [Material Icon Theme](https://github.com/material-extensions/vscode-material-icon-theme), in one color.\
    `pnpm --filter @vvorkflow/desktop generate:file-icons` writes the outlines of the icons from the version of the package that `package.json` pins to `material-icons.gen.ts`, with the MIT license of the icons in its header and in `material-icon-theme.LICENSE` beside it.\
