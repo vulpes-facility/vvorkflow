@@ -823,6 +823,12 @@ test('Quick Open asks only for whole Korean syllables, and Back closes it while 
 // and files"): the matches of the files of its worktrees, read-only.
 const searchbox = (page: Page) =>
   page.getByRole('searchbox', { name: 'Text to find' })
+// The count of the search, in the screen of the search: the page also has
+// the live region of the connection, which stays.
+const searchStatus = (page: Page) =>
+  page
+    .locator('div:has(> form [aria-label="Text to find"])')
+    .getByRole('status')
 async function openSearch(page: Page) {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto(files)
@@ -839,7 +845,7 @@ test('Search finds a text page by page, opens a match at its line, and Back goes
   page,
 }) => {
   await openSearch(page)
-  const status = page.getByRole('status')
+  const status = searchStatus(page)
   // Typing does not search: a search of a large workspace takes the PC
   // seconds, so it starts on Enter.
   await searchbox(page).fill('RETRY_DELAY_MS')
@@ -899,7 +905,7 @@ test('Search takes the case, whole words and regular expressions, and Clear empt
   page,
 }) => {
   await openSearch(page)
-  const status = page.getByRole('status')
+  const status = searchStatus(page)
   const toggle = (name: string) => page.getByRole('button', { name })
   // A toggle runs the query again only after a search.
   await toggle('Match case').click()
@@ -960,7 +966,7 @@ test('Search takes the Korean text that the IME commits, on Enter', async ({
   await expect(searchbox(page)).toHaveValue('기다')
   expect(await page.evaluate(() => window.phoneLink!.textSearches)).toEqual([])
   await page.keyboard.press('Enter')
-  await expect(page.getByRole('status')).toHaveText('1 result in 1 file.')
+  await expect(searchStatus(page)).toHaveText('1 result in 1 file.')
   await expect(
     page.getByRole('button', { name: /^한국어-안내\.md, line 3\b/ }),
   ).toBeVisible()
@@ -1038,7 +1044,7 @@ test('the Search key in a composition searches the committed word once, and an I
   await page.waitForTimeout(300)
   expect(await searches()).toEqual([])
   await fire([['compositionend', '실행']])
-  await expect(page.getByRole('status')).toHaveText('1 result in 1 file.')
+  await expect(searchStatus(page)).toHaveText('1 result in 1 file.')
   await page.waitForTimeout(300)
   expect(await searches()).toEqual(['실행'])
 
@@ -1067,7 +1073,7 @@ test('a new search and Back stop the search on the PC while its page waits', asy
   const results = page.getByRole('list', { name: 'Results' })
   // The first page shows while the next one waits.
   await expect(results.getByRole('button')).toHaveCount(1)
-  await expect(page.getByRole('status')).toHaveText('Searching…')
+  await expect(searchStatus(page)).toHaveText('Searching…')
   const cancels = () => page.evaluate(() => window.phoneLink!.cancels)
   expect(await cancels()).toEqual([])
   await searchFor(page, 'MAX_ATTEMPTS')
