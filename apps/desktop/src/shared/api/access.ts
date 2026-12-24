@@ -60,6 +60,44 @@ export interface DeviceAccess {
   decide: (id: string, permissions: Permission[] | null) => Promise<void>
 }
 
+const shareStatus = z.enum(['shared', 'hidden', 'notShared'])
+const sharingState = z.object({
+  problem: z.string().nullable(),
+  workspaces: z.array(
+    z.object({
+      key: z.string(),
+      name: z.string(),
+      file: z.string().nullish(),
+      status: shareStatus,
+    }),
+  ),
+})
+/** What the other devices see of a recent workspace of the local engine. */
+export type ShareStatus = z.infer<typeof shareStatus>
+export type SharingState = z.infer<typeof sharingState>
+export type SharingAction =
+  | { action: 'readSharing' }
+  | { action: 'hideWorkspace'; key: string }
+  | { action: 'showWorkspace'; key: string }
+  | { action: 'shareWorkspace'; key: string }
+  | { action: 'resetHidden' }
+
+/**
+ * What the local engine shares with the other devices
+ * (docs/architecture/peers.md, "Shared workspaces"). Each window hears of a
+ * change.
+ */
+export interface LocalSharing {
+  subscribe?: (changed: () => void) => () => void
+  change: (action: SharingAction) => Promise<SharingState>
+}
+
+export const localSharing: LocalSharing = {
+  subscribe: (changed) => onWindowEvent('sharing-changed', () => changed()),
+  change: async (action) =>
+    sharingState.parse(await invoke('local_sharing', { action })),
+}
+
 export const deviceAccess: DeviceAccess = {
   subscribe: (changed) => onWindowEvent('peers-changed', () => changed()),
   change: async (action) =>

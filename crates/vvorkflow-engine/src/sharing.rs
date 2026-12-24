@@ -36,6 +36,42 @@ pub(crate) type Held<'a> = RwLockWriteGuard<'a, ()>;
 /// error hides each workspace, also each one in the projects root.
 pub trait HiddenWorkspaces: Send + Sync {
     fn hidden(&self) -> Result<BTreeSet<String>, String>;
+    /// Hides the workspace `key`, or shows it again: a show takes out each
+    /// spelling of the key that hides it.
+    fn set_hidden(&self, key: &str, hidden: bool) -> Result<(), String>;
+    /// Replaces a list that cannot be read with an empty one, as the owner
+    /// confirmed on this computer.
+    fn reset(&self) -> Result<(), String>;
+}
+
+/// What the other devices see of a recent workspace.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SharingStatus {
+    /// They can name it, and reach its projects.
+    Shared,
+    /// The owner hid it.
+    Hidden,
+    /// They cannot name it, or cannot reach its projects outside the
+    /// projects root, until the owner shares it.
+    NotShared,
+}
+
+/// A recent workspace, with what the other devices see of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SharingEntry {
+    pub key: String,
+    pub name: String,
+    pub file: Option<String>,
+    pub status: SharingStatus,
+}
+
+/// The recent workspaces with what the other devices see of each one, and
+/// the problem of the list of the hidden workspaces, when it cannot be read:
+/// each workspace is then hidden.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SharingList {
+    pub problem: Option<String>,
+    pub workspaces: Vec<SharingEntry>,
 }
 
 /// A borrowed handle of an open entry.
@@ -59,9 +95,20 @@ pub trait Volumes: Send + Sync {
 /// No hidden workspace, until the engine process gives its list.
 struct NoneHidden;
 
+/// The answer of an engine with no list of hidden workspaces.
+const NO_LIST: &str = "This engine keeps no list of hidden workspaces.";
+
 impl HiddenWorkspaces for NoneHidden {
     fn hidden(&self) -> Result<BTreeSet<String>, String> {
         Ok(BTreeSet::new())
+    }
+
+    fn set_hidden(&self, _key: &str, _hidden: bool) -> Result<(), String> {
+        Err(NO_LIST.to_owned())
+    }
+
+    fn reset(&self) -> Result<(), String> {
+        Err(NO_LIST.to_owned())
     }
 }
 
@@ -121,10 +168,17 @@ fn same_key(a: &Path, b: &Path) -> bool {
 
 /// Whether the hidden `keys` hold `key` by [`same_key`]: the one comparison
 /// of the hidden workspaces, for each request and for each policy.
-fn holds_key(keys: &BTreeSet<String>, key: &Path) -> bool {
+pub(crate) fn holds_key(keys: &BTreeSet<String>, key: &Path) -> bool {
     let key = plain(key);
     keys.iter()
         .any(|known| same_key(&key, &plain(Path::new(known))))
+}
+
+/// Whether two keys name the same workspace for the list of the hidden
+/// workspaces: in any letter case, and with or without the verbatim prefix
+/// of Windows.
+pub fn same_workspace_key(a: &str, b: &str) -> bool {
+    same_key(&plain(Path::new(a)), &plain(Path::new(b)))
 }
 
 impl Policy {
@@ -146,6 +200,11 @@ impl Policy {
 
     fn shared(&self, key: &str) -> Option<&Approval> {
         self.shared.iter().find(|approval| approval.key == key)
+    }
+
+    /// Whether the workspace `key` has an approval that holds.
+    pub(crate) fn approves(&self, key: &str) -> bool {
+        self.shared(key).is_some()
     }
 
     /// The shared project that `path` is in, the deepest first, with the
@@ -399,6 +458,27 @@ impl Engine {
     /// The policy now.
     pub(crate) fn sharing_policy(&self) -> Arc<Policy> {
         read(&self.sharing.policy)
+    }
+
+    /// The list of the hidden workspaces as it is now.
+    pub(crate) fn hidden_now(&self) -> Result<BTreeSet<String>, String> {
+        read(&self.sharing.hidden).hidden()
+    }
+
+    /// Changes the list of the hidden workspaces with `change`, as the owner
+    /// asked on this computer, and makes the policy again, both under the
+    /// lock of the changes: a hide is a contraction, which ends the remote
+    /// connections, and no remote write lands after it.
+    pub fn change_hidden(
+        &self,
+        change: impl FnOnce(&dyn HiddenWorkspaces) -> Result<(), String>,
+    ) -> Result<(), EngineError> {
+        let held = self.changes_unchecked();
+        let hidden = read(&self.sharing.hidden);
+        let changed = change(hidden.as_ref());
+        // Also after a failure, which may have changed the file.
+        self.publish_sharing(held);
+        changed.map_err(|message| error(ErrorCode::FailedPrecondition, message))
     }
 
     /// The admission of a remote request now, which makes a stale policy
@@ -887,9 +967,109 @@ mod volume {
     }
 }
 
-/// The rules of macOS and Linux come with their own change: until then each
-/// volume counts as local.
-#[cfg(not(windows))]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod volume {
+    use super::{Handle, RealPath};
+    use rustix::fs::{StatFs, fstatfs, statfs};
+
+    pub(super) fn local(path: &RealPath) -> bool {
+        statfs(path.as_path()).is_ok_and(local_volume)
+    }
+
+    // Use the entry the request actually opened, even after a rename or
+    // a mount over its path.
+    pub(super) fn local_handle(handle: Handle<'_>) -> bool {
+        fstatfs(handle).is_ok_and(local_volume)
+    }
+
+    fn local_volume(fs: StatFs) -> bool {
+        #[cfg(target_os = "macos")]
+        let local = local_flags(fs.f_flags);
+        #[cfg(target_os = "linux")]
+        let local = local_type(fs.f_type as u32);
+        local
+    }
+
+    #[cfg(target_os = "macos")]
+    fn local_flags(flags: u32) -> bool {
+        flags & libc::MNT_LOCAL as u32 != 0
+    }
+
+    #[cfg(target_os = "linux")]
+    fn local_type(kind: u32) -> bool {
+        // linux/magic.h. The low word also covers signed CIFS and SMB2
+        // values. FUSE has one type for local and remote implementations.
+        const NFS: u32 = 0x6969;
+        const CIFS: u32 = 0xff53_4d42;
+        const SMB: u32 = 0x517b;
+        const SMB2: u32 = 0xfe53_4d42;
+        const V9FS: u32 = 0x0102_1997;
+        const CEPH: u32 = 0x00c3_6400;
+        const AFS: u32 = 0x5346_414f;
+        const KAFS: u32 = 0x6b41_4653;
+        !matches!(kind, NFS | CIFS | SMB | SMB2 | V9FS | CEPH | AFS | KAFS)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::os::fd::AsFd;
+
+        #[test]
+        fn a_missing_path_fails_but_the_open_entry_keeps_its_volume() {
+            let base = tempfile::tempdir().unwrap();
+            let dir = std::fs::File::open(base.path()).unwrap();
+            assert!(local(&RealPath::resolve(base.path()).unwrap()));
+            assert!(local_handle(dir.as_fd()));
+            let file = tempfile::NamedTempFile::new_in(base.path()).unwrap();
+            let path = RealPath::resolve(file.path()).unwrap();
+            assert!(local(&path));
+            let file = file.into_file();
+            assert!(!local(&path));
+            assert!(local_handle(file.as_fd()));
+        }
+
+        #[cfg(target_os = "macos")]
+        #[test]
+        fn only_the_local_mount_flag_allows_sharing() {
+            for flags in [0, libc::MNT_RDONLY as u32, libc::MNT_NOSUID as u32] {
+                assert!(!local_flags(flags));
+                assert!(local_flags(flags | libc::MNT_LOCAL as u32));
+            }
+        }
+
+        #[cfg(target_os = "linux")]
+        #[test]
+        fn network_types_are_refused_and_fuse_is_allowed() {
+            for kind in [
+                0x6969_u32,
+                0xff53_4d42,
+                0x517b,
+                0xfe53_4d42,
+                0x0102_1997,
+                0x00c3_6400,
+                0x5346_414f,
+                0x6b41_4653,
+            ] {
+                assert!(!local_type(kind), "{kind:#x}");
+            }
+            // ext4, XFS, btrfs, overlay, tmpfs, FUSE and an unknown type.
+            for kind in [
+                0xef53,
+                0x5846_5342,
+                0x9123_683e,
+                0x794c_7630,
+                0x0102_1994,
+                0x6573_5546,
+                0xffff_ffff,
+            ] {
+                assert!(local_type(kind), "{kind:#x}");
+            }
+        }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 mod volume {
     use super::Handle;
     use crate::RealPath;

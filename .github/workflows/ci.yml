@@ -27,6 +27,7 @@ jobs:
       mode: ${{ steps.select.outputs.mode }}
       specs: ${{ steps.select.outputs.specs }}
       android: ${{ steps.select.outputs.android }}
+      engine: ${{ steps.select.outputs.engine }}
     runs-on: ubuntu-24.04
     steps:
       - name: Keep feature work on develop
@@ -63,6 +64,24 @@ jobs:
       - name: Test tree ${{ steps.select.outputs.tree }}
         if: steps.select.outputs.mode == 'full'
         run: echo "Full verification selected."
+
+  engine:
+    needs: plan
+    if: needs.plan.outputs.engine == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Exercise the release label without a release or signing key
+        run: echo "VVORKFLOW_RELEASE_TAG=v$(jq -er .version apps/desktop/src-tauri/tauri.conf.json)" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/engine
+      - run: python3 -B -m unittest discover -s .github/scripts -p 'test_engine_packages.py'
 
   checks:
     needs: plan

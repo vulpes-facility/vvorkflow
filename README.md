@@ -530,6 +530,30 @@ On a home network, check the router's inbound rules, port forwards and IPv6 fire
 
 ### Manage a headless engine on Linux
 
+The [release](https://github.com/vulpes-facility/vvorkflow/releases/latest) can include a standalone server for x64 or ARM64 Linux.\
+Use the server from the same release as the desktop app.
+Set `version` to its release number without the `v`.
+Check the [engine signatures](docs/conventions/release.md#linux-engine-packages) before installation.
+
+- For a user installation, extract `vvorkflow-server_<version>_linux-x64.tar.gz` or `vvorkflow-server_<version>_linux-arm64.tar.gz` in an empty folder.
+  Use its `vvorkflow-server` in the [service steps](#run-the-engine-as-a-user-service) below.
+- For Debian, download both `vvorkflow-server-<version>_<version>_<arch>.deb` and `vvorkflow-server_<version>_<arch>.deb`.
+  Use `amd64` or `arm64`.
+  In the folder of the two files, install both explicitly.
+
+```sh
+arch=$(dpkg --print-architecture)
+sudo apt install "./vvorkflow-server-${version}_${version}_$arch.deb" "./vvorkflow-server_${version}_$arch.deb"
+sudo apt-mark manual "vvorkflow-server-$version"
+```
+
+The metapackage depends on the exact versioned package.
+Keep each earlier package marked as manually installed until its last terminal ends and its unit exits.
+Only then can you remove that earlier package.\
+The packages leave the service stopped on first installation.
+Use the full path `/usr/lib/vvorkflow/<version>/vvorkflow-server` for the commands below.
+The desktop package keeps its own server.
+
 Run the engine as the user who owns the projects.\
 Use the desktop settings path to let the engine manage connections.\
 Keep the same projects root, configuration folder and runtime folder in each shell.\
@@ -567,6 +591,78 @@ A mobile client needs `files.read` and can also have `files.write` and `terminal
 Run `vvorkflow-server remote off` to disconnect peers and stop the listener.\
 The engine keeps the saved address and pairings.\
 Use the full program name for these commands. The `vv` command in agent terminals is for Pager.
+
+#### Manage workspace visibility from the terminal
+
+Run `vvorkflow-server workspaces` with the same login account and projects root as the running engine.
+Each row gives the [sharing status](#shared-workspaces) (**Shared**, **Hidden** or **Not shared**), name and workspace key.
+Use the full key from the last column as one argument.
+For example, set `key` to that value and run the command for the change you want.
+
+- `vvorkflow-server workspaces hide "$key"` hides the workspace from other devices and ends their current connections.
+- `vvorkflow-server workspaces show "$key"` removes the workspace from the hidden list.
+  Its sharing status depends on its location and previous approval.
+- `vvorkflow-server workspaces share "$key"` approves the current projects of a recent workspace.
+  If the workspace is hidden, use `show` to remove the hide.
+
+If the hidden list is missing after initialization or cannot be read, the engine hides all workspaces and reports the problem.
+Use `vvorkflow-server workspaces reset` only to replace an unreadable list with an empty one.
+Previously hidden workspaces can become visible again.
+Confirm in a terminal or use `workspaces reset --yes` to confirm without a prompt.
+A readable list stays intact.
+
+#### Run the engine as a user service
+
+To keep the engine running without a desktop or a remote connection, use the [Linux service](docs/architecture/engine.md#linux-user-service).\
+Close the foreground engine of this release first.\
+Use your login account and the same `VVORKFLOW_ROOT`, home, configuration and runtime folders as the service.\
+For a local installation, put the server in the folder of its release.\
+Set `version` to the release number of your binary.
+
+```sh
+server="$HOME/.local/lib/vvorkflow/$version/vvorkflow-server"
+install -D -m 755 ./vvorkflow-server "$server"
+"$server" service install
+"$server" service status
+```
+
+For a package installation, use `/usr/lib/vvorkflow/<version>/vvorkflow-server` as the server path.\
+Run the commands once for each new release.
+Keep the earlier binary while its unit has sessions.\
+The service uses the saved listener settings.
+To allow the first connection, use `remote on` and pair the device as above.
+
+Check **Linger** in the status report.
+If it is off, run `loginctl enable-linger` to start the user manager at boot and keep it after logout.
+If the system refuses, ask an administrator to enable it for your account.
+If the status is unknown, check your login session and user bus.\
+For logs, use `journalctl --user -u "vvorkflow-engine@$version.service"`.
+
+To remove automatic startup and stop this instance, close its terminals and run `"$server" service uninstall`.
+The command keeps the binary, shared unit template, settings, projects and paired devices.
+
+#### Update the Linux user service
+
+Use the installed server path and the same login account and projects root as the service.
+
+```sh
+"$server" update check
+"$server" update apply
+```
+
+The first command checks the signed release and compares its protocol range with each running engine.
+It does not change the installation.
+The engine never checks for updates in the background.\
+The second command installs the release and switches the service after its readiness checks.
+Live terminals stay on the earlier engine until they end.
+Keep its files in place.
+
+For Debian, the second command first saves both verified packages and prints the installation commands.
+Review and run those commands, then repeat `"$server" update apply` as your login user.
+The updater never runs `sudo`.\
+If an update stops, check the service status and journal.
+Repeat `update apply` with the same account, projects root and installation format to resume the signed release.
+After the switch, set `server` to the new versioned path and use the matching desktop release.
 
 ### Pair two computers
 
@@ -620,7 +716,19 @@ A workspace in the projects root is always visible, but its projects outside the
 The workspace that the app reopens at its start is not shared by that reopen.\
 A workspace stops being shared when you forget it, when it leaves the recent workspaces, or when another program changes its file.\
 Open it again to share it again.\
-On Windows, a workspace on a network drive is never shared, and a device never reaches a folder on a network drive, also one mounted in a shared folder.
+**Settings** > **Engine** > **Shared workspaces** lists each recent workspace of this computer as **Shared**, **Hidden** or **Not shared**, with **Hide**, **Show** or **Share**, and the menu of a workspace in the Workspaces view has the same action.\
+A hidden workspace is hidden from each other device, also in the projects root, and a hide ends their connections at once.\
+Each projects root keeps its own list of hidden workspaces.
+Only the engine that handles new connections changes it: when a newer engine took over, use the app of that engine.
+
+The engine checks the volume of a shared workspace and each entry that a remote device opens, including mounts inside a shared folder.
+If the check fails, the engine refuses access.
+Local access is unchanged.
+
+- Windows and macOS refuse network volumes.
+- Linux refuses NFS, CIFS, SMB, SMB2, 9p (including Windows drives in WSL), Ceph and AFS.
+  Linux reports the same file system type for local and remote FUSE mounts.
+  The engine allows FUSE, so keep mounts such as SSHFS and rclone outside shared folders.
 
 Keep your home folder, configuration folders and the folders of the engine state out of the workspaces that you share.\
 A device with file access can read each file in a shared project, and a device with write access can change it.

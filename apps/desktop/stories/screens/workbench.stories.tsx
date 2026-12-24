@@ -23,6 +23,7 @@ import {
   sampleEngines,
   sampleEngineList,
 } from '../../fixtures/engines'
+import { sampleSharing } from '../../fixtures/access'
 import { sampleAgentActions } from '../../fixtures/agent-actions'
 import { sampleUsage } from '../../fixtures/agent-usage'
 import { launchesOn, sampleLaunches } from '../../fixtures/agent-launches'
@@ -302,6 +303,36 @@ export const Engines: Story = {
 export const EnginesLight: Story = {
   render: Engines.render,
   globals: { colorScheme: 'light' },
+}
+
+/**
+ * Engine settings with the shared workspaces of the local engine: shared,
+ * hidden and not shared ones, each with the action that changes it.
+ */
+export const EnginesSharing: Story = {
+  ...Engines,
+  args: { engines: { ...sampleEngines(), sharing: sampleSharing() } },
+}
+export const EnginesSharingLight: Story = {
+  ...EnginesSharing,
+  globals: { colorScheme: 'light' },
+}
+export const EnginesSharingReflow320: Story = { ...EnginesSharing }
+
+/**
+ * A list of hidden workspaces that cannot be read: each workspace is
+ * hidden, and the owner can reset the list.
+ */
+export const EnginesSharingProblem: Story = {
+  ...Engines,
+  args: {
+    engines: {
+      ...sampleEngines(),
+      sharing: sampleSharing(
+        'The list of the hidden workspaces cannot be read, so each workspace is hidden. Reset the list to show them again.',
+      ),
+    },
+  },
 }
 
 /** The screen tests open each dialog from Engine settings. The engine to

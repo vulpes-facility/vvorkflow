@@ -111,6 +111,8 @@ pub(crate) struct Shared {
     /// clients, which ends each remote connection (`sharing.rs` of the
     /// engine).
     pub(crate) contracted: Arc<tokio::sync::watch::Sender<u64>>,
+    /// The live remote connections, which a hide waits for.
+    pub(crate) remotes: Arc<crate::sharing::Remotes>,
     /// The blocking threads of all clients.
     pub(crate) workers: Arc<Semaphore>,
     pub(crate) places: Places,
@@ -495,7 +497,13 @@ where
         return;
     }
     if access {
-        crate::access::serve(socket, &shared.access, &shared.mail).await;
+        crate::access::serve(
+            socket,
+            &shared.access,
+            &shared.mail,
+            (&shared.engine, &shared.remotes),
+        )
+        .await;
         return;
     }
     if mailbox {
@@ -512,13 +520,18 @@ where
     // The subscription comes before the admission, so that each contraction
     // after the admission ends the connection.
     let mut contracted = shared.contracted.subscribe();
-    let admission = match origin {
-        Origin::Local => None,
+    let client = NEXT_CLIENT.fetch_add(1, Ordering::Relaxed);
+    // A hide waits until this connection is gone: the admission and the
+    // registration are one step, and the registration stays until the
+    // writer stopped and the socket closed.
+    let (admission, registration) = match origin {
+        Origin::Local => (None, None),
         _ => {
-            let engine = Arc::clone(&shared.engine);
-            tokio::task::spawn_blocking(move || engine.admission())
-                .await
-                .ok()
+            let (engine, remotes) = (Arc::clone(&shared.engine), Arc::clone(&shared.remotes));
+            match tokio::task::spawn_blocking(move || remotes.admit(&engine, client)).await {
+                Ok((admission, registration)) => (Some(admission), Some(registration)),
+                Err(_) => (None, None),
+            }
         }
     };
     let (send, outbox) = mpsc::channel::<Message>(64);
@@ -535,7 +548,7 @@ where
     });
     let attached = Arc::new(Attached {
         router,
-        client: NEXT_CLIENT.fetch_add(1, Ordering::Relaxed),
+        client,
         remote: match &origin {
             Origin::Local => None,
             Origin::Remote(_) => Some([0; 32]),
@@ -563,13 +576,13 @@ where
     if remote && admission.is_none() {
         contracted.mark_changed();
     }
-    let writer_ended = tokio::select! {
+    let writer_state = tokio::select! {
         biased;
-        () = origin.revoked() => { writer.abort(); true },
-        Ok(()) = contracted.changed(), if remote => { writer.abort(); true },
-        () = read(&mut source, &send, &mut requests, &greeted, &stopping, &shared, &attached) => false,
-        () = hello_expires(&greeted, deadline) => false,
-        _ = &mut writer => true,
+        () = origin.revoked() => { writer.abort(); Writer::Aborted },
+        Ok(()) = contracted.changed(), if remote => { writer.abort(); Writer::Aborted },
+        () = read(&mut source, &send, &mut requests, &greeted, &stopping, &shared, &attached) => Writer::Running,
+        () = hello_expires(&greeted, deadline) => Writer::Running,
+        _ = &mut writer => Writer::Stopped,
     };
     // The requests that wait or run end with the connection. A request on a
     // blocking thread finishes there, and keeps its worker until it ends.
@@ -584,12 +597,40 @@ where
         attached.loose.close();
     });
     drop(send);
-    if !writer_ended && tokio::time::timeout(CLOSE_TIME, &mut writer).await.is_err() {
-        writer.abort();
-    }
+    stop_writer(writer, writer_state).await;
+    // The socket closes before the registration goes.
+    drop(source);
+    drop(registration);
     if stopping.load(Ordering::Acquire) {
         shared.stop.finish();
     }
+}
+
+/// The writer of a connection when its reads end.
+enum Writer {
+    /// It sends what is left, for [`CLOSE_TIME`] at most.
+    Running,
+    /// It stops at its next await, and sends nothing more: the device lost
+    /// its access.
+    Aborted,
+    /// It already stopped.
+    Stopped,
+}
+
+/// Returns when the writer stopped and dropped its half of the socket. An
+/// aborted task stops at its next await, so the wait for it is short.
+async fn stop_writer(mut writer: tokio::task::JoinHandle<()>, state: Writer) {
+    match state {
+        Writer::Stopped => return,
+        Writer::Running => {
+            if tokio::time::timeout(CLOSE_TIME, &mut writer).await.is_ok() {
+                return;
+            }
+        }
+        Writer::Aborted => {}
+    }
+    writer.abort();
+    let _ = writer.await;
 }
 
 /// Reads the requests of the client until the connection ends. Sets
@@ -1547,9 +1588,46 @@ fn refusal(code: ErrorCode, message: String) -> EngineError {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Barrier};
 
-    use super::Lifetime;
+    use super::{Lifetime, Writer, stop_writer};
+
+    /// The half of a socket in a writer: it tells when it drops.
+    struct Half(Arc<AtomicBool>);
+
+    impl Drop for Half {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Release);
+        }
+    }
+
+    /// A writer that never ends, with its half of the socket.
+    fn stuck() -> (tokio::task::JoinHandle<()>, Arc<AtomicBool>) {
+        let dropped = Arc::new(AtomicBool::new(false));
+        let half = Half(Arc::clone(&dropped));
+        let writer = tokio::spawn(async move {
+            let _half = half;
+            std::future::pending::<()>().await;
+        });
+        (writer, dropped)
+    }
+
+    /// The end of a connection waits until its writer dropped the socket,
+    /// also after an abort, so the registration of the connection goes
+    /// only after it.
+    #[tokio::test(start_paused = true)]
+    async fn the_writer_drops_its_socket_before_the_end_of_its_connection() {
+        let (writer, dropped) = stuck();
+        tokio::task::yield_now().await;
+        writer.abort();
+        stop_writer(writer, Writer::Aborted).await;
+        assert!(dropped.load(Ordering::Acquire));
+        let (writer, dropped) = stuck();
+        tokio::task::yield_now().await;
+        stop_writer(writer, Writer::Running).await;
+        assert!(dropped.load(Ordering::Acquire));
+    }
 
     /// A watch that a worker registers while the connection ends either
     /// lands before the cleanup, which then removes it, or never runs.

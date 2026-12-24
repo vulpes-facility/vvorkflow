@@ -287,6 +287,7 @@ export function SettingsPanel({ api }: IDockviewPanelProps) {
     )
   return (
     <SettingsView
+      panel={api.id}
       platform={props.platform}
       source={props.settings}
       request={actions.settingsRequest}

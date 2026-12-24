@@ -100,13 +100,63 @@ pub async fn serve_configured(
     engine: Arc<Engine>,
     limits: Limits,
     remote: Option<RemoteListener>,
-    mut direct: Option<DirectListener>,
+    direct: Option<DirectListener>,
     settings: Option<std::path::PathBuf>,
 ) -> Result<(), String> {
     endpoint.prepare()?;
     // The lock stays held until this function returns, after the listener
     // removes the socket.
     let _lock = take_lock(endpoint).await?;
+    run_host(endpoint, engine, limits, remote, direct, settings, false).await
+}
+
+/// A service holds the endpoint lock through local shutdown. Dropping the
+/// host future closes the listeners and the pending pairing even during a
+/// handover or a request to the access manager.
+#[cfg(target_os = "linux")]
+pub async fn serve_service(
+    endpoint: &Endpoint,
+    engine: Arc<Engine>,
+    limits: Limits,
+    settings: PathBuf,
+) -> Result<(), String> {
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut term = signal(SignalKind::terminate()).map_err(|e| e.to_string())?;
+    endpoint.prepare()?;
+    let _lock = take_lock(endpoint).await?;
+    let sessions = Arc::clone(engine.sessions());
+    let deadline = tokio::select! {
+        biased;
+        _ = term.recv() => std::time::Instant::now() + vvorkflow_engine::session::KILL_TIME,
+        result = run_host(endpoint, engine, limits, None, None, Some(settings), true) => return result,
+    };
+    // Connection workers can still occupy the entire blocking pool.
+    let (done, ended) = tokio::sync::oneshot::channel();
+    std::thread::Builder::new()
+        .name("end-sessions".into())
+        .spawn(move || {
+            sessions.end_all_until(deadline);
+            let _ = done.send(());
+        })
+        .map_err(|e| e.to_string())?;
+    ended.await.map_err(|e| e.to_string())
+}
+
+/// The service launcher distinguishes an occupied endpoint from a crash.
+#[cfg(target_os = "linux")]
+pub fn endpoint_busy(message: &str) -> bool {
+    message.starts_with(crate::endpoint::BUSY)
+}
+
+async fn run_host(
+    endpoint: &Endpoint,
+    engine: Arc<Engine>,
+    limits: Limits,
+    remote: Option<RemoteListener>,
+    mut direct: Option<DirectListener>,
+    settings: Option<PathBuf>,
+    keep_running: bool,
+) -> Result<(), String> {
     // The status file goes before the lock, when this function returns. A
     // status that a crashed engine left goes at once.
     let mut status = crate::local_engines::StatusFile::new(endpoint).map_err(|error| {
@@ -212,6 +262,9 @@ pub async fn serve_configured(
             }
         });
     }
+    // A hide on the primary engine reaches the connections that this
+    // engine keeps after a handover.
+    let _hidden = crate::hidden::watch(&engine);
     // The private files of the agent tools are beside `listener.json`, so an
     // isolated endpoint keeps its own copy.
     let beside = |name: &str| settings.as_ref().map(|path| path.with_file_name(name));
@@ -239,6 +292,7 @@ pub async fn serve_configured(
         ),
         engine,
         contracted,
+        remotes: Arc::default(),
         workers: Arc::new(Semaphore::new(limits.workers)),
         places: connection::Places::new(&limits),
         hello: limits.hello,
@@ -266,7 +320,7 @@ pub async fn serve_configured(
         });
         let alone = *count.borrow_and_update() == 0;
         let draining = manager.secondary() && !manager.pending();
-        let idle = (alone || draining)
+        let idle = (draining || (alone && !keep_running))
             && remote.is_none()
             && direct.is_none()
             && !manager.pending()
@@ -340,17 +394,27 @@ async fn refresh_sharing(engine: &Arc<Engine>) {
     let _ = tokio::task::spawn_blocking(move || engine.refresh_sharing()).await;
 }
 
+/// A child between fork and exec can hold a copy of the descriptor.
+/// Unlock when the host stops, even if that copy is still open.
+struct EndpointLock(std::fs::File);
+
+impl Drop for EndpointLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 /// Takes the lock of the endpoint, as [`Endpoint::lock`] does. A reader
 /// that probes the lock ([`Endpoint::is_running`]) holds it for a moment, so
 /// a busy lock gets a few short waits before the engine gives up.
-async fn take_lock(endpoint: &Endpoint) -> Result<std::fs::File, String> {
+async fn take_lock(endpoint: &Endpoint) -> Result<EndpointLock, String> {
     for _ in 0..4 {
         if let Some(lock) = endpoint.try_take()? {
-            return Ok(lock);
+            return Ok(EndpointLock(lock));
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    endpoint.lock()
+    endpoint.lock().map(EndpointLock)
 }
 
 /// Read the latest saved choice only on transition to idle. A new
@@ -596,9 +660,23 @@ fn workspace_cli(endpoint: &Endpoint) -> std::io::Result<Option<tempfile::TempDi
 
 #[cfg(all(test, unix))]
 mod tests {
-    use super::publish_mail_cli;
+    use super::{Endpoint, publish_mail_cli, take_lock};
     use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
+
+    #[tokio::test]
+    async fn an_inherited_descriptor_does_not_keep_the_endpoint_locked() {
+        let base = tempfile::tempdir().unwrap();
+        let endpoint = Endpoint::in_folder(base.path().canonicalize().unwrap().join("run"));
+        endpoint.prepare().unwrap();
+        let lock = take_lock(&endpoint).await.unwrap();
+        let inherited = lock.0.try_clone().unwrap();
+        assert!(endpoint.is_running().unwrap());
+        drop(lock);
+        assert!(!endpoint.is_running().unwrap());
+        let _next = endpoint.lock().unwrap();
+        drop(inherited);
+    }
 
     fn mode(path: &Path) -> u32 {
         std::fs::symlink_metadata(path)

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier};
 
-use vvorkflow_engine::{Engine, Handle, HiddenWorkspaces, RealPath, Volumes};
+use vvorkflow_engine::{Engine, Handle, HiddenWorkspaces, RealPath, SharingStatus, Volumes};
 use vvorkflow_protocol::{
     CreateProject, DeleteEntry, EngineError, ErrorCode, ForgetWorkspace, ListDirectory,
     ListRecentWorkspaces, OpenFolder, OpenWorkspace, ReadFile, RenameEntry, Request, Response,
@@ -269,6 +269,39 @@ struct Hidden(Result<BTreeSet<String>, String>);
 impl HiddenWorkspaces for Hidden {
     fn hidden(&self) -> Result<BTreeSet<String>, String> {
         self.0.clone()
+    }
+
+    fn set_hidden(&self, _key: &str, _hidden: bool) -> Result<(), String> {
+        Err("A fixed list.".to_owned())
+    }
+
+    fn reset(&self) -> Result<(), String> {
+        Err("A fixed list.".to_owned())
+    }
+}
+
+/// A list of hidden workspaces in memory, which the owner changes.
+#[derive(Default)]
+struct Memory(std::sync::Mutex<BTreeSet<String>>);
+
+impl HiddenWorkspaces for Memory {
+    fn hidden(&self) -> Result<BTreeSet<String>, String> {
+        Ok(self.0.lock().unwrap().clone())
+    }
+
+    fn set_hidden(&self, key: &str, hidden: bool) -> Result<(), String> {
+        let mut keys = self.0.lock().unwrap();
+        if hidden {
+            keys.insert(key.to_owned());
+        } else {
+            keys.remove(key);
+        }
+        Ok(())
+    }
+
+    fn reset(&self) -> Result<(), String> {
+        self.0.lock().unwrap().clear();
+        Ok(())
     }
 }
 
@@ -775,4 +808,95 @@ fn a_remote_text_out_of_the_reach_is_refused_also_through_a_link_into_it() {
     assert!(seen.projects.is_empty());
     assert_eq!(seen.version, None);
     assert_eq!(open_here(&place, &listing, false).projects, vec![key(&api)]);
+}
+
+/// The owner hides a workspace on this computer: the policy contracts, and
+/// a show shares it again.
+#[test]
+fn a_hide_of_the_owner_contracts_and_a_show_shares_again() {
+    let place = place();
+    place
+        .engine
+        .set_hidden_workspaces(Arc::new(Memory::default()));
+    let opened = open_here(&place, &place.one, true);
+    remote_folder(&place, &place.one).unwrap();
+    let before = place.contractions.load(Ordering::SeqCst);
+    place
+        .engine
+        .change_hidden(|store| store.set_hidden(&opened.key, true))
+        .unwrap();
+    assert_eq!(place.contractions.load(Ordering::SeqCst), before + 1);
+    denied(remote_open(&place, &place.one));
+    denied(remote_folder(&place, &place.one));
+    place
+        .engine
+        .change_hidden(|store| store.set_hidden(&opened.key, false))
+        .unwrap();
+    assert_eq!(place.contractions.load(Ordering::SeqCst), before + 1);
+    remote_open(&place, &place.one).unwrap();
+    // An engine with no list refuses a change.
+    let other = Engine::new(&place.root).unwrap();
+    let refused = other
+        .change_hidden(|store| store.set_hidden(&opened.key, true))
+        .unwrap_err();
+    assert_eq!(refused.code, ErrorCode::FailedPrecondition);
+}
+
+/// The owner shares a recent workspace on this computer without an open,
+/// and it stays where it is in the recent workspaces.
+#[test]
+fn the_owner_shares_a_recent_workspace_without_an_open() {
+    let place = place();
+    open_here(&place, &place.one, false);
+    open_here(&place, &place.root.join("api"), false);
+    denied(remote_folder(&place, &place.one));
+    place.engine.share_recent(&key(&place.one)).unwrap();
+    remote_folder(&place, &place.one).unwrap();
+    let recent = place.engine.list_recent_workspaces(ListRecentWorkspaces {});
+    assert_eq!(recent[0].key, key(&place.root.join("api")));
+    let refused = place.engine.share_recent(&key(&place.two)).unwrap_err();
+    assert_eq!(refused.code, ErrorCode::NotFound);
+}
+
+/// The owner sees what the other devices see of each recent workspace.
+#[test]
+fn the_sharing_list_tells_what_the_other_devices_see() {
+    let place = place();
+    let store = Arc::new(Memory::default());
+    place.engine.set_hidden_workspaces(store.clone());
+    let api = place.root.join("api");
+    let listing = workspace_file(&place.root, &[&place.one]);
+    open_here(&place, &api, false);
+    open_here(&place, &listing, false);
+    open_here(&place, &place.one, true);
+    open_here(&place, &place.two, false);
+    let status = |path: &Path| {
+        let list = place.engine.sharing_list();
+        assert_eq!(list.problem, None);
+        list.workspaces
+            .into_iter()
+            .find(|entry| entry.key == key(path))
+            .unwrap()
+            .status
+    };
+    assert_eq!(status(&api), SharingStatus::Shared);
+    assert_eq!(status(&listing), SharingStatus::NotShared);
+    assert_eq!(status(&place.one), SharingStatus::Shared);
+    assert_eq!(status(&place.two), SharingStatus::NotShared);
+    place
+        .engine
+        .change_hidden(|store| store.set_hidden(&key(&api), true))
+        .unwrap();
+    assert_eq!(status(&api), SharingStatus::Hidden);
+
+    place
+        .engine
+        .set_hidden_workspaces(Arc::new(Hidden(Err("unreadable".to_owned()))));
+    let list = place.engine.sharing_list();
+    assert_eq!(list.problem.as_deref(), Some("unreadable"));
+    assert!(
+        list.workspaces
+            .iter()
+            .all(|entry| entry.status == SharingStatus::Hidden)
+    );
 }

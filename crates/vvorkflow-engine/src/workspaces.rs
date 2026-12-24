@@ -172,23 +172,123 @@ impl Engine {
     /// takes the identity of the file that this read read.
     fn open_and_share(&self, request: &OpenWorkspace) -> Result<Workspace, EngineError> {
         let held = self.changes()?;
-        let key = resolved(&absolute(&request.path)?, &request.path)?;
-        let before = crate::sharing::identity(&key);
-        let workspace = self.workspace_definition(request, false)?;
-        let read = match before {
-            Some(identity) if crate::sharing::identity(&key).as_ref() == Some(&identity) => {
-                identity
-            }
-            _ => {
-                return Err(error(
-                    ErrorCode::Conflict,
-                    "The workspace changed while it opened. Open it again.".to_owned(),
-                ));
-            }
-        };
+        let (key, read, workspace) = self.read_to_share(&request.path)?;
         let state = self.read_state(&workspace.key, None);
         self.remember(held, &workspace, Some((&key, read)))?;
         Ok(Workspace { state, ..workspace })
+    }
+
+    /// Reads the workspace `path` for an approval, with the lock of the
+    /// changes held: its key, the identity of its file or folder that this
+    /// read read, and its definition. A file that changes during the read
+    /// gives `conflict`.
+    fn read_to_share(&self, path: &str) -> Result<(RealPath, String, Workspace), EngineError> {
+        let key = resolved(&absolute(path)?, path)?;
+        let before = crate::sharing::identity(&key);
+        let request = OpenWorkspace {
+            approve: None,
+            watch: None,
+            path: path.to_owned(),
+        };
+        let workspace = self.workspace_definition(&request, false)?;
+        match before {
+            Some(identity) if crate::sharing::identity(&key).as_ref() == Some(&identity) => {
+                Ok((key, identity, workspace))
+            }
+            _ => Err(error(
+                ErrorCode::Conflict,
+                "The workspace changed while it opened. Open it again.".to_owned(),
+            )),
+        }
+    }
+
+    /// Shares the recent workspace `key` with the other devices, as the owner
+    /// asked on this computer, with the projects that it shows now
+    /// (`sharing.rs`). It stays where it is in the recent workspaces.
+    ///
+    /// Refuses a workspace that is not recent (`notFound`), and a workspace
+    /// that changes during the read (`conflict`).
+    pub fn share_recent(&self, key: &str) -> Result<(), EngineError> {
+        let held = self.changes()?;
+        if !self
+            .recent()
+            .workspaces
+            .iter()
+            .any(|entry| entry.key == key)
+        {
+            return Err(error(
+                ErrorCode::NotFound,
+                format!("{key} is not a recent workspace."),
+            ));
+        }
+        let (real, read, workspace) = self.read_to_share(key)?;
+        self.share_read(&held, &real, read, &workspace, &[])?;
+        self.publish_sharing(held);
+        Ok(())
+    }
+
+    /// The recent workspaces with what the other devices see of each one,
+    /// and the problem of the list of the hidden workspaces, for the owner
+    /// (`sharing.rs`).
+    pub fn sharing_list(&self) -> crate::sharing::SharingList {
+        let hidden = self.hidden_now();
+        let policy = self.sharing_policy();
+        let workspaces = self
+            .recent()
+            .workspaces
+            .into_iter()
+            .map(|entry| {
+                let status = self.sharing_status(&entry.key, &hidden, &policy);
+                crate::sharing::SharingEntry {
+                    key: entry.key,
+                    name: entry.name,
+                    file: entry.file,
+                    status,
+                }
+            })
+            .collect();
+        crate::sharing::SharingList {
+            problem: hidden.err(),
+            workspaces,
+        }
+    }
+
+    /// What the other devices see of the workspace `key`: hidden, shared, or
+    /// not shared yet. A workspace in the projects root is shared when it
+    /// lists no project outside the root, or when its approval holds.
+    fn sharing_status(
+        &self,
+        key: &str,
+        hidden: &Result<std::collections::BTreeSet<String>, String>,
+        policy: &crate::sharing::Policy,
+    ) -> crate::sharing::SharingStatus {
+        use crate::sharing::SharingStatus;
+        if policy.hides(Path::new(key))
+            || hidden
+                .as_ref()
+                .map_or(true, |keys| crate::sharing::holds_key(keys, Path::new(key)))
+        {
+            return SharingStatus::Hidden;
+        }
+        if policy.approves(key) {
+            return SharingStatus::Shared;
+        }
+        let in_root = RealPath::issued(key).is_some_and(|real| self.in_projects_root(&real));
+        let request = OpenWorkspace {
+            approve: None,
+            watch: None,
+            path: key.to_owned(),
+        };
+        let inside = |workspace: Workspace| {
+            workspace.projects.iter().all(|project| {
+                RealPath::issued(project).is_some_and(|real| self.in_projects_root(&real))
+            })
+        };
+        if in_root && self.workspace_definition(&request, false).is_ok_and(inside) {
+            SharingStatus::Shared
+        } else {
+            SharingStatus::NotShared
+        }
     }
 
     fn workspace_definition(
