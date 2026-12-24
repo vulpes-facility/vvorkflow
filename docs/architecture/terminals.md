@@ -203,6 +203,7 @@ It has no rule for one program, such as Claude Code or Codex.
 5. A file link names a file or a folder on the computer of the engine, also for a remote engine.\
    It is a `file:` hyperlink, such as `file:///C:/repo/src/main.rs` on Windows or `file://host/home/me/repo/src/main.rs` on Linux and macOS, or a path in plain text:
    - an absolute path: `C:\repo\src\main.rs`, `C:/repo/src/main.rs`, `\\server\share\notes.md` or `/home/me/repo/src/main.rs`;
+   - a path in the home folder of the user of the engine: `~/notes/todo.md`, or `~\notes\todo.md` on Windows (rule 15);
    - a path relative to the current folder of the terminal: `src/main.rs`, `./build.rs`, `../shared/button.tsx` or `src\main.rs`;
    - a file name with an extension, such as `README.md`, only with a line.
 6. A line and a column can follow the path: `:12`, `:12:5`, `(12)` or `(12,5)`, and `#L12` or `#L12C5` after a `file:` URL.\
@@ -230,6 +231,20 @@ It has no rule for one program, such as Claude Code or Codex.
     The press on the address makes no mouse events, so the terminal does not take the focus for it.\
     On a page that enables these taps, a tap elsewhere focuses the terminal input in the same gesture.\
     The desktop keeps the modifier of rule 1 also on a touch screen.
+15. A path that starts with `~/`, or `~\` on Windows, names a place in the home folder of the user of the engine, which the client never knows.\
+    The terminal asks the engine with `entry.locate`, which takes the path as the program wrote it, and the engine expands `~` by the rules of its own system: `HOME` on Linux and macOS, and the profile folder on Windows.\
+    `~user/` and a `~` alone are not expanded.\
+    The answer never holds the absolute path that the engine found, so it never tells the home folder or a folder out of the reach of the client.\
+    For a remote client, the engine answers only in its reach ([Remote engine](peers.md#remote-engine), rule 5), and an entry of a worktree out of it gets the answer `none`.\
+    `entry.locate` requires `files.read` for a device.\
+    The connection keeps each token of a `loose` answer: a token ends after 10 minutes, when the connection ends, which a change of the grants of the device also does, and when the file changes, by its revision.\
+    A connection keeps at most 64 tokens, and a new one ends the oldest.\
+    For now, a click on a `loose` file tells that it is not in an open folder of the workspace, as for another path outside the open worktrees.\
+    An engine of an earlier version refuses `entry.locate`, so a path in the home folder is then not a link.\
+    The answer is one of these:
+    - `worktree`: an entry of an open worktree that the rules of an entry allow, with the worktree as the client opened it and the path in it; the link then opens as rule 11 says;
+    - `loose`: a regular file outside the open worktrees, by an opaque token and the name of the file; the token reaches that one file, never its folder, its other files, git, a search or a watch;
+    - `none`: one answer for a path that does not exist, that the client does not reach, that has a `.git` name, or that is not a file or a folder.
 
 ### Keyboard focus and the IME
 

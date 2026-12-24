@@ -131,6 +131,8 @@ struct Attached {
     engine: Arc<Engine>,
     sessions: Mutex<HashMap<String, Arc<Session>>>,
     wake: Arc<Notify>,
+    /// The loose files that `entry.locate` found for this connection.
+    loose: Arc<crate::loose::LooseFiles>,
 }
 
 impl Attached {
@@ -472,6 +474,7 @@ where
         engine: Arc::clone(&shared.engine),
         sessions: Mutex::default(),
         wake,
+        loose: Arc::default(),
     });
     let mut writer = tokio::spawn(write(sink, outbox, Arc::clone(&attached), progress));
     let mut requests = JoinSet::new();
@@ -985,6 +988,29 @@ async fn read<S>(
                         answer(&send, id, Ok(Response::AgentUsage(value))).await;
                         // Queue this reply before an event for a newer version.
                         complete(version);
+                    });
+                    continue;
+                }
+                if let Request::LocateEntry(locate) = request {
+                    let engine = Arc::clone(&shared.engine);
+                    let workers = Arc::clone(&shared.workers);
+                    let (send, loose) = (send.clone(), Arc::clone(&attached.loose));
+                    let remote = attached.remote.is_some();
+                    requests.spawn(async move {
+                        let Ok(worker) = workers.acquire_owned().await else {
+                            return;
+                        };
+                        let value = tokio::task::spawn_blocking(move || {
+                            let _worker = worker;
+                            let location = engine.locate_entry(&locate.path, remote);
+                            Response::Located(loose.answer(location, std::time::Instant::now()))
+                        })
+                        .await
+                        .map_err(|error| {
+                            let message = format!("The request stopped: {error}");
+                            refusal(ErrorCode::FailedPrecondition, message)
+                        });
+                        answer(&send, id, value).await;
                     });
                     continue;
                 }

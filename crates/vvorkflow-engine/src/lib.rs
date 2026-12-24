@@ -11,6 +11,7 @@ mod files;
 mod git;
 pub mod input_trace;
 mod locale;
+pub mod locate;
 pub mod paths;
 pub use paths::RealPath;
 pub mod process;
@@ -384,6 +385,9 @@ impl Engine {
             | Request::SearchMore(_)
             | Request::CancelSearch(_)
             | Request::Shutdown(_) => return Ok(()),
+            // The engine checks the reach of the located path itself, and
+            // tells nothing of a path out of it (`locate.rs`).
+            Request::LocateEntry(_) => return Ok(()),
             // The events of a workspace carry the paths of its worktrees.
             Request::WatchIde(watch) => {
                 return match &watch.workspace {
@@ -578,7 +582,9 @@ impl Engine {
             | Request::SearchFiles(_)
             | Request::SearchText(_)
             | Request::SearchMore(_)
-            | Request::CancelSearch(_) => {
+            | Request::CancelSearch(_)
+            // The connection keeps the tokens of the loose files.
+            | Request::LocateEntry(_) => {
                 return Err(error(
                     ErrorCode::FailedPrecondition,
                     "Only the engine process does this request.".to_owned(),
