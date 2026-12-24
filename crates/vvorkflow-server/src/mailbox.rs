@@ -381,7 +381,7 @@ impl Member {
         let topic = if letter.room.is_some() {
             "room.message"
         } else {
-            self.subscriptions.partner(address);
+            self.confirmed_dm(address);
             "dm.received"
         };
         letter.muted = !self.subscriptions.contains(topic);
@@ -392,10 +392,14 @@ impl Member {
         Ok(())
     }
 
+    fn confirmed_dm(&mut self, partner: Uuid) {
+        self.subscriptions.partner(partner);
+    }
+
     /// Keeps the receipt of a send, and the partner of a DM.
     fn sent(&mut self, key: String, receipt: Receipt, partner: Option<Uuid>) {
         if let Some(partner) = partner {
-            self.subscriptions.partner(partner);
+            self.confirmed_dm(partner);
         }
         self.sent.insert(key, receipt);
     }

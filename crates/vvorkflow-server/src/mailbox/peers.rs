@@ -933,10 +933,10 @@ impl<'a> Link<'a> {
         let reply = match result {
             Delivery::Accepted | Delivery::Duplicate => {
                 receipt.pending = None;
-                if out.letter.room.is_none() {
-                    sender.subscriptions.partner(recipient.party.id);
-                }
                 let id = receipt.id;
+                if out.letter.room.is_none() {
+                    sender.confirmed_dm(recipient.party.id);
+                }
                 Ok(json!({"id":id,"duplicate":matches!(result,Delivery::Duplicate)}))
             }
             Delivery::Gone | Delivery::Full => {
