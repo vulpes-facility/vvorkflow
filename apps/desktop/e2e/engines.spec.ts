@@ -67,8 +67,8 @@ test('the status bar opens Engine in Settings and reuses the tab after a search'
   await expect(rows.first()).toContainText('Local engine')
   await expect(rows.first()).toContainText('In use')
   await expect(rows.first()).toContainText('Running')
-  await expect(rows.first()).toContainText('v0.8.0')
-  await expect(rows.nth(1)).not.toContainText('v0.8.0')
+  await expect(rows.first()).toContainText('v0.9.0-dev.14+123abcd')
+  await expect(rows.nth(1)).not.toContainText('v0.9.0-dev.14+123abcd')
   await expect(rows.nth(1)).toContainText('Build box127.0.0.1:7878')
   // The engine in use has no Switch or Remove button.
   await expect(rows.first().getByRole('button')).toHaveCount(0)

@@ -16,6 +16,7 @@ const state = z.object({
   peers: z.boolean().default(false),
   preferredAddress: z.string().nullish(),
   version: z.string().nullish(),
+  buildLabel: z.string().nullish(),
   mail: z
     .object({ active: z.boolean(), connected: z.array(z.string()) })
     .nullish(),

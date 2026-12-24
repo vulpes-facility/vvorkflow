@@ -3413,6 +3413,23 @@ export const protocol = z.object({
     ),
   welcome: z
     .object({
+      buildLabel: z
+        .union([
+          z
+            .string()
+            .describe(
+              'Display only. Older engines report only their numeric release.',
+            ),
+          z
+            .null()
+            .describe(
+              'Display only. Older engines report only their numeric release.',
+            ),
+        ])
+        .describe(
+          'Display only. Older engines report only their numeric release.',
+        )
+        .optional(),
       engineVersion: z
         .union([
           z

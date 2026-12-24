@@ -302,6 +302,9 @@ pub struct Welcome {
     /// The serving process reports its release. Earlier engines omit this field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub engine_version: Option<String>,
+    /// Display only. Older engines report only their numeric release.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build_label: Option<String>,
     /// Only an authenticated peer receives this snapshot. Local connections
     /// and older engines omit it.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -20,6 +20,7 @@ export function sampleAccess(
     retrying: enabled === 'waiting',
     peers: true,
     version: '0.8.0',
+    buildLabel: '0.9.0-dev.14+123abcd',
     mail:
       enabled === 'waiting'
         ? { active: false, connected: [] }

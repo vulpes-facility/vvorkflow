@@ -26,7 +26,10 @@ export function aboutRows(
   engine: EngineAbout | undefined,
 ): [label: string, value: string][] {
   return [
-    ['Version', app.version + (app.debug ? ' (debug build)' : '')],
+    [
+      'Version',
+      (app.buildLabel ?? app.version) + (app.debug ? ' (debug build)' : ''),
+    ],
     [
       'Engine',
       engine

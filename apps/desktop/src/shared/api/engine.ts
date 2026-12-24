@@ -289,6 +289,7 @@ const appSettings = z.object({
 export type AppSettings = z.infer<typeof appSettings>
 
 const aboutApp_ = z.object({
+  buildLabel: z.string().optional(),
   version: z.string(),
   debug: z.boolean(),
   system: z.string(),
