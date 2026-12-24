@@ -3,6 +3,7 @@ import type { ExplorerSource } from '../../model/explorer'
 import { localKey } from '../../model/command-input'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
+import { FileTypeIcon } from '@/shared/file-icon'
 import { cn, useQuickOpen, type Platform } from '@/shared/lib'
 import {
   Button,
@@ -189,12 +190,14 @@ function Palette({
   const notice = listed.pending
     ? 'Finding files…'
     : (listed.error?.message ?? '')
-  const shown: (Command & { detail?: string })[] =
+  // A file of Quick Open shows the icon of its type before its name.
+  const shown: (Command & { detail?: string; file?: string })[] =
     'files' in source
       ? listed.files.map(({ id, name, detail, worktree, path }) => ({
           id,
           name,
           detail,
+          file: name,
           run: () => source.files.open(worktree, path),
         }))
       : 'choices' in source
@@ -318,6 +321,9 @@ function Palette({
               index === current && 'bg-accent text-accent-foreground',
             )}
           >
+            {command.file !== undefined && (
+              <FileTypeIcon name={command.file} className="size-icon-sm" />
+            )}
             <span className="min-w-0 flex-1 truncate">{command.name}</span>
             {command.detail && (
               <span dir="rtl" className="max-w-3/5 truncate text-xs opacity-80">

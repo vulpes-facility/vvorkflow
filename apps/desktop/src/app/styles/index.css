@@ -103,6 +103,14 @@
   --color-git-untracked: var(--git-untracked);
   --color-git-conflict: var(--git-conflict);
   --color-git-ignored: var(--git-ignored);
+  --color-file-blue: var(--file-blue);
+  --color-file-teal: var(--file-teal);
+  --color-file-green: var(--file-green);
+  --color-file-yellow: var(--file-yellow);
+  --color-file-orange: var(--file-orange);
+  --color-file-red: var(--file-red);
+  --color-file-purple: var(--file-purple);
+  --color-file-magenta: var(--file-magenta);
   --color-editor-active-line: var(--editor-active-line);
   --color-editor-selection: var(--editor-selection);
   --color-editor-match: var(--editor-match);

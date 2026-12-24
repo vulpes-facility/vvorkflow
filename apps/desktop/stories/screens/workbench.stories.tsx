@@ -19,6 +19,11 @@ import {
 } from '../../fixtures/repositories'
 import { fileRepositories, sampleFiles } from '../../fixtures/files'
 import {
+  fileTypeExpandedPaths,
+  fileTypeRepositories,
+  fileTypeTabs,
+} from '../../fixtures/file-types'
+import {
   incomingDevices,
   sampleEngines,
   sampleEngineList,
@@ -1456,6 +1461,27 @@ export const ManyTabsLight: Story = {
 
 /** The same tabs at 320 px. */
 export const ManyTabsReflow320: Story = { ...ManyTabs }
+
+/**
+ * The icons of many file types: a language or a tool icon, or else the icon
+ * of a category, in the Explorer and in the tabs. A git status still colors
+ * only the name.
+ */
+export const FileIcons: Story = {
+  args: {
+    repositories: fileTypeRepositories,
+    expandedPaths: fileTypeExpandedPaths,
+    terminals: [],
+    onOpenSettings: undefined,
+  },
+  render: (args) => <TabsWorkbench {...args} tabs={fileTypeTabs} />,
+}
+
+/** The same icons in the light theme. */
+export const FileIconsLight: Story = {
+  ...FileIcons,
+  globals: { colorScheme: 'light' },
+}
 
 /**
  * Pinned tabs at the start of the tab strip, with their pins, and three

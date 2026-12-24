@@ -20,6 +20,7 @@ import {
   useState,
   type KeyboardEvent,
 } from 'react'
+import { FileTypeIcon } from '@/shared/file-icon'
 import { cn, counted, errorText, useVirtualRows } from '@/shared/lib'
 import {
   Button,
@@ -797,6 +798,10 @@ export function SearchView({
                       'mt-1 size-icon-sm shrink-0',
                       open && 'rotate-90',
                     )}
+                  />
+                  <FileTypeIcon
+                    name={file.path.slice(slash + 1)}
+                    className="mt-1 size-icon-sm"
                   />
                   <span
                     className="min-w-0 flex-1 py-0.5"

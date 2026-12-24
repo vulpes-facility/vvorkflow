@@ -1,6 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  File,
   Files,
   Folder,
   FolderTree,
@@ -386,7 +385,7 @@ export function Workspace({
                 {edits.map((draft) => (
                   <Row
                     key={JSON.stringify([draft.worktree, draft.path])}
-                    icon={File}
+                    icon={{ file: draft.path.split('/').at(-1)! }}
                     title={draft.path}
                     detail={draft.worktree}
                     action={() => {
@@ -434,7 +433,7 @@ export function Workspace({
                   return (
                     <Row
                       key={entry.name}
-                      icon={inFolder ? Folder : File}
+                      icon={inFolder ? Folder : { file: entry.name }}
                       title={entry.name}
                       status={pathStatus(status.data, child, inFolder)}
                       folder={inFolder}

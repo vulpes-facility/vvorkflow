@@ -31,6 +31,14 @@ const groups = [
     standard: 'text-sm',
     other: 'text-red-500',
   },
+  // A color of the theme, such as the tone of a file icon, replaces the
+  // color of a component, and keeps its font size.
+  {
+    namespace: 'color',
+    prefix: 'text',
+    standard: 'text-black',
+    other: 'text-sm',
+  },
   {
     namespace: 'shadow',
     prefix: 'shadow',
