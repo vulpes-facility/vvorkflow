@@ -38,6 +38,7 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `apps/desktop/src/shared/licenses/` - The read-only view of the third-party notices, which About opens on the desktop and the screen of the PCs opens on Android.
 - `apps/desktop/src-tauri/src/notices.rs` - The reader of the third-party notices in the web bundle of the app, with no network.
 - `apps/desktop/src/shared/editor/` - The common CodeMirror theme, indentation, line endings, and the diff of the diff views.
+- `apps/desktop/src/shared/file-icon/` - The icon and the color of each file type, with the generated icons of the Material Icon Theme and their MIT license.
 - `apps/desktop/src-tauri/src/android.rs` - The native commands available to the Android WebView.
 - `apps/desktop/src-tauri/src/android/copies.rs` - Checks a PC file and shares a read-only copy with an Android viewer.
 - `apps/desktop/src-tauri/src/pc_transfers.rs` - Cancels a pending copy when its Android confirmation sheet closes.

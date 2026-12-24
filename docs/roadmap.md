@@ -16,6 +16,7 @@ Version 0.18 adds these changes to [version 0.17](https://github.com/vulpes-faci
 - Android opens checked copies of PC files in other apps, and a tap on a terminal opens the keyboard ([M36](#m36-android)).
 - A build label for each development build in About, Settings and the server CLI ([M42](#m42-build-labels)).
 - **Toggle Markdown preview** switches a saved Markdown file in the same panel ([Tabs](architecture/workbench.md#tabs)).
+- Each list of files shows the icon of the type of each file: the Explorer, the tabs, Quick Open, Search, Source Control and the Android file lists ([File icons](conventions/design.md#file-icons)).
 - Each package carries the license texts of its third-party software, which the build writes, and the build stops on a license outside the accepted list ([Third-party notices](conventions/release.md#third-party-notices)).\
   **Help > About vvorkflow** and the screen of the PCs on Android show them.
 

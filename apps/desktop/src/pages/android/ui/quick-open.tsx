@@ -1,6 +1,6 @@
-import { File } from 'lucide-react'
 import { useState } from 'react'
 import { searchFiles } from '@/shared/api'
+import { FileTypeIcon } from '@/shared/file-icon'
 import { useQuickOpen, useVirtualRows } from '@/shared/lib'
 import { Button, Input } from '@/shared/ui'
 import type { Checkout } from '../api/workspace'
@@ -112,7 +112,7 @@ export function QuickOpen({
                   className="h-12 w-full min-w-0 justify-start gap-3 rounded-none px-4 text-start"
                   onClick={() => open(file.worktree, file.path)}
                 >
-                  <File aria-hidden className="size-5 text-muted-foreground" />
+                  <FileTypeIcon name={file.name} className="size-5" />
                   <span className="flex min-w-0 flex-1 flex-col">
                     <span className="truncate text-base font-medium">
                       {file.name}

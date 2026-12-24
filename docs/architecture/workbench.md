@@ -415,6 +415,8 @@ Known limit: CI does not check a real drag of the system on macOS and Linux.
    The user can search for a language by name, alias or extension.\
    **Automatic** shows the language from file associations or the filename.\
    Selecting a language MUST preserve edits and return focus to the editor.
+7. **Quick Open** (`mod+P`) uses the same dialog for the files of the workspace ([Tools](tools.md), rule 9).\
+   Each option shows the icon of the type of its file, its name, and its folder after it ([File icons](../conventions/design.md#file-icons)).
 
 ## Menus
 

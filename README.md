@@ -914,20 +914,21 @@ Each task MUST pass with no errors and no warnings before a pull request.
 These commands made the scaffold.\
 Use the same generators to add files.
 
-| File or folder                                    | Command                                                                                                                 |
-| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `package.json`                                    | `pnpm init`, then `pnpm runtime set node 26.13.0`                                                                       |
-| `apps/desktop`                                    | `pnpm create vite@9.3.4 desktop --template react-compiler-ts`, in `apps/`                                               |
-| FSD layers and slices                             | `pnpm dlx @feature-sliced/cli@1.0.0 <layer> <slice> -r src`, in `apps/desktop`                                          |
-| shadcn components                                 | `pnpm dlx shadcn@4.23.0 init -t vite -b base -p nova`, then `pnpm dlx shadcn@4.23.0 add <component>`, in `apps/desktop` |
-| `apps/desktop/src-tauri`                          | `pnpm tauri init --ci -A vvorkflow -W vvorkflow -D ../dist -P http://localhost:5173`, in `apps/desktop`                 |
-| `crates/<crate>`                                  | `cargo new --lib crates/<crate>` for a library, or `cargo new crates/<crate>` for a program, at the root                |
-| `Cargo.lock`                                      | `cargo generate-lockfile`                                                                                               |
-| `lefthook.yml`                                    | The postinstall script of `lefthook`, after `pnpm approve-builds lefthook`                                              |
-| `apps/desktop/.storybook`                         | `pnpm dlx create-storybook@10.6.6 --type react --builder vite --features docs a11y`, in `apps/desktop`                  |
-| `apps/desktop/playwright.config.ts`               | `pnpm dlx create-playwright@1.17.139 --browser=chromium --browser=webkit --no-examples`, in `apps/desktop`              |
-| `crates/vvorkflow-engine/tests/screens/*.out`     | `node crates/vvorkflow-engine/tests/screens/records.mjs`, except the records of real programs                           |
-| `crates/vvorkflow-engine/tests/screens/*.screens` | `VVORKFLOW_UPDATE_SCREENS=1 cargo test -p vvorkflow-engine --test screens`                                              |
+| File or folder                                            | Command                                                                                                                 |
+| --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `package.json`                                            | `pnpm init`, then `pnpm runtime set node 26.13.0`                                                                       |
+| `apps/desktop`                                            | `pnpm create vite@9.3.4 desktop --template react-compiler-ts`, in `apps/`                                               |
+| FSD layers and slices                                     | `pnpm dlx @feature-sliced/cli@1.0.0 <layer> <slice> -r src`, in `apps/desktop`                                          |
+| shadcn components                                         | `pnpm dlx shadcn@4.23.0 init -t vite -b base -p nova`, then `pnpm dlx shadcn@4.23.0 add <component>`, in `apps/desktop` |
+| `apps/desktop/src-tauri`                                  | `pnpm tauri init --ci -A vvorkflow -W vvorkflow -D ../dist -P http://localhost:5173`, in `apps/desktop`                 |
+| `crates/<crate>`                                          | `cargo new --lib crates/<crate>` for a library, or `cargo new crates/<crate>` for a program, at the root                |
+| `Cargo.lock`                                              | `cargo generate-lockfile`                                                                                               |
+| `lefthook.yml`                                            | The postinstall script of `lefthook`, after `pnpm approve-builds lefthook`                                              |
+| `apps/desktop/.storybook`                                 | `pnpm dlx create-storybook@10.6.6 --type react --builder vite --features docs a11y`, in `apps/desktop`                  |
+| `apps/desktop/playwright.config.ts`                       | `pnpm dlx create-playwright@1.17.139 --browser=chromium --browser=webkit --no-examples`, in `apps/desktop`              |
+| `crates/vvorkflow-engine/tests/screens/*.out`             | `node crates/vvorkflow-engine/tests/screens/records.mjs`, except the records of real programs                           |
+| `crates/vvorkflow-engine/tests/screens/*.screens`         | `VVORKFLOW_UPDATE_SCREENS=1 cargo test -p vvorkflow-engine --test screens`                                              |
+| `apps/desktop/src/shared/file-icon/material-icons.gen.ts` | `pnpm --filter @vvorkflow/desktop generate:file-icons`                                                                  |
 
 These files have no generator, so they are written by hand:\
 `pnpm-workspace.yaml`, `turbo.json`, `Cargo.toml`, `rust-toolchain.toml`, `commitlint.config.js`, the Prettier and Steiger configurations, and `.github/workflows/ci.yml`.
