@@ -32,42 +32,89 @@ async function video(worktree, path, play) {
   })
   const element = document.createElement('video')
   element.muted = true
+  element.preload = 'auto'
   document.body.append(element)
-  const failed = new Promise((_, reject) =>
+  const events = []
+  for (const name of [
+    'loadstart',
+    'loadedmetadata',
+    'loadeddata',
+    'canplay',
+    'progress',
+    'suspend',
+    'stalled',
+    'waiting',
+    'seeking',
+    'seeked',
+    'playing',
+    'error',
+  ])
+    element.addEventListener(name, () => events.push(name))
+  const ranges = (list) =>
+    Array.from({ length: list.length }, (_, i) => [list.start(i), list.end(i)])
+
+  // Keep the waits together inside the deadline of the page report.
+  let waitingFor = 'loadedmetadata'
+  let timer
+  const failed = new Promise((_, reject) => {
     element.addEventListener('error', () =>
       reject(
         new Error(`error ${element.error?.code}: ${element.error?.message}`),
       ),
-    ),
-  )
+    )
+    timer = setTimeout(() => {
+      const state = {
+        readyState: element.readyState,
+        networkState: element.networkState,
+        seeking: element.seeking,
+        currentTime: element.currentTime,
+        buffered: ranges(element.buffered),
+        seekable: ranges(element.seekable),
+        events,
+      }
+      reject(
+        new Error(
+          `Waiting for ${waitingFor} after 30 s: ${JSON.stringify(state)}`,
+        ),
+      )
+    }, 30_000)
+  })
   const next = (name) =>
     Promise.race([
       failed,
-      new Promise((resolve, reject) => {
-        const timer = setTimeout(
-          () => reject(new Error(`no ${name} in 30 s`)),
-          30_000,
-        )
-        element.addEventListener(
-          name,
-          () => {
-            clearTimeout(timer)
-            resolve()
-          },
-          { once: true },
-        )
-      }),
+      new Promise((resolve) =>
+        element.addEventListener(name, resolve, { once: true }),
+      ),
     ])
   try {
+    const metadata = next('loadedmetadata')
     element.src = `${convertFileSrc('', 'vvfile')}?${new URLSearchParams({ worktree, path, revision })}`
-    await next('loadedmetadata')
+    await metadata
     const duration = element.duration
-    element.currentTime = duration * 0.5
-    await next('seeked')
+    const target = duration * 0.5
+    // Metadata can arrive before the first frame. A seek with no seekable
+    // range can end without a seeked event. Wait before the only seek.
+    waitingFor = 'a seekable midpoint'
+    while (
+      element.readyState < HTMLMediaElement.HAVE_CURRENT_DATA ||
+      !ranges(element.seekable).some(
+        ([start, end]) => start <= target && target <= end,
+      )
+    ) {
+      await Promise.race([
+        failed,
+        new Promise((resolve) => setTimeout(resolve, 25)),
+      ])
+    }
+    waitingFor = 'seeked'
+    const sought = next('seeked')
+    element.currentTime = target
+    await sought
     const seeked = element.currentTime
     let played = 0
     if (play) {
-      await element.play()
+      waitingFor = 'playback'
+      await Promise.race([failed, element.play()])
       const start = element.currentTime
       await new Promise((resolve) => setTimeout(resolve, 2000))
       played = element.currentTime - start
@@ -77,6 +124,7 @@ async function video(worktree, path, play) {
   } catch (thrown) {
     return { error: String(thrown?.message ?? thrown) }
   } finally {
+    clearTimeout(timer)
     element.remove()
   }
 }
