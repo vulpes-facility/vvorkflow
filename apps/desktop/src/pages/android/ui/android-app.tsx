@@ -172,7 +172,7 @@ function ConnectionState({
   dismiss: () => void
 }) {
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-20 flex flex-col items-center px-3">
+    <div className="pointer-events-none absolute inset-x-0 bottom-20 z-20 flex flex-col items-center px-3">
       {/* The live region stays, so that each new state is heard. */}
       <p
         role="status"
@@ -180,13 +180,13 @@ function ConnectionState({
         className={cn(
           'pointer-events-auto text-sm',
           reconnecting &&
-            'rounded-full border border-hairline bg-popover px-4 py-2 text-popover-foreground shadow-md',
+            'rounded-full border border-hairline bg-popover px-4 py-2 text-popover-foreground shadow-overlay',
         )}
       >
         {reconnecting && 'Reconnecting…'}
       </p>
       {!reconnecting && (error != null || notice) && (
-        <div className="pointer-events-auto max-h-[50dvh] w-full max-w-md overflow-y-auto rounded-lg border border-hairline bg-popover shadow-md">
+        <div className="pointer-events-auto max-h-[50dvh] w-full max-w-md overflow-y-auto rounded-lg border border-hairline bg-popover shadow-overlay">
           {error != null ? (
             <Failure error={error} retry={retry} />
           ) : (
