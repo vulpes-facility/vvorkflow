@@ -14,6 +14,7 @@ VERSION_FILES = {APP, MANIFEST, CHANGELOG}
 # The branch of the release pull request of release-please.
 RELEASE_PLEASE = "release-please--branches--main--components--vvorkflow"
 JOBS = {"plan", "checks", "video", "app", "app-windows", "app-macos",
+        "engine (ubuntu-24.04)", "engine (ubuntu-24.04-arm)",
         "crates (macos-15)", "crates (windows-2025)", "screens", "android"}
 DESKTOP = "apps/desktop/"
 # The browser specs that a change of a source reaches (docs/conventions/git.md).
