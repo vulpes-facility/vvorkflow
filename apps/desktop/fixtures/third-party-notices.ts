@@ -39,8 +39,8 @@ const packages = [
  * A short sample of the notices of a release, in the format of
  * `third-party/notices.mjs`, long enough to scroll.
  */
-export const sampleNoticesText = [
-  'Third-party software in vvorkflow 0.18.0, desktop app, with its engine',
+const sample = (product: string, more: string[] = []) => [
+  `Third-party software in vvorkflow ${product}`,
   '',
   'vvorkflow is under the MIT License. This file lists the third-party',
   'software that this product includes, with the license of each.',
@@ -56,7 +56,32 @@ export const sampleNoticesText = [
     '',
     mit(holder),
   ]),
-].join('\n')
+  ...more,
+]
+
+/** The notices of a release of the desktop app. */
+export const sampleNoticesText = sample(
+  '0.18.0, desktop app, with its engine',
+).join('\n')
+
+/** The notices of the Android app of the stories, with its libraries. */
+export const androidNoticesText = sample('0.16.0, Android app', [
+  '='.repeat(80),
+  'Android libraries',
+  '='.repeat(80),
+  '',
+  ...[
+    'androidx.appcompat:appcompat 1.7.1',
+    'androidx.webkit:webkit 1.14.0',
+    'com.google.android.material:material 1.12.0',
+  ].flatMap((name) => [
+    '-'.repeat(80),
+    name,
+    'License: Apache-2.0',
+    'https://cs.android.com/androidx/platform/frameworks/support',
+    '',
+  ]),
+]).join('\n')
 
 /** The reader of a release build. */
 export const sampleNotices = async (): Promise<string | null> =>

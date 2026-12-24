@@ -54,7 +54,7 @@ export function ThirdPartyLicenses({
           'grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden',
           sheet
             ? 'top-0 left-0 h-full max-h-full w-full max-w-full translate-x-0 translate-y-0 rounded-none border-0 sm:max-w-full'
-            : 'h-[min(40rem,calc(100%-2*var(--vv-dialog-inset)))] sm:max-w-3xl',
+            : 'h-[min(var(--vv-licenses-dialog-h),calc(100%-2*var(--vv-dialog-inset)))] sm:max-w-3xl',
         )}
       >
         <DialogHeader>

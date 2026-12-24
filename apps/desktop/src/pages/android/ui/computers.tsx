@@ -34,6 +34,7 @@ export function Computers({
   const [address, setAddress] = useState('')
   const [code, setCode] = useState<string>()
   const [confirmed, setConfirmed] = useState(false)
+  const [licenses, setLicenses] = useState(false)
   const attempt = useRef<string | undefined>(undefined)
   const form = adding || saved.data?.length === 0
   // Forgetting a PC also deletes its local drafts: count them for the question.
@@ -63,7 +64,15 @@ export function Computers({
     }
     setError(undefined)
   }
-  useSystemBack(adding || removing || (busy && form) ? cancel : undefined)
+  // One Back closes the top layer: the sheet of the licenses, then the
+  // pairing, the form or the question before Forget PC.
+  useSystemBack(
+    licenses
+      ? () => setLicenses(false)
+      : adding || removing || (busy && form)
+        ? cancel
+        : undefined,
+  )
 
   async function open(pc: Computer) {
     setBusy(true)
@@ -298,7 +307,7 @@ export function Computers({
           </section>
         )}
         <UpdateNotice failure={error} />
-        <AboutRow />
+        <AboutRow open={licenses} setOpen={setLicenses} />
       </div>
     </main>
   )
