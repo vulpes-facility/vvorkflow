@@ -244,7 +244,7 @@ The desktop and Android share the classifier, the names, the cache and the check
    A name whose extension would change, as one with a space or a character out of `[A-Za-z0-9]` in it or one longer than 16 characters, gets no copy, so a copy never opens as another type than the one that the classifier saw.
 4. Each copy MUST get the mark of its origin before it opens, and a mark that fails blocks the launch:
    - Windows: `IAttachmentExecute::Save`, which writes the Internet zone (`Zone.Identifier`) and can run the virus scanner; the source is `about:internet`, because an engine has no HTTP or HTTPS URL, and a name with no dot maps to the Local intranet zone;
-   - On macOS, the app MUST set `NSURLQuarantinePropertiesKey` for a download and verify the mark with a new file URL.
+   - macOS: the quarantine (`NSURLQuarantinePropertiesKey`) of a download, which the app core reads back through a new file URL to verify it;
    - Linux and Android have no such mark.
 5. The copies are in the cache folder of the app, in a folder for each engine and workspace key, and each copy is in a new private folder of its own, created exclusively, with its file created exclusively in it.\
    On Unix the folders are 0700 and the files 0600; on Windows they keep the access of the local app data folder of the user.\
@@ -258,6 +258,6 @@ The desktop and Android share the classifier, the names, the cache and the check
    A revocation of the access refuses the next read, and a change of what the engine shares ends the connection, so no old copy opens after either.\
    A copy cannot recall the bytes that an app of this computer already read, and neither can a revocation.
 
-The desktop clients use the cache in `apps/desktop/src-tauri/src/remote_copies/`, which Android also compiles.\
+Status: done on Windows, macOS and Linux, with the copies in `apps/desktop/src-tauri/src/remote_copies/`, which Android also compiles, and the quarantine of macOS in `remote_copies/provenance/macos.rs`.\
 The media type of a copy comes from a table of extensions, for the intent of Android.\
-The macOS adapter is in `remote_copies/provenance/macos.rs`.
+The sheet of Android comes later.
