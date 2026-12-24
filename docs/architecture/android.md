@@ -175,6 +175,7 @@ Tables and code blocks scroll horizontally inside the preview.
   While the PC cannot be reached, the page shows only **Reconnecting…**, and keeps the draft.\
   When a probe reaches the PC, the page attaches the terminal again, restores the file watches and the workspace, takes the permissions of the answer, and reads the lists and the files again, with no action of the user.\
   A probe that the PC refuses, for example after it revoked the trust of the device, shows its failure with **Retry**, which opens the connection again.\
+  **Reconnecting…** and that failure show over the page, above the bar of the workspace and the soft keyboard, so they never move the page or change the size of a terminal.\
   The client MUST NOT replay a file write or terminal input after a disconnect.
 
 ## Checks
