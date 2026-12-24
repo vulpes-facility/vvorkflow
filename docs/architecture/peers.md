@@ -111,6 +111,21 @@ The unit tests in `crates/vvorkflow-server/src/hidden.rs` cover the rules of the
 The screen tests in `apps/desktop/e2e/engines.spec.ts` and `apps/desktop/e2e/workbench.spec.ts` cover Settings and the menu of the Workspaces view.\
 Not done yet: the CLI, and the volume probes of macOS and Linux, which plug into the same check: until then each volume counts as local there.
 
+### Local administration
+
+The [server CLI](../../README.md#manage-a-headless-engine-on-linux) and the desktop app use the same local access client.\
+Only the primary of the selected profile can change the listener, pair devices or change permissions.\
+The CLI checks the endpoint lock, primary status, profile header and `hello` release, protocol and projects root.\
+It then requests the managed state from `/access/v1`.\
+The profile key uses the canonical projects root, the path of `listener.json` beside the desktop settings and the build type, as in [Engine versions](engine.md#engine-versions).\
+The first explicit bind can initialize the trust file. Restoring a listener MUST NOT replace saved grants.
+
+Both pairing commands require terminal input and a terminal for the code.\
+A permission list does not confirm the code.\
+Rejection, end of input, interruption or timeout cancels the review.\
+This check helps prevent accidental approval. A process of the same OS user can already use the local access endpoint.\
+The agent command `vv` MUST refuse `device`, `devices`, `remote` and `pair`.
+
 ### Connection manager
 
 1. The **Engine** category of Settings lists the local engine and each remote engine that the user added with a name, an address, and a device certificate or token.

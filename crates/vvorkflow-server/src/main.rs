@@ -7,6 +7,8 @@
 //! listener for mutual TLS. Either disables idle shutdown. It writes each
 //! error to stderr and stops with exit code 1.
 
+mod admin;
+
 use std::io::Write;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -60,6 +62,9 @@ fn run() -> Result<(), String> {
             .map_err(|e| e.to_string())?
             .block_on(vvorkflow_server::cli(group, args.collect()));
     }
+    if is_vv {
+        return Err("Unknown command. Use vv help.".into());
+    }
     if command.as_deref() == Some(std::ffi::OsStr::new("device")) {
         let device = Device::load()?;
         println!("Certificate: {}", device.certificate());
@@ -67,8 +72,15 @@ fn run() -> Result<(), String> {
         println!("Trust file: {}", Device::trust_path()?.display());
         return Ok(());
     }
-    if is_vv {
-        return Err("Unknown command. Use vv help.".into());
+    if let Some(group @ ("remote" | "devices" | "pair")) =
+        command.as_deref().and_then(|s| s.to_str())
+    {
+        return tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| e.to_string())?
+            .block_on(admin::run(group, args))
+            .map_err(|e| admin::display(&e));
     }
     let settings = if command.as_deref() == Some(std::ffi::OsStr::new("--app-settings")) {
         Some(std::path::PathBuf::from(

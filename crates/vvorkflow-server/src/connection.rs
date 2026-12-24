@@ -534,7 +534,7 @@ where
             shared.endpoint.clone(),
             crate::router::Scope {
                 profile: shared.profile.as_ref().map(|p| p.key.clone()),
-                remote: !matches!(origin, Origin::Local),
+                require_profile: !matches!(origin, Origin::Local),
             },
             wake.clone(),
         ))
