@@ -1043,9 +1043,11 @@ async fn a_workspace_client_has_no_return_route_and_needs_explicit_pc_access() {
     timeout(Duration::from_secs(15), async {
         let pc = Machine::start().await;
         let device = Device::generate().unwrap();
-        let dest = pc.address.parse().unwrap();
+        let dest: vvorkflow_server::DirectAddress = pc.address.parse().unwrap();
         let connect = || {
-            EngineClient::direct(DirectClient::new(&device, dest, pc.device.certificate()).unwrap())
+            EngineClient::direct(
+                DirectClient::new(&device, dest.clone(), pc.device.certificate()).unwrap(),
+            )
         };
         for read_access in [false, true] {
             let (host, code, approve) = review();
@@ -1054,7 +1056,9 @@ async fn a_workspace_client_has_no_return_route_and_needs_explicit_pc_access() {
             while !read(&pc.ep).await.waiting {
                 tokio::task::yield_now().await;
             }
-            let mut pair = vvorkflow_server::Pair::client(&device, dest).await.unwrap();
+            let mut pair = vvorkflow_server::Pair::client(&device, dest.clone())
+                .await
+                .unwrap();
             let prompt = code.await.unwrap();
             assert!(prompt.client_only);
             assert_eq!(prompt.code, pair.prompt.code);
