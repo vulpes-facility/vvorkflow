@@ -1,5 +1,7 @@
 //! Only the bundled Android WebView receives this command set.
+mod copies;
 use crate::pc::{Computer, Computers};
+use crate::remote_copies::{self, RemoteCopies};
 use serde_json::Value;
 use std::net::SocketAddr;
 use tauri::{
@@ -123,8 +125,14 @@ async fn pc_disconnect(pcs: State<'_, Computers>) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn pc_forget(pcs: State<'_, Computers>, id: String) -> Result<(), String> {
-    pcs.forget(&id).await
+async fn pc_forget(
+    pcs: State<'_, Computers>,
+    copies: State<'_, RemoteCopies>,
+    id: String,
+) -> Result<(), String> {
+    pcs.forget(&id).await?;
+    copies.forget(&id);
+    Ok(())
 }
 
 #[tauri::command]
@@ -170,6 +178,13 @@ pub fn run() {
         )
         .setup(|app| {
             let root = app.path().app_local_data_dir()?.join("connections");
+            app.manage(crate::pc_transfers::Transfers::default());
+            app.manage(RemoteCopies::new(
+                app.path().app_cache_dir()?.join("remote-copies"),
+                remote_copies::Limits::DEFAULT,
+                std::sync::Arc::new(remote_copies::SystemClock),
+                remote_copies::provenance::system(),
+            ));
             app.manage(Computers::load(root).map_err(std::io::Error::other)?);
             Ok(())
         })
@@ -185,6 +200,9 @@ pub fn run() {
             pc_disconnect,
             pc_forget,
             pc_drafts,
+            copies::pc_check_copy,
+            copies::pc_open_copy,
+            copies::pc_cancel_copy,
             request,
             stream,
             ack

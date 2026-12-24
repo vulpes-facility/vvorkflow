@@ -46,6 +46,21 @@ export function forget(id: string) {
 export function draftCount(id: string) {
   return invoke<number>('pc_drafts', { id })
 }
+export interface CopyTarget {
+  id: string
+  workspace: string
+  worktree: string
+  path: string
+}
+export function checkCopy(target: CopyTarget) {
+  return invoke<void>('pc_check_copy', { target })
+}
+export function openCopy(target: CopyTarget, attempt: string) {
+  return invoke<void>('pc_open_copy', { target, attempt })
+}
+export function cancelCopy(attempt: string) {
+  return invoke<void>('pc_cancel_copy', { attempt })
+}
 export function disconnect() {
   return invoke<void>('pc_disconnect')
 }

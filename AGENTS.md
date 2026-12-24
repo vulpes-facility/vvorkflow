@@ -37,6 +37,8 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `apps/desktop/src/pages/android/` - PC pairing, workspace navigation, text editing and terminal controls on Android.
 - `apps/desktop/src/shared/editor/` - The common CodeMirror theme, indentation, line endings, and the diff of the diff views.
 - `apps/desktop/src-tauri/src/android.rs` - The native commands available to the Android WebView.
+- `apps/desktop/src-tauri/src/android/copies.rs` - Checks a PC file and shares a read-only copy with an Android viewer.
+- `apps/desktop/src-tauri/src/pc_transfers.rs` - Cancels a pending copy when its Android confirmation sheet closes.
 - `apps/desktop/src-tauri/src/pc.rs` - The Android device identity, PC pins and remote connections.
 - `apps/desktop/src-tauri/gen/android/` - The Android Gradle project, activity and network permission request.
 - `apps/desktop/e2e-app/android.test.ts` - The debug WebView check with a disposable PC engine.

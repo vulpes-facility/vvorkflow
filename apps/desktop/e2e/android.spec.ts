@@ -16,6 +16,8 @@ declare global {
       failWatch: boolean
       legacy: boolean
       openedLinks: string[]
+      copies: string[]
+      copyCancelled: boolean
       state?: unknown
       searches: string[]
       watches: string[]
@@ -1397,4 +1399,44 @@ test.describe('Android Markdown', () => {
       url,
     ])
   })
+})
+
+test('Back cancels a pending file copy', async ({ page }) => {
+  await page.goto(files)
+  await page.getByRole('button', { name: 'Open a copy of LICENSE' }).click()
+  await page.getByRole('button', { name: 'Open copy' }).click()
+  await expect(page.getByRole('button', { name: 'Opening…' })).toBeDisabled()
+  await page.evaluate(() => window.phoneLink?.back())
+  await expect(page.getByRole('dialog')).toBeHidden()
+  await expect
+    .poll(() => page.evaluate(() => window.phoneLink?.copyCancelled))
+    .toBe(true)
+  expect(await page.evaluate(() => window.phoneLink?.copies)).toEqual([])
+})
+
+test('only an explicit choice opens a copy of a PC file', async ({ page }) => {
+  await page.goto(files)
+  const select = page.getByRole('button', { name: 'Open a copy of README.md' })
+  await select.click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(dialog).toBeHidden()
+  expect(await page.evaluate(() => window.phoneLink?.copies)).toEqual([])
+  await select.click()
+  await dialog.getByRole('button', { name: 'Open copy' }).click()
+  await expect(dialog).toBeHidden()
+  expect(await page.evaluate(() => window.phoneLink?.copies)).toEqual([
+    'README.md',
+  ])
+  await page.getByRole('button', { name: /^src\b/ }).click()
+  await page.getByRole('button', { name: 'Open a copy of worker.ts' }).click()
+  await expect(dialog.getByRole('alert')).toHaveText(
+    'Programs from another computer do not open here',
+  )
+  await expect(dialog.getByRole('button', { name: 'Open copy' })).toBeDisabled()
+  await page.evaluate(() => window.phoneLink?.back())
+  await expect(dialog).toBeHidden()
+  expect(await page.evaluate(() => window.phoneLink?.copies)).toEqual([
+    'README.md',
+  ])
 })

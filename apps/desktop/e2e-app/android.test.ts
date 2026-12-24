@@ -173,6 +173,18 @@ test(
     await expect(page.getByText(/private-project/)).toHaveCount(0)
     await expect(button(/^another /)).toBeVisible()
     await tap(/^sample /)
+    await tap('Open a copy of program.sh')
+    const copy = page.getByRole('dialog')
+    await expect(copy.getByRole('alert')).toContainText(
+      'Programs from another computer do not open here',
+    )
+    await expect(button('Open copy')).toBeDisabled()
+    await tap('Cancel')
+    await expect(copy).toBeHidden()
+    await tap('Open a copy of README.md')
+    await expect(button('Open copy')).toBeEnabled()
+    await tap('Cancel')
+    await expect(copy).toBeHidden()
     await tap('README.md')
     const readme = page.getByRole('textbox', { name: 'README.md' })
     await expect(readme).toContainText('Workflow')
