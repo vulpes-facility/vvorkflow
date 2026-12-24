@@ -7,6 +7,7 @@ declare global {
     quits?: number
     workspaceRefreshes?: number
     refuseWorkspaceSwitch?: string
+    runTriggerBlurChecks?: () => number
   }
 }
 
@@ -470,3 +471,52 @@ for (const platform of ['windows', 'linux']) {
     await expect(page.getByRole('option', { name: /runner/ })).toBeVisible()
   })
 }
+
+test('a menu stays open when the blur check of its trigger runs after the focus reached a submenu', async ({
+  page,
+}) => {
+  // A loaded renderer runs queued keys before timers. Base UI checks the
+  // focus a zero-delay timer after a trigger of the bar loses it. This holds
+  // that timer until the focus is in the submenu of Open Recent.
+  await page.addInitScript(() => {
+    const held = new Map<number, () => void>()
+    let next = 2 ** 30
+    const { setTimeout, clearTimeout } = window
+    window.setTimeout = ((
+      handler: TimerHandler,
+      timeout?: number,
+      ...args: unknown[]
+    ) => {
+      const event = window.event
+      if (
+        !timeout &&
+        typeof handler === 'function' &&
+        event?.type === 'focusout' &&
+        event.target instanceof Element &&
+        event.target.matches('[data-slot="menubar-trigger"]')
+      ) {
+        const id = next++
+        held.set(id, () => handler(...args))
+        return id
+      }
+      return setTimeout(handler, timeout, ...args)
+    }) as typeof window.setTimeout
+    window.clearTimeout = (id) => {
+      if (!held.delete(id as number)) clearTimeout(id)
+    }
+    window.runTriggerBlurChecks = () => {
+      const checks = [...held.values()]
+      held.clear()
+      for (const check of checks) check()
+      return checks.length
+    }
+  })
+  const { item, open, origin } = await recentWorkspaceMenu(page, 'linux')
+  await open()
+  expect(await page.evaluate(() => window.runTriggerBlurChecks!())).toBe(1)
+  await expect(page.locator('[role="menu"][data-open]')).toHaveCount(2)
+  await expect(item('atlas-api')).toBeFocused()
+  await page.keyboard.press('F10')
+  await expect(page.getByRole('menu')).toHaveCount(0)
+  await expect(origin).toBeFocused()
+})

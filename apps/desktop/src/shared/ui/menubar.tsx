@@ -19,9 +19,43 @@ function Menubar({ className, ...props }: MenubarPrimitive.Props) {
   )
 }
 
-function MenubarMenu({ onOpenChange, ...props }: MenuPrimitive.Root.Props) {
+// A menu of the bar and its submenus share one owner. The root popup returns
+// focus for the entire menu, including a key or command in a submenu that
+// closes all levels at once.
+const FocusOwner = createContext('')
+
+function MenubarMenu({
+  onOpenChange,
+  children,
+  ...props
+}: Omit<MenuPrimitive.Root.Props, 'children'> & { children?: ReactNode }) {
+  const owner = useId()
   const open = useOpenMenu(onOpenChange)
-  return <MenuPrimitive.Root data-slot="menubar-menu" {...props} {...open} />
+  return (
+    <MenuPrimitive.Root
+      data-slot="menubar-menu"
+      {...props}
+      actionsRef={open.actionsRef}
+      onOpenChange={(next, details) => {
+        // While a menu of the bar is open, Base UI closes it a timer after
+        // its trigger loses the focus, unless the focus is then in its popup.
+        // A submenu is in another portal, so a check that runs late, after
+        // queued keys moved the focus into a submenu, would close the menu
+        // under the focus. A menu stays open while the focus is in it or in
+        // one of its submenus.
+        if (
+          !next &&
+          details.reason === 'trigger-focus' &&
+          document.activeElement?.closest<HTMLElement>('[data-focus-owner]')
+            ?.dataset.focusOwner === owner
+        )
+          return details.cancel()
+        open.onOpenChange(next, details)
+      }}
+    >
+      <FocusOwner value={owner}>{children}</FocusOwner>
+    </MenuPrimitive.Root>
+  )
 }
 
 function MenubarTrigger({ className, ...props }: MenuPrimitive.Trigger.Props) {
@@ -37,10 +71,6 @@ function MenubarTrigger({ className, ...props }: MenuPrimitive.Trigger.Props) {
   )
 }
 
-// The root popup returns focus for the entire menu, including a key or
-// command in a submenu that closes all levels at once.
-const FocusOwner = createContext<string | undefined>(undefined)
-
 function MenubarContent({
   children,
   className,
@@ -48,8 +78,7 @@ function MenubarContent({
   submenu = false,
   ...props
 }: MenuPrimitive.Popup.Props & { submenu?: boolean }) {
-  const id = useId()
-  const owner = useContext(FocusOwner) ?? id
+  const owner = useContext(FocusOwner)
   return (
     <MenuPrimitive.Portal>
       <MenuPrimitive.Positioner
@@ -69,7 +98,7 @@ function MenubarContent({
           finalFocus={keepMovedFocus(finalFocus, owner)}
           {...props}
         >
-          <FocusOwner value={owner}>{children}</FocusOwner>
+          {children}
         </MenuPrimitive.Popup>
       </MenuPrimitive.Positioner>
     </MenuPrimitive.Portal>

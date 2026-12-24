@@ -438,6 +438,7 @@ Known limit: CI does not check a real drag of the system on macOS and Linux.
    In an open menu, `F10` and `Alt` close the menu and give the focus back to the element where the menu opened, as in the menus of Windows and GTK.\
    They do not give the focus to the menu bar.\
    In **Open Recent**, Escape closes the submenu first, then File, then the menu bar.\
+   A menu stays open while the focus is in it or in one of its submenus, also when the web view runs queued keys before its timers.\
    In the menu bar with no open menu, `F10` and `Alt` leave the menu bar and give the focus back to the element that had it before.\
    On macOS, they do nothing in a menu, and `F6` does nothing in an open menu on each system.\
    A terminal and a modal dialog keep `F10` and `Alt`, by the rule of the window keys in "Keyboard".\
