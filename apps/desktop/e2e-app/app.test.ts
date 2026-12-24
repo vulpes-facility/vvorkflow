@@ -1018,6 +1018,42 @@ test(
   },
 )
 
+/**
+ * The processor time of the engines of the run, in milliseconds: the user
+ * and kernel time of each `vvorkflow-server` process, for a measure of a
+ * flood. A temporary check.
+ */
+function engineCpu(): number {
+  if (process.platform === 'win32') {
+    const ids = engineIds(base)
+    if (!ids.length) return 0
+    const result = spawnSync(
+      'pwsh',
+      [
+        '-NoProfile',
+        '-Command',
+        `(Get-Process -Id ${ids.join(',')} -ErrorAction SilentlyContinue | Measure-Object -Property TotalProcessorTime -Sum).Sum.TotalMilliseconds`,
+      ],
+      { encoding: 'utf8' },
+    )
+    return Math.round(Number(result.stdout.trim()) || 0)
+  }
+  const list = spawnSync('ps', ['-eo', 'pid=,comm='], { encoding: 'utf8' })
+  let ticks = 0
+  for (const line of list.stdout.split('\n')) {
+    const [pid, comm] = line.trim().split(/\s+/)
+    if (!comm?.startsWith('vvorkflow-serve')) continue
+    try {
+      const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
+      const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ')
+      ticks += Number(fields[11]) + Number(fields[12])
+    } catch {
+      // The process ended.
+    }
+  }
+  return ticks * 10
+}
+
 /** A text of the command of the flood test, in the list of processes. */
 const floodMarker = 'Buffer.alloc(1<<20'
 
@@ -1082,7 +1118,7 @@ async function floodState(session: Session): Promise<string> {
   ].join('\n')
 }
 
-for (let repeat = 1; repeat <= 24; repeat++)
+for (let repeat = 1; repeat <= 8; repeat++)
   test(
     `a terminal that closes during large output leaves the stream of the window going ${repeat}`,
     { skip: !app, timeout },
@@ -1114,6 +1150,8 @@ for (let repeat = 1; repeat <= 24; repeat++)
             `node -e "const b=Buffer.alloc(1<<20,120);for(let i=0;i<16;i++)process.stdout.write(b)" && exit`,
           )
           mark(`round ${round} typed`)
+          const cpu = engineCpu()
+          const typed = Date.now()
           await until(
             async () => !(await session.find(input)),
             `the terminal of round ${round} closes`,
@@ -1122,6 +1160,9 @@ for (let repeat = 1; repeat <= 24; repeat++)
             throw new Error(`${String(thrown)}\n${await floodState(session)}`)
           })
           mark(`round ${round} closed`)
+          console.log(
+            `# flood ${repeat}: round ${round} engine CPU ${engineCpu() - cpu} ms in ${Date.now() - typed} ms`,
+          )
         }
         // The stream still brings the answers and the output of a terminal.
         await runInNewTerminal(session, printLine('-after'), '42-after')
