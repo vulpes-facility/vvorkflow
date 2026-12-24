@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
+import { groups } from './tab-strip.js'
 import { tabToControl } from './keyboard.js'
 import { audit } from './screen-checks.js'
 
@@ -637,6 +638,82 @@ test('the menu of a Markdown tab opens its preview, which shows each save', asyn
   await expect(page.getByRole('heading', { name: 'Task queue' })).toBeVisible()
 })
 
+for (const scheme of ['light', 'dark']) {
+  test(`Markdown switches in place and keeps the pinned editor in ${scheme}`, async ({
+    page,
+  }, testInfo) => {
+    await page.goto(story + ';colorScheme:' + scheme)
+    await page.getByRole('treeitem', { name: /^scratch\.md/ }).click()
+    const editor = page.getByRole('textbox', { name: 'scratch.md' })
+    await expect(editor).toBeFocused()
+    const preview = page.getByRole('region', { name: 'Markdown preview' })
+    const toggle = () => page.keyboard.press('Control+Shift+v')
+    const reads = await page.evaluateHandle(() => {
+      const files = window.sampleFiles!
+      const read = files.read
+      let count = 0
+      files.read = (...args) => {
+        if (args[1] === 'scratch.md') count++
+        return read(...args)
+      }
+      return () => count
+    })
+    const original = await groups(page)
+    await toggle()
+    await expect(preview).toBeFocused()
+    expect(await groups(page)).toEqual(original)
+    await expect(
+      preview.getByRole('heading', { name: 'Job queue' }),
+    ).toBeVisible()
+    await page.mouse.move(0, 0)
+    await page.screenshot({
+      path: `screens/${testInfo.project.name}/markdown-in-place-${scheme}.png`,
+    })
+    await expect(tab(page).getByText('scratch.md', { exact: true })).toHaveCSS(
+      'font-style',
+      'italic',
+    )
+    await toggle()
+    await expect(editor).toBeFocused()
+    expect(await reads.evaluate((count) => count())).toBe(0)
+    await tab(page).click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Pin tab', exact: true }).click()
+    const pinned = page.getByRole('tab', {
+      name: 'scratch.md, pinned',
+      exact: true,
+    })
+    await pinned.click()
+    await editor.press('Control+End')
+    await page.keyboard.insertText(
+      '\n' + 'A saved line.\n'.repeat(120) + 'Last line',
+    )
+    await editor.press('Meta+s')
+    await expect(pinned).toHaveAccessibleDescription('')
+    await editor.press('Shift+Home')
+    const selection = () =>
+      page.evaluate(() => document.getSelection()?.toString())
+    await expect.poll(selection).toBe('Last line')
+    const scroll = () =>
+      page.locator('.cm-scroller:visible').evaluate((node) => node.scrollTop)
+    await expect.poll(scroll).toBeGreaterThan(0)
+    const top = await scroll()
+    const before = await groups(page)
+    expect(before).toEqual([['scratch.md, pinned', 'Welcome']])
+    await toggle()
+    await expect(preview).toBeFocused()
+    await expect(preview).toContainText('Last line')
+    expect(await groups(page)).toEqual(before)
+    await toggle()
+    await expect(editor).toBeFocused()
+    expect(await groups(page)).toEqual(before)
+    await expect.poll(selection).toBe('Last line')
+    await expect.poll(scroll).toBe(top)
+    await editor.press('Meta+z')
+    await expect(editor).not.toContainText('Last line')
+    await expect(pinned).toHaveAccessibleDescription('Unsaved changes')
+  })
+}
+
 test('Ctrl+Shift+V toggles a full-width live preview and keeps the draft', async ({
   page,
 }) => {
@@ -652,6 +729,9 @@ test('Ctrl+Shift+V toggles a full-width live preview and keeps the draft', async
     preview.getByRole('heading', { name: 'Unsaved draft' }),
   ).toBeVisible()
   await expect(preview).toBeFocused()
+  expect(await groups(page)).toEqual([
+    ['Welcome', 'scratch.md', 'scratch.md (preview)'],
+  ])
   await expect(preview.locator('pre code span').first()).toHaveText('const')
   const inset = await preview.evaluate(
     (node) =>
@@ -662,6 +742,7 @@ test('Ctrl+Shift+V toggles a full-width live preview and keeps the draft', async
   await preview.press('Control+Shift+v')
   await expect(editor).toBeVisible()
   await expect(preview).toHaveCount(0)
+  expect(await groups(page)).toEqual([['Welcome', 'scratch.md']])
   await expect(tab(page)).toHaveAccessibleDescription('Unsaved changes')
   expect(await disk(page)).toBe(before)
   await tab(page).click({ button: 'right' })
@@ -776,6 +857,9 @@ test('a shortcut can be changed and reset without stealing Save', async ({
   await expect(shortcut).toBeFocused()
   await expect(shortcut).toHaveValue(/V$/)
   await tab(page).click()
+  await expect(preview).toBeFocused()
+  await preview.press('Control+Shift+v')
+  await expect(editor).toBeFocused()
   await editor.press('Control+Shift+v')
   await expect(preview).toBeVisible()
 })
