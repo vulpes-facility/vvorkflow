@@ -1,12 +1,6 @@
 import { CaseSensitive, Regex, WholeWord, X } from 'lucide-react'
-import { useState } from 'react'
-import {
-  childPath,
-  cn,
-  displayPath,
-  localKey,
-  useVirtualRows,
-} from '@/shared/lib'
+import { useRef, useState } from 'react'
+import { childPath, cn, displayPath, useVirtualRows } from '@/shared/lib'
 import {
   MatchPreview,
   searchStatus,
@@ -51,6 +45,18 @@ export function TextSearch({
   // tells one Enter from the next.
   const [run, setRun] = useState({ query: '', count: 0 })
   const { query } = run
+  // The submit of the form starts a search: the implicit submit of Enter,
+  // or of the Search key of a soft keyboard. Gboard gives it before the end
+  // of its composition, so a submit in a composition waits for that end and
+  // searches the committed word. An Enter that only ends a composition, as
+  // on a desktop, gives no submit.
+  const field = useRef<HTMLInputElement>(null)
+  const composition = useRef({ open: false, submitted: false })
+  const submit = () =>
+    setRun((current) => ({
+      query: field.current?.value ?? '',
+      count: current.count + 1,
+    }))
   const [flags, setFlags] = useState<SearchFlags>({
     matchCase: false,
     wholeWord: false,
@@ -106,8 +112,16 @@ export function TextSearch({
   return (
     <div className={cn('flex min-h-0 flex-1 flex-col', hidden && 'hidden')}>
       <TopBar title="Search" detail={title} back={back} />
-      <div className="flex shrink-0 items-center gap-1 border-b border-hairline p-3 pr-1">
+      <form
+        className="flex shrink-0 items-center gap-1 border-b border-hairline p-3 pr-1"
+        onSubmit={(event) => {
+          event.preventDefault()
+          if (composition.current.open) composition.current.submitted = true
+          else submit()
+        }}
+      >
         <Input
+          ref={field}
           autoFocus
           type="search"
           enterKeyHint="search"
@@ -116,14 +130,13 @@ export function TextSearch({
           className="h-12 min-w-0 flex-1 px-3 text-lg"
           value={text}
           onChange={(event) => setText(event.target.value)}
-          onKeyDown={(event) => {
-            // An Enter that the IME takes ends its composition and does not
-            // search. The Search key of a soft keyboard, such as Gboard,
-            // commits the word and then gives the Enter.
-            if (event.key !== 'Enter' || !localKey(event.nativeEvent)) return
-            event.preventDefault()
-            const next = event.currentTarget.value
-            setRun((current) => ({ query: next, count: current.count + 1 }))
+          onCompositionStart={() => {
+            composition.current = { open: true, submitted: false }
+          }}
+          onCompositionEnd={() => {
+            const { submitted } = composition.current
+            composition.current = { open: false, submitted: false }
+            if (submitted) submit()
           }}
           autoCorrect="off"
           autoCapitalize="none"
@@ -139,7 +152,7 @@ export function TextSearch({
           }}
           disabled={!text}
         />
-      </div>
+      </form>
       <div
         role="group"
         aria-label="Search options"

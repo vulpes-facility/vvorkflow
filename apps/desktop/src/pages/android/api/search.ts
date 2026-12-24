@@ -97,7 +97,8 @@ export function useTextSearch({
 }): FoundText {
   // Paths have no NUL, so one string stands for the list.
   const trees = worktrees.join('\0')
-  const live = enabled && !!query
+  // A workspace whose projects all went has nothing to search.
+  const live = enabled && !!query && worktrees.length > 0
   // A new search starts the matches again.
   const search = JSON.stringify([trees, query, flags, run, live])
   const [found, setFound] = useState<Kept>({ search, ...idle })

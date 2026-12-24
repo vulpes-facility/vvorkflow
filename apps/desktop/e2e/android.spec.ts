@@ -742,12 +742,9 @@ test('Search takes the Korean text that the IME commits, on Enter', async ({
       selectionEnd: text.length,
     })
   for (const step of ['ㄱ', '기', '긷', '기다']) await compose(step)
-  // An Enter while the IME composes belongs to the IME.
-  await page.keyboard.press('Enter')
   await client.send('Input.insertText', { text: '기다' })
   await expect(searchbox(page)).toHaveValue('기다')
   expect(await page.evaluate(() => window.phoneLink!.textSearches)).toEqual([])
-  // The Search key of Gboard commits the word, and then gives the Enter.
   await page.keyboard.press('Enter')
   await expect(page.getByRole('status')).toHaveText('1 result in 1 file.')
   await expect(
@@ -756,6 +753,95 @@ test('Search takes the Korean text that the IME commits, on Enter', async ({
   expect(await page.evaluate(() => window.phoneLink!.textSearches)).toEqual([
     '기다',
   ])
+})
+
+// The events of one tap of the Search key of Gboard in a Korean
+// composition, in the order of Android System WebView: the submit comes
+// before the end of the composition.
+test('the Search key in a composition searches the committed word once, and an IME Enter does not search', async ({
+  page,
+}) => {
+  await openSearch(page)
+  const searches = () => page.evaluate(() => window.phoneLink!.textSearches)
+  // Each step is an event type and its data: `compose` sets the composed
+  // text, as the IME does, and `submit` submits the form, as the implicit
+  // submit of the Search key does.
+  const fire = (steps: [string, string?][]) =>
+    page.evaluate((steps) => {
+      const field = document.querySelector<HTMLInputElement>(
+        'input[aria-label="Text to find"]',
+      )!
+      const setValue = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        'value',
+      )!.set!
+      for (const [type, data = ''] of steps) {
+        if (type === 'compose') {
+          setValue.call(field, data)
+          field.dispatchEvent(
+            new InputEvent('input', {
+              bubbles: true,
+              isComposing: true,
+              inputType: 'insertCompositionText',
+              data,
+            }),
+          )
+        } else if (type.startsWith('composition'))
+          field.dispatchEvent(
+            new CompositionEvent(type, { bubbles: true, data }),
+          )
+        else if (type.startsWith('key'))
+          field.dispatchEvent(
+            new KeyboardEvent(type, {
+              bubbles: true,
+              key: data,
+              isComposing: true,
+            }),
+          )
+        else if (type === 'beforeinput')
+          field.dispatchEvent(
+            new InputEvent(type, {
+              bubbles: true,
+              cancelable: true,
+              inputType: data,
+            }),
+          )
+        else if (type === 'submit') field.form!.requestSubmit()
+      }
+    }, steps)
+  await fire([
+    ['compositionstart'],
+    ...['ㅅ', '시', '실', '실ㅎ', '실해', '실행'].map(
+      (text): [string, string] => ['compose', text],
+    ),
+    ['keydown', 'Enter'],
+    ['beforeinput', 'insertLineBreak'],
+    ['keyup', 'Enter'],
+    ['submit'],
+    ['keydown', 'Process'],
+  ])
+  // The submit waits for the end of the composition.
+  await page.waitForTimeout(300)
+  expect(await searches()).toEqual([])
+  await fire([['compositionend', '실행']])
+  await expect(page.getByRole('status')).toHaveText('1 result in 1 file.')
+  await page.waitForTimeout(300)
+  expect(await searches()).toEqual(['실행'])
+
+  // An Enter that ends a composition, as on a desktop, sends no submit.
+  await fire([
+    ['compositionstart'],
+    ['compose', '다시'],
+    ['keydown', 'Enter'],
+    ['compositionend', '다시'],
+  ])
+  await page.waitForTimeout(300)
+  expect(await searches()).toEqual(['실행'])
+  // A plain Enter searches, and each Enter searches again.
+  await searchbox(page).press('Enter')
+  await expect.poll(searches).toEqual(['실행', '다시'])
+  await searchbox(page).press('Enter')
+  await expect.poll(searches).toEqual(['실행', '다시', '다시'])
 })
 
 test('a new search and Back stop the search on the PC while its page waits', async ({
