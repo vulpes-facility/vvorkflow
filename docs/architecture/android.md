@@ -52,7 +52,8 @@ The screen of the PCs ends with one static row below the [update notice](#update
    The app core reads them from the web bundle in the APK, with no network.\
    The notices are read-only text in a scroll area.\
    A build without notices, such as a development build, shows a note in their place.
-3. Back or **Close** closes the sheet.
+3. Back or **Close** closes the sheet.\
+   The screen has one handler of Back, which closes the top layer first: the sheet, and with the next Back the pairing, the pairing form or the question before **Forget PC** under it.
 4. The row keeps its height while the version comes, so it MUST NOT move other content.\
    It stays in the safe areas of the window and fits a width of 320 CSS pixels.
 
