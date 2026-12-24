@@ -16,7 +16,9 @@ There is no separate design file.
 4. Map each third-party theme, such as dockview, to the semantic variables, as `src/app/styles/dockview-theme.css` does.
 5. The app icon is the exception to rule 1, because an icon file cannot read `tokens.css`.\
    Its source, `apps/desktop/src-tauri/icons/icon.svg`, keeps the sRGB values of the tokens that it uses.\
-   After a change to it, run `pnpm --filter @vvorkflow/desktop tauri icon src-tauri/icons/icon.svg -o src-tauri/icons`, and keep only the desktop sizes.
+   After a change to it, run `pnpm --filter @vvorkflow/desktop tauri icon src-tauri/icons/icon.svg -o src-tauri/icons`, and keep only the desktop sizes.\
+   For the macOS tray template, keep the two paths and their group from the same SVG, use black strokes on transparency and set the view box to `148 148 728 728`.\
+   Run the icon command on that SVG with `-p 22 -p 44` and save the outputs as `trayTemplate.png` and `trayTemplate@2x.png` in the same icon folder.
 6. `apps/desktop/tests/design-tokens.test.ts` checks these rules in part:\
    the structure of `tokens.css` (rules 1 and 2), raw color values, raw lengths in arbitrary values and Tailwind palette colors in `src/` (rule 3), and the contrast rules below.\
    It does not check opacity modifiers such as `bg-primary/80`, so check those in review.\

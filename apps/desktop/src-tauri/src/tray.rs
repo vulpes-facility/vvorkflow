@@ -7,3 +7,6 @@ mod model;
 mod platform;
 
 pub use controller::{ending, focused, on_menu, quit, quit_canceled, start, stays, window_opened};
+
+#[cfg(target_os = "macos")]
+pub use controller::reopen;

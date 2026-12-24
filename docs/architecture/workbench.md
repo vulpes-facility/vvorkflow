@@ -34,18 +34,27 @@ The notice follows the rule of the notices ([Design](../conventions/design.md), 
 
 ## Tray
 
-1. On Windows, the app shows an icon in the notification area while at least one local engine of the runtime folder of the user runs ([Engine status](engine.md#engine-status)), and hides the icon when no engine runs.\
-   The icon is the color icon of the app.\
-   Its tooltip tells the release and the sessions of the engine, such as `vvorkflow · Engine v0.9.0 · 2 sessions`, or the count of the engines and of their sessions when more than one engine runs.\
-   macOS and Linux have no tray yet: there the app ends when its last window closes.
+1. The app shows a tray icon while at least one local engine in the runtime folder of the user runs ([Engine status](engine.md#engine-status)).
+   - On Windows, the notification area shows the color icon of the app.\
+     Its tooltip tells the release and the sessions of the engine, such as `vvorkflow · Engine v0.9.0 · 2 sessions`, or the count of the engines and their sessions.
+   - On macOS, the menu bar shows a monochrome template of the app mark.\
+     The app uses the Accessory activation policy while it stays with no window.\
+     Opening a window restores the Regular policy and the Dock icon, including a window from a later start or a Dock reopen.
+   - On Linux, the app uses AppIndicator only when the session D-Bus watcher `org.kde.StatusNotifierWatcher` reports `IsStatusNotifierHostRegistered` as true.\
+     GNOME can require the AppIndicator extension.\
+     If the host or indicator library is missing, or the icon cannot be created, the last window MUST close the app.\
+     If the host goes away while the app has no window, the app ends at the next check.
 2. The tray reads the lock and the status file of each engine every 2 seconds, and again when the system asks the app to exit.\
    It never keeps a connection to an engine or polls it, and it never starts an engine.
 3. When the last window closes while the tray shows, the app stays, with the tray and no window.\
    The engines keep their sessions, and stop by the idle rule ([Engine process](engine.md#engine-process), rule 8).\
    Only a window that opens ends this stay, by any path, such as the tray or a later start of the app: a window that fails to open keeps the stay.\
    When no local engine runs and no window is open, the app hides the tray and ends.
-4. A left click on the icon gives the focus to the window that had it last, or opens a window as a start of the app does when no window is open.\
-   A right click opens the menu:
+4. On Windows, a left click on the icon gives the focus to the window that had it last, or opens a window as a start of the app does when no window is open.\
+   A right click opens the menu on Windows.\
+   On macOS, clicking the icon opens the menu and MUST NOT open or focus a window.\
+   On Linux, the desktop host handles the click.\
+   The menu has these rows.
    - **Open window**, which opens a window as a start of the app does; while a window is open, the row is **New window**, and opens a new window.
    - A row for each engine, which only tells its release and its sessions, such as **Engine v0.9.0 · 2 sessions**.\
      When more than one engine runs, each row also tells **(primary)** or **(earlier)** ([Engine versions](engine.md#engine-versions)).\

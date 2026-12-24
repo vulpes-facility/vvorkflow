@@ -13,6 +13,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -1507,6 +1508,51 @@ test(
       assert.equal(await activePanel(session), caller)
     } finally {
       await session.close()
+    }
+  },
+)
+
+// The Linux app job runs in a new D-Bus session under Xvfb with no tray
+// host. Observe the actual app before ending the WebDriver session, since
+// the driver can stop the app itself.
+test(
+  'without a tray host the last window exits the app and leaves its engine running',
+  { skip: !app || process.platform !== 'linux' || !process.env.CI, timeout },
+  async () => {
+    const folder = project('no-tray-host')
+    const session = await Session.start(driver, app!, [folder])
+    try {
+      await opened(session, 'no-tray-host')
+      const pidOf = (program: string) => {
+        const expected = realpathSync(program)
+        const pid = readdirSync('/proc').find((id) => {
+          try {
+            return (
+              /^\d+$/.test(id) &&
+              realpathSync(`/proc/${id}/exe`) === expected &&
+              readFileSync(`/proc/${id}/environ`, 'utf8')
+                .split('\0')
+                .includes(`XDG_RUNTIME_DIR=${join(base, 'run')}`)
+            )
+          } catch {
+            return false
+          }
+        })
+        assert.ok(pid, `the test started ${program}`)
+        return Number(pid)
+      }
+      const desktop = pidOf(app!)
+      const engine = pidOf(join(dirname(app!), 'vvorkflow-server'))
+      await session.run(
+        `setTimeout(() => window.__TAURI_INTERNALS__.invoke('plugin:window|destroy'), 100)`,
+      )
+      await until(
+        async () => !alive(desktop),
+        'the app exits without a tray host',
+      )
+      assert.ok(alive(engine), 'the local engine outlives the app')
+    } finally {
+      await session.close().catch(() => undefined)
     }
   },
 )

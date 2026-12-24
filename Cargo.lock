@@ -5582,6 +5582,7 @@ dependencies = [
  "gtk",
  "keyring",
  "libc",
+ "libloading",
  "log",
  "muda",
  "objc2-foundation",

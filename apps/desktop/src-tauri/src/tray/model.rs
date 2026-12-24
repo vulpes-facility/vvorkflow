@@ -124,13 +124,15 @@ pub struct Lifecycle {
 }
 
 impl Lifecycle {
-    /// The system asks the app to exit with `code`. The app stays only when
-    /// its last window closed (`code` none), not for Quit or a restart,
-    /// while a local engine runs (`running`, which it reads only then).
-    ///
-    /// Returns whether the app stays.
-    pub fn exit_requested(&mut self, code: Option<i32>, running: impl FnOnce() -> bool) -> bool {
-        let stays = code.is_none() && !self.quitting && running();
+    /// Only a last window close can require a fresh tray read. Skip it for
+    /// an explicit exit, a restart or a quit already in progress.
+    pub fn may_stay(&self, code: Option<i32>) -> bool {
+        code.is_none() && !self.quitting
+    }
+
+    /// An engine alone is insufficient. Its tray must be reachable.
+    pub fn exit_requested(&mut self, code: Option<i32>, visible: bool) -> bool {
+        let stays = self.may_stay(code) && visible;
         self.stayed |= stays;
         stays
     }
@@ -142,11 +144,11 @@ impl Lifecycle {
         std::mem::take(&mut self.stayed)
     }
 
-    /// Whether the app that stayed for its tray ends: when no local engine
-    /// runs and no window is open. An app that never stayed, such as at its
-    /// start, does not end.
-    pub fn ends(&self, running: bool, windows: usize) -> bool {
-        self.stayed && !running && windows == 0
+    /// Whether the app that stayed for its tray ends: when the tray is
+    /// unavailable and no window is open. An app that never stayed, such
+    /// as at its start, does not end.
+    pub fn ends(&self, visible: bool, windows: usize) -> bool {
+        self.stayed && !visible && windows == 0
     }
 
     /// Quit, or the restart of an update: the next close of the last window
@@ -255,7 +257,7 @@ mod tests {
 
     #[test]
     fn the_app_stays_for_its_tray_only_when_the_last_window_closes() {
-        let stays = |code, running| Lifecycle::default().exit_requested(code, || running);
+        let stays = |code, visible| Lifecycle::default().exit_requested(code, visible);
         assert!(stays(None, true));
         // No engine runs: the app ends as before.
         assert!(!stays(None, false));
@@ -265,9 +267,9 @@ mod tests {
         // Quit and File > Exit, until a window stays after its question.
         let mut life = Lifecycle::default();
         life.quit();
-        assert!(!life.exit_requested(None, || panic!("no read for a quit")));
+        assert!(!life.may_stay(None));
         life.quit_canceled();
-        assert!(life.exit_requested(None, || true));
+        assert!(life.exit_requested(None, true));
     }
 
     #[test]
@@ -275,10 +277,21 @@ mod tests {
         // An app that never stayed, such as at its start, does not end.
         assert!(!Lifecycle::default().ends(false, 0));
         let mut life = Lifecycle::default();
-        life.exit_requested(None, || true);
+        life.exit_requested(None, true);
         assert!(life.ends(false, 0));
         assert!(!life.ends(true, 0));
         assert!(!life.ends(false, 1));
+    }
+
+    #[test]
+    fn an_unavailable_tray_cannot_keep_a_windowless_app() {
+        let mut life = Lifecycle::default();
+        assert!(!life.exit_requested(None, false));
+        assert!(life.exit_requested(None, true));
+        // The watcher lost its host or the native menu update failed.
+        assert!(life.ends(false, 0));
+        assert!(!life.ends(false, 1));
+        assert!(!life.may_stay(Some(0)));
     }
 
     #[test]
@@ -287,7 +300,7 @@ mod tests {
         // when its engines stop, and is never left with no window and no
         // tray.
         let mut life = Lifecycle::default();
-        life.exit_requested(None, || true);
+        life.exit_requested(None, true);
         assert!(life.ends(false, 0));
         // A window opens, from the tray or from a later start of the app:
         // the app no longer stays, and the next close of the last window
@@ -295,6 +308,6 @@ mod tests {
         assert!(life.window_opened());
         assert!(!life.window_opened());
         assert!(!life.ends(false, 0));
-        assert!(life.exit_requested(None, || true));
+        assert!(life.exit_requested(None, true));
     }
 }
