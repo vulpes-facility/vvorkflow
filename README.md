@@ -592,6 +592,25 @@ Run `vvorkflow-server remote off` to disconnect peers and stop the listener.\
 The engine keeps the saved address and pairings.\
 Use the full program name for these commands. The `vv` command in agent terminals is for Pager.
 
+#### Manage workspace visibility from the terminal
+
+Run `vvorkflow-server workspaces` with the same login account and projects root as the running engine.
+Each row gives the [sharing status](#shared-workspaces) (**Shared**, **Hidden** or **Not shared**), name and workspace key.
+Use the full key from the last column as one argument.
+For example, set `key` to that value and run the command for the change you want.
+
+- `vvorkflow-server workspaces hide "$key"` hides the workspace from other devices and ends their current connections.
+- `vvorkflow-server workspaces show "$key"` removes the workspace from the hidden list.
+  Its sharing status depends on its location and previous approval.
+- `vvorkflow-server workspaces share "$key"` approves the current projects of a recent workspace.
+  If the workspace is hidden, use `show` to remove the hide.
+
+If the hidden list is missing after initialization or cannot be read, the engine hides all workspaces and reports the problem.
+Use `vvorkflow-server workspaces reset` only to replace an unreadable list with an empty one.
+Previously hidden workspaces can become visible again.
+Confirm in a terminal or use `workspaces reset --yes` to confirm without a prompt.
+A readable list stays intact.
+
 #### Run the engine as a user service
 
 To keep the engine running without a desktop or a remote connection, use the [Linux service](docs/architecture/engine.md#linux-user-service).\

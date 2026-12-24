@@ -51,6 +51,7 @@ fn a_server_command_never_runs_through_the_agent_name_or_confirms_from_a_pipe() 
         "device",
         "remote",
         "devices",
+        "workspaces",
         "pair",
         "service",
         "--service",
@@ -75,6 +76,7 @@ fn a_server_command_never_runs_through_the_agent_name_or_confirms_from_a_pipe() 
             "none",
         ],
         &["remote", "on"],
+        &["workspaces", "reset"],
     ] {
         let output = cli(home).args(args).output().unwrap();
         assert!(!output.status.success());
@@ -331,4 +333,81 @@ async fn terminate_service(server: &mut Server, endpoint: &vvorkflow_server::End
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert!(!endpoint.is_running().unwrap());
+}
+
+#[test]
+fn workspace_commands_use_the_managed_engines_hidden_list_and_approvals() {
+    let folder = tempfile::Builder::new()
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir_in("/tmp")
+        .unwrap();
+    let home = folder.path();
+    let root = home.join("projects");
+    let other = home.join("owner's workspace");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::create_dir(&other).unwrap();
+    let key = vvorkflow_engine::Engine::new(&root)
+        .unwrap()
+        .open_workspace(vvorkflow_protocol::OpenWorkspace {
+            path: other.to_str().unwrap().to_owned(),
+            approve: None,
+            watch: None,
+        })
+        .unwrap()
+        .key;
+    let config = home.join(if cfg!(target_os = "macos") {
+        "Library/Application Support"
+    } else {
+        ".config"
+    });
+    let settings = config.join("io.github.vulpes-facility.vvorkflow/settings.json");
+    let run = |args: &[&str]| cli(home).arg("workspaces").args(args).output().unwrap();
+    assert!(!run(&[]).status.success());
+    let _server = Server(
+        cli(home)
+            .arg("--app-settings")
+            .arg(settings)
+            .spawn()
+            .unwrap(),
+    );
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        let result = run(&[]);
+        if result.status.success() {
+            let row = success(result);
+            assert!(row.starts_with("Not shared\t"), "{row}");
+            assert_eq!(row.trim_end().split('\t').next_back(), Some(key.as_str()));
+            break;
+        }
+        assert!(Instant::now() < until, "{result:?}");
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    for (action, expected) in [
+        ("share", "Shared\t"),
+        ("hide", "Hidden\t"),
+        ("show", "Shared\t"),
+        ("hide", "Hidden\t"),
+    ] {
+        let row = success(run(&[action, &key]));
+        assert!(row.starts_with(expected), "{row}");
+        assert_eq!(success(run(&[])), row);
+    }
+    let missing = run(&["share", "unknown"]);
+    assert!(!missing.status.success());
+    let error = String::from_utf8_lossy(&missing.stderr);
+    assert!(
+        error.contains("owner engine") && error.contains(vvorkflow_server::ENGINE_VERSION),
+        "{error}"
+    );
+    // A late reset cannot clear a healthy list.
+    assert!(success(run(&["reset", "--yes"])).starts_with("Hidden\t"));
+    let list = root.join(".vvorkflow/state/hidden-workspaces.json");
+    std::fs::write(&list, "broken").unwrap();
+    let result = run(&[]);
+    assert!(String::from_utf8_lossy(&result.stderr).contains("Problem:"));
+    assert!(success(result).starts_with("Hidden\t"));
+    assert!(!run(&["reset"]).status.success());
+    assert_eq!(std::fs::read_to_string(&list).unwrap(), "broken");
+    assert!(success(run(&["reset", "--yes"])).starts_with("Shared\t"));
+    assert!(run(&[]).stderr.is_empty());
 }

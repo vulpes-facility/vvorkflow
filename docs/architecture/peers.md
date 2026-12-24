@@ -119,7 +119,7 @@ The engine tests in `crates/vvorkflow-engine/tests/sharing.rs` cover the rules a
 The unit tests in `crates/vvorkflow-engine/src/sharing.rs` cover the commit after a contraction, a watch that a contraction comes during, the spellings of a hidden key and the volume checks on Windows, macOS and Linux, and the unit test in `crates/vvorkflow-server/src/connection.rs` covers a watch that a worker registers while its connection ends.\
 The unit tests in `crates/vvorkflow-server/src/hidden.rs` cover the rules of the list and its marker, the lock with eight stores of one root, a late reset, two roots and the watch of an engine; the unit test in `crates/vvorkflow-server/src/sharing.rs` covers the wait for the connections that a change ends, the one in `crates/vvorkflow-server/src/direct/access/primary.rs` covers the refusal of a secondary engine, the one in `crates/vvorkflow-server/src/connection.rs` covers the stop of the writer before the end of its connection, and `crates/vvorkflow-server/tests/server.rs` covers a hide and a show on the local access endpoint with a remote client.\
 The screen tests in `apps/desktop/e2e/engines.spec.ts` and `apps/desktop/e2e/workbench.spec.ts` cover Settings and the menu of the Workspaces view.\
-The CLI is still pending.
+The [workspace commands](../../README.md#manage-workspace-visibility-from-the-terminal) run against a disposable engine in `crates/vvorkflow-server/tests/admin.rs`.
 
 ### Local administration
 
@@ -134,7 +134,11 @@ Both pairing commands require terminal input and a terminal for the code.\
 A permission list does not confirm the code.\
 Rejection, end of input, interruption or timeout cancels the review.\
 This check helps prevent accidental approval. A process of the same OS user can already use the local access endpoint.\
-The agent command `vv` MUST refuse `device`, `devices`, `remote`, `pair`, `service` and `--service`.
+The `workspaces` commands use the sharing actions on the same local endpoint.
+A reset requires confirmation in a terminal within 90 seconds or an explicit `--yes`.
+After a prompt, the client checks the owner again.
+If a handover interrupts a change, the client looks up the current owner for the error and MUST NOT repeat the change automatically.\
+The agent command `vv` MUST refuse `device`, `devices`, `remote`, `workspaces`, `pair`, `service` and `--service`.
 Installing the [standalone engine](../conventions/release.md#linux-engine-packages) does not open a listener or change device grants.\
 The [Linux user service](engine.md#linux-user-service) shares the desktop listener settings and keeps both `trusted.json` and `routes.json` on removal.
 
