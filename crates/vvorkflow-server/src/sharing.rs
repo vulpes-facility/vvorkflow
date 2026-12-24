@@ -10,7 +10,7 @@ use std::time::Duration;
 use tokio::sync::Notify;
 use vvorkflow_engine::{Admission, Engine, SharingStatus};
 
-use crate::access::{ShareStatus, SharedWorkspace, SharingAction, SharingState};
+use crate::access::{ShareStatus, SharedWorkspace, SharingAction, SharingChange, SharingState};
 
 /// The time that a change waits for the remote connections that it ends.
 const END_TIME: Duration = Duration::from_secs(10);
@@ -36,12 +36,24 @@ impl Remotes {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    pub(crate) fn register(self: &Arc<Self>, client: u64, admission: Admission) -> Registration {
-        self.live().insert(client, admission);
-        Registration {
+    /// Admits the remote connection `client` under the policy now, and
+    /// registers it in the same hold of the list: a change that comes after
+    /// the admission finds the connection here.
+    pub(crate) fn admit(
+        self: &Arc<Self>,
+        engine: &Engine,
+        client: u64,
+    ) -> (Admission, Registration) {
+        // A stale policy is made again first, out of the hold of the list.
+        engine.admission();
+        let mut live = self.live();
+        let admission = engine.admission();
+        live.insert(client, admission);
+        let registration = Registration {
             remotes: Arc::clone(self),
             client,
-        }
+        };
+        (admission, registration)
     }
 
     /// Waits until no remote connection that a contraction came after is
@@ -73,34 +85,47 @@ impl Drop for Registration {
     }
 }
 
-/// Does a sharing action of the owner, and answers the list after it. A
-/// hide answers only after the remote connections that it ends are gone.
+/// The change of a sharing action on the engine, or none for a read.
+fn change_of(engine: &Arc<Engine>, action: SharingAction) -> Option<SharingChange> {
+    let engine = Arc::clone(engine);
+    let message = |failure: vvorkflow_protocol::EngineError| failure.message;
+    Some(match action {
+        SharingAction::ReadSharing => return None,
+        SharingAction::HideWorkspace { key } => Box::new(move || {
+            engine
+                .change_hidden(|store| store.set_hidden(&key, true))
+                .map_err(message)
+        }),
+        SharingAction::ShowWorkspace { key } => Box::new(move || {
+            engine
+                .change_hidden(|store| store.set_hidden(&key, false))
+                .map_err(message)
+        }),
+        SharingAction::ShareWorkspace { key } => {
+            Box::new(move || engine.share_recent(&key).map_err(message))
+        }
+        SharingAction::ResetHidden => {
+            Box::new(move || engine.change_hidden(|store| store.reset()).map_err(message))
+        }
+    })
+}
+
+/// Does a sharing action of the owner, and answers the list after it. The
+/// primary engine makes each change between its handovers (`owner`), and a
+/// change answers only after the remote connections that it ends are gone.
 pub(crate) async fn apply(
     engine: &Arc<Engine>,
     remotes: &Remotes,
+    owner: &crate::access::Sender,
     action: SharingAction,
 ) -> Result<SharingState, String> {
-    let worker = Arc::clone(engine);
-    tokio::task::spawn_blocking(move || {
-        match action {
-            SharingAction::ReadSharing => Ok(()),
-            SharingAction::HideWorkspace { key } => {
-                worker.change_hidden(|store| store.set_hidden(&key, true))
-            }
-            SharingAction::ShowWorkspace { key } => {
-                worker.change_hidden(|store| store.set_hidden(&key, false))
-            }
-            SharingAction::ShareWorkspace { key } => worker.share_recent(&key),
-            SharingAction::ResetHidden => worker.change_hidden(|store| store.reset()),
+    if let Some(change) = change_of(engine, action) {
+        crate::access::on_owner(owner, change).await?;
+        if !remotes.stale_ended(engine, END_TIME).await {
+            return Err(
+                "The change is saved, but a connection of another device has not ended yet.".into(),
+            );
         }
-        .map_err(|failure| failure.message)
-    })
-    .await
-    .map_err(|failure| format!("The change stopped: {failure}"))??;
-    if !remotes.stale_ended(engine, END_TIME).await {
-        return Err(
-            "The change is saved, but a connection of another device has not ended yet.".into(),
-        );
     }
     let worker = Arc::clone(engine);
     let list = tokio::task::spawn_blocking(move || worker.sharing_list())
@@ -147,11 +172,11 @@ mod tests {
             })
             .unwrap();
         let remotes = Arc::new(Remotes::default());
-        let old = remotes.register(1, engine.admission());
+        let (_, old) = remotes.admit(&engine, 1);
         engine
             .forget_workspace(vvorkflow_protocol::ForgetWorkspace { key: workspace.key })
             .unwrap();
-        let _new = remotes.register(2, engine.admission());
+        let (_, _new) = remotes.admit(&engine, 2);
         assert!(
             !remotes
                 .stale_ended(&engine, Duration::from_millis(50))

@@ -6,7 +6,7 @@ pub(crate) mod codex;
 pub(crate) mod discovery;
 pub(crate) mod launch;
 mod pager;
-pub(crate) mod private_file;
+mod private_file;
 pub use pager::{PagerHooks, pager_hooks};
 mod plugin;
 mod status_line;

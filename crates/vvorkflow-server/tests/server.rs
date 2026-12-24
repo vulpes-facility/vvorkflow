@@ -2097,11 +2097,7 @@ async fn a_hide_of_the_owner_ends_the_remote_connections_before_its_answer() {
     let outside = place.root.parent().unwrap().join("outside");
     std::fs::create_dir(&outside).unwrap();
     let engine = Arc::new(Engine::new(&place.root).unwrap());
-    let base = place.root.parent().unwrap();
-    engine.set_hidden_workspaces(Arc::new(HiddenStore::new(
-        base.join("direct").join("hidden-workspaces.json"),
-        place.root.join(".vvorkflow").join("access-initialized"),
-    )));
+    engine.set_hidden_workspaces(Arc::new(HiddenStore::new(&place.root)));
     let workspace = engine
         .open_workspace(vvorkflow_protocol::OpenWorkspace {
             approve: Some(true),

@@ -196,7 +196,12 @@ enum Change {
         pairing: Uuid,
         saved: bool,
     },
+    Sharing(SharingChange),
 }
+/// A change of what this computer shares with the other devices. Only the
+/// primary engine makes it, between the handovers of the manager, so that
+/// the next owner reads it after its claim.
+pub(crate) type SharingChange = Box<dyn FnOnce() -> Result<(), String> + Send>;
 // A saved grant whose other engine has not confirmed its own save. The
 // device and the pairing identify it, so an edit keeps it unconfirmed, and
 // the end of an earlier exchange never names a new pairing of the device.
@@ -541,6 +546,15 @@ impl<M: MailHandover> Manager<M> {
             _ if self.secondary() => return Err(primary::SECONDARY.into()),
             _ => {}
         }
+        // An engine with explicit listeners also keeps its shared
+        // workspaces. The manager waits for the change, so a handover
+        // comes before it or after it.
+        if let Change::Sharing(change) = change {
+            return tokio::task::spawn_blocking(change)
+                .await
+                .map_err(|failure| format!("The change stopped: {failure}"))?
+                .map(|()| Reply::Done);
+        }
         if !managed && !matches!(change, Change::Settings(Action::Read)) {
             return Err("This engine is managed outside the app.".into());
         }
@@ -549,7 +563,10 @@ impl<M: MailHandover> Manager<M> {
             _ => None,
         };
         match change {
-            Change::Handover(_) | Change::Finish(_) | Change::Settle { .. } => unreachable!(),
+            Change::Handover(_)
+            | Change::Finish(_)
+            | Change::Settle { .. }
+            | Change::Sharing(_) => unreachable!(),
             Change::Settings(Action::Read) => {}
             Change::Settings(Action::Bind { address }) => {
                 let next = address.as_deref().map(listen_address).transpose()?;
@@ -868,6 +885,12 @@ async fn dispatch(tx: &Sender, change: Change) -> Result<Reply, String> {
     receive.await.map_err(|_| STOPPED)?
 }
 
+/// Makes a change of what this computer shares on the primary engine, in
+/// the order of its handovers. A secondary engine refuses it.
+pub(crate) async fn on_owner(tx: &Sender, change: SharingChange) -> Result<(), String> {
+    dispatch(tx, Change::Sharing(change)).await.map(drop)
+}
+
 async fn send<S: AsyncRead + AsyncWrite + Unpin>(
     ws: &mut WebSocketStream<S>,
     msg: &impl Serialize,
@@ -1023,7 +1046,7 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
         }
         Ok(Ok(Local::Sharing(action))) => {
             let (engine, remotes) = sharing;
-            let result = crate::sharing::apply(engine, remotes, action).await;
+            let result = crate::sharing::apply(engine, remotes, tx, action).await;
             let _ = send(&mut ws, &result).await;
         }
         Ok(Ok(Local::Settings(action))) => {
