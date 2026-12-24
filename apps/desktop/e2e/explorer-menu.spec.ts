@@ -5,6 +5,7 @@ declare global {
   interface Window {
     openedFolders?: string[]
     externalEntries?: string[][]
+    handlerRequests?: number
   }
 }
 
@@ -109,9 +110,12 @@ test('the Mac submenu opens a listed app or asks for another app', async ({
   for (const name of ['TextEdit', 'Other…']) {
     const menu = await menuOf(page, /^scratch\.md/)
     const trigger = menu.getByRole('menuitem', { name: 'Open with' })
+    const before = name === 'TextEdit' ? 0 : 1
+    expect(await page.evaluate(() => window.handlerRequests ?? 0)).toBe(before)
     await trigger.focus()
     await page.keyboard.press('ArrowRight')
     await page.getByRole('menuitem', { name }).click()
+    expect(await page.evaluate(() => window.handlerRequests)).toBe(before + 1)
     await expect(row(page, /^scratch\.md/)).toBeFocused()
   }
   expect(await page.evaluate(() => window.externalEntries)).toEqual([

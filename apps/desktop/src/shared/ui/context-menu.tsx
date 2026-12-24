@@ -137,9 +137,25 @@ function FileMenuItem({ item }: { item: FileLinkItem }) {
   )
 }
 
-// The portal mounts for each menu opening. Keep its actions together with
-// the target that produced them and ignore late answers after dismissal.
-function Chooser({ chooser, label, run }: Required<FileLinkItem>) {
+function Chooser(props: Required<FileLinkItem>) {
+  const { chooser, label } = props
+  if (!chooser.submenu) return <Choices {...props} />
+  return (
+    <ContextMenuPrimitive.SubmenuRoot>
+      <ContextMenuPrimitive.SubmenuTrigger className={itemStyle}>
+        <span className="flex-1">{label}</span>
+        <ChevronRight aria-hidden className="size-4" />
+      </ContextMenuPrimitive.SubmenuTrigger>
+      <ContextMenuContent alignOffset={-4}>
+        <Choices {...props} />
+      </ContextMenuContent>
+    </ContextMenuPrimitive.SubmenuRoot>
+  )
+}
+
+// On macOS, listing the handlers can require a download. Mount this
+// request only inside the open submenu. The Linux menu checks the portal.
+function Choices({ chooser, label, run }: Required<FileLinkItem>) {
   const [load] = useState(() => chooser.load)
   const [apps, setApps] = useState<Awaited<ReturnType<typeof load>> | null>()
   useEffect(() => {
@@ -160,7 +176,7 @@ function Chooser({ chooser, label, run }: Required<FileLinkItem>) {
     return (
       <ContextMenuItem disabled>
         {chooser.submenu
-          ? 'Open with (apps unavailable)'
+          ? 'Apps unavailable'
           : 'Open with… (desktop portal unavailable)'}
       </ContextMenuItem>
     )
@@ -170,22 +186,17 @@ function Chooser({ chooser, label, run }: Required<FileLinkItem>) {
         {label}
       </ContextMenuItem>
     )
+  if (!apps) return <ContextMenuItem disabled>Finding apps…</ContextMenuItem>
   return (
-    <ContextMenuPrimitive.SubmenuRoot>
-      <ContextMenuPrimitive.SubmenuTrigger className={itemStyle}>
-        <span className="flex-1">{label}</span>
-        <ChevronRight aria-hidden className="size-4" />
-      </ContextMenuPrimitive.SubmenuTrigger>
-      <ContextMenuContent alignOffset={-4}>
-        {apps?.map((app) => (
-          <ContextMenuItem key={app.key} onClick={app.run}>
-            {app.label}
-          </ContextMenuItem>
-        ))}
-        {!!apps?.length && <ContextMenuSeparator />}
-        <ContextMenuItem onClick={run}>Other…</ContextMenuItem>
-      </ContextMenuContent>
-    </ContextMenuPrimitive.SubmenuRoot>
+    <>
+      {apps.map((app) => (
+        <ContextMenuItem key={app.key} onClick={app.run}>
+          {app.label}
+        </ContextMenuItem>
+      ))}
+      {!!apps.length && <ContextMenuSeparator />}
+      <ContextMenuItem onClick={run}>Other…</ContextMenuItem>
+    </>
   )
 }
 
