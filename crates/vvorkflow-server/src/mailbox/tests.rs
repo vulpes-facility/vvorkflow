@@ -1027,18 +1027,14 @@ fn scoped(topic: &str, scopes: &[subscriptions::Scope<String>], enabled: bool) -
     }
 }
 
-/// The events and the agents of the pending changes of a run.
+/// The events and the agents of the pending changes of a run. The inbox
+/// also gives the pending messages, which have no event.
 fn changes(mail: &Mail, access: Access) -> Vec<(String, Value)> {
     data(mail, access, Command::Inbox)
         .as_array()
         .unwrap()
         .iter()
-        .map(|change| {
-            (
-                change["event"].as_str().unwrap().to_owned(),
-                change["agent"].clone(),
-            )
-        })
+        .filter_map(|item| Some((item["event"].as_str()?.to_owned(), item["agent"].clone())))
         .collect()
 }
 
