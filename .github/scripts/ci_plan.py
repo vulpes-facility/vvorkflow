@@ -43,6 +43,15 @@ ANDROID = [
     ".github/workflows/ci.yml", ".github/actions/android/**", ".github/scripts/ci_plan.py",
 ]
 
+# The unit template and the embedded plugin are in the server crate.
+ENGINE = [
+    "crates/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml",
+    ".github/actions/engine/**", ".github/workflows/ci.yml",
+    *(f".github/scripts/{name}" for name in (
+        "ci_plan.py", "engine_packages.py", "test_engine_packages.py",
+        "check-engine.sh", "sign-engine.sh")),
+]
+
 
 def git(*args):
     return subprocess.check_output(["git", *args], text=True)
@@ -173,6 +182,12 @@ def screen_specs(paths, spec_map=None, files=None):
     return sorted(selected)
 
 
+def engine(mode, paths):
+    """Run both native Linux targets for a full suite or a change to their inputs."""
+    return mode == "full" or (mode in ("changed", "native") and
+                              (paths is None or any(matches(path, ENGINE) for path in paths)))
+
+
 def android(mode, paths):
     """Whether the Android job runs: in the full suite, and for a change of
     code that reaches the Android app. Without a base, `paths` is None and
@@ -259,6 +274,7 @@ if __name__ == "__main__":
     specs = "full" if mode == "full" else screen_specs(paths) if mode == "changed" else []
     specs = specs if specs == "full" else " ".join(specs)
     phone = "true" if android(mode, paths) else "false"
-    print(f"CI plan: {mode} for tree {tree}, browser specs: {specs or 'none'}, Android: {phone}")
+    packages = "true" if engine(mode, paths) else "false"
+    print(f"CI plan: {mode} for tree {tree}, browser specs: {specs or 'none'}, Android: {phone}, engine: {packages}")
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-        print(f"mode={mode}\ntree={tree}\nspecs={specs}\nandroid={phone}", file=output)
+        print(f"mode={mode}\ntree={tree}\nspecs={specs}\nandroid={phone}\nengine={packages}", file=output)

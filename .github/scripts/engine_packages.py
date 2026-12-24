@@ -15,7 +15,8 @@ SERVER = "vvorkflow-server"
 UNIT = "vvorkflow-engine@.service"
 CONFIG = Path("apps/desktop/src-tauri/tauri.conf.json")
 PROTOCOL = Path("crates/vvorkflow-protocol/src/lib.rs")
-RELEASES = "https://github.com/vulpes-facility/vvorkflow/releases/download"
+HOMEPAGE = "https://github.com/vulpes-facility/vvorkflow"
+RELEASES = f"{HOMEPAGE}/releases/download"
 # Rust architecture, archive suffix, Debian architecture, readelf machine.
 TARGETS = {
     "x86_64": ("x64", "amd64", "Advanced Micro Devices X86-64"),
@@ -68,7 +69,8 @@ def debian(dest, arch, release, payload, meta):
         fields = [
             f"Package: {package}", f"Version: {release}", f"Architecture: {TARGETS[arch][1]}",
             "Section: devel", "Priority: optional",
-            "Maintainer: vvorkflow <noreply@github.com>",
+            "Maintainer: vvorkflow contributors <vulpes-facility@users.noreply.github.com>",
+            f"Homepage: {HOMEPAGE}",
             "Description: vvorkflow engine for Linux workspace sessions",
         ]
         if meta:

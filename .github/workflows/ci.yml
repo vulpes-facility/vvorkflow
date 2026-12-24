@@ -27,6 +27,7 @@ jobs:
       mode: ${{ steps.select.outputs.mode }}
       specs: ${{ steps.select.outputs.specs }}
       android: ${{ steps.select.outputs.android }}
+      engine: ${{ steps.select.outputs.engine }}
     runs-on: ubuntu-24.04
     steps:
       - name: Keep feature work on develop
@@ -66,7 +67,7 @@ jobs:
 
   engine:
     needs: plan
-    if: contains(fromJSON('["full","changed","native"]'), needs.plan.outputs.mode)
+    if: needs.plan.outputs.engine == 'true'
     strategy:
       fail-fast: false
       matrix:
