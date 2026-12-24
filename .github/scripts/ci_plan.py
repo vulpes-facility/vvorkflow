@@ -32,6 +32,7 @@ ANDROID = [
         "src-tauri/build.rs", "src-tauri/Cargo.toml", "src-tauri/tauri.conf.json",
         "src-tauri/tauri.android.conf.json", "src-tauri/capabilities/android.json",
         "src-tauri/icons/**", "src-tauri/src/links.rs", "src-tauri/src/remote_copies/**",
+        "src-tauri/src/android/**", "src-tauri/src/pc_transfers.rs",
         *(f"src-tauri/src/{name}.rs"
           for name in ("lib", "android", "pc", "pc_pins", "pc_requests", "drafts", "stream",
                        "remote_copies", "release_page", "release_check")),
