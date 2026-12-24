@@ -33,6 +33,7 @@ import { sampleAgentActions } from '../../fixtures/agent-actions'
 import { sampleUsage } from '../../fixtures/agent-usage'
 import { launchesOn, sampleLaunches } from '../../fixtures/agent-launches'
 import { sampleAbout } from '../../fixtures/about'
+import { noNotices, sampleNotices } from '../../fixtures/third-party-notices'
 import { sampleMail } from '../../fixtures/mail'
 import { sampleGit } from '../../fixtures/git'
 import { sampleSettings } from '../../fixtures/settings'
@@ -187,6 +188,7 @@ export const About: Story = {
     platform: 'windows',
     windowControls,
     about: sampleAbout,
+    notices: sampleNotices,
     engineVersion: '0.17.0-dev.10+123abcd',
     engineProtocol: 15,
   },
@@ -196,6 +198,14 @@ export const AboutLight: Story = {
   globals: { colorScheme: 'light' },
 }
 export const AboutReflow320: Story = { ...AboutLight }
+/** Third-party licenses, which About opens over itself. */
+export const ThirdPartyLicenses: Story = { ...About }
+export const ThirdPartyLicensesLight: Story = { ...AboutLight }
+export const ThirdPartyLicensesReflow320: Story = { ...AboutLight }
+/** A development build has no notices, and says so. */
+export const ThirdPartyLicensesDevBuild: Story = {
+  args: { ...About.args, notices: noNotices },
+}
 
 function closeStory(request: typeof closeTerminal | typeof closeFile): Story {
   return {

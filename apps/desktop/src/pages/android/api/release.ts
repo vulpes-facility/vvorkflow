@@ -1,4 +1,10 @@
+import { getVersion } from '@tauri-apps/api/app'
 import { invoke } from '@tauri-apps/api/core'
+
+/** The version of this app, from the package info of the app core. */
+export function appVersion() {
+  return getVersion()
+}
 
 /** The tag of a release that is newer than this app, or null. */
 export function checkRelease() {

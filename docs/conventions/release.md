@@ -70,7 +70,8 @@ The notices are not in the repository.
 4. `third-party/about.toml` lists the licenses that MAY ship, for the crates, the web packages and the Android libraries.\
    A crate or a package with a different license, or with no license, stops the build, which gives its name.\
    Only the owner adds a license to the list, with a reason of one line.
-5. Each product has one plain-text file, `third-party-notices.txt`, in the places of this table.
+5. Each product has one plain-text file, `third-party-notices.txt`, in the places of this table.\
+   The desktop app shows it from **Help > About vvorkflow** ([Menus](../architecture/workbench.md#menus), rule 6), and Android from the [screen of the PCs](../architecture/android.md#version-and-licenses).
 
 | Product                                | Packages                | Places of the notices                                                                                                      |
 | -------------------------------------- | ----------------------- | -------------------------------------------------------------------------------------------------------------------------- |
@@ -82,6 +83,7 @@ The notices are not in the repository.
    Thus the engine has its notices in `LICENSE`, and not in a file of their own.
 7. The release workflow sets `VVORKFLOW_NOTICES=required`, so a build without cargo-about fails.\
    A development build without cargo-about writes a short note in place of the notices, and its log tells this.\
+   About then tells that the build has no third-party notices.\
    The engine packages always need cargo-about.
 8. The `notices` job of CI writes the notices of each product for each target, and checks known entries, such as React, Tauri, tokio, the Geist fonts and the GStreamer plugin on Linux.\
    It also checks that the gate refuses the GPL crate of `third-party/fixtures/gpl-gate` and the GPL and unknown libraries of the Licensee report in `third-party/fixtures/gradle-gate`.\

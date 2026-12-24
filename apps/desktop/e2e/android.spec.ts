@@ -120,6 +120,68 @@ test('the update notice takes its row below the PCs, opens its release and stays
   expect((await heading.boundingBox())?.y).toBe(form)
 })
 
+test('the last row of the PCs shows the version of the app and opens its third-party licenses as a sheet, which Back closes', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 })
+  await page.goto(story)
+  const studio = page.getByRole('button', { name: /^Studio Mac / })
+  await expect(studio).toBeVisible()
+  const before = (await studio.boundingBox())?.y
+  await expect(
+    page.getByText('vvorkflow 0.16.0', { exact: true }),
+  ).toBeVisible()
+  const open = page.getByRole('button', { name: 'Third-party licenses' })
+  const box = (await open.boundingBox())!
+  expect(box.height).toBeGreaterThanOrEqual(48)
+  expect(box.x + box.width).toBeLessThanOrEqual(320)
+
+  await open.click()
+  const sheet = page.getByRole('dialog', { name: 'Third-party licenses' })
+  await expect(
+    sheet.getByRole('region', { name: 'License texts' }),
+  ).toContainText('Third-party software in vvorkflow')
+  await expect
+    .poll(() => sheet.boundingBox())
+    .toEqual({ x: 0, y: 0, width: 320, height: 640 })
+  await page.evaluate(() => window.phoneLink!.back())
+  await expect(sheet).toBeHidden()
+  expect((await studio.boundingBox())?.y).toBe(before)
+})
+
+test('one Back closes the licenses sheet over the pairing form or the question before Forget PC, and the next Back closes that', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 })
+  await page.goto(story)
+  const sheet = page.getByRole('dialog', { name: 'Third-party licenses' })
+  const licenses = page.getByRole('button', { name: 'Third-party licenses' })
+  const back = () => page.evaluate(() => window.phoneLink!.back())
+
+  await page.getByRole('button', { name: 'Pair another PC' }).click()
+  const form = page.getByRole('heading', { name: 'Connect to a PC' })
+  await expect(form).toBeVisible()
+  await licenses.click()
+  await expect(sheet).toBeVisible()
+  await back()
+  await expect(sheet).toBeHidden()
+  await expect(form).toBeVisible()
+  await back()
+  await expect(form).toBeHidden()
+  await expect(page.getByRole('heading', { name: 'Your PCs' })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Forget Studio Mac' }).click()
+  const question = page.getByText(/unsaved drafts/)
+  await expect(question).toBeVisible()
+  await licenses.click()
+  await expect(sheet).toBeVisible()
+  await back()
+  await expect(sheet).toBeHidden()
+  await expect(question).toBeVisible()
+  await back()
+  await expect(question).toBeHidden()
+})
+
 test('a PC of another protocol tells which side to update, and the notice opens the releases', async ({
   page,
 }) => {

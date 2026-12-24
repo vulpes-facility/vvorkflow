@@ -26,6 +26,7 @@ export {
   checkUpdate,
   aboutApp,
   type AppAbout,
+  thirdPartyNotices,
   createDirectory,
   createProject,
   createSession,

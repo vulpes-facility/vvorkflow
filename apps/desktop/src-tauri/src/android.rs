@@ -204,7 +204,8 @@ pub fn run() {
             copies::pc_cancel_copy,
             request,
             stream,
-            ack
+            ack,
+            crate::notices::third_party_notices
         ])
         .run(tauri::generate_context!())
         .expect("cannot start the Android app");

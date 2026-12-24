@@ -1448,7 +1448,7 @@ test(
 )
 
 test(
-  'Help > About vvorkflow shows the version of the build',
+  'Help > About vvorkflow shows the version of the build and its third-party licenses',
   { skip: !app, timeout },
   async () => {
     const server =
@@ -1491,6 +1491,24 @@ test(
       assert.match(
         text,
         process.platform === 'win32' ? /WebView2 \d/ : /WebKitGTK/,
+      )
+      // The app core reads the notices from its bundle: a build without
+      // cargo-about, as on CI, has a note in their place.
+      const licenses = await until(
+        () =>
+          session.findText(
+            '[role="dialog"][data-open] button',
+            'Third-party licenses',
+          ),
+        'About shows Third-party licenses',
+      )
+      await licenses.click()
+      await until(
+        () =>
+          session.run<boolean>(
+            `return [...document.querySelectorAll('[role="dialog"][data-open]')].some((dialog) => /Third-party software in vvorkflow|has no third-party notices/.test(dialog.innerText))`,
+          ),
+        'the third-party licenses show',
       )
     } finally {
       await session.close()

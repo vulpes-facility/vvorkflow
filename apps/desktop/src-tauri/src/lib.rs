@@ -1,5 +1,7 @@
 mod drafts;
 mod links;
+// The third-party notices, which About shows on the desktop and Android.
+mod notices;
 // The copies of remote files, which the desktop and Android share.
 mod remote_copies;
 mod stream;
