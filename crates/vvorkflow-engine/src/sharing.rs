@@ -36,6 +36,42 @@ pub(crate) type Held<'a> = RwLockWriteGuard<'a, ()>;
 /// error hides each workspace, also each one in the projects root.
 pub trait HiddenWorkspaces: Send + Sync {
     fn hidden(&self) -> Result<BTreeSet<String>, String>;
+    /// Hides the workspace `key`, or shows it again: a show takes out each
+    /// spelling of the key that hides it.
+    fn set_hidden(&self, key: &str, hidden: bool) -> Result<(), String>;
+    /// Replaces a list that cannot be read with an empty one, as the owner
+    /// confirmed on this computer.
+    fn reset(&self) -> Result<(), String>;
+}
+
+/// What the other devices see of a recent workspace.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SharingStatus {
+    /// They can name it, and reach its projects.
+    Shared,
+    /// The owner hid it.
+    Hidden,
+    /// They cannot name it, or cannot reach its projects outside the
+    /// projects root, until the owner shares it.
+    NotShared,
+}
+
+/// A recent workspace, with what the other devices see of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SharingEntry {
+    pub key: String,
+    pub name: String,
+    pub file: Option<String>,
+    pub status: SharingStatus,
+}
+
+/// The recent workspaces with what the other devices see of each one, and
+/// the problem of the list of the hidden workspaces, when it cannot be read:
+/// each workspace is then hidden.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SharingList {
+    pub problem: Option<String>,
+    pub workspaces: Vec<SharingEntry>,
 }
 
 /// A borrowed handle of an open entry.
@@ -59,9 +95,20 @@ pub trait Volumes: Send + Sync {
 /// No hidden workspace, until the engine process gives its list.
 struct NoneHidden;
 
+/// The answer of an engine with no list of hidden workspaces.
+const NO_LIST: &str = "This engine keeps no list of hidden workspaces.";
+
 impl HiddenWorkspaces for NoneHidden {
     fn hidden(&self) -> Result<BTreeSet<String>, String> {
         Ok(BTreeSet::new())
+    }
+
+    fn set_hidden(&self, _key: &str, _hidden: bool) -> Result<(), String> {
+        Err(NO_LIST.to_owned())
+    }
+
+    fn reset(&self) -> Result<(), String> {
+        Err(NO_LIST.to_owned())
     }
 }
 
@@ -121,10 +168,17 @@ fn same_key(a: &Path, b: &Path) -> bool {
 
 /// Whether the hidden `keys` hold `key` by [`same_key`]: the one comparison
 /// of the hidden workspaces, for each request and for each policy.
-fn holds_key(keys: &BTreeSet<String>, key: &Path) -> bool {
+pub(crate) fn holds_key(keys: &BTreeSet<String>, key: &Path) -> bool {
     let key = plain(key);
     keys.iter()
         .any(|known| same_key(&key, &plain(Path::new(known))))
+}
+
+/// Whether two keys name the same workspace for the list of the hidden
+/// workspaces: in any letter case, and with or without the verbatim prefix
+/// of Windows.
+pub fn same_workspace_key(a: &str, b: &str) -> bool {
+    same_key(&plain(Path::new(a)), &plain(Path::new(b)))
 }
 
 impl Policy {
@@ -146,6 +200,11 @@ impl Policy {
 
     fn shared(&self, key: &str) -> Option<&Approval> {
         self.shared.iter().find(|approval| approval.key == key)
+    }
+
+    /// Whether the workspace `key` has an approval that holds.
+    pub(crate) fn approves(&self, key: &str) -> bool {
+        self.shared(key).is_some()
     }
 
     /// The shared project that `path` is in, the deepest first, with the
@@ -399,6 +458,27 @@ impl Engine {
     /// The policy now.
     pub(crate) fn sharing_policy(&self) -> Arc<Policy> {
         read(&self.sharing.policy)
+    }
+
+    /// The list of the hidden workspaces as it is now.
+    pub(crate) fn hidden_now(&self) -> Result<BTreeSet<String>, String> {
+        read(&self.sharing.hidden).hidden()
+    }
+
+    /// Changes the list of the hidden workspaces with `change`, as the owner
+    /// asked on this computer, and makes the policy again, both under the
+    /// lock of the changes: a hide is a contraction, which ends the remote
+    /// connections, and no remote write lands after it.
+    pub fn change_hidden(
+        &self,
+        change: impl FnOnce(&dyn HiddenWorkspaces) -> Result<(), String>,
+    ) -> Result<(), EngineError> {
+        let held = self.changes_unchecked();
+        let hidden = read(&self.sharing.hidden);
+        let changed = change(hidden.as_ref());
+        // Also after a failure, which may have changed the file.
+        self.publish_sharing(held);
+        changed.map_err(|message| error(ErrorCode::FailedPrecondition, message))
     }
 
     /// The admission of a remote request now, which makes a stale policy

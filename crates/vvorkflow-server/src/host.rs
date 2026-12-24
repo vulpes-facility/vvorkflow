@@ -239,6 +239,7 @@ pub async fn serve_configured(
         ),
         engine,
         contracted,
+        remotes: Arc::default(),
         workers: Arc::new(Semaphore::new(limits.workers)),
         places: connection::Places::new(&limits),
         hello: limits.hello,

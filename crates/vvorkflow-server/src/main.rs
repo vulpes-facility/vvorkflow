@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use vvorkflow_engine::{Engine, projects_root_from_env};
 use vvorkflow_server::{
-    Device, DirectListener, Endpoint, Limits, Remote, RemoteListener, serve_configured,
+    Device, DirectListener, Endpoint, HiddenStore, Limits, Remote, RemoteListener, serve_configured,
 };
 
 fn main() -> ExitCode {
@@ -81,6 +81,9 @@ fn run() -> Result<(), String> {
     };
     let root = projects_root_from_env().map_err(|error| error.message)?;
     let engine = Engine::new(&root).map_err(|error| error.message)?;
+    // The owner hides workspaces from the other devices in a list beside the
+    // trust file of this user.
+    engine.set_hidden_workspaces(HiddenStore::of_engine(engine.canonical_projects_root()));
     let endpoint = Endpoint::of_user()?;
     let remote = Remote::from_env()?;
     let limits = Limits::default();

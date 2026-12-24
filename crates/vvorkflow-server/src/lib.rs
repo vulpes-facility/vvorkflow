@@ -20,6 +20,7 @@ mod connection;
 #[cfg(feature = "host")]
 mod endpoint;
 #[cfg(feature = "host")]
+mod hidden;
 mod host;
 #[cfg(feature = "host")]
 mod ide;
@@ -33,6 +34,7 @@ mod remote;
 mod router;
 #[cfg(feature = "host")]
 mod search;
+mod sharing;
 #[cfg(feature = "host")]
 pub use direct::{DirectListener, Permission, Permissions, access};
 #[cfg(all(windows, feature = "host"))]
@@ -40,6 +42,7 @@ pub use endpoint::server_process;
 #[cfg(feature = "host")]
 pub use endpoint::{ClientStream, Endpoint, Listener, ServerStream};
 #[cfg(feature = "host")]
+pub use hidden::HiddenStore;
 pub use host::*;
 #[cfg(feature = "host")]
 pub use local_engines::{EngineStatus, LocalEngine, local_engines};

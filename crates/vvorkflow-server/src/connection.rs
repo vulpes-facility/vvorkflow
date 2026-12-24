@@ -111,6 +111,8 @@ pub(crate) struct Shared {
     /// clients, which ends each remote connection (`sharing.rs` of the
     /// engine).
     pub(crate) contracted: Arc<tokio::sync::watch::Sender<u64>>,
+    /// The live remote connections, which a hide waits for.
+    pub(crate) remotes: Arc<crate::sharing::Remotes>,
     /// The blocking threads of all clients.
     pub(crate) workers: Arc<Semaphore>,
     pub(crate) places: Places,
@@ -493,7 +495,13 @@ where
         return;
     }
     if access {
-        crate::access::serve(socket, &shared.access, &shared.mail).await;
+        crate::access::serve(
+            socket,
+            &shared.access,
+            &shared.mail,
+            (&shared.engine, &shared.remotes),
+        )
+        .await;
         return;
     }
     if mailbox {
@@ -549,6 +557,9 @@ where
         sessions: Mutex::default(),
         wake,
     });
+    // A hide waits until this connection is gone, after its cleanup.
+    let _registration =
+        admission.map(|admission| shared.remotes.register(attached.client, admission));
     let mut writer = tokio::spawn(write(sink, outbox, Arc::clone(&attached), progress));
     let mut requests = JoinSet::new();
     let greeted = AtomicBool::new(false);
