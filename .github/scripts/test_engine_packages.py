@@ -34,6 +34,22 @@ class EnginePackages(unittest.TestCase):
             with self.assertRaises(ValueError):
                 engine.check_binary("test", "x86_64")
 
+    def test_the_license_carries_the_third_party_notices_of_the_release(self):
+        notices = self.out / "notices.txt"
+        head = f"Third-party software in vvorkflow {self.release}, Linux engine\n"
+        notices.write_bytes((head + "\n- tokio 1.0.0\n").encode())
+        with patch.object(engine, "NOTICES", notices):
+            text = engine.license_text(self.release)
+        self.assertEqual(text, Path("LICENSE").read_bytes() + b"\n" + notices.read_bytes())
+        engine.check_license(text, self.release)
+        for wrong in (Path("LICENSE").read_bytes(), text.replace(b"- tokio", b"- other"),
+                      text.replace(self.release.encode(), b"0.0.0")):
+            with self.assertRaises(ValueError):
+                engine.check_license(wrong, self.release)
+        notices.write_bytes(head.replace(self.release, "0.0.0").encode())
+        with patch.object(engine, "NOTICES", notices), self.assertRaises(ValueError):
+            engine.license_text(self.release)
+
     @unittest.skipUnless(Path("target/engine").exists() and platform.system() == "Linux",
                          "the native build supplies the packages")
     def test_real_payload_cannot_be_omitted_or_replaced_by_meta(self):

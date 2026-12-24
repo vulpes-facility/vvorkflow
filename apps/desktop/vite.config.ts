@@ -5,6 +5,7 @@ import react, { reactCompilerPreset } from '@vitejs/plugin-react'
 import babel from '@rolldown/plugin-babel'
 import tailwindcss from '@tailwindcss/vite'
 import { defineConfig } from 'vite'
+import { webNotices } from './scripts/notices.ts'
 
 // https://vite.dev/config/
 // https://v2.tauri.app/start/frontend/vite/
@@ -21,6 +22,8 @@ export default defineConfig(({ mode }) => ({
     react(),
     babel({ presets: [reactCompilerPreset()] }),
     tailwindcss(),
+    // The third-party notices of a build of the app (scripts/notices.ts).
+    ...webNotices(),
   ],
   resolve: {
     alias: {

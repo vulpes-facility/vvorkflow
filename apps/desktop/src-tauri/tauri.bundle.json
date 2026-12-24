@@ -7,6 +7,9 @@
     "externalBin": [
       "binaries/vvorkflow-server"
     ],
+    "resources": {
+      "../dist/third-party-notices.txt": "third-party-notices.txt"
+    },
     "targets": [
       "app",
       "dmg",

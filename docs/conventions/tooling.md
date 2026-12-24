@@ -96,3 +96,7 @@ This file gives only the rules that are different from that plugin, or that it d
 21. Prettier checks the format of the documents: the Markdown files of `docs/`, and `README.md`, `AGENTS.md`, and `CLAUDE.md`, with its default options.\
     `pnpm lint:docs` checks them, `pnpm lint` runs it after the linters of the packages, and `pnpm format` formats them.\
     The `plan` job of CI runs `pnpm lint:docs` on each change, because a change of the documents only runs no other job.
+22. Install cargo-about with `node third-party/notices.mjs install`, which runs `cargo install --locked --features cli cargo-about@0.9.3`.\
+    The script pins the version, and each job of CI that writes notices runs the same command.\
+    `apps/desktop/package.json` pins `rollup-plugin-license` and `spdx-license-list` to exact versions, and the Gradle project of Android pins Licensee (`app.cash.licensee`).\
+    [release.md](release.md#third-party-notices) gives the rules of the third-party notices.

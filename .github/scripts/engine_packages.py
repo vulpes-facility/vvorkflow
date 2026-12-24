@@ -16,6 +16,8 @@ UNIT = "vvorkflow-engine@.service"
 CONFIG = Path("apps/desktop/src-tauri/tauri.conf.json")
 PROTOCOL = Path("crates/vvorkflow-protocol/src/lib.rs")
 HOMEPAGE = "https://github.com/vulpes-facility/vvorkflow"
+# The notices of the third-party crates in the engine (third-party/notices.mjs).
+NOTICES = Path("target/notices/engine/third-party-notices.txt")
 RELEASES = f"{HOMEPAGE}/releases/download"
 # Rust architecture, archive suffix, Debian architecture, readelf machine.
 TARGETS = {
@@ -49,6 +51,25 @@ def names(arch, release):
     }
 
 
+def license_text(release):
+    """The project license, then the third-party notices of the engine.
+
+    The updater accepts only three files in the archive, so the notices are
+    part of LICENSE and not a file of their own.
+    """
+    notices = NOTICES.read_bytes()
+    if not notices.startswith(f"Third-party software in vvorkflow {release}, Linux engine\n".encode()):
+        raise ValueError(f"{NOTICES} is not the notices of the engine {release}")
+    return Path("LICENSE").read_bytes() + b"\n" + notices
+
+
+def check_license(text, release):
+    """A packaged LICENSE: the project license, then the notices of this release."""
+    head = Path("LICENSE").read_bytes() + f"\nThird-party software in vvorkflow {release}, Linux engine\n".encode()
+    if not text.startswith(head) or b"\n- tokio " not in text:
+        raise ValueError("The license of the package has no third-party notices")
+
+
 def check_binary(binary, arch):
     _, _, machine = TARGETS[arch]
     elf = subprocess.check_output(["readelf", "-Whld", binary], text=True, env={**os.environ, "LC_ALL": "C"})
@@ -80,7 +101,7 @@ def debian(dest, arch, release, payload, meta):
         control.write_text("\n".join(fields) + "\n")
         docs = root / "usr/share/doc" / package
         docs.mkdir(parents=True)
-        shutil.copyfile("LICENSE", docs / "copyright")
+        shutil.copyfile(payload / "LICENSE", docs / "copyright")
         subprocess.run(["dpkg-deb", "--root-owner-group", "-Zgzip", "--build", root, dest], check=True)
 
 
@@ -93,7 +114,7 @@ def package(binary, arch, release, out):
         shutil.copyfile(binary, payload / SERVER)
         (payload / SERVER).chmod(0o755)
         shutil.copyfile(Path("crates") / SERVER / UNIT, payload / UNIT)
-        shutil.copyfile("LICENSE", payload / "LICENSE")
+        (payload / "LICENSE").write_bytes(license_text(release))
         with tarfile.open(out / files["tar.gz"], "w:gz", format=tarfile.USTAR_FORMAT) as archive:
             for name in (SERVER, UNIT, "LICENSE"):
                 archive.add(payload / name, arcname=name)
@@ -112,9 +133,12 @@ def verify(folder, arch, release, expected=None):
                     any(not item.isfile() for item in archive) or
                     archive.getmember(SERVER).mode != 0o755):
                 raise ValueError("Unexpected archive contents")
-            if (archive.extractfile(UNIT).read() != (Path("crates") / SERVER / UNIT).read_bytes() or
-                    archive.extractfile("LICENSE").read() != Path("LICENSE").read_bytes()):
-                raise ValueError("The service template or license changed")
+            if archive.extractfile(UNIT).read() != (Path("crates") / SERVER / UNIT).read_bytes():
+                raise ValueError("The service template changed")
+            license = archive.extractfile("LICENSE").read()
+            check_license(license, release)
+            if expected is not None and license != license_text(release):
+                raise ValueError("The archive license differs from the notices of the build")
             with binary.open("wb") as stream:
                 shutil.copyfileobj(archive.extractfile(SERVER), stream)
         check_binary(binary, arch)
@@ -138,11 +162,13 @@ def verify(folder, arch, release, expected=None):
                 wanted.update(payload / name for name in (SERVER, UNIT, "LICENSE"))
             if {p for p in root.rglob("*") if not p.is_dir()} != wanted:
                 raise ValueError(f"Unexpected paths in {deb}")
+            if (root / "usr/share/doc" / package / "copyright").read_bytes() != license:
+                raise ValueError(f"The copyright file of {deb} differs from the archive license")
             if fmt == "deb" and (digest(payload / SERVER) != sha or
                                  (payload / SERVER).stat().st_mode & 0o777 != 0o755 or
                                  payload.stat().st_mode & 0o777 != 0o755 or
                                  (payload / UNIT).read_bytes() != (Path("crates") / SERVER / UNIT).read_bytes() or
-                                 (payload / "LICENSE").read_bytes() != Path("LICENSE").read_bytes()):
+                                 (payload / "LICENSE").read_bytes() != license):
                 raise ValueError("The Debian payload differs from the archive")
         return sha
 

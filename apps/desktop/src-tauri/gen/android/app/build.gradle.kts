@@ -1,10 +1,13 @@
+import app.cash.licensee.UnusedAction
 import java.util.Properties
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("rust")
+    id("app.cash.licensee")
 }
 
 val tauriProperties = Properties().apply {
@@ -107,6 +110,45 @@ kotlin {
 
 rust {
     rootDirRel = "../../../"
+}
+
+// The third-party notices of the libraries in the APK
+// (docs/conventions/release.md, "Third-party notices"). Licensee fails the
+// build on a library whose license is not on the list of all products, and
+// third-party/notices.mjs checks its report again and writes the notices.
+val repository = rootDir.resolve("../../../../..").canonicalFile
+licensee {
+    Regex("""^\s*"([^" ]+)",""", RegexOption.MULTILINE)
+        .findAll(repository.resolve("third-party/about.toml").readText())
+        .forEach { allow(it.groupValues[1]) }
+    unusedAction(UnusedAction.IGNORE)
+}
+androidComponents.onVariants { variant ->
+    // The app is built for all its ABIs in one APK.
+    if (variant.flavorName != "universal") return@onVariants
+    val name = variant.name.replaceFirstChar { it.uppercase() }
+    val profile = variant.buildType.orEmpty().replaceFirstChar { it.uppercase() }
+    val resolved = variant.runtimeConfiguration.incoming.artifactView {
+        componentFilter { it is ModuleComponentIdentifier }
+    }.artifacts.resolvedArtifacts
+    val notices = tasks.register<ThirdPartyNoticesTask>("thirdPartyNotices$name") {
+        dependsOn("licenseeAndroid$name")
+        report.set(layout.buildDirectory.file("reports/licensee/android$name/artifacts.json"))
+        libraries.set(resolved.map { all ->
+            all.map { artifact ->
+                val id = artifact.id.componentIdentifier as ModuleComponentIdentifier
+                "${id.group}:${id.module}:${id.version}\t${artifact.file.path}"
+            }
+        })
+        script.set(repository.resolve("third-party/notices.mjs").path)
+        list.set(layout.buildDirectory.file("intermediates/third-party-notices/$name.txt"))
+        outputs.upToDateWhen { false }
+    }
+    // The Rust library embeds the notices of the web bundle, and the APK
+    // carries them as an asset.
+    tasks.named { it.startsWith("rustBuild") && it.endsWith(profile) }
+        .configureEach { dependsOn(notices) }
+    tasks.named { it == "merge${name}Assets" }.configureEach { dependsOn(notices) }
 }
 
 dependencies {

@@ -13,7 +13,7 @@ CHANGELOG = "CHANGELOG.md"
 VERSION_FILES = {APP, MANIFEST, CHANGELOG}
 # The branch of the release pull request of release-please.
 RELEASE_PLEASE = "release-please--branches--main--components--vvorkflow"
-JOBS = {"plan", "checks", "video", "app", "app-windows", "app-macos",
+JOBS = {"plan", "checks", "notices", "video", "app", "app-windows", "app-macos",
         "engine (ubuntu-24.04)", "engine (ubuntu-24.04-arm)",
         "crates (macos-15)", "crates (windows-2025)", "screens", "android"}
 DESKTOP = "apps/desktop/"
@@ -23,7 +23,8 @@ SPEC = re.compile(r"e2e/[^/]+\.spec\.ts")
 # The files that the Android app and its emulator check read: the web entry
 # and the code that it imports, the TypeScript configurations, the Rust files
 # of its app core and its icons, the Gradle project, the crates of the app
-# core and of the PC engine, the workspace manifests, the locks, and CI itself
+# core and of the PC engine, the third-party notices that the APK carries,
+# the workspace manifests, the locks, and CI itself
 # with the setup of the Android toolchain (docs/conventions/git.md).
 ANDROID = [
     *(DESKTOP + path for path in (
@@ -39,15 +40,16 @@ ANDROID = [
         "src-tauri/gen/android/**", "e2e-app/android.test.ts", "e2e-app/webdriver.ts",
     )),
     "crates/vvorkflow-engine/**", "crates/vvorkflow-protocol/**", "crates/vvorkflow-server/**",
-    "Cargo.toml", "package.json", "pnpm-workspace.yaml",
+    "third-party/**", "Cargo.toml", "package.json", "pnpm-workspace.yaml",
     "pnpm-lock.yaml", "Cargo.lock", "rust-toolchain.toml",
     ".github/workflows/ci.yml", ".github/actions/android/**", ".github/scripts/ci_plan.py",
 ]
 
-# The unit template and the embedded plugin are in the server crate.
+# The unit template and the embedded plugin are in the server crate, and the
+# license of each package carries the notices of `third-party/`.
 ENGINE = [
     "apps/desktop/src-tauri/tauri.bundle.json",
-    "crates/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml",
+    "crates/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "third-party/**",
     ".github/actions/engine/**", ".github/workflows/ci.yml",
     *(f".github/scripts/{name}" for name in (
         "ci_plan.py", "engine_packages.py", "test_engine_packages.py",

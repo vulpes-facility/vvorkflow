@@ -17,6 +17,14 @@ runs:
         rustup show active-toolchain || rustup toolchain install
         rustup target add "$(uname -m)-unknown-linux-musl"
 
+    # The LICENSE of each package carries the notices of the crates that the
+    # engine ships (docs/conventions/release.md, "Third-party notices").
+    - name: Write the third-party notices of the engine
+      shell: bash
+      run: |
+        node third-party/notices.mjs install
+        node third-party/notices.mjs engine --target "$ENGINE_TARGET"
+
     - name: Build and inspect the packages
       shell: bash
       run: |

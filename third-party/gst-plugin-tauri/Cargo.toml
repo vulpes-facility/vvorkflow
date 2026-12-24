@@ -1,0 +1,42 @@
+# The manifest of gst-plugin-tauri 0.0.2, the GStreamer plugin that the Tauri
+# CLI puts in each Linux package (usr/lib/<product>/gstreamer-1.0), from the
+# tag gst-plugin-tauri-v0.0.2 of
+# https://github.com/tauri-apps/tauri-gstreamer-plugin, with its Cargo.lock
+# and its license files. Only `[workspace]` is new, so that this folder is a
+# workspace of its own, and the lock file of the tag names the plugin 0.0.1,
+# so this copy names 0.0.2, the version of this manifest. third-party/notices.mjs writes the notices of the
+# crates that the plugin includes from it; see README.md to update it.
+[workspace]
+
+[package]
+name = "gst-plugin-tauri"
+version = "0.0.2"
+authors = ["Tauri Programme within The Commons Conservancy"]
+license = "MIT OR Apache-2.0"
+edition = "2024"
+repository = "https://github.com/tauri-apps/tauri-gstreamer-plugin"
+description = "Gstreamer plugin for Tauri's asset protocol"
+
+[dependencies]
+gstreamer = "0.25"
+gstreamer-base = "0.25"
+percent-encoding = "2.3.2"
+
+[lib]
+name = "gsttauriasset"
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
+[build-dependencies]
+gst-plugin-version-helper = "0.8.4"
+
+[dev-dependencies]
+gstreamer-check = "0.25"
+gstreamer-audio = "0.25"
+
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = "z"
+panic = 'abort'
+strip = true
