@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
+import type {
+  ExternalTarget,
+  Location,
+  RemoteFileClass,
+} from '../src/shared/api'
 import type { DirectoryItem } from '../src/pages/workbench/model/explorer'
 import {
+  linkMenu,
   placeOf,
   terminalFileLinks,
 } from '../src/pages/workbench/model/terminal-files'
@@ -105,6 +111,7 @@ describe('the file links of a terminal', () => {
         folders[path]
           ? Promise.resolve(folders[path])
           : Promise.reject(new Error(`${path} does not exist.`)),
+      platform: 'linux',
       ...calls,
     })
     return { actions, ...calls }
@@ -112,7 +119,8 @@ describe('the file links of a terminal', () => {
 
   it('links the entries of an open worktree and nothing else', async () => {
     const { actions } = host('/repo')
-    const check = (path: string) => actions.check({ path }, '/repo')
+    const check = async (path: string) =>
+      (await actions.check({ path }, '/repo')) !== undefined
     expect(await check('src/Main.rs')).toBe(true)
     expect(await check('src')).toBe(true)
     expect(await check('/repo')).toBe(true)
@@ -133,7 +141,9 @@ describe('the file links of a terminal', () => {
 
   it('takes the name on the disk on Windows', async () => {
     const { actions, openFile } = host('C:\\repo')
-    expect(await actions.check({ path: 'src\\main.rs' }, 'C:\\repo')).toBe(true)
+    expect(
+      await actions.check({ path: 'src\\main.rs' }, 'C:\\repo'),
+    ).toBeDefined()
     actions.open({ path: 'c:\\REPO\\readme.md', line: 3 }, 'D:\\')
     await vi.waitFor(() =>
       expect(openFile).toHaveBeenCalledWith(
@@ -158,5 +168,300 @@ describe('the file links of a terminal', () => {
       ]),
     )
     expect(openFile).not.toHaveBeenCalled()
+  })
+})
+
+// The engine finds a path in its home folder by the rules of its computer,
+// among the worktrees of the workbench.
+describe('the home folder paths of a terminal', () => {
+  const answers: Record<string, Location> = {
+    '~/repo/src/a.rs': {
+      kind: 'worktree',
+      worktree: '/home/me/repo',
+      path: 'src/a.rs',
+      entry: 'file',
+    },
+    '~\\repo\\src': {
+      kind: 'worktree',
+      worktree: 'C:\\Users\\me\\repo',
+      path: 'src',
+      entry: 'folder',
+    },
+    '~/notes.md': { kind: 'loose', token: 't', name: 'notes.md' },
+  }
+  const worktrees = ['/home/me/repo', 'C:\\Users\\me\\repo']
+  const host = (
+    locate?: (path: string, known: readonly string[]) => Promise<Location>,
+    known: readonly string[] = worktrees,
+  ) => {
+    const calls = {
+      openFile: vi.fn(),
+      showFolder: vi.fn(),
+      refuse: vi.fn(),
+    }
+    const actions = terminalFileLinks({
+      worktrees: known,
+      listDirectory: () => Promise.reject(new Error('not listed')),
+      locate,
+      platform: 'linux',
+      ...calls,
+    })
+    return { actions, ...calls }
+  }
+  const engine = (path: string) =>
+    Promise.resolve(answers[path] ?? ({ kind: 'none' } as Location))
+
+  it('links an entry of an open worktree and a file that the engine found outside them', async () => {
+    const { actions } = host(engine)
+    const check = async (path: string) =>
+      (await actions.check({ path }, '/tmp')) !== undefined
+    expect(await check('~/repo/src/a.rs')).toBe(true)
+    expect(await check('~\\repo\\src')).toBe(true)
+    expect(await check('~/notes.md')).toBe(true)
+    expect(await check('~/gone.md')).toBe(false)
+  })
+
+  it('opens the entry that the engine found, and tells why it opens nothing else', async () => {
+    const { actions, openFile, showFolder, refuse } = host(engine)
+    actions.open({ path: '~/repo/src/a.rs', line: 4 }, '/tmp')
+    actions.open({ path: '~\\repo\\src' }, 'C:\\')
+    actions.open({ path: '~/notes.md' }, '/tmp')
+    actions.open({ path: '~/gone.md' }, '/tmp')
+    await vi.waitFor(() => {
+      expect(openFile).toHaveBeenCalledWith(
+        '/home/me/repo',
+        'src/a.rs',
+        4,
+        undefined,
+      )
+      expect(showFolder).toHaveBeenCalledWith('C:\\Users\\me\\repo', 'src')
+      expect(refuse.mock.calls).toEqual([
+        ['~/notes.md is not in an open folder of the workspace.'],
+        [
+          '~/gone.md does not exist on the engine computer, or the engine does not share it.',
+        ],
+      ])
+    })
+  })
+
+  it('asks among the worktrees of the workbench, and links no other worktree', async () => {
+    const asked = vi.fn(engine)
+    const { actions, openFile, refuse } = host(asked, ['/home/me/repo'])
+    expect(
+      await actions.check({ path: '~/repo/src/a.rs' }, '/tmp'),
+    ).toBeDefined()
+    expect(asked).toHaveBeenCalledWith('~/repo/src/a.rs', ['/home/me/repo'])
+    // An answer of a worktree that the workbench does not have is no link.
+    expect(
+      await actions.check({ path: '~\\repo\\src' }, 'C:\\'),
+    ).toBeUndefined()
+    actions.open({ path: '~\\repo\\src' }, 'C:\\')
+    await vi.waitFor(() =>
+      expect(refuse).toHaveBeenCalledWith(
+        '~\\repo\\src does not exist on the engine computer, or the engine does not share it.',
+      ),
+    )
+    expect(openFile).not.toHaveBeenCalled()
+  })
+
+  it('makes no link with no locate or with an error', async () => {
+    expect(
+      await host().actions.check({ path: '~/repo/src/a.rs' }, '/tmp'),
+    ).toBeUndefined()
+    const failing = host(() => Promise.reject(new Error('stopped')))
+    expect(
+      await failing.actions.check({ path: '~/repo/src/a.rs' }, '/tmp'),
+    ).toBeUndefined()
+  })
+})
+
+// The menu of a link opens a file or a folder of the engine computer in
+// another app (docs/architecture/files.md, "External apps and file managers").
+describe('the menu of a file link', () => {
+  const external = vi.fn()
+  const local = { external, platform: 'windows' } as const
+
+  it('has the default app, the chooser and the file manager for a file', () => {
+    const labels = (platform: 'windows' | 'macos' | 'linux') =>
+      linkMenu('file', { token: 't' }, { external, platform }).map(
+        (item) => item.label,
+      )
+    expect(labels('windows')).toEqual([
+      'Open in default app',
+      'Open with…',
+      'Show in File Explorer',
+    ])
+    expect(labels('macos')).toEqual([
+      'Open in default app',
+      'Open with',
+      'Reveal in Finder',
+    ])
+    expect(labels('linux')).toEqual([
+      'Open in default app',
+      'Open with…',
+      'Show in File Manager',
+    ])
+  })
+
+  it('lists and opens an app with the same loose token', async () => {
+    const apps = vi.fn().mockResolvedValue([{ name: 'Notes', app: 'notes' }])
+    const item = linkMenu(
+      'file',
+      { token: 'test' },
+      { platform: 'macos', external, apps },
+    )[1]
+    expect(apps).not.toHaveBeenCalled()
+    const choices = await item.chooser?.load()
+    expect(apps).toHaveBeenCalledWith({ token: 'test' })
+    choices?.[0].run()
+    expect(external).toHaveBeenLastCalledWith(
+      { token: 'test' },
+      { openWithApp: { app: 'notes' } },
+    )
+  })
+
+  it('has only the file manager for a folder', () => {
+    const items = linkMenu('folder', { worktree: '/w', path: 'src' }, local)
+    expect(items.map((item) => item.label)).toEqual(['Show in File Explorer'])
+    items[0].run?.()
+    expect(external).toHaveBeenLastCalledWith(
+      { worktree: '/w', path: 'src' },
+      'reveal',
+    )
+  })
+
+  it('opens a copy of a file of another computer, and never a program or a folder', () => {
+    const remote = { ...local, remote: true }
+    const labels = (items: ReturnType<typeof linkMenu>) =>
+      items.map((item) => item.label)
+    // A copy has no file manager.
+    expect(labels(linkMenu('file', { token: 't' }, remote))).toEqual([
+      'Open in default app',
+      'Open with…',
+    ])
+    expect(linkMenu('file', { token: 't' }, remote, true)).toEqual([
+      { label: 'Programs from another computer do not open here' },
+    ])
+    expect(linkMenu('folder', { worktree: '/w', path: 'src' }, remote)).toEqual(
+      [{ label: 'This folder is on another computer' }],
+    )
+    expect(linkMenu('file', { token: 't' }, { platform: 'linux' })).toEqual([])
+  })
+
+  it('offers the Mac and Linux chooser for the checked remote target only', async () => {
+    for (const platform of ['macos', 'linux'] as const) {
+      const target = { token: 'remote-token' }
+      const apps = vi
+        .fn()
+        .mockResolvedValue(
+          platform === 'macos' ? [{ name: 'Notes', app: 'notes' }] : [],
+        )
+      const items = linkMenu('file', target, {
+        platform,
+        apps,
+        external,
+        remote: true,
+      })
+      expect(items.map((item) => item.label)).toEqual([
+        'Open in default app',
+        platform === 'macos' ? 'Open with' : 'Open with…',
+      ])
+      expect(apps).not.toHaveBeenCalled()
+      const choices = await items[1].chooser?.load()
+      expect(apps).toHaveBeenCalledWith(target)
+      if (platform === 'macos') choices?.[0].run()
+      else items[1].run?.()
+      expect(external).toHaveBeenLastCalledWith(
+        target,
+        platform === 'macos' ? { openWithApp: { app: 'notes' } } : 'openWith',
+      )
+    }
+  })
+
+  it('asks the app core whether a link of another computer is a program', async () => {
+    // The app core reads the name and the first bytes of the file.
+    const classify = vi.fn((target: ExternalTarget) =>
+      Promise.resolve(
+        'token' in target && target.token.endsWith('.exe')
+          ? 'executable'
+          : 'other',
+      ),
+    ) as (target: ExternalTarget) => Promise<RemoteFileClass>
+    const locate = (path: string) =>
+      Promise.resolve<Location>({
+        kind: 'loose',
+        token: path,
+        name: path.split('/').pop() ?? '',
+      })
+    const host = {
+      worktrees: ['/repo'],
+      listDirectory: () => Promise.resolve([]),
+      openFile: vi.fn(),
+      showFolder: vi.fn(),
+      refuse: vi.fn(),
+      locate,
+      ...local,
+      remote: true,
+    }
+    const labels = async (path: string, extra = {}) =>
+      (
+        await terminalFileLinks({ ...host, ...extra }).check({ path }, '/repo')
+      )?.menu.map((item) => item.label)
+    expect(await labels('/home/me/report.pdf.exe', { classify })).toEqual([
+      'Programs from another computer do not open here',
+    ])
+    expect(await labels('/home/me/report.pdf', { classify })).toEqual([
+      'Open in default app',
+      'Open with…',
+    ])
+    // A host that cannot tell the class opens no file of another computer.
+    expect(await labels('/home/me/report.pdf')).toEqual([
+      'Programs from another computer do not open here',
+    ])
+    const failing = () => Promise.reject(new Error('no app core'))
+    expect(await labels('/home/me/report.pdf', { classify: failing })).toEqual([
+      'Programs from another computer do not open here',
+    ])
+  })
+
+  it('opens a file outside the worktrees by its token, and an absolute path finds it', async () => {
+    const locate = vi.fn((path: string) =>
+      Promise.resolve<Location>(
+        path === '/home/me/notes.md'
+          ? { kind: 'loose', token: 'n1', name: 'notes.md' }
+          : { kind: 'none' },
+      ),
+    )
+    const refuse = vi.fn()
+    const actions = terminalFileLinks({
+      worktrees: ['/repo'],
+      listDirectory: () => Promise.resolve([]),
+      openFile: vi.fn(),
+      showFolder: vi.fn(),
+      refuse,
+      locate,
+      ...local,
+    })
+    const link = await actions.check({ path: '/home/me/notes.md' }, '/repo')
+    expect(link?.menu.map((item) => item.label)).toEqual([
+      'Open in default app',
+      'Open with…',
+      'Show in File Explorer',
+    ])
+    link?.menu[1].run?.()
+    expect(external).toHaveBeenLastCalledWith({ token: 'n1' }, 'openWith')
+    expect(await actions.check({ path: '/etc/gone' }, '/repo')).toBeUndefined()
+    // A share of another computer can keep the engine waiting.
+    locate.mockClear()
+    expect(
+      await actions.check({ path: '\\\\server\\share\\a.md' }, '/repo'),
+    ).toBeUndefined()
+    expect(locate).not.toHaveBeenCalled()
+    actions.open({ path: '/home/me/notes.md' }, '/repo')
+    await vi.waitFor(() =>
+      expect(refuse).toHaveBeenCalledWith(
+        '/home/me/notes.md is not in an open folder of the workspace. Right-click the link to open it in another app.',
+      ),
+    )
   })
 })

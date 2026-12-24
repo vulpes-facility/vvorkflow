@@ -66,11 +66,12 @@ class SelectTests(unittest.TestCase):
 
         self.assertTrue(check())
         self.assertFalse(check("different"))
-        # A full run vouches for a later skip only if its Android job passed.
-        android = next(j for j in jobs if j["name"] == "android")
-        android["conclusion"] = "skipped"
-        self.assertFalse(check())
-        android["conclusion"] = "success"
+        # A partial run cannot vouch for a later skip.
+        for name in ("android", "engine (ubuntu-24.04)", "engine (ubuntu-24.04-arm)"):
+            job = next(j for j in jobs if j["name"] == name)
+            job["conclusion"] = "skipped"
+            self.assertFalse(check())
+            job["conclusion"] = "success"
         jobs[0]["conclusion"] = "skipped"
         self.assertFalse(check())
         jobs[0]["conclusion"] = "success"
@@ -134,6 +135,32 @@ class SelectTests(unittest.TestCase):
         self.assertEqual(ci.plan(push, False, "tree"), "full")
 
 
+class EngineTests(unittest.TestCase):
+    def test_both_native_builds_follow_their_inputs(self):
+        for mode in ("native", "changed"):
+            self.assertTrue(ci.engine(mode, None))
+            for path in ("apps/desktop/src-tauri/tauri.bundle.json",
+                         "crates/vvorkflow-engine/src/lib.rs", "crates/vvorkflow-protocol/src/lib.rs",
+                         "crates/vvorkflow-server/vvorkflow-engine@.service", "Cargo.toml",
+                         "Cargo.lock", "rust-toolchain.toml", ".github/actions/engine/action.yml",
+                         ".github/scripts/engine_packages.py", ".github/scripts/test_engine_packages.py",
+                         ".github/scripts/check-engine.sh", ".github/scripts/sign-engine.sh",
+                         ".github/workflows/ci.yml", ".github/scripts/ci_plan.py"):
+                self.assertTrue(ci.engine(mode, {"README.md", path}), (mode, path))
+            self.assertFalse(ci.engine(mode, {"apps/desktop/src-tauri/src/lib.rs",
+                                              "apps/desktop/src/app/main.tsx", "README.md"}))
+
+    def test_only_full_ignores_the_input_list(self):
+        self.assertTrue(ci.engine("full", set()))
+        for mode in ("metadata", "docs", "version", "verified"):
+            self.assertFalse(ci.engine(mode, {"Cargo.lock"}), mode)
+
+    def test_every_engine_pattern_matches_a_file(self):
+        files = ci.git("ls-files", "-z").split("\0")[:-1]
+        for pattern in ci.ENGINE:
+            self.assertTrue(any(ci.glob(pattern).fullmatch(path) for path in files), pattern)
+
+
 class AndroidTests(unittest.TestCase):
     """The Android job runs for the changes that reach the Android app."""
 
@@ -142,6 +169,8 @@ class AndroidTests(unittest.TestCase):
                      "apps/desktop/src/shared/ui/terminal-surface.tsx",
                      "apps/desktop/src/app/styles/tokens.css", "apps/desktop/vite.config.ts",
                      "apps/desktop/src-tauri/src/android.rs", "apps/desktop/src-tauri/src/lib.rs",
+                     "apps/desktop/src-tauri/src/android/copies.rs",
+                     "apps/desktop/src-tauri/src/pc_transfers.rs",
                      "apps/desktop/src-tauri/tauri.android.conf.json",
                      "apps/desktop/src-tauri/capabilities/android.json",
                      "apps/desktop/src-tauri/gen/android/app/build.gradle.kts",

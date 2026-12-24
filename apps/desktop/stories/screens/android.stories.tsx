@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
-import { fn } from 'storybook/test'
+import { fn, within } from 'storybook/test'
 import {
   AndroidApp,
   AndroidTerminal,
@@ -77,6 +77,15 @@ export const ComputersForget: Story = {
 }
 /** A newer release, in the row below the PCs. */
 export const ComputersUpdate: Story = { parameters: { release: 'v0.17.0' } }
+/** Third-party licenses, from the last row of the PCs screen. */
+export const ComputersLicenses: Story = {
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(
+      await canvas.findByRole('button', { name: 'Third-party licenses' }),
+    )
+    await within(document.body).findByRole('region', { name: 'License texts' })
+  },
+}
 /** A PC of a newer protocol refuses the connection. */
 export const ComputersOldApp: Story = {
   parameters: { release: null },
@@ -103,6 +112,16 @@ export const Files: Story = {
     await Workspaces.play!(context)
     await context.userEvent.click(await context.canvas.findByText('atlas-api'))
     await context.canvas.findByText('README.md')
+  },
+}
+export const OpenCopy: Story = {
+  play: async (context) => {
+    await Files.play!(context)
+    await context.userEvent.click(
+      await context.canvas.findByRole('button', {
+        name: 'Open a copy of README.md',
+      }),
+    )
   },
 }
 /** Quick Open lists the files of the workspace before a text. */
@@ -212,7 +231,9 @@ export const PairLandscape: Story = { ...Pair }
 export const ComputersLandscape: Story = { ...Computers }
 export const ComputersForgetLandscape: Story = { ...ComputersForget }
 export const ComputersUpdateLandscape: Story = { ...ComputersUpdate }
+export const ComputersLicensesLandscape: Story = { ...ComputersLicenses }
 export const WorkspacesLandscape: Story = { ...Workspaces }
+export const OpenCopyLandscape: Story = { ...OpenCopy }
 export const FilesLandscape: Story = { ...Files }
 export const QuickOpenLandscape: Story = { ...QuickOpen }
 export const SearchLandscape: Story = { ...Search }

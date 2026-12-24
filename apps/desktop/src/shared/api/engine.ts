@@ -8,7 +8,7 @@ import { errorText } from '../lib/error-text'
 const types = protocol.shape
 
 /** The protocol version of this client, which `hello` sends to the engine. */
-export const PROTOCOL_VERSION = 18
+export const PROTOCOL_VERSION = 19
 
 /**
  * The params and the value of each method of the engine. The generator types
@@ -100,6 +100,10 @@ export const methods = {
   'file.write': { params: types.write_file, result: types.file_version },
   'git.show': { params: types.show_file, result: types.file_text },
   'file.readRange': { params: types.read_range, result: types.file_range },
+  'file.readCopyRange': {
+    params: types.read_copy_range,
+    result: types.copy_range,
+  },
   'directory.create': { params: types.create_directory, result: types.done },
   'entry.copy': { params: types.rename_entry, result: types.done },
   'entry.rename': { params: types.rename_entry, result: types.done },
@@ -108,6 +112,11 @@ export const methods = {
     params: types.resolve_entry,
     result: types.resolved_entry,
   },
+  'entry.resolveLoose': {
+    params: types.resolve_loose,
+    result: types.resolved_entry,
+  },
+  'entry.locate': { params: types.locate_entry, result: types.located },
   'worktree.watch': { params: types.worktree_ref, result: types.done },
   'worktree.unwatch': { params: types.worktree_ref, result: types.done },
   'search.files': { params: types.search_files, result: types.file_matches },
@@ -139,6 +148,7 @@ export type Welcome = z.infer<typeof welcomeSchema>
 export type Project = z.infer<typeof types.project>
 export type Repository = z.infer<typeof types.repository>
 export type DirectoryEntry = z.infer<typeof types.directory_entry>
+export type Location = z.infer<typeof types.located>['located']
 export type ChangedPath = z.infer<typeof types.changed_path>
 export type FileText = z.infer<typeof types.file_text>
 export type EngineErrorCode = z.infer<typeof types.engine_error>['code']
@@ -289,6 +299,7 @@ const appSettings = z.object({
 export type AppSettings = z.infer<typeof appSettings>
 
 const aboutApp_ = z.object({
+  buildLabel: z.string().optional(),
   version: z.string(),
   debug: z.boolean(),
   system: z.string(),
@@ -304,6 +315,15 @@ export type AppAbout = z.infer<typeof aboutApp_>
 /** What About vvorkflow shows of this computer, which the app core reads with no network. */
 export function aboutApp(): Promise<AppAbout> {
   return command('about_app', {}, aboutApp_)
+}
+
+/**
+ * The third-party notices of this build, which the app core reads from its
+ * bundle with no network, or `null` for a build without them, such as a
+ * development build.
+ */
+export function thirdPartyNotices(): Promise<string | null> {
+  return command('third_party_notices', {}, z.string().nullable())
 }
 
 /**
@@ -367,17 +387,55 @@ export async function openExternalTerminal(folder: string): Promise<void> {
   await command('open_external_terminal', { folder }, z.null())
 }
 
-/** The app core asks the local engine for the system path of this entry. */
+/**
+ * What an action in another app opens: an entry of an open worktree, or the
+ * loose file of a token that `entry.locate` gave the window.
+ */
+export type ExternalTarget =
+  { worktree: string; path: string } | { token: string }
+
+/**
+ * Opens a file in the app that the system assigns to its type, or with the
+ * app that the user picks in the chooser of the system, or shows a file or a
+ * folder in the file manager.
+ */
+export type ExternalAction =
+  'open' | 'openWith' | 'reveal' | { openWithApp: { app: string } }
+
+const externalApps = z.array(z.object({ name: z.string(), app: z.string() }))
+
+export function externalEntryApps(entry: ExternalTarget) {
+  return command('external_entry_apps', { entry }, externalApps)
+}
+export type ExternalEntryApps = typeof externalEntryApps
+
+/**
+ * The app core asks the local engine for the system path of this entry, or
+ * opens a checked copy of a file of an engine on another computer.
+ */
 export async function openExternalEntry(
-  worktree: string,
-  path: string,
-  action: 'open' | 'reveal',
+  target: ExternalTarget,
+  action: ExternalAction,
 ): Promise<void> {
-  await command(
-    'open_external_entry',
-    { entry: { worktree, path }, action },
-    z.null(),
-  )
+  await command('open_external_entry', { entry: target, action }, z.null())
+}
+
+const remoteFileClassSchema = z.enum(['executable', 'macroOffice', 'other'])
+
+/**
+ * What a file of another computer is by its name: a program, which never
+ * opens here, an office document that can hold macros, or another file.
+ */
+export type RemoteFileClass = z.infer<typeof remoteFileClassSchema>
+
+/**
+ * The class of a file of the remote engine of the window, by its name, its
+ * first bytes and its execute bit, from the app core.
+ */
+export function remoteFileClass(
+  target: ExternalTarget,
+): Promise<RemoteFileClass> {
+  return command('remote_file_class', { entry: target }, remoteFileClassSchema)
 }
 
 /** Read only the public certificate. Create the identity on first use. */
@@ -480,6 +538,21 @@ export function createProject(name: string): Promise<Project> {
  */
 export function openFolder(path: string): Promise<Repository> {
   return request('folder.open', { path })
+}
+
+/**
+ * Finds where a path that a terminal names is, on the computer of the engine
+ * (docs/architecture/terminals.md, "Links"): an entry of one of `worktrees`,
+ * the worktrees that the client knows, a file outside them by an opaque
+ * token, or no link. The engine expands `~/` and `~\` itself, and its answer
+ * never holds the absolute path. Since protocol 19.
+ */
+export async function locateEntry(
+  path: string,
+  worktrees: readonly string[],
+): Promise<Location> {
+  return (await request('entry.locate', { path, worktrees: [...worktrees] }))
+    .located
 }
 
 /**
@@ -792,15 +865,17 @@ const workspaceSection = z.object({
     .array(),
 })
 /**
- * The recent workspaces of one engine that a window of the app uses, with
+ * The recent workspaces of one engine, with
  * the running terminals, the unsaved drafts and the window of each
  * (`docs/architecture/workbench.md`, "Workspaces view").
  */
 export type WorkspaceSection = z.infer<typeof workspaceSection>
 
-/** The workspaces of each engine that a window uses, the local engine first. */
-export function listWorkspaces(): Promise<WorkspaceSection[]> {
-  return command('list_workspaces', {}, workspaceSection.array())
+/** The engines of open windows and, for the view, saved remote engines. */
+export function listWorkspaces(
+  includeSaved: boolean,
+): Promise<WorkspaceSection[]> {
+  return command('list_workspaces', { includeSaved }, workspaceSection.array())
 }
 
 /**
@@ -1019,14 +1094,22 @@ export function createSession(
  * `.vvorkflow-workspace`, or a folder, which is a workspace of one project.
  * The engine makes it the first of its recent workspaces.
  *
+ * `approve` tells that the user asked for this open, so that the engine on
+ * this computer shares the workspace with the devices that reach it; the
+ * restore of the last workspace leaves it out, and a remote engine ignores
+ * it.
+ *
  * @returns The workspace with its projects, its settings, and the state of
  *   its tabs. Throws `invalidArgument` for a path that is not a workspace
  *   file or a folder, `notFound` for a path that does not exist, and
- *   `permissionDenied` for a remote engine and a path outside its projects
- *   root.
+ *   `permissionDenied` for a remote engine and a workspace that its owner
+ *   did not share.
  */
-export function openWorkspace(path: string): Promise<Workspace> {
-  return request('workspace.open', { path })
+export function openWorkspace(
+  path: string,
+  approve = false,
+): Promise<Workspace> {
+  return request('workspace.open', approve ? { path, approve } : { path })
 }
 
 export function watchWorkspace(path: string): Promise<Workspace> {

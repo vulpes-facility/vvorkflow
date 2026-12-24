@@ -16,6 +16,8 @@ declare global {
       failWatch: boolean
       legacy: boolean
       openedLinks: string[]
+      copies: string[]
+      copyCancelled: boolean
       state?: unknown
       searches: string[]
       watches: string[]
@@ -116,6 +118,68 @@ test('the update notice takes its row below the PCs, opens its release and stays
     page.getByRole('button', { name: 'Update available vvorkflow 0.19.0' }),
   ).toBeVisible()
   expect((await heading.boundingBox())?.y).toBe(form)
+})
+
+test('the last row of the PCs shows the version of the app and opens its third-party licenses as a sheet, which Back closes', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 })
+  await page.goto(story)
+  const studio = page.getByRole('button', { name: /^Studio Mac / })
+  await expect(studio).toBeVisible()
+  const before = (await studio.boundingBox())?.y
+  await expect(
+    page.getByText('vvorkflow 0.16.0', { exact: true }),
+  ).toBeVisible()
+  const open = page.getByRole('button', { name: 'Third-party licenses' })
+  const box = (await open.boundingBox())!
+  expect(box.height).toBeGreaterThanOrEqual(48)
+  expect(box.x + box.width).toBeLessThanOrEqual(320)
+
+  await open.click()
+  const sheet = page.getByRole('dialog', { name: 'Third-party licenses' })
+  await expect(
+    sheet.getByRole('region', { name: 'License texts' }),
+  ).toContainText('Third-party software in vvorkflow')
+  await expect
+    .poll(() => sheet.boundingBox())
+    .toEqual({ x: 0, y: 0, width: 320, height: 640 })
+  await page.evaluate(() => window.phoneLink!.back())
+  await expect(sheet).toBeHidden()
+  expect((await studio.boundingBox())?.y).toBe(before)
+})
+
+test('one Back closes the licenses sheet over the pairing form or the question before Forget PC, and the next Back closes that', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 })
+  await page.goto(story)
+  const sheet = page.getByRole('dialog', { name: 'Third-party licenses' })
+  const licenses = page.getByRole('button', { name: 'Third-party licenses' })
+  const back = () => page.evaluate(() => window.phoneLink!.back())
+
+  await page.getByRole('button', { name: 'Pair another PC' }).click()
+  const form = page.getByRole('heading', { name: 'Connect to a PC' })
+  await expect(form).toBeVisible()
+  await licenses.click()
+  await expect(sheet).toBeVisible()
+  await back()
+  await expect(sheet).toBeHidden()
+  await expect(form).toBeVisible()
+  await back()
+  await expect(form).toBeHidden()
+  await expect(page.getByRole('heading', { name: 'Your PCs' })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Forget Studio Mac' }).click()
+  const question = page.getByText(/unsaved drafts/)
+  await expect(question).toBeVisible()
+  await licenses.click()
+  await expect(sheet).toBeVisible()
+  await back()
+  await expect(sheet).toBeHidden()
+  await expect(question).toBeVisible()
+  await back()
+  await expect(question).toBeHidden()
 })
 
 test('a PC of another protocol tells which side to update, and the notice opens the releases', async ({
@@ -561,7 +625,7 @@ const cellOf = (page: Page, text: string) =>
 test.describe('a terminal on a touch screen', () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } })
 
-  test('a tap on a web address asks before it opens, and other touches open nothing', async ({
+  test('a tap on a web address asks before opening it and a tap elsewhere focuses the terminal', async ({
     page,
   }) => {
     await page.goto(terminalStory)
@@ -598,11 +662,8 @@ test.describe('a terminal on a touch screen', () => {
     await sheet.getByRole('button', { name: 'Cancel' }).click()
     await expect(sheet).toHaveCount(0)
 
-    // A tap on other text stays as it is.
+    // A scroll or a long press must neither open a link nor focus the input.
     const word = await cellOf(page, 'Coverage')
-    await page.touchscreen.tap(word.x, word.y)
-    // A finger that moves from the address is a scroll, and one that stays
-    // is a long press.
     const touch = (type: string, x: number, y: number) =>
       page.locator('.xterm-screen').dispatchEvent(type, {
         pointerType: 'touch',
@@ -613,15 +674,21 @@ test.describe('a terminal on a touch screen', () => {
         bubbles: true,
         cancelable: true,
       })
-    await touch('pointerdown', link.x, link.y)
-    await touch('pointermove', link.x, link.y + 40)
-    await touch('pointerup', link.x, link.y + 40)
-    await touch('pointerdown', link.x, link.y)
-    await page.waitForTimeout(800)
-    await touch('pointerup', link.x, link.y)
-    await page.waitForTimeout(300)
+    for (const { x, y } of [word, link]) {
+      await touch('pointerdown', x, y)
+      await touch('pointermove', x, y + 40)
+      await touch('pointerup', x, y + 40)
+      await touch('pointerdown', x, y)
+      await page.waitForTimeout(800)
+      await touch('pointerup', x, y)
+    }
     await expect(sheet).toHaveCount(0)
-    expect((await record()).presses.slice(0, 2)).toEqual([true, false])
+    expect((await record()).focus).toBe(0)
+
+    await page.touchscreen.tap(word.x, word.y)
+    await expect(page.locator('.xterm-helper-textarea')).toBeFocused()
+    expect((await record()).presses.at(-1)).toBe(false)
+    await expect(sheet).toHaveCount(0)
 
     await page.touchscreen.tap(link.x, link.y)
     await sheet.getByRole('button', { name: 'Open link' }).click()
@@ -1394,4 +1461,44 @@ test.describe('Android Markdown', () => {
       url,
     ])
   })
+})
+
+test('Back cancels a pending file copy', async ({ page }) => {
+  await page.goto(files)
+  await page.getByRole('button', { name: 'Open a copy of LICENSE' }).click()
+  await page.getByRole('button', { name: 'Open copy' }).click()
+  await expect(page.getByRole('button', { name: 'Opening…' })).toBeDisabled()
+  await page.evaluate(() => window.phoneLink?.back())
+  await expect(page.getByRole('dialog')).toBeHidden()
+  await expect
+    .poll(() => page.evaluate(() => window.phoneLink?.copyCancelled))
+    .toBe(true)
+  expect(await page.evaluate(() => window.phoneLink?.copies)).toEqual([])
+})
+
+test('only an explicit choice opens a copy of a PC file', async ({ page }) => {
+  await page.goto(files)
+  const select = page.getByRole('button', { name: 'Open a copy of README.md' })
+  await select.click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(dialog).toBeHidden()
+  expect(await page.evaluate(() => window.phoneLink?.copies)).toEqual([])
+  await select.click()
+  await dialog.getByRole('button', { name: 'Open copy' }).click()
+  await expect(dialog).toBeHidden()
+  expect(await page.evaluate(() => window.phoneLink?.copies)).toEqual([
+    'README.md',
+  ])
+  await page.getByRole('button', { name: /^src\b/ }).click()
+  await page.getByRole('button', { name: 'Open a copy of worker.ts' }).click()
+  await expect(dialog.getByRole('alert')).toHaveText(
+    'Programs from another computer do not open here',
+  )
+  await expect(dialog.getByRole('button', { name: 'Open copy' })).toBeDisabled()
+  await page.evaluate(() => window.phoneLink?.back())
+  await expect(dialog).toBeHidden()
+  expect(await page.evaluate(() => window.phoneLink?.copies)).toEqual([
+    'README.md',
+  ])
 })

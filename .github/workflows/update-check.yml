@@ -76,6 +76,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
@@ -85,8 +87,12 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - run: pnpm install --frozen-lockfile
+      - run: node third-party/notices.mjs install
 
+      # The bundle carries the third-party notices, as a release does.
       - name: Build the installer of this commit
+        env:
+          VVORKFLOW_NOTICES: required
         run: pnpm --filter @vvorkflow/desktop tauri build --config src-tauri/tauri.bundle.json --bundles nsis
 
       - name: Run the installer over the app of the latest release while its engine runs

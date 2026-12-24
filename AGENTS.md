@@ -35,15 +35,21 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `apps/desktop/` - The desktop app: the React web UI in `src/`, and the Tauri 2 shell in `src-tauri/`.
 - `apps/desktop/src/app/android.tsx` - The Android entry point, theme and query cache.
 - `apps/desktop/src/pages/android/` - PC pairing, workspace navigation, text editing and terminal controls on Android.
+- `apps/desktop/src/shared/licenses/` - The read-only view of the third-party notices, which About opens on the desktop and the screen of the PCs opens on Android.
+- `apps/desktop/src-tauri/src/notices.rs` - The reader of the third-party notices in the web bundle of the app, with no network.
 - `apps/desktop/src/shared/editor/` - The common CodeMirror theme, indentation, line endings, and the diff of the diff views.
+- `apps/desktop/src/shared/file-icon/` - The icon and the color of each file type, with the generated icons of the Material Icon Theme and their MIT license.
 - `apps/desktop/src-tauri/src/android.rs` - The native commands available to the Android WebView.
+- `apps/desktop/src-tauri/src/android/copies.rs` - Checks a PC file and shares a read-only copy with an Android viewer.
+- `apps/desktop/src-tauri/src/pc_transfers.rs` - Cancels a pending copy when its Android confirmation sheet closes.
 - `apps/desktop/src-tauri/src/pc.rs` - The Android device identity, PC pins and remote connections.
-- `apps/desktop/src-tauri/gen/android/` - The Android Gradle project, activity and network permission request.
+- `apps/desktop/src-tauri/gen/android/` - The Android Gradle project, activity and network permission request, and the license gate and notices of its libraries.
 - `apps/desktop/e2e-app/android.test.ts` - The debug WebView check with a disposable PC engine.
 - `apps/desktop/src-tauri/src/workbenches.rs` - Native workspace windows, routers and workspace claims.
 - `apps/desktop/src-tauri/src/tray/` - The tray of the local engines: its model, its controller with Tauri, and the parts that differ by system.
 - `apps/desktop/src-tauri/src/instance.rs` - One app process for each settings folder, which opens the window of a later start.
 - `apps/desktop/src-tauri/src/drafts.rs` - Local backups of remote workspaces by device and workspace key.
+- `apps/desktop/src-tauri/src/remote_copies/` - The checked copies of the files of remote engines: the classifier, the names, the mark of origin and the cache.
 - `apps/desktop/scripts/build-server.mjs` - Builds the engine process `vvorkflow-server` before `tauri dev` and `tauri build`, and copies it as the sidecar of the bundle.
 - `apps/desktop/src/app/styles/tokens.css` - The design tokens, the only source of design values, for the light and the dark theme.
 - `apps/desktop/src/pages/workbench/` - The window shell: the activity bar, the side bar, the title bar with the menu bar of Windows and Linux, the menus, the editor area with the tabs of the current workspace, the status bar, the Welcome tab with the recent workspaces, the dialog that asks for a name, the connection manager of the engines, the Explorer tree with its menu, the Workspaces view of the recent workspaces of each engine, the Search view, the command palette, the Settings tab, the browser tabs, the terminal tabs, the file tabs with their saves, the code editor with its diff, the Markdown preview, and the media viewer.
@@ -64,6 +70,8 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `crates/vvorkflow-server/` - The engine process, the app client and the primary engine that routes terminal requests to the earlier engines on the same computer.
 - `crates/vvorkflow-server/src/direct/access/primary.rs` - The local handover of the desktop listener and the recovery of the previous owner if the handover fails.
 - `crates/vvorkflow-engine/` - The engine: the projects root, the folders, the worktrees, the files and their entries, the watch of the worktrees, and the git status, inside the roots that the user opened, the terminal sessions with the state of their screens and the shells of their profiles, and the workspaces with the state of their tabs.
+- `third-party/` - The accepted licenses, the template and the scripts that write the third-party notices of each product, the manifest of the GStreamer plugin of the Linux packages, and the fixtures of the license gates.
+- `apps/desktop/scripts/notices.ts` - The Vite plugin that writes the notices of the web packages of a build and refuses a license outside the list.
 - `.env.example` - The environment variables of the engine, such as the projects root `VVORKFLOW_ROOT`.
 - `package.json` - The root scripts that run each task with Turborepo and check the format of the documents, and the pinned versions of pnpm and Node.js.
 - `pnpm-workspace.yaml` - The workspace packages, and the packages that may run install scripts.

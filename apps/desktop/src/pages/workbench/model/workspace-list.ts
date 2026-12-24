@@ -1,3 +1,4 @@
+import type { ShareStatus } from '@/shared/api'
 import { counted } from '@/shared/lib'
 
 /** The window of the app that shows a workspace now. */
@@ -21,9 +22,14 @@ export interface WorkspaceEntry {
   /** The unsaved edits of its last backup, or none when no count is known. */
   drafts?: number
   window?: WorkspaceWindow
+  /**
+   * What the other devices see of a workspace of the local engine
+   * (`docs/architecture/peers.md`, "Shared workspaces"), when it is known.
+   */
+  sharing?: ShareStatus
 }
 
-/** The recent workspaces of one engine that a window of the app uses. */
+/** The recent workspaces of one local or remote engine. */
 export interface WorkspaceGroup {
   /** The id of a remote engine, or `null` for the local engine. */
   engine: string | null
@@ -40,7 +46,7 @@ export type WorkspaceAction = (
   entry: WorkspaceEntry,
 ) => Promise<void>
 
-/** The workspaces of the engines of the windows, and what the user can do. */
+/** The workspace sections and the actions on their rows. */
 export interface WorkspaceList {
   /** The local engine first. */
   groups: WorkspaceGroup[]
@@ -58,6 +64,12 @@ export interface WorkspaceList {
   openInWindow: WorkspaceAction
   /** Takes the workspace out of the recent workspaces of its engine. */
   forget: WorkspaceAction
+  /** Hides a workspace of the local engine from the other devices. */
+  hide?: WorkspaceAction
+  /** Shows a hidden workspace of the local engine to the other devices. */
+  show?: WorkspaceAction
+  /** Shares a workspace of the local engine with the other devices. */
+  share?: WorkspaceAction
 }
 
 /** The facts of a workspace in words, in the order of its row. */
@@ -67,6 +79,7 @@ export function workspaceFacts(entry: WorkspaceEntry): string[] {
   if (entry.drafts) facts.push(counted(entry.drafts, 'unsaved edit'))
   if (entry.window === 'this') facts.push('open in this window')
   if (entry.window === 'other') facts.push('open in another window')
+  if (entry.sharing === 'hidden') facts.push('hidden from other devices')
   return facts
 }
 

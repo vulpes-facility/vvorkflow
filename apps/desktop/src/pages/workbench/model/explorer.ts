@@ -1,3 +1,9 @@
+import type { FileLinkItem } from '@/shared/ui'
+import type {
+  ExternalEntryApps,
+  ExternalAction,
+  ExternalTarget,
+} from '@/shared/api'
 import type { Platform } from '@/shared/lib'
 import type { ChangeSource } from './changes'
 import { displayPath } from './display-path'
@@ -70,6 +76,15 @@ export interface ExplorerSource {
   approveWorktree?: (project: string, path: string) => Promise<void>
   id: string
   listDirectory: (worktree: string, path: string) => Promise<DirectoryItem[]>
+  /**
+   * Finds where a path that starts with `~/` or `~\` is, by the rules of
+   * the engine computer, among the worktrees that the client knows
+   * (docs/architecture/terminals.md, "Links").
+   */
+  locateEntry?: (
+    path: string,
+    worktrees: readonly string[],
+  ) => Promise<import('@/shared/api').Location>
   replaceMatches?: import('./search').ReplaceMatches
   /**
    * The best files of the worktrees for the text of Quick Open, the best
@@ -114,10 +129,38 @@ export interface RowPlace {
 
 /** A local file in its default app, or an entry in the file manager. */
 export type OpenExternalEntry = (
-  worktree: string,
-  path: string,
-  action: 'open' | 'reveal',
+  target: ExternalTarget,
+  action: ExternalAction,
 ) => Promise<void>
+
+/** Every desktop offers Open with. Linux checks the portal on menu open. */
+export function openWithItem(
+  platform: Platform,
+  target: ExternalTarget,
+  list: ExternalEntryApps | undefined,
+  open: (action: ExternalAction) => void,
+): FileLinkItem {
+  const item = {
+    label: platform === 'macos' ? 'Open with' : 'Open with…',
+    run: () => open('openWith'),
+  }
+  if (platform === 'windows') return item
+  return {
+    ...item,
+    chooser: {
+      key: JSON.stringify(target),
+      submenu: platform === 'macos',
+      load: async () => {
+        if (!list) throw new Error('No app chooser.')
+        return (await list(target)).map(({ name, app }) => ({
+          label: name,
+          key: app,
+          run: () => open({ openWithApp: { app } }),
+        }))
+      },
+    },
+  }
+}
 
 /**
  * The name of the action that shows a file or a folder in the file manager

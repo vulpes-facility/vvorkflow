@@ -97,7 +97,7 @@ export function AddEngine({
         <label className="grid min-w-0 gap-1 text-xs font-medium">
           Address
           <Input
-            placeholder={token ? '127.0.0.1:7878' : 'wss://100.64.0.2:7879'}
+            placeholder={token ? '127.0.0.1:7878' : 'wss://build-box:7879'}
             value={address}
             readOnly={busy}
             spellCheck={false}

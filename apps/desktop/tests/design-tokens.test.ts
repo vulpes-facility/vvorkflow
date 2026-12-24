@@ -253,6 +253,29 @@ const textPairs: [string, string[]][] = [
   ...syntaxColors.map((color): [string, string[]] => [color, editorSurfaces]),
 ]
 
+/** The tones of the file icons (`src/shared/file-icon`). */
+const fileTones = [
+  'blue',
+  'teal',
+  'green',
+  'yellow',
+  'orange',
+  'red',
+  'purple',
+  'magenta',
+].map((tone) => `file-${tone}`)
+
+const fileSurfaces = [
+  'sidebar',
+  'chrome',
+  'editor',
+  'background',
+  'popover',
+  'hover',
+  'selection',
+  'accent',
+]
+
 /** WCAG 2.2 SC 1.4.11: icons, focus indicators, and control boundaries need 3:1. */
 const nonTextPairs: [string, string[]][] = [
   // The chevron and the folder icon of a tree row show if it is open, also on hover and selection.
@@ -272,6 +295,9 @@ const nonTextPairs: [string, string[]][] = [
   ['git-deleted', ['editor', 'editor-deleted', 'editor-deleted-text']],
   ['subtle-foreground', ['editor-match', 'editor-match-current']],
   ['ring', ['editor-match', 'editor-match-current']],
+  // The icons of the file types, on each surface that lists files: the side
+  // bar, the tabs, the palette and its active option, and the Android lists.
+  ...fileTones.map((tone): [string, string[]] => [tone, fileSurfaces]),
 ]
 
 const ansiColors = [

@@ -20,7 +20,9 @@ close tab (after a question) / end of the shell ──► the session ends
    Its folder is an open worktree, or the projects root when the request names no worktree.\
    It can name the key of the workspace that the session belongs to ([Terminals of a workspace](workspaces.md#terminals-of-a-workspace)).\
    The request has no command: the program is the shell of a [profile](#profiles) of the engine, and the user types each command (value 6).\
-   When the shell does not start, the request fails (`failedPrecondition`), and no session stays.
+   When the shell does not start, the request fails (`failedPrecondition`), and no session stays.\
+   On macOS, opens of pseudo terminals at the same moment can make the kernel return its internal error `EREDRIVEOPEN` (-6).\
+   When the open call itself returns that error, the engine opens the pseudo terminal again, at most three times in all.
 3. The shell gets the environment that the engine started with, without the variables that hold a secret of the engine, and with `TERM=xterm-256color`, `COLORTERM=truecolor`, and `TERM_PROGRAM=vvorkflow`.\
    When that environment names no locale (`LC_ALL`, `LC_CTYPE`, or `LANG`), as for an app that macOS starts from the Finder, the shell on macOS gets `LANG=<language>_<region>.UTF-8` from the locale of the user, as in Terminal.app and iTerm2, or `LC_CTYPE=UTF-8` when the system does not have that locale.
 4. The id of a session is 16 characters, each one an ASCII digit or a lowercase letter from `a` to `f`, from a random number.\
@@ -203,6 +205,7 @@ It has no rule for one program, such as Claude Code or Codex.
 5. A file link names a file or a folder on the computer of the engine, also for a remote engine.\
    It is a `file:` hyperlink, such as `file:///C:/repo/src/main.rs` on Windows or `file://host/home/me/repo/src/main.rs` on Linux and macOS, or a path in plain text:
    - an absolute path: `C:\repo\src\main.rs`, `C:/repo/src/main.rs`, `\\server\share\notes.md` or `/home/me/repo/src/main.rs`;
+   - a path in the home folder of the user of the engine: `~/notes/todo.md`, or `~\notes\todo.md` on Windows (rule 15);
    - a path relative to the current folder of the terminal: `src/main.rs`, `./build.rs`, `../shared/button.tsx` or `src\main.rs`;
    - a file name with an extension, such as `README.md`, only with a line.
 6. A line and a column can follow the path: `:12`, `:12:5`, `(12)` or `(12,5)`, and `#L12` or `#L12C5` after a `file:` URL.\
@@ -214,21 +217,53 @@ It has no rule for one program, such as Claude Code or Codex.
    Known limit: a shell that does not report its folder keeps the folder of the session, so a relative path after a `cd` can name no file.\
    A terminal that opens again, such as after a reload, starts again from the folder of the session.
 9. On Windows, the paths of the engine compare without case, and the path takes the name of the entry on the disk.
-10. A path in plain text is a link only when it names a file or a folder of an open worktree.\
+10. A path in plain text is a link only when it names a file or a folder of an open worktree, or a file outside them that the engine finds with `entry.locate` (rule 15).\
     The terminal asks the engine through the same folder reads as the Explorer, while the pointer is on the line.\
-    A path outside the open worktrees is not a link, because the engine does not read outside them ([File access](files.md)).\
+    A folder outside the open worktrees is not a link.\
+    A path on a share of another computer, such as `\\server\share\notes.md`, is not a link either, because a lookup of a share can make the engine wait.\
     A path in a web link is a part of the web link, such as `src/app.ts` in `https://example.com/?p=src/app.ts`.
 11. A click on a file link of an open worktree opens the file in an editor tab, at its line and column, and a click on a folder shows it in the Explorer, selected and with the focus.\
-    A click on a `file:` hyperlink that the workbench cannot open tells the reason in the status bar: a file outside the open worktrees, a file that is not there, or a relative path without a known folder.
-12. Links do not change the mouse reports that a program asks for, or the terminal menu.
+    A click on a file outside the open worktrees tells in the status bar that it is not in an open folder of the workspace, and, on an engine of this computer, that its menu opens it in another app (rule 16).\
+    A click on a `file:` hyperlink that the workbench cannot open tells the reason in the status bar: a file that is not there, or a relative path without a known folder.
+12. Links do not change the mouse reports that a program asks for.\
+    A right-click on a file link or a `file:` hyperlink shows the items of the link (rule 16) before the items of the terminal menu.\
+    A menu that the keyboard opens has no items of a link.
 13. The engine MUST NOT set `FORCE_HYPERLINK` in the environment of a session, as the standard terminals do not.\
     Each child process gets the variable, and the `supports-hyperlinks` package then writes OSC 8 also when its output is not a terminal.\
     So the commands that an agent runs with captured output, and the output that goes into a file, would get escape sequences.\
     The paths in plain text (rule 5) and the `file:` hyperlinks cover Claude Code and Codex without it.
 14. A touch screen has no modifier key, so a page can let a tap of a finger on a web address in plain text open it, as the [Android app](android.md#terminals-and-recovery) does.\
     A tap ends in less than 700 ms and moves less than 30 px each way, as a tap of xterm.js, so a scroll and a long press open nothing.\
-    The press on the address makes no mouse events, so the terminal does not take the focus for it, and a touch on other text does not change.\
+    The press on the address makes no mouse events, so the terminal does not take the focus for it.\
+    On a page that enables these taps, a tap elsewhere focuses the terminal input in the same gesture.\
     The desktop keeps the modifier of rule 1 also on a touch screen.
+15. A path that starts with `~/`, or `~\` on Windows, names a place in the home folder of the user of the engine, which the client never knows.\
+    The terminal asks the engine with `entry.locate` (protocol 19), which takes the path as the program wrote it and the worktrees that the workbench knows, and the engine expands `~` by the rules of its own system.\
+    On Linux and macOS the home folder is `HOME`, and a missing, empty or relative `HOME` gives no link.\
+    On Windows it is the profile folder of the known folders (`SHGetKnownFolderPath` with `FOLDERID_Profile`), not the `USERPROFILE` variable.\
+    The engine joins the rest of the path to the home folder after its links, so a linked home folder works, and a rest with a root or a drive, such as `~//etc/hosts` or `~\C:\Windows`, gives no link.\
+    `~user/` and a `~` alone are not expanded.\
+    The answer never holds the absolute path that the engine found, so it never tells the home folder or a folder out of the reach of the client.\
+    For a remote client, the engine decides from the text of the path before it looks it up, and then checks the entry that it leads to, as for each remote path ([Shared workspaces](peers.md#shared-workspaces), rule 1): an entry out of the reach gets the answer `none`.\
+    A path in the private folder `.vvorkflow` of the projects root gets `none` for each client, whether or not a worktree that holds it is open.\
+    The engine finds an entry only in an open worktree that the request names, and the workbench uses a `worktree` answer only for one of its worktrees.\
+    `entry.locate` requires `files.read` for a device.\
+    The connection keeps each token of a `loose` answer, under the admission of the connection.\
+    A token ends after 10 minutes, after a contraction of what the engine shares, when the connection ends, which a change of the grants of the device also does, and when the file changes, by its revision; a token that no longer holds goes at its next use.\
+    A connection keeps at most 64 tokens, and a new one ends the oldest.\
+    The terminal also asks for an absolute path outside the open worktrees, and a `loose` answer is a link (rule 10), whose menu opens the file in another app (rule 16).\
+    The answer is one of these:
+    - `worktree`: an entry of a worktree of the request that the rules of an entry allow, also the worktree itself, with the worktree as the client opened it and the path in it; the link then opens as rule 11 says;
+    - `loose`: a regular file outside the worktrees of the request, by an opaque token and the name of the file; the token reaches that one file, never its folder, its other files, git, a search or a watch;
+    - `none`: one answer for a path that does not exist, that the client does not reach, that has a `.git` name, that is in the private folder, or that is not a file or a folder.
+16. The menu of a link to a file has **Open in default app**, **Open with…** where the system has its chooser, and the action of the file manager of the system: **Reveal in Finder**, **Show in File Explorer** or **Show in File Manager**.\
+    The menu of a link to a folder has only the action of the file manager, because the default app of a folder is the file manager.\
+    They are the actions of the Explorer menu, through the same command of the app core ([External apps and file managers](files.md#external-apps-and-file-managers)), and they open each type of file, as the system does.\
+    A file outside the open worktrees opens by the token of its `loose` answer.\
+    For an engine on another computer, a path names nothing on this computer, so:
+    - a link to a file has **Open in default app** and **Open with…**, which open a [checked copy](files.md#copies-of-remote-files) on this computer, and no action of the file manager;
+    - a link to a program has one item that is off: "Programs from another computer do not open here"; the app core tells the class by the probe of the copy, from the name, the first bytes and the execute bit of the file, and a class that the menu cannot get counts as a program;
+    - a link to a folder has one item that is off and tells that the folder is on another computer.
 
 ### Keyboard focus and the IME
 

@@ -5,7 +5,12 @@
 // `tauri-driver`. Windows uses the WebDriver of Edge for WebView2, whose path is in
 // `VVORKFLOW_NATIVE_DRIVER`. Without `VVORKFLOW_APP`, the tests do nothing.
 import assert from 'node:assert/strict'
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import {
+  execFile,
+  spawn,
+  spawnSync,
+  type ChildProcess,
+} from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import {
   copyFileSync,
@@ -26,6 +31,7 @@ import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
   engineIds,
+  engineLogFacts,
   engineLogs,
   running,
   runEnvironment,
@@ -1018,6 +1024,144 @@ test(
   },
 )
 
+/** The longest time of the report of a flood that did not end. */
+const REPORT_TIME = 10_000
+
+/**
+ * The output of a program, with a deadline and a small limit, or none when
+ * it fails in any way.
+ */
+const capture = (file: string, args: string[], stop: AbortSignal) =>
+  new Promise<string | undefined>((resolve) => {
+    execFile(
+      file,
+      args,
+      {
+        timeout: 5_000,
+        maxBuffer: 64 * 1024,
+        encoding: 'utf8',
+        windowsHide: true,
+        signal: stop,
+      },
+      (failed, stdout) => resolve(failed ? undefined : stdout),
+    )
+  })
+
+/** The role of a process by the name of its program. */
+function role(program: string): string {
+  const name = program.toLowerCase().replace(/\.exe$/, '')
+  if (name.startsWith('vvorkflow-serve')) return 'engine'
+  if (name === 'openconsole' || name === 'conhost') return 'console host'
+  if (['cmd', 'pwsh', 'powershell', 'bash', 'sh', 'dash', 'zsh'].includes(name))
+    return 'shell'
+  if (name === 'node') return 'node'
+  return 'other'
+}
+
+/**
+ * The processes that tell where a flood stopped: each engine of the run and
+ * each process under it, at most 40, with its parent, its role and its start.
+ * The report never gives the arguments of a process, which can hold a token.
+ * It targets Windows, where the flood failed: `engineIds` reads the pipe
+ * records of Windows, so on another system the report says "no engine".
+ */
+async function floodProcesses(stop: AbortSignal): Promise<string> {
+  const engines = engineIds(base)
+  if (!engines.length) return 'no engine'
+  const output =
+    process.platform === 'win32'
+      ? await capture(
+          'pwsh',
+          [
+            '-NoProfile',
+            '-Command',
+            "Get-CimInstance Win32_Process | ForEach-Object { '{0} {1} {2:HH:mm:ss} {3}' -f $_.ProcessId, $_.ParentProcessId, $_.CreationDate, $_.Name }",
+          ],
+          stop,
+        )
+      : await capture('ps', ['-eo', 'pid=,ppid=,etimes=,comm='], stop)
+  if (output === undefined) return 'the list of processes is not available'
+  const rows = output
+    .split('\n')
+    .map((line) => line.trim().split(/\s+/))
+    .filter((parts) => parts.length >= 4)
+    .map(([id, parent, start, ...program]) => ({
+      id: Number(id),
+      parent: Number(parent),
+      start: process.platform === 'win32' ? `at ${start}` : `${start} s ago`,
+      role: role(program.join(' ')),
+    }))
+  const run = new Set(engines)
+  for (let more = true; more;) {
+    more = false
+    for (const row of rows)
+      if (!run.has(row.id) && run.has(row.parent)) {
+        run.add(row.id)
+        more = true
+      }
+  }
+  return (
+    rows
+      .filter((row) => run.has(row.id))
+      .slice(0, 40)
+      .map((row) => `${row.id} < ${row.parent} ${row.role}, ${row.start}`)
+      .join('\n') || 'none'
+  )
+}
+
+/** The counts of the active terminal: never its text. */
+const SCREEN_COUNTS = `const text = document.querySelector('.dv-active-group .xterm-rows')?.textContent ?? ''
+return { characters: text.length, x: (text.match(/x/g) ?? []).length }`
+
+/** The count of the tabs and of the terminals of the window. */
+const TAB_COUNTS = `return {
+  tabs: document.querySelectorAll('[role="tab"]').length,
+  terminals: document.querySelectorAll('textarea[aria-label="Terminal input"]').length,
+}`
+
+/**
+ * Why a terminal of the flood test stays, in at most `REPORT_TIME`: the
+ * counts of its screen, and again 2 s later, to tell output that still
+ * comes; the counts of the tabs; the processes of the run; and facts of the
+ * engine logs. The report holds counts, roles and times only, so no token
+ * or text of a terminal reaches the log of the run.
+ */
+async function floodState(session: Session): Promise<string> {
+  const stop = new AbortController()
+  const timer = setTimeout(() => stop.abort(), REPORT_TIME)
+  const ended = new Promise<undefined>((resolve) =>
+    stop.signal.addEventListener('abort', () => resolve(undefined)),
+  )
+  const read = <T>(script: string) =>
+    session.runUntil<T>(stop.signal, script).catch(() => undefined)
+  type Screen = { characters: number; x: number }
+  const shown = (screen: Screen | undefined) =>
+    screen ? `${screen.characters} characters, ${screen.x} x` : 'unknown'
+  try {
+    const first = await read<Screen>(SCREEN_COUNTS)
+    await Promise.race([
+      new Promise((resolve) => setTimeout(resolve, 2_000)),
+      ended,
+    ])
+    const later = await read<Screen>(SCREEN_COUNTS)
+    const tabs = await read<{ tabs: number; terminals: number }>(TAB_COUNTS)
+    // The list starts only within the time of the report, and the abort
+    // ends a list on its way.
+    const processes = stop.signal.aborted
+      ? undefined
+      : await Promise.race([floodProcesses(stop.signal), ended])
+    return [
+      `screen: ${shown(first)}; 2 s later: ${shown(later)}`,
+      `tabs: ${tabs ? `${tabs.tabs}, terminals ${tabs.terminals}` : 'unknown'}`,
+      `processes at ${new Date().toISOString()}:\n${processes ?? 'not listed in the time of the report'}`,
+      engineLogFacts(base),
+    ].join('\n')
+  } finally {
+    clearTimeout(timer)
+    stop.abort()
+  }
+}
+
 test(
   'a terminal that closes during large output leaves the stream of the window going',
   { skip: !app, timeout },
@@ -1025,6 +1169,7 @@ test(
     const folder = project('flood')
     const session = await Session.start(driver, app!, [folder], environment())
     const input = '.dv-active-group textarea[aria-label="Terminal input"]'
+    let passed = false
     try {
       // A file tab stays open when the terminal tabs close.
       await openFile(session, 'notes.md')
@@ -1041,12 +1186,25 @@ test(
           async () => !(await session.find(input)),
           `the terminal of round ${round} closes`,
           60_000,
-        )
+        ).catch(async (thrown: unknown) => {
+          // The report goes to the output of the test; the timeout stays
+          // the error, with its stack, also when the report fails.
+          const report = await floodState(session).catch(
+            () => 'the report failed',
+          )
+          console.log(`# the terminal of round ${round} stays:\n${report}`)
+          throw thrown
+        })
       }
       // The stream still brings the answers and the output of a terminal.
       await runInNewTerminal(session, printLine('-after'), '42-after')
+      passed = true
     } finally {
-      await session.close()
+      // A failure of the close fails a test that passed, and never takes the
+      // place of the first failure of a test that failed.
+      await session.close().catch((thrown: unknown) => {
+        if (passed) throw thrown
+      })
     }
   },
 )
@@ -1290,16 +1448,18 @@ test(
 )
 
 test(
-  'Help > About vvorkflow shows the version of the build',
+  'Help > About vvorkflow shows the version of the build and its third-party licenses',
   { skip: !app, timeout },
   async () => {
-    const config = join(
-      dirname(fileURLToPath(import.meta.url)),
-      '../src-tauri/tauri.conf.json',
-    )
-    const { version } = JSON.parse(readFileSync(config, 'utf8')) as {
-      version: string
-    }
+    const server =
+      process.platform === 'win32' ? 'vvorkflow-server.exe' : 'vvorkflow-server'
+    const result = spawnSync(join(dirname(app!), server), ['--version'], {
+      encoding: 'utf8',
+    })
+    assert.equal(result.status, 0, result.stderr)
+    const output = /^vvorkflow-server (\S+)$/.exec(result.stdout.trim())
+    assert.ok(output, result.stdout)
+    const label = output[1]
     const session = await Session.start(
       driver,
       app!,
@@ -1326,14 +1486,29 @@ test(
       const text = await session.run<string>(
         `return document.querySelector('[role="dialog"][data-open]').innerText`,
       )
-      assert.match(
-        text,
-        new RegExp(`Version\\s+${version.replaceAll('.', '\\.')}\\b`),
-      )
-      assert.match(text, /Engine\s+\S+, protocol \d+/)
+      assert.equal(/Version\s+(\S+)/.exec(text)?.[1], label, text)
+      assert.equal(/Engine\s+(\S+), protocol \d+/.exec(text)?.[1], label, text)
       assert.match(
         text,
         process.platform === 'win32' ? /WebView2 \d/ : /WebKitGTK/,
+      )
+      // The app core reads the notices from its bundle: a build without
+      // cargo-about, as on CI, has a note in their place.
+      const licenses = await until(
+        () =>
+          session.findText(
+            '[role="dialog"][data-open] button',
+            'Third-party licenses',
+          ),
+        'About shows Third-party licenses',
+      )
+      await licenses.click()
+      await until(
+        () =>
+          session.run<boolean>(
+            `return [...document.querySelectorAll('[role="dialog"][data-open]')].some((dialog) => /Third-party software in vvorkflow|has no third-party notices/.test(dialog.innerText))`,
+          ),
+        'the third-party licenses show',
       )
     } finally {
       await session.close()

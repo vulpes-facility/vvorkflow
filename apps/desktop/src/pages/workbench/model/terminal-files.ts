@@ -1,6 +1,23 @@
-import type { DirectoryItem } from './explorer'
-import { displayPath, errorText, isWindowsPath } from '@/shared/lib'
-import type { FileLinkActions, FileTarget } from '@/shared/ui'
+import { openWithItem, revealName, type DirectoryItem } from './explorer'
+import type {
+  ExternalEntryApps,
+  ExternalAction,
+  ExternalTarget,
+  Location,
+  RemoteFileClass,
+} from '@/shared/api'
+import {
+  displayPath,
+  errorText,
+  isWindowsPath,
+  type Platform,
+} from '@/shared/lib'
+import type {
+  CheckedFileLink,
+  FileLinkActions,
+  FileLinkItem,
+  FileTarget,
+} from '@/shared/ui'
 
 /**
  * The place of a path that a terminal names, on the engine computer: an
@@ -74,6 +91,12 @@ export function placeOf(
 /** What the workbench does with the files that a terminal names. */
 export interface TerminalFileHost {
   worktrees: readonly string[]
+  /**
+   * Finds where a path in the home folder of the engine computer, or an
+   * absolute path outside the worktrees, is, among `worktrees`. A host with
+   * none, such as a story, makes no such link.
+   */
+  locate?: (path: string, worktrees: readonly string[]) => Promise<Location>
   listDirectory: (worktree: string, path: string) => Promise<DirectoryItem[]>
   /** Opens a file in an editor tab, at a line and a column from 1. */
   openFile: (
@@ -86,6 +109,22 @@ export interface TerminalFileHost {
   showFolder: (worktree: string, path: string) => void
   /** Tells why a link opens nothing. */
   refuse: (reason: string) => void
+  /**
+   * Opens a file or a folder of an engine on this computer in another app.
+   * A host with none, such as a story, has no such menu items.
+   */
+  apps?: ExternalEntryApps
+  external?: (target: ExternalTarget, action: ExternalAction) => void
+  /** Whether the engine runs on another computer. */
+  remote?: boolean
+  /**
+   * The class of a file of another computer, by its name, its first bytes
+   * and its execute bit. A host with none, and a class that the host cannot
+   * tell, count as a program, which does not open here.
+   */
+  classify?: (target: ExternalTarget) => Promise<RemoteFileClass>
+  /** The system of this computer, which names the actions. */
+  platform: Platform
 }
 
 /**
@@ -116,49 +155,194 @@ async function entryAt(
   )
 }
 
+/** Whether a path names a place in the home folder: `~/` or `~\`. */
+export const inHome = (path: string) => /^~[\\/]/.test(path)
+
+/**
+ * Where a path in the home folder, or an absolute path, is, as the engine
+ * finds it among the worktrees of the host, or undefined for an error. An
+ * entry of a worktree that the host does not have is no link.
+ */
+async function located(
+  host: TerminalFileHost,
+  path: string,
+): Promise<Location | undefined> {
+  if (!host.locate) return undefined
+  const location = await host
+    .locate(path, host.worktrees)
+    .catch(() => undefined)
+  if (
+    location?.kind === 'worktree' &&
+    !host.worktrees.includes(location.worktree)
+  )
+    return { kind: 'none' }
+  return location
+}
+
+/**
+ * Whether a file of the engine is a program of another computer, which does
+ * not open here. A class that the host cannot tell counts as a program.
+ */
+async function isRemoteProgram(
+  host: TerminalFileHost,
+  target: ExternalTarget,
+): Promise<boolean> {
+  if (!host.remote) return false
+  const found = await host.classify?.(target).catch(() => undefined)
+  return found !== 'other' && found !== 'macroOffice'
+}
+
+/**
+ * The items of the menu of a link to a file or a folder of the engine
+ * computer (docs/architecture/files.md, "External apps and file managers"):
+ * for a file, the default app, the chooser of the system where it has one,
+ * and the file manager; for a folder, only the file manager. A file of
+ * another computer opens as a copy, and has no file manager; a program or a
+ * folder of another computer does not open here, and one item tells so.
+ */
+export function linkMenu(
+  kind: 'file' | 'folder',
+  target: ExternalTarget,
+  host: Pick<TerminalFileHost, 'external' | 'apps' | 'remote' | 'platform'>,
+  program = false,
+): FileLinkItem[] {
+  if (host.remote && kind === 'folder')
+    return [{ label: 'This folder is on another computer' }]
+  if (host.remote && program)
+    return [{ label: 'Programs from another computer do not open here' }]
+  const external = host.external
+  if (!external) return []
+  const item = (label: string, action: ExternalAction) => ({
+    label,
+    run: () => external(target, action),
+  })
+  const reveal = item(revealName(host.platform), 'reveal')
+  if (kind === 'folder') return [reveal]
+  const open = item('Open in default app', 'open')
+  const openWith = openWithItem(host.platform, target, host.apps, (action) =>
+    external(target, action),
+  )
+  // Only a local file can be revealed in the file manager.
+  if (host.remote) return [open, openWith]
+  return [open, openWith, reveal]
+}
+
+/** What a path that a terminal names leads to. */
+type Resolved =
+  | { kind: 'entry'; worktree: string; path: string; entry: 'file' | 'folder' }
+  | { kind: 'loose'; token: string }
+  | { kind: 'none'; reason: string }
+
+/** Whether a path names a share of another computer, which a lookup can wait for. */
+const isShare = (path: string) => /^[\\/]{2}/.test(path)
+
+/**
+ * Where a path that a terminal names leads: an entry of an open worktree, a
+ * file outside them that the engine located, or nothing, with the reason.
+ */
+async function resolve(
+  host: TerminalFileHost,
+  target: FileTarget,
+  folder: string,
+): Promise<Resolved> {
+  const fromEngine = async (path: string, shown: string): Promise<Resolved> => {
+    const location = await located(host, path)
+    if (location?.kind === 'worktree')
+      return {
+        kind: 'entry',
+        worktree: location.worktree,
+        path: location.path,
+        entry: location.entry,
+      }
+    if (location?.kind === 'loose')
+      return { kind: 'loose', token: location.token }
+    return {
+      kind: 'none',
+      reason: `${shown} does not exist on the engine computer, or the engine does not share it.`,
+    }
+  }
+  if (inHome(target.path)) return fromEngine(target.path, target.path)
+  const place = placeOf(target.path, folder, host.worktrees)
+  if (!place)
+    return {
+      kind: 'none',
+      reason: `${target.path} is relative, and the folder of the terminal is not known.`,
+    }
+  if ('outside' in place) {
+    const shown = displayPath(place.outside)
+    // A share of another computer can keep the engine waiting.
+    if (!host.locate || isShare(place.outside))
+      return {
+        kind: 'none',
+        reason: `${shown} is not in an open folder of the workspace.`,
+      }
+    return fromEngine(place.outside, shown)
+  }
+  return entryAt(host, place).then(
+    (entry): Resolved =>
+      entry
+        ? {
+            kind: 'entry',
+            worktree: place.worktree,
+            path: entry.path,
+            entry: entry.kind,
+          }
+        : { kind: 'none', reason: `${target.path} does not exist.` },
+    (error: unknown): Resolved => ({ kind: 'none', reason: errorText(error) }),
+  )
+}
+
 /**
  * The file links of the terminals (docs/architecture/terminals.md,
  * "Links"). A path in the output is a link when it names an entry of an open
- * worktree. A click opens a file at its line and column, shows a folder in
- * the Explorer, and tells why it opens nothing else, such as a file outside
- * the open worktrees, which the engine does not read.
+ * worktree, or a file outside them that the engine finds, as it finds a path
+ * in its home folder. A click opens a file of a worktree at its line and
+ * column, shows a folder in the Explorer, and tells why it opens nothing
+ * else. The menu of a link opens it in another app.
  */
 export function terminalFileLinks(host: TerminalFileHost): FileLinkActions {
   return {
-    async check(target, folder) {
-      const place = placeOf(target.path, folder, host.worktrees)
-      if (!place || 'outside' in place) return false
-      return (await entryAt(host, place)) !== undefined
+    async check(target, folder): Promise<CheckedFileLink | undefined> {
+      const found = await resolve(host, target, folder)
+      if (found.kind === 'entry')
+        return {
+          menu: linkMenu(
+            found.entry,
+            { worktree: found.worktree, path: found.path },
+            host,
+            found.entry === 'file' &&
+              (await isRemoteProgram(host, {
+                worktree: found.worktree,
+                path: found.path,
+              })),
+          ),
+        }
+      if (found.kind === 'loose')
+        return {
+          menu: linkMenu(
+            'file',
+            { token: found.token },
+            host,
+            await isRemoteProgram(host, { token: found.token }),
+          ),
+        }
+      return undefined
     },
     open(target: FileTarget, folder: string) {
-      const place = placeOf(target.path, folder, host.worktrees)
-      if (!place) {
-        host.refuse(
-          `${target.path} is relative, and the folder of the terminal is not known.`,
-        )
-        return
-      }
-      if ('outside' in place) {
-        host.refuse(
-          `${displayPath(place.outside)} is not in an open folder of the workspace.`,
-        )
-        return
-      }
-      entryAt(host, place).then(
-        (entry) => {
-          if (!entry) host.refuse(`${target.path} does not exist.`)
-          else if (entry.kind === 'folder')
-            host.showFolder(place.worktree, entry.path)
-          else
-            host.openFile(
-              place.worktree,
-              entry.path,
-              target.line,
-              target.column,
-            )
-        },
-        (error: unknown) => host.refuse(errorText(error)),
-      )
+      void resolve(host, target, folder).then((found) => {
+        if (found.kind === 'none') host.refuse(found.reason)
+        else if (found.kind === 'loose')
+          host.refuse(
+            `${target.path} is not in an open folder of the workspace.` +
+              (host.external
+                ? ' Right-click the link to open it in another app.'
+                : ''),
+          )
+        else if (found.entry === 'folder')
+          host.showFolder(found.worktree, found.path)
+        else
+          host.openFile(found.worktree, found.path, target.line, target.column)
+      })
     },
   }
 }

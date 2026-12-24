@@ -16,6 +16,9 @@ concurrency:
 
 env:
   TURBO_TELEMETRY_DISABLED: "1"
+  # Each package carries its third-party notices, so a build without them
+  # fails (docs/conventions/release.md, "Third-party notices").
+  VVORKFLOW_NOTICES: required
 
 jobs:
   release-please:
@@ -45,6 +48,8 @@ jobs:
       matrix:
         os: [macos-15, windows-2025, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
+    env:
+      VVORKFLOW_RELEASE_TAG: ${{ needs.release-please.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -65,6 +70,15 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - run: pnpm install --frozen-lockfile
+      - run: node third-party/notices.mjs install
+
+      - name: Check the engine version before publishing the packages
+        shell: bash
+        run: |
+          cargo build --locked --release -p vvorkflow-server
+          actual=$(target/release/vvorkflow-server --version)
+          echo "$actual"
+          test "$actual" = "vvorkflow-server ${VVORKFLOW_RELEASE_TAG#v}"
 
       # The updater signatures need the private key of the secrets; the
       # public key in tauri.bundle.json verifies them in the app.
@@ -85,6 +99,75 @@ jobs:
           uploadUpdaterJson: true
           updaterJsonPreferNsis: true
 
+  engine:
+    needs: release-please
+    if: needs.release-please.outputs.created == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      VVORKFLOW_RELEASE_TAG: ${{ needs.release-please.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.release-please.outputs.tag }}
+          persist-credentials: false
+      - uses: ./.github/actions/engine
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: engine-${{ matrix.os }}
+          path: target/engine/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  publish-engine:
+    needs: [release-please, engine]
+    if: needs.release-please.outputs.created == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      VVORKFLOW_RELEASE_TAG: ${{ needs.release-please.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.release-please.outputs.tag }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: engine-ubuntu-*
+          merge-multiple: true
+          path: target/engine
+      - name: Check both targets and write their checksums and manifest
+        run: python3 -B .github/scripts/engine_packages.py manifest
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - name: Install the pinned signer and the signature verifier
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y minisign
+          pnpm --filter @vvorkflow/desktop install --frozen-lockfile --ignore-scripts
+      - name: Sign and verify all engine files
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: .github/scripts/sign-engine.sh
+      - name: Publish the manifest last
+        working-directory: target/engine
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          upload() {
+            gh release upload "$VVORKFLOW_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --clobber "$@"
+          }
+          upload *.tar.gz *.deb *.tar.gz.sig *.deb.sig SHA256SUMS SHA256SUMS.sig
+          upload engine.json.sig
+          upload engine.json
+
   # The signed APK for ARM64 Android devices, in the same release
   # (docs/conventions/release.md, "Android signing key"). The key is a file of
   # the runner only during this job, and only the build step has the signing
@@ -97,6 +180,7 @@ jobs:
     permissions:
       contents: write
     env:
+      VVORKFLOW_RELEASE_TAG: ${{ needs.release-please.outputs.tag }}
       APK: apps/desktop/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
     steps:
       # The build runs the Gradle plugins, so the checkout keeps no token.
@@ -113,6 +197,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - run: pnpm install --frozen-lockfile
+      - run: node third-party/notices.mjs install
 
       - name: Write the keystore
         env:

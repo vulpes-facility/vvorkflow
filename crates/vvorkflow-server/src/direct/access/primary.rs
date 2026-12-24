@@ -37,14 +37,90 @@ pub(crate) struct Profile {
     files: std::sync::RwLock<()>,
 }
 
+/// Compute the same identifier for discovery and handover. A probe must
+/// never create the private handover key.
+fn profile_key(root: &Path, settings: &Path) -> String {
+    let mut hash = Sha256::new();
+    hash.update(root.as_os_str().as_encoded_bytes());
+    hash.update([0]);
+    hash.update(settings.as_os_str().as_encoded_bytes());
+    hash.update([u8::from(cfg!(debug_assertions))]);
+    format!("{:x}", hash.finalize())
+}
+
+/// Find the primary that manages the desktop profile. Even a CLI of an
+/// earlier version must find the owner, never start its own engine.
+pub async fn managed(
+    endpoint: &Endpoint,
+    root: &RealPath,
+    settings: &Path,
+) -> Result<(Endpoint, vvorkflow_protocol::Welcome, State), String> {
+    let key = profile_key(root.as_path(), &settings.with_file_name("listener.json"));
+    let mut probes = futures_util::stream::FuturesUnordered::new();
+    for engine in crate::local_engines(endpoint).map_err(error)? {
+        let Some(status) = engine.status.filter(|s| s.primary) else {
+            continue;
+        };
+        let endpoint = engine.endpoint;
+        let profile = key.clone();
+        probes.push(async move {
+            let hello = crate::EngineClient::profile_hello(endpoint.clone(), profile).await?;
+            let expected = if cfg!(debug_assertions) {
+                format!("engine-{}-d{}", status.version, hello.protocol)
+            } else {
+                format!("engine-{}", status.version)
+            };
+            if endpoint.name() != expected
+                || hello.engine_version.as_ref() != Some(&status.version)
+                || !(vvorkflow_protocol::FIRST_SESSION_PROTOCOL
+                    ..=vvorkflow_protocol::PROTOCOL_VERSION)
+                    .contains(&hello.protocol)
+            {
+                return None;
+            }
+            let path = hello.root.clone();
+            let actual = tokio::task::spawn_blocking(move || RealPath::resolve(path))
+                .await
+                .ok()?
+                .ok()?;
+            if &actual != root {
+                return None;
+            }
+            let state = super::settings(&endpoint, Action::Read).await.ok()?;
+            if !state.managed
+                || state.version.as_ref().is_some_and(|v| *v != status.version)
+                || !endpoint.is_running().ok()?
+                || !endpoint
+                    .read_status()
+                    .is_some_and(|s| s.primary && s.version == status.version)
+            {
+                return None;
+            }
+            Some((endpoint, hello, state))
+        });
+    }
+    timeout(Duration::from_secs(15), async {
+        let mut found = None;
+        while let Some(candidate) = probes.next().await {
+            if let Some(primary) = candidate
+                && found.replace(primary).is_some()
+            {
+                return Err("More than one engine reports ownership of this profile.".into());
+            }
+        }
+        found.ok_or_else(|| {
+            "No compatible primary engine manages this profile. Check the running release, \
+             projects root, configuration and runtime folders."
+                .into()
+        })
+    })
+    .await
+    .map_err(|_| "The local engines did not answer in time.")?
+}
+
 impl Profile {
     pub(super) fn new(endpoint: &Endpoint, root: &Path, settings: &Path) -> Self {
-        let mut hash = Sha256::new();
-        hash.update(root.as_os_str().as_encoded_bytes());
-        hash.update([0]);
-        hash.update(settings.as_os_str().as_encoded_bytes());
-        hash.update([u8::from(cfg!(debug_assertions))]);
-        let key = format!("{:x}", hash.finalize());
+        let key = profile_key(root, settings);
         // The profile name is public. Authenticate requests for new
         // privileges with a separate user-private key. Never send this key.
         let handover_key = endpoint
@@ -112,9 +188,12 @@ impl Profile {
             .ok_or(std::io::ErrorKind::PermissionDenied.into())
     }
 
-    fn claim(&self) -> Result<Option<std::fs::File>, String> {
+    /// The lock of the primary engine of the profile. A release unlocks it
+    /// also while a child between fork and exec has a copy of its
+    /// descriptor, so a rollback can take it again at once.
+    fn claim(&self) -> Result<Option<crate::endpoint::HeldLock>, String> {
         self.endpoint
-            .try_lock(&format!("primary-{}.lock", self.key))
+            .try_hold(&format!("primary-{}.lock", self.key))
     }
 
     // Only the current owner can release the port. A process with an older
@@ -227,9 +306,10 @@ impl<M: MailHandover> Manager<M> {
                 .ok()
                 .flatten();
             self.primary = profile.claim()?;
-            // The previous owner closed its file, but a child between fork
-            // and exec can briefly retain a copy. Only a positive handover
-            // reply permits waiting, within the original handshake deadline.
+            // A previous owner of an earlier release closed its file with no
+            // unlock, and a child between fork and exec can briefly retain a
+            // copy. Only a positive handover reply permits waiting, within
+            // the original handshake deadline.
             if previous.is_some() && self.primary.is_none() {
                 let until = deadline.min(tokio::time::Instant::now() + Duration::from_millis(250));
                 while self.primary.is_none() && tokio::time::Instant::now() < until {
@@ -434,6 +514,18 @@ mod tests {
         (manager, Some(direct.unwrap()), trust)
     }
 
+    // A copy of the descriptor of the primary lock, as a child between fork
+    // and exec has one while another test of the process starts a program.
+    fn inherited(manager: &Manager) -> std::fs::File {
+        manager
+            .primary
+            .as_ref()
+            .unwrap()
+            .file()
+            .try_clone()
+            .unwrap()
+    }
+
     // A Unix socket path has a short limit, and the macOS TMPDIR is long.
     fn folder() -> tempfile::TempDir {
         #[cfg(unix)]
@@ -458,7 +550,12 @@ mod tests {
     // answer of the new owner.
     fn owner(manager: &Manager, release: &str, linger: bool) -> tokio::task::JoinHandle<bool> {
         let profile = manager.profile.as_ref().unwrap();
-        let lock = profile.claim().unwrap().unwrap();
+        // An earlier release closes the file of its lock with no unlock.
+        let lock = profile
+            .endpoint
+            .try_lock(&format!("primary-{}.lock", profile.key))
+            .unwrap()
+            .unwrap();
         let mut listener = profile.endpoint.of_version(release).bind().unwrap();
         tokio::spawn(async move {
             let (mut ws, local) = request(&mut listener).await;
@@ -472,6 +569,38 @@ mod tests {
             }
             read(&mut ws).await.unwrap()
         })
+    }
+
+    /// A change of the shared workspaces runs only on the primary engine,
+    /// between its handovers: a secondary engine, also one that released
+    /// its listener to a newer engine, refuses it before it runs.
+    #[tokio::test]
+    async fn only_the_primary_engine_changes_the_shared_workspaces() {
+        let ran = Arc::new(AtomicBool::new(false));
+        let change = || -> SharingChange {
+            let ran = Arc::clone(&ran);
+            Box::new(move || {
+                ran.store(true, Ordering::Release);
+                Ok(())
+            })
+        };
+        let first = folder();
+        let mut secondary = engine(first.path());
+        let refused = secondary.change(Change::Sharing(change()), &mut None).await;
+        assert_eq!(refused.err().as_deref(), Some(SECONDARY));
+        assert!(!ran.load(Ordering::Acquire));
+        let second = folder();
+        let (mut owner, mut direct, _) = primary(second.path()).await;
+        let done = owner.change(Change::Sharing(change()), &mut direct).await;
+        assert!(matches!(done, Ok(Reply::Done)));
+        assert!(ran.swap(false, Ordering::AcqRel));
+        assert!(matches!(
+            owner.release_listener(&mut direct),
+            Ok(Reply::Released(true))
+        ));
+        let refused = owner.change(Change::Sharing(change()), &mut direct).await;
+        assert_eq!(refused.err().as_deref(), Some(SECONDARY));
+        assert!(!ran.load(Ordering::Acquire));
     }
 
     #[tokio::test]
@@ -545,6 +674,8 @@ mod tests {
     async fn a_refused_mail_transfer_restores_the_previous_owner() {
         let dir = folder();
         let (mut manager, mut direct, _) = primary(dir.path()).await;
+        // The rollback takes the lock again also while a copy is open.
+        let _child = inherited(&manager);
         let mail = Arc::new(crate::mailbox::Mail::default());
         let profile = manager.profile.as_ref().unwrap();
         let claim = Handover {
@@ -632,6 +763,7 @@ mod tests {
             certificate: Device::generate().unwrap().certificate().into(),
             address: Some(address.parse().unwrap()),
             permissions: Permissions([Permission::Read].into()),
+            name_route: None,
         }
     }
 
@@ -654,6 +786,8 @@ mod tests {
     async fn only_a_proven_successor_gets_a_token_and_a_rollback_revokes_it() {
         let dir = folder();
         let (mut manager, mut direct, _) = primary(dir.path()).await;
+        // The rollback takes the lock again also while a copy is open.
+        let _child = inherited(&manager);
         let profile = manager.profile.clone().unwrap();
         let release = "999.0.0";
         let request = |host_proof| {

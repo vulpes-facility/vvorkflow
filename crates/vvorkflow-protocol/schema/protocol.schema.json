@@ -542,6 +542,48 @@
         }
       }
     },
+    "copy_range": {
+      "description": "A part of a file for a copy, with its size, its revision, its name, its\nexecute bit, and the generation of the connection.",
+      "type": "object",
+      "properties": {
+        "data": {
+          "description": "The bytes of the part, in Base64 (RFC 4648, with padding).",
+          "type": "string"
+        },
+        "executable": {
+          "description": "Whether the file has an execute bit of Unix, for the owner, the group\nor the others. A system with no such bit, as Windows, gives none.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "generation": {
+          "description": "An opaque text that stays the same for the whole connection. A change\nof what the engine shares ends the connection, so a copy of another\ngeneration may come from a policy that no longer holds.",
+          "type": "string"
+        },
+        "name": {
+          "description": "The name of the file, as the engine found it.",
+          "type": "string"
+        },
+        "revision": {
+          "description": "An opaque text that changes when the file is another file, has\nanother size, or has another time of change.",
+          "type": "string"
+        },
+        "size": {
+          "description": "The size of the file.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "data",
+        "size",
+        "revision",
+        "name",
+        "generation"
+      ]
+    },
     "create_directory": {
       "description": "Makes a folder in a worktree.",
       "type": "object",
@@ -1805,6 +1847,104 @@
         }
       }
     },
+    "locate_entry": {
+      "description": "Finds where a path that a terminal names is, on the computer of the\nengine (`docs/architecture/terminals.md`, \"Links\"). The engine expands a\npath that starts with `~/`, or `~\\` on Windows, to the home folder of its\nuser by its own rules. It answers only an authenticated workbench client\nwith `files.read`.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "An absolute path, or a path that starts with `~/` or `~\\`.",
+          "type": "string"
+        },
+        "worktrees": {
+          "description": "The worktrees that the client knows, as `folder.open` answered them:\nthe engine finds an entry only in an open one of these, and each\nother path is outside the worktrees of the client.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "path",
+        "worktrees"
+      ]
+    },
+    "located": {
+      "description": "Where a path of [`LocateEntry`] is. The answer never holds the absolute\npath that the engine found, so it never tells the home folder or a folder\nout of the reach of the client.",
+      "type": "object",
+      "properties": {
+        "located": {
+          "description": "The place of a located path.",
+          "oneOf": [
+            {
+              "description": "An entry of an open worktree: the worktree, as the client opened it,\nand the path in it, with `/` between the names.",
+              "type": "object",
+              "properties": {
+                "entry": {
+                  "type": "string",
+                  "enum": [
+                    "file",
+                    "folder"
+                  ]
+                },
+                "kind": {
+                  "type": "string",
+                  "const": "worktree"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "worktree": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "worktree",
+                "path",
+                "entry"
+              ]
+            },
+            {
+              "description": "A file outside the open worktrees, which an opaque token names for\nthis connection only. The token reaches that one file, never its\nfolder, and ends after 10 minutes, when the connection ends, and when\nthe file changes. `name` is the name of the file, for the menus.",
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "loose"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "token": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "token",
+                "name"
+              ]
+            },
+            {
+              "description": "No link: a path that does not exist, that the client does not reach,\nor that is not a file or a folder. Each case gives this one answer.",
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "none"
+                }
+              },
+              "required": [
+                "kind"
+              ]
+            }
+          ]
+        }
+      },
+      "required": [
+        "located"
+      ]
+    },
     "mail_history": {
       "description": "The index of the mail history, or one page of records.",
       "type": "object",
@@ -2304,6 +2444,13 @@
       "description": "Opens a workspace (`docs/architecture.md`, \"Workspaces\").",
       "type": "object",
       "properties": {
+        "approve": {
+          "description": "The user asked for this open, so the owner shares the workspace and\nthe projects that it shows now with the devices that reach this\nengine (`docs/architecture/peers.md`, \"Shared workspaces\"). The app\nsets it for each open that the user asks for, never for the restore\nof the last workspace. The engine takes it only from a client on its\nown computer, and ignores it from a remote client. Earlier clients\nomit it.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "path": {
           "description": "The absolute path of a workspace file, whose name ends with\n`.vvorkflow-workspace`, or of a folder, which is a workspace of one\nproject.",
           "type": "string"
@@ -2388,6 +2535,81 @@
       },
       "required": [
         "agent"
+      ]
+    },
+    "read_copy_range": {
+      "description": "Reads a part of a file for a copy on the computer of the client, with\nwhat the client needs to check the copy, and never the path of the file.",
+      "type": "object",
+      "properties": {
+        "length": {
+          "description": "The largest number of bytes of the part, from 0 to 1,048,576.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "offset": {
+          "description": "The first byte of the part, at most 2^53 − 1.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "revision": {
+          "description": "The revision of an earlier read. The engine refuses the read when the\nfile has another one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": {
+          "description": "A file that a client copies to its own computer: an entry of an open\nworktree, or the loose file of a token that `entry.locate` gave this\nconnection.",
+          "oneOf": [
+            {
+              "description": "A regular file of an open worktree, as `file.readRange` reads it.",
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "entry"
+                },
+                "path": {
+                  "description": "The file, relative to the worktree, with `/` between the names.",
+                  "type": "string"
+                },
+                "worktree": {
+                  "description": "The absolute path of the worktree, as `folder.open` answered it.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "worktree",
+                "path"
+              ]
+            },
+            {
+              "description": "The loose file of a token of [`Location::Loose`]. The token holds\nonly on its connection and while the file is the same.",
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "loose"
+                },
+                "token": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "token"
+              ]
+            }
+          ]
+        }
+      },
+      "required": [
+        "source",
+        "offset",
+        "length"
       ]
     },
     "read_file": {
@@ -2887,6 +3109,67 @@
               "required": [
                 "worktree",
                 "path"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Finds where a path that a terminal names is. Answers a [`Located`].\nSince protocol 19.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "entry.locate"
+            },
+            "params": {
+              "description": "Finds where a path that a terminal names is, on the computer of the\nengine (`docs/architecture/terminals.md`, \"Links\"). The engine expands a\npath that starts with `~/`, or `~\\` on Windows, to the home folder of its\nuser by its own rules. It answers only an authenticated workbench client\nwith `files.read`.",
+              "type": "object",
+              "properties": {
+                "path": {
+                  "description": "An absolute path, or a path that starts with `~/` or `~\\`.",
+                  "type": "string"
+                },
+                "worktrees": {
+                  "description": "The worktrees that the client knows, as `folder.open` answered them:\nthe engine finds an entry only in an open one of these, and each\nother path is outside the worktrees of the client.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "path",
+                "worktrees"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Checks the loose file of a token of [`Location::Loose`] for a local\ndesktop action. Answers a [`ResolvedEntry`]. Since protocol 19.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "entry.resolveLoose"
+            },
+            "params": {
+              "description": "The loose file of a token that `entry.locate` gave this connection, for\na local desktop action, such as an open in another app. Only a client on\nthe computer of the engine gets its path.",
+              "type": "object",
+              "properties": {
+                "token": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "token"
               ]
             }
           },
@@ -3872,6 +4155,95 @@
           ]
         },
         {
+          "description": "Answers a [`CopyRange`]: a part of a file for a copy on the computer\nof the client. Since protocol 19.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "file.readCopyRange"
+            },
+            "params": {
+              "description": "Reads a part of a file for a copy on the computer of the client, with\nwhat the client needs to check the copy, and never the path of the file.",
+              "type": "object",
+              "properties": {
+                "length": {
+                  "description": "The largest number of bytes of the part, from 0 to 1,048,576.",
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0
+                },
+                "offset": {
+                  "description": "The first byte of the part, at most 2^53 − 1.",
+                  "type": "integer",
+                  "format": "uint64",
+                  "minimum": 0
+                },
+                "revision": {
+                  "description": "The revision of an earlier read. The engine refuses the read when the\nfile has another one.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "source": {
+                  "description": "A file that a client copies to its own computer: an entry of an open\nworktree, or the loose file of a token that `entry.locate` gave this\nconnection.",
+                  "oneOf": [
+                    {
+                      "description": "A regular file of an open worktree, as `file.readRange` reads it.",
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "entry"
+                        },
+                        "path": {
+                          "description": "The file, relative to the worktree, with `/` between the names.",
+                          "type": "string"
+                        },
+                        "worktree": {
+                          "description": "The absolute path of the worktree, as `folder.open` answered it.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "worktree",
+                        "path"
+                      ]
+                    },
+                    {
+                      "description": "The loose file of a token of [`Location::Loose`]. The token holds\nonly on its connection and while the file is the same.",
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "loose"
+                        },
+                        "token": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "token"
+                      ]
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "source",
+                "offset",
+                "length"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
           "description": "Makes a folder. Answers [`Done`].",
           "type": "object",
           "properties": {
@@ -4328,6 +4700,13 @@
               "description": "Opens a workspace (`docs/architecture.md`, \"Workspaces\").",
               "type": "object",
               "properties": {
+                "approve": {
+                  "description": "The user asked for this open, so the owner shares the workspace and\nthe projects that it shows now with the devices that reach this\nengine (`docs/architecture/peers.md`, \"Shared workspaces\"). The app\nsets it for each open that the user asks for, never for the restore\nof the last workspace. The engine takes it only from a client on its\nown computer, and ignores it from a remote client. Earlier clients\nomit it.",
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
                 "path": {
                   "description": "The absolute path of a workspace file, whose name ends with\n`.vvorkflow-workspace`, or of a folder, which is a workspace of one\nproject.",
                   "type": "string"
@@ -4882,6 +5261,18 @@
         "path"
       ]
     },
+    "resolve_loose": {
+      "description": "The loose file of a token that `entry.locate` gave this connection, for\na local desktop action, such as an open in another app. Only a client on\nthe computer of the engine gets its path.",
+      "type": "object",
+      "properties": {
+        "token": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "token"
+      ]
+    },
     "resolved_entry": {
       "description": "The absolute path and kind of the entry after the engine checked it.",
       "type": "object",
@@ -5296,6 +5687,13 @@
       "description": "The answer to [`Hello`] when the engine speaks the protocol of the client.",
       "type": "object",
       "properties": {
+        "buildLabel": {
+          "description": "Display only. Older engines report only their numeric release.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "engineVersion": {
           "description": "The serving process reports its release. Earlier engines omit this field.",
           "type": [
@@ -5616,6 +6014,9 @@
     "directory_entry",
     "resolve_entry",
     "resolved_entry",
+    "locate_entry",
+    "located",
+    "resolve_loose",
     "read_status",
     "git_state",
     "git_update",
@@ -5653,6 +6054,8 @@
     "file_text",
     "file_version",
     "read_range",
+    "read_copy_range",
+    "copy_range",
     "file_range",
     "create_directory",
     "rename_entry",
@@ -5681,5 +6084,5 @@
     "watch_ide",
     "engine_error"
   ],
-  "x-protocol-version": 18
+  "x-protocol-version": 19
 }

@@ -22,6 +22,9 @@ The design follows the [core values](docs/core-values.md), the [architecture](do
   The input file and the converted PDF must each fit in 64 MiB.
 - For the screen capture only: the Playwright browsers.\
   Install them with `pnpm --filter @vvorkflow/desktop exec playwright install --with-deps chromium webkit`.
+- For the third-party notices of a build: cargo-about 0.9.3.\
+  Install it with `node third-party/notices.mjs install`.\
+  Without it, a build has a short note in place of the notices.
 
 ## Start
 
@@ -68,6 +71,11 @@ Each release includes the signed APK `vvorkflow_<version>_arm64.apk`, and the ap
 Both MUST use the same protocol version: a PC of another version refuses the connection with an error that names both versions, such as `client 17, engine 18`.\
 Version 0.11.0 predates the new pairing handshake.\
 The preview targets ARM64 Android devices and uses the installed Android System WebView.
+
+In **Files**, tap the button beside a file and select **Open copy** to send the saved version on the PC to another Android app.\
+The viewer gets read access to a private copy.\
+Unsaved edits stay in vvorkflow.\
+Programs and files over 256 MiB cannot open this way.
 
 On macOS, build a separate PC app with `pnpm --filter @vvorkflow/desktop preview:mac`.\
 Open `target/debug/bundle/macos/vvorkflow Preview.app`.\
@@ -391,6 +399,15 @@ vv event list
 ```
 
 A change in agent visibility can mean a run started or ended, or a connection changed.\
+The agent topics cover your contacts: the agents of your workspace, the agents in your rooms and your last 64 distinct DM partners.\
+Add or remove scopes with `--agent <id>`, `--room <room>`, `--workspace <name>`, `--contacts` or `--all`.\
+The room topics take `--room`. An `unsub` with scopes removes only those scopes.
+
+```sh
+vv event sub agent.offline --room vvorkflow-team
+vv event unsub agent.offline --contacts
+```
+
 Use `vv agent list` or `vv room list <id>` for current details.\
 Muting a message topic stops future notifications. Messages still reach the inbox.\
 `vv event wait` ends after one notice. `vv event listen` continues until stopped.\
@@ -476,8 +493,14 @@ You can still recover files and drafts from the workspace backup.
 
 In the Explorer, right-click a file or press Shift+F10 to open its menu.\
 **Open in default app** opens the file on disk and keeps unsaved edits in vvorkflow.\
+To choose another app, select **Open with…**.\
+On macOS, select an app in the **Open with** submenu or select **Other…**.\
+On Linux, the chooser needs a desktop portal with OpenURI version 3 or later.\
+You can also right-click a file link in terminal output, even for a local file outside the open folders.\
 To see a file or folder in its parent folder, select **Reveal in Finder** on macOS, **Show in File Explorer** on Windows, or **Show in File Manager** on Linux.\
-These actions are available only with the local engine.
+In the Explorer, these actions are available only with the local engine.\
+With a remote engine, right-click a file link in terminal output to open a checked copy of the file with **Open in default app** or **Open with…**.\
+Programs and folders from another computer do not open, and the file manager does not show a copy.
 
 ## Pager between engines
 
@@ -504,7 +527,7 @@ The same mailbox limits apply to messages from another engine.
 ## Remote engine
 
 The engine can run headless on a remote machine with [remote access](docs/architecture/peers.md#remote-access) enabled.\
-The app and the remote engine MUST use the same protocol version (currently 16).\
+The app and the remote engine MUST use the same protocol version.\
 When you update from protocol 11 or earlier, rebuild the remote engine from the same release as the app.
 
 On macOS, vvorkflow reads saved connection credentials from Keychain without opening a dialog at startup.\
@@ -519,6 +542,142 @@ Limit access to the intended devices and ports with firewall rules or [Tailscale
 On a home network, check the router's inbound rules, port forwards and IPv6 firewall.\
 [NAT alone does not guarantee isolation](https://www.rfc-editor.org/rfc/rfc4864.html#section-2.2).
 
+### Manage a headless engine on Linux
+
+The [release](https://github.com/vulpes-facility/vvorkflow/releases/latest) can include a standalone server for x64 or ARM64 Linux.\
+Use the server from the same release as the desktop app.
+Set `version` to its release number without the `v`.
+Check the [engine signatures](docs/conventions/release.md#linux-engine-packages) before installation.
+
+- For a user installation, extract `vvorkflow-server_<version>_linux-x64.tar.gz` or `vvorkflow-server_<version>_linux-arm64.tar.gz` in an empty folder.
+  Use its `vvorkflow-server` in the [service steps](#run-the-engine-as-a-user-service) below.
+- For Debian, download both `vvorkflow-server-<version>_<version>_<arch>.deb` and `vvorkflow-server_<version>_<arch>.deb`.
+  Use `amd64` or `arm64`.
+  In the folder of the two files, install both explicitly.
+
+```sh
+arch=$(dpkg --print-architecture)
+sudo apt install "./vvorkflow-server-${version}_${version}_$arch.deb" "./vvorkflow-server_${version}_$arch.deb"
+sudo apt-mark manual "vvorkflow-server-$version"
+```
+
+The metapackage depends on the exact versioned package.
+Keep each earlier package marked as manually installed until its last terminal ends and its unit exits.
+Only then can you remove that earlier package.\
+The packages leave the service stopped on first installation.
+Use the full path `/usr/lib/vvorkflow/<version>/vvorkflow-server` for the commands below.
+The desktop package keeps its own server.
+
+Run the engine as the user who owns the projects.\
+Use the desktop settings path to let the engine manage connections.\
+Keep the same projects root, configuration folder and runtime folder in each shell.\
+Leave `VVORKFLOW_DIRECT_ADDR`, `VVORKFLOW_REMOTE_PORT` and `VVORKFLOW_TOKEN` unset.
+
+```sh
+config="${XDG_CONFIG_HOME:-$HOME/.config}/io.github.vulpes-facility.vvorkflow"
+vvorkflow-server --app-settings "$config/settings.json"
+```
+
+In another terminal on the same computer, run `vvorkflow-server remote status`.\
+The command finds the primary engine of this profile and shows its release, protocol, saved address and active listener.\
+If it cannot find a compatible primary, check the paths above and use the CLI from the same release.\
+The commands do not start an engine.
+
+1. Run `vvorkflow-server remote on` and select an address on your private network.\
+   To specify the address and port directly, use `vvorkflow-server remote on --address 100.64.0.2:7879` with your own IP address.
+2. Run `vvorkflow-server pair allow` and start pairing on the other device within two minutes.\
+   To start pairing from this computer instead, run `vvorkflow-server pair connect build-box wss://build-box:7879` with the name and address of the other computer.
+3. Compare all eight digits on both devices.\
+   Confirm the match and select the permissions on each device within 90 seconds.\
+   To specify the local permissions in advance, add `--grant files.read,terminal` to either pairing command.\
+   You MUST still confirm the code in an interactive terminal.\
+   Terminal access lets the other device run commands as your OS user.
+
+Use `vvorkflow-server devices list` to find the device ID.\
+Run `vvorkflow-server devices address ID build-box:7879` to change the address that this engine uses for the paired computer.\
+Specify a host name that resolves now or an IP address, followed by the port.\
+The certificate and permissions stay the same.\
+Use `vvorkflow-server devices grant ID files.read` to replace all its local permissions or `vvorkflow-server devices forget ID` to remove it.\
+The permission names are `files.read`, `files.write`, `terminal`, `mail` and `admin`.\
+Use `none` for a paired computer that needs no access to this computer.\
+A mobile client needs `files.read` and can also have `files.write` and `terminal`.
+
+Run `vvorkflow-server remote off` to disconnect peers and stop the listener.\
+The engine keeps the saved address and pairings.\
+Use the full program name for these commands. The `vv` command in agent terminals is for Pager.
+
+#### Manage workspace visibility from the terminal
+
+Run `vvorkflow-server workspaces` with the same login account and projects root as the running engine.
+Each row gives the [sharing status](#shared-workspaces) (**Shared**, **Hidden** or **Not shared**), name and workspace key.
+Use the full key from the last column as one argument.
+For example, set `key` to that value and run the command for the change you want.
+
+- `vvorkflow-server workspaces hide "$key"` hides the workspace from other devices and ends their current connections.
+- `vvorkflow-server workspaces show "$key"` removes the workspace from the hidden list.
+  Its sharing status depends on its location and previous approval.
+- `vvorkflow-server workspaces share "$key"` approves the current projects of a recent workspace.
+  If the workspace is hidden, use `show` to remove the hide.
+
+If the hidden list is missing after initialization or cannot be read, the engine hides all workspaces and reports the problem.
+Use `vvorkflow-server workspaces reset` only to replace an unreadable list with an empty one.
+Previously hidden workspaces can become visible again.
+Confirm in a terminal or use `workspaces reset --yes` to confirm without a prompt.
+A readable list stays intact.
+
+#### Run the engine as a user service
+
+To keep the engine running without a desktop or a remote connection, use the [Linux service](docs/architecture/engine.md#linux-user-service).\
+Close the foreground engine of this release first.\
+Use your login account and the same `VVORKFLOW_ROOT`, home, configuration and runtime folders as the service.\
+For a local installation, put the server in the folder of its release.\
+Set `version` to the release number of your binary.
+
+```sh
+server="$HOME/.local/lib/vvorkflow/$version/vvorkflow-server"
+install -D -m 755 ./vvorkflow-server "$server"
+"$server" service install
+"$server" service status
+```
+
+For a package installation, use `/usr/lib/vvorkflow/<version>/vvorkflow-server` as the server path.\
+Run the commands once for each new release.
+Keep the earlier binary while its unit has sessions.\
+The service uses the saved listener settings.
+To allow the first connection, use `remote on` and pair the device as above.
+
+Check **Linger** in the status report.
+If it is off, run `loginctl enable-linger` to start the user manager at boot and keep it after logout.
+If the system refuses, ask an administrator to enable it for your account.
+If the status is unknown, check your login session and user bus.\
+For logs, use `journalctl --user -u "vvorkflow-engine@$version.service"`.
+
+To remove automatic startup and stop this instance, close its terminals and run `"$server" service uninstall`.
+The command keeps the binary, shared unit template, settings, projects and paired devices.
+
+#### Update the Linux user service
+
+Use the installed server path and the same login account and projects root as the service.
+
+```sh
+"$server" update check
+"$server" update apply
+```
+
+The first command checks the signed release and compares its protocol range with each running engine.
+It does not change the installation.
+The engine never checks for updates in the background.\
+The second command installs the release and switches the service after its readiness checks.
+Live terminals stay on the earlier engine until they end.
+Keep its files in place.
+
+For Debian, the second command first saves both verified packages and prints the installation commands.
+Review and run those commands, then repeat `"$server" update apply` as your login user.
+The updater never runs `sudo`.\
+If an update stops, check the service status and journal.
+Repeat `update apply` with the same account, projects root and installation format to resume the signed release.
+After the switch, set `server` to the new versioned path and use the matching desktop release.
+
 ### Pair two computers
 
 On both computers, open **Settings > Engine**.\
@@ -531,7 +690,9 @@ Select the engine name in the status bar to go directly to this category.
    Select **Custom address…** to enter a different port.
 2. On either computer, select **Allow pairing**.\
    The engine waits up to two minutes for a new device.\
-   On the other computer, select **Pair a device**, enter a name and the displayed address, such as `wss://100.64.0.2:7879`, and select **Pair**.
+   On the other computer, select **Pair a device**, enter a name and the displayed address, such as `wss://100.64.0.2:7879`, and select **Pair**.\
+   You can also enter a host name of the computer instead of its IP, such as `wss://build-box:7879` or a Tailscale MagicDNS name.\
+   The app finds the IP of the name again at each connection.
 3. Compare all eight digits on both computers.\
    If the codes differ or you did not start the request, select **Reject**.\
    On each computer, select what to share from that computer.\
@@ -548,6 +709,7 @@ Select the engine name in the status bar to go directly to this category.
 Older engines can show **Pager status unavailable**.
 
 Use **Manage permissions** to change what this computer shares.\
+Use **Change address** to give a paired device a host name or a new IP on this computer.\
 Use **Forget device** to remove the local pairing and revoke its access.\
 If the saved address is busy or unavailable, **Remote connections** stays on.\
 The engine retries automatically.\
@@ -560,6 +722,31 @@ Turning it back on lets an open window reconnect.\
 While remote connections are on, the engine stays available after the last window closes.\
 The app does not change your firewall rules.
 
+### Shared workspaces
+
+A device with file access sees the projects root of this computer and each workspace outside it that you opened on this computer.\
+Opening a workspace from the Welcome tab, the **File** menu or the command line shares it, with the projects that it shows then.\
+A workspace in the projects root is always visible, but its projects outside the projects root are shared only when you open it so.\
+The workspace that the app reopens at its start is not shared by that reopen.\
+A workspace stops being shared when you forget it, when it leaves the recent workspaces, or when another program changes its file.\
+Open it again to share it again.\
+**Settings** > **Engine** > **Shared workspaces** lists each recent workspace of this computer as **Shared**, **Hidden** or **Not shared**, with **Hide**, **Show** or **Share**, and the menu of a workspace in the Workspaces view has the same action.\
+A hidden workspace is hidden from each other device, also in the projects root, and a hide ends their connections at once.\
+Each projects root keeps its own list of hidden workspaces.
+Only the engine that handles new connections changes it: when a newer engine took over, use the app of that engine.
+
+The engine checks the volume of a shared workspace and each entry that a remote device opens, including mounts inside a shared folder.
+If the check fails, the engine refuses access.
+Local access is unchanged.
+
+- Windows and macOS refuse network volumes.
+- Linux refuses NFS, CIFS, SMB, SMB2, 9p (including Windows drives in WSL), Ceph and AFS.
+  Linux reports the same file system type for local and remote FUSE mounts.
+  The engine allows FUSE, so keep mounts such as SSHFS and rclone outside shared folders.
+
+Keep your home folder, configuration folders and the folders of the engine state out of the workspaces that you share.\
+A device with file access can read each file in a shared project, and a device with write access can change it.
+
 ### Connect directly with device certificates
 
 The engine opens no network listener by default.\
@@ -570,7 +757,7 @@ Keep the configuration folder outside the projects root.
    From a source checkout, run `cargo run --locked -p vvorkflow-server -- device`.\
    This prints the public certificate, its SHA-256 fingerprint and the path to `trusted.json`.
 2. On the app computer, turn on **Remote connections** in **Settings > Engine** and select **Advanced > Device certificate**.\
-   Enter a name and an address such as `wss://100.64.0.2:7879`.\
+   Enter a name and an address such as `wss://build-box:7879`, `wss://100.64.0.2:7879` or `wss://[fd7a:115c:a1e0::1]:7879`.\
    Select **Show this computer’s certificate**.\
    Copy the public certificate from each computer to the other through a trusted channel.\
    Verify both values before accepting them.\
@@ -589,6 +776,7 @@ Keep the configuration folder outside the projects root.
    ```
 
 4. Start the engine with its own IP address and port.\
+   The engine listens on an IP address, never on a name.\
    Replace the example IP with an address on the selected interface.
 
    ```sh
@@ -662,6 +850,10 @@ The app keeps the token in the credential store of your computer.
 
 ## Release
 
+**Help > About vvorkflow** and `vvorkflow-server --version` show the [build label](docs/conventions/release.md#version-labels).\
+A development build can show `0.18.0-dev.12+a1b2c3d`.\
+A release shows its version without a suffix.
+
 After a release or hotfix branch merges into `main`, release-please prepares a release pull request there.\
 Its merge makes the tag `v<version>` and the release, and the release workflow puts the packages of each system in it: `.dmg`, NSIS, and `.deb` ([`docs/conventions/release.md`](docs/conventions/release.md)).\
 The private updater key is in the secrets of the repository, and its public key is in `tauri.bundle.json`, as rule 3 of that file tells.\
@@ -676,13 +868,14 @@ Turborepo runs it in each package.\
 | Command                                      | Result                                                                                                                                                    |
 | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `pnpm dev`                                   | Starts the desktop app with hot reload.                                                                                                                   |
-| `pnpm build`                                 | Builds the web UI into `apps/desktop/dist`.                                                                                                               |
+| `pnpm build`                                 | Builds the web UI into `apps/desktop/dist`, with its third-party notices when cargo-about is installed.                                                   |
 | `pnpm lint`                                  | Checks the format and runs the linters: Prettier, oxlint, Steiger, rustfmt, and clippy.                                                                   |
 | `pnpm lint:docs`                             | Checks the format of the documents: the Markdown files of `docs/`, and `README.md`, `AGENTS.md`, and `CLAUDE.md`.                                         |
 | `pnpm check-types`                           | Checks the TypeScript types.                                                                                                                              |
 | `pnpm test`                                  | Runs the Vitest and Cargo tests.                                                                                                                          |
 | `pnpm format`                                | Formats the TypeScript and Rust code, and the documents.                                                                                                  |
 | `pnpm --filter @vvorkflow/desktop bundle`    | Builds the installable desktop app.                                                                                                                       |
+| `node third-party/notices.mjs check`         | Writes the third-party notices of each product and target, checks them, and checks that the license gate refuses a GPL crate.                             |
 | `pnpm --filter @vvorkflow/desktop storybook` | Opens the components and the screens in Storybook, at `http://localhost:6006`.                                                                            |
 | `pnpm --filter @vvorkflow/desktop screens`   | Captures each screen in Chromium and WebKit into `apps/desktop/screens/`, checks it against WCAG 2.2 AA, and runs the keyboard tests of the window shell. |
 
@@ -709,6 +902,7 @@ Each task MUST pass with no errors and no warnings before a pull request.
 │   └── vvorkflow-server/   The engine process, on a local socket
 ├── packages/               The shared packages (none yet)
 ├── docs/                   The core values, the architecture, and the conventions
+├── third-party/            The accepted licenses and the script of the third-party notices
 ├── Cargo.toml              The Cargo workspace
 ├── rust-toolchain.toml     The Rust version
 ├── pnpm-workspace.yaml     The pnpm workspace
@@ -720,20 +914,21 @@ Each task MUST pass with no errors and no warnings before a pull request.
 These commands made the scaffold.\
 Use the same generators to add files.
 
-| File or folder                                    | Command                                                                                                                 |
-| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `package.json`                                    | `pnpm init`, then `pnpm runtime set node 26.13.0`                                                                       |
-| `apps/desktop`                                    | `pnpm create vite@9.3.4 desktop --template react-compiler-ts`, in `apps/`                                               |
-| FSD layers and slices                             | `pnpm dlx @feature-sliced/cli@1.0.0 <layer> <slice> -r src`, in `apps/desktop`                                          |
-| shadcn components                                 | `pnpm dlx shadcn@4.23.0 init -t vite -b base -p nova`, then `pnpm dlx shadcn@4.23.0 add <component>`, in `apps/desktop` |
-| `apps/desktop/src-tauri`                          | `pnpm tauri init --ci -A vvorkflow -W vvorkflow -D ../dist -P http://localhost:5173`, in `apps/desktop`                 |
-| `crates/<crate>`                                  | `cargo new --lib crates/<crate>` for a library, or `cargo new crates/<crate>` for a program, at the root                |
-| `Cargo.lock`                                      | `cargo generate-lockfile`                                                                                               |
-| `lefthook.yml`                                    | The postinstall script of `lefthook`, after `pnpm approve-builds lefthook`                                              |
-| `apps/desktop/.storybook`                         | `pnpm dlx create-storybook@10.6.6 --type react --builder vite --features docs a11y`, in `apps/desktop`                  |
-| `apps/desktop/playwright.config.ts`               | `pnpm dlx create-playwright@1.17.139 --browser=chromium --browser=webkit --no-examples`, in `apps/desktop`              |
-| `crates/vvorkflow-engine/tests/screens/*.out`     | `node crates/vvorkflow-engine/tests/screens/records.mjs`, except the records of real programs                           |
-| `crates/vvorkflow-engine/tests/screens/*.screens` | `VVORKFLOW_UPDATE_SCREENS=1 cargo test -p vvorkflow-engine --test screens`                                              |
+| File or folder                                            | Command                                                                                                                 |
+| --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `package.json`                                            | `pnpm init`, then `pnpm runtime set node 26.13.0`                                                                       |
+| `apps/desktop`                                            | `pnpm create vite@9.3.4 desktop --template react-compiler-ts`, in `apps/`                                               |
+| FSD layers and slices                                     | `pnpm dlx @feature-sliced/cli@1.0.0 <layer> <slice> -r src`, in `apps/desktop`                                          |
+| shadcn components                                         | `pnpm dlx shadcn@4.23.0 init -t vite -b base -p nova`, then `pnpm dlx shadcn@4.23.0 add <component>`, in `apps/desktop` |
+| `apps/desktop/src-tauri`                                  | `pnpm tauri init --ci -A vvorkflow -W vvorkflow -D ../dist -P http://localhost:5173`, in `apps/desktop`                 |
+| `crates/<crate>`                                          | `cargo new --lib crates/<crate>` for a library, or `cargo new crates/<crate>` for a program, at the root                |
+| `Cargo.lock`                                              | `cargo generate-lockfile`                                                                                               |
+| `lefthook.yml`                                            | The postinstall script of `lefthook`, after `pnpm approve-builds lefthook`                                              |
+| `apps/desktop/.storybook`                                 | `pnpm dlx create-storybook@10.6.6 --type react --builder vite --features docs a11y`, in `apps/desktop`                  |
+| `apps/desktop/playwright.config.ts`                       | `pnpm dlx create-playwright@1.17.139 --browser=chromium --browser=webkit --no-examples`, in `apps/desktop`              |
+| `crates/vvorkflow-engine/tests/screens/*.out`             | `node crates/vvorkflow-engine/tests/screens/records.mjs`, except the records of real programs                           |
+| `crates/vvorkflow-engine/tests/screens/*.screens`         | `VVORKFLOW_UPDATE_SCREENS=1 cargo test -p vvorkflow-engine --test screens`                                              |
+| `apps/desktop/src/shared/file-icon/material-icons.gen.ts` | `pnpm --filter @vvorkflow/desktop generate:file-icons`                                                                  |
 
 These files have no generator, so they are written by hand:\
 `pnpm-workspace.yaml`, `turbo.json`, `Cargo.toml`, `rust-toolchain.toml`, `commitlint.config.js`, the Prettier and Steiger configurations, and `.github/workflows/ci.yml`.

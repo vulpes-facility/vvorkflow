@@ -44,6 +44,8 @@ The receiver checks each message against the schema, at run time.
    The engine MUST check each request, including after a change to the grant.
 4. The protocol version changes at each change that an older client or an older engine cannot read.\
    A new method is such a change, because an older engine does not know it.\
+   The version changes at most once between two releases: the later changes of the same release keep the new version, because no released client or engine has it.\
+   An `invalidArgument` for a method that the engine does not know is an error (rule 6), not a way to find out what an engine can do, and the permissions of `hello` tell only the grants of a device.\
    The session requests keep the required fields from protocol 4, so that an app can use the sessions of an engine of an earlier version ([Engine versions](engine.md#engine-versions)).\
    For example, an earlier engine ignores the optional `pixels` field of [`session.resize`](terminals.md#attach-output-and-input).
 5. `shutdown` stops the engine process: the engine stops to listen, answers `{}`, closes the connection, and stops.\
@@ -135,6 +137,18 @@ Protocol 18 has two changes, and a client MUST greet an engine of protocol 18 wi
 1. [`session.clear`](terminals.md#clear-terminal) takes a session id and answers with an empty object.
 2. `search.replace` takes an optional `index`, which replaces only one match of the file, and answers a `SearchResult` with the matches of the written file, in the place of a `FileVersion` ([Search](tools.md#search), rules 6 and 7).\
    The primary engine does not send `search.replace` to an earlier engine, because an earlier engine takes only the session requests ([Engine versions](engine.md#engine-versions)).
+
+### Terminal paths
+
+Protocol 19 adds `entry.locate`, which finds where a path that a terminal names is, also a path in the home folder of the engine computer, among the worktrees that the client knows ([Links](terminals.md#links), rule 15).\
+`entry.resolveLoose`, of the same protocol, gives a client on the computer of the engine the path of the loose file of a token of `entry.locate`, for an open in another app ([External apps and file managers](files.md#external-apps-and-file-managers)).\
+`file.readCopyRange`, of the same protocol, reads a part of a file for a copy on the computer of the client ([Copies of remote files](files.md#copies-of-remote-files)).\
+Its `source` is an entry of an open worktree (`kind: "entry"`), in the reach of the client as for `file.readRange`, or the loose file of a token (`kind: "loose"`), only on the connection that got the token.\
+It takes the read permission, and each part runs under the admission of the connection while the connection is open; a loose file MUST still have the revision of its token.\
+The answer gives the bytes, the size and the revision, as `file.readRange` does, with the name of the file, its execute bit of Unix (`executable`, which a system with no such bit, as Windows, leaves out), and the `generation` of the connection, never a path.\
+The generation is an opaque text that stays the same for the whole connection; a change of what the engine shares ends the connection, so a copy of another generation can come from a policy that no longer holds.\
+A client MUST greet an engine of protocol 19 with protocol 19.\
+The primary engine does not send `entry.locate` to an earlier engine, because an earlier engine takes only the session requests ([Engine versions](engine.md#engine-versions)).
 
 Status: the methods, the version check, `shutdown`, and the envelope with the `id` are done (M3).\
 The events and the binary frames of the engine, the channel of the Tauri IPC with its limit of 1 MiB, and the event `connection.closed` of the app core are done (M4).

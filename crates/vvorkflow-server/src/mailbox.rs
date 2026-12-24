@@ -134,6 +134,13 @@ enum Command {
         topic: String,
         enabled: bool,
     },
+    // A new command, so that an earlier engine refuses it, and a CLI never
+    // turns a scoped subscription into a wider one.
+    SubscribeScoped {
+        topic: String,
+        scopes: Vec<subscriptions::Scope<String>>,
+        enabled: bool,
+    },
     Join {
         room: String,
         description: Option<String>,
@@ -374,6 +381,7 @@ impl Member {
         let topic = if letter.room.is_some() {
             "room.message"
         } else {
+            self.confirmed_dm(address);
             "dm.received"
         };
         letter.muted = !self.subscriptions.contains(topic);
@@ -382,6 +390,18 @@ impl Member {
         }
         self.pending.push_back(letter);
         Ok(())
+    }
+
+    fn confirmed_dm(&mut self, partner: Uuid) {
+        self.subscriptions.partner(partner);
+    }
+
+    /// Keeps the receipt of a send, and the partner of a DM.
+    fn sent(&mut self, key: String, receipt: Receipt, partner: Option<Uuid>) {
+        if let Some(partner) = partner {
+            self.confirmed_dm(partner);
+        }
+        self.sent.insert(key, receipt);
     }
 
     fn remaining(&self) -> usize {
@@ -722,6 +742,21 @@ impl Mail {
                 self.refresh_subscriptions(&mut members, None);
                 members[&id].subscriptions.list()
             }
+            Command::SubscribeScoped {
+                topic,
+                scopes,
+                enabled,
+            } => {
+                let agents = self.visible_agents(&members);
+                let scopes = scopes
+                    .into_iter()
+                    .map(|scope| scope.resolve(&agents))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let member = members.get_mut(&id).unwrap();
+                member.subscriptions.change(&topic, &scopes, enabled)?;
+                self.refresh_subscriptions(&mut members, None);
+                members[&id].subscriptions.list()
+            }
             Command::Inbox => {
                 // Muted mail must not hide the items that triggered a wake.
                 let mut batch = member
@@ -816,22 +851,23 @@ impl Mail {
     ) -> Result<Answer, &'static str> {
         let member = &members[&id];
         let digest: [u8; 32] = Sha256::digest(body.as_bytes()).into();
-        let (message, to, previous, room) = if let Some(receipt) = member.sent.get(&key) {
+        let (message, to, previous, room, partner) = if let Some(receipt) = member.sent.get(&key) {
             if receipt.target != target || receipt.digest != digest {
                 return Err("This key already names a different message.");
             }
             let Some((link, to)) = receipt.pending else {
                 return Ok(Answer::Once(json!({"id":receipt.id,"duplicate":true})));
             };
-            (receipt.id, to, Some(link), receipt.room.clone())
+            (receipt.id, to, Some(link), receipt.room.clone(), None)
         } else {
             if member.sent.len() >= MAX_SENT {
                 return Err("This run has reached its message limit.");
             }
-            let (to, room) = match target {
+            // A reply goes to the original run, but contacts use public addresses.
+            let (to, room, partner) = match target {
                 Target::Agent(to) => match broadcast {
-                    Some((name, _)) => (to, Some(name.to_owned())),
-                    None => (self.destination(members, to)?, None),
+                    Some((name, _)) => (to, Some(name.to_owned()), None),
+                    None => (self.destination(members, to)?, None, Some(to)),
                 },
                 Target::Reply(parent) | Target::RoomReply(parent) => {
                     let original = member
@@ -845,10 +881,11 @@ impl Mail {
                     (
                         original.sender_run.ok_or("Unknown sender run.")?,
                         original.room.clone(),
+                        original.room.is_none().then_some(original.from),
                     )
                 }
             };
-            (Uuid::new_v4(), to, None, room)
+            (Uuid::new_v4(), to, None, room, partner)
         };
         let reply_to = match target {
             Target::Reply(parent) | Target::RoomReply(parent) => Some(parent),
@@ -906,7 +943,8 @@ impl Mail {
             }
             let (link, rx) = forwarded?;
             receipt.pending = Some((link, to));
-            members.get_mut(&id).unwrap().sent.insert(key, receipt);
+            // Only a receipt from the peer confirms a new DM partner.
+            members.get_mut(&id).unwrap().sent(key, receipt, None);
             return Ok(Answer::Forward(rx));
         }
         let recipient = members
@@ -927,7 +965,7 @@ impl Mail {
         self.history
             .record(&entry, &delivered, Some(&owner), receiver.as_ref());
         enqueued?;
-        members.get_mut(&id).unwrap().sent.insert(key, receipt);
+        members.get_mut(&id).unwrap().sent(key, receipt, partner);
         Ok(Answer::Once(json!({"id":message,"duplicate":false})))
     }
 }

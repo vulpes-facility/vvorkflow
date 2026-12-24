@@ -341,6 +341,9 @@ async fn remove_engine(
             "Switch the windows that use this engine to another engine first.".into(),
         ));
     }
+    // No copy of its files opens again, also when the removal fails.
+    app.state::<crate::remote_copies::RemoteCopies>()
+        .forget(&id);
     drafts_of(&views, id.clone())
         .forget(|| async {
             app.state::<SettingsFile>()
@@ -824,6 +827,8 @@ pub fn run() {
             read_terminal_selection,
             open_link,
             external_entry::open_external_entry,
+            external_entry::remote_file_class,
+            external_entry::external_entry_apps,
             dropped::inspect_dropped_paths,
             dropped::import_dropped_entries,
             external_terminals,
@@ -836,6 +841,7 @@ pub fn run() {
             agent_home::check_mail_plugin,
             agent_home::read_agent_instruction,
             access::local_access,
+            access::local_sharing,
             access::pair_device,
             access::pairing_decision,
             add_engine,
@@ -859,7 +865,8 @@ pub fn run() {
             install_update,
             quit_app,
             cancel_quit,
-            about::about_app
+            about::about_app,
+            crate::notices::third_party_notices
         ])
         // The images, videos, and sounds of the worktrees, off the thread of
         // the web UI (`docs/architecture.md`, "Files", "Ranges").
@@ -921,6 +928,15 @@ pub fn run() {
             let engines = Engines::load(config.join("engines.json"), Box::new(SystemSecrets));
             app.manage(engine_client(None, config.join("settings.json")));
             app.manage(Workbenches::new(config.join("settings.json")));
+            {
+                use crate::remote_copies::{Limits, RemoteCopies, SystemClock, provenance};
+                app.manage(RemoteCopies::new(
+                    app.path().app_cache_dir()?.join("remote-copies"),
+                    Limits::DEFAULT,
+                    std::sync::Arc::new(SystemClock),
+                    provenance::system(),
+                ));
+            }
             app.manage(engines);
             tray::start(app.handle());
             if cfg!(debug_assertions) {

@@ -3,9 +3,9 @@ import type { ILink, Terminal } from '@xterm/xterm'
 /**
  * The links in the output of a terminal program
  * (docs/architecture/terminals.md, "Links"): web addresses, and file
- * references: absolute Windows and Unix paths, paths relative to the current
- * folder of the terminal, and file URLs, each with an optional line and
- * column. One rule set serves every program; the engine decides later if a
+ * references: absolute Windows and Unix paths, paths in the home folder
+ * (`~/` and `~\`), paths relative to the current folder of the terminal,
+ * and file URLs, each with an optional line and column. One rule set serves every program; the engine decides later if a
  * reference names a file.
  */
 
@@ -111,6 +111,8 @@ const paths = [
   String.raw`\\\\${name}\\${name}(?:\\${name})*`,
   // /dir/file
   String.raw`/(?:${name}/)*${name}`,
+  // ~/dir/file and ~\dir\file, in the home folder
+  String.raw`~[\\/](?:${name}[\\/])*${name}`,
   // dir/file, ./file, ../dir/file, and dir\file
   String.raw`(?:\.{1,2}[\\/])?(?:${name}[\\/])+${name}`,
   // file.ext, only with a line
@@ -144,7 +146,7 @@ export function findFileLinks(text: string): FileLink[] {
         path = path.replace(/\.+$/, '')
         link = path
       }
-      const relative = !/^(?:[A-Za-z]:|[\\/])/.test(path)
+      const relative = !/^(?:[A-Za-z]:|[\\/]|~[\\/])/.test(path)
       // A word with a slash, such as 3/4, is not a path.
       if (!relative || /\p{L}/u.test(path))
         target = {
@@ -201,12 +203,60 @@ export function fileUrlTarget(uri: string): FileTarget | undefined {
   }
 }
 
+/**
+ * An item of the menu of a file link, such as an open in another app. An
+ * item with no `run` is off, and its label tells why.
+ */
+export interface FileLinkItem {
+  chooser?: {
+    key: string
+    submenu: boolean
+    load: () => Promise<{ label: string; key: string; run: () => void }[]>
+  }
+  label: string
+  run?: () => void
+}
+
+/** A path in the output that names a file or a folder to open. */
+export interface CheckedFileLink {
+  /** The items that the menu of the terminal shows first for this link. */
+  menu: readonly FileLinkItem[]
+}
+
 /** What a terminal does with the files that its program names. */
 export interface FileLinkActions {
-  /** Tells whether a path in the output names a file or a folder to open. */
-  check: (target: FileTarget, folder: string) => Promise<boolean>
+  /** The link of a path in the output, or none when it names nothing. */
+  check: (
+    target: FileTarget,
+    folder: string,
+  ) => Promise<CheckedFileLink | undefined>
   /** Opens a file or a folder, or tells why it cannot. */
   open: (target: FileTarget, folder: string) => void
+}
+
+/** The menu items of the file link under the pointer of each terminal. */
+const pointed = new WeakMap<Terminal, readonly FileLinkItem[]>()
+
+/**
+ * The menu items of the file link under the pointer, for a menu that the
+ * pointer opens, or none.
+ */
+export function pointedFileLink(
+  terminal: Terminal,
+): readonly FileLinkItem[] | undefined {
+  return pointed.get(terminal)
+}
+
+/**
+ * Keeps the menu items of a link while the pointer is on it, as xterm.js
+ * tells with the hover and the leave of the link.
+ */
+export function pointAt(
+  terminal: Terminal,
+  menu: readonly FileLinkItem[] | undefined,
+) {
+  if (menu) pointed.set(terminal, menu)
+  else pointed.delete(terminal)
 }
 
 interface Cell {
@@ -283,6 +333,7 @@ function outputLink(
   { text, start, end }: TextSpan,
   activates: (event: MouseEvent) => boolean,
   open: () => void,
+  point?: (on: boolean) => void,
 ): ILink {
   const last = cells[end - 1]
   return {
@@ -295,6 +346,10 @@ function outputLink(
     activate(event) {
       if (activates(event)) open()
     },
+    ...(point && {
+      hover: () => point(true),
+      leave: () => point(false),
+    }),
   }
 }
 
@@ -357,13 +412,9 @@ function cellAt(terminal: Terminal, clientX: number, clientY: number) {
 }
 
 /**
- * Makes a tap of a finger on a web address in the output give its URL to
- * the function of `opener` (docs/architecture/terminals.md, "Links"): a
- * touch screen has no modifier key for a click. A tap is as the tap of
- * xterm.js: it ends in 700 ms and moves less than 30 px each way, so a
- * scroll and a long press are no taps. A press on a web address makes no
- * mouse events, so the terminal does not take the focus for it, and a press
- * on other text stays as it is. Without that function, a tap does nothing.
+ * On a touch screen, give the tapped web address to the opener or focus
+ * the terminal for typing. Without an opener, leave touch handling to
+ * xterm.js. Use its tap limits to exclude scrolling and long presses.
  */
 export function tapWebLinks(
   terminal: Terminal,
@@ -371,7 +422,8 @@ export function tapWebLinks(
   opener: () => ((url: string) => void) | undefined,
   signal: AbortSignal,
 ) {
-  let tap: { id: number; x: number; y: number; time: number } | undefined
+  let tap:
+    { id: number; x: number; y: number; time: number; url?: string } | undefined
   const linkAt = (x: number, y: number) => {
     const cell = cellAt(terminal, x, y)
     return cell && webLinkAt(terminal, cell.x, cell.y)
@@ -383,13 +435,15 @@ export function tapWebLinks(
   listen('pointerdown', (event) => {
     tap = undefined
     if (event.pointerType !== 'touch' || !event.isPrimary || !opener()) return
-    if (!linkAt(event.clientX, event.clientY)) return
-    event.preventDefault()
+    const url = linkAt(event.clientX, event.clientY)
+    // Suppress mouse events that could focus the terminal behind the link sheet.
+    if (url) event.preventDefault()
     tap = {
       id: event.pointerId,
       x: event.clientX,
       y: event.clientY,
       time: event.timeStamp,
+      url,
     }
   })
   listen('pointermove', (event) => {
@@ -406,9 +460,12 @@ export function tapWebLinks(
     tap = undefined
     if (start?.id !== event.pointerId || event.timeStamp - start.time >= 700)
       return
-    const url = linkAt(start.x, start.y)
     const open = opener()
-    if (url && open) open(url)
+    if (!open) return
+    if (start.url) return open(start.url)
+    // xterm.js consumes touchstart, so there is no mousedown to focus the
+    // input. Android needs the focus in this gesture to open the keyboard.
+    if (!terminal.options.disableStdin) terminal.focus()
   })
 }
 
@@ -442,15 +499,23 @@ export function linkFiles(
       if (found.length === 0) return callback(undefined)
       const place = current
       void Promise.all(
-        found.map(({ target }) => act.check(target, place).catch(() => false)),
-      ).then((accepted) => {
-        const links = found
-          .filter((_, index) => accepted[index])
-          .map((link) =>
-            outputLink(cells, link, activates, () =>
-              act.open(link.target, place),
+        found.map(({ target }) =>
+          act.check(target, place).catch(() => undefined),
+        ),
+      ).then((checked) => {
+        const links = found.flatMap((link, index) => {
+          const accepted = checked[index]
+          if (!accepted) return []
+          return [
+            outputLink(
+              cells,
+              link,
+              activates,
+              () => act.open(link.target, place),
+              (on) => pointAt(terminal, on ? accepted.menu : undefined),
             ),
-          )
+          ]
+        })
         callback(links.length > 0 ? links : undefined)
       })
     },

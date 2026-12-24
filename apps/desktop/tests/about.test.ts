@@ -37,6 +37,18 @@ describe('About vvorkflow', () => {
     expect(aboutRows(app, undefined)[1]).toEqual(['Engine', 'Not connected'])
   })
 
+  it('shows and copies the app and engine build labels independently', () => {
+    const build = { ...app, buildLabel: '0.17.0-dev.12+a1b2c3d', debug: true }
+    const engine = { version: '0.17.0-dev.9+123abcd', protocol: 15 }
+    expect(aboutRows(build, engine).slice(0, 2)).toEqual([
+      ['Version', '0.17.0-dev.12+a1b2c3d (debug build)'],
+      ['Engine', '0.17.0-dev.9+123abcd, protocol 15'],
+    ])
+    expect(aboutText(build, engine)).toContain(
+      'vvorkflow 0.17.0-dev.12+a1b2c3d (debug build)\nEngine: 0.17.0-dev.9+123abcd, protocol 15',
+    )
+  })
+
   it('copies the facts as plain text for a bug report', () => {
     expect(aboutText(app, undefined)).toBe(
       [

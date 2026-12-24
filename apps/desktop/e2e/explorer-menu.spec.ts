@@ -5,6 +5,7 @@ declare global {
   interface Window {
     openedFolders?: string[]
     externalEntries?: string[][]
+    handlerRequests?: number
   }
 }
 
@@ -28,6 +29,15 @@ async function menuOf(page: Page, name: RegExp) {
   return menu
 }
 
+// A command can take effect while the menu is still closing. Wait for the
+// menu to return focus to its row before sending keys to another row.
+async function chooseAndReturn(page: Page, name: RegExp, command: string) {
+  const menu = await menuOf(page, name)
+  await menu.getByRole('menuitem', { name: command, exact: true }).click()
+  await expect(menu).toBeHidden()
+  await expect(row(page, name)).toBeFocused()
+}
+
 test('a right click on a file opens its menu, which renames the file', async ({
   page,
 }, testInfo) => {
@@ -44,6 +54,7 @@ test('a right click on a file opens its menu, which renames the file', async ({
     'Rename…',
     'Move to trash',
     'Open in default app',
+    'Open with',
     'Reveal in Finder',
   ])
   // The popup fades in, and its colors are final only after the animation.
@@ -82,9 +93,7 @@ test('local actions send the selected entry and worktree to the app core', async
     [/^desktop\b/, 'Reveal in Finder'],
     [/^feat\/terminal-tabs/, 'Reveal in Finder'],
   ] as const) {
-    const menu = await menuOf(page, rowName)
-    await menu.getByRole('menuitem', { name: command }).click()
-    await expect(menu).toBeHidden()
+    await chooseAndReturn(page, rowName, command)
   }
   expect(await page.evaluate(() => window.externalEntries)).toEqual([
     [worktree, 'apps/desktop/src/pages/workbench/editor-area.tsx', 'open'],
@@ -92,6 +101,82 @@ test('local actions send the selected entry and worktree to the app core', async
     [worktree, 'apps/desktop', 'reveal'],
     [worktree, '', 'reveal'],
   ])
+})
+
+test('the Mac submenu opens a listed app or asks for another app', async ({
+  page,
+}) => {
+  await page.goto(story('open-with-apps'))
+  for (const name of ['TextEdit', 'Other…']) {
+    const menu = await menuOf(page, /^scratch\.md/)
+    const trigger = menu.getByRole('menuitem', { name: 'Open with' })
+    const before = name === 'TextEdit' ? 0 : 1
+    expect(await page.evaluate(() => window.handlerRequests ?? 0)).toBe(before)
+    await trigger.focus()
+    await page.keyboard.press('ArrowRight')
+    await page.getByRole('menuitem', { name }).click()
+    expect(await page.evaluate(() => window.handlerRequests)).toBe(before + 1)
+    await expect(row(page, /^scratch\.md/)).toBeFocused()
+  }
+  expect(await page.evaluate(() => window.externalEntries)).toEqual([
+    [
+      '~/code/vvorkflow.terminal-tabs',
+      'scratch.md',
+      'file:///System/Applications/TextEdit.app/',
+    ],
+    ['~/code/vvorkflow.terminal-tabs', 'scratch.md', 'openWith'],
+  ])
+})
+
+test('Escape leaves the app submenu and returns focus to the file', async ({
+  page,
+}) => {
+  await page.goto(story('open-with-apps'))
+  const menu = await menuOf(page, /^scratch\.md/)
+  const trigger = menu.getByRole('menuitem', { name: 'Open with' })
+  await trigger.focus()
+  await page.keyboard.press('ArrowRight')
+  await page.getByRole('menuitem', { name: 'TextEdit' }).waitFor()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('menuitem', { name: 'TextEdit' })).toBeHidden()
+  if (await menu.isVisible()) await page.keyboard.press('Escape')
+  await expect(row(page, /^scratch\.md/)).toBeFocused()
+  expect(await page.evaluate(() => window.externalEntries)).toBeUndefined()
+})
+
+test('Linux requires a portal with the app chooser', async ({ page }) => {
+  await page.goto(story('open-with-unavailable'))
+  const menu = await menuOf(page, /^scratch\.md/)
+  await expect(
+    menu.getByRole('menuitem', { name: /desktop portal unavailable/ }),
+  ).toBeDisabled()
+  await page.goto(story('explorer') + '&args=platform:linux')
+  await chooseAndReturn(page, /^scratch\.md/, 'Open with…')
+  expect(await page.evaluate(() => window.externalEntries)).toEqual([
+    ['~/code/vvorkflow.terminal-tabs', 'scratch.md', 'openWith'],
+  ])
+})
+
+// The chooser of Windows opens a file with the app that the user picks
+// (docs/architecture/files.md, "External apps and file managers").
+test('on Windows, Open with… sends a file to the chooser, and a folder has no such item', async ({
+  page,
+}) => {
+  await page.goto(`${story('explorer')}&args=platform:windows`)
+  const menu = await menuOf(page, /^scratch\.md/)
+  await expect(
+    menu.getByRole('menuitem').filter({ hasText: /^Open|^Show/ }),
+  ).toHaveText(['Open in default app', 'Open with…', 'Show in File Explorer'])
+  await menu.getByRole('menuitem', { name: 'Open with…' }).click()
+  await expect(menu).toBeHidden()
+  await expect(row(page, /^scratch\.md/)).toBeFocused()
+  expect(await page.evaluate(() => window.externalEntries)).toEqual([
+    ['~/code/vvorkflow.terminal-tabs', 'scratch.md', 'openWith'],
+  ])
+  const folder = await menuOf(page, /^desktop\b/)
+  await expect(
+    folder.getByRole('menuitem', { name: 'Open with…' }),
+  ).toHaveCount(0)
 })
 
 test('a failed open shows the reason and returns focus to the file', async ({
@@ -283,11 +368,7 @@ for (const platform of ['macos', 'windows', 'linux']) {
       await expect(file).toHaveAccessibleName(/, cut/)
       await file.press('Escape')
       await expect(file).not.toHaveAccessibleName(/, cut/)
-      await (
-        await menuOf(page, /^scratch\.md/)
-      )
-        .getByRole('menuitem', { name: 'Cut', exact: true })
-        .click()
+      await chooseAndReturn(page, /^scratch\.md/, 'Cut')
       await expect(file).toHaveAccessibleName(/, cut/)
       await folder.press(mod + '+v')
       await expect(dialog).toHaveAccessibleName(
@@ -321,8 +402,7 @@ test('Explorer copies paths and reports a clipboard refusal', async ({
     ['Copy path', '~/code/vvorkflow.terminal-tabs/apps/desktop'],
     ['Copy relative path', 'apps/desktop'],
   ]) {
-    const menu = await menuOf(page, /^desktop\b/)
-    await menu.getByRole('menuitem', { name: command, exact: true }).click()
+    await chooseAndReturn(page, /^desktop\b/, command)
     await expect(page.locator('body')).toHaveAttribute('data-copied', path)
   }
   const menu = await menuOf(page, /^scratch\.md/)

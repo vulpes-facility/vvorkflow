@@ -90,6 +90,17 @@ async fn receive(socket: &mut Socket) -> Option<Value> {
     }
 }
 
+/// The answer to one request on a local connection, which has no events
+/// before it.
+async fn local(socket: &mut Socket, id: u64, method: &str, params: Value) -> Value {
+    send(
+        socket,
+        json!({"id": id, "method": method, "params": params}),
+    )
+    .await;
+    receive(socket).await.unwrap()
+}
+
 async fn hello(socket: &mut Socket, protocol: u32) -> Value {
     let message = json!({"id": 1, "method": "hello", "params": {"protocol": protocol}});
     send(socket, message).await;
@@ -185,7 +196,7 @@ async fn a_client_says_hello_then_sends_requests() {
     let welcome = hello(&mut socket, PROTOCOL_VERSION).await;
     assert_eq!(
         welcome,
-        json!({"id": 1, "result": {"protocol": PROTOCOL_VERSION, "engineVersion": vvorkflow_server::ENGINE_VERSION, "root": place.root.to_string_lossy()}})
+        json!({"id": 1, "result": {"protocol": PROTOCOL_VERSION, "engineVersion": vvorkflow_server::ENGINE_VERSION, "buildLabel": vvorkflow_server::BUILD_LABEL, "root": place.root.to_string_lossy()}})
     );
 
     std::fs::create_dir(place.root.join("app")).unwrap();
@@ -2084,4 +2095,331 @@ echo '{"command":{"data":{"groups":[{"name":"test","buckets":[{"window":"5h","re
         std::fs::read_to_string(base.join("calls")).unwrap(),
         "read\nread\n"
     );
+}
+
+/// The owner hides a shared workspace on the local access endpoint: the
+/// answer comes after the remote connection ended, and a new remote
+/// connection cannot reach it; a show shares it again.
+#[tokio::test]
+async fn a_hide_of_the_owner_ends_the_remote_connections_before_its_answer() {
+    use vvorkflow_server::HiddenStore;
+    use vvorkflow_server::access::{ShareStatus, SharingAction};
+    let place = place();
+    let outside = place.root.parent().unwrap().join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    let engine = Arc::new(Engine::new(&place.root).unwrap());
+    engine.set_hidden_workspaces(Arc::new(HiddenStore::new(&place.root)));
+    let workspace = engine
+        .open_workspace(vvorkflow_protocol::OpenWorkspace {
+            approve: Some(true),
+            watch: None,
+            path: outside.to_string_lossy().into_owned(),
+        })
+        .unwrap();
+    let endpoint = place.endpoint.clone();
+    let (remote, port) = remote_listener().await;
+    let server = {
+        let engine = Arc::clone(&engine);
+        tokio::spawn(async move { serve(&endpoint, engine, limits(), Some(remote)).await })
+    };
+    let header = format!("Bearer {TOKEN}");
+    let hello = json!({"protocol": PROTOCOL_VERSION});
+    let open = json!({"path": outside.to_string_lossy()});
+    let mut first = connect_remote(port, Some(&header)).await.unwrap();
+    request(&mut first, 1, "hello", hello.clone()).await;
+    assert!(request(&mut first, 2, "folder.open", open.clone()).await["result"].is_object());
+
+    let state = vvorkflow_server::access::sharing(
+        &place.endpoint,
+        SharingAction::HideWorkspace {
+            key: workspace.key.clone(),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(state.problem, None);
+    let entry = state
+        .workspaces
+        .iter()
+        .find(|entry| entry.key == workspace.key)
+        .unwrap();
+    assert_eq!(entry.status, ShareStatus::Hidden);
+    // The connection already ended when the answer came.
+    let ended = loop {
+        match first.next().await {
+            Some(Ok(
+                Message::Text(_) | Message::Binary(_) | Message::Ping(_) | Message::Pong(_),
+            )) => {}
+            other => break other,
+        }
+    };
+    assert!(!matches!(ended, Some(Ok(Message::Text(_)))), "{ended:?}");
+    let mut second = connect_remote(port, Some(&header)).await.unwrap();
+    request(&mut second, 1, "hello", hello.clone()).await;
+    let refused = request(&mut second, 2, "folder.open", open.clone()).await;
+    assert_eq!(refused["error"]["code"], "permissionDenied", "{refused}");
+
+    let state = vvorkflow_server::access::sharing(
+        &place.endpoint,
+        SharingAction::ShowWorkspace {
+            key: workspace.key.clone(),
+        },
+    )
+    .await
+    .unwrap();
+    let entry = state
+        .workspaces
+        .iter()
+        .find(|entry| entry.key == workspace.key)
+        .unwrap();
+    assert_eq!(entry.status, ShareStatus::Shared);
+    assert!(request(&mut second, 3, "folder.open", open).await["result"].is_object());
+
+    request(&mut second, 4, "shutdown", json!({})).await;
+    server.await.unwrap().unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_service_stays_up_without_remote_access_until_shutdown() {
+    let place = place();
+    let engine = Arc::new(Engine::new(&place.root).unwrap());
+    let endpoint = place.endpoint.clone();
+    let settings = place._base.path().join("settings.json");
+    std::fs::write(&settings, r#"{"stopEngineWhenIdle":true}"#).unwrap();
+    let mut server = tokio::spawn(async move {
+        let limits = Limits {
+            idle: Duration::from_millis(10),
+            ..limits()
+        };
+        vvorkflow_server::serve_service(&endpoint, engine, limits, settings).await
+    });
+    let mut first = connect(&place.endpoint).await;
+    hello(&mut first, PROTOCOL_VERSION).await;
+    drop(first);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(150), &mut server)
+            .await
+            .is_err()
+    );
+    let mut socket = connect(&place.endpoint).await;
+    hello(&mut socket, PROTOCOL_VERSION).await;
+    send(&mut socket, json!({"id":2,"method":"shutdown","params":{}})).await;
+    tokio::time::timeout(Duration::from_secs(5), server)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+}
+
+/// A copy reads an entry or the loose file of a token in parts, with its
+/// name, its execute bit and the generation of the connection, and never its
+/// path: a loose file only on its connection and while the file is the same,
+/// an entry in the reach of the client.
+#[tokio::test]
+async fn a_copy_reads_an_entry_or_a_loose_file_in_parts() {
+    let place = place();
+    let notes = place.root.parent().unwrap().join("loose-notes.md");
+    std::fs::write(&notes, "one").unwrap();
+    let inside = place.root.join("app");
+    std::fs::create_dir(&inside).unwrap();
+    std::fs::write(inside.join("plan.md"), "plan").unwrap();
+    let engine = Arc::new(Engine::new(&place.root).unwrap());
+    let endpoint = place.endpoint.clone();
+    let (remote, port) = remote_listener().await;
+    let server = {
+        let engine = Arc::clone(&engine);
+        tokio::spawn(async move { serve(&endpoint, engine, limits(), Some(remote)).await })
+    };
+    let mut socket = connect(&place.endpoint).await;
+    hello(&mut socket, PROTOCOL_VERSION).await;
+    let path = notes.to_string_lossy();
+    let located = local(
+        &mut socket,
+        2,
+        "entry.locate",
+        json!({"path": path, "worktrees": []}),
+    )
+    .await;
+    let token = located["result"]["located"]["token"].clone();
+    let loose = json!({"kind": "loose", "token": token});
+    let part = |source: &Value, offset: u64, length: u32, revision: Option<&str>| json!({"source": source, "offset": offset, "length": length, "revision": revision});
+    let probe = local(
+        &mut socket,
+        3,
+        "file.readCopyRange",
+        part(&loose, 0, 0, None),
+    )
+    .await;
+    let result = &probe["result"];
+    assert_eq!(result["size"], 3, "{probe}");
+    assert_eq!(result["data"], "", "{probe}");
+    assert_eq!(result["name"], "loose-notes.md", "{probe}");
+    // Windows has no execute bit.
+    assert_eq!(
+        result.get("executable"),
+        cfg!(unix).then_some(&json!(false)),
+        "{probe}"
+    );
+    let folder = place.root.parent().unwrap().file_name().unwrap();
+    assert!(
+        !probe.to_string().contains(&*folder.to_string_lossy()),
+        "no path: {probe}"
+    );
+    let generation = result["generation"].as_str().unwrap().to_owned();
+    let revision = result["revision"].as_str().unwrap().to_owned();
+    let whole = local(
+        &mut socket,
+        4,
+        "file.readCopyRange",
+        part(&loose, 0, 1 << 20, Some(&revision)),
+    )
+    .await;
+    assert_eq!(whole["result"]["data"], "b25l", "{whole}");
+    assert_eq!(
+        whole["result"]["generation"],
+        generation.as_str(),
+        "{whole}"
+    );
+    let other = local(
+        &mut socket,
+        5,
+        "file.readCopyRange",
+        part(&loose, 0, 1, Some("other")),
+    )
+    .await;
+    assert_eq!(other["error"]["code"], "conflict", "{other}");
+    let wide = local(
+        &mut socket,
+        6,
+        "file.readCopyRange",
+        part(&loose, 0, (1 << 20) + 1, None),
+    )
+    .await;
+    assert_eq!(wide["error"]["code"], "invalidArgument", "{wide}");
+
+    // A remote client reads an entry of a worktree in its reach, with
+    // another generation, and the token of another connection reads nothing.
+    let header = format!("Bearer {TOKEN}");
+    let mut stranger = connect_remote(port, Some(&header)).await.unwrap();
+    request(
+        &mut stranger,
+        1,
+        "hello",
+        json!({"protocol": PROTOCOL_VERSION}),
+    )
+    .await;
+    let foreign = request(
+        &mut stranger,
+        2,
+        "file.readCopyRange",
+        part(&loose, 0, 1, None),
+    )
+    .await;
+    assert_eq!(foreign["error"]["code"], "notFound", "{foreign}");
+    let opened = request(
+        &mut stranger,
+        3,
+        "folder.open",
+        json!({"path": inside.to_string_lossy()}),
+    )
+    .await;
+    let worktree = opened["result"]["worktrees"][0]["path"].clone();
+    let entry = json!({"kind": "entry", "worktree": worktree, "path": "plan.md"});
+    let read = request(
+        &mut stranger,
+        4,
+        "file.readCopyRange",
+        part(&entry, 0, 1 << 20, None),
+    )
+    .await;
+    assert_eq!(read["result"]["data"], "cGxhbg==", "{opened} {read}");
+    assert_eq!(read["result"]["name"], "plan.md", "{read}");
+    assert_ne!(read["result"]["generation"], generation.as_str(), "{read}");
+    let outside = json!({"kind": "entry", "worktree": notes.parent().unwrap().to_string_lossy(), "path": "loose-notes.md"});
+    let refused = request(
+        &mut stranger,
+        5,
+        "file.readCopyRange",
+        part(&outside, 0, 1, None),
+    )
+    .await;
+    assert_eq!(refused["error"]["code"], "permissionDenied", "{refused}");
+
+    std::fs::write(&notes, "two, longer").unwrap();
+    let changed = local(
+        &mut socket,
+        7,
+        "file.readCopyRange",
+        part(&loose, 0, 1, None),
+    )
+    .await;
+    assert_eq!(changed["error"]["code"], "notFound", "{changed}");
+    send(
+        &mut socket,
+        json!({"id": 8, "method": "shutdown", "params": {}}),
+    )
+    .await;
+    receive(&mut socket).await;
+    server.await.unwrap().unwrap();
+}
+
+/// A loose file that `entry.locate` gave a local client opens through its
+/// token while the file stays the same; a remote client never gets a path.
+#[tokio::test]
+async fn only_a_local_client_gets_the_path_of_a_loose_file() {
+    let place = place();
+    let notes = place.root.parent().unwrap().join("notes.md");
+    std::fs::write(&notes, "one").unwrap();
+    let engine = Arc::new(Engine::new(&place.root).unwrap());
+    let endpoint = place.endpoint.clone();
+    let (remote, port) = remote_listener().await;
+    let server = {
+        let engine = Arc::clone(&engine);
+        tokio::spawn(async move { serve(&endpoint, engine, limits(), Some(remote)).await })
+    };
+    let mut socket = connect(&place.endpoint).await;
+    hello(&mut socket, PROTOCOL_VERSION).await;
+    let path = notes.to_string_lossy();
+    send(
+        &mut socket,
+        json!({"id": 2, "method": "entry.locate", "params": {"path": path, "worktrees": []}}),
+    )
+    .await;
+    let located = receive(&mut socket).await.unwrap();
+    assert_eq!(located["result"]["located"]["kind"], "loose", "{located}");
+    let token = located["result"]["located"]["token"].clone();
+    let resolve =
+        |id: u64| json!({"id": id, "method": "entry.resolveLoose", "params": {"token": token}});
+    send(&mut socket, resolve(3)).await;
+    let entry = receive(&mut socket).await.unwrap();
+    assert_eq!(entry["result"]["kind"], "file", "{entry}");
+    let answered = std::path::Path::new(entry["result"]["path"].as_str().unwrap());
+    assert_eq!(
+        answered.canonicalize().unwrap(),
+        notes.canonicalize().unwrap()
+    );
+    std::fs::write(&notes, "two, longer").unwrap();
+    send(&mut socket, resolve(4)).await;
+    let changed = receive(&mut socket).await.unwrap();
+    assert_eq!(changed["error"]["code"], "notFound", "{changed}");
+
+    let header = format!("Bearer {TOKEN}");
+    let mut other = connect_remote(port, Some(&header)).await.unwrap();
+    request(
+        &mut other,
+        1,
+        "hello",
+        json!({"protocol": PROTOCOL_VERSION}),
+    )
+    .await;
+    let refused = request(&mut other, 2, "entry.resolveLoose", json!({"token": token})).await;
+    assert_eq!(refused["error"]["code"], "permissionDenied", "{refused}");
+    send(
+        &mut socket,
+        json!({"id": 5, "method": "shutdown", "params": {}}),
+    )
+    .await;
+    receive(&mut socket).await;
+    server.await.unwrap().unwrap();
 }

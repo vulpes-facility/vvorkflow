@@ -2,6 +2,7 @@ import { displayPath } from '../../model/display-path'
 import { ChoiceButton } from '../command-palette/command-palette'
 import { useState } from 'react'
 import { GitBranch, Minus, Plus, RefreshCw, FileCode } from 'lucide-react'
+import { FileTypeIcon } from '@/shared/file-icon'
 import {
   Button,
   IconButton,
@@ -126,6 +127,10 @@ function Changes({
                 >
                   {code}
                 </span>
+                <FileTypeIcon
+                  name={path.slice(path.lastIndexOf('/') + 1)}
+                  className="size-icon-sm"
+                />
                 <button
                   type="button"
                   className="min-h-6 min-w-6 flex-1 truncate text-left focus-visible:outline-ring"
@@ -204,14 +209,14 @@ function Changes({
         <DialogContent>
           <DialogTitle className="flex flex-wrap items-baseline gap-x-3 gap-y-1 pr-6">
             <span>Commit</span>
-            <span className="inline-flex min-w-0 items-center gap-1.5 font-mono font-normal wrap-anywhere">
+            <span className="inline-flex min-w-0 items-center gap-1.5 font-mono font-normal">
               <GitBranch aria-hidden className="size-icon-sm shrink-0" />
               {branch}
             </span>
           </DialogTitle>
           <DialogDescription className="grid gap-1">
             <span>Only staged changes will be committed.</span>
-            <span className="text-xs wrap-anywhere">{displayPath(tree)}</span>
+            <span className="text-xs">{displayPath(tree)}</span>
           </DialogDescription>
           {review && (
             <div className="max-h-64 overflow-auto text-ui">

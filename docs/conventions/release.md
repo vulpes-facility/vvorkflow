@@ -40,12 +40,132 @@ Keep the `vvorkflow-mail` marketplace entry and source folder at the version in 
 5. The app checks for an update when it starts.\
    When one is there, the status bar tells its version; the user installs it after the question for unsaved edits, and the app starts again.\
    On Linux, the updater installs the `.deb` with `dpkg`, so the system asks for the password of an administrator.
-6. A local `pnpm bundle` makes the packages of the computer, with no updater signature.
+6. A local `pnpm bundle` makes the packages of the computer, with no updater signature.\
+   Without cargo-about, its packages have a short note in place of the [third-party notices](#third-party-notices).
 7. The bundle signs the whole macOS app ad hoc (`bundle.macOS.signingIdentity` is `-` in `tauri.bundle.json`).\
    Without that signature, only the executables have the signature of the linker, and macOS tells that a downloaded app is damaged, and its dialog has no button that opens the app.
 8. Known limits: there is no package for an Intel Mac.\
    With no Developer ID and no notarization, macOS refuses the first open of a downloaded app, until the user selects Open Anyway in System Settings > Privacy & Security.\
    With no code signature on Windows, SmartScreen warns at the first install.
+
+## Third-party notices
+
+Each package MUST carry the license texts of the third-party software in it.\
+The build writes these notices from the software that the package ships, and no person edits them.\
+The notices are not in the repository.
+
+1. Each build of the web UI writes the notices of its packages, through `apps/desktop/scripts/notices.ts` in the Vite configuration.\
+   These are the packages in the bundle, the packages that the CSS entry imports, and each file of `src/` that has a `*.LICENSE` file next to it, such as the shapes of the file icons.\
+   A package without a license file gets the standard text of its license from the pinned `spdx-license-list`.
+2. `third-party/notices.mjs` adds the notices of the Rust crates of the product for its target, from the pinned cargo-about.\
+   These are the normal dependencies for that target.\
+   Build scripts, test crates and the crates of this repository (`publish = false`) are not in the notices.\
+   For Windows, the notices also include the license of the ConPTY binaries.\
+   For Linux, they include the GStreamer plugin that the Tauri CLI puts in the package, with the crates that it includes, from its manifest and lock file in `third-party/gst-plugin-tauri/`.\
+   The script stops when the Tauri CLI changes, until that folder holds the plugin of the new CLI.
+3. The build of the APK adds the Android libraries of the runtime classpath of the app.\
+   The pinned Licensee plugin of Gradle reports the license of each library from its POM, and fails the build on a license outside the list.\
+   The `ThirdPartyNoticesTask` of `gen/android/buildSrc` gives that report and the file of each library to `third-party/notices.mjs`, before Gradle builds the Rust library, which embeds the notices again.\
+   The script checks the report against the list again, stops on a library without a report, and adds the text of each license and each license or notice file inside the libraries.
+4. `third-party/about.toml` lists the licenses that MAY ship, for the crates, the web packages and the Android libraries.\
+   A crate or a package with a different license, or with no license, stops the build, which gives its name.\
+   Only the owner adds a license to the list, with a reason of one line.
+5. Each product has one plain-text file, `third-party-notices.txt`, in the places of this table.\
+   The desktop app shows it from **Help > About vvorkflow** ([Menus](../architecture/workbench.md#menus), rule 6), and Android from the [screen of the PCs](../architecture/android.md#version-and-licenses).
+
+| Product                                | Packages                | Places of the notices                                                                                                      |
+| -------------------------------------- | ----------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Desktop app, with its engine           | `.dmg`, NSIS and `.deb` | In the web UI of the app, and as a resource of the bundle next to the app                                                  |
+| Android app                            | APK                     | In the web UI of the app, and in `assets/` of the APK                                                                      |
+| [Linux engine](#linux-engine-packages) | tar.gz and `.deb`       | In `LICENSE`, after the project license, and the same text in `/usr/share/doc/<package>/copyright` of both Debian packages |
+
+6. The Linux updater accepts only the three files of the engine archive.\
+   Thus the engine has its notices in `LICENSE`, and not in a file of their own.
+7. The release workflow sets `VVORKFLOW_NOTICES=required`, so a build without cargo-about fails.\
+   A development build without cargo-about writes a short note in place of the notices, and its log tells this.\
+   About then tells that the build has no third-party notices.\
+   The engine packages always need cargo-about.
+8. The `notices` job of CI writes the notices of each product for each target, and checks known entries, such as React, Tauri, tokio, the Geist fonts and the GStreamer plugin on Linux.\
+   It also checks that the gate refuses the GPL crate of `third-party/fixtures/gpl-gate` and the GPL and unknown libraries of the Licensee report in `third-party/fixtures/gradle-gate`.\
+   The Android job builds the APK with cargo-about, and checks that its notices have known entries and an entry for each library of the runtime classpath.\
+   A Vitest test checks the gate of the web packages with licenses that it MUST accept and refuse.
+
+## Version labels
+
+The server build script computes the display label for the app and the engine.\
+Each release job that builds the app or engine MUST set `VVORKFLOW_RELEASE_TAG` to the tag from release-please.\
+The build checks this tag against the version in the Tauri configuration and uses that version without calling Git.\
+Before publishing the desktop packages, the job checks the exact output of `vvorkflow-server --version`.\
+A local build at the matching release tag also shows the configured version.\
+For other commits, `git describe` supplies the last release tag, the number of commits since that tag and the short commit ID.\
+For example, 12 commits after `v0.17.0` the label can be `0.18.0-dev.12+a1b2c3d`.\
+The label uses the next minor version with patch zero.\
+Without Git or a reachable release tag, the label is the configured version followed by `-dev`.
+
+**About vvorkflow** and its **Copy** action show the labels of the app and the connected engine separately.\
+**Settings > Engine** and `vvorkflow-server --version` show the engine label.\
+An older engine can supply only its release number.
+
+The label MUST stay out of the version files.\
+Engine endpoints, handover order, profile selection, updates and package versions MUST continue to use the configured release.\
+The label MUST NOT change protocol checks.
+
+## Linux service files
+
+Keep the Linux engine and its Pager command in a folder named for the configured release.
+A service instance MUST always start the binary of that release.\
+The [unit template](../../crates/vvorkflow-server/vvorkflow-engine@.service) is shared by the user installations.
+A package MUST leave service activation and removal to the user.
+An update MUST keep the earlier binary until the [previous service](../architecture/engine.md#linux-user-service) has no sessions and exits.
+
+## Linux engine packages
+
+CI and the release use the same [build steps](../../.github/actions/engine/action.yml) on native Ubuntu 24.04 runners for x64 and ARM64.\
+Each build uses the pinned Rust toolchain, the lock file, the native musl target and the configured version.
+CI supplies the corresponding tag for the label check.
+The release MUST use the actual release tag.\
+Each binary MUST be ELF64 for its target and have no program interpreter or dynamic library dependencies.
+An isolated container starts the server with the files of the archive alone.
+It checks the exact version, the local greeting and the disabled listener.
+
+Each target has a tar archive, a versioned Debian package and an exact-dependency metapackage.
+The archive contains `vvorkflow-server`, `vvorkflow-engine@.service` and `LICENSE`.
+`LICENSE` has the project license, and then the [third-party notices](#third-party-notices) of the engine.
+The versioned package puts the same files in `/usr/lib/vvorkflow/<version>`.
+Neither package installs a system unit or runs service commands.
+See the [installation instructions](../../README.md#manage-a-headless-engine-on-linux).
+
+After both builds pass, one release job checks all six packages again.
+It writes `SHA256SUMS` for the packages and `engine.json` with schema 1, product `vvorkflow-server`, version, protocol and first compatible session protocol.\
+Each asset has a Rust target, format (`tar.gz`, `deb` or `deb-meta`), file name, release URL, byte count, SHA-256 digest and signature name.
+The archive and versioned package also give the digest of their common executable.
+The manifest gives the name, URL, size, digest and signature name of the checksums file.
+
+The signing step alone gets the updater key and password.
+It signs the packages, checksums and manifest with the pinned Tauri CLI and `--app-version`.
+It verifies each signature against the desktop updater key and checks the signed file name and version.\
+The job uploads the packages and checksums with their signatures, then `engine.json.sig`, then `engine.json`.
+A missing manifest means that this release has no published engine update yet.
+
+The [Linux updater](../architecture/engine.md#linux-engine-updates) embeds the public key from `plugins.updater.pubkey` in `tauri.bundle.json`.
+It verifies the original bytes of the latest manifest before it reads any release fields.
+The release MUST use a stable semantic version.
+Each URL MUST identify the corresponding file under the exact release tag.
+The signed checksums MUST list all six packages in manifest order.
+The client verifies the size, signature, signed name and version, and digest of each selected download.
+
+For a manual check, set `file` to the package name and download its matching `.sig` file.
+Use the public key from a trusted checkout.
+From the repository root on Linux, run these commands for each file before you install it.
+
+```sh
+jq -er '.plugins.updater.pubkey' apps/desktop/src-tauri/tauri.bundle.json | base64 --decode > engine.pub
+base64 --decode < "$file.sig" > engine.minisig
+minisign -V -m "$file" -p engine.pub -x engine.minisig
+```
+
+The signature MUST verify.
+The trusted comment MUST name the exact file and version you chose.
 
 ## Android signing key
 

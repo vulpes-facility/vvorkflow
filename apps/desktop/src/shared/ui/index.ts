@@ -4,6 +4,7 @@ export {
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
+  FileMenuItem,
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from './context-menu'
@@ -67,4 +68,10 @@ export {
   type TerminalFindOptions,
   type TerminalFindResults,
 } from './terminal-find'
-export type { FileLinkActions, FileTarget } from './terminal-links'
+export {
+  pointedFileLink,
+  type CheckedFileLink,
+  type FileLinkActions,
+  type FileLinkItem,
+  type FileTarget,
+} from './terminal-links'

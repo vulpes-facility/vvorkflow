@@ -43,6 +43,20 @@ The screen of the PCs shows one update notice or none.
 5. The notice has a row below the list of PCs, and below the pairing form.\
    The row keeps its height when it has no notice, so a notice MUST NOT move other content.
 
+## Version and licenses
+
+The screen of the PCs ends with one static row below the [update notice](#update-notice).
+
+1. The row shows `vvorkflow <version>`, with the version of the app from the package information of the app core.
+2. **Third-party licenses** opens the [third-party notices](../conventions/release.md#third-party-notices) of the APK as a sheet of the full height of the window.\
+   The app core reads them from the web bundle in the APK, with no network.\
+   The notices are read-only text in a scroll area.\
+   A build without notices, such as a development build, shows a note in their place.
+3. Back or **Close** closes the sheet.\
+   The screen has one handler of Back, which closes the top layer first: the sheet, and with the next Back the pairing, the pairing form or the question before **Forget PC** under it.
+4. The row keeps its height while the version comes, so it MUST NOT move other content.\
+   It stays in the safe areas of the window and fits a width of 320 CSS pixels.
+
 ## PC preview
 
 The macOS [preview build](../../README.md#android-preview) uses a separate Tauri identifier.\
@@ -60,7 +74,12 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
    It MUST NOT start a local engine, listen for peers or expose Pager messages, administration or local OS commands.
 2. Start [pairing](peers.md#desktop-access-and-pairing) on the PC.\
    The phone sends port zero to identify a client with no return route.\
-   On [Android 17](https://developer.android.com/privacy-and-security/local-network-permission) the app requests nearby device access when the user connects to a private or link-local address.
+   The PC address is a DNS name or an IP address with a port, by the rules of the [connection manager](peers.md#connection-manager), rule 2.\
+   The pin keeps the IP that pairing reached, which an earlier version of the app reads, and a name in a separate field, which resolves again at each connection.\
+   Each pairing, connection and resume makes one lookup of the address, with a limit of 5 seconds.\
+   A cancel of a pairing also stops its lookup.\
+   On [Android 17](https://developer.android.com/privacy-and-security/local-network-permission) the app requests nearby device access when one address of that lookup is private or link-local, and the connection then dials the addresses of the same lookup.\
+   The wait for the user to allow access does not count against the time of the handshake.
 3. Compare all eight digits and approve on both screens.\
    The PC MUST grant **Read files**.\
    The owner MAY also grant **Change files** and **Run terminals**.\
@@ -86,6 +105,14 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
   A clean editor takes the new text and line endings.\
   An open IME composition is an unsaved edit, as in the [editor](../conventions/design.md#editor) of the desktop: a new text of the PC does not replace the content, which becomes a draft of the version it came from, and the conflict shows.\
   An edit MUST keep its original version until the PC accepts a save.
+- In **Files**, the button beside a file MUST ask before it opens a copy of the saved file in another app.\
+  The app core checks the file on the connected PC before it enables **Open copy** and again at launch.\
+  The desktop and Android clients share the file classification, size limits and cache policy.\
+  Android MUST refuse programs and MAY open macro-capable office files without a provenance mark.\
+  Only the private folder for remote copies under the app cache is in the [FileProvider](https://developer.android.com/reference/androidx/core/content/FileProvider) paths.\
+  The app sends `ACTION_VIEW` with a content URI, the MIME type and a temporary read grant.\
+  A change of access prevents a new open from using a stale copy.\
+  Revocation cannot recall bytes that a viewer already read.
 - **Quick Open** in the top bar of the files finds a file of the workspace by its name or path, with the request and the order of the desktop ([Tools](tools.md), rule 9).\
   A press on a file opens it in the editor, and Back from the editor goes to the folder of the file.\
   The query takes the text of the input only after the IME commits it, so a Korean syllable counts only when it is whole.\
@@ -177,7 +204,8 @@ Tables and code blocks scroll horizontally inside the preview.
   It is off while the PC cannot be reached, while **End terminal** asks, and after the session ends.
 - A tap on a web address in the output opens the confirmation sheet of the web links of a Markdown preview ([Links](terminals.md#links), rule 14).\
   The tap does not give the focus to the terminal, so the soft keyboard does not open behind the sheet.\
-  A touch on other text does not change, and a mouse or a hardware keyboard keeps the modifier of rule 1.
+  A tap elsewhere on the terminal MUST focus its input in the same gesture to open the soft keyboard.\
+  A mouse or a hardware keyboard keeps the modifier of rule 1.
 - Back detaches the view.\
   Only a confirmed **End terminal** request from this view stops a shell.\
   Closing the app or switching workspaces MUST NOT end a session.

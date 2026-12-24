@@ -1,5 +1,7 @@
 //! Only the bundled Android WebView receives this command set.
+mod copies;
 use crate::pc::{Computer, Computers};
+use crate::remote_copies::{self, RemoteCopies};
 use serde_json::Value;
 use std::net::SocketAddr;
 use tauri::{
@@ -14,18 +16,20 @@ struct Network(PluginHandle<Wry>);
 
 impl Network {
     // A public address or VPN route can work without granting LAN access.
-    async fn check(&self, address: SocketAddr) -> Result<(), String> {
-        let local = match address.ip().to_canonical() {
+    // The check gets the addresses of the one lookup that the connection
+    // then dials, so the two never disagree.
+    async fn permit(&self, addresses: Vec<SocketAddr>) -> Result<Vec<SocketAddr>, String> {
+        let local = addresses.iter().any(|a| match a.ip().to_canonical() {
             std::net::IpAddr::V4(ip) => ip.is_private() || ip.is_link_local(),
             std::net::IpAddr::V6(ip) => ip.is_unique_local() || ip.is_unicast_link_local(),
-        };
+        });
         if local {
             self.0
                 .run_mobile_plugin_async::<()>("connect", serde_json::json!({}))
                 .await
                 .map_err(|e| e.to_string())?;
         }
-        Ok(())
+        Ok(addresses)
     }
 }
 
@@ -78,10 +82,14 @@ async fn pc_pair(
 ) -> Result<Computer, String> {
     let address = address.trim();
     let address = direct_address(address.strip_prefix("wss://").unwrap_or(address))?;
-    network.check(address).await?;
-    pcs.pair(attempt, name, address, |prompt| {
-        channel.send(prompt).map_err(|e| e.to_string())
-    })
+    let network = network.inner();
+    pcs.pair(
+        attempt,
+        name,
+        address,
+        |addresses| network.permit(addresses),
+        |prompt| channel.send(prompt).map_err(|e| e.to_string()),
+    )
     .await
 }
 
@@ -96,13 +104,18 @@ async fn pc_connect(
     network: State<'_, Network>,
     id: String,
 ) -> Result<Value, String> {
-    network.check(pcs.address(&id)?).await?;
-    pcs.connect(&id).await
+    let network = network.inner();
+    pcs.connect(&id, |addresses| network.permit(addresses))
+        .await
 }
 
 #[tauri::command]
-async fn pc_resume(pcs: State<'_, Computers>) -> Result<Value, String> {
-    pcs.resume().await
+async fn pc_resume(
+    pcs: State<'_, Computers>,
+    network: State<'_, Network>,
+) -> Result<Value, String> {
+    let network = network.inner();
+    pcs.resume(|addresses| network.permit(addresses)).await
 }
 
 #[tauri::command]
@@ -112,7 +125,12 @@ async fn pc_disconnect(pcs: State<'_, Computers>) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn pc_forget(pcs: State<'_, Computers>, id: String) -> Result<(), String> {
+async fn pc_forget(
+    pcs: State<'_, Computers>,
+    copies: State<'_, RemoteCopies>,
+    id: String,
+) -> Result<(), String> {
+    copies.forget(&id);
     pcs.forget(&id).await
 }
 
@@ -159,6 +177,13 @@ pub fn run() {
         )
         .setup(|app| {
             let root = app.path().app_local_data_dir()?.join("connections");
+            app.manage(crate::pc_transfers::Transfers::default());
+            app.manage(RemoteCopies::new(
+                app.path().app_cache_dir()?.join("remote-copies"),
+                remote_copies::Limits::DEFAULT,
+                std::sync::Arc::new(remote_copies::SystemClock),
+                remote_copies::provenance::system(),
+            ));
             app.manage(Computers::load(root).map_err(std::io::Error::other)?);
             Ok(())
         })
@@ -174,9 +199,13 @@ pub fn run() {
             pc_disconnect,
             pc_forget,
             pc_drafts,
+            copies::pc_check_copy,
+            copies::pc_open_copy,
+            copies::pc_cancel_copy,
             request,
             stream,
-            ack
+            ack,
+            crate::notices::third_party_notices
         ])
         .run(tauri::generate_context!())
         .expect("cannot start the Android app");

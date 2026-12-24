@@ -184,12 +184,19 @@ impl<'a> PlainFiles<'a> {
         if !self.filter.may_hold(&folder) {
             return;
         }
-        let entries = if folder.is_empty() {
-            self.dir.entries()
+        let opened = if folder.is_empty() {
+            self.dir.try_clone()
         } else {
-            self.dir.read_dir(&folder)
+            self.dir.open_dir(&folder)
         };
-        let Ok(entries) = entries else { return };
+        // A remote search leaves out a folder on a volume of another computer.
+        let Ok(opened) = opened else { return };
+        if crate::sharing::check_volume(&opened, &folder).is_err() {
+            return;
+        }
+        let Ok(entries) = opened.entries() else {
+            return;
+        };
         let mut names: Vec<(String, bool)> = entries
             .flatten()
             .filter_map(|entry| {
@@ -255,32 +262,40 @@ pub fn in_order<R, F>(
     for _ in 0..AHEAD {
         let _ = tokens.send(());
     }
+    // The threads of a remote search run under its admission.
+    let carried = crate::sharing::carry();
     std::thread::scope(|scope| {
+        let walk = carried.clone();
         scope.spawn(move || {
-            for job in paths.enumerate() {
-                if stop.load(Ordering::Relaxed)
-                    || permits.recv().is_err()
-                    || jobs.send(job).is_err()
-                {
-                    break;
-                }
-            }
-        });
-        for _ in 0..reader_count() {
-            let (done, queue, reader) = (done.clone(), &queue, &reader);
-            scope.spawn(move || {
-                let mut read = reader();
-                loop {
-                    let job = queue
-                        .lock()
-                        .map_err(drop)
-                        .and_then(|queue| queue.recv().map_err(drop));
-                    let Ok((index, path)) = job else { break };
-                    let text = read(&path);
-                    if done.send((index, path, text)).is_err() {
+            walk.enter(|| {
+                for job in paths.enumerate() {
+                    if stop.load(Ordering::Relaxed)
+                        || permits.recv().is_err()
+                        || jobs.send(job).is_err()
+                    {
                         break;
                     }
                 }
+            });
+        });
+        for _ in 0..reader_count() {
+            let (done, queue, reader) = (done.clone(), &queue, &reader);
+            let carried = carried.clone();
+            scope.spawn(move || {
+                carried.enter(|| {
+                    let mut read = reader();
+                    loop {
+                        let job = queue
+                            .lock()
+                            .map_err(drop)
+                            .and_then(|queue| queue.recv().map_err(drop));
+                        let Ok((index, path)) = job else { break };
+                        let text = read(&path);
+                        if done.send((index, path, text)).is_err() {
+                            break;
+                        }
+                    }
+                });
             });
         }
         drop(done);

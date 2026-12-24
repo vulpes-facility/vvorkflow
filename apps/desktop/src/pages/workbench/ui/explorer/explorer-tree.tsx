@@ -3,7 +3,6 @@ import { commandKey, localKey } from '../../model/command-input'
 import {
   ChevronRight,
   Scissors,
-  File,
   Folder,
   FolderGit2,
   FolderOpen,
@@ -11,12 +10,15 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { FileTypeIcon } from '@/shared/file-icon'
 import { GitStatusMark, gitStatusLabel, gitStatusTint } from '@/shared/git'
 import { cn, useVirtualRows, type Platform } from '@/shared/lib'
 import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
+  FileMenuItem,
+  type FileLinkItem,
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from '@/shared/ui'
@@ -73,6 +75,8 @@ export interface RowActions {
   rename?: (place: RowPlace) => void
   trash?: (place: RowPlace) => void
   openInApp?: (place: RowPlace) => void
+  /** Opens a file with the app that the user picks in the chooser. */
+  openWith?: (place: RowPlace) => FileLinkItem
   reveal?: (place: RowPlace) => void
   /** Opens a worktree or a folder in the external terminal. */
   openInTerminal?: (place: RowPlace) => void
@@ -611,6 +615,9 @@ export function ExplorerTree({
               : 'Open in external terminal'}
           </ContextMenuItem>
         )}
+        {place?.kind === 'file' && actions.openWith && (
+          <FileMenuItem item={actions.openWith(place)} />
+        )}
         {canReveal && place && (
           <ContextMenuItem onClick={() => canReveal(place)}>
             {revealName(platform)}
@@ -626,11 +633,10 @@ export function ExplorerTree({
   )
 }
 
-const kindIcons: Record<TreeNode['kind'], LucideIcon> = {
+const kindIcons: Record<Exclude<TreeNode['kind'], 'file'>, LucideIcon> = {
   repository: FolderGit2,
   worktree: GitBranch,
   folder: Folder,
-  file: File,
 }
 
 interface RowProps {
@@ -652,11 +658,14 @@ function Row({
   onClick,
   onDoubleClick,
 }: RowProps) {
+  // A cut entry keeps the scissors; a file shows the icon of its type.
   const Icon = cut
     ? Scissors
-    : node.kind === 'folder' && isOpen
-      ? FolderOpen
-      : kindIcons[node.kind]
+    : node.kind === 'file'
+      ? undefined
+      : node.kind === 'folder' && isOpen
+        ? FolderOpen
+        : kindIcons[node.kind]
   const tint = node.status ? gitStatusTint[node.status] : undefined
   return (
     <div
@@ -681,14 +690,22 @@ function Row({
           isOpen && 'rotate-90',
         )}
       />
-      <Icon
-        aria-hidden
-        strokeWidth={1.75}
-        className={cn(
-          'size-icon shrink-0 text-subtle-foreground',
-          cut && 'opacity-55',
-        )}
-      />
+      {Icon ? (
+        <Icon
+          aria-hidden
+          strokeWidth={1.75}
+          className={cn(
+            'size-icon shrink-0 text-subtle-foreground',
+            cut && 'opacity-55',
+          )}
+        />
+      ) : (
+        <FileTypeIcon
+          name={node.label}
+          strokeWidth={1.75}
+          className="size-icon"
+        />
+      )}
       {/* The label keeps its full width while the row has space, and the
           path gives up its width first. A shrink of less than a pixel would
           already cut the label, so the label does not shrink at all. */}

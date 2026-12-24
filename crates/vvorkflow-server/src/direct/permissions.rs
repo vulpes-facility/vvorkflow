@@ -7,7 +7,7 @@ pub use vvorkflow_protocol::Permission;
 pub struct Permissions(pub std::collections::BTreeSet<Permission>);
 
 impl Permissions {
-    pub(super) fn check_client(&self) -> Result<(), String> {
+    pub fn check_client(&self) -> Result<(), String> {
         if !self.0.contains(&Permission::Read)
             || self.0.contains(&Permission::Mail)
             || self.0.contains(&Permission::Admin)
@@ -59,6 +59,9 @@ impl Permissions {
             | OpenFolder(_)
             | ListDirectory(_)
             | ResolveEntry(_)
+            | ResolveLoose(_)
+            | ReadCopyRange(_)
+            | LocateEntry(_)
             | ReadStatus(_)
             | GitState(_)
             | GitPatch(_)
@@ -90,6 +93,24 @@ mod tests {
         AgentLaunchPolicy, ClearMailHistory, MailAgent, ReadAgentCatalog, ReadAgentUsage,
         ReadLaunchPolicy, ReadMailHistory, WatchIde,
     };
+
+    /// A device locates a path of its terminal only with `files.read`.
+    #[test]
+    fn locating_a_terminal_path_requires_the_read_grant() {
+        let request = Request::LocateEntry(vvorkflow_protocol::LocateEntry {
+            path: "~/notes.md".into(),
+            worktrees: Vec::new(),
+        });
+        for permission in [
+            Permission::Write,
+            Permission::Terminal,
+            Permission::Mail,
+            Permission::Admin,
+        ] {
+            assert!(!Permissions([permission].into()).allows(&request));
+        }
+        assert!(Permissions([Permission::Read].into()).allows(&request));
+    }
 
     #[test]
     fn account_usage_requires_the_terminal_grant() {

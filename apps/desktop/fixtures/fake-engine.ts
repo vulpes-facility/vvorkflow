@@ -65,6 +65,8 @@ export class FakeEngine {
   readonly titles = new Map<string, string>()
   /** Each window that got the focus because it owns a workspace. */
   readonly focused: string[] = []
+  savedReads = 0
+  switched?: Record<string, unknown>
   /** The paths that the next dialogs of the app pick, in order. */
   readonly picks: string[] = []
   /** The promise that the answer of each method waits for, when the test sets one. */
@@ -264,7 +266,11 @@ export class FakeEngine {
           args.key as string | null,
           args.continues as string[],
         )
+      case 'switch_workspace':
+        this.switched = args
+        return false
       case 'list_workspaces':
+        if (args.includeSaved) this.savedReads++
         return [
           {
             engine: null,
@@ -291,6 +297,25 @@ export class FakeEngine {
               }
             }),
           },
+          ...(args.includeSaved
+            ? [
+                {
+                  engine: 'build',
+                  current: false,
+                  error: null,
+                  workspaces: [
+                    {
+                      key: '/srv/ci/runner',
+                      name: 'runner',
+                      file: null,
+                      drafts: 0,
+                      terminals: 0,
+                      window: null,
+                    },
+                  ],
+                },
+              ]
+            : []),
         ]
       case 'focus_workspace': {
         const owner = [...this.owners].find(
@@ -310,7 +335,12 @@ export class FakeEngine {
           externalTerminal: null,
         }
       case 'list_engines':
-        return { engines: [], current: null }
+        return {
+          engines: [
+            { id: 'build', name: 'Build box', address: '127.0.0.1:7878' },
+          ],
+          current: null,
+        }
       case 'external_terminals':
         return []
       case 'plugin:dialog|open':

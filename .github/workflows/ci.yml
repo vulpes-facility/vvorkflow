@@ -27,6 +27,7 @@ jobs:
       mode: ${{ steps.select.outputs.mode }}
       specs: ${{ steps.select.outputs.specs }}
       android: ${{ steps.select.outputs.android }}
+      engine: ${{ steps.select.outputs.engine }}
     runs-on: ubuntu-24.04
     steps:
       - name: Keep feature work on develop
@@ -64,12 +65,32 @@ jobs:
         if: steps.select.outputs.mode == 'full'
         run: echo "Full verification selected."
 
+  engine:
+    needs: plan
+    if: needs.plan.outputs.engine == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Exercise the release label without a release or signing key
+        run: echo "VVORKFLOW_RELEASE_TAG=v$(jq -er .version apps/desktop/src-tauri/tauri.conf.json)" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/engine
+      - run: python3 -B -m unittest discover -s .github/scripts -p 'test_engine_packages.py'
+
   checks:
     needs: plan
     if: contains(fromJSON('["full","changed","native"]'), needs.plan.outputs.mode)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
@@ -126,6 +147,39 @@ jobs:
               -- --exact --nocapture
           '
 
+  # The third-party notices of each product and target, and the license gate
+  # that refuses a crate outside third-party/about.toml
+  # (docs/conventions/release.md, "Third-party notices").
+  notices:
+    needs: plan
+    if: contains(fromJSON('["full","changed","native"]'), needs.plan.outputs.mode)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Install the Rust toolchain of rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - run: pnpm install --frozen-lockfile
+      - run: node third-party/notices.mjs install
+
+      # Each web build writes the notices of its packages, and fails on a
+      # license outside the list.
+      - name: Build the web bundles of the desktop app and of Android
+        working-directory: apps/desktop
+        run: |
+          pnpm exec vite build
+          pnpm exec vite build --mode android --outDir dist-android
+
+      - run: node third-party/notices.mjs check
+
   # A video of more than one part of 1 MiB, for the media tests of the real
   # app on each system.
   video:
@@ -157,6 +211,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
@@ -213,6 +269,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
@@ -264,6 +322,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
@@ -357,6 +417,8 @@ jobs:
       SERIAL: emulator-5554
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
@@ -369,6 +431,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - run: pnpm install --frozen-lockfile
+      - run: node third-party/notices.mjs install
 
       # tauri-build reads the web build of the Android configuration.
       - run: pnpm --filter @vvorkflow/desktop build:android
@@ -382,9 +445,36 @@ jobs:
           cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml \
             --target aarch64-linux-android --lib --locked -- -D warnings
 
-      # Tauri takes `--ci` from CI=true, which the runner sets.
+      # Tauri takes `--ci` from CI=true, which the runner sets. Gradle checks
+      # the licenses of the Android libraries, and the APK carries the
+      # notices of the web packages, the crates and the libraries.
       - name: Build the debug APK for ARM64 devices
+        env:
+          VVORKFLOW_NOTICES: required
         run: pnpm --filter @vvorkflow/desktop android:debug
+
+      - name: Check the third-party notices in the APK
+        run: |
+          android=apps/desktop/src-tauri/gen/android/app/build
+          unzip -p "$android/outputs/apk/universal/debug/app-universal-debug.apk" \
+            assets/third-party-notices.txt > "$RUNNER_TEMP/notices.txt"
+          for entry in 'react 19' '- tauri ' 'androidx.webkit:webkit 1.14.0' \
+            'com.google.android.material:material 1.12.0' \
+            'com.fasterxml.jackson.core:jackson-databind ' 'org.jetbrains.kotlin:kotlin-stdlib ' \
+            'META-INF/NOTICE'; do
+            grep -Fq -- "$entry" "$RUNNER_TEMP/notices.txt" || {
+              echo "::error::The notices of the APK have no $entry"
+              exit 1
+            }
+          done
+          # Each external library of the runtime classpath has its entry.
+          while IFS=$'\t' read -r library _; do
+            grep -Fxq -- "${library%:*} ${library##*:}" "$RUNNER_TEMP/notices.txt" || {
+              echo "::error::The notices of the APK have no $library"
+              exit 1
+            }
+          done < "$android/intermediates/third-party-notices/UniversalDebug.txt"
+          echo "$(wc -l < "$android/intermediates/third-party-notices/UniversalDebug.txt") libraries"
 
       - name: Build the debug APK for the x86_64 emulator
         run: pnpm --filter @vvorkflow/desktop exec tauri android build --debug --target x86_64 --apk
@@ -467,6 +557,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 

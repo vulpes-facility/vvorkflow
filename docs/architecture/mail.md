@@ -276,7 +276,7 @@ An ordinary question in the final text of a turn has no distinct hook in any of 
 
 ## Event subscriptions
 
-1. `event list` reports the active topics of a registered run.\
+1. `event list` reports the active topics of a registered run, and the scopes of each topic that has them (rule 4).\
    Each run starts with `dm.received` and `room.message`.\
    `event sub <topic>` and `event unsub <topic>` can also expand `dm.*`, `room.*` and `agent.*` into individual topics.\
    Changes apply to future arrivals. Unsubscribing MUST NOT prevent message delivery.\
@@ -286,10 +286,35 @@ An ordinary question in the final text of a turn has no distinct hook in any of 
    The notice MUST NOT include any sender, room or agent data. Muted mail MUST NOT hold a batch open.
 3. `room.join` and `room.leave` indicate changes in the visible membership of joined rooms.\
    `room.describe` indicates a description change. The editor does not receive a notice for its own change.\
-   `agent.online` and `agent.offline` indicate changes in visible agent IDs, including connections and disconnections.\
+   `agent.online` reports an agent ID that becomes present, and `agent.offline` an agent ID that stops being present, including connections and disconnections ([Pager between engines](#pager-between-engines), rule 4).\
+   A subscriber gets `agent.online` only for an agent that it did not see at its previous check, and `agent.offline` only for an agent that it saw.\
+   A join or a leave of a room is not an `agent.*` change.\
    Read changes with `vv inbox`. Acknowledge them with `vv ack <id>`.\
    The run keeps up to 64 pending changes separately from the message limit and drops the oldest change on overflow.\
    Changes cannot receive replies.
+4. A scope chooses the agents or the rooms whose changes a topic reports.
+   - `agent.online` and `agent.offline` take `--contacts`, `--agent <id>`, `--room <room>`, `--workspace <name>` and `--all`.\
+     `--contacts` covers the local runs of the workspace of the run, the visible agents that share a room with it, and its last 64 distinct DM partners.\
+     A received DM or a confirmed DM delivery moves the partner to the most recent position. This includes direct replies.\
+     Room messages, room replies, failed deliveries and retries of confirmed sends do not change the list.\
+     `--agent` takes a full ID, or a unique prefix of a visible agent.\
+     `--room` covers the current members of a room, and `--workspace` the agents of the workspace with the name that `vv agent list` shows.\
+     `--all` covers each visible agent.
+   - `room.join`, `room.leave` and `room.describe` take `--room`, which narrows the joined rooms that they report.
+   - `dm.received` and `room.message` take no scope.
+5. The scopes of a topic combine as a union, and `--all` covers the others.\
+   `event sub <topic>` without a scope turns the topic on with its default scope: the contacts for an agent topic, and each joined room for a room topic.\
+   `event sub` with scopes adds them, and `event unsub` with scopes removes them. A topic with no scope left turns off.\
+   `event unsub <topic>` without a scope turns the topic off with all its scopes.\
+   A group selector with scopes changes only its topics that take them.\
+   A run has at most 32 agents, rooms and workspaces in the scopes of its topics together, and a scope of a group counts once for each of its topics.\
+   The engine matches an agent that comes by its state after it came, and an agent that goes by its last state before it went.\
+   So an agent that joins the room of a scope while it is visible gives no `agent.online`, and can give an `agent.offline` later.
+6. The scopes belong to the subscriptions of the run: they end with the run, and a managed handover keeps them.\
+   A subscription with scopes is a new request, which an earlier engine refuses.\
+   The CLI MUST NOT send it again without its scopes, because that covers more agents.\
+   The subscription without scopes keeps its request, and gets the default scope.\
+   An agent topic of an earlier engine, which had no scopes, keeps each visible agent after a handover.
 
 ## Direct messages and inboxes
 
@@ -434,12 +459,25 @@ The history survives a restart, a handover, an update and a reboot within a day.
    The connection carries mail in both directions and cannot issue app or terminal commands.
 4. Registration, exit and room events update the roster.\
    The receiver MUST wait for all parts of a large roster before it replaces the previous roster.\
+   When a route ends or a new link replaces it, its runs MUST leave the agent list and the delivery routes immediately.\
+   Only for agent notices, the engine keeps these runs present for up to 60 seconds.\
+   The first complete roster from the same address ends the wait.\
+   A run that remains present gives no notice. A missing run gives one `agent.offline` notice.\
+   For an incoming link without a return address, the receiver uses the engine ID to match the roster.\
+   After a restart, the remote engine has a new ID.\
+   Only a matching run ID can then end the wait early.\
+   For each missing run, the wait ends 60 seconds after the original loss of the link.\
+   When the timer ends the wait, the receiver gives the offline notice without sending a packet.\
+   A local run that ends or a run that leaves a live roster gives its notice immediately.\
+   A managed handover keeps the run IDs and the presence of the peers.\
    A new registration, a listener, a list request or a change to the saved engines can retry a failed connection.\
    The engine MUST NOT send periodic traffic on an idle connection.\
    Each live connection checks local interface addresses and wall time every five seconds without contacting its peer.\
    An address change or a gap above eight seconds closes a potentially stale connection.\
    If a saved destination has no route and a local run is active, retry after 250 milliseconds.\
    Double the delay after each failure up to 60 seconds. A complete roster resets the delay.\
+   While runs of a lost route to that destination stay present for notices, the wait after a failed attempt is at most 10 seconds, so a link that comes back within the 60 seconds gives no notice.\
+   The cap applies to the wait, not to the time between the starts of two attempts, because an attempt can take up to 10 seconds before it fails.\
    Each attempt MUST repeat the normal authentication checks.\
    A missing receipt MUST produce an error with the retry key. The engine MUST NOT replay the message on reconnect.\
    When the last local run ends, the outgoing connection closes.\

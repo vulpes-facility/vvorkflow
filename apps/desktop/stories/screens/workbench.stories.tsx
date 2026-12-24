@@ -8,6 +8,7 @@ import {
 } from 'react'
 import { fn } from 'storybook/test'
 import { WorkbenchPage, type WorkspaceTabs } from '../../src/pages/workbench'
+import { CloseDialog } from '../../src/pages/workbench/ui/editor-area/close-dialog'
 import { MacTrafficLights } from '../../fixtures/mac-traffic-lights'
 import {
   expandedPaths,
@@ -18,14 +19,21 @@ import {
 } from '../../fixtures/repositories'
 import { fileRepositories, sampleFiles } from '../../fixtures/files'
 import {
+  fileTypeExpandedPaths,
+  fileTypeRepositories,
+  fileTypeTabs,
+} from '../../fixtures/file-types'
+import {
   incomingDevices,
   sampleEngines,
   sampleEngineList,
 } from '../../fixtures/engines'
+import { sampleSharing } from '../../fixtures/access'
 import { sampleAgentActions } from '../../fixtures/agent-actions'
 import { sampleUsage } from '../../fixtures/agent-usage'
 import { launchesOn, sampleLaunches } from '../../fixtures/agent-launches'
 import { sampleAbout } from '../../fixtures/about'
+import { noNotices, sampleNotices } from '../../fixtures/third-party-notices'
 import { sampleMail } from '../../fixtures/mail'
 import { sampleGit } from '../../fixtures/git'
 import { sampleSettings } from '../../fixtures/settings'
@@ -47,6 +55,9 @@ import {
   twentyTerminals,
 } from '../../fixtures/terminals'
 import {
+  closeFile,
+  closeFiles,
+  closeTerminal,
   createProject,
   projects,
   refuseProject,
@@ -80,6 +91,7 @@ import {
 declare global {
   interface Window {
     externalEntries?: string[][]
+    handlerRequests?: number
   }
 }
 
@@ -113,12 +125,26 @@ const meta = {
     onNewTerminalWith: startProfile,
     externalTerminals,
     onOpenExternalTerminal: openInTerminal,
-    onOpenExternalEntry: (worktree, path, action) => {
+    externalEntryApps: () => {
+      window.handlerRequests = (window.handlerRequests ?? 0) + 1
+      return Promise.resolve([
+        { name: 'Notes', app: 'file:///Applications/Notes.app/' },
+        { name: 'TextEdit', app: 'file:///System/Applications/TextEdit.app/' },
+      ])
+    },
+    onOpenExternalEntry: (target, action) => {
+      // A loose file outside the worktrees comes with its token.
+      const [worktree, path] =
+        'token' in target ? ['', target.token] : [target.worktree, target.path]
       if (path.endsWith('/old-shell.tsx'))
         return Promise.reject(new Error('old-shell.tsx does not exist.'))
       window.externalEntries = [
         ...(window.externalEntries ?? []),
-        [worktree, path, action],
+        [
+          worktree,
+          path,
+          typeof action === 'string' ? action : action.openWithApp.app,
+        ],
       ]
       return Promise.resolve()
     },
@@ -162,7 +188,8 @@ export const About: Story = {
     platform: 'windows',
     windowControls,
     about: sampleAbout,
-    engineVersion: '0.16.0',
+    notices: sampleNotices,
+    engineVersion: '0.17.0-dev.10+123abcd',
     engineProtocol: 15,
   },
 }
@@ -171,6 +198,48 @@ export const AboutLight: Story = {
   globals: { colorScheme: 'light' },
 }
 export const AboutReflow320: Story = { ...AboutLight }
+/** Third-party licenses, which About opens over itself. */
+export const ThirdPartyLicenses: Story = { ...About }
+export const ThirdPartyLicensesLight: Story = { ...AboutLight }
+export const ThirdPartyLicensesReflow320: Story = { ...AboutLight }
+/** A development build has no notices, and says so. */
+export const ThirdPartyLicensesDevBuild: Story = {
+  args: { ...About.args, notices: noNotices },
+}
+
+function closeStory(request: typeof closeTerminal | typeof closeFile): Story {
+  return {
+    render: (args) => (
+      <>
+        <SampleWorkbench {...args} />
+        <CloseDialog request={request} onDone={fn()} />
+      </>
+    ),
+  }
+}
+
+/** Initial focus on Cancel must keep the start of each long question visible. */
+export const CloseTerminal = closeStory(closeTerminal)
+export const CloseTerminalLight: Story = {
+  ...CloseTerminal,
+  globals: { colorScheme: 'light' },
+}
+export const CloseTerminalReflow320: Story = { ...CloseTerminal }
+export const CloseTerminalLightReflow320: Story = { ...CloseTerminalLight }
+export const CloseFile = closeStory(closeFile)
+export const CloseFileLight: Story = {
+  ...CloseFile,
+  globals: { colorScheme: 'light' },
+}
+export const CloseFileReflow320: Story = { ...CloseFile }
+export const CloseFileLightReflow320: Story = { ...CloseFileLight }
+export const CloseFiles = closeStory(closeFiles)
+export const CloseFilesLight: Story = {
+  ...CloseFiles,
+  globals: { colorScheme: 'light' },
+}
+export const CloseFilesReflow320: Story = { ...CloseFiles }
+export const CloseFilesLightReflow320: Story = { ...CloseFilesLight }
 
 /** The first start: an empty projects root, and no status. */
 export const FirstRun: Story = {
@@ -252,7 +321,6 @@ export const Engines: Story = {
         engines={engines}
         settings={settings}
         onOpenSettings={undefined}
-        engineVersion="0.8.0"
       />
     )
   },
@@ -262,6 +330,36 @@ export const Engines: Story = {
 export const EnginesLight: Story = {
   render: Engines.render,
   globals: { colorScheme: 'light' },
+}
+
+/**
+ * Engine settings with the shared workspaces of the local engine: shared,
+ * hidden and not shared ones, each with the action that changes it.
+ */
+export const EnginesSharing: Story = {
+  ...Engines,
+  args: { engines: { ...sampleEngines(), sharing: sampleSharing() } },
+}
+export const EnginesSharingLight: Story = {
+  ...EnginesSharing,
+  globals: { colorScheme: 'light' },
+}
+export const EnginesSharingReflow320: Story = { ...EnginesSharing }
+
+/**
+ * A list of hidden workspaces that cannot be read: each workspace is
+ * hidden, and the owner can reset the list.
+ */
+export const EnginesSharingProblem: Story = {
+  ...Engines,
+  args: {
+    engines: {
+      ...sampleEngines(),
+      sharing: sampleSharing(
+        'The list of the hidden workspaces cannot be read, so each workspace is hidden. Reset the list to show them again.',
+      ),
+    },
+  },
 }
 
 /** The screen tests open each dialog from Engine settings. The engine to
@@ -346,6 +444,19 @@ export const Explorer: Story = { args: { repositories, expandedPaths } }
 
 /** A file ready to move. The screen check cuts it in the tree. */
 export const ExplorerCut: Story = { ...Explorer }
+
+export const OpenWithApps: Story = { ...Explorer }
+export const OpenWithWindows: Story = {
+  args: { ...Explorer.args, platform: 'windows', windowControls },
+}
+export const OpenWithUnavailable: Story = {
+  args: {
+    ...Explorer.args,
+    platform: 'linux',
+    windowControls,
+    externalEntryApps: () => Promise.reject(new Error('No portal.')),
+  },
+}
 
 /** A folder of 2,000 files, closed: the Explorer renders only the rows near its scroll area. */
 export const LargeFolder: Story = {
@@ -1078,6 +1189,11 @@ export const TerminalLinks: Story = {
   },
 }
 
+export const TerminalLinkMenu: Story = {
+  ...TerminalLinks,
+  args: { ...TerminalLinks.args, platform: 'linux', windowControls },
+}
+
 /**
  * A terminal after a long test run, whose find bar opens on Command+F on
  * macOS and on Ctrl+Shift+F on Windows and Linux.
@@ -1202,9 +1318,8 @@ const workspaceSwitch = workspaceListStore()
 
 /**
  * The Workspaces view, which the screen capture opens: the recent
- * workspaces of the local engine and of two remote engines that the windows
- * use, with their terminals, their unsaved edits and their windows. The
- * second remote engine does not answer.
+ * workspaces of the local engine and three saved remote engines without
+ * windows. One lists a workspace, one is offline and one refuses access.
  */
 export const WorkspaceSwitch: Story = {
   beforeEach: () => workspaceSwitch.reset(),
@@ -1359,6 +1474,27 @@ export const ManyTabsLight: Story = {
 
 /** The same tabs at 320 px. */
 export const ManyTabsReflow320: Story = { ...ManyTabs }
+
+/**
+ * The icons of many file types: a language or a tool icon, or else the icon
+ * of a category, in the Explorer and in the tabs. A git status still colors
+ * only the name.
+ */
+export const FileIcons: Story = {
+  args: {
+    repositories: fileTypeRepositories,
+    expandedPaths: fileTypeExpandedPaths,
+    terminals: [],
+    onOpenSettings: undefined,
+  },
+  render: (args) => <TabsWorkbench {...args} tabs={fileTypeTabs} />,
+}
+
+/** The same icons in the light theme. */
+export const FileIconsLight: Story = {
+  ...FileIcons,
+  globals: { colorScheme: 'light' },
+}
 
 /**
  * Pinned tabs at the start of the tab strip, with their pins, and three

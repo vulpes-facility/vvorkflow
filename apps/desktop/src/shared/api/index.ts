@@ -26,6 +26,7 @@ export {
   checkUpdate,
   aboutApp,
   type AppAbout,
+  thirdPartyNotices,
   createDirectory,
   createProject,
   createSession,
@@ -37,6 +38,7 @@ export {
   installUpdate,
   killSession,
   listDirectory,
+  locateEntry,
   listEngines,
   listProjects,
   listExternalTerminals,
@@ -69,6 +71,12 @@ export {
   mediaUrl,
   openFolder,
   openExternalEntry,
+  remoteFileClass,
+  externalEntryApps,
+  type ExternalEntryApps,
+  type ExternalAction,
+  type ExternalTarget,
+  type RemoteFileClass,
   openExternalTerminal,
   openLink,
   openStream,
@@ -101,6 +109,7 @@ export {
   type AppSettings,
   type ChangedPath,
   type DirectoryEntry,
+  type Location,
   type EngineErrorCode,
   type EngineEvent,
   type EngineList,
@@ -151,11 +160,16 @@ export { IdeWatch, type IdeEvent, type IdeOpen } from './ide'
 export { WorktreeWatch, type WatchRequests } from './worktrees'
 export {
   deviceAccess,
+  localSharing,
   type Permission,
   type DeviceAccess,
   type AccessState,
   type PairTarget,
   type PairPrompt,
+  type LocalSharing,
+  type ShareStatus,
+  type SharingAction,
+  type SharingState,
 } from './access'
 export { agentHome } from './agent-home'
 export {

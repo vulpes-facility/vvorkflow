@@ -1,6 +1,7 @@
 //! Native daemon startup and connection lifetimes.
 use super::*;
 use crate::connection::Origin;
+use crate::endpoint::HeldLock;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -100,13 +101,63 @@ pub async fn serve_configured(
     engine: Arc<Engine>,
     limits: Limits,
     remote: Option<RemoteListener>,
-    mut direct: Option<DirectListener>,
+    direct: Option<DirectListener>,
     settings: Option<std::path::PathBuf>,
 ) -> Result<(), String> {
     endpoint.prepare()?;
     // The lock stays held until this function returns, after the listener
     // removes the socket.
     let _lock = take_lock(endpoint).await?;
+    run_host(endpoint, engine, limits, remote, direct, settings, false).await
+}
+
+/// A service holds the endpoint lock through local shutdown. Dropping the
+/// host future closes the listeners and the pending pairing even during a
+/// handover or a request to the access manager.
+#[cfg(target_os = "linux")]
+pub async fn serve_service(
+    endpoint: &Endpoint,
+    engine: Arc<Engine>,
+    limits: Limits,
+    settings: PathBuf,
+) -> Result<(), String> {
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut term = signal(SignalKind::terminate()).map_err(|e| e.to_string())?;
+    endpoint.prepare()?;
+    let _lock = take_lock(endpoint).await?;
+    let sessions = Arc::clone(engine.sessions());
+    let deadline = tokio::select! {
+        biased;
+        _ = term.recv() => std::time::Instant::now() + vvorkflow_engine::session::KILL_TIME,
+        result = run_host(endpoint, engine, limits, None, None, Some(settings), true) => return result,
+    };
+    // Connection workers can still occupy the entire blocking pool.
+    let (done, ended) = tokio::sync::oneshot::channel();
+    std::thread::Builder::new()
+        .name("end-sessions".into())
+        .spawn(move || {
+            sessions.end_all_until(deadline);
+            let _ = done.send(());
+        })
+        .map_err(|e| e.to_string())?;
+    ended.await.map_err(|e| e.to_string())
+}
+
+/// The service launcher distinguishes an occupied endpoint from a crash.
+#[cfg(target_os = "linux")]
+pub fn endpoint_busy(message: &str) -> bool {
+    message.starts_with(crate::endpoint::BUSY)
+}
+
+async fn run_host(
+    endpoint: &Endpoint,
+    engine: Arc<Engine>,
+    limits: Limits,
+    remote: Option<RemoteListener>,
+    mut direct: Option<DirectListener>,
+    settings: Option<PathBuf>,
+    keep_running: bool,
+) -> Result<(), String> {
     // The status file goes before the lock, when this function returns. A
     // status that a crashed engine left goes at once.
     let mut status = crate::local_engines::StatusFile::new(endpoint).map_err(|error| {
@@ -142,6 +193,9 @@ pub async fn serve_configured(
         &mut direct,
     )
     .await?;
+    // An earlier engine served until this one took over, and may have
+    // changed what this computer shares since this engine read it.
+    refresh_sharing(&engine).await;
     if !manager.secondary() {
         let key = manager.profile.as_ref().map(|p| p.key.as_str());
         if manager.cold
@@ -192,6 +246,26 @@ pub async fn serve_configured(
             wake.notify_one();
         }));
     }
+    // A contraction of what the engine shares ends each remote connection.
+    let contracted = Arc::new(watch::channel(0_u64).0);
+    {
+        let contracted = Arc::clone(&contracted);
+        engine.on_sharing_contracted(move || contracted.send_modify(|count| *count += 1));
+    }
+    // A check that finds a shared entry that changed makes the policy again
+    // at once, on a blocking thread: the check may hold the lock of it.
+    {
+        let weak = Arc::downgrade(&engine);
+        let runtime = tokio::runtime::Handle::current();
+        engine.on_sharing_stale(move || {
+            if let Some(engine) = weak.upgrade() {
+                runtime.spawn_blocking(move || engine.refresh_sharing());
+            }
+        });
+    }
+    // A hide on the primary engine reaches the connections that this
+    // engine keeps after a handover.
+    let _hidden = crate::hidden::watch(&engine);
     // The private files of the agent tools are beside `listener.json`, so an
     // isolated endpoint keeps its own copy.
     let beside = |name: &str| settings.as_ref().map(|path| path.with_file_name(name));
@@ -218,6 +292,8 @@ pub async fn serve_configured(
                 .with_history(endpoint),
         ),
         engine,
+        contracted,
+        remotes: Arc::default(),
         workers: Arc::new(Semaphore::new(limits.workers)),
         places: connection::Places::new(&limits),
         hello: limits.hello,
@@ -234,6 +310,9 @@ pub async fn serve_configured(
     };
     let mut starting_session = false;
     let mut retire_at = None;
+    // Keep the same local deadline across unrelated work on the listener.
+    let presence = shared.mail.expire_presence();
+    tokio::pin!(presence);
     loop {
         status.update(crate::EngineStatus {
             version: crate::ENGINE_VERSION.to_owned(),
@@ -242,7 +321,7 @@ pub async fn serve_configured(
         });
         let alone = *count.borrow_and_update() == 0;
         let draining = manager.secondary() && !manager.pending();
-        let idle = (alone || draining)
+        let idle = (draining || (alone && !keep_running))
             && remote.is_none()
             && direct.is_none()
             && !manager.pending()
@@ -265,6 +344,7 @@ pub async fn serve_configured(
             () = manager.retry_due(), if listener.is_some() => {
                 let work = manager.restore(&mut direct);
                 accepting(work, &mut listener, &remote, &clients, &shared).await;
+                refresh_sharing(&shared.engine).await;
                 manager.sync(&direct, &shared.mail);
             }
             Some(cmd) = commands.recv(), if listener.is_some() => {
@@ -292,6 +372,7 @@ pub async fn serve_configured(
             }
             () = stop.done.notified() => return Ok(()),
             () = sessions_changed.notified() => starting_session = false,
+            () = &mut presence => presence.set(shared.mail.expire_presence()),
             () = idle_delay(settings.as_deref(), can_stop_now, delay), if idle => {
                 // Reserve the gate against a session starting on a worker
                 // after its client disconnected.
@@ -307,17 +388,26 @@ pub async fn serve_configured(
     }
 }
 
+/// Makes the sharing policy of the engine again from the files of the
+/// state, on a blocking thread.
+async fn refresh_sharing(engine: &Arc<Engine>) {
+    let engine = Arc::clone(engine);
+    let _ = tokio::task::spawn_blocking(move || engine.refresh_sharing()).await;
+}
+
 /// Takes the lock of the endpoint, as [`Endpoint::lock`] does. A reader
 /// that probes the lock ([`Endpoint::is_running`]) holds it for a moment, so
 /// a busy lock gets a few short waits before the engine gives up.
-async fn take_lock(endpoint: &Endpoint) -> Result<std::fs::File, String> {
+/// The lock unlocks when the host stops, also while a child between fork
+/// and exec still has a copy of its descriptor ([`HeldLock`]).
+async fn take_lock(endpoint: &Endpoint) -> Result<HeldLock, String> {
     for _ in 0..4 {
         if let Some(lock) = endpoint.try_take()? {
-            return Ok(lock);
+            return Ok(HeldLock::new(lock));
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    endpoint.lock()
+    endpoint.lock().map(HeldLock::new)
 }
 
 /// Read the latest saved choice only on transition to idle. A new
@@ -563,9 +653,23 @@ fn workspace_cli(endpoint: &Endpoint) -> std::io::Result<Option<tempfile::TempDi
 
 #[cfg(all(test, unix))]
 mod tests {
-    use super::publish_mail_cli;
+    use super::{Endpoint, publish_mail_cli, take_lock};
     use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
+
+    #[tokio::test]
+    async fn an_inherited_descriptor_does_not_keep_the_endpoint_locked() {
+        let base = tempfile::tempdir().unwrap();
+        let endpoint = Endpoint::in_folder(base.path().canonicalize().unwrap().join("run"));
+        endpoint.prepare().unwrap();
+        let lock = take_lock(&endpoint).await.unwrap();
+        let inherited = lock.file().try_clone().unwrap();
+        assert!(endpoint.is_running().unwrap());
+        drop(lock);
+        assert!(!endpoint.is_running().unwrap());
+        let _next = endpoint.lock().unwrap();
+        drop(inherited);
+    }
 
     fn mode(path: &Path) -> u32 {
         std::fs::symlink_metadata(path)

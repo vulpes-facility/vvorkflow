@@ -81,7 +81,7 @@ impl WorkspaceWatch {
         remote: bool,
         changed: impl Fn() + Send + 'static,
     ) -> Result<Workspace, EngineError> {
-        let _changes = engine.changes();
+        let _changes = engine.changes()?;
         // Check the whole remote path before the engine reads anything for it.
         if remote {
             engine.check_remote_workspace(&request.path)?;
@@ -92,12 +92,13 @@ impl WorkspaceWatch {
             if !path.is_dir() && request.path.ends_with(WORKSPACE_EXTENSION) {
                 let parent = resolved(path.parent().unwrap_or(&path), &request.path)?;
                 let name = path.file_name().unwrap_or_default().to_owned();
-                if remote {
-                    let target = name
+                if remote
+                    && !name
                         .to_str()
                         .and_then(|name| parent.child(name))
-                        .ok_or_else(|| crate::not_shared(&request.path))?;
-                    engine.remote_project(&target, &request.path)?;
+                        .is_some_and(|target| engine.shows_workspace(&target))
+                {
+                    return Err(crate::not_shared(&request.path));
                 }
                 let failed = |e: notify::Error| {
                     error(
@@ -154,10 +155,140 @@ impl Engine {
         request: OpenWorkspace,
         peer: Option<&[u8; 32]>,
     ) -> Result<Workspace, EngineError> {
+        // The owner shares what this open shows (`sharing.rs`).
+        if peer.is_none() && request.approve == Some(true) {
+            return self.open_and_share(&request);
+        }
         let workspace = self.workspace_definition(&request, peer.is_some())?;
         let state = self.read_state(&workspace.key, peer);
-        self.remember(&workspace)?;
+        let held = self.changes()?;
+        self.remember(held, &workspace, None)?;
         Ok(Workspace { state, ..workspace })
+    }
+
+    /// Opens a workspace that the owner shares with this open: the read of
+    /// its definition, its approval and its place in the recent workspaces
+    /// happen under one hold of the lock of the changes, and the approval
+    /// takes the identity of the file that this read read.
+    fn open_and_share(&self, request: &OpenWorkspace) -> Result<Workspace, EngineError> {
+        let held = self.changes()?;
+        let (key, read, workspace) = self.read_to_share(&request.path)?;
+        let state = self.read_state(&workspace.key, None);
+        self.remember(held, &workspace, Some((&key, read)))?;
+        Ok(Workspace { state, ..workspace })
+    }
+
+    /// Reads the workspace `path` for an approval, with the lock of the
+    /// changes held: its key, the identity of its file or folder that this
+    /// read read, and its definition. A file that changes during the read
+    /// gives `conflict`.
+    fn read_to_share(&self, path: &str) -> Result<(RealPath, String, Workspace), EngineError> {
+        let key = resolved(&absolute(path)?, path)?;
+        let before = crate::sharing::identity(&key);
+        let request = OpenWorkspace {
+            approve: None,
+            watch: None,
+            path: path.to_owned(),
+        };
+        let workspace = self.workspace_definition(&request, false)?;
+        match before {
+            Some(identity) if crate::sharing::identity(&key).as_ref() == Some(&identity) => {
+                Ok((key, identity, workspace))
+            }
+            _ => Err(error(
+                ErrorCode::Conflict,
+                "The workspace changed while it opened. Open it again.".to_owned(),
+            )),
+        }
+    }
+
+    /// Shares the recent workspace `key` with the other devices, as the owner
+    /// asked on this computer, with the projects that it shows now
+    /// (`sharing.rs`). It stays where it is in the recent workspaces.
+    ///
+    /// Refuses a workspace that is not recent (`notFound`), and a workspace
+    /// that changes during the read (`conflict`).
+    pub fn share_recent(&self, key: &str) -> Result<(), EngineError> {
+        let held = self.changes()?;
+        if !self
+            .recent()
+            .workspaces
+            .iter()
+            .any(|entry| entry.key == key)
+        {
+            return Err(error(
+                ErrorCode::NotFound,
+                format!("{key} is not a recent workspace."),
+            ));
+        }
+        let (real, read, workspace) = self.read_to_share(key)?;
+        self.share_read(&held, &real, read, &workspace, &[])?;
+        self.publish_sharing(held);
+        Ok(())
+    }
+
+    /// The recent workspaces with what the other devices see of each one,
+    /// and the problem of the list of the hidden workspaces, for the owner
+    /// (`sharing.rs`).
+    pub fn sharing_list(&self) -> crate::sharing::SharingList {
+        let hidden = self.hidden_now();
+        let policy = self.sharing_policy();
+        let workspaces = self
+            .recent()
+            .workspaces
+            .into_iter()
+            .map(|entry| {
+                let status = self.sharing_status(&entry.key, &hidden, &policy);
+                crate::sharing::SharingEntry {
+                    key: entry.key,
+                    name: entry.name,
+                    file: entry.file,
+                    status,
+                }
+            })
+            .collect();
+        crate::sharing::SharingList {
+            problem: hidden.err(),
+            workspaces,
+        }
+    }
+
+    /// What the other devices see of the workspace `key`: hidden, shared, or
+    /// not shared yet. A workspace in the projects root is shared when it
+    /// lists no project outside the root, or when its approval holds.
+    fn sharing_status(
+        &self,
+        key: &str,
+        hidden: &Result<std::collections::BTreeSet<String>, String>,
+        policy: &crate::sharing::Policy,
+    ) -> crate::sharing::SharingStatus {
+        use crate::sharing::SharingStatus;
+        if policy.hides(Path::new(key))
+            || hidden
+                .as_ref()
+                .map_or(true, |keys| crate::sharing::holds_key(keys, Path::new(key)))
+        {
+            return SharingStatus::Hidden;
+        }
+        if policy.approves(key) {
+            return SharingStatus::Shared;
+        }
+        let in_root = RealPath::issued(key).is_some_and(|real| self.in_projects_root(&real));
+        let request = OpenWorkspace {
+            approve: None,
+            watch: None,
+            path: key.to_owned(),
+        };
+        let inside = |workspace: Workspace| {
+            workspace.projects.iter().all(|project| {
+                RealPath::issued(project).is_some_and(|real| self.in_projects_root(&real))
+            })
+        };
+        if in_root && self.workspace_definition(&request, false).is_ok_and(inside) {
+            SharingStatus::Shared
+        } else {
+            SharingStatus::NotShared
+        }
     }
 
     fn workspace_definition(
@@ -166,16 +297,22 @@ impl Engine {
         remote: bool,
     ) -> Result<Workspace, EngineError> {
         let path = absolute(&request.path)?;
+        // The text first: the engine looks up no path out of the reach.
+        if remote && !self.lexically_named(&path) {
+            return Err(crate::not_shared(&request.path));
+        }
         let canonical = resolved(&path, &request.path)?;
-        if remote {
-            self.remote_project(&canonical, &request.path)?;
+        if remote && !self.shows_workspace(&canonical) {
+            return Err(crate::not_shared(&request.path));
         }
         let key = canonical.as_str().to_owned();
         let name = canonical
             .as_path()
             .file_name()
             .map_or_else(|| key.clone(), |name| name.to_string_lossy().into_owned());
+        let mut dropped = false;
         let mut workspace = if canonical.as_path().is_dir() {
+            crate::sharing::check_folder(canonical.as_path(), &request.path)?;
             Workspace {
                 key: key.clone(),
                 name,
@@ -197,6 +334,14 @@ impl Engine {
             let projects = file
                 .projects
                 .iter()
+                // A remote request looks up only a project whose text is in
+                // its reach.
+                .filter(|project| {
+                    let reached =
+                        !remote || self.lexically_reached(&entry_join(folder, &project.path));
+                    dropped |= !reached;
+                    reached
+                })
                 .map(|project| project_text(entry_path(folder, &project.path)))
                 .collect();
             Workspace {
@@ -215,7 +360,7 @@ impl Engine {
                 .projects
                 .retain(|path| self.check_remote_project(path).is_ok());
             // A partial list cannot be used to overwrite the full file.
-            if workspace.projects.len() != count {
+            if dropped || workspace.projects.len() != count {
                 workspace.version = None;
             }
         }
@@ -281,6 +426,10 @@ impl Engine {
                     .projects
                     .into_iter()
                     .filter_map(|entry| {
+                        let joined = entry_join(folder.as_path(), &entry.path);
+                        if peer.is_some() && !self.lexically_reached(&joined) {
+                            return None;
+                        }
                         let lost = entry_path(folder.as_path(), &entry.path).err()?;
                         Some((display(&lost), entry.path))
                     })
@@ -325,17 +474,25 @@ impl Engine {
             ));
         }
         {
-            let _changes = self.changes();
+            let changes = self.changes()?;
             if peer.is_some() {
-                self.remote_project(&file, &request.path)?;
+                self.check_remote_workspace_file(&file, &request.path)?;
                 for project in &request.projects {
                     self.check_remote_project(project)?;
                 }
             }
+            // The files that the policy came from, again before the persist.
+            let check_now = || match peer {
+                Some(_) => self.check_sharing_now(&changes, &file, &request.path),
+                None => Ok(()),
+            };
             let conflict = || {
                 error(ErrorCode::Conflict,
                 "The workspace changed. Review the current projects and settings and try again.".to_owned())
             };
+            // The volume of the folder of the file, under the lock, before
+            // the engine makes anything in it.
+            crate::sharing::check_folder(folder.as_path(), &request.path)?;
             let mut temporary = tempfile::NamedTempFile::new_in(folder.as_path())
                 .map_err(|e| io_error(e, &request.path))?;
             temporary
@@ -350,6 +507,7 @@ impl Engine {
                 }
                 let current = self.workspace_definition(
                     &OpenWorkspace {
+                        approve: None,
                         watch: None,
                         path: file.as_str().to_owned(),
                     },
@@ -358,10 +516,12 @@ impl Engine {
                 if current.version.as_ref() != Some(&expected) {
                     return Err(conflict());
                 }
+                check_now()?;
                 temporary
                     .persist(file.as_path())
                     .map_err(|e| io_error(e.error, &request.path))?;
             } else {
+                check_now()?;
                 temporary.persist_noclobber(file.as_path()).map_err(|e| {
                     if e.error.kind() == std::io::ErrorKind::AlreadyExists {
                         conflict()
@@ -375,9 +535,12 @@ impl Engine {
                 Ok(folder) => sync_folder(&folder),
                 Err(error) => refused_sync(&error),
             }
+            // A shared workspace stays shared after the engine wrote it.
+            self.rebind_shared(changes, &file, &request.projects, peer.is_some())?;
         }
         self.open_scoped_workspace(
             OpenWorkspace {
+                approve: None,
                 watch: None,
                 path: file.as_str().to_owned(),
             },
@@ -448,18 +611,25 @@ impl Engine {
         {
             return refused("A terminal of this workspace runs.");
         }
-        let mut drafts = false;
-        self.update_recent(|recent| {
-            let at = recent.iter().position(|entry| entry.key == forget.key)?;
-            drafts = recent[at].drafts.is_some_and(|count| count > 0);
-            (!drafts).then(|| {
-                recent.remove(at);
-            })
-        })?;
-        if drafts {
+        let held = self.changes()?;
+        let mut recent = self.recent();
+        let Some(at) = recent
+            .workspaces
+            .iter()
+            .position(|entry| entry.key == forget.key)
+        else {
+            return Ok(());
+        };
+        if recent.workspaces[at].drafts.is_some_and(|count| count > 0) {
             return refused("This workspace has unsaved edits.");
         }
-        Ok(())
+        recent.workspaces.remove(at);
+        // The approval goes first: a forget that stops after it leaves a
+        // recent workspace that is no longer shared, never the reverse.
+        self.store_shared(&held, None, None, &[forget.key])?;
+        let written = self.write_recent(&recent);
+        self.publish_sharing(held);
+        written
     }
 
     /// Changes the recent workspaces with `change`, and writes them when it
@@ -468,14 +638,32 @@ impl Engine {
         &self,
         change: impl FnOnce(&mut Vec<RecentWorkspace>) -> Option<()>,
     ) -> Result<(), EngineError> {
-        let _changes = self.changes();
+        let _changes = self.changes()?;
         let mut recent = self.recent();
         if change(&mut recent.workspaces).is_none() {
             return Ok(());
         }
-        let text = serde_json::to_string(&recent)
+        self.write_recent(&recent)
+    }
+
+    fn write_recent(&self, recent: &Recent) -> Result<(), EngineError> {
+        let text = serde_json::to_string(recent)
             .map_err(|failure| error(ErrorCode::InvalidArgument, failure.to_string()))?;
         self.write_in_state(RECENT, &text)
+    }
+
+    /// The keys of the recent workspaces, or an error when the file cannot
+    /// be read; a missing file has none.
+    pub(crate) fn recent_keys(&self) -> Result<std::collections::BTreeSet<String>, ()> {
+        let recent: Recent = match self.read_in_state_checked(RECENT)? {
+            Some(text) => serde_json::from_str(&text).map_err(drop)?,
+            None => Recent::default(),
+        };
+        Ok(recent
+            .workspaces
+            .into_iter()
+            .map(|entry| entry.key)
+            .collect())
     }
 
     /// The state of a workspace that the engine kept, or none.
@@ -491,37 +679,88 @@ impl Engine {
             .unwrap_or_default()
     }
 
-    /// Makes a workspace the first of the recent workspaces. It keeps the
-    /// count of the drafts of its last state.
-    fn remember(&self, workspace: &Workspace) -> Result<(), EngineError> {
-        self.update_recent(|recent| {
-            let drafts = recent
-                .iter()
-                .find(|known| known.key == workspace.key)
-                .and_then(|known| known.drafts);
-            recent.retain(|known| known.key != workspace.key);
-            recent.insert(
-                0,
-                RecentWorkspace {
-                    key: workspace.key.clone(),
-                    name: workspace.name.clone(),
-                    file: workspace.file.clone(),
-                    drafts,
-                },
-            );
-            recent.truncate(MAX_RECENT);
-            Some(())
-        })
+    /// Makes a workspace the first of the recent workspaces, under `held`,
+    /// which it releases. It keeps the count of the drafts of its last
+    /// state. A workspace that leaves the recent workspaces is no longer
+    /// shared, and `share` shares this one as the open of the owner read it.
+    /// The approvals change first: a change that stops after them leaves
+    /// recent workspaces that are not shared, never the reverse.
+    fn remember(
+        &self,
+        held: crate::sharing::Held<'_>,
+        workspace: &Workspace,
+        share: Option<(&RealPath, String)>,
+    ) -> Result<(), EngineError> {
+        let mut recent = self.recent();
+        let drafts = recent
+            .workspaces
+            .iter()
+            .find(|known| known.key == workspace.key)
+            .and_then(|known| known.drafts);
+        recent.workspaces.retain(|known| known.key != workspace.key);
+        recent.workspaces.insert(
+            0,
+            RecentWorkspace {
+                key: workspace.key.clone(),
+                name: workspace.name.clone(),
+                file: workspace.file.clone(),
+                drafts,
+            },
+        );
+        let evicted: Vec<String> = recent
+            .workspaces
+            .drain(recent.workspaces.len().min(MAX_RECENT)..)
+            .map(|known| known.key)
+            .collect();
+        let changes_sharing = share.is_some() || !evicted.is_empty();
+        match share {
+            Some((key, read)) => self.share_read(&held, key, read, workspace, &evicted)?,
+            None if !evicted.is_empty() => self.store_shared(&held, None, None, &evicted)?,
+            None => {}
+        }
+        let written = self.write_recent(&recent);
+        // The policy follows the approvals also when the recent workspaces
+        // were not written: it shares only what is in both.
+        if changes_sharing {
+            self.publish_sharing(held);
+        }
+        written
     }
 
     fn write_state(&self, file: &str, text: &str) -> Result<(), EngineError> {
-        let _changes = self.changes();
+        let _changes = self.changes()?;
         self.write_in_state(file, text)
+    }
+
+    /// Reads a file of [`STATE`] through the handle of the projects root:
+    /// none when it is missing, and an error when it is larger than the
+    /// limit or cannot be read.
+    pub(crate) fn read_in_state_checked(&self, file: &str) -> Result<Option<String>, ()> {
+        let missing = |failure: &std::io::Error| failure.kind() == std::io::ErrorKind::NotFound;
+        let state = match self.projects.dir.open_dir(STATE) {
+            Ok(state) => state,
+            Err(failure) if missing(&failure) => return Ok(None),
+            Err(_) => return Err(()),
+        };
+        let opened = match state.open(file) {
+            Ok(opened) => opened,
+            Err(failure) if missing(&failure) => return Ok(None),
+            Err(_) => return Err(()),
+        };
+        let mut text = String::new();
+        opened
+            .take(MAX_STATE + 1)
+            .read_to_string(&mut text)
+            .map_err(drop)?;
+        if text.len() as u64 > MAX_STATE {
+            return Err(());
+        }
+        Ok(Some(text))
     }
 
     /// Reads a file of [`STATE`] through the handle of the projects root, or
     /// none when it is missing, larger than the limit, or not readable.
-    fn read_in_state(&self, file: &str) -> Option<String> {
+    pub(crate) fn read_in_state(&self, file: &str) -> Option<String> {
         let state = self.projects.dir.open_dir(STATE).ok()?;
         let mut text = String::new();
         state
@@ -536,7 +775,7 @@ impl Engine {
     /// Writes a file of [`STATE`] through the handle of the projects root, as
     /// a new name and then a rename over the file. Call it with the lock of
     /// the changes held.
-    fn write_in_state(&self, file: &str, text: &str) -> Result<(), EngineError> {
+    pub(crate) fn write_in_state(&self, file: &str, text: &str) -> Result<(), EngineError> {
         let failed = |failure: std::io::Error| {
             error(
                 ErrorCode::FailedPrecondition,
@@ -612,6 +851,8 @@ fn read_workspace_file(path: &Path, name: &str) -> Result<(WorkspaceFile, String
     let file = options
         .open(path)
         .map_err(|failure| io_error(failure, name))?;
+    // A remote request reads no file on a volume of another computer.
+    crate::sharing::check_volume(&file, name)?;
     if !file.metadata().is_ok_and(|metadata| metadata.is_file()) {
         return Err(error(
             ErrorCode::InvalidArgument,
@@ -671,13 +912,19 @@ fn state_file(key: &str) -> String {
 /// real path, or, for a project that is gone, its path with no `.` and no
 /// `..`.
 fn entry_path(folder: &Path, entry: &str) -> Result<RealPath, PathBuf> {
+    let path = entry_join(folder, entry);
+    RealPath::resolve(&path).map_err(|_| plain(&path))
+}
+
+/// The path of the entry `entry` of a workspace file in `folder`, before any
+/// lookup.
+fn entry_join(folder: &Path, entry: &str) -> PathBuf {
     let path = Path::new(entry);
-    let path = if path.is_absolute() {
+    if path.is_absolute() {
         path.to_path_buf()
     } else {
         folder.join(path)
-    };
-    RealPath::resolve(&path).map_err(|_| plain(&path))
+    }
 }
 
 /// The text of a project in a workspace. A project that is gone keeps the
@@ -689,7 +936,7 @@ fn project_text(project: Result<RealPath, PathBuf>) -> String {
 
 /// A path with no `.` and no `..`, for a project that is gone, whose path
 /// cannot be canonical.
-fn plain(path: &Path) -> PathBuf {
+pub(crate) fn plain(path: &Path) -> PathBuf {
     let mut plain = PathBuf::new();
     for part in path.components() {
         match part {

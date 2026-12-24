@@ -38,6 +38,14 @@ describe('file links in terminal output', () => {
       '/home/me/repo/src/lib.rs:7:1',
       { path: '/home/me/repo/src/lib.rs', line: 7, column: 1 },
     ],
+    // In the home folder of the engine computer, with either separator.
+    [
+      'wrote ~/notes/todo.md:3',
+      '~/notes/todo.md:3',
+      { path: '~/notes/todo.md', line: 3 },
+    ],
+    ['see ~\\repo\\a.rs', '~\\repo\\a.rs', { path: '~\\repo\\a.rs' }],
+    ['~/1/2', '~/1/2', { path: '~/1/2' }],
     // Relative to the current folder, with either separator.
     [
       '● Update(src/app/page.tsx)',

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Check, Copy } from 'lucide-react'
 import {
@@ -11,6 +11,7 @@ import {
   DialogTitle,
   ErrorMark,
 } from '@/shared/ui'
+import { ThirdPartyLicenses } from '@/shared/licenses'
 import { errorText, useClipboardCopy } from '@/shared/lib'
 import {
   aboutQuery,
@@ -23,13 +24,15 @@ import {
 /**
  * About vvorkflow (`docs/architecture/workbench.md`, "Menus"): the version
  * of the app, the engine of the window, the system, the web view and the
- * license, and Copy, which copies them as plain text.
+ * license, Copy, which copies them as plain text, and Third-party licenses,
+ * which opens the notices of the build over the dialog.
  */
 export function AboutDialog({
   open,
   origin,
   onClose,
   read,
+  notices,
   engine,
 }: {
   open: boolean
@@ -37,11 +40,14 @@ export function AboutDialog({
   origin?: HTMLElement
   onClose: () => void
   read: () => Promise<AppAbout>
+  /** The third-party notices of the build, or `null` for none. */
+  notices?: () => Promise<string | null>
   engine?: EngineAbout
 }) {
   const app = useQuery({ ...aboutQuery(read), enabled: open })
   const { copied, failed, copy, reset } = useClipboardCopy()
   const ok = useRef<HTMLButtonElement>(null)
+  const [licenses, setLicenses] = useState(false)
   useEffect(() => {
     if (!open) reset()
   }, [open, reset])
@@ -49,7 +55,9 @@ export function AboutDialog({
     <Dialog
       open={open}
       onOpenChange={(next) => {
-        if (!next) onClose()
+        if (next) return
+        setLicenses(false)
+        onClose()
       }}
     >
       <DialogContent
@@ -66,7 +74,7 @@ export function AboutDialog({
               {aboutRows(app.data, engine).map(([label, value]) => (
                 <div key={label} className="contents">
                   <dt className="text-muted-foreground">{label}</dt>
-                  <dd className="wrap-anywhere select-text">{value}</dd>
+                  <dd className="select-text">{value}</dd>
                 </div>
               ))}
             </dl>
@@ -87,6 +95,23 @@ export function AboutDialog({
           </p>
         )}
         <DialogFooter className="items-center">
+          {notices && (
+            <>
+              <Button
+                type="button"
+                variant="ghost"
+                className="me-auto"
+                onClick={() => setLicenses(true)}
+              >
+                Third-party licenses
+              </Button>
+              <ThirdPartyLicenses
+                open={open && licenses}
+                onClose={() => setLicenses(false)}
+                read={notices}
+              />
+            </>
+          )}
           <p role="status" className="sr-only">
             {copied ? 'Copied to the clipboard' : ''}
           </p>

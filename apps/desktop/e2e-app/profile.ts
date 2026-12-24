@@ -2,7 +2,16 @@
 // folders of the user, so that the apps of the run have their own settings,
 // WebView2 data and engine (docs/conventions/tooling.md, rule 18).
 import { spawnSync, type ChildProcess } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readSync,
+  statSync,
+} from 'node:fs'
 import { dirname, join } from 'node:path'
 
 /** The folder of the user of a run on Windows. */
@@ -102,6 +111,38 @@ export function engineLogs(base: string, lines = 20): string {
       return `${file}:\n${text.trimEnd().split('\n').slice(-lines).join('\n')}`
     })
     .join('\n')
+}
+
+/**
+ * Facts of the engine logs of a run, for a report that may reach a public
+ * log: the size of at most four logs, and the count of panics in the last
+ * 64 KiB of each. It never gives their text.
+ */
+export function engineLogFacts(base: string): string {
+  try {
+    const endpoints = engineRecords(base)
+    const logs = readdirSync(endpoints)
+      .filter((file) => /^engine-.+\.log$/.test(file))
+      .slice(0, 4)
+    if (!logs.length) return 'no engine log'
+    return logs
+      .map((file) => {
+        const path = join(endpoints, file)
+        const size = statSync(path).size
+        const tail = Buffer.alloc(Math.min(size, 64 * 1024))
+        const handle = openSync(path, 'r')
+        try {
+          readSync(handle, tail, 0, tail.length, size - tail.length)
+        } finally {
+          closeSync(handle)
+        }
+        const panics = tail.toString('utf8').split('panicked').length - 1
+        return `${file}: ${size} bytes, ${panics} panics in the last ${tail.length}`
+      })
+      .join('\n')
+  } catch {
+    return 'the engine logs are not available'
+  }
 }
 
 /** The pipe names of the engines of a run on Windows, as `engineIds` reads them. */

@@ -6,9 +6,14 @@ import type {
   IDockviewPanel,
 } from 'dockview-react'
 import type { IdeOpen, TerminalSession } from '@/shared/api'
+import { isMarkdown } from '@/shared/markdown'
 import { hostOf } from '../../model/browser'
 import type { CloseGuard } from '../../model/close-guard'
-import { replaceTarget } from '../../model/preview-tab'
+import {
+  markdownToggle,
+  paneKind,
+  replaceTarget,
+} from '../../model/preview-tab'
 import {
   captureTabs,
   tabOf,
@@ -62,6 +67,8 @@ export function openFile(
   const id = filePanelId(kind, worktree, path)
   const open = findFilePanel(api, kind, worktree, path)
   if (open) {
+    if (open.params?.inPlace)
+      setMarkdownView(open, path, { kind: 'file', inPlace: undefined })
     if (reveal) open.api.updateParameters({ reveal })
     if (!options.preview) keepTab(open)
     return showTab(open)
@@ -123,7 +130,11 @@ export function openForAgent(api: DockviewApi, open: IdeOpen) {
           at: Date.now(),
         }
   const panel = findFilePanel(api, kind, worktree, path)
-  if (panel && reveal) panel.api.updateParameters({ reveal })
+  if (panel && reveal) {
+    if (panel.params?.inPlace)
+      setMarkdownView(panel, path, { kind: 'file', inPlace: undefined })
+    panel.api.updateParameters({ reveal })
+  }
   return panel ?? addFile(api, kind, worktree, path, { reveal, inactive: true })
 }
 
@@ -279,6 +290,7 @@ export function splitTab(
     return showTab(
       addFile(api, kind, worktree, path, {
         position,
+        inPlace: params.inPlace,
         language,
         viewer,
         wordWrap,
@@ -363,7 +375,7 @@ function keptPanelId(kept: WorkspaceTab): string {
     case 'browser':
       return `browser\0${kept.browserId}`
     default:
-      return filePanelId(kept.kind, kept.worktree, kept.path)
+      return filePanelId(paneKind(kept), kept.worktree, kept.path)
   }
 }
 
@@ -458,6 +470,49 @@ export function findFilePanel(
   )
 }
 
+function fileTitle(
+  kind: 'file' | 'diff' | 'preview',
+  path: string,
+  readOnly: boolean,
+) {
+  const name = path.split(readOnly ? /[/\\]/ : '/').at(-1) ?? path
+  if (kind === 'diff') return `${name} (changes)`
+  if (kind === 'preview') return `${name} (preview)`
+  return readOnly ? `${name} (read-only)` : name
+}
+
+/** The title follows the visible view, even when the panel keeps its id. */
+function setMarkdownView(
+  panel: IDockviewPanel,
+  path: string,
+  view: { kind: 'file' | 'preview'; inPlace: true | undefined },
+) {
+  panel.api.updateParameters(view)
+  panel.api.setTitle(
+    fileTitle(view.kind, path, panel.params?.worktree === undefined),
+  )
+}
+
+/** Apply the tab model to the active Markdown panel without moving it. */
+export function toggleMarkdown(
+  api: DockviewApi,
+  panel: IDockviewPanel,
+  guard: CloseGuard,
+) {
+  const tab = tabOf(panel.params)
+  if (!tab || (tab.kind !== 'file' && tab.kind !== 'preview')) return
+  const action = markdownToggle(tab, guard.has(panel.id))
+  if (!action) return
+  if (action === 'open-preview') return showPreview(api, tab.worktree, tab.path)
+  if (action === 'return-to-file') {
+    openFile(api, tab.worktree, tab.path)
+    guard.release(panel, 'preview-hidden')
+    return
+  }
+  setMarkdownView(panel, tab.path, action)
+  focusTab(panel)
+}
+
 export function showPreview(
   api: DockviewApi,
   worktree: string,
@@ -465,6 +520,12 @@ export function showPreview(
   split = false,
 ) {
   const source = findFilePanel(api, 'file', worktree, path)
+  // An in-place preview has a file id, including in another editor group.
+  const id = filePanelId('file', worktree, path)
+  const inPlace = source?.params?.inPlace
+    ? source
+    : api.panels.find((panel) => panel.params?.inPlace && isPaneOf(panel, id))
+  if (inPlace) return showTab(inPlace)
   const preview = findFilePanel(api, 'preview', worktree, path)
   if (preview && split && source && source.group === preview.group)
     preview.api.moveTo({ group: source.group, position: 'right' })
@@ -481,6 +542,7 @@ export function showPreview(
 /** How a file tab opens, and what it restores. */
 interface FileTabOptions extends Pick<
   EditorTabParams,
+  | 'inPlace'
   | 'reveal'
   | 'editor'
   | 'language'
@@ -502,6 +564,7 @@ function addFile(
   {
     position,
     inactive,
+    inPlace,
     reveal,
     editor,
     language,
@@ -511,7 +574,7 @@ function addFile(
     wordWrap,
   }: FileTabOptions = {},
 ): IDockviewPanel {
-  const name = path.split(worktree === undefined ? /[/\\]/ : '/').at(-1) ?? path
+  const component = paneKind({ kind, inPlace })
   const params: EditorTabParams = {
     kind,
     worktree,
@@ -520,21 +583,15 @@ function addFile(
     editor,
     language,
     viewer,
+    ...(inPlace && { inPlace }),
     ...(preview && !pinned && { preview }),
     ...(pinned && { pinned }),
     ...(wordWrap !== undefined && { wordWrap }),
   }
   return api.addPanel({
-    id: paneId(api, filePanelId(kind, worktree, path)),
-    component: kind,
-    title:
-      kind === 'diff'
-        ? `${name} (changes)`
-        : kind === 'preview'
-          ? `${name} (preview)`
-          : worktree === undefined
-            ? `${name} (read-only)`
-            : name,
+    id: paneId(api, filePanelId(component, worktree, path)),
+    component,
+    title: fileTitle(kind, path, worktree === undefined),
     params,
     position,
     inactive,
@@ -743,6 +800,7 @@ function addTab(
   }
   return addFile(api, kept.kind, kept.worktree, kept.path, {
     position,
+    inPlace: kept.inPlace,
     editor: kept.editor,
     language: kept.language,
     viewer: kept.viewer,
@@ -813,14 +871,22 @@ export async function moveEntry(
       return []
     if (guard.has(panel.id))
       throw new Error('Save your edits before moving this item.')
-    return [{ panel, kind: tab.kind, path: to + tab.path.slice(from.length) }]
+    return [
+      {
+        panel,
+        kind: paneKind(tab),
+        path: to + tab.path.slice(from.length),
+      },
+    ]
   })
   await rename(tree, from, to)
   for (const { panel, kind, path } of affected) {
     if (api.getPanel(panel.id) !== panel || guard.has(panel.id)) continue
+    const inPlace = panel.params?.inPlace && isMarkdown(path)
     const replacement =
       paneOf(panel.group.panels, filePanelId(kind, tree, path)) ??
-      addFile(api, kind, tree, path, {
+      addFile(api, inPlace ? 'preview' : kind, tree, path, {
+        inPlace,
         position: { referencePanel: panel.id },
         language: panel.params?.language,
         preview: panel.params?.preview,

@@ -78,14 +78,21 @@ The notice follows the rule of the notices ([Design](../conventions/design.md), 
 7. The model of the tray has the rules of the rows, the question and the exit, with no Tauri (`apps/desktop/src-tauri/src/tray/model.rs`).\
    The controller runs them with Tauri, and each system adds its icon and its behavior in `apps/desktop/src-tauri/src/tray/platform.rs`.
 
-Status: done on Windows, with the test in `apps/desktop/e2e-app/app.test.ts`.
+Status: done on Windows, macOS and Linux, with the unit tests of the model in `apps/desktop/src-tauri/src/tray/model.rs`.\
+`apps/desktop/e2e-app/app.test.ts` checks the tray on Windows.\
+On Linux with no tray host, it checks that the app exits after its last window and that its engine keeps running.\
+`apps/desktop/e2e-app/macos.test.ts` checks that the app leaves the Dock after its last window and comes back when a second start opens a window.
 
 ## Workspaces view
 
 1. **Workspaces** in the activity bar, after **Explorer**, and **Show Workspaces** in the command palette open the view.\
-   The view shows the recent workspaces of each engine that a window of the app uses, in one section for each engine, with the local engine first.\
-   An engine that no window uses has no section, so the view starts no engine, and the idle stop of the engine stays.\
-   The app core asks the engines at the same time.\
+   The view shows one section per engine, with the local engine first.\
+   The local engine has a section only when a window uses it, so the view cannot start it or prevent its idle stop.\
+   When the view opens or becomes visible, the app core asks the engines of open windows and, when remote connections are on, each saved remote engine at the same time.\
+   The app reuses the connection of an open window and makes one temporary connection for each other remote engine.\
+   The remote engine checks the **Read files** permission of this device before it lists its recent workspaces.\
+   If it refuses access, its section shows the reason.\
+   The app MUST NOT poll the engines or connect to additional engines while the view is hidden.\
    An engine that does not answer in 3 seconds shows its error in its section, and the other sections stay.
 2. A row shows the name and the path of a workspace.\
    Under them, the row tells in words the running terminals of the workspace, the unsaved edits of its last backup, and the window that shows it: this window or another window of the app.\
@@ -100,8 +107,11 @@ Status: done on Windows, with the test in `apps/desktop/e2e-app/app.test.ts`.
    When the app core cannot reach that engine, the window stays on its engine with its workspace.
 4. The menu of a row opens with a right click, the Menu key, or Shift+F10.\
    It has **Switch to workspace**, **Open in new window**, and **Remove from recent**.\
+   For a workspace of the local engine, it also has the action that changes what the other devices see of it: **Hide from other devices** for a shared workspace, **Show to other devices** for a hidden one, and **Share with other devices** for one that is not shared ([Shared workspaces](peers.md#shared-workspaces), rule 13).\
+   A hidden workspace tells **hidden from other devices** under its name.\
    **Open in new window** opens the workspace in a new window on its engine, or gives the focus to the window that shows it.\
    **Remove from recent** takes the workspace out of the recent workspaces of its engine, and the engine keeps its state ([Workspace](workspaces.md#workspace), rule 11).\
+   When this action uses a temporary connection, the app waits up to 3 seconds for the answer.\
    While a window shows the workspace, while a terminal of it runs, or while it has unsaved edits, that item is disabled and tells the reason.\
    The error of an action shows as a notice in the status bar.
 5. The rows of a section follow the listbox pattern of the WAI-ARIA Authoring Practices, with one tab stop in each section.\
@@ -113,7 +123,8 @@ Status: done on Windows, with the test in `apps/desktop/e2e-app/app.test.ts`.
    `mod+Shift+O` is not a default key of Windows Terminal, GNOME Terminal, or Terminal.app, and not a browser key of WebView2.\
    `mod+Shift+R` is not used, because it reloads the page in WebView2.
 7. The view, the list, **Open Recent**, and the **Recent** section of the Welcome tab read one list of the app core.\
-   The window reads it again when the view or the list opens, when the window gets the focus, when a window of the app shows another workspace or closes, when the window opens a workspace, after **Remove from recent**, and when a terminal on the engine of the window starts or ends.\
+   The window reads it again when the view or the list opens, when a window of the app shows another workspace or closes, when the window opens a workspace, after **Remove from recent**, and when a terminal on the engine of the window starts or ends.\
+   When the window gets the focus, it reads the list again only if the Workspaces view is closed, so a change of focus cannot start temporary connections.\
    The list does not change by itself while the window has no focus: a terminal that starts on another engine shows at the next read.\
    On Windows and Linux, the window also reads the list when the File menu opens.\
    On macOS, the window with the focus updates the system menu when the list changes.\
@@ -273,7 +284,7 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
     - the user drags the tab or moves it, with the keys or with the menu of the tab,
     - the user selects **Keep open** in the menu of the tab, or **Keep tab open** in the command palette,
     - an open that is not a preview, such as a file link of a terminal, opens the same file.
-11. The state of the workspace keeps the preview tab of each group, only for a file tab with no draft ([Workspaces](workspaces.md#workspaces)).\
+11. The state of the workspace keeps the preview tab of each group for a file with no draft, including the Markdown view of that file ([Workspaces](workspaces.md#workspaces)).\
     A state with more than one preview tab in a group keeps the first one as a preview tab, and the other ones as normal tabs.
 12. With the setting **Preview tabs** off ([Settings](#settings)), each open gives a normal tab, and each preview tab becomes a normal tab.
 13. **Pin tab** in the menu of a tab and **Toggle pin tab** in the command palette pin a tab, and **Unpin tab** and the pin on the tab unpin it.\
@@ -317,6 +328,12 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
     The content of the tab gets the keyboard focus in the event of the key, as after Next tab, and a group that is not there changes nothing.\
     **Focus next editor group** and **Focus previous editor group**, in the View menu, go to the first group after the last one, and to the last group before the first one.\
     Ctrl+1 to Ctrl+9 stay with the programs of the terminals and the pages of the browser tabs, and a terminal gives Ctrl+Shift and a digit to the workbench ([Terminal](../conventions/design.md#terminal)).
+20. **Toggle Markdown preview** (`Ctrl+Shift+V`) MUST switch a saved Markdown file between its editor and its rendered view in the same panel.\
+    The tab keeps its group, position, pin and preview tab state. The new view gets the keyboard focus.\
+    The editor stays open with its selection, scroll position and undo history. The switch does not read the file again.\
+    The workspace keeps the current view of the tab and restores it with the workspace.\
+    When the editor has unsaved changes, the command opens a separate live preview. The next toggle there returns to the source tab and closes the separate preview.\
+    **Open Markdown preview to the side** keeps the editor visible in its group and shows the preview in another group.
 
 `adjacentTab`, `movedIndex`, `placedIndex` and `closingTabs` in `apps/desktop/src/pages/workbench/model/tab-order.ts` have the order, the pins and the batch closes, and `ClosedTabHistory` in `apps/desktop/src/pages/workbench/model/closed-tabs.ts` keeps the closed tabs.\
 `EditorDocumentHub` in `apps/desktop/src/pages/workbench/model/editor-documents.ts` gives the edits of a pane to the other panes of its file, `shareDocument` in `apps/desktop/src/pages/workbench/ui/editor/shared-document.ts` joins an editor to it, and `splitTab`, `focusGroupAt` and `stepGroup` in `apps/desktop/src/pages/workbench/ui/editor-area/tabs.ts` apply the split and the group focus to dockview.\
@@ -398,20 +415,22 @@ Known limit: CI does not check a real drag of the system on macOS and Linux.
    The user can search for a language by name, alias or extension.\
    **Automatic** shows the language from file associations or the filename.\
    Selecting a language MUST preserve edits and return focus to the editor.
+7. **Quick Open** (`mod+P`) uses the same dialog for the files of the workspace ([Tools](tools.md), rule 9).\
+   Each option shows the icon of the type of its file, its name, and its folder after it ([File icons](../conventions/design.md#file-icons)).
 
 ## Menus
 
 1. The window has a menu bar with the commands of the window: on macOS, the menu bar of the system; on Windows and Linux, a menu bar at the start of the title bar, as the custom title bar of VS Code has.
 2. The menus and their items:
 
-   | Menu      | Items                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-   | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-   | vvorkflow | macOS only: About vvorkflow, Settings (`mod+,`), Check for updates, Services, Hide vvorkflow, Hide others, Show all, Quit vvorkflow                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-   | File      | New window (`mod+Shift+N`), New project… (`mod+N`), Quick Open (`mod+P`), Open folder… (`mod+O`), Open workspace…, Open Recent, Add project to workspace…, New terminal (`mod+Shift+T`), New browser tab, Open in external terminal, Save (`mod+S`), Close tab (`mod+W`), Reopen closed tab (`mod+Shift+Y`), and Close window (`Cmd+Shift+W`) on macOS; on Windows and Linux, also Settings (`mod+,`) and Exit                                                                                                                                                                                                                                    |
-   | Edit      | Undo, Redo, Cut, Copy, Paste, Select all, Clear terminal, Find (`mod+F`; in a terminal tab, the [find of the terminal](terminals.md#find)), Replace (`Ctrl+H`; `Option+Cmd+F` on macOS), Replace in files (`mod+Shift+H`)                                                                                                                                                                                                                                                                                                                                                                                                                         |
-   | View      | Command palette (`mod+Shift+P`), Show Explorer (`mod+Shift+E`), Show Workspaces, Show Search (`mod+Shift+F`), Show Source Control (`Ctrl+Shift+G`), Show Agents, Show Pager, Toggle side bar (`mod+B`), Toggle Markdown preview (`Ctrl+Shift+V`), Open Markdown preview to the side, Change language mode, Toggle word wrap (`Alt+Z`), Go back (`Ctrl+Alt+B`), Go forward (`Ctrl+Alt+F`), Split editor right (`mod+Shift+D`), Split editor down, Split editor left, Split editor up, Focus next editor group, Focus previous editor group, Zoom in (`mod+=`), Zoom out (`mod+-`), Reset zoom (`mod+0`), Engine settings, and Full screen on macOS |
-   | Window    | macOS only: Minimize, Zoom, Close window                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-   | Help      | Windows and Linux only: Check for updates, and after a separator, About vvorkflow                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+   | Menu      | Items                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+   | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | vvorkflow | macOS only: About vvorkflow, Settings (`mod+,`), Check for updates, Services, Hide vvorkflow, Hide others, Show all, Quit vvorkflow                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+   | File      | New window (`mod+Shift+N`), New project… (`mod+N`), Quick Open (`mod+P`), Open folder… (`mod+O`), Open workspace…, Open Recent, Add project to workspace…, New terminal (`mod+Shift+T`), New browser tab, Open in external terminal, Save (`mod+S`), Close tab (`mod+W`), Reopen closed tab (`mod+Shift+Y`), and Close window (`Cmd+Shift+W`) on macOS; on Windows and Linux, also Settings (`mod+,`) and Exit                                                                                                                                                                                                                                             |
+   | Edit      | Undo, Redo, Cut, Copy, Paste, Select all, Clear terminal, Find (`mod+F`; in a terminal tab, the [find of the terminal](terminals.md#find)), Replace (`Ctrl+H`; `Option+Cmd+F` on macOS), Replace in files (`mod+Shift+H`)                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+   | View      | Command palette (`mod+Shift+P`), Show Explorer (`mod+Shift+E`), Show Workspaces, Show Search (`mod+Shift+F`), Show Source Control (`Ctrl+Shift+G`), Show Agents, Show Pager, Toggle side bar (`mod+B`), [Toggle Markdown preview](#tabs) (`Ctrl+Shift+V`), Open Markdown preview to the side, Change language mode, Toggle word wrap (`Alt+Z`), Go back (`Ctrl+Alt+B`), Go forward (`Ctrl+Alt+F`), Split editor right (`mod+Shift+D`), Split editor down, Split editor left, Split editor up, Focus next editor group, Focus previous editor group, Zoom in (`mod+=`), Zoom out (`mod+-`), Reset zoom (`mod+0`), Engine settings, and Full screen on macOS |
+   | Window    | macOS only: Minimize, Zoom, Close window                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+   | Help      | Windows and Linux only: Check for updates, and after a separator, About vvorkflow                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 
 3. One list of the web UI defines the menus.\
    An item can be a command, an edit action, a system item, a separator, or a submenu.\
@@ -424,14 +443,26 @@ Known limit: CI does not check a real drag of the system on macOS and Linux.
    In an open menu, `F10` and `Alt` close the menu and give the focus back to the element where the menu opened, as in the menus of Windows and GTK.\
    They do not give the focus to the menu bar.\
    In **Open Recent**, Escape closes the submenu first, then File, then the menu bar.\
+   A menu stays open while the focus is in it or in one of its submenus, also when the web view runs queued keys before its timers.\
    In the menu bar with no open menu, `F10` and `Alt` leave the menu bar and give the focus back to the element that had it before.\
    On macOS, they do nothing in a menu, and `F6` does nothing in an open menu on each system.\
    A terminal and a modal dialog keep `F10` and `Alt`, by the rule of the window keys in "Keyboard".\
    The shortcuts stay with the web UI, and the menus show them.\
    The edit items act on the element of the focus: Paste reads the clipboard through the Clipboard API, which the app core allows only for the webview `main`.\
    A terminal gets the text as a paste event, so that it applies the rules of its [paste](terminals.md#paste-warnings).
-6. **About vvorkflow** opens a modal dialog with the version of the app, and `debug build` for a build without optimizations, the release and the protocol of the engine of the window, or **Not connected**, the name, the version and the architecture of the system, the web view and its version (WebView2 on Windows, WebKitGTK on Linux), and the license with its copyright line.\
+6. **About vvorkflow** opens a modal dialog.\
+   It shows the build label of the app ([Version labels](../conventions/release.md#version-labels)), and `debug build` for a build with debug assertions (`cfg!(debug_assertions)`).\
+   It shows the build label of the engine of the window and its protocol.\
+   An older engine shows its release in the place of the label, and with no engine, the dialog shows **Not connected**.\
+   It shows the name, the version and the architecture of the system, and the web view and its version (WebView2 on Windows, WebKitGTK on Linux).\
+   It shows the license with its copyright line.\
    The app core reads these facts on the computer, with no network.\
+   **Third-party licenses** opens a second modal dialog over About, with the [third-party notices](../conventions/release.md#third-party-notices) of the build.\
+   The app core reads them from the web bundle in its executable, with no network.\
+   That dialog has a fixed size, so it keeps its size while it reads.\
+   The notices are read-only text in a scroll area, which Tab focuses and the keys scroll.\
+   A build without notices, such as a development build, shows a note in their place.\
+   **Close** or Escape closes that dialog, gives the focus back to **Third-party licenses**, and keeps About open.\
    **Copy** copies them as plain text for a bug report, and **OK** or Escape closes the dialog.\
    **Copy** MUST start the clipboard write in the handler for the press because WebKit can refuse a later write.\
    When the dialog closes, it MUST discard the result of each pending copy, even if the copy ends after the dialog opens again.\

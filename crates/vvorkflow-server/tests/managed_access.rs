@@ -1043,9 +1043,11 @@ async fn a_workspace_client_has_no_return_route_and_needs_explicit_pc_access() {
     timeout(Duration::from_secs(15), async {
         let pc = Machine::start().await;
         let device = Device::generate().unwrap();
-        let dest = pc.address.parse().unwrap();
+        let dest: vvorkflow_server::DirectAddress = pc.address.parse().unwrap();
         let connect = || {
-            EngineClient::direct(DirectClient::new(&device, dest, pc.device.certificate()).unwrap())
+            EngineClient::direct(
+                DirectClient::new(&device, dest.clone(), pc.device.certificate()).unwrap(),
+            )
         };
         for read_access in [false, true] {
             let (host, code, approve) = review();
@@ -1054,7 +1056,9 @@ async fn a_workspace_client_has_no_return_route_and_needs_explicit_pc_access() {
             while !read(&pc.ep).await.waiting {
                 tokio::task::yield_now().await;
             }
-            let mut pair = vvorkflow_server::Pair::client(&device, dest).await.unwrap();
+            let mut pair = vvorkflow_server::Pair::client(&device, dest.clone())
+                .await
+                .unwrap();
             let prompt = code.await.unwrap();
             assert!(prompt.client_only);
             assert_eq!(prompt.code, pair.prompt.code);
@@ -1133,6 +1137,7 @@ async fn workspace_watches_share_definitions_and_keep_access_checks() {
         let local = EngineClient::new(host.ep.clone(), || panic!("engine stopped"));
         let open = |watch| {
             Request::OpenWorkspace(OpenWorkspace {
+                approve: None,
                 path: path.clone(),
                 watch,
             })
@@ -1164,6 +1169,7 @@ async fn workspace_watches_share_definitions_and_keep_access_checks() {
         assert_eq!(
             reader
                 .request(Request::OpenWorkspace(OpenWorkspace {
+                    approve: None,
                     path: outside.to_string_lossy().into_owned(),
                     watch: Some(true),
                 }))
@@ -1268,6 +1274,7 @@ async fn android_pc_fixture() {
     std::fs::create_dir_all(root.join("another")).unwrap();
     std::fs::write(project.join("src/main.ts"), "const value = 1\r\n").unwrap();
     std::fs::write(project.join("README.md"), "# Workflow\n").unwrap();
+    std::fs::write(project.join("program.sh"), "#!/bin/sh\n").unwrap();
     let private = pc._home.path().join("private-project");
     std::fs::create_dir(&private).unwrap();
     let local = EngineClient::new(pc.ep.clone(), || panic!("PC engine stopped"));
@@ -1282,6 +1289,7 @@ async fn android_pc_fixture() {
     // keys that the desktop receives instead of the caller's spelling.
     let workspace = local
         .request(Request::OpenWorkspace(vvorkflow_protocol::OpenWorkspace {
+            approve: None,
             watch: None,
             path: path(&project),
         }))
@@ -1330,6 +1338,7 @@ async fn android_pc_fixture() {
         .unwrap();
     local
         .request(Request::OpenWorkspace(vvorkflow_protocol::OpenWorkspace {
+            approve: None,
             watch: None,
             path: path(&private),
         }))

@@ -26,9 +26,11 @@ const screens = [
   'screens-android--computers',
   'screens-android--computers-forget',
   'screens-android--computers-update',
+  'screens-android--computers-licenses',
   'screens-android--computers-old-app',
   'screens-android--workspaces',
   'screens-android--files',
+  'screens-android--open-copy',
   'screens-android--quick-open',
   'screens-android--quick-open-worktrees',
   'screens-android--search',
@@ -42,8 +44,10 @@ const screens = [
   'screens-android--computers-landscape',
   'screens-android--computers-forget-landscape',
   'screens-android--computers-update-landscape',
+  'screens-android--computers-licenses-landscape',
   'screens-android--workspaces-landscape',
   'screens-android--files-landscape',
+  'screens-android--open-copy-landscape',
   'screens-android--quick-open-landscape',
   'screens-android--search-landscape',
   'screens-android--changes-landscape',
@@ -57,6 +61,9 @@ const screens = [
   'screens-workbench--reflow-320',
   'screens-workbench--explorer',
   'screens-workbench--explorer-cut',
+  'screens-workbench--open-with-apps',
+  'screens-workbench--open-with-windows',
+  'screens-workbench--open-with-unavailable',
   'screens-workbench--remote-explorer',
   'screens-workbench--explorer-light',
   'screens-workbench--recent-workspaces',
@@ -67,6 +74,7 @@ const screens = [
   'screens-workbench--workspace-switch-reflow-320',
   'screens-workbench--workspace-switch-palette',
   'screens-workbench--terminal',
+  'screens-workbench--terminal-link-menu',
   'screens-workbench--agent-actions',
   'screens-workbench--agent-actions-light',
   'screens-workbench--agent-actions-reflow-320',
@@ -78,6 +86,8 @@ const screens = [
   'screens-workbench--many-tabs',
   'screens-workbench--many-tabs-light',
   'screens-workbench--many-tabs-reflow-320',
+  'screens-workbench--file-icons',
+  'screens-workbench--file-icons-light',
   'screens-workbench--pinned-tabs',
   'screens-workbench--pinned-tabs-light',
   'screens-workbench--pinned-tabs-menu',
@@ -129,6 +139,22 @@ const screens = [
   'screens-workbench--about',
   'screens-workbench--about-light',
   'screens-workbench--about-reflow-320',
+  'screens-workbench--third-party-licenses',
+  'screens-workbench--third-party-licenses-light',
+  'screens-workbench--third-party-licenses-reflow-320',
+  'screens-workbench--third-party-licenses-dev-build',
+  'screens-workbench--close-terminal',
+  'screens-workbench--close-terminal-light',
+  'screens-workbench--close-terminal-reflow-320',
+  'screens-workbench--close-terminal-light-reflow-320',
+  'screens-workbench--close-file',
+  'screens-workbench--close-file-light',
+  'screens-workbench--close-file-reflow-320',
+  'screens-workbench--close-file-light-reflow-320',
+  'screens-workbench--close-files',
+  'screens-workbench--close-files-light',
+  'screens-workbench--close-files-reflow-320',
+  'screens-workbench--close-files-light-reflow-320',
   'screens-workbench--settings-hotkeys',
   'screens-workbench--settings-hotkeys-reflow-320',
   'screens-workbench--command-palette',
@@ -220,8 +246,11 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-android--computers': { width: 390, height: 844 },
   'screens-android--computers-forget': { width: 320, height: 640 },
   'screens-android--computers-update': { width: 320, height: 640 },
+  'screens-android--computers-licenses': { width: 320, height: 640 },
   'screens-android--computers-old-app': { width: 320, height: 640 },
   'screens-android--workspaces': { width: 390, height: 844 },
+  'screens-android--open-copy': { width: 390, height: 844 },
+  'screens-android--open-copy-landscape': { width: 844, height: 390 },
   'screens-android--files': { width: 390, height: 844 },
   'screens-android--quick-open': { width: 390, height: 844 },
   'screens-android--quick-open-worktrees': { width: 390, height: 844 },
@@ -237,6 +266,7 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-android--computers-landscape': { width: 844, height: 390 },
   'screens-android--computers-forget-landscape': { width: 640, height: 320 },
   'screens-android--computers-update-landscape': { width: 640, height: 320 },
+  'screens-android--computers-licenses-landscape': { width: 640, height: 320 },
   'screens-android--workspaces-landscape': { width: 844, height: 390 },
   'screens-android--files-landscape': { width: 844, height: 390 },
   'screens-android--quick-open-landscape': { width: 844, height: 390 },
@@ -276,6 +306,22 @@ const viewports: Record<string, { width: number; height: number }> = {
     height: 640,
   },
   'screens-workbench--about-reflow-320': { width: 320, height: 640 },
+  'screens-workbench--third-party-licenses-reflow-320': {
+    width: 320,
+    height: 640,
+  },
+  'screens-workbench--close-terminal-reflow-320': { width: 320, height: 640 },
+  'screens-workbench--close-terminal-light-reflow-320': {
+    width: 320,
+    height: 640,
+  },
+  'screens-workbench--close-file-reflow-320': { width: 320, height: 640 },
+  'screens-workbench--close-file-light-reflow-320': { width: 320, height: 640 },
+  'screens-workbench--close-files-reflow-320': { width: 320, height: 640 },
+  'screens-workbench--close-files-light-reflow-320': {
+    width: 320,
+    height: 640,
+  },
   'screens-workbench--engines-remove-reflow-320': { width: 320, height: 560 },
   'screens-workbench--engines-permissions-reflow-320': {
     width: 320,
@@ -327,8 +373,10 @@ for (const id of screens) {
           'This also deletes 3 unsaved drafts that this device keeps for this PC.',
         'computers-update': 'Update available',
         'computers-old-app': 'Update this app',
+        'computers-licenses': 'Third-party licenses',
         workspaces: 'Workspaces',
         files: 'README.md',
+        'open-copy': 'Open copy',
         'quick-open': '한국어-안내.md',
         'quick-open-worktrees': '한국어-안내.md',
         search: '3 results in 2 files.',
@@ -355,6 +403,14 @@ for (const id of screens) {
       }
       if (screen === 'terminal')
         await page.locator('.xterm-screen').first().waitFor()
+      if (screen === 'computers-licenses') {
+        await page.getByRole('region', { name: 'License texts' }).waitFor()
+        await page.evaluate(() =>
+          Promise.allSettled(
+            document.getAnimations().map((animation) => animation.finished),
+          ),
+        )
+      }
       // The screen fits the window in portrait and in landscape: the page
       // does not scroll, each control outside a scroll area is in the window,
       // and the editor and the terminal keep three lines or more in view.
@@ -424,6 +480,23 @@ for (const id of screens) {
         .first()
         .waitFor()
     }
+    if (id === 'screens-workbench--terminal-link-menu') {
+      const file = page
+        .locator('.xterm-rows > div')
+        .filter({ visible: true, hasText: 'editor-area.tsx:3:5' })
+      const position = { x: 12, y: 6 }
+      await file.hover({ force: true, position })
+      await page.locator('.xterm-screen.xterm-cursor-pointer').waitFor()
+      await file.click({ force: true, position, button: 'right' })
+      await expect(
+        page.getByRole('menuitem', { name: 'Open with…' }),
+      ).toBeEnabled()
+      await page.evaluate(() =>
+        Promise.allSettled(
+          document.getAnimations().map((animation) => animation.finished),
+        ),
+      )
+    }
     if (id === 'screens-workbench--terminal-paste-warning') {
       await page.getByRole('textbox', { name: 'Terminal input' }).focus()
       await page.evaluate(() => {
@@ -460,7 +533,10 @@ for (const id of screens) {
         .hover()
       await tooltipShown(page)
     }
-    if (id.startsWith('screens-workbench--many-tabs'))
+    if (
+      id.startsWith('screens-workbench--many-tabs') ||
+      id.startsWith('screens-workbench--file-icons')
+    )
       await page.locator('.cm-content').first().waitFor()
     // An agent opens a file and starts a terminal behind the active one.
     if (id.startsWith('screens-workbench--agent-actions')) {
@@ -702,11 +778,23 @@ for (const id of screens) {
         await page.getByText('Workspace and project profiles').click()
       }
     }
-    if (id.startsWith('screens-workbench--about')) {
+    if (
+      id.startsWith('screens-workbench--about') ||
+      id.startsWith('screens-workbench--third-party-licenses')
+    ) {
       await page.locator('body').press('F1')
       await page.getByRole('combobox', { name: 'Command' }).fill('About')
       await page.keyboard.press('Enter')
-      await page.getByRole('dialog', { name: 'About vvorkflow' }).waitFor()
+      const about = page.getByRole('dialog', { name: 'About vvorkflow' })
+      await about.waitFor()
+      if (id.startsWith('screens-workbench--third-party-licenses')) {
+        await about
+          .getByRole('button', { name: 'Third-party licenses' })
+          .click()
+        await page
+          .getByRole('dialog', { name: 'Third-party licenses' })
+          .waitFor()
+      }
       await page.evaluate(() =>
         Promise.allSettled(
           document.getAnimations().map((animation) => animation.finished),
@@ -842,6 +930,26 @@ for (const id of screens) {
             .getByRole('menuitem', { name: /^Remove from recent/ })
             .waitFor()
         }
+      }
+      await page.evaluate(() =>
+        Promise.allSettled(
+          document.getAnimations().map((animation) => animation.finished),
+        ),
+      )
+    }
+    if (id.startsWith('screens-workbench--open-with-')) {
+      await page
+        .getByRole('treeitem', { name: /^scratch\.md/ })
+        .click({ button: 'right' })
+      if (id.endsWith('-apps')) {
+        await page.getByRole('menuitem', { name: 'Open with' }).hover()
+        await page.getByRole('menuitem', { name: 'TextEdit' }).waitFor()
+      } else {
+        await page
+          .getByRole('menuitem', {
+            name: id.endsWith('-windows') ? 'Open with…' : /portal unavailable/,
+          })
+          .waitFor()
       }
       await page.evaluate(() =>
         Promise.allSettled(
@@ -1026,6 +1134,61 @@ for (const id of screens) {
       )
     }
 
+    if (id.startsWith('screens-workbench--close-')) {
+      const terminal = id.startsWith('screens-workbench--close-terminal')
+      const dialog = page.getByRole('dialog', {
+        name: terminal ? /^End the terminal / : /^Save the changes to /,
+      })
+      if (id.startsWith('screens-workbench--close-files')) {
+        await expect(dialog.getByRole('listitem')).toHaveText([
+          /^.{200}\.ts$/,
+          'README.md',
+        ])
+      }
+      const buttons = dialog.getByRole('button')
+      await expect(buttons).toHaveText(
+        terminal
+          ? ['Cancel', 'End terminal']
+          : ['Cancel', 'Do not save', 'Save'],
+      )
+      await expect(buttons.first()).toBeFocused()
+      const layout = await dialog.evaluate((popup) => {
+        const box = popup.getBoundingClientRect()
+        const inside = (rect: DOMRect) =>
+          rect.left >= box.left &&
+          rect.right <= box.right &&
+          rect.top >= box.top &&
+          rect.bottom <= box.bottom
+        // Measure the text itself, since the heading can extend past the popup.
+        const title = popup.querySelector(
+          '[data-slot="dialog-title"]',
+        )!.firstChild!
+        const word = document.createRange()
+        word.setStart(title, 0)
+        word.setEnd(title, title.textContent!.indexOf(' '))
+        return {
+          overflow: popup.scrollWidth - popup.clientWidth,
+          scrollLeft: popup.scrollLeft,
+          firstWord: inside(word.getBoundingClientRect()),
+          description: inside(
+            popup
+              .querySelector('[data-slot="dialog-description"]')!
+              .getBoundingClientRect(),
+          ),
+          buttons: Array.from(popup.querySelectorAll('button')).every(
+            (button) => inside(button.getBoundingClientRect()),
+          ),
+        }
+      })
+      expect(layout).toEqual({
+        overflow: 0,
+        scrollLeft: 0,
+        firstWord: true,
+        description: true,
+        buttons: true,
+      })
+    }
+
     // WCAG 2.2 Level A and AA, the target sizes, and no horizontal scroll.
     expect(await screenProblems(page)).toEqual({
       violations: [],
@@ -1043,6 +1206,23 @@ for (const id of screens) {
       path: `screens/${testInfo.project.name}/${id}.png`,
       fullPage: id.startsWith('foundations-'),
     })
+
+    if (id === 'screens-workbench--close-terminal') {
+      // A nested scroller can have a large min-content width even when the
+      // popup wraps words. Only the child should scroll in that case.
+      const widths = await page.getByRole('dialog').evaluate((popup) => {
+        const title = popup.querySelector<HTMLElement>(
+          '[data-slot="dialog-title"]',
+        )!
+        title.style.whiteSpace = 'nowrap'
+        title.style.overflowX = 'auto'
+        return {
+          childScrolls: title.scrollWidth > title.clientWidth,
+          popupOverflow: popup.scrollWidth - popup.clientWidth,
+        }
+      })
+      expect(widths).toEqual({ childScrolls: true, popupOverflow: 0 })
+    }
 
     if (id.startsWith('screens-workbench--macos-')) {
       const mark = page.locator(

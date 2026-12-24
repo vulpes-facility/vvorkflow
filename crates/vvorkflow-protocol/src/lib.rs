@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 /// The version of this protocol. It changes at each change that an older
 /// client or engine cannot read, also a new method.
-pub const PROTOCOL_VERSION: u32 = 18;
+pub const PROTOCOL_VERSION: u32 = 19;
 
 /// The first protocol version whose session requests, frames, and session
 /// events keep their shape in each later version, so that an app can use the
@@ -40,6 +40,14 @@ pub enum Request {
     /// Checks an entry for a local desktop action. Answers a [`ResolvedEntry`].
     #[serde(rename = "entry.resolve")]
     ResolveEntry(ResolveEntry),
+    /// Finds where a path that a terminal names is. Answers a [`Located`].
+    /// Since protocol 19.
+    #[serde(rename = "entry.locate")]
+    LocateEntry(LocateEntry),
+    /// Checks the loose file of a token of [`Location::Loose`] for a local
+    /// desktop action. Answers a [`ResolvedEntry`]. Since protocol 19.
+    #[serde(rename = "entry.resolveLoose")]
+    ResolveLoose(ResolveLoose),
     /// Answers each [`ChangedPath`] of the worktree.
     #[serde(rename = "git.status")]
     ReadStatus(ReadStatus),
@@ -125,6 +133,10 @@ pub enum Request {
     /// Answers a [`FileRange`]: a part of a file of each size.
     #[serde(rename = "file.readRange")]
     ReadRange(ReadRange),
+    /// Answers a [`CopyRange`]: a part of a file for a copy on the computer
+    /// of the client. Since protocol 19.
+    #[serde(rename = "file.readCopyRange")]
+    ReadCopyRange(ReadCopyRange),
     /// Makes a folder. Answers [`Done`].
     #[serde(rename = "directory.create")]
     CreateDirectory(CreateDirectory),
@@ -245,6 +257,9 @@ pub enum Response {
     Repository(Repository),
     Entries(Vec<DirectoryEntry>),
     Entry(ResolvedEntry),
+    Located(Located),
+    // Before `Range`, which has a part of its fields.
+    CopyRange(CopyRange),
     Status(Vec<ChangedPath>),
     Git(GitState),
     Patch(Patch),
@@ -302,6 +317,9 @@ pub struct Welcome {
     /// The serving process reports its release. Earlier engines omit this field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub engine_version: Option<String>,
+    /// Display only. Older engines report only their numeric release.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build_label: Option<String>,
     /// Only an authenticated peer receives this snapshot. Local connections
     /// and older engines omit it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -434,6 +452,63 @@ pub struct ResolveEntry {
 pub struct ResolvedEntry {
     pub path: String,
     pub kind: EntryKind,
+}
+
+/// Finds where a path that a terminal names is, on the computer of the
+/// engine (`docs/architecture/terminals.md`, "Links"). The engine expands a
+/// path that starts with `~/`, or `~\` on Windows, to the home folder of its
+/// user by its own rules. It answers only an authenticated workbench client
+/// with `files.read`.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LocateEntry {
+    /// An absolute path, or a path that starts with `~/` or `~\`.
+    pub path: String,
+    /// The worktrees that the client knows, as `folder.open` answered them:
+    /// the engine finds an entry only in an open one of these, and each
+    /// other path is outside the worktrees of the client.
+    pub worktrees: Vec<String>,
+}
+
+/// The loose file of a token that `entry.locate` gave this connection, for
+/// a local desktop action, such as an open in another app. Only a client on
+/// the computer of the engine gets its path.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ResolveLoose {
+    pub token: String,
+}
+
+/// Where a path of [`LocateEntry`] is. The answer never holds the absolute
+/// path that the engine found, so it never tells the home folder or a folder
+/// out of the reach of the client.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Located {
+    pub located: Location,
+}
+
+/// The place of a located path.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Location {
+    /// An entry of an open worktree: the worktree, as the client opened it,
+    /// and the path in it, with `/` between the names.
+    #[serde(rename_all = "camelCase")]
+    Worktree {
+        worktree: String,
+        path: String,
+        entry: EntryKind,
+    },
+    /// A file outside the open worktrees, which an opaque token names for
+    /// this connection only. The token reaches that one file, never its
+    /// folder, and ends after 10 minutes, when the connection ends, and when
+    /// the file changes. `name` is the name of the file, for the menus.
+    #[serde(rename_all = "camelCase")]
+    Loose { token: String, name: String },
+    /// No link: a path that does not exist, that the client does not reach,
+    /// or that is not a file or a folder. Each case gives this one answer.
+    None,
 }
 
 /// Reads the git status of a worktree.
@@ -929,6 +1004,15 @@ pub struct OpenWorkspace {
     /// `.vvorkflow-workspace`, or of a folder, which is a workspace of one
     /// project.
     pub path: String,
+    /// The user asked for this open, so the owner shares the workspace and
+    /// the projects that it shows now with the devices that reach this
+    /// engine (`docs/architecture/peers.md`, "Shared workspaces"). The app
+    /// sets it for each open that the user asks for, never for the restore
+    /// of the last workspace. The engine takes it only from a client on its
+    /// own computer, and ignores it from a remote client. Earlier clients
+    /// omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approve: Option<bool>,
 }
 
 /// Writes a workspace file.
@@ -1491,6 +1575,66 @@ pub struct FileRange {
     pub revision: String,
 }
 
+/// A file that a client copies to its own computer: an entry of an open
+/// worktree, or the loose file of a token that `entry.locate` gave this
+/// connection.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum CopySource {
+    /// A regular file of an open worktree, as `file.readRange` reads it.
+    #[serde(rename_all = "camelCase")]
+    Entry {
+        /// The absolute path of the worktree, as `folder.open` answered it.
+        worktree: String,
+        /// The file, relative to the worktree, with `/` between the names.
+        path: String,
+    },
+    /// The loose file of a token of [`Location::Loose`]. The token holds
+    /// only on its connection and while the file is the same.
+    #[serde(rename_all = "camelCase")]
+    Loose { token: String },
+}
+
+/// Reads a part of a file for a copy on the computer of the client, with
+/// what the client needs to check the copy, and never the path of the file.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadCopyRange {
+    pub source: CopySource,
+    /// The first byte of the part, at most 2^53 − 1.
+    pub offset: u64,
+    /// The largest number of bytes of the part, from 0 to 1,048,576.
+    pub length: u32,
+    /// The revision of an earlier read. The engine refuses the read when the
+    /// file has another one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
+}
+
+/// A part of a file for a copy, with its size, its revision, its name, its
+/// execute bit, and the generation of the connection.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CopyRange {
+    /// The bytes of the part, in Base64 (RFC 4648, with padding).
+    pub data: String,
+    /// The size of the file.
+    pub size: u64,
+    /// An opaque text that changes when the file is another file, has
+    /// another size, or has another time of change.
+    pub revision: String,
+    /// The name of the file, as the engine found it.
+    pub name: String,
+    /// Whether the file has an execute bit of Unix, for the owner, the group
+    /// or the others. A system with no such bit, as Windows, gives none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub executable: Option<bool>,
+    /// An opaque text that stays the same for the whole connection. A change
+    /// of what the engine shares ends the connection, so a copy of another
+    /// generation may come from a policy that no longer holds.
+    pub generation: String,
+}
+
 /// Makes a folder in a worktree.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -1823,6 +1967,9 @@ pub fn schema() -> schemars::Schema {
         directory_entry: DirectoryEntry,
         resolve_entry: ResolveEntry,
         resolved_entry: ResolvedEntry,
+        locate_entry: LocateEntry,
+        located: Located,
+        resolve_loose: ResolveLoose,
         read_status: ReadStatus,
         git_state: GitState,
         git_update: GitUpdate,
@@ -1860,6 +2007,8 @@ pub fn schema() -> schemars::Schema {
         file_text: FileText,
         file_version: FileVersion,
         read_range: ReadRange,
+        read_copy_range: ReadCopyRange,
+        copy_range: CopyRange,
         file_range: FileRange,
         create_directory: CreateDirectory,
         rename_entry: RenameEntry,
@@ -1902,6 +2051,34 @@ mod tests {
 
     use super::*;
     use serde_json::json;
+
+    /// Each place of a located path reads back as the same answer, not as
+    /// another answer with the same fields.
+    #[test]
+    fn a_located_path_reads_back_as_itself() {
+        for (located, value) in [
+            (
+                Location::Worktree {
+                    worktree: "/r/api".into(),
+                    path: "src/a.rs".into(),
+                    entry: EntryKind::File,
+                },
+                json!({"located": {"kind": "worktree", "worktree": "/r/api", "path": "src/a.rs", "entry": "file"}}),
+            ),
+            (
+                Location::Loose {
+                    token: "t".into(),
+                    name: "notes.md".into(),
+                },
+                json!({"located": {"kind": "loose", "token": "t", "name": "notes.md"}}),
+            ),
+            (Location::None, json!({"located": {"kind": "none"}})),
+        ] {
+            let response = Response::Located(Located { located });
+            assert_eq!(serde_json::to_value(&response).unwrap(), value);
+            assert_eq!(serde_json::from_value::<Response>(value).unwrap(), response);
+        }
+    }
 
     #[test]
     fn only_an_explicit_usage_refresh_changes_the_request() {

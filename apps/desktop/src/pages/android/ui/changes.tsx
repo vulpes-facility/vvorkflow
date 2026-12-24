@@ -1,5 +1,5 @@
 import { useQueries } from '@tanstack/react-query'
-import { File, Folder } from 'lucide-react'
+import { Folder } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import type { ChangedPath, WorktreeWatch } from '@/shared/api'
 import { readChanges, statusKey } from '../api/git'
@@ -92,7 +92,7 @@ function changeRows(
     return (
       <Row
         key={path}
-        icon={folder ? Folder : File}
+        icon={folder ? Folder : { file: names.at(-1)! }}
         title={names.at(-1)!}
         detail={names.slice(0, -1).join('/') || undefined}
         status={status}

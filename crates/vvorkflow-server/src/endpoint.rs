@@ -50,6 +50,38 @@ fn engine_name() -> String {
     }
 }
 
+#[test]
+fn development_builds_still_yield_to_the_next_patch_release() {
+    let current = Endpoint::in_folder(std::path::PathBuf::new());
+    let mut patch = semver::Version::parse(crate::ENGINE_VERSION).unwrap();
+    patch.patch += 1;
+    assert!(current.earlier_than(&current.of_version(&patch.to_string())));
+}
+
+/// A lock of a file of the endpoint folder that this process holds. Its drop
+/// unlocks before it closes the file: a child between fork and exec has a
+/// copy of each descriptor, which shares the lock of the file, so a close
+/// alone would leave the lock held until the exec of that child.
+pub(crate) struct HeldLock(File);
+
+impl HeldLock {
+    pub(crate) fn new(file: File) -> Self {
+        Self(file)
+    }
+
+    /// The locked file.
+    #[cfg(test)]
+    pub(crate) fn file(&self) -> &File {
+        &self.0
+    }
+}
+
+impl Drop for HeldLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 impl Endpoint {
     /// The endpoint of the user that runs this process.
     ///
@@ -303,6 +335,12 @@ impl Endpoint {
     /// another app holds it.
     pub fn turn(&self) -> Result<Option<File>, String> {
         self.try_lock("engine.turn")
+    }
+
+    /// Opens the file `name` in the folder, and holds its lock as a
+    /// [`HeldLock`]. Returns `None` when another holder has the lock.
+    pub(crate) fn try_hold(&self, name: &str) -> Result<Option<HeldLock>, String> {
+        Ok(self.try_lock(name)?.map(HeldLock::new))
     }
 
     /// Opens the file `name` in the folder, and locks it. Returns `None` when

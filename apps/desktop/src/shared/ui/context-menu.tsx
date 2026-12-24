@@ -1,7 +1,9 @@
 import { renderPopup } from './popup'
 import { ContextMenu as ContextMenuPrimitive } from '@base-ui/react/context-menu'
 import { cn } from '@/shared/lib'
-import { useId } from 'react'
+import { ChevronRight } from 'lucide-react'
+import type { FileLinkItem } from './terminal-links'
+import { createContext, useContext, useId, useState, useEffect } from 'react'
 
 import { keepMovedFocus } from './final-focus'
 import { useOpenMenu } from './open-menus'
@@ -45,7 +47,11 @@ function ContextMenuTrigger({
   )
 }
 
+// A submenu closes with the parent and shares its focus return target.
+const FocusOwner = createContext<string | undefined>(undefined)
+
 function ContextMenuContent({
+  children,
   className,
   align = 'start',
   alignOffset = 4,
@@ -58,7 +64,8 @@ function ContextMenuContent({
     ContextMenuPrimitive.Positioner.Props,
     'align' | 'alignOffset' | 'side' | 'sideOffset'
   >) {
-  const owner = useId()
+  const id = useId()
+  const owner = useContext(FocusOwner) ?? id
   return (
     <ContextMenuPrimitive.Portal>
       <ContextMenuPrimitive.Positioner
@@ -78,11 +85,16 @@ function ContextMenuContent({
           )}
           finalFocus={keepMovedFocus(finalFocus, owner)}
           {...props}
-        />
+        >
+          <FocusOwner value={owner}>{children}</FocusOwner>
+        </ContextMenuPrimitive.Popup>
       </ContextMenuPrimitive.Positioner>
     </ContextMenuPrimitive.Portal>
   )
 }
+
+const itemStyle =
+  'flex h-row cursor-default items-center gap-2 rounded-sm px-2 outline-hidden select-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:text-muted-foreground'
 
 /**
  * A menu item: a row of at least 24 px, highlighted with opaque colors. The
@@ -95,10 +107,7 @@ function ContextMenuItem({
   return (
     <ContextMenuPrimitive.Item
       data-slot="context-menu-item"
-      className={cn(
-        'flex h-row cursor-default items-center gap-2 rounded-sm px-2 outline-hidden select-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:text-muted-foreground',
-        className,
-      )}
+      className={cn(itemStyle, className)}
       {...props}
     />
   )
@@ -117,7 +126,82 @@ function ContextMenuSeparator({
   )
 }
 
+function FileMenuItem({ item }: { item: FileLinkItem }) {
+  const { chooser, label, run } = item
+  return chooser && run ? (
+    <Chooser key={chooser.key} chooser={chooser} label={label} run={run} />
+  ) : (
+    <ContextMenuItem disabled={!run} onClick={run}>
+      {label}
+    </ContextMenuItem>
+  )
+}
+
+function Chooser(props: Required<FileLinkItem>) {
+  const { chooser, label } = props
+  if (!chooser.submenu) return <Choices {...props} />
+  return (
+    <ContextMenuPrimitive.SubmenuRoot>
+      <ContextMenuPrimitive.SubmenuTrigger className={itemStyle}>
+        <span className="flex-1">{label}</span>
+        <ChevronRight aria-hidden className="size-4" />
+      </ContextMenuPrimitive.SubmenuTrigger>
+      <ContextMenuContent alignOffset={-4}>
+        <Choices {...props} />
+      </ContextMenuContent>
+    </ContextMenuPrimitive.SubmenuRoot>
+  )
+}
+
+// On macOS, probe the remote file only when the submenu opens to list
+// its handlers. The Linux menu checks the portal.
+function Choices({ chooser, label, run }: Required<FileLinkItem>) {
+  const [load] = useState(() => chooser.load)
+  const [apps, setApps] = useState<Awaited<ReturnType<typeof load>> | null>()
+  useEffect(() => {
+    let current = true
+    void load().then(
+      (items) => {
+        if (current) setApps(items)
+      },
+      () => {
+        if (current) setApps(null)
+      },
+    )
+    return () => {
+      current = false
+    }
+  }, [load])
+  if (apps === null)
+    return (
+      <ContextMenuItem disabled>
+        {chooser.submenu
+          ? 'Apps unavailable'
+          : 'Open with… (desktop portal unavailable)'}
+      </ContextMenuItem>
+    )
+  if (!chooser.submenu)
+    return (
+      <ContextMenuItem disabled={!apps} onClick={run}>
+        {label}
+      </ContextMenuItem>
+    )
+  if (!apps) return <ContextMenuItem disabled>Finding apps…</ContextMenuItem>
+  return (
+    <>
+      {apps.map((app) => (
+        <ContextMenuItem key={app.key} onClick={app.run}>
+          {app.label}
+        </ContextMenuItem>
+      ))}
+      {!!apps.length && <ContextMenuSeparator />}
+      <ContextMenuItem onClick={run}>Other…</ContextMenuItem>
+    </>
+  )
+}
+
 export {
+  FileMenuItem,
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,

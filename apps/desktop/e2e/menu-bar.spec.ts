@@ -7,6 +7,7 @@ declare global {
     quits?: number
     workspaceRefreshes?: number
     refuseWorkspaceSwitch?: string
+    runTriggerBlurChecks?: () => number
   }
 }
 
@@ -14,6 +15,19 @@ declare global {
 // "Menus").
 const windowsStory =
   '/iframe.html?id=screens-workbench--windows-dark&viewMode=story&globals=a11y.manual:!true'
+
+/**
+ * Waits for the end of the animations that run now. A menu opens a submenu
+ * on hover only after the pointer moves over it once it is open
+ * (`allowMouseEnter` of Base UI), so a test that moves the pointer once
+ * first waits for the open popup and then for its animation.
+ */
+const settled = (page: Page) =>
+  page.evaluate(() =>
+    Promise.allSettled(
+      document.getAnimations().map((animation) => animation.finished),
+    ),
+  )
 
 test.beforeEach(async ({ page }) => {
   await page.goto(windowsStory)
@@ -45,11 +59,7 @@ test('F10 gives the focus to the menu bar, whose menus show their shortcuts and 
     'aria-disabled',
     'true',
   )
-  await page.evaluate(() =>
-    Promise.allSettled(
-      document.getAnimations().map((animation) => animation.finished),
-    ),
-  )
+  await settled(page)
   const violations = async (selector: string) =>
     (await audit(page).include(selector).analyze()).violations.map(
       ({ id }) => id,
@@ -226,7 +236,8 @@ test('Help ends with About vvorkflow, whose dialog takes the focus, copies its f
 
   const dialog = page.getByRole('dialog', { name: 'About vvorkflow' })
   await expect(dialog.getByRole('button', { name: 'OK' })).toBeFocused()
-  await expect(dialog).toContainText('0.16.0, protocol 15')
+  await expect(dialog).toContainText('0.17.0-dev.12+a1b2c3d')
+  await expect(dialog).toContainText('0.17.0-dev.10+123abcd, protocol 15')
   await expect(dialog).toContainText('Windows 10.0.26100, x86_64')
   await expect(dialog).toContainText('WebView2 143.0.3650.80')
   await expect(dialog).toContainText('MIT License')
@@ -239,7 +250,7 @@ test('Help ends with About vvorkflow, whose dialog takes the focus, copies its f
     // The clipboard of Windows ends each line with CR LF.
     const copied = await page.evaluate(() => navigator.clipboard.readText())
     expect(copied.replaceAll('\r\n', '\n')).toContain(
-      'vvorkflow 0.16.0\nEngine: 0.16.0, protocol 15',
+      'vvorkflow 0.17.0-dev.12+a1b2c3d\nEngine: 0.17.0-dev.10+123abcd, protocol 15',
     )
   }
   await page.keyboard.press('Escape')
@@ -256,6 +267,56 @@ async function openAbout(page: Page) {
   await page.getByRole('combobox').fill('About')
   await page.keyboard.press('Enter')
 }
+
+test('Third-party licenses opens over About, scrolls by keyboard, and Escape gives the focus back to its button', async ({
+  page,
+}) => {
+  await page.goto(
+    '/iframe.html?id=screens-workbench--about&viewMode=story&globals=a11y.manual:!true',
+  )
+  await openAbout(page)
+  const about = page.getByRole('dialog', { name: 'About vvorkflow' })
+  await expect(about.getByRole('button', { name: 'OK' })).toBeFocused()
+  const button = about.getByRole('button', { name: 'Third-party licenses' })
+  await page.keyboard.press('Shift+Tab')
+  await page.keyboard.press('Shift+Tab')
+  await expect(button).toBeFocused()
+  await page.keyboard.press('Enter')
+
+  const licenses = page.getByRole('dialog', { name: 'Third-party licenses' })
+  await expect(licenses.getByRole('button', { name: 'Close' })).toBeFocused()
+  const text = licenses.getByRole('region', { name: 'License texts' })
+  await expect(text).toContainText('Third-party software in vvorkflow 0.18.0')
+  await page.keyboard.press('Shift+Tab')
+  await expect(text).toBeFocused()
+  await page.keyboard.press('PageDown')
+  await expect
+    .poll(() => text.evaluate((box) => box.scrollTop))
+    .toBeGreaterThan(0)
+
+  await page.keyboard.press('Escape')
+  await expect(licenses).toBeHidden()
+  await expect(about).toBeVisible()
+  await expect(button).toBeFocused()
+})
+
+test('a development build tells that it has no third-party notices', async ({
+  page,
+}) => {
+  await page.goto(
+    '/iframe.html?id=screens-workbench--third-party-licenses-dev-build&viewMode=story&globals=a11y.manual:!true',
+  )
+  await openAbout(page)
+  await page
+    .getByRole('dialog', { name: 'About vvorkflow' })
+    .getByRole('button', { name: 'Third-party licenses' })
+    .click()
+  const licenses = page.getByRole('dialog', { name: 'Third-party licenses' })
+  await expect(licenses.getByRole('status')).toHaveText(
+    /This development build has no third-party notices\./,
+  )
+  await expect(licenses.getByRole('region')).toHaveCount(0)
+})
 
 test('a Copy of About that the clipboard refuses after a copy shows its error, and no longer the copy before it', async ({
   page,
@@ -432,9 +493,7 @@ for (const platform of ['windows', 'linux']) {
     await expect(page.getByRole('menuitem', { name: /^More…/ })).toContainText(
       'Ctrl+Shift+O',
     )
-    await page.evaluate(() =>
-      Promise.allSettled(document.getAnimations().map((a) => a.finished)),
-    )
+    await settled(page)
     // File has its own audit above. While the submenu is open its WebKit
     // focus guards are direct children of File, as for the bar itself.
     expect(
@@ -449,7 +508,16 @@ for (const platform of ['windows', 'linux']) {
     await expect(file).toBeFocused()
     await page.keyboard.press('Escape')
     await expect(origin).toBeFocused()
+    // The open File menu, not the File menu of the step before, which can
+    // still run its exit animation.
+    const fileOpened = async () => {
+      await expect(
+        page.locator('[role="menu"][data-open]').filter({ has: recent }),
+      ).toBeVisible()
+      await settled(page)
+    }
     await file.click()
+    await fileOpened()
     await recent.hover()
     await expect(item('atlas-api')).toBeVisible()
     const bounds = await file.boundingBox()
@@ -464,8 +532,58 @@ for (const platform of ['windows', 'linux']) {
       .poll(() => page.evaluate(() => window.workspaceActions))
       .toEqual([['switch', null, '~/code/notes']])
     await file.click()
+    await fileOpened()
     await recent.click()
     await page.getByRole('menuitem', { name: /^More…/ }).click()
     await expect(page.getByRole('option', { name: /runner/ })).toBeVisible()
   })
 }
+
+test('a menu stays open when the blur check of its trigger runs after the focus reached a submenu', async ({
+  page,
+}) => {
+  // A loaded renderer runs queued keys before timers. Base UI checks the
+  // focus a zero-delay timer after a trigger of the bar loses it. This holds
+  // that timer until the focus is in the submenu of Open Recent.
+  await page.addInitScript(() => {
+    const held = new Map<number, () => void>()
+    let next = 2 ** 30
+    const { setTimeout, clearTimeout } = window
+    window.setTimeout = ((
+      handler: TimerHandler,
+      timeout?: number,
+      ...args: unknown[]
+    ) => {
+      const event = window.event
+      if (
+        !timeout &&
+        typeof handler === 'function' &&
+        event?.type === 'focusout' &&
+        event.target instanceof Element &&
+        event.target.matches('[data-slot="menubar-trigger"]')
+      ) {
+        const id = next++
+        held.set(id, () => handler(...args))
+        return id
+      }
+      return setTimeout(handler, timeout, ...args)
+    }) as typeof window.setTimeout
+    window.clearTimeout = (id) => {
+      if (!held.delete(id as number)) clearTimeout(id)
+    }
+    window.runTriggerBlurChecks = () => {
+      const checks = [...held.values()]
+      held.clear()
+      for (const check of checks) check()
+      return checks.length
+    }
+  })
+  const { item, open, origin } = await recentWorkspaceMenu(page, 'linux')
+  await open()
+  expect(await page.evaluate(() => window.runTriggerBlurChecks!())).toBe(1)
+  await expect(page.locator('[role="menu"][data-open]')).toHaveCount(2)
+  await expect(item('atlas-api')).toBeFocused()
+  await page.keyboard.press('F10')
+  await expect(page.getByRole('menu')).toHaveCount(0)
+  await expect(origin).toBeFocused()
+})

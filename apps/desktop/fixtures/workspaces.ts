@@ -37,11 +37,12 @@ declare global {
   }
 }
 
-/** The engines of the sample workspace list: one answers, one does not. */
+/** The engines of the sample workspace list: one answers, one is offline and one refuses access. */
 export const workspaceEngines: EngineList = {
   engines: [
     { id: 'build', name: 'Build box', address: '127.0.0.1:7878' },
     { id: 'lab', name: 'Lab server', address: '127.0.0.1:7879' },
+    { id: 'archive', name: 'Archive', address: '127.0.0.1:7880' },
   ],
   current: null,
 }
@@ -84,9 +85,8 @@ export function workspaceListStore() {
 }
 
 /**
- * The workspaces of the local engine and of two remote engines that the
- * windows use, with terminals, unsaved edits and the windows that show
- * them. The second remote engine does not answer. Each action goes to
+ * The local engine and three saved remote engines without windows.
+ * One lists a workspace, one is offline and one refuses access. Each action goes to
  * `window.workspaceActions`.
  */
 export function sampleWorkspaceList(): WorkspaceList {
@@ -103,6 +103,7 @@ export function sampleWorkspaceList(): WorkspaceList {
           terminals: 2,
           drafts: 0,
           window: 'this',
+          sharing: 'shared',
         },
         {
           key: '~/code/atlas-api',
@@ -111,6 +112,7 @@ export function sampleWorkspaceList(): WorkspaceList {
           file: false,
           terminals: 1,
           drafts: 1,
+          sharing: 'shared',
         },
         {
           key: '~/code/atlas-web',
@@ -119,6 +121,7 @@ export function sampleWorkspaceList(): WorkspaceList {
           file: false,
           terminals: 0,
           window: 'other',
+          sharing: 'notShared',
         },
         {
           key: '~/code/notes',
@@ -127,6 +130,7 @@ export function sampleWorkspaceList(): WorkspaceList {
           file: false,
           terminals: 0,
           drafts: 0,
+          sharing: 'hidden',
         },
       ],
     },
@@ -149,6 +153,12 @@ export function sampleWorkspaceList(): WorkspaceList {
       entries: [],
       error: 'The engine does not answer.',
     },
+    {
+      engine: 'archive',
+      current: false,
+      entries: [],
+      error: 'Workspace access is off for this device.',
+    },
   ]
   const record =
     (name: string) =>
@@ -169,6 +179,9 @@ export function sampleWorkspaceList(): WorkspaceList {
     switchTo: record('switch'),
     openInWindow: record('window'),
     forget: record('forget'),
+    hide: record('hide'),
+    show: record('show'),
+    share: record('share'),
   }
 }
 

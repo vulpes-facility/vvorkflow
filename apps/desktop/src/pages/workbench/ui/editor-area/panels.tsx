@@ -1,3 +1,4 @@
+import { isMarkdown } from '@/shared/markdown'
 import type { IDockviewPanelProps } from 'dockview-react'
 import { useContext, useEffect, useState } from 'react'
 import { JournalContext } from '../../model/workspace-journal'
@@ -171,18 +172,19 @@ function FileContent({
         panel={api}
       />
     ) : null
-  if (params.kind === 'preview')
-    return (
-      <MarkdownFile
-        panel={api}
-        initial={params.viewer}
-        source={props.files}
-        worktree={worktree}
-        path={params.path}
-        onOpenFile={(path) => openFile(containerApi, worktree, path)}
-        onOpenLink={props.onOpenLink}
-      />
-    )
+  const preview = params.kind === 'preview' && (
+    <MarkdownFile
+      inPlace={params.inPlace}
+      panel={api}
+      initial={params.viewer}
+      source={props.files}
+      worktree={worktree}
+      path={params.path}
+      onOpenFile={(path) => openFile(containerApi, worktree, path)}
+      onOpenLink={props.onOpenLink}
+    />
+  )
+  if (preview && !params.inPlace) return preview
   if (
     params.kind === 'file' &&
     !params.editor?.draft &&
@@ -214,7 +216,7 @@ function FileContent({
         mac={props.platform === 'macos'}
       />
     )
-  return (
+  const editor = (
     <FileView
       git={
         props.repositories?.some(
@@ -235,6 +237,16 @@ function FileContent({
       reveal={params.reveal}
       diff={params.kind === 'diff'}
     />
+  )
+  // Keep the same CodeMirror view, including its selection and undo history.
+  if (!isMarkdown(params.path) || params.kind === 'diff') return editor
+  return (
+    <>
+      <div hidden={!!preview} className="h-full">
+        {editor}
+      </div>
+      {preview}
+    </>
   )
 }
 
@@ -275,6 +287,7 @@ export function SettingsPanel({ api }: IDockviewPanelProps) {
     )
   return (
     <SettingsView
+      panel={api.id}
       platform={props.platform}
       source={props.settings}
       request={actions.settingsRequest}

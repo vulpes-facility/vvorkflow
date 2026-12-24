@@ -58,7 +58,7 @@ export function EngineDialog({
       }}
     >
       <DialogContent showCloseButton={false} finalFocus={finalFocus}>
-        <DialogTitle className="wrap-anywhere">{title}</DialogTitle>
+        <DialogTitle>{title}</DialogTitle>
         <form
           className="grid min-w-0 gap-4"
           onSubmit={(event) => {
@@ -70,7 +70,7 @@ export function EngineDialog({
             {children}
           </fieldset>
           {error && (
-            <p role="alert" className="text-xs wrap-anywhere text-destructive">
+            <p role="alert" className="text-xs text-destructive">
               {error}
             </p>
           )}

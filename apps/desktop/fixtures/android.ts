@@ -3,6 +3,7 @@ import { clearMocks, mockIPC } from '@tauri-apps/api/mocks'
 import { typeScriptFile, typeScriptOriginal } from './editor'
 import type { TerminalSession } from '../src/shared/api'
 import { terminals } from './terminals'
+import { androidNoticesText } from './third-party-notices'
 
 const markdownFile = [
   '# Atlas API',
@@ -82,6 +83,8 @@ declare global {
       projects: (paths: string[]) => void
       /** The destinations confirmed in the external link sheet. */
       openedLinks: string[]
+      copies: string[]
+      copyCancelled: boolean
       /** The worktree of each terminal that the app started. */
       started: string[]
       resizes: { columns: number; rows: number }[]
@@ -244,6 +247,8 @@ export function phoneIPC(
       send('workspace.changed', {})
     },
     openedLinks: [] as string[],
+    copies: [] as string[],
+    copyCancelled: false,
     started: [] as string[],
     resizes: [] as { columns: number; rows: number }[],
     inputs: [] as string[],
@@ -297,7 +302,32 @@ export function phoneIPC(
     : []
   // Studio Mac has unsaved drafts in the local backups.
   const drafts: Record<string, number> = { studio: 3 }
+  let holding: { attempt: string; finish: () => void } | undefined
   mockIPC((command, args) => {
+    if (command === 'pc_cancel_copy') {
+      if (
+        holding &&
+        holding.attempt === (args as { attempt: string }).attempt
+      ) {
+        link.copyCancelled = true
+        holding.finish()
+        holding = undefined
+      }
+      return
+    }
+    if (command === 'pc_check_copy' || command === 'pc_open_copy') {
+      const { target } = args as { target: { path: string } }
+      if (target.path === 'src/worker.ts')
+        throw new Error('Programs from another computer do not open here')
+      if (command === 'pc_open_copy' && target.path === 'LICENSE') {
+        const { attempt } = args as { attempt: string }
+        return new Promise<void>((finish) => {
+          holding = { attempt, finish }
+        })
+      }
+      if (command === 'pc_open_copy') link.copies.push(target.path)
+      return
+    }
     if (command === 'open_link') {
       link.openedLinks.push((args as { url: string }).url)
       return null
@@ -315,6 +345,8 @@ export function phoneIPC(
       return welcome
     }
     if (command === 'check_release') return check
+    if (command === 'plugin:app|version') return '0.16.0'
+    if (command === 'third_party_notices') return androidNoticesText
     if (command === 'open_release_page') {
       link.opened.push((args as { tag?: string }).tag ?? null)
       return null

@@ -1,8 +1,11 @@
 import type {
   DeviceAccess,
   AccessState,
+  LocalSharing,
   PairTarget,
   Permission,
+  ShareStatus,
+  SharingState,
 } from '../src/shared/api'
 
 export const sampleFingerprint =
@@ -13,6 +16,7 @@ export function sampleAccess(
   add: (target: PairTarget) => void,
   remove: (id: string) => void,
   devices: AccessState['devices'] = [],
+  move: (id: string, address: string) => void = () => {},
 ): DeviceAccess {
   const data: AccessState = {
     managed: true,
@@ -20,6 +24,7 @@ export function sampleAccess(
     retrying: enabled === 'waiting',
     peers: true,
     version: '0.8.0',
+    buildLabel: '0.9.0-dev.14+123abcd',
     mail:
       enabled === 'waiting'
         ? { active: false, connected: [] }
@@ -67,6 +72,16 @@ export function sampleAccess(
         data.devices = data.devices.map((d) =>
           d.id === action.id ? { ...d, permissions: action.permissions } : d,
         )
+      if (action.action === 'route') {
+        const address = action.address
+          .trim()
+          .replace(/^wss:\/\//, '')
+          .toLowerCase()
+        data.devices = data.devices.map((d) =>
+          d.id === action.id ? { ...d, address } : d,
+        )
+        move('peer-' + action.id, 'wss://' + address)
+      }
       return structuredClone(data)
     },
     pair: (id, target, show) =>
@@ -102,5 +117,77 @@ export function sampleAccess(
       active.end(permissions)
       active = undefined
     },
+  }
+}
+
+/**
+ * The shared workspaces of a sample local engine: a workspace file and a
+ * project in the projects root, a hidden project, and a project outside the
+ * root that the owner did not share. With `problem`, the list of the hidden
+ * workspaces cannot be read, and each one is hidden.
+ */
+export function sampleSharing(problem?: string): LocalSharing {
+  const listeners = new Set<() => void>()
+  let state: SharingState = {
+    problem: problem ?? null,
+    workspaces: [
+      {
+        key: '~/projects/vvorkflow.vvorkflow-workspace',
+        name: 'vvorkflow',
+        file: '~/projects/vvorkflow.vvorkflow-workspace',
+        status: problem ? 'hidden' : 'shared',
+      },
+      { key: '~/projects/atlas-api', name: 'atlas-api', status: 'shared' },
+      { key: '~/projects/notes', name: 'notes', status: 'hidden' },
+      {
+        key: '~/code/atlas-web',
+        name: 'atlas-web',
+        status: problem ? 'hidden' : 'notShared',
+      },
+    ],
+  }
+  const status: Record<string, ShareStatus> = {
+    hideWorkspace: 'hidden',
+    showWorkspace: 'shared',
+    shareWorkspace: 'shared',
+  }
+  return {
+    subscribe: (changed) => {
+      listeners.add(changed)
+      return () => void listeners.delete(changed)
+    },
+    change: (action) => {
+      window.sharingActions = [
+        ...(window.sharingActions ?? []),
+        action as { action: string; key?: string },
+      ]
+      if (action.action === 'resetHidden')
+        state = {
+          problem: null,
+          workspaces: state.workspaces.map((workspace) => ({
+            ...workspace,
+            status: workspace.key.startsWith('~/projects/')
+              ? 'shared'
+              : 'notShared',
+          })),
+        }
+      else if ('key' in action)
+        state = {
+          ...state,
+          workspaces: state.workspaces.map((workspace) =>
+            workspace.key === action.key
+              ? { ...workspace, status: status[action.action] }
+              : workspace,
+          ),
+        }
+      return Promise.resolve(structuredClone(state))
+    },
+  }
+}
+
+declare global {
+  interface Window {
+    /** Each change that a sample sharing list got. */
+    sharingActions?: ({ action: string; key?: string } | undefined)[]
   }
 }
