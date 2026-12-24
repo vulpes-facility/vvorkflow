@@ -70,11 +70,14 @@ The owner decides which workspaces the other devices see, and which projects out
    A forget and an eviction remove the approval first, and then the recent workspace, under one hold of the lock of the changes.\
    The policy shares only a workspace that is in both files, and the engine removes each approval of a workspace that is not recent when it makes the policy, also at its start.\
    A file of the state that cannot be read shares nothing outside the projects root, and the next change of the approvals starts from an empty list.
-8. The engine process gives the engine the list of the hidden workspaces: `hidden-workspaces.json` beside the trust file of the device, one list of workspace keys for the engines of this user.\
-   The marker `.vvorkflow/access-initialized` in the projects root tells that a list was made, and it stays out of each remote request with the private folder.\
+8. The engine process gives the engine the list of the hidden workspaces: `.vvorkflow/state/hidden-workspaces.json` in the projects root, one list of workspace keys for the engines of this root, beside its approvals and its recent workspaces.\
+   The marker `.vvorkflow/access-initialized` of the same root tells that a list was made, and both stay out of each remote request with the private folder.\
    With no list and no marker, the engine writes an empty list and then the marker.\
    With the marker, a list that is missing or that cannot be read hides each workspace, also each one in the projects root, until the owner resets the list in Settings after a question.\
    With a valid list and no marker, the engine writes the marker again; a list that cannot be read never makes the marker.\
+   Each read and each change of the list holds the lock of the file `.vvorkflow/state/hidden-workspaces.lock` for the whole read, change and write, also the first one that writes the list and the marker, so two engines or two stores of one root never lose a change of the other.\
+   A store that cannot take the lock in 2 seconds fails, and so hides each workspace.\
+   A reset replaces only a list that cannot be read: a list that reads again under the lock keeps its hidden workspaces, also when the owner confirmed the reset before.\
    The requests and the policy compare a key with the list in one way, so a hidden key in another letter case also takes the projects of its workspace out of the reach.
 9. The engine keeps one immutable policy with its generation, and replaces it under the lock of the changes.\
    A policy that reaches less than the one before it is a contraction, and has the next generation.\
@@ -98,16 +101,22 @@ The owner decides which workspaces the other devices see, and which projects out
     Known limit: on Linux, FUSE cannot tell a network file system such as sshfs or rclone from a local one, so the engine allows FUSE.\
     The engine does not check the volume of the projects root, which the owner chose.
 13. The owner changes the list of the hidden workspaces and shares a workspace only on the computer of the engine, with the actions `readSharing`, `hideWorkspace`, `showWorkspace`, `shareWorkspace` and `resetHidden` of the local access endpoint `/access/v1`, which no remote client reaches.\
+    Only the primary engine, which holds the listeners of the other devices, makes a change, between its handovers: the manager of the access settings runs it, so a handover comes before it or after it, and the next owner reads the list again after its claim and before it serves (rule 11).\
+    A secondary engine refuses a change, as it refuses a change of the other access settings, and changes nothing.\
     The engine changes the list and makes the policy again under one hold of the lock of the changes, and a show takes out each spelling of the key that hides it.\
-    The answer of a change comes only after the remote connections that a contraction ends are gone, and it holds the recent workspaces of the engine with what the other devices see of each one: **Shared**, **Hidden** or **Not shared**.\
+    The engine process admits a remote connection and registers it for this wait in one step, and keeps it registered until the writer of the connection stopped and its socket closed.\
+    The answer of a change comes only after each registered remote connection that a contraction ends is gone, and it holds the recent workspaces of the engine with what the other devices see of each one: **Shared**, **Hidden** or **Not shared**.\
+    A change that is saved but waits too long for a connection fails with that problem, and each window reads the list again.\
+    Each engine process watches the list of its root and makes its policy again when the file changes, so an earlier engine that keeps the connections of other devices after a handover ends the ones that a hide on the primary engine takes away, soon after the answer.\
     A workspace in the projects root is **Shared** when it lists no project outside the root or when its approval holds, and a workspace outside the root is **Shared** only when its approval holds.\
-    The **Engine** category of Settings lists them with the action that changes each one, **Hide**, **Show** or **Share**, and tells the problem of a list that cannot be read with **Reset list**.\
+    The **Engine** category of Settings lists them with the action that changes each one, **Hide**, **Show** or **Share**.\
+    The status bar tells the problems of this list while the Settings tab is the active one, and a list that cannot be read has the action **Reset list** there, so the rows never move.\
     The menu of a row of the local engine in the Workspaces view has the same action ([Workspaces view](workbench.md#workspaces-view), rule 4).
 
 Status: testing.\
 The engine tests in `crates/vvorkflow-engine/tests/sharing.rs` cover the rules above with real folders, also a write, a read and a handover that a contraction comes during, past their admission.\
 The unit tests in `crates/vvorkflow-engine/src/sharing.rs` cover the commit after a contraction, a watch that a contraction comes during, the spellings of a hidden key and the Windows volumes, and the unit test in `crates/vvorkflow-server/src/connection.rs` covers a watch that a worker registers while its connection ends.\
-The unit tests in `crates/vvorkflow-server/src/hidden.rs` cover the rules of the list and its marker, the unit test in `crates/vvorkflow-server/src/sharing.rs` covers the wait for the connections that a change ends, and `crates/vvorkflow-server/tests/server.rs` covers a hide and a show on the local access endpoint with a remote client.\
+The unit tests in `crates/vvorkflow-server/src/hidden.rs` cover the rules of the list and its marker, the lock with eight stores of one root, a late reset, two roots and the watch of an engine; the unit test in `crates/vvorkflow-server/src/sharing.rs` covers the wait for the connections that a change ends, the one in `crates/vvorkflow-server/src/direct/access/primary.rs` covers the refusal of a secondary engine, the one in `crates/vvorkflow-server/src/connection.rs` covers the stop of the writer before the end of its connection, and `crates/vvorkflow-server/tests/server.rs` covers a hide and a show on the local access endpoint with a remote client.\
 The screen tests in `apps/desktop/e2e/engines.spec.ts` and `apps/desktop/e2e/workbench.spec.ts` cover Settings and the menu of the Workspaces view.\
 Not done yet: the CLI, and the volume probes of macOS and Linux, which plug into the same check: until then each volume counts as local there.
 
