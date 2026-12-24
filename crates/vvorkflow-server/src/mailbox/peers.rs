@@ -1,9 +1,12 @@
 //! Direct, bidirectional mail between the owner's registered engines.
 //! Never advertise a route received from another engine.
+mod presence;
 mod recovery;
 mod wire;
 use super::*;
 use crate::{Endpoint, Token};
+pub(super) use presence::Presence;
+use presence::Routes;
 use std::net::SocketAddr;
 use tokio::sync::{mpsc, oneshot};
 
@@ -150,6 +153,8 @@ struct Outgoing {
 
 struct Route {
     address: Option<SocketAddr>,
+    // Also identify a dialed loopback destination, without making it a direct route.
+    destination: Option<SocketAddr>,
     ready: bool,
     engine: Uuid,
     platform: String,
@@ -233,7 +238,7 @@ pub(super) struct Peers {
     instance: Uuid,
     pub(super) machine: Option<String>,
     workers: Mutex<HashMap<SocketAddr, Worker>>,
-    routes: Mutex<HashMap<Uuid, Route>>,
+    routes: Mutex<Routes>,
     roster: watch::Sender<()>,
     dial: watch::Sender<()>,
 }
@@ -265,7 +270,7 @@ impl Default for Peers {
 }
 
 impl Peers {
-    fn routes(&self) -> std::sync::MutexGuard<'_, HashMap<Uuid, Route>> {
+    fn routes(&self) -> std::sync::MutexGuard<'_, Routes> {
         self.routes.lock().unwrap_or_else(|p| p.into_inner())
     }
 
@@ -283,6 +288,7 @@ impl Peers {
     pub(super) async fn discover(&self) {
         let live = self
             .routes()
+            .live
             .values()
             .filter(|r| r.ready)
             .filter_map(|r| r.address)
@@ -309,7 +315,7 @@ impl Peers {
     }
 
     pub(super) fn each_membership(&self, mut visit: impl FnMut(Uuid, Uuid, &rooms::Rooms)) {
-        for route in self.routes().values() {
+        for route in self.routes().live.values() {
             for (&id, run) in &route.runs {
                 visit(id, run.address.unwrap_or(id), &run.rooms);
             }
@@ -319,6 +325,7 @@ impl Peers {
     pub(super) fn describe(&self, run: Uuid) -> Option<MailRun> {
         let routes = self.routes();
         routes
+            .live
             .values()
             .find_map(|route| Some(route.describe(run, route.runs.get(&run)?)))
     }
@@ -327,7 +334,11 @@ impl Peers {
     /// engine reads it. Whether the sender is remote.
     pub(super) fn acknowledge(&self, to: Uuid, from: Uuid, id: Uuid) -> bool {
         let routes = self.routes();
-        let Some(route) = routes.values().find(|route| route.runs.contains_key(&to)) else {
+        let Some(route) = routes
+            .live
+            .values()
+            .find(|route| route.runs.contains_key(&to))
+        else {
             return false;
         };
         if route.acks {
@@ -340,7 +351,7 @@ impl Peers {
     pub(super) fn visible_runs(&self) -> Vec<MailRun> {
         let mut peers = Vec::new();
         let mut seen = std::collections::HashSet::new();
-        for route in self.routes().values() {
+        for route in self.routes().live.values() {
             for (id, run) in &route.runs {
                 if seen.insert(*id) {
                     peers.push(route.describe(*id, run));
@@ -367,10 +378,11 @@ impl Peers {
         previous: Option<Uuid>,
     ) -> Result<(Uuid, oneshot::Receiver<Reply>), &'static str> {
         let routes = self.routes();
-        if previous.is_some_and(|link| routes.contains_key(&link)) {
+        if previous.is_some_and(|link| routes.live.contains_key(&link)) {
             return Err("Delivery pending. Retry with the same key.");
         }
         let (&link, route) = routes
+            .live
             .iter()
             .find(|(_, r)| {
                 r.runs.get(&to).is_some_and(|run| {
@@ -413,7 +425,7 @@ impl Mail {
                 MailKey::Loopback(_) => address.to_string(),
             })
             .collect::<std::collections::BTreeSet<_>>();
-        for route in self.peers.routes().values().filter(|r| r.ready) {
+        for route in self.peers.routes().live.values().filter(|r| r.ready) {
             if let Some(address) = route.address {
                 connected.insert(format!("wss://{address}"));
             }
@@ -451,13 +463,13 @@ impl Mail {
         });
         {
             let mut routes = self.peers.routes();
-            let before = routes.len();
-            routes.retain(|_, r| {
+            let before = routes.live.len();
+            routes.retain(|r| {
                 r.owner
                     .is_none_or(|id| workers.values().any(|w| w.id == id))
                     && r.address.is_none_or(|a| workers.contains_key(&a))
             });
-            if routes.len() != before {
+            if routes.live.len() != before {
                 drop(routes);
                 self.refresh_subscriptions(&mut self.members(), None);
                 self.activity.changed();
@@ -499,6 +511,7 @@ impl Mail {
             let connected = self
                 .peers
                 .routes()
+                .live
                 .values()
                 .any(|r| r.address == Some(dest.address));
             if !connected && !self.frozen() && !self.members().is_empty() {
@@ -538,6 +551,7 @@ impl Mail {
                 && !self
                     .peers
                     .routes()
+                    .live
                     .values()
                     .any(|r| r.address == Some(dest.address));
             tokio::select! {
@@ -606,7 +620,7 @@ struct Link<'a> {
 
 impl Drop for Link<'_> {
     fn drop(&mut self) {
-        let removed = self.mail.peers.routes().remove(&self.id);
+        let removed = self.mail.peers.routes().remove(self.id);
         if let Some(route) = removed {
             // A saved destination may have been using the inbound half
             // of a simultaneous dial. Its worker has no socket to wake it.
@@ -652,9 +666,10 @@ impl<'a> Link<'a> {
         let id = Uuid::new_v4();
         let (tx, outgoing) = mpsc::channel(MAX_PENDING);
         let workers = mail.peers.workers.lock().unwrap_or_else(|p| p.into_inner());
-        if owner.is_some_and(|id| !workers.values().any(|w| w.id == id)) {
-            return Err(());
-        }
+        let destination = match owner {
+            Some(id) => Some(*workers.iter().find(|(_, w)| w.id == id).ok_or(())?.0),
+            None => address,
+        };
         let mut routes = mail.peers.routes();
         let mut replaced = VecDeque::new();
         if let Some(peer) = address {
@@ -663,7 +678,7 @@ impl<'a> Link<'a> {
             // instance cannot take the address back while its replacement
             // lives, so two engines with one device identity cannot loop.
             let prefer_dial = mail.peers.instance < engine;
-            if routes.values().any(|r| {
+            if routes.live.values().any(|r| {
                 r.address == Some(peer)
                     && (r.replaced.contains(&engine)
                         || r.engine == engine
@@ -677,7 +692,7 @@ impl<'a> Link<'a> {
             // socket after the peer wakes, or the runs of an instance that
             // restarted or handed over without a close. Dropping a route
             // drops its sender, which also ends its link.
-            routes.retain(|_, r| {
+            routes.retain(|r| {
                 if r.address != Some(peer) {
                     return true;
                 }
@@ -690,10 +705,11 @@ impl<'a> Link<'a> {
                 replaced.pop_front();
             }
         }
-        routes.insert(
+        routes.live.insert(
             id,
             Route {
                 address,
+                destination,
                 ready: false,
                 engine,
                 platform,
@@ -767,12 +783,7 @@ impl<'a> Link<'a> {
                                 if value > latest { *latest = value.clone(); }
                             }
                         }
-                        {
-                            let mut routes=self.mail.peers.routes();
-                            let route=routes.get_mut(&self.id).ok_or(())?;
-                            route.runs=runs;
-                            route.ready=true;
-                        }
+                        self.mail.peers.routes().publish(self.id, runs)?;
                         self.mail.merge_descriptions(&edits);
                         self.mail.activity.changed();
                         if let Some(notify) = ready.take() {
@@ -810,7 +821,7 @@ impl<'a> Link<'a> {
             return Err(());
         }
         let routes = self.mail.peers.routes();
-        let route = routes.get(&self.id).ok_or(())?;
+        let route = routes.live.get(&self.id).ok_or(())?;
         if letter.body.len() > 4096
             || letter.body.trim().is_empty()
             || members.contains_key(&letter.from)
@@ -869,7 +880,11 @@ impl<'a> Link<'a> {
     fn acknowledged(&self, to: Uuid, from: Uuid, id: Uuid) {
         let recipient = {
             let routes = self.mail.peers.routes();
-            let Some(run) = routes.get(&self.id).and_then(|route| route.runs.get(&from)) else {
+            let Some(run) = routes
+                .live
+                .get(&self.id)
+                .and_then(|route| route.runs.get(&from))
+            else {
                 return;
             };
             run.address.unwrap_or(from)

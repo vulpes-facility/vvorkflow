@@ -75,6 +75,7 @@ pub(super) mod deadline {
 struct Export<'a> {
     kind: &'static str,
     runs: &'a HashMap<Uuid, Member>,
+    presence: peers::Presence,
     registrations: u64,
     origins: HashMap<Uuid, registration::Origin>,
     resumes: &'a resume::Resumes,
@@ -84,6 +85,8 @@ struct Export<'a> {
 pub(crate) struct MailboxSnapshot {
     kind: String,
     runs: HashMap<Uuid, Member>,
+    #[serde(default)]
+    presence: peers::Presence,
     registrations: u64,
     origins: HashMap<Uuid, registration::Origin>,
     resumes: resume::Resumes,
@@ -93,6 +96,7 @@ const KIND: &str = "mailbox.handover.v1";
 impl MailboxSnapshot {
     #[cfg(test)]
     pub(super) fn restore_test_runs(self, mail: &Mail) {
+        mail.peers.restore_presence(self.presence);
         *mail.members() = self.runs;
     }
 
@@ -160,6 +164,7 @@ impl Mail {
             &Export {
                 kind: KIND,
                 runs: &members,
+                presence: self.peers.transfer_presence(),
                 origins,
                 registrations: self.registrations.load(Ordering::Relaxed),
                 resumes: &self.resumes.lock().unwrap(),
@@ -221,6 +226,7 @@ impl Mail {
         let ep = &shared.endpoint;
         self.registrations
             .store(snapshot.registrations, Ordering::Relaxed);
+        self.peers.restore_presence(snapshot.presence);
         snapshot.resumes.adopt(ep);
         for (id, mut run) in snapshot.runs {
             run.marker = resume::Marker::reopen(ep, run.address, &run.workspace);

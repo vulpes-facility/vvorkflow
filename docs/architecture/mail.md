@@ -286,7 +286,7 @@ An ordinary question in the final text of a turn has no distinct hook in any of 
    The notice MUST NOT include any sender, room or agent data. Muted mail MUST NOT hold a batch open.
 3. `room.join` and `room.leave` indicate changes in the visible membership of joined rooms.\
    `room.describe` indicates a description change. The editor does not receive a notice for its own change.\
-   `agent.online` and `agent.offline` indicate changes in visible agent IDs, including connections and disconnections.\
+   `agent.online` and `agent.offline` indicate changes in agent presence ([Pager between engines](#pager-between-engines), rule 4).\
    Read changes with `vv inbox`. Acknowledge them with `vv ack <id>`.\
    The run keeps up to 64 pending changes separately from the message limit and drops the oldest change on overflow.\
    Changes cannot receive replies.
@@ -434,6 +434,13 @@ The history survives a restart, a handover, an update and a reboot within a day.
    The connection carries mail in both directions and cannot issue app or terminal commands.
 4. Registration, exit and room events update the roster.\
    The receiver MUST wait for all parts of a large roster before it replaces the previous roster.\
+   When a route ends or a new link replaces it, its runs MUST leave the agent list and the delivery routes immediately.\
+   Only for agent notices, the engine keeps these runs present for up to 60 seconds.\
+   The first complete roster from the same address ends the wait.\
+   A run that remains present gives no notice. A missing run gives one `agent.offline` notice.\
+   Without a new roster, the local timer ends the wait and gives the same notice without sending a packet.\
+   A local run that ends or a run that leaves a live roster gives its notice immediately.\
+   A managed handover keeps the run IDs and the presence of the peers.\
    A new registration, a listener, a list request or a change to the saved engines can retry a failed connection.\
    The engine MUST NOT send periodic traffic on an idle connection.\
    Each live connection checks local interface addresses and wall time every five seconds without contacting its peer.\
