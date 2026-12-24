@@ -40,7 +40,15 @@ app core ──WebSocket──► 127.0.0.1:7878 ══secure forwarding══�
 ### Connection manager
 
 1. The **Engine** category of Settings lists the local engine and each remote engine that the user added with a name, an address, and a device certificate or token.
-2. A direct address starts with `wss://` and contains an IP address and a port.\
+2. A direct address starts with `wss://` and contains a host and a port.\
+   The host is a DNS name, such as `wss://build-box:7879`, an IPv4 address, such as `wss://100.64.0.2:7879`, or an IPv6 address in brackets, such as `wss://[fd7a:115c:a1e0::1]:7879`.\
+   A short name, a Tailscale MagicDNS name, a full domain name, and a dynamic DNS name are all DNS names: the resolver of the operating system finds them, with its search domains and its hosts file.\
+   A name MUST NOT end with a label that is a number, such as `10.1`, because some resolvers read it as an IPv4 address.\
+   The app and the engine keep a name in lowercase and find its addresses again at each connection, so a new IP of the other computer does not need a new pairing.\
+   The client tries each address of the answer, IPv6 and IPv4 in turn, and starts the next address 250 ms after the previous start, or 10 ms after it when an attempt failed, while the earlier attempts continue ([RFC 8305](https://www.rfc-editor.org/rfc/rfc8305.html)).\
+   The client MUST NOT connect to an unspecified or multicast address or to port zero, in an answer, as a literal or in a saved route.\
+   An IPv6 link-local address keeps its scope, such as `[fe80::1%7]:7879`.\
+   The pinned device certificate identifies the other engine, not its address.\
    A token connection uses a port on the loopback interface of the app computer: `127.0.0.1`, `[::1]`, or `localhost`, with the port.\
    The app MUST check each saved address before it reads the token.\
    The client MUST reject a non-loopback address before it opens a plain WebSocket.
@@ -100,6 +108,7 @@ vvorkflow MUST NOT open router ports, change firewall rules or require a specifi
 The desktop starts with **Remote connections** off.\
 This switch controls incoming and outgoing workbench connections, pairing and mail together.\
 The first use requires a specific local IP address and port.\
+A listener address is always an IP address of this computer, never a name.\
 The app keeps the preferred address when the switch is off.\
 The engine reads an existing listener address as an enabled preference.\
 Only the local native client uses the private `/access/v1` endpoint to configure its engine.\
@@ -128,6 +137,23 @@ Both owners MUST compare and confirm the digits within 90 seconds.\
 Each computer MUST select its own grants with no initial selection.\
 The `VVP2` handshake sends the listening port over TLS.\
 The receiving engine uses the source IP it observed on the connection for the return route.\
+The initiator keeps the address that its owner entered, also a name, as its route to the receiver.\
+The initiator connects from the IP of its listener, so it tries only the addresses of the same IP version.\
+A device MUST NOT take a return route from an address that the other device sends.\
+The owner can change the saved route of a paired device on this computer with **Change address** in Settings > Engine, to a host name or to another IP.\
+A name MUST resolve when the owner saves it.\
+`trusted.json` keeps an IP for each route, and `routes.json` beside it keeps the name, because an engine of an earlier version still reads `trusted.json` for its sessions and refuses unknown fields ([Engine versions](engine.md#engine-versions)).\
+Each name in `routes.json` is bound to the device and to its exact IP in `trusted.json`, and it counts only while both match, so a failed or partial write never gives an old IP a new name.\
+A save that keeps `trusted.json` as it is replaces `routes.json` in one atomic write, or in none when the names do not change.\
+Any other save makes `trusted.json` its last write that can fail it.\
+Before it, one write of `routes.json` puts each name of the new entries in force and keeps the names of the old entries.\
+The save leaves this write out only when the names in force and the whole file are already these names, so a name that a stopped save or a failed cleanup left never meets the new trust file.\
+After it, one more write drops the names that no entry uses any longer.\
+That write cannot fail the save, because a name that no entry uses counts for nothing.\
+So a save that fails leaves the old grants, and a save that succeeds has the new grants with their names.\
+A `routes.json` that cannot be read is an error, never an empty list.\
+Two paired devices MUST NOT have the same IP or the same route, also when a name resolves again to another IP.\
+Each connection checks the pinned certificate, whatever the route.\
 Both peers MUST confirm the code before either can save a new grant and return route.\
 A failed exchange MUST roll back the new pairing on the side that detected the failure.\
 A grant stays unconfirmed until the other engine confirms that it saved its own grant.\
