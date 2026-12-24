@@ -10,7 +10,8 @@ Version 0.18 adds these changes to [version 0.17](https://github.com/vulpes-faci
 - A headless engine for Linux: a user service, signed packages for x64 and ARM64, and verified updates from the server CLI ([M37](#m37-linux-headless-engine)).
 - Workspace sharing: other devices see only the projects root and the workspaces that the owner opened or shared, and the owner can hide, show and share each workspace ([M38](#m38-workspace-sharing)).
 - Remote engines by host name, the workspaces of saved remote engines in the Workspaces view, and remote access from the server CLI ([M39](#m39-remote-engines)).
-- Scopes for the agent and room notices of the Pager, with the contacts of a run as the default ([M40](#m40-pager-notice-scopes)).
+- Scopes for the agent and room notices of the Pager ([M40](#m40-pager-notice-scopes)).\
+  Agent notices report the contacts of a run by default, and room notices report the joined rooms.
 - Local files and terminal links that open in other apps, checked copies of remote files, and **Open with** for these copies ([M41](#m41-files-in-other-apps)).
 - Android opens checked copies of PC files in other apps, and a tap on a terminal opens the keyboard ([M36](#m36-android)).
 - A build label for each development build in About, Settings and the server CLI ([M42](#m42-build-labels)).
@@ -20,7 +21,9 @@ The [milestone table](#existing-milestones) gives the status of each milestone.
 
 ### Checks of version 0.18
 
-CI runs the screen tests in Chromium and WebKit, the app tests on Windows, Linux and macOS, the Android check on an emulator, and the build of the Linux engine on x64 and ARM64.\
+CI runs the screen tests in Chromium and WebKit.\
+It runs the app tests on Windows, Linux and macOS, and the Android check on an emulator.\
+It builds the Linux engine on x64 and ARM64.\
 After the release, the [update check](../.github/workflows/update-check.yml) updates the installed Windows app of version 0.17 to version 0.18 through the status bar of the app.
 
 These checks are still open:
@@ -118,8 +121,11 @@ Check that both local terminals still work and that the saved pair delivers new 
   The iOS app stays outside this milestone.
 
 The Android job of CI builds the debug APK and runs it on an Android 17 emulator with a disposable PC engine for each change that reaches the Android app ([Checks](architecture/android.md#checks)).\
-The check covers pairing, a tap that opens the keyboard on a terminal, the end of a PC shell, recovery after the PC comes back and after a process restart, and a draft that stays when the PC withdraws write access.\
-It also opens a copy of a PC file in another app, and a program gets no copy ([Workspaces and files](architecture/android.md#workspaces-and-files)).\
+The check covers pairing and a tap that opens the keyboard on a terminal.\
+It covers the end of a PC shell, and recovery after the PC comes back and after a process restart.\
+It covers a draft that stays when the PC withdraws write access.\
+It also checks the button of a copy of a PC file: **Open copy** is off for a program and on for a text file ([Workspaces and files](architecture/android.md#workspaces-and-files)).\
+A separate check, not in CI, opened a copy in a disposable viewer app.\
 Version 0.17 added the [release APK](architecture/android.md#release-apk) and its update notice.\
 Before a mobile release, repeat the connection, keyboard and recovery checks on a physical Android phone with a Windows PC on a private network.
 
@@ -159,23 +165,31 @@ The live check between two computers is still open ([M35](#m35-peer-connections)
 ### M40 Pager notice scopes
 
 - `agent.online` and `agent.offline` MUST report only the agents in the scopes of the subscription ([Event subscriptions](architecture/mail.md#event-subscriptions)).\
-  The default scope is the contacts of the run.
-- A subscription MAY name agents, rooms or workspaces, or all agents.\
-  A subscription with scopes is a new request, which an earlier engine refuses.
+  Their default scope is the contacts of the run.\
+  A subscription to them MAY name agents, rooms or workspaces, or all agents.
+- `room.join`, `room.leave` and `room.describe` report the joined rooms of the run by default.\
+  A subscription to them MAY name only rooms.\
+  `room.message` and `dm.received` take no scope.
+- A subscription with scopes is a new request, which an earlier engine refuses.
 - After a short loss of the link to a peer, the engine keeps the runs of that peer present for agent notices for up to 60 seconds ([Pager between engines](architecture/mail.md#pager-between-engines)).
 
 ### M41 Files in other apps
 
-- **Open in default app** and **Open with…** MUST open a local file of the Explorer or of a terminal link with an app of the system on Windows, macOS and Linux ([External apps](architecture/files.md#external-apps-and-file-managers), [Links](architecture/terminals.md#links)).
+- **Open in default app** and **Open with…** MUST open a local file with an app of the system ([External apps](architecture/files.md#external-apps-and-file-managers)).\
+  The file comes from the Explorer or from a terminal link ([Links](architecture/terminals.md#links)).\
+  This applies on Windows, macOS and Linux.\
+  On Linux, **Open with…** needs version 3 or later of the OpenURI portal; without it, the menu turns the action off and tells the reason.
 - A file of a remote engine MUST open only as a checked copy ([Copies of remote files](architecture/files.md#copies-of-remote-files)).\
   The app core reads the copy through the engine, refuses programs, marks the origin of the copy on Windows and macOS, and checks the file again at each launch.
 - Android MUST use the same classification, limits and cache ([M36](#m36-android)).
 
 ### M42 Build labels
 
-- A development build MUST show a label with the next minor version, the count of commits since the last release and the short commit ID, such as `0.18.0-dev.12+a1b2c3d` ([Version labels](conventions/release.md#version-labels)).\
+- A development build with a reachable release tag MUST show a label with the next minor version, the count of commits since that tag and the short commit ID, such as `0.18.0-dev.12+a1b2c3d` ([Version labels](conventions/release.md#version-labels)).\
+  Without Git or a reachable release tag, the label is the configured version followed by `-dev`.\
   A release build shows its release.
-- **About vvorkflow** and its **Copy** action MUST show the labels of the app and of the engine.\
+- **About vvorkflow** and its **Copy** action MUST show the label of the app and the label of the connected engine.\
+  An older engine shows only its release, and with no engine, About shows **Not connected**.\
   **Settings > Engine** and `vvorkflow-server --version` show the label of the engine.
 - The label MUST NOT change the version files, the protocol checks, the handover or the updates.
 
@@ -222,7 +236,7 @@ The live check between two computers is still open ([M35](#m35-peer-connections)
 | [M37 Linux headless engine](#m37-linux-headless-engine)             | Run the engine as a Linux user service from signed x64 and ARM64 packages, with verified updates.                                                              | In testing            |
 | [M38 Workspace sharing](#m38-workspace-sharing)                     | Share only the workspaces that the owner opened or shared, and hide, show and share each one.                                                                  | In testing            |
 | [M39 Remote engines](#m39-remote-engines)                           | Connect by host name, list the workspaces of saved remote engines and manage remote access from the server CLI.                                                | Done                  |
-| [M40 Pager notice scopes](#m40-pager-notice-scopes)                 | Limit agent and room notices to the contacts of a run or to named agents, rooms and workspaces.                                                                | Done                  |
+| [M40 Pager notice scopes](#m40-pager-notice-scopes)                 | Limit agent notices to the contacts of a run or to named agents, rooms and workspaces, and room notices to joined or named rooms.                              | Done                  |
 | [M41 Files in other apps](#m41-files-in-other-apps)                 | Open local files and terminal links in other apps, and remote files as checked copies.                                                                         | Done                  |
 | [M42 Build labels](#m42-build-labels)                               | Show the label of each development build for the app and the engine.                                                                                           | Done                  |
 
