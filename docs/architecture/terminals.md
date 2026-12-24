@@ -22,7 +22,7 @@ close tab (after a question) / end of the shell ──► the session ends
    The request has no command: the program is the shell of a [profile](#profiles) of the engine, and the user types each command (value 6).\
    When the shell does not start, the request fails (`failedPrecondition`), and no session stays.\
    On macOS, opens of pseudo terminals at the same moment can make the kernel return its internal error `EREDRIVEOPEN` (-6).\
-   The engine then opens the pseudo terminal again, at most three times in all.
+   When the open call itself returns that error, the engine opens the pseudo terminal again, at most three times in all.
 3. The shell gets the environment that the engine started with, without the variables that hold a secret of the engine, and with `TERM=xterm-256color`, `COLORTERM=truecolor`, and `TERM_PROGRAM=vvorkflow`.\
    When that environment names no locale (`LC_ALL`, `LC_CTYPE`, or `LANG`), as for an app that macOS starts from the Finder, the shell on macOS gets `LANG=<language>_<region>.UTF-8` from the locale of the user, as in Terminal.app and iTerm2, or `LC_CTYPE=UTF-8` when the system does not have that locale.
 4. The id of a session is 16 characters, each one an ASCII digit or a lowercase letter from `a` to `f`, from a random number.\

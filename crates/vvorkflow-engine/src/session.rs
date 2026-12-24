@@ -167,11 +167,14 @@ fn open_pty(size: PtySize) -> Result<portable_pty::PtyPair, impl std::fmt::Displ
     }
 }
 
-/// Whether an open of a pseudo terminal failed with `EREDRIVEOPEN`.
-/// portable-pty keeps the OS error only in the text of its error, as the
-/// `Debug` form of [`std::io::Error`].
+/// Whether the `openpty` call failed with `EREDRIVEOPEN`. portable-pty keeps
+/// the OS error only in the text of its error, after the name of the call,
+/// as the `Debug` form of [`std::io::Error`]. Only that call matches: the
+/// same code from a later step, such as `fcntl`, is another failure.
 fn redriven(error: &impl std::fmt::Display) -> bool {
-    error.to_string().contains("code: -6,")
+    error
+        .to_string()
+        .starts_with("failed to openpty: Os { code: -6,")
 }
 
 /// Admits a launch when fewer than `max` launched sessions, at most
@@ -1436,6 +1439,12 @@ fn only_a_redriven_open_of_a_pseudo_terminal_opens_again() {
     // ENXIO, out of pseudo terminals, and another negative code.
     assert!(!redriven(&error(6)));
     assert!(!redriven(&error(-60)));
+    // The same code from the step after the open is not the race.
+    let cloexec = format!(
+        "fcntl to set CLOEXEC failed: {:?}",
+        std::io::Error::from_raw_os_error(-6)
+    );
+    assert!(!redriven(&cloexec));
 }
 
 // The launched sessions: at most the policy's count at once over this
