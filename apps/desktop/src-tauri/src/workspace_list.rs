@@ -26,6 +26,14 @@ use super::{
 /// keeps no other section of the list.
 const ANSWER_TIME: Duration = Duration::from_secs(3);
 
+async fn within_deadline<T>(
+    request: impl Future<Output = Result<T, EngineError>>,
+) -> Result<T, EngineError> {
+    tokio::time::timeout(ANSWER_TIME, request)
+        .await
+        .unwrap_or_else(|_| Err(browser_error("The engine does not answer.".into())))
+}
+
 /// The workspaces of one engine.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -69,6 +77,9 @@ enum Source {
 /// Resolve the credential off the runtime threads, inside the deadline for
 /// this engine. Reading the saved preference never starts a local engine.
 async fn saved_router(app: AppHandle, engine: RemoteEngine) -> EngineState {
+    // A timeout cannot stop a blocking read that has started. Prompt::Never
+    // keeps it from waiting for a dialog, and the read holds no catalog lock.
+    // A late router drops without a request, so it never connects.
     tokio::task::spawn_blocking(move || {
         let settings = &app.state::<Workbenches>().settings;
         let engines = app.state::<Engines>();
@@ -141,10 +152,7 @@ async fn sections<F: Future<Output = Listing> + Send + 'static>(
         let asking = asking.to_owned();
         let answer = list(source, drafts);
         reads.spawn(async move {
-            let answer = tokio::time::timeout(ANSWER_TIME, answer)
-                .await
-                .unwrap_or_else(|_| Err(browser_error("The engine does not answer.".into())));
-            let (workspaces, error) = match answer {
+            let (workspaces, error) = match within_deadline(answer).await {
                 Ok((recent, sessions)) => (rows(recent, &sessions, &owners, &asking), None),
                 Err(error) if error.code == ErrorCode::PermissionDenied => (
                     Vec::new(),
@@ -202,27 +210,36 @@ pub async fn forget_workspace(
     engine: Option<String>,
     key: String,
 ) -> Result<(), EngineError> {
-    let router = match views.engines().into_iter().find(|(id, _)| id == &engine) {
-        Some((_, router)) => router?,
-        None => {
-            let id = engine
-                .as_deref()
-                .filter(|_| vvorkflow_server::access::configured(&views.settings))
-                .ok_or_else(|| browser_error("No window uses this engine.".into()))?;
-            let saved = app.state::<Engines>().find(id)?;
-            saved_router(app, saved).await?
-        }
+    let window = views.engines().into_iter().find(|(id, _)| id == &engine);
+    let temporary = window.is_none();
+    let operation = async {
+        let router = match window {
+            Some((_, router)) => router?,
+            None => {
+                let id = engine
+                    .as_deref()
+                    .filter(|_| vvorkflow_server::access::configured(&views.settings))
+                    .ok_or_else(|| browser_error("No window uses this engine.".into()))?;
+                let saved = app.state::<Engines>().find(id)?;
+                saved_router(app, saved).await?
+            }
+        };
+        let ask = |request: Request| {
+            let router = Arc::clone(&router);
+            async move { router.request(request).await }
+        };
+        let forget = Request::ForgetWorkspace(ForgetWorkspace { key });
+        match engine {
+            Some(id) => drafts_of(&views, id).request(forget, ask).await?,
+            None => ask(forget).await?,
+        };
+        Ok(())
     };
-    let ask = |request: Request| {
-        let router = Arc::clone(&router);
-        async move { router.request(request).await }
-    };
-    let forget = Request::ForgetWorkspace(ForgetWorkspace { key });
-    match engine {
-        Some(id) => drafts_of(&views, id).request(forget, ask).await?,
-        None => ask(forget).await?,
-    };
-    Ok(())
+    if temporary {
+        within_deadline(operation).await
+    } else {
+        operation.await
+    }
 }
 
 fn parse<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> Result<T, EngineError> {

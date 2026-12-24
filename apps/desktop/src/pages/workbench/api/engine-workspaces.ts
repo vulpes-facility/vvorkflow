@@ -40,9 +40,10 @@ function group(section: WorkspaceSection): WorkspaceGroup {
 /**
  * The list of the workspaces for the Workspaces view, the Switch workspace
  * list and the Welcome tab (`docs/architecture/workbench.md`, "Workspaces
- * view"). It reads the app core again when the window gets the focus, when
- * a window shows another workspace or closes, and when a terminal of this
- * window's engine starts or ends (`sessions` changes).
+ * view"). It reads the app core again when a window shows another workspace
+ * or closes and when a terminal of this window's engine starts or ends
+ * (`sessions` changes). Focus also refreshes the list of open windows
+ * when the Workspaces view is closed.
  *
  * @param openPath - Opens a path of this window's engine in this window.
  */
@@ -65,6 +66,7 @@ export function useEngineWorkspaces(
     queryKey: [...sectionsKey, includeSaved],
     queryFn: () => listWorkspaces(includeSaved),
     enabled: tauri && visible,
+    refetchOnWindowFocus: !includeSaved,
     placeholderData: includeSaved ? (windows) => windows : undefined,
     gcTime: includeSaved ? 0 : undefined,
   })

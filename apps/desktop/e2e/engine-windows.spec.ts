@@ -327,6 +327,11 @@ test('only a visible Workspaces view asks saved engines and switches to a remote
   await view.click()
   await expect(remote).toBeVisible()
   expect(engine.savedReads).toBe(1)
+  // Storybook's Query client listens for visibilitychange on the window.
+  // Signal focus without hiding the document or reopening the view.
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('visibilitychange'))
+  })
   await view.click()
   await expect(remote).toBeHidden()
   await page.evaluate(() => {

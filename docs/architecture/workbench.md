@@ -106,6 +106,7 @@ Status: done on Windows, with the test in `apps/desktop/e2e-app/app.test.ts`.
    It has **Switch to workspace**, **Open in new window**, and **Remove from recent**.\
    **Open in new window** opens the workspace in a new window on its engine, or gives the focus to the window that shows it.\
    **Remove from recent** takes the workspace out of the recent workspaces of its engine, and the engine keeps its state ([Workspace](workspaces.md#workspace), rule 11).\
+   When this action uses a temporary connection, the app waits up to 3 seconds for the answer.\
    While a window shows the workspace, while a terminal of it runs, or while it has unsaved edits, that item is disabled and tells the reason.\
    The error of an action shows as a notice in the status bar.
 5. The rows of a section follow the listbox pattern of the WAI-ARIA Authoring Practices, with one tab stop in each section.\
@@ -117,7 +118,8 @@ Status: done on Windows, with the test in `apps/desktop/e2e-app/app.test.ts`.
    `mod+Shift+O` is not a default key of Windows Terminal, GNOME Terminal, or Terminal.app, and not a browser key of WebView2.\
    `mod+Shift+R` is not used, because it reloads the page in WebView2.
 7. The view, the list, **Open Recent**, and the **Recent** section of the Welcome tab read one list of the app core.\
-   The window reads it again when the view or the list opens, when the window gets the focus, when a window of the app shows another workspace or closes, when the window opens a workspace, after **Remove from recent**, and when a terminal on the engine of the window starts or ends.\
+   The window reads it again when the view or the list opens, when a window of the app shows another workspace or closes, when the window opens a workspace, after **Remove from recent**, and when a terminal on the engine of the window starts or ends.\
+   When the window gets the focus, it reads the list again only if the Workspaces view is closed, so a change of focus cannot start temporary connections.\
    The list does not change by itself while the window has no focus: a terminal that starts on another engine shows at the next read.\
    On Windows and Linux, the window also reads the list when the File menu opens.\
    On macOS, the window with the focus updates the system menu when the list changes.\
