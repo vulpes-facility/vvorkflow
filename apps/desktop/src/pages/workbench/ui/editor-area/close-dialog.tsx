@@ -104,7 +104,7 @@ export function CloseDialog({ request, onDone }: CloseDialogProps) {
               </DialogDescription>
             </DialogHeader>
             {!one && (
-              <ul className="list-inside list-disc text-xs text-muted-foreground">
+              <ul className="list-disc ps-4 text-xs text-muted-foreground">
                 {/* Two files can have one name. The list stays as it is
                     while the question shows. */}
                 {titles.map((title, index) => (

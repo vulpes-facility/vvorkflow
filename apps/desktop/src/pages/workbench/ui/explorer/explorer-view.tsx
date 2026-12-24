@@ -415,7 +415,7 @@ export function ExplorerView({
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Open linked worktree?</DialogTitle>
-            <DialogDescription className="wrap-anywhere">
+            <DialogDescription>
               Open {candidate && displayPath(candidate.path)} and remember this
               path for {candidate && displayPath(candidate.project)} on this
               engine. Files will appear in Explorer and Search.
@@ -470,9 +470,7 @@ export function ExplorerView({
                 ? 'Could not open the item'
                 : 'Could not copy the path'}
             </DialogTitle>
-            <DialogDescription className="wrap-anywhere">
-              {paths.failed ?? openError}
-            </DialogDescription>
+            <DialogDescription>{paths.failed ?? openError}</DialogDescription>
           </DialogHeader>
         </DialogContent>
       </Dialog>

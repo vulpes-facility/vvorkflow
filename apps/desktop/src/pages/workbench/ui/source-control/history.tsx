@@ -204,14 +204,14 @@ function CommitDetails({ item, base, pick, source, tree, open }: CommitProps) {
   return (
     <>
       <DialogTitle>Commit details</DialogTitle>
-      <p className="max-h-48 overflow-auto wrap-anywhere whitespace-pre-wrap select-text">
+      <p className="max-h-48 overflow-auto whitespace-pre-wrap select-text">
         {item.message || item.summary || '(no message)'}
       </p>
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
         <dt className="text-muted-foreground">Commit</dt>
         <dd className="font-mono break-all select-text">{item.commit}</dd>
         <dt className="text-muted-foreground">Author</dt>
-        <dd className="wrap-anywhere">{item.author}</dd>
+        <dd>{item.author}</dd>
         <dt className="text-muted-foreground">Date</dt>
         <dd>{dateTime(item)}</dd>
         {item.parents.length > 1 && (

@@ -66,7 +66,7 @@ export function AboutDialog({
               {aboutRows(app.data, engine).map(([label, value]) => (
                 <div key={label} className="contents">
                   <dt className="text-muted-foreground">{label}</dt>
-                  <dd className="wrap-anywhere select-text">{value}</dd>
+                  <dd className="select-text">{value}</dd>
                 </div>
               ))}
             </dl>

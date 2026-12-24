@@ -177,7 +177,8 @@ Tables and code blocks scroll horizontally inside the preview.
   It is off while the PC cannot be reached, while **End terminal** asks, and after the session ends.
 - A tap on a web address in the output opens the confirmation sheet of the web links of a Markdown preview ([Links](terminals.md#links), rule 14).\
   The tap does not give the focus to the terminal, so the soft keyboard does not open behind the sheet.\
-  A touch on other text does not change, and a mouse or a hardware keyboard keeps the modifier of rule 1.
+  A tap elsewhere on the terminal MUST focus its input in the same gesture to open the soft keyboard.\
+  A mouse or a hardware keyboard keeps the modifier of rule 1.
 - Back detaches the view.\
   Only a confirmed **End terminal** request from this view stops a shell.\
   Closing the app or switching workspaces MUST NOT end a session.

@@ -549,7 +549,7 @@ export function EngineSettings({
                   value={confirm.grants}
                   change={(grants) => setConfirm({ ...confirm, grants })}
                 />
-                <DialogDescription className="text-xs wrap-anywhere select-text">
+                <DialogDescription className="text-xs select-text">
                   SHA-256 <span className="block font-mono">{device.id}</span>
                 </DialogDescription>
               </>

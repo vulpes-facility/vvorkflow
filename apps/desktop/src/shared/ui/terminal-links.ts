@@ -357,13 +357,9 @@ function cellAt(terminal: Terminal, clientX: number, clientY: number) {
 }
 
 /**
- * Makes a tap of a finger on a web address in the output give its URL to
- * the function of `opener` (docs/architecture/terminals.md, "Links"): a
- * touch screen has no modifier key for a click. A tap is as the tap of
- * xterm.js: it ends in 700 ms and moves less than 30 px each way, so a
- * scroll and a long press are no taps. A press on a web address makes no
- * mouse events, so the terminal does not take the focus for it, and a press
- * on other text stays as it is. Without that function, a tap does nothing.
+ * On a touch screen, give the tapped web address to the opener or focus
+ * the terminal for typing. Without an opener, leave touch handling to
+ * xterm.js. Use its tap limits to exclude scrolling and long presses.
  */
 export function tapWebLinks(
   terminal: Terminal,
@@ -371,7 +367,8 @@ export function tapWebLinks(
   opener: () => ((url: string) => void) | undefined,
   signal: AbortSignal,
 ) {
-  let tap: { id: number; x: number; y: number; time: number } | undefined
+  let tap:
+    { id: number; x: number; y: number; time: number; url?: string } | undefined
   const linkAt = (x: number, y: number) => {
     const cell = cellAt(terminal, x, y)
     return cell && webLinkAt(terminal, cell.x, cell.y)
@@ -383,13 +380,15 @@ export function tapWebLinks(
   listen('pointerdown', (event) => {
     tap = undefined
     if (event.pointerType !== 'touch' || !event.isPrimary || !opener()) return
-    if (!linkAt(event.clientX, event.clientY)) return
-    event.preventDefault()
+    const url = linkAt(event.clientX, event.clientY)
+    // Suppress mouse events that could focus the terminal behind the link sheet.
+    if (url) event.preventDefault()
     tap = {
       id: event.pointerId,
       x: event.clientX,
       y: event.clientY,
       time: event.timeStamp,
+      url,
     }
   })
   listen('pointermove', (event) => {
@@ -406,9 +405,12 @@ export function tapWebLinks(
     tap = undefined
     if (start?.id !== event.pointerId || event.timeStamp - start.time >= 700)
       return
-    const url = linkAt(start.x, start.y)
     const open = opener()
-    if (url && open) open(url)
+    if (!open) return
+    if (start.url) return open(start.url)
+    // xterm.js consumes touchstart, so there is no mousedown to focus the
+    // input. Android needs the focus in this gesture to open the keyboard.
+    if (!terminal.options.disableStdin) terminal.focus()
   })
 }
 

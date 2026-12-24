@@ -54,12 +54,12 @@ export function ExternalLinkSheet({
         showCloseButton={false}
         className="top-auto bottom-0 max-w-full translate-y-0 rounded-b-none"
       >
-        <DialogTitle className="wrap-anywhere">
+        <DialogTitle>
           Open <bdi>{target.host}</bdi> outside vvorkflow?
         </DialogTitle>
         <DialogDescription
           dir="ltr"
-          className="max-h-32 overflow-y-auto font-mono wrap-anywhere select-text"
+          className="max-h-32 overflow-y-auto font-mono select-text"
         >
           {target.href}
         </DialogDescription>
