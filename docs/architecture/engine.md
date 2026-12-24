@@ -39,7 +39,7 @@
    The requests of a terminal session that keep their order are the exception: the engine does them on the connection, and they never wait.\
    A client that takes no byte for 30 seconds loses its connection; a large frame that moves is not a reason.\
    When a connection ends, its queued requests end too, and a request on a blocking thread keeps its place until it finishes.
-8. The engine stops when a client sends `shutdown`, or when no client is connected for a time ([Memory limits](limits.md#memory-limits)).
+8. The engine stops when a client sends `shutdown`, or, outside the [service primary](#linux-user-service), when no client is connected for a time ([Memory limits](limits.md#memory-limits)).
 9. The desktop app finds `vvorkflow-server` next to its own executable: the engine of its own version.\
    It connects to the endpoint of that version, and when no engine answers, it starts one, detached ([Child processes](#child-processes)), with stderr in `engine-<version>.log`.\
    When the engine stops before it listens, the app shows the last line of that log.\
@@ -166,6 +166,41 @@ The `app` job of CI checks it in the real apps on Linux: a terminal of the app o
 4. A reader MUST NOT start an engine.
 
 Status: done, in `crates/vvorkflow-server/src/local_engines.rs` (`vvorkflow_server::local_engines`), with the test of the status file and the stop in `crates/vvorkflow-server/tests/server.rs`.
+
+### Linux user service
+
+1. The [service commands](../../README.md#run-the-engine-as-a-user-service) run under the login account.
+   The shell and the systemd user manager MUST agree on the profile and runtime folders.\
+   The first install writes the canonical projects root to `%E/vvorkflow/engine.env` with mode 0600.
+   Later installs MUST preserve an existing file and report a different value.\
+   The shared template in `%E/systemd/user` runs the binary in `%h/.local/lib/vvorkflow/%i`.
+   A package uses an override for its instance that selects `/usr/lib/vvorkflow/%i`.\
+   The unit clears the explicit listener variables and starts the engine with `--service --app-settings` and the desktop settings path.
+   Exit 73 means another process holds the endpoint.
+   Exit 78 means the launch settings need correction.
+   Neither exit starts a restart loop.
+2. Installation holds the update lock and atomically saves the phase of the switch in `%E/vvorkflow/service-switch.json` with mode 0600.
+   A retry MUST check the release, executable digest and root before it uses a saved previous instance.
+   It can repeat each step.\
+   Start the new unit and check its executable, socket peer PID against the main PID, lock, primary profile, greeting, managed settings and saved listener.
+   Enable the unit only when ready and repeat the checks before disabling the exact previous instance.
+   Never stop it as part of the switch.\
+   If a check fails, inspect both units and the journal.
+   The new engine might already own the profile.
+   Correct the problem and run `service install` again.
+3. The service primary stays up with remote access off and no clients.
+   A newer desktop engine can take ownership.
+   The service then keeps only its earlier sessions and retires after the last one ends.
+   A clean exit leaves the unit inactive until the next start.\
+   A normal uninstall requests a non-forced shutdown of this instance.
+   The session gate MUST refuse it while a session starts or runs.
+4. A service stop sends `SIGTERM` to the main process.
+   The host drops its listeners and pending pairing, closes local session creation and hangs up only its own sessions.
+   They share a single three-second deadline from the signal before the engine forces the remaining sessions to end.\
+   The [mixed kill mode](https://www.freedesktop.org/software/systemd/man/latest/systemd.kill.html) and the ten-second stop timeout let systemd clean up the unit.
+   A direct stop of the unit can therefore end active sessions.
+
+Status: done, in `crates/vvorkflow-server/src/service.rs` and `crates/vvorkflow-server/src/host.rs`.
 
 ## Child processes
 

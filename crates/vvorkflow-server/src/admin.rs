@@ -251,7 +251,7 @@ async fn pair(
     .map_err(|_| "Pairing expired.")?
 }
 
-fn settings_path() -> Result<PathBuf, String> {
+pub(super) fn settings_path() -> Result<PathBuf, String> {
     Ok(dirs::config_dir()
         .ok_or("Cannot find the configuration folder.")?
         .join(if vvorkflow_server::PROFILE_DIR == "vvorkflow-preview" {
@@ -260,6 +260,22 @@ fn settings_path() -> Result<PathBuf, String> {
             "io.github.vulpes-facility.vvorkflow"
         })
         .join("settings.json"))
+}
+
+pub(super) fn check_environment() -> Result<(), String> {
+    if [
+        "VVORKFLOW_DIRECT_ADDR",
+        "VVORKFLOW_REMOTE_PORT",
+        "VVORKFLOW_TOKEN",
+    ]
+    .iter()
+    .any(|key| std::env::var_os(key).is_some_and(|s| !s.is_empty()))
+    {
+        return Err(
+            "Unset explicit listener and token variables to manage the desktop profile.".into(),
+        );
+    }
+    Ok(())
 }
 
 pub(super) async fn run(group: &str, args: impl Iterator<Item = OsString>) -> Result<(), String> {
@@ -275,18 +291,7 @@ pub(super) async fn run(group: &str, args: impl Iterator<Item = OsString>) -> Re
     if matches!(command, Command::Pair(..) | Command::Choose) {
         tty()?;
     }
-    if [
-        "VVORKFLOW_DIRECT_ADDR",
-        "VVORKFLOW_REMOTE_PORT",
-        "VVORKFLOW_TOKEN",
-    ]
-    .iter()
-    .any(|key| std::env::var_os(key).is_some_and(|s| !s.is_empty()))
-    {
-        return Err(
-            "Unset explicit listener and token variables to manage the desktop profile.".into(),
-        );
-    }
+    check_environment()?;
     let root = vvorkflow_engine::projects_root_from_env().map_err(|e| e.message)?;
     let root = RealPath::resolve(root).map_err(|e| e.to_string())?;
     let settings = settings_path()?;

@@ -47,7 +47,14 @@ fn a_server_command_never_runs_through_the_agent_name_or_confirms_from_a_pipe() 
     let home = folder.path();
     let vv = home.join("vv");
     std::os::unix::fs::symlink(SERVER, &vv).unwrap();
-    for group in ["device", "remote", "devices", "pair"] {
+    for group in [
+        "device",
+        "remote",
+        "devices",
+        "pair",
+        "service",
+        "--service",
+    ] {
         let output = Command::new(&vv)
             .env_clear()
             .env("HOME", home)
@@ -180,4 +187,148 @@ fn only_the_right_profile_can_change_the_listener_and_its_trust_survives() {
     success(run(&["devices", "forget", &id]));
     assert!(success(run(&["devices", "list"])).is_empty());
     success(run(&["remote", "off"]));
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn service_term_interrupts_a_pairing_and_closes_its_own_shell() {
+    service_term(false).await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn service_term_during_handover_does_not_wait_for_the_new_owner() {
+    service_term(true).await;
+}
+
+#[cfg(target_os = "linux")]
+async fn service_term(handover: bool) {
+    use vvorkflow_protocol::{CreateSession, Request};
+    use vvorkflow_server::{
+        Endpoint, EngineClient,
+        access::{self, Action},
+    };
+    // The CLI refuses root. These subprocesses need an ordinary user.
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+    let folder = tempfile::Builder::new()
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir_in("/tmp")
+        .unwrap();
+    let home = folder.path();
+    std::fs::create_dir(home.join("projects")).unwrap();
+    let settings = home.join(".config/io.github.vulpes-facility.vvorkflow/settings.json");
+    let endpoint = Endpoint::in_folder(home.join("vvorkflow"));
+    let start = || {
+        let mut command = cli(home);
+        command
+            .arg("--service")
+            .arg("--app-settings")
+            .arg(&settings);
+        command
+    };
+    let mut server = Server(start().spawn().unwrap());
+    let limit = Instant::now() + Duration::from_secs(10);
+    while access::settings(&endpoint, Action::Read).await.is_err() {
+        assert!(Instant::now() < limit);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(start().output().unwrap().status.code(), Some(73));
+    let client = EngineClient::of_user(endpoint.clone());
+    client
+        .request(Request::CreateSession(CreateSession {
+            columns: 80,
+            rows: 24,
+            workspace: None,
+            profile: None,
+            worktree: None,
+        }))
+        .await
+        .unwrap();
+    let bind = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = bind.local_addr().unwrap().to_string();
+    drop(bind);
+    access::settings(
+        &endpoint,
+        Action::Bind {
+            address: Some(address),
+        },
+    )
+    .await
+    .unwrap();
+    if handover {
+        use futures_util::{SinkExt, StreamExt};
+        use tokio_tungstenite::{client_async, tungstenite::Message};
+        let (_, greeting) = client_async("ws://localhost/", endpoint.connect().await.unwrap())
+            .await
+            .unwrap();
+        let (mut next, _) = client_async(
+            "ws://localhost/access/v1",
+            endpoint.connect().await.unwrap(),
+        )
+        .await
+        .unwrap();
+        let mut release = semver::Version::parse(vvorkflow_server::ENGINE_VERSION).unwrap();
+        release.major += 1;
+        let claim = serde_json::json!({"Handover": {
+            "release": release.to_string(),
+            "profile": greeting.headers()["x-vvorkflow-profile"].to_str().unwrap(),
+            "first": vvorkflow_protocol::FIRST_SESSION_PROTOCOL,
+            "protocol": vvorkflow_protocol::PROTOCOL_VERSION
+        }});
+        next.send(Message::text(claim.to_string())).await.unwrap();
+        // The old owner released its listener and awaits confirmation.
+        let released = tokio::time::timeout(Duration::from_secs(3), next.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(released, Message::text("true"));
+        terminate_service(&mut server, &endpoint).await;
+        drop(next);
+        return;
+    }
+    let (prompt, _) = tokio::sync::oneshot::channel();
+    let (_answer, answer) = tokio::sync::oneshot::channel();
+    let review = access::Review { prompt, answer };
+    let target = endpoint.clone();
+    let pairing = tokio::spawn(async move { access::receive(&target, review).await });
+    while !access::settings(&endpoint, Action::Read)
+        .await
+        .unwrap()
+        .waiting
+    {
+        assert!(Instant::now() < limit);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    terminate_service(&mut server, &endpoint).await;
+    assert!(
+        tokio::time::timeout(Duration::from_secs(2), pairing)
+            .await
+            .unwrap()
+            .unwrap()
+            .is_err()
+    );
+}
+
+#[cfg(target_os = "linux")]
+async fn terminate_service(server: &mut Server, endpoint: &vvorkflow_server::Endpoint) {
+    let started = Instant::now();
+    assert!(
+        Command::new("kill")
+            .args(["-TERM", &server.0.id().to_string()])
+            .status()
+            .unwrap()
+            .success()
+    );
+    loop {
+        if let Some(status) = server.0.try_wait().unwrap() {
+            assert!(status.success());
+            break;
+        }
+        assert!(started.elapsed() < Duration::from_secs(4));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(!endpoint.is_running().unwrap());
 }

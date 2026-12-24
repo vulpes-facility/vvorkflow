@@ -100,13 +100,63 @@ pub async fn serve_configured(
     engine: Arc<Engine>,
     limits: Limits,
     remote: Option<RemoteListener>,
-    mut direct: Option<DirectListener>,
+    direct: Option<DirectListener>,
     settings: Option<std::path::PathBuf>,
 ) -> Result<(), String> {
     endpoint.prepare()?;
     // The lock stays held until this function returns, after the listener
     // removes the socket.
     let _lock = take_lock(endpoint).await?;
+    run_host(endpoint, engine, limits, remote, direct, settings, false).await
+}
+
+/// A service holds the endpoint lock through local shutdown. Dropping the
+/// host future closes the listeners and the pending pairing even during a
+/// handover or a request to the access manager.
+#[cfg(target_os = "linux")]
+pub async fn serve_service(
+    endpoint: &Endpoint,
+    engine: Arc<Engine>,
+    limits: Limits,
+    settings: PathBuf,
+) -> Result<(), String> {
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut term = signal(SignalKind::terminate()).map_err(|e| e.to_string())?;
+    endpoint.prepare()?;
+    let _lock = take_lock(endpoint).await?;
+    let sessions = Arc::clone(engine.sessions());
+    let deadline = tokio::select! {
+        biased;
+        _ = term.recv() => std::time::Instant::now() + vvorkflow_engine::session::KILL_TIME,
+        result = run_host(endpoint, engine, limits, None, None, Some(settings), true) => return result,
+    };
+    // Connection workers can still occupy the entire blocking pool.
+    let (done, ended) = tokio::sync::oneshot::channel();
+    std::thread::Builder::new()
+        .name("end-sessions".into())
+        .spawn(move || {
+            sessions.end_all_until(deadline);
+            let _ = done.send(());
+        })
+        .map_err(|e| e.to_string())?;
+    ended.await.map_err(|e| e.to_string())
+}
+
+/// The service launcher distinguishes an occupied endpoint from a crash.
+#[cfg(target_os = "linux")]
+pub fn endpoint_busy(message: &str) -> bool {
+    message.starts_with(crate::endpoint::BUSY)
+}
+
+async fn run_host(
+    endpoint: &Endpoint,
+    engine: Arc<Engine>,
+    limits: Limits,
+    remote: Option<RemoteListener>,
+    mut direct: Option<DirectListener>,
+    settings: Option<PathBuf>,
+    keep_running: bool,
+) -> Result<(), String> {
     // The status file goes before the lock, when this function returns. A
     // status that a crashed engine left goes at once.
     let mut status = crate::local_engines::StatusFile::new(endpoint).map_err(|error| {
@@ -266,7 +316,7 @@ pub async fn serve_configured(
         });
         let alone = *count.borrow_and_update() == 0;
         let draining = manager.secondary() && !manager.pending();
-        let idle = (alone || draining)
+        let idle = (draining || (alone && !keep_running))
             && remote.is_none()
             && direct.is_none()
             && !manager.pending()
