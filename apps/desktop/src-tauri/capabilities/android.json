@@ -7,6 +7,7 @@
   "permissions": [
     "core:app:allow-register-listener", "core:app:allow-remove-listener",
     "allow-open-link",
+    "allow-pc-check-copy", "allow-pc-open-copy", "allow-pc-cancel-copy",
     "allow-pc-list", "allow-pc-pair", "allow-pc-decide", "allow-pc-connect",
     "allow-pc-disconnect", "allow-pc-forget", "allow-pc-drafts", "allow-pc-resume",
     "allow-check-release", "allow-open-release-page", "allow-request", "allow-stream",

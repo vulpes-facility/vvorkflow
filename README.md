@@ -69,6 +69,11 @@ Both MUST use the same protocol version: a PC of another version refuses the con
 Version 0.11.0 predates the new pairing handshake.\
 The preview targets ARM64 Android devices and uses the installed Android System WebView.
 
+In **Files**, tap the button beside a file and select **Open copy** to send the saved version on the PC to another Android app.\
+The viewer gets read access to a private copy.\
+Unsaved edits stay in vvorkflow.\
+Programs and files over 256 MiB cannot open this way.
+
 On macOS, build a separate PC app with `pnpm --filter @vvorkflow/desktop preview:mac`.\
 Open `target/debug/bundle/macos/vvorkflow Preview.app`.\
 This debug app uses a separate engine, settings, device identity and pairing list.\

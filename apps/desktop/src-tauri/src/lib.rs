@@ -1,10 +1,6 @@
 mod drafts;
 mod links;
 // The copies of remote files, which the desktop and Android share.
-#[cfg_attr(
-    target_os = "android",
-    allow(dead_code, reason = "The Android sheet of the copies comes next.")
-)]
 mod remote_copies;
 mod stream;
 
@@ -25,6 +21,8 @@ mod pc;
 mod pc_pins;
 #[cfg(any(target_os = "android", test))]
 mod pc_requests;
+#[cfg(any(target_os = "android", test))]
+mod pc_transfers;
 
 #[cfg(any(target_os = "android", test))]
 mod release_check;

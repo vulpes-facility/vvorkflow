@@ -1274,6 +1274,7 @@ async fn android_pc_fixture() {
     std::fs::create_dir_all(root.join("another")).unwrap();
     std::fs::write(project.join("src/main.ts"), "const value = 1\r\n").unwrap();
     std::fs::write(project.join("README.md"), "# Workflow\n").unwrap();
+    std::fs::write(project.join("program.sh"), "#!/bin/sh\n").unwrap();
     let private = pc._home.path().join("private-project");
     std::fs::create_dir(&private).unwrap();
     let local = EngineClient::new(pc.ep.clone(), || panic!("PC engine stopped"));

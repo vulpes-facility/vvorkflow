@@ -11,6 +11,15 @@
         android:label="@string/app_name"
         android:theme="@style/Theme.Vvorkflow"
         android:usesCleartextTraffic="${usesCleartextTraffic}">
+        <provider
+            android:name=".CopyProvider"
+            android:authorities="${applicationId}.copies"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/copy_paths" />
+        </provider>
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode"
             android:windowSoftInputMode="adjustResize"

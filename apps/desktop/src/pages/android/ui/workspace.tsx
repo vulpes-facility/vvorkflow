@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   File,
+  ExternalLink,
   Files,
   Folder,
   FolderTree,
@@ -19,7 +20,8 @@ import {
 } from '@/shared/api'
 import { pathStatus } from '@/shared/git'
 import { Button } from '@/shared/ui'
-import type { Connection } from '../api/computers'
+import { FileCopySheet } from './file-copy-sheet'
+import type { Connection, CopyTarget } from '../api/computers'
 import { readChanges, statusKey } from '../api/git'
 import type { Checkout, Opened } from '../api/workspace'
 import { useSystemBack } from '../model/back'
@@ -62,6 +64,7 @@ export function Workspace({
   const [folder, setFolder] = useState<
     { tree: Checkout; path: string } | undefined
   >(() => (trees.length === 1 ? { tree: trees[0], path: '' } : undefined))
+  const [copy, setCopy] = useState<CopyTarget>()
   const [link, setLink] = useState<string>()
   // A file of a search opens at its match.
   const [file, setFile] = useState<FileRef & { at?: Place }>()
@@ -142,6 +145,10 @@ export function Workspace({
     [hub, cache, workspace.key],
   )
   async function back() {
+    if (copy) {
+      setCopy(undefined)
+      return
+    }
     if (link) {
       setLink(undefined)
       return
@@ -208,6 +215,13 @@ export function Workspace({
   const atTop = !folder || (trees.length === 1 && !path)
   return (
     <>
+      {copy && (
+        <FileCopySheet
+          target={copy}
+          offline={offline}
+          onClose={() => setCopy(undefined)}
+        />
+      )}
       {link && (
         <ExternalLinkSheet
           url={link}
@@ -432,20 +446,36 @@ export function Workspace({
                   const child = path ? path + '/' + entry.name : entry.name
                   const inFolder = entry.kind === 'folder'
                   return (
-                    <Row
-                      key={entry.name}
-                      icon={inFolder ? Folder : File}
-                      title={entry.name}
-                      status={pathStatus(status.data, child, inFolder)}
-                      folder={inFolder}
-                      changed={edits.some((d) =>
-                        sameFile(d, {
-                          worktree: folder.tree.worktree,
-                          path: child,
-                        }),
+                    <div className="flex items-center" key={entry.name}>
+                      <Row
+                        icon={inFolder ? Folder : File}
+                        title={entry.name}
+                        status={pathStatus(status.data, child, inFolder)}
+                        folder={inFolder}
+                        changed={edits.some((d) =>
+                          sameFile(d, {
+                            worktree: folder.tree.worktree,
+                            path: child,
+                          }),
+                        )}
+                        action={() => enter(entry)}
+                      />
+                      {!inFolder && (
+                        <IconAction
+                          icon={ExternalLink}
+                          label={'Open a copy of ' + entry.name}
+                          disabled={offline}
+                          action={() =>
+                            setCopy({
+                              id: connection.computer.id,
+                              workspace: workspace.key,
+                              worktree: folder.tree.worktree,
+                              path: child,
+                            })
+                          }
+                        />
                       )}
-                      action={() => enter(entry)}
-                    />
+                    </div>
                   )
                 })}
               </>

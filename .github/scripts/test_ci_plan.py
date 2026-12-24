@@ -169,6 +169,8 @@ class AndroidTests(unittest.TestCase):
                      "apps/desktop/src/shared/ui/terminal-surface.tsx",
                      "apps/desktop/src/app/styles/tokens.css", "apps/desktop/vite.config.ts",
                      "apps/desktop/src-tauri/src/android.rs", "apps/desktop/src-tauri/src/lib.rs",
+                     "apps/desktop/src-tauri/src/android/copies.rs",
+                     "apps/desktop/src-tauri/src/pc_transfers.rs",
                      "apps/desktop/src-tauri/tauri.android.conf.json",
                      "apps/desktop/src-tauri/capabilities/android.json",
                      "apps/desktop/src-tauri/gen/android/app/build.gradle.kts",
