@@ -229,6 +229,7 @@ async fn the_session_of_an_engine_of_an_earlier_release_stays_until_it_ends() {
     if protocol >= 5 {
         let opened = router
             .request(Request::OpenWorkspace(OpenWorkspace {
+                approve: None,
                 watch: None,
                 path: key.to_owned(),
             }))

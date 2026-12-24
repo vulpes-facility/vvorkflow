@@ -1022,14 +1022,22 @@ export function createSession(
  * `.vvorkflow-workspace`, or a folder, which is a workspace of one project.
  * The engine makes it the first of its recent workspaces.
  *
+ * `approve` tells that the user asked for this open, so that the engine on
+ * this computer shares the workspace with the devices that reach it; the
+ * restore of the last workspace leaves it out, and a remote engine ignores
+ * it.
+ *
  * @returns The workspace with its projects, its settings, and the state of
  *   its tabs. Throws `invalidArgument` for a path that is not a workspace
  *   file or a folder, `notFound` for a path that does not exist, and
- *   `permissionDenied` for a remote engine and a path outside its projects
- *   root.
+ *   `permissionDenied` for a remote engine and a workspace that its owner
+ *   did not share.
  */
-export function openWorkspace(path: string): Promise<Workspace> {
-  return request('workspace.open', { path })
+export function openWorkspace(
+  path: string,
+  approve = false,
+): Promise<Workspace> {
+  return request('workspace.open', approve ? { path, approve } : { path })
 }
 
 export function watchWorkspace(path: string): Promise<Workspace> {

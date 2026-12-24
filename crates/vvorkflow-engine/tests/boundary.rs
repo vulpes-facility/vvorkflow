@@ -272,6 +272,7 @@ fn a_remote_workspace_watch_starts_only_inside_the_projects_root() {
     let mut read = |path: &Path| {
         let tx = tx.clone();
         let request = OpenWorkspace {
+            approve: None,
             watch: Some(true),
             path: text(path),
         };
@@ -346,6 +347,7 @@ fn a_workspace_pipe_does_not_hold_the_changes_lock() {
     let path = text(&pipe);
     std::thread::spawn(move || {
         let request = OpenWorkspace {
+            approve: None,
             watch: Some(true),
             path,
         };

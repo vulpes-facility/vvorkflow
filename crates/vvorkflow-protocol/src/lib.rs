@@ -932,6 +932,15 @@ pub struct OpenWorkspace {
     /// `.vvorkflow-workspace`, or of a folder, which is a workspace of one
     /// project.
     pub path: String,
+    /// The user asked for this open, so the owner shares the workspace and
+    /// the projects that it shows now with the devices that reach this
+    /// engine (`docs/architecture/peers.md`, "Shared workspaces"). The app
+    /// sets it for each open that the user asks for, never for the restore
+    /// of the last workspace. The engine takes it only from a client on its
+    /// own computer, and ignores it from a remote client. Earlier clients
+    /// omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approve: Option<bool>,
 }
 
 /// Writes a workspace file.
