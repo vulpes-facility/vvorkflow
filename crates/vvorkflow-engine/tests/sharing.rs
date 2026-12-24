@@ -10,9 +10,9 @@ use std::sync::{Arc, Barrier};
 
 use vvorkflow_engine::{Engine, Handle, HiddenWorkspaces, RealPath, Volumes};
 use vvorkflow_protocol::{
-    DeleteEntry, EngineError, ErrorCode, ForgetWorkspace, ListDirectory, ListRecentWorkspaces,
-    OpenFolder, OpenWorkspace, ReadFile, RenameEntry, Request, Response, Workspace,
-    WorkspaceSettings, WriteFile, WriteWorkspace,
+    CreateProject, DeleteEntry, EngineError, ErrorCode, ForgetWorkspace, ListDirectory,
+    ListRecentWorkspaces, OpenFolder, OpenWorkspace, ReadFile, RenameEntry, Request, Response,
+    Workspace, WorkspaceSettings, WriteFile, WriteWorkspace,
 };
 
 const PEER: [u8; 32] = [7; 32];
@@ -668,4 +668,111 @@ fn a_handover_makes_the_policy_again_and_fails_a_request_past_its_admission() {
         denied(worker.join().unwrap());
     });
     assert!(!place.one.join("new.md").exists());
+}
+
+/// Makes `link` a link to the folder `target`: a junction on Windows.
+fn link_folder(target: &Path, link: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    #[cfg(windows)]
+    {
+        let status = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(link)
+            .arg(target)
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+}
+
+/// A hidden key in another letter case hides the workspace, and the policy
+/// leaves out its projects too: both use one comparison.
+#[test]
+fn a_hidden_key_in_another_letter_case_also_hides_the_projects() {
+    let place = place();
+    open_here(&place, &place.one, true);
+    remote_folder(&place, &place.one).unwrap();
+    let upper = key(&place.one).to_uppercase();
+    place
+        .engine
+        .set_hidden_workspaces(Arc::new(Hidden(Ok(BTreeSet::from([upper])))));
+    denied(remote_open(&place, &place.one));
+    denied(remote_folder(&place, &place.one));
+}
+
+/// A remote request that a contraction came before makes no project.
+#[test]
+fn a_stale_admission_makes_no_project() {
+    let place = place();
+    let opened = open_here(&place, &place.one, true);
+    let admission = place.engine.admission();
+    place
+        .engine
+        .forget_workspace(ForgetWorkspace { key: opened.key })
+        .unwrap();
+    let made = place.engine.handle_admitted(
+        Request::CreateProject(CreateProject {
+            name: "late".to_owned(),
+        }),
+        &PEER,
+        admission,
+    );
+    denied(made);
+    assert!(!place.root.join("late").exists());
+}
+
+/// On a volume of another computer, a remote client reads no workspace
+/// file, makes none, and opens no folder, also in the projects root.
+#[test]
+fn a_network_volume_refuses_workspace_files_and_folders_in_the_root() {
+    let place = place();
+    let api = place.root.join("api");
+    let file = workspace_file(&api, &[&api]);
+    place.engine.set_volumes(Arc::new(Network));
+    denied(remote_open(&place, &file));
+    denied(remote_open(&place, &api));
+    let new = api.join("new.vvorkflow-workspace");
+    denied(remote(
+        &place,
+        Request::WriteWorkspace(WriteWorkspace {
+            expected_version: None,
+            path: text(&new),
+            projects: vec![key(&api)],
+            settings: WorkspaceSettings::default(),
+        }),
+    ));
+    assert!(!new.exists());
+    denied(remote_folder(&place, &api));
+}
+
+/// A remote client names a workspace file and its projects by their text
+/// in the reach: a link out of the reach that leads into it is refused, and
+/// the engine looks it up for no remote client.
+#[test]
+fn a_remote_text_out_of_the_reach_is_refused_also_through_a_link_into_it() {
+    let place = place();
+    let api = place.root.join("api");
+    let file = workspace_file(&api, &[]);
+    let link = place.one.join("into-root");
+    link_folder(&api, &link);
+    let through = link.join("team.vvorkflow-workspace");
+    let current = remote_open(&place, &file).unwrap();
+    denied(remote(
+        &place,
+        Request::WriteWorkspace(WriteWorkspace {
+            expected_version: current.version,
+            path: text(&through),
+            projects: Vec::new(),
+            settings: WorkspaceSettings::default(),
+        }),
+    ));
+    // A project of a workspace file in the root, named by a link out of the
+    // reach, is left out of the remote list, which then has no version.
+    let listing = workspace_file(&place.root, &[&link]);
+    let seen = remote_open(&place, &listing).unwrap();
+    assert!(seen.projects.is_empty());
+    assert_eq!(seen.version, None);
+    assert_eq!(open_here(&place, &listing, false).projects, vec![key(&api)]);
 }

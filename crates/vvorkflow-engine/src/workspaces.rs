@@ -210,7 +210,9 @@ impl Engine {
             .as_path()
             .file_name()
             .map_or_else(|| key.clone(), |name| name.to_string_lossy().into_owned());
+        let mut dropped = false;
         let mut workspace = if canonical.as_path().is_dir() {
+            crate::sharing::check_folder(canonical.as_path(), &request.path)?;
             Workspace {
                 key: key.clone(),
                 name,
@@ -232,6 +234,14 @@ impl Engine {
             let projects = file
                 .projects
                 .iter()
+                // A remote request looks up only a project whose text is in
+                // its reach.
+                .filter(|project| {
+                    let reached =
+                        !remote || self.lexically_reached(&entry_join(folder, &project.path));
+                    dropped |= !reached;
+                    reached
+                })
                 .map(|project| project_text(entry_path(folder, &project.path)))
                 .collect();
             Workspace {
@@ -250,7 +260,7 @@ impl Engine {
                 .projects
                 .retain(|path| self.check_remote_project(path).is_ok());
             // A partial list cannot be used to overwrite the full file.
-            if workspace.projects.len() != count {
+            if dropped || workspace.projects.len() != count {
                 workspace.version = None;
             }
         }
@@ -316,6 +326,10 @@ impl Engine {
                     .projects
                     .into_iter()
                     .filter_map(|entry| {
+                        let joined = entry_join(folder.as_path(), &entry.path);
+                        if peer.is_some() && !self.lexically_reached(&joined) {
+                            return None;
+                        }
                         let lost = entry_path(folder.as_path(), &entry.path).err()?;
                         Some((display(&lost), entry.path))
                     })
@@ -376,6 +390,9 @@ impl Engine {
                 error(ErrorCode::Conflict,
                 "The workspace changed. Review the current projects and settings and try again.".to_owned())
             };
+            // The volume of the folder of the file, under the lock, before
+            // the engine makes anything in it.
+            crate::sharing::check_folder(folder.as_path(), &request.path)?;
             let mut temporary = tempfile::NamedTempFile::new_in(folder.as_path())
                 .map_err(|e| io_error(e, &request.path))?;
             temporary
@@ -734,6 +751,8 @@ fn read_workspace_file(path: &Path, name: &str) -> Result<(WorkspaceFile, String
     let file = options
         .open(path)
         .map_err(|failure| io_error(failure, name))?;
+    // A remote request reads no file on a volume of another computer.
+    crate::sharing::check_volume(&file, name)?;
     if !file.metadata().is_ok_and(|metadata| metadata.is_file()) {
         return Err(error(
             ErrorCode::InvalidArgument,
@@ -793,13 +812,19 @@ fn state_file(key: &str) -> String {
 /// real path, or, for a project that is gone, its path with no `.` and no
 /// `..`.
 fn entry_path(folder: &Path, entry: &str) -> Result<RealPath, PathBuf> {
+    let path = entry_join(folder, entry);
+    RealPath::resolve(&path).map_err(|_| plain(&path))
+}
+
+/// The path of the entry `entry` of a workspace file in `folder`, before any
+/// lookup.
+fn entry_join(folder: &Path, entry: &str) -> PathBuf {
     let path = Path::new(entry);
-    let path = if path.is_absolute() {
+    if path.is_absolute() {
         path.to_path_buf()
     } else {
         folder.join(path)
-    };
-    RealPath::resolve(&path).map_err(|_| plain(&path))
+    }
 }
 
 /// The text of a project in a workspace. A project that is gone keeps the

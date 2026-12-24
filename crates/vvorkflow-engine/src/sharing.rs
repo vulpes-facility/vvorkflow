@@ -119,6 +119,14 @@ fn same_key(a: &Path, b: &Path) -> bool {
     starts_with_any_case(a, b) && a.components().count() == b.components().count()
 }
 
+/// Whether the hidden `keys` hold `key` by [`same_key`]: the one comparison
+/// of the hidden workspaces, for each request and for each policy.
+fn holds_key(keys: &BTreeSet<String>, key: &Path) -> bool {
+    let key = plain(key);
+    keys.iter()
+        .any(|known| same_key(&key, &plain(Path::new(known))))
+}
+
 impl Policy {
     fn empty() -> Policy {
         Policy {
@@ -131,11 +139,9 @@ impl Policy {
     /// Whether the owner hid the workspace `key`, or the list of the hidden
     /// workspaces cannot be read.
     pub(crate) fn hides(&self, key: &Path) -> bool {
-        let key = plain(key);
-        self.hidden.as_ref().map_or(true, |keys| {
-            keys.iter()
-                .any(|hidden| same_key(&key, &plain(Path::new(hidden))))
-        })
+        self.hidden
+            .as_ref()
+            .map_or(true, |keys| holds_key(keys, key))
     }
 
     fn shared(&self, key: &str) -> Option<&Approval> {
@@ -195,6 +201,17 @@ thread_local! {
 /// Whether this thread runs a remote request.
 pub(crate) fn remote_request() -> bool {
     ADMITTED.with_borrow(Option::is_some)
+}
+
+/// Refuses, for a remote request, a folder that is not on a volume of this
+/// computer, by the handle that the engine opens for it here.
+pub(crate) fn check_folder(path: &Path, shown: &str) -> Result<(), EngineError> {
+    if !remote_request() {
+        return Ok(());
+    }
+    let folder = cap_std::fs::Dir::open_ambient_dir(path, cap_std::ambient_authority())
+        .map_err(|_| not_shared(shown))?;
+    check_volume(&folder, shown)
 }
 
 /// The admission of this thread, for the threads that its request starts.
@@ -455,7 +472,7 @@ impl Engine {
                 .workspaces
                 .into_iter()
                 .filter(|approval| keys.contains(&approval.key))
-                .filter(|approval| !hidden.contains(&approval.key))
+                .filter(|approval| !holds_key(hidden, Path::new(&approval.key)))
                 .filter_map(|approval| self.approval_holds(approval, volumes.as_ref()))
                 .collect(),
             // A state that cannot be read shares nothing outside the root.
@@ -628,11 +645,7 @@ impl Engine {
         let Ok(hidden) = read(&self.sharing.hidden).hidden() else {
             return refused();
         };
-        let plain_key = plain(key.as_path());
-        if hidden
-            .iter()
-            .any(|known| same_key(&plain_key, &plain(Path::new(known))))
-        {
+        if holds_key(&hidden, key.as_path()) {
             return refused();
         }
         if self.in_projects_root(key) {
