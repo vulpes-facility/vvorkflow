@@ -1208,20 +1208,18 @@ mod tests {
     fn stop_after(trust: &Path, next: &[Entry], steps: usize) -> usize {
         let current = Trust::entries(trust).unwrap();
         let plan = routes::plan(Some(&current), next).unwrap();
-        let mut writes: Vec<Box<dyn FnOnce() + '_>> = Vec::new();
-        if let Some(staged) = plan.staged {
-            writes.push(Box::new(move || routes::store(trust, &staged).unwrap()));
-        }
-        if plan.trust {
-            writes.push(Box::new(move || write(trust, &next).unwrap()));
-        }
-        let names = plan.names;
-        writes.push(Box::new(move || routes::store(trust, &names).unwrap()));
-        let count = writes.len();
-        for write in writes.into_iter().take(steps) {
-            write();
-        }
-        count
+        let mut done = 0;
+        let _ = plan.run(|step| {
+            if done == steps {
+                return Err("stopped".into());
+            }
+            done += 1;
+            match step {
+                routes::Step::Routes(names) => routes::store(trust, names),
+                routes::Step::Trust => write(trust, &next),
+            }
+        });
+        plan.writes()
     }
 
     fn committed(trust: &Path, first: &str) -> Vec<Entry> {
@@ -1307,12 +1305,13 @@ mod tests {
                 "{steps}"
             );
         }
-        // A removal.
-        for steps in 0..=3 {
+        // A removal: the trust file first, and then the cleanup of the
+        // name that no entry uses.
+        for steps in 0..=2 {
             Trust::write(&trust, &all).unwrap();
-            stop_after(&trust, std::slice::from_ref(&other), steps);
+            assert_eq!(stop_after(&trust, std::slice::from_ref(&other), steps), 2);
             let state = shown(&trust);
-            let expected = if steps < 2 {
+            let expected = if steps < 1 {
                 old.clone()
             } else {
                 vec![old[1].clone()]
@@ -1321,19 +1320,73 @@ mod tests {
         }
     }
 
+    /// The trust file is the last write that can fail a save of new
+    /// grants, so a new name of the same IP goes in force before it.
     #[test]
-    fn a_new_name_of_the_same_ip_with_new_grants_comes_after_the_grants() {
+    fn a_new_name_of_the_same_ip_with_new_grants_comes_before_the_grants() {
         let folder = tempfile::tempdir().unwrap();
         let trust = folder.path().join("trusted.json");
         let mut all = committed(&trust, "first:7879");
         all[0].permissions = Permissions([Permission::Read, Permission::Mail].into());
         named(&mut all[0], "second:7879");
-        assert_eq!(stop_after(&trust, &all, 2), 3);
-        let read = Trust::entries(&trust).unwrap();
-        assert!(read[0].permissions.mail());
-        assert_eq!(shown(&trust), [Some("first:7879".to_string())]);
-        stop_after(&trust, &all, 3);
+        assert_eq!(stop_after(&trust, &all, 1), 2);
+        assert!(!Trust::entries(&trust).unwrap()[0].permissions.mail());
         assert_eq!(shown(&trust), [Some("second:7879".to_string())]);
+        stop_after(&trust, &all, 2);
+        assert!(Trust::entries(&trust).unwrap()[0].permissions.mail());
+        assert_eq!(shown(&trust), [Some("second:7879".to_string())]);
+    }
+
+    /// A save that fails at any write leaves the old grants, and a save that
+    /// returns success has the new ones: a new device after a named one,
+    /// as a pairing adds it, a forget, a new IP with a new name, and new
+    /// permissions.
+    #[test]
+    fn a_failed_save_never_leaves_the_new_grants() {
+        let folder = tempfile::tempdir().unwrap();
+        let trust = folder.path().join("trusted.json");
+        let all = committed(&trust, "first:7879");
+        let mut paired = all.clone();
+        paired.push(device("other", Some("127.0.0.1:7880"), false));
+        let mut moved = all.clone();
+        moved[0].address = Some("127.0.0.1:8000".parse().unwrap());
+        named(&mut moved[0], "second:8000");
+        let mut granted = all.clone();
+        granted[0].permissions = Permissions([Permission::Read, Permission::Mail].into());
+        let grants = |entries: &[Entry]| serde_json::to_value(entries).unwrap();
+        let routes_of = |entries: &[Entry]| -> Vec<Option<String>> {
+            entries
+                .iter()
+                .map(|e| e.route().unwrap().map(|r| r.to_string()))
+                .collect()
+        };
+        for next in [paired, Vec::new(), moved, granted] {
+            let count = routes::plan(Some(&all), &next).unwrap().writes();
+            for failing in 0..=count {
+                Trust::write(&trust, &all).unwrap();
+                let before = Trust::entries(&trust).unwrap();
+                let plan = routes::plan(Some(&before), &next).unwrap();
+                let mut made = 0;
+                let result = plan.run(|step| {
+                    made += 1;
+                    if made - 1 == failing {
+                        return Err("the disk is full".into());
+                    }
+                    match step {
+                        routes::Step::Routes(names) => routes::store(&trust, names),
+                        routes::Step::Trust => write(&trust, &next),
+                    }
+                });
+                let after = Trust::entries(&trust).unwrap();
+                if result.is_err() {
+                    assert_eq!(grants(&after), grants(&before), "{failing}");
+                    assert_eq!(shown(&trust), routes_of(&before), "{failing}");
+                } else {
+                    assert_eq!(grants(&after), grants(&next), "{failing}");
+                    assert_eq!(shown(&trust), routes_of(&next), "{failing}");
+                }
+            }
+        }
     }
 
     #[test]

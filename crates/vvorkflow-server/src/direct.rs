@@ -189,9 +189,9 @@ impl Entry {
 /// Each name is bound to the device and to its exact IP: it counts only while
 /// the trust file has the same device with the same IP.
 ///
-/// A save is a [`Plan`] of at most three atomic writes, and each prefix of it
-/// leaves a state that the trust file and the routes file agree on: the old
-/// state, or the new trust with the old names, or the whole new state.
+/// A save is a [`Plan`] of atomic writes. A save fails only before the
+/// trust file changes, and each prefix of it leaves a state that the trust
+/// file and the routes file agree on.
 #[cfg(feature = "host")]
 mod routes {
     use super::*;
@@ -259,52 +259,104 @@ mod routes {
     }
 
     /// The writes of one save, in order.
+    /// One write of a save.
+    pub(super) enum Step<'a> {
+        Routes(&'a Names),
+        Trust,
+    }
+
+    /// The writes of a save. A save that changes the grants makes the trust
+    /// file its last write that can fail it: before it, one write of the
+    /// routes file puts each name of the new entries in force, and keeps
+    /// each name of the old entries, so that the old trust and the new trust
+    /// both read their names. After it, one more write drops the names that
+    /// no entry uses any longer; that write cannot fail the save, because a
+    /// name counts only for the same device with the same IP. A save that
+    /// keeps the trust file is one write of the routes file, or none.
     pub(super) struct Plan {
-        /// Before a new trust file: the bindings in force now, and each new
-        /// binding that does not take the place of one of them.
-        pub(super) staged: Option<Names>,
-        /// Whether the trust file changes.
-        pub(super) trust: bool,
-        /// Last: exactly the bindings of the new entries. This write commits
-        /// a new name of an unchanged IP, so the save fails if it fails.
-        pub(super) names: Names,
+        steps: Vec<Option<Names>>,
+        cleanup: Option<Names>,
+    }
+
+    impl Plan {
+        /// The number of writes, the cleanup included.
+        #[cfg(test)]
+        pub(super) fn writes(&self) -> usize {
+            self.steps.len() + usize::from(self.cleanup.is_some())
+        }
+
+        /// Makes each write in order with `write`, and stops at the first
+        /// one that fails. A cleanup that fails leaves the saved state.
+        pub(super) fn run(
+            &self,
+            mut write: impl FnMut(Step<'_>) -> Result<(), String>,
+        ) -> Result<(), String> {
+            for step in &self.steps {
+                write(step.as_ref().map_or(Step::Trust, Step::Routes))?;
+            }
+            if let Some(cleanup) = &self.cleanup {
+                let _ = write(Step::Routes(cleanup));
+            }
+            Ok(())
+        }
     }
 
     /// The plan to go from the saved entries `current`, with the names in
-    /// force, to `next`. A save that keeps the trust file needs one write of
-    /// the routes file. With no trust file yet (`None`), the save writes it,
-    /// also with no grant, because the listener reads it.
+    /// force, to `next`. With no trust file yet (`None`), the save writes
+    /// it, also with no grant, because the listener reads it.
     pub(super) fn plan(current: Option<&[Entry]>, next: &[Entry]) -> Result<Plan, String> {
         let names = bindings(next)?;
         let Some(current) = current else {
+            let mut steps = Vec::new();
+            if !names.is_empty() {
+                steps.push(Some(names));
+            }
+            steps.push(None);
             return Ok(Plan {
-                staged: None,
-                trust: true,
-                names,
+                steps,
+                cleanup: None,
             });
         };
+        let in_force = bindings(current)?;
         let same = serde_json::to_value(current).map_err(|e| e.to_string())?
             == serde_json::to_value(next).map_err(|e| e.to_string())?;
         if same {
+            // A change of names only: one write, which can fail the save.
             return Ok(Plan {
-                staged: None,
-                trust: false,
-                names,
+                steps: if names == in_force {
+                    Vec::new()
+                } else {
+                    vec![Some(names)]
+                },
+                cleanup: None,
             });
         }
-        let mut staged = bindings(current)?;
-        for (device, bound) in &names {
-            let list = staged.entry(device.clone()).or_default();
-            for binding in bound {
-                if !list.iter().any(|b| b.address == binding.address) {
-                    list.push(binding.clone());
-                }
+        // The names in force, without each one whose device keeps its IP
+        // with no name or a new name, and then each name of the new entries.
+        let mut staged = in_force.clone();
+        for entry in next {
+            let Some(address) = entry.address else {
+                continue;
+            };
+            if let Some(list) = staged.get_mut(&access::fingerprint(entry)?) {
+                list.retain(|binding| binding.address != address);
             }
         }
+        staged.retain(|_, list| !list.is_empty());
+        for (device, bound) in &names {
+            staged
+                .entry(device.clone())
+                .or_default()
+                .extend(bound.iter().cloned());
+        }
+        let mut steps = Vec::new();
+        if staged != in_force {
+            steps.push(Some(staged.clone()));
+        }
+        steps.push(None);
         Ok(Plan {
-            staged: Some(staged),
-            trust: true,
-            names,
+            steps,
+            cleanup: (staged != names).then_some(names),
         })
     }
 
@@ -361,14 +413,10 @@ impl Trust {
             Ok(false) => None,
             Err(e) => return Err(format!("Cannot read {}: {e}", path.display())),
         };
-        let plan = routes::plan(current.as_deref(), entries)?;
-        if let Some(staged) = &plan.staged {
-            routes::store(path, staged)?;
-        }
-        if plan.trust {
-            access::write(path, &entries)?;
-        }
-        routes::store(path, &plan.names)
+        routes::plan(current.as_deref(), entries)?.run(|step| match step {
+            routes::Step::Routes(names) => routes::store(path, names),
+            routes::Step::Trust => access::write(path, &entries),
+        })
     }
     /// The trust of `entries`. A grant that does not change keeps its state.
     fn next(&self, entries: Vec<Entry>, device: &Device) -> Result<Self, String> {
