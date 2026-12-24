@@ -111,11 +111,23 @@ impl LooseFiles {
     /// its admission holds, the token is in its time, and the file is the
     /// same, in the reach of the client and outside its worktrees. A token
     /// that does not hold goes.
+    ///
+    /// The check of the file runs with no lock held, so the state is read
+    /// again after it, at a time no earlier than `now`: a close, an expiry,
+    /// an eviction or a contraction during the check gives none.
+    ///
+    /// The external open that takes a token MUST also check, at its commit,
+    /// that the connection is still active (the receiver of its lifetime has
+    /// not closed), because the cleanup of a connection runs after its end.
     #[cfg_attr(
         not(test),
         expect(dead_code, reason = "the external open of a loose file takes it")
     )]
     pub(crate) fn file(&self, token: &str, engine: &Engine, now: Instant) -> Option<LooseFile> {
+        let admitted = |kept: &Kept| {
+            kept.admission
+                .is_none_or(|admission| engine.admission_holds(admission))
+        };
         let kept = {
             let state = self.state(now);
             if state.closed {
@@ -127,17 +139,17 @@ impl LooseFiles {
                 .find(|kept| kept.token == token)
                 .cloned()?
         };
-        let holds = kept
-            .admission
-            .is_none_or(|admission| engine.admission_holds(admission))
+        let holds = admitted(&kept)
             && crate::connection::admitted(engine, kept.admission, || {
                 engine.loose_file_holds(&kept.file, &kept.worktrees)
             });
+        let mut state = self.state(now.max(Instant::now()));
         if !holds {
-            self.state(now).kept.retain(|other| other.token != token);
+            state.kept.retain(|other| other.token != token);
             return None;
         }
-        Some(kept.file)
+        let present = state.kept.iter().any(|other| other.token == token);
+        (!state.closed && present && admitted(&kept)).then_some(kept.file)
     }
 
     /// Ends each token, and each later one, at the end of the connection.
@@ -288,5 +300,67 @@ mod tests {
         files.close();
         assert!(files.file(&local_token, &engine, now).is_none());
         assert_eq!(local(&files, &engine, &path, now).located, Place::None);
+    }
+
+    /// Local volumes that stop the next check of an open entry until the
+    /// test lets it go on.
+    struct Gate {
+        armed: std::sync::atomic::AtomicBool,
+        reached: std::sync::Barrier,
+    }
+
+    impl vvorkflow_engine::Volumes for Gate {
+        fn local(&self, _path: &vvorkflow_engine::RealPath) -> bool {
+            true
+        }
+
+        fn local_handle(&self, _handle: vvorkflow_engine::Handle<'_>) -> bool {
+            if self.armed.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                self.reached.wait();
+                self.reached.wait();
+            }
+            true
+        }
+    }
+
+    /// A close of the connection while a use of a token checks its file,
+    /// with no lock held, gives no file.
+    #[test]
+    fn a_close_during_the_check_of_a_token_gives_no_file() {
+        let (_base, engine, path) = place();
+        let outside = std::path::Path::new(&path).parent().unwrap().to_owned();
+        engine
+            .open_workspace(vvorkflow_protocol::OpenWorkspace {
+                approve: Some(true),
+                watch: None,
+                path: outside.to_str().unwrap().to_owned(),
+            })
+            .unwrap();
+        let gate = std::sync::Arc::new(Gate {
+            armed: std::sync::atomic::AtomicBool::new(false),
+            reached: std::sync::Barrier::new(2),
+        });
+        engine.set_volumes(gate.clone());
+        let files = LooseFiles::default();
+        let now = Instant::now();
+        let admission = engine.admission();
+        let location = engine.admitted(admission, || engine.locate_entry(&path, &[]));
+        let issue = Issue {
+            engine: &engine,
+            admission: Some(admission),
+            worktrees: Vec::new(),
+            now,
+        };
+        let token = token(&files.answer(location, issue));
+        assert!(files.file(&token, &engine, now).is_some());
+
+        gate.armed.store(true, std::sync::atomic::Ordering::SeqCst);
+        std::thread::scope(|scope| {
+            let using = scope.spawn(|| files.file(&token, &engine, now));
+            gate.reached.wait();
+            files.close();
+            gate.reached.wait();
+            assert!(using.join().unwrap().is_none());
+        });
     }
 }
