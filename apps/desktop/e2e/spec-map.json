@@ -123,6 +123,7 @@
         "src/pages/workbench/ui/edit-menu.tsx",
         "src/pages/workbench/ui/title-bar/**",
         "src/pages/workbench/model/menus.ts",
+        "src/pages/workbench/model/recent-menu.ts",
         "src/pages/workbench/api/menu-bar.ts",
         "src/shared/api/menu.ts"
       ],
@@ -272,6 +273,15 @@
         "src/pages/workbench/model/search.ts"
       ],
       "specs": [
+        "e2e/search.spec.ts",
+        "e2e/edit-menu.spec.ts",
+        "e2e/preview-tabs.spec.ts"
+      ]
+    },
+    {
+      "sources": ["src/shared/search/**"],
+      "specs": [
+        "e2e/android.spec.ts",
         "e2e/search.spec.ts",
         "e2e/edit-menu.spec.ts",
         "e2e/preview-tabs.spec.ts"

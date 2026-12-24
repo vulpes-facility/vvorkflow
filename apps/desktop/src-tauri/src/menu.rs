@@ -31,6 +31,12 @@ enum ItemSpec {
         shortcut: Option<String>,
         enabled: bool,
     },
+    Submenu {
+        id: String,
+        name: String,
+        enabled: bool,
+        items: Vec<ItemSpec>,
+    },
     Edit {
         action: EditAction,
     },
@@ -116,6 +122,83 @@ fn quit_item<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<MenuItem<R>> {
     )
 }
 
+/// Bound the nesting from the web UI before constructing native items.
+/// The top-level menu (for example File) has depth zero.
+fn check_depth(items: &[ItemSpec], depth: usize) -> std::io::Result<()> {
+    if depth > 4 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "A menu can have at most four levels of submenus.",
+        ));
+    }
+    for item in items {
+        if let ItemSpec::Submenu { items, .. } = item {
+            check_depth(items, depth + 1)?;
+        }
+    }
+    Ok(())
+}
+
+fn append_items<R: Runtime>(
+    app: &AppHandle<R>,
+    submenu: &Submenu<R>,
+    items: &[ItemSpec],
+) -> tauri::Result<()> {
+    for item in items {
+        match item {
+            ItemSpec::Submenu {
+                id,
+                name,
+                enabled,
+                items,
+            } => {
+                let child = Submenu::with_id(app, id, name, *enabled)?;
+                append_items(app, &child, items)?;
+                submenu.append(&child)?;
+            }
+            ItemSpec::Command {
+                id,
+                name,
+                shortcut,
+                enabled,
+            } => submenu.append(&MenuItem::with_id(
+                app,
+                id,
+                name,
+                *enabled,
+                shortcut.as_deref().map(accelerator),
+            )?)?,
+            ItemSpec::Edit { action } => submenu.append(&match action {
+                EditAction::Undo => PredefinedMenuItem::undo(app, None)?,
+                EditAction::Redo => PredefinedMenuItem::redo(app, None)?,
+                EditAction::Cut => PredefinedMenuItem::cut(app, None)?,
+                EditAction::Copy => PredefinedMenuItem::copy(app, None)?,
+                EditAction::Paste => PredefinedMenuItem::paste(app, None)?,
+                EditAction::SelectAll => PredefinedMenuItem::select_all(app, None)?,
+            })?,
+            // Quit must pass through the same workspace checkpoint as Close Window.
+            ItemSpec::System {
+                item: SystemItem::Quit,
+            } => submenu.append(&quit_item(app)?)?,
+            ItemSpec::System { item } => submenu.append(&match item {
+                SystemItem::About => {
+                    PredefinedMenuItem::about(app, None, Some(about_metadata(app)))?
+                }
+                SystemItem::Services => PredefinedMenuItem::services(app, None)?,
+                SystemItem::Hide => PredefinedMenuItem::hide(app, None)?,
+                SystemItem::HideOthers => PredefinedMenuItem::hide_others(app, None)?,
+                SystemItem::ShowAll => PredefinedMenuItem::show_all(app, None)?,
+                SystemItem::Quit => unreachable!(),
+                SystemItem::Minimize => PredefinedMenuItem::minimize(app, None)?,
+                SystemItem::Zoom => PredefinedMenuItem::maximize(app, None)?,
+                SystemItem::Fullscreen => PredefinedMenuItem::fullscreen(app, None)?,
+            })?,
+            ItemSpec::Separator => submenu.append(&PredefinedMenuItem::separator(app)?)?,
+        }
+    }
+    Ok(())
+}
+
 /// The menu bar of the menus of the web UI.
 pub fn from_specs<R: Runtime>(app: &AppHandle<R>, menus: &[MenuSpec]) -> tauri::Result<Menu<R>> {
     let bar = Menu::new(app)?;
@@ -125,48 +208,8 @@ pub fn from_specs<R: Runtime>(app: &AppHandle<R>, menus: &[MenuSpec]) -> tauri::
             "Help" => Submenu::with_id(app, HELP_SUBMENU_ID, &spec.label, true)?,
             _ => Submenu::new(app, &spec.label, true)?,
         };
-        for item in &spec.items {
-            match item {
-                ItemSpec::Command {
-                    id,
-                    name,
-                    shortcut,
-                    enabled,
-                } => submenu.append(&MenuItem::with_id(
-                    app,
-                    id,
-                    name,
-                    *enabled,
-                    shortcut.as_deref().map(accelerator),
-                )?)?,
-                ItemSpec::Edit { action } => submenu.append(&match action {
-                    EditAction::Undo => PredefinedMenuItem::undo(app, None)?,
-                    EditAction::Redo => PredefinedMenuItem::redo(app, None)?,
-                    EditAction::Cut => PredefinedMenuItem::cut(app, None)?,
-                    EditAction::Copy => PredefinedMenuItem::copy(app, None)?,
-                    EditAction::Paste => PredefinedMenuItem::paste(app, None)?,
-                    EditAction::SelectAll => PredefinedMenuItem::select_all(app, None)?,
-                })?,
-                // Quit must pass through the same workspace checkpoint as Close Window.
-                ItemSpec::System {
-                    item: SystemItem::Quit,
-                } => submenu.append(&quit_item(app)?)?,
-                ItemSpec::System { item } => submenu.append(&match item {
-                    SystemItem::About => {
-                        PredefinedMenuItem::about(app, None, Some(about_metadata(app)))?
-                    }
-                    SystemItem::Services => PredefinedMenuItem::services(app, None)?,
-                    SystemItem::Hide => PredefinedMenuItem::hide(app, None)?,
-                    SystemItem::HideOthers => PredefinedMenuItem::hide_others(app, None)?,
-                    SystemItem::ShowAll => PredefinedMenuItem::show_all(app, None)?,
-                    SystemItem::Quit => unreachable!(),
-                    SystemItem::Minimize => PredefinedMenuItem::minimize(app, None)?,
-                    SystemItem::Zoom => PredefinedMenuItem::maximize(app, None)?,
-                    SystemItem::Fullscreen => PredefinedMenuItem::fullscreen(app, None)?,
-                })?,
-                ItemSpec::Separator => submenu.append(&PredefinedMenuItem::separator(app)?)?,
-            }
-        }
+        check_depth(&spec.items, 0)?;
+        append_items(app, &submenu, &spec.items)?;
         bar.append(&submenu)?;
     }
     Ok(bar)
@@ -305,6 +348,47 @@ mod tests {
             if !modifiers.is_empty() {
                 assert_eq!(parsed.modifiers(), modifiers, "{shortcut}");
             }
+        }
+    }
+
+    #[test]
+    fn open_recent_keeps_the_command_id_and_the_shortcut_of_more() {
+        let menu: MenuSpec = serde_json::from_str(r#"{"label":"File","items":[
+            {"kind":"submenu","id":"open-recent","name":"Open Recent","enabled":true,"items":[
+                {"kind":"command","id":"open-recent:0","name":"Notes","enabled":false},
+                {"kind":"separator"},
+                {"kind":"command","id":"switch-workspace","name":"More…","enabled":true,"shortcut":"mod+shift+o"}
+            ]}
+        ]}"#).unwrap();
+        check_depth(&menu.items, 0).unwrap();
+        let ItemSpec::Submenu {
+            items,
+            enabled: true,
+            ..
+        } = &menu.items[0]
+        else {
+            panic!("expected a submenu")
+        };
+        assert!(
+            matches!(&items[0], ItemSpec::Command{id,enabled:false,..} if id == "open-recent:0")
+        );
+        assert!(matches!(&items[1], ItemSpec::Separator));
+        assert!(
+            matches!(&items[2], ItemSpec::Command{id,shortcut:Some(key),..} if id == "switch-workspace" && accelerator(key) == "CmdOrCtrl+Shift+O")
+        );
+    }
+
+    #[test]
+    fn four_submenus_are_allowed_but_a_fifth_is_refused() {
+        let mut items = vec![ItemSpec::Separator];
+        for level in 1..=5 {
+            items = vec![ItemSpec::Submenu {
+                id: level.to_string(),
+                name: "Nested".to_owned(),
+                enabled: true,
+                items,
+            }];
+            assert_eq!(check_depth(&items, 0).is_ok(), level <= 4);
         }
     }
 

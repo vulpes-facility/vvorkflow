@@ -33,17 +33,21 @@ import {
   Input,
 } from '@/shared/ui'
 import {
-  replaceResults,
-  type ReplaceMatches,
   eachPage,
-  nextAfterReplace,
-  seedQuery,
-  withFileMatches,
+  MatchPreview,
+  searchStatus,
   withPage,
   type SearchFile,
   type SearchMatch,
   type SearchOptions,
   type SearchResult,
+} from '@/shared/search'
+import {
+  replaceResults,
+  type ReplaceMatches,
+  nextAfterReplace,
+  seedQuery,
+  withFileMatches,
 } from '../../model/search'
 
 const fieldClass =
@@ -737,13 +741,7 @@ export function SearchView({
         role="status"
         className="border-t border-hairline pt-2 text-xs text-muted-foreground tabular-nums empty:hidden"
       >
-        {state === 'searching'
-          ? 'Searching…'
-          : state === 'done'
-            ? count === 0
-              ? 'No results.'
-              : `${counted(count, 'result')} in ${counted(files.length, 'file')}.${truncated ? ' The search stops at its limit.' : ''}`
-            : ''}
+        {searchStatus(state, files, truncated)}
       </p>
       {rows.length > 0 && (
         <ul
@@ -837,11 +835,7 @@ export function SearchView({
               )
             }
             const { match } = row
-            const { preview, start, length } = match
             const index = row.position - 1
-            // Truncate the start of a long prefix. A nonbreaking space at its
-            // end keeps the gap next to the match in the right-to-left box.
-            const lead = preview.slice(0, start).trimStart()
             return (
               <li
                 key={row.id}
@@ -859,25 +853,7 @@ export function SearchView({
                   <span className="sr-only">Line </span>
                   {match.line}
                 </span>
-                <span
-                  title={preview}
-                  className="flex min-w-0 flex-1 items-baseline overflow-hidden font-mono text-xs whitespace-pre"
-                >
-                  {lead && (
-                    <span
-                      dir="rtl"
-                      className="max-w-1/3 shrink-0 overflow-hidden text-ellipsis"
-                    >
-                      <bdi>{lead.replace(/ $/, '\u00a0')}</bdi>
-                    </span>
-                  )}
-                  <mark className="min-w-0 overflow-hidden rounded-xs bg-editor-match font-semibold text-ellipsis text-foreground">
-                    {preview.slice(start, start + length)}
-                  </mark>
-                  <span className="min-w-0 flex-1 overflow-hidden text-ellipsis">
-                    {preview.slice(start + length)}
-                  </span>
-                </span>
+                <MatchPreview match={match} className="text-xs" />
                 {replacing && replace && (
                   // The button of the tab stop is the next tab stop.
                   <IconButton

@@ -119,6 +119,7 @@ import {
   CommandPalette,
   type PaletteSource,
 } from './command-palette/command-palette'
+import { recentMenu } from '../model/recent-menu'
 import { menusFor, type CommandEntry } from '../model/menus'
 import { mainEditor, selectedText } from './editor/main-editor'
 import { showLineHistory } from './editor/line-blame'
@@ -748,7 +749,21 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       selection,
     }))
   }
-  const table = [
+  const recent = recentMenu(workspaceList?.groups ?? [], nameOfEngine)
+  const table: CommandEntry[] = [
+    ...recent.choices.map(({ id, name, group, entry }) => ({
+      id,
+      name,
+      menuOnly: true,
+      run:
+        entry.window === 'this'
+          ? undefined
+          : () => {
+              void workspaceList
+                ?.switchTo(group, entry)
+                .catch((error: unknown) => setActionError(errorText(error)))
+            },
+    })),
     ...command('go-to-line', textFile ? inEditor(gotoLine) : undefined),
     ...command(
       'go-back',
@@ -1013,19 +1028,20 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
             ? { ...entry, shortcut: undefined }
             : entry,
         ),
+    { 'open-recent': recent.items },
   )
   // The menus change only when their text does, so each focus of the window
   // shows the same menus again with no new parse.
   const menusKey = JSON.stringify(menus)
-  const shownMenus = useMemo(() => JSON.parse(menusKey) as Menu[], [menusKey])
   const menuBarSource = props.menuBar
   useEffect(() => {
     if (!menuBarSource) return
+    const shownMenus = JSON.parse(menusKey) as Menu[]
     const update = () => menuBarSource.set(shownMenus)
     update()
     window.addEventListener('focus', update)
     return () => window.removeEventListener('focus', update)
-  }, [menuBarSource, shownMenus])
+  }, [menuBarSource, menusKey])
   useEffect(
     () => menuBarSource?.subscribe(runCommand),
     [menuBarSource, runCommand],
@@ -1715,7 +1731,12 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     }
   }
   const menuBar = !menuBarSource && platform !== 'macos' && (
-    <MenuBar menus={menus} platform={platform} onCommand={runCommand} />
+    <MenuBar
+      menus={menus}
+      platform={platform}
+      onCommand={runCommand}
+      onFileOpen={workspaceList?.refresh}
+    />
   )
   const sideBarActions =
     view === 'agents'

@@ -2,7 +2,8 @@ import { renderPopup } from './popup'
 import { Menu as MenuPrimitive } from '@base-ui/react/menu'
 import { Menubar as MenubarPrimitive } from '@base-ui/react/menubar'
 import { cn } from '@/shared/lib'
-import { useId } from 'react'
+import { createContext, useContext, useId, useRef, type ReactNode } from 'react'
+import { ChevronRight } from 'lucide-react'
 
 import { keepMovedFocus } from './final-focus'
 import { useOpenMenu } from './open-menus'
@@ -36,17 +37,24 @@ function MenubarTrigger({ className, ...props }: MenuPrimitive.Trigger.Props) {
   )
 }
 
+// The root popup returns focus for the entire menu, including a key or
+// command in a submenu that closes all levels at once.
+const FocusOwner = createContext<string | undefined>(undefined)
+
 function MenubarContent({
+  children,
   className,
   finalFocus,
+  submenu = false,
   ...props
-}: MenuPrimitive.Popup.Props) {
-  const owner = useId()
+}: MenuPrimitive.Popup.Props & { submenu?: boolean }) {
+  const id = useId()
+  const owner = useContext(FocusOwner) ?? id
   return (
     <MenuPrimitive.Portal>
       <MenuPrimitive.Positioner
         className="isolate z-50 outline-none"
-        side="bottom"
+        side={submenu ? 'right' : 'bottom'}
         align="start"
         sideOffset={2}
       >
@@ -60,9 +68,54 @@ function MenubarContent({
           )}
           finalFocus={keepMovedFocus(finalFocus, owner)}
           {...props}
-        />
+        >
+          <FocusOwner value={owner}>{children}</FocusOwner>
+        </MenuPrimitive.Popup>
       </MenuPrimitive.Positioner>
     </MenuPrimitive.Portal>
+  )
+}
+
+const itemClass =
+  'flex h-row cursor-default items-center gap-6 rounded-sm px-2 outline-hidden select-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:text-muted-foreground'
+
+function MenubarSubmenu({
+  name,
+  disabled,
+  children,
+}: {
+  name: string
+  disabled: boolean
+  children: ReactNode
+}) {
+  const trigger = useRef<HTMLElement>(null)
+  // Only a submenu that closes on its own can return to its trigger.
+  // Otherwise Base UI can fall back to File after the root restored focus.
+  const returnToTrigger = () =>
+    trigger.current?.closest('[role="menu"][data-open]')
+      ? trigger.current
+      : false
+  return (
+    <MenuPrimitive.SubmenuRoot>
+      <MenuPrimitive.SubmenuTrigger
+        ref={trigger}
+        disabled={disabled}
+        className={cn(
+          itemClass,
+          'data-popup-open:bg-accent data-popup-open:text-accent-foreground',
+        )}
+      >
+        <span className="flex-1">{name}</span>
+        <ChevronRight aria-hidden className="size-4" />
+      </MenuPrimitive.SubmenuTrigger>
+      <MenubarContent
+        submenu
+        finalFocus={returnToTrigger}
+        className="max-w-(--available-width)"
+      >
+        {children}
+      </MenubarContent>
+    </MenuPrimitive.SubmenuRoot>
   )
 }
 
@@ -74,10 +127,7 @@ function MenubarItem({ className, ...props }: MenuPrimitive.Item.Props) {
   return (
     <MenuPrimitive.Item
       data-slot="menubar-item"
-      className={cn(
-        'flex h-row cursor-default items-center gap-6 rounded-sm px-2 outline-hidden select-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:text-muted-foreground',
-        className,
-      )}
+      className={cn(itemClass, className)}
       {...props}
     />
   )
@@ -102,5 +152,6 @@ export {
   MenubarItem,
   MenubarMenu,
   MenubarSeparator,
+  MenubarSubmenu,
   MenubarTrigger,
 }

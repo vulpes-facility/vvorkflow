@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { eachPage, withPage } from '../src/pages/workbench/model/search'
+import { eachPage, withPage } from '../src/shared/search'
 
 const found = (path: string, line: number) => ({
   version: 'v1',

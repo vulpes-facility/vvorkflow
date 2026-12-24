@@ -4,7 +4,7 @@ import { searchFiles } from '@/shared/api'
 import { useQuickOpen, useVirtualRows } from '@/shared/lib'
 import { Button, Input } from '@/shared/ui'
 import type { Checkout } from '../api/workspace'
-import { Failure, Note, TopBar } from './controls'
+import { Failure, Note, TopBar, WorktreeSelect } from './controls'
 
 /**
  * Quick Open of a workspace on a phone (docs/architecture/android.md,
@@ -77,23 +77,7 @@ export function QuickOpen({
         />
       </div>
       {trees.length > 1 && (
-        // One control of one height for any number of worktrees. Android
-        // shows its choices in a dialog of the system.
-        <label className="flex shrink-0 items-center gap-3 border-b border-hairline px-3 py-2 text-sm font-medium">
-          Worktree
-          <select
-            value={chosen ?? ''}
-            onChange={(event) => setScope(event.target.value || undefined)}
-            className="h-12 min-w-0 flex-1 rounded-md border border-input bg-background px-3 text-base text-foreground"
-          >
-            <option value="">All worktrees</option>
-            {trees.map((tree) => (
-              <option key={tree.worktree} value={tree.worktree}>
-                {[tree.name, tree.branch].filter(Boolean).join(' · ')}
-              </option>
-            ))}
-          </select>
-        </label>
+        <WorktreeSelect trees={trees} value={chosen} choose={setScope} />
       )}
       <div className="min-h-0 flex-1 overflow-y-auto">
         {found.pending ? (
