@@ -2,10 +2,14 @@
 //! route. Both sides also check the certificate chain and proof of possession.
 #[cfg(feature = "host")]
 pub mod access;
+mod address;
 mod device;
 mod pairing;
 #[cfg(feature = "host")]
 mod permissions;
+pub use address::DirectAddress;
+#[cfg(feature = "host")]
+pub(crate) use address::first_answer;
 pub use device::Device;
 pub use pairing::{Pair, Prompt};
 #[cfg(feature = "host")]
@@ -42,7 +46,13 @@ use tokio_rustls::{
 
 const MAIL_LABEL: &[u8] = b"EXPORTER-vvorkflow-mail-v1";
 
-pub fn direct_address(value: &str) -> Result<SocketAddr, String> {
+/// The route to another engine (`DirectAddress`).
+pub fn direct_address(value: &str) -> Result<DirectAddress, String> {
+    value.parse()
+}
+
+/// The address of a listener: one IP of this computer and a port.
+pub fn listen_address(value: &str) -> Result<SocketAddr, String> {
     value
         .parse::<SocketAddr>()
         .ok()
@@ -67,13 +77,13 @@ pub fn validate_certificate(text: &str) -> Result<(), String> {
 
 #[derive(Clone)]
 pub struct DirectClient {
-    address: SocketAddr,
+    address: DirectAddress,
     expected: CertificateDer<'static>,
     tls: TlsConnector,
 }
 
 impl DirectClient {
-    pub fn new(device: &Device, address: SocketAddr, peer: &str) -> Result<Self, String> {
+    pub fn new(device: &Device, address: DirectAddress, peer: &str) -> Result<Self, String> {
         let mut roots = RootCertStore::empty();
         let expected = certificate(peer, &mut roots)?;
         let config = ClientConfig::builder_with_protocol_versions(&[&TLS13])
@@ -87,16 +97,14 @@ impl DirectClient {
         })
     }
 
-    pub(crate) fn address(&self) -> SocketAddr {
-        self.address
+    pub(crate) fn address(&self) -> &DirectAddress {
+        &self.address
     }
 
     pub(crate) async fn connect(
         &self,
     ) -> Result<(tokio_rustls::client::TlsStream<TcpStream>, [u8; 32]), String> {
-        let stream = TcpStream::connect(self.address)
-            .await
-            .map_err(|e| e.to_string())?;
+        let stream = self.address.connect().await?;
         self.handshake(stream, MAIL_LABEL).await
     }
 
@@ -137,13 +145,13 @@ struct Entry {
     certificate: String,
     // Legacy grants and mobile clients have no return endpoint.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    address: Option<SocketAddr>,
+    address: Option<DirectAddress>,
     permissions: Permissions,
 }
 
 #[cfg(feature = "host")]
 struct Grant {
-    address: Option<SocketAddr>,
+    address: Option<DirectAddress>,
     permissions: Permissions,
     // Removal closes the channel, even if the same device is added back.
     active: watch::Sender<()>,
@@ -298,7 +306,7 @@ impl DirectListener {
         else {
             return Ok(None);
         };
-        let address = direct_address(&address.to_string_lossy())?;
+        let address = listen_address(&address.to_string_lossy())?;
         Self::open(projects, address, false).await.map(Some)
     }
 
@@ -442,7 +450,7 @@ impl Incoming {
                 mail_key,
                 device,
                 active: grant.active.subscribe(),
-                address: grant.address,
+                address: grant.address.clone(),
             }
         };
         crate::connection::serve(stream, shared, client, origin).await;

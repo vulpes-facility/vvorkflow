@@ -6,26 +6,26 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
-    net::SocketAddr,
     path::PathBuf,
     sync::{Arc, Mutex},
     time::Duration,
 };
 use tokio::{sync::oneshot, time::timeout};
 use vvorkflow_protocol::{EngineError, ErrorCode, Hello, PROTOCOL_VERSION, Request};
-use vvorkflow_server::{Device, DirectClient, EngineClient, Pair, Prompt, direct_address};
+use vvorkflow_server::{Device, DirectAddress, DirectClient, EngineClient, Pair, Prompt};
 
 #[derive(Clone, Serialize)]
 pub struct Computer {
     pub id: String,
     pub name: String,
-    pub address: SocketAddr,
+    pub address: DirectAddress,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Pin {
     name: String,
-    address: SocketAddr,
+    // A host name stays a name, and resolves again at each connection.
+    address: DirectAddress,
     certificate: String,
 }
 
@@ -34,7 +34,7 @@ impl Pin {
         Computer {
             id: format!("{:x}", Sha256::digest(self.certificate.as_bytes())),
             name: self.name.clone(),
-            address: self.address,
+            address: self.address.clone(),
         }
     }
 }
@@ -104,8 +104,8 @@ impl Computers {
             .ok_or_else(|| "The saved PC is no longer available.".into())
     }
 
-    pub fn address(&self, id: &str) -> Result<SocketAddr, String> {
-        direct_address(&self.find(id)?.address.to_string())
+    pub fn address(&self, id: &str) -> Result<DirectAddress, String> {
+        Ok(self.find(id)?.address)
     }
 
     fn save(&self, pins: Vec<Pin>) -> Result<(), String> {
@@ -177,7 +177,7 @@ impl Computers {
         &self,
         attempt: String,
         name: String,
-        address: SocketAddr,
+        address: DirectAddress,
         show: impl FnOnce(Prompt) -> Result<(), String>,
     ) -> Result<Computer, String> {
         let _change = self
@@ -201,7 +201,7 @@ impl Computers {
             cancel,
         });
         let prepare = async {
-            let mut pair = timeout(HANDSHAKE, Pair::client(&device, address))
+            let mut pair = timeout(HANDSHAKE, Pair::client(&device, address.clone()))
                 .await
                 .map_err(|_| "Check the PC address and select Allow pairing on the PC.")??;
             if pins.iter().any(|p| p.certificate == pair.peer) {
@@ -250,7 +250,7 @@ impl Computers {
         let device = Device::from_file(self.root.join("device.json"))?;
         let client = Arc::new(EngineClient::direct(DirectClient::new(
             &device,
-            self.address(id)?,
+            saved.address,
             &saved.certificate,
         )?));
         let welcome = check(&client).await?;

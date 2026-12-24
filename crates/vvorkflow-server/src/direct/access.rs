@@ -108,7 +108,10 @@ enum Local {
     Settings(Action),
     Handover(Handover),
     Listen,
-    Dial { name: String, address: SocketAddr },
+    Dial {
+        name: String,
+        address: DirectAddress,
+    },
 }
 enum Change {
     Settings(Action),
@@ -197,7 +200,7 @@ fn entries(direct: Option<&DirectListener>) -> Result<Vec<Entry>, String> {
 pub struct Peer {
     pub id: String,
     pub name: String,
-    pub address: SocketAddr,
+    pub address: DirectAddress,
     pub certificate: String,
     pub permissions: Permissions,
 }
@@ -210,15 +213,13 @@ pub(super) fn routes(entries: &[Entry]) -> Result<Vec<Peer>, String> {
     entries
         .iter()
         .filter_map(|entry| {
-            let address = entry.address?;
-            Some(fingerprint(entry).and_then(|id| {
-                Ok(Peer {
-                    id,
-                    name: entry.name.clone(),
-                    address: direct_address(&address.to_string())?,
-                    certificate: entry.certificate.clone(),
-                    permissions: entry.permissions.clone(),
-                })
+            let address = entry.address.clone()?;
+            Some(fingerprint(entry).map(|id| Peer {
+                id,
+                name: entry.name.clone(),
+                address,
+                certificate: entry.certificate.clone(),
+                permissions: entry.permissions.clone(),
             }))
         })
         .collect()
@@ -245,7 +246,7 @@ impl Preference {
             Self::Listener(address) => (address.is_some(), address),
         };
         if let Some(a) = address {
-            direct_address(&a.to_string())?;
+            listen_address(&a.to_string())?;
         }
         Ok((enabled, address))
     }
@@ -485,7 +486,7 @@ impl<M: MailHandover> Manager<M> {
             Change::Handover(_) | Change::Finish(_) | Change::Settle { .. } => unreachable!(),
             Change::Settings(Action::Read) => {}
             Change::Settings(Action::Bind { address }) => {
-                let next = address.as_deref().map(direct_address).transpose()?;
+                let next = address.as_deref().map(listen_address).transpose()?;
                 let current = direct
                     .as_ref()
                     .map(|d| d.listener.local_addr())
@@ -760,7 +761,7 @@ async fn read<S: AsyncRead + AsyncWrite + Unpin, T: DeserializeOwned>(
 async fn pair_device<S: AsyncRead + AsyncWrite + Unpin>(
     ws: &mut WebSocketStream<S>,
     tx: &Sender,
-    target: Option<(String, SocketAddr)>,
+    target: Option<(String, DirectAddress)>,
 ) -> Result<(), String> {
     let Reply::Ready(Waiting {
         incoming,
@@ -797,7 +798,6 @@ async fn pair_device<S: AsyncRead + AsyncWrite + Unpin>(
                 if name.trim().is_empty() || name.chars().count() > 64 {
                     return Err("Use a name of 1 to 64 characters.".to_string());
                 }
-                let remote = direct_address(&remote.to_string())?;
                 (timeout(handshake,pairing::Pair::dial(&device,address,remote)).await.map_err(|_|"Cannot connect. Check the address and open pairing on the other device.")??,Some(name.trim().to_string()))
             }
             _ => unreachable!(),
@@ -807,7 +807,7 @@ async fn pair_device<S: AsyncRead + AsyncWrite + Unpin>(
             name: alias.unwrap_or_else(|| connection.prompt.address.clone()),
             certificate: connection.peer.clone(),
             permissions: Permissions::default(),
-            address: connection.address,
+            address: connection.address.clone(),
         };
         dispatch(
             tx,

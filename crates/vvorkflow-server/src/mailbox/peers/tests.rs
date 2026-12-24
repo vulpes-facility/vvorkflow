@@ -1,4 +1,5 @@
 use super::*;
+use std::net::SocketAddr;
 use tokio_tungstenite::tungstenite::protocol::Role;
 
 #[tokio::test]
@@ -393,7 +394,7 @@ async fn try_accept_engine(
         channel
     };
     tokio::join!(
-        Link::open(mail, server, &[1; 32], None, Some(saved)),
+        Link::open(mail, server, &[1; 32], None, Some(saved.into())),
         remote
     )
 }

@@ -759,11 +759,19 @@ async fn the_client_reaches_a_remote_engine_with_its_token() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn direct_authentication_permissions_revocation_and_reattachment() {
     use vvorkflow_server::{
-        Device, DirectClient, DirectListener, direct_address, serve_with_direct,
+        Device, DirectClient, DirectListener, direct_address, listen_address, serve_with_direct,
     };
     for invalid in ["0.0.0.0:7070", "[::]:8080", "192.0.2.1:0", "localhost:7878"] {
+        assert!(listen_address(invalid).is_err());
+    }
+    for invalid in ["0.0.0.0:7070", "[::]:8080", "192.0.2.1:0", "localhost"] {
         assert!(direct_address(invalid).is_err());
     }
+    // A route can be a name, which resolves at each connection.
+    assert_eq!(
+        direct_address("LocalHost:7878").unwrap().to_string(),
+        "localhost:7878"
+    );
     let place = place();
     let engine = Arc::new(Engine::new(&place.root).unwrap());
     let endpoint = endpoint(&place);
@@ -790,7 +798,7 @@ async fn direct_authentication_permissions_revocation_and_reattachment() {
         serve_with_direct(&endpoint, engine, Limits::default(), None, Some(direct)).await
     });
     let connect = |device: &Device, pin: &str| {
-        EngineClient::direct(DirectClient::new(device, address, pin).unwrap())
+        EngineClient::direct(DirectClient::new(device, address.into(), pin).unwrap())
     };
     assert!(connect(&unknown, &cert).request(hello()).await.is_err());
     assert!(
@@ -905,8 +913,9 @@ async fn a_direct_device_reads_its_workspace_state_after_it_reconnects() {
     let server = tokio::spawn(async move {
         serve_with_direct(&endpoint, engine, Limits::default(), None, Some(direct)).await
     });
-    let connect =
-        |device: &Device| EngineClient::direct(DirectClient::new(device, address, &cert).unwrap());
+    let connect = |device: &Device| {
+        EngineClient::direct(DirectClient::new(device, address.into(), &cert).unwrap())
+    };
     let open = || {
         Request::OpenWorkspace(OpenWorkspace {
             path: place.root.join("demo").display().to_string(),

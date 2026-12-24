@@ -92,7 +92,7 @@ pub struct Prompt {
 // owners use the same review, commit and confirmation protocol.
 pub struct Pair {
     pub peer: String,
-    pub address: Option<SocketAddr>,
+    pub address: Option<DirectAddress>,
     pub prompt: Prompt,
     tls: tokio_rustls::TlsStream<TcpStream>,
 }
@@ -100,8 +100,9 @@ pub struct Pair {
 impl Pair {
     /// A client has no return route. Port zero tells the host to keep a
     /// device grant without dialing the phone or advertising a mail route.
-    pub async fn client(device: &Device, address: SocketAddr) -> Result<Self, String> {
-        let stream = TcpStream::connect(address)
+    pub async fn client(device: &Device, address: DirectAddress) -> Result<Self, String> {
+        let stream = address
+            .connect()
             .await
             .map_err(|e| format!("Cannot reach {address}. {e}"))?;
         Self::start(stream, device, address, 0).await
@@ -111,34 +112,47 @@ impl Pair {
     pub(super) async fn dial(
         device: &Device,
         local: SocketAddr,
-        address: SocketAddr,
+        address: DirectAddress,
     ) -> Result<Self, String> {
-        let socket = if local.is_ipv4() {
-            tokio::net::TcpSocket::new_v4()
-        } else {
-            tokio::net::TcpSocket::new_v6()
-        }
-        .map_err(|e| e.to_string())?;
-        // The peer learns the IP from TCP, never from a supplied redirect.
-        socket
-            .bind(SocketAddr::new(local.ip(), 0))
-            .map_err(|e| e.to_string())?;
-        let stream = socket
-            .connect(address)
+        // The peer learns the IP from TCP, never from a supplied redirect,
+        // so the connection leaves from the IP of the listener, and only an
+        // address of its family can answer.
+        let unreachable = |e: String| format!("Cannot reach {address} from {local}. {e}");
+        let addresses = address
+            .lookup()
             .await
-            .map_err(|e| format!("Cannot reach {address} from {local}. {e}"))?;
+            .map_err(unreachable)?
+            .into_iter()
+            .filter(|a| a.is_ipv4() == local.is_ipv4())
+            .collect::<Vec<_>>();
+        if addresses.is_empty() {
+            return Err(unreachable(
+                "The name has no IP address of this IP version.".into(),
+            ));
+        }
+        let stream = first_answer(addresses, |remote| async move {
+            let socket = if local.is_ipv4() {
+                tokio::net::TcpSocket::new_v4()
+            } else {
+                tokio::net::TcpSocket::new_v6()
+            }?;
+            socket.bind(SocketAddr::new(local.ip(), 0))?;
+            socket.connect(remote).await
+        })
+        .await
+        .map_err(|e| unreachable(e.to_string()))?;
         Self::start(stream, device, address, local.port()).await
     }
 
     async fn start(
         mut stream: TcpStream,
         device: &Device,
-        address: SocketAddr,
+        address: DirectAddress,
         port: u16,
     ) -> Result<Self, String> {
         stream.write_all(PREFIX).await.map_err(lost)?;
         let peer = exchange(&mut stream, device).await?;
-        let (mut tls, key) = DirectClient::new(device, address, &peer)?
+        let (mut tls, key) = DirectClient::new(device, address.clone(), &peer)?
             .handshake(stream, LABEL)
             .await?;
         let client = *Uuid::new_v4().as_bytes();
@@ -154,12 +168,12 @@ impl Pair {
         tls.flush().await.map_err(lost)?;
         Ok(Self {
             peer,
-            address: Some(address),
             prompt: Prompt {
                 address: address.to_string(),
                 client_only: false,
                 code: code(&key, &client, &server),
             },
+            address: Some(address),
             tls: tls.into(),
         })
     }
@@ -209,14 +223,15 @@ impl Pair {
             .transpose()?;
         Ok(Self {
             peer,
-            address,
             prompt: Prompt {
                 address: address
+                    .as_ref()
                     .map(|v| v.to_string())
                     .unwrap_or_else(|| ip.to_string()),
                 client_only: address.is_none(),
                 code: code(&key, &client, &server),
             },
+            address,
             tls: tls.into(),
         })
     }
@@ -273,16 +288,16 @@ mod tests {
             let right = Device::generate().unwrap();
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let dest = listener.local_addr().unwrap();
-            let origin = "127.0.0.1:7879".parse().unwrap();
+            let origin: SocketAddr = "127.0.0.1:7879".parse().unwrap();
             for cancel in [true, false] {
-                let (a, b) = tokio::join!(Pair::dial(&left, origin, dest), async {
+                let (a, b) = tokio::join!(Pair::dial(&left, origin, dest.into()), async {
                     Pair::accept(listener.accept().await.unwrap().0, &right).await
                 });
                 let (mut a, mut b) = (a.unwrap(), b.unwrap());
                 assert_eq!(a.peer, right.certificate());
                 assert_eq!(b.peer, left.certificate());
-                assert_eq!(a.address, Some(dest));
-                assert_eq!(b.address, Some(origin));
+                assert_eq!(a.address, Some(dest.into()));
+                assert_eq!(b.address, Some(origin.into()));
                 assert_eq!(a.prompt.code, b.prompt.code);
                 let permissions = Permissions([Permission::Mail].into());
                 let (x, y) = tokio::join!(
@@ -299,6 +314,29 @@ mod tests {
                     tokio::try_join!(a.saved(), b.saved()).unwrap();
                 }
             }
+        })
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_dialer_keeps_the_name_and_the_listener_keeps_the_observed_ip() {
+        timeout(Duration::from_secs(12), async {
+            let left = Device::generate().unwrap();
+            let right = Device::generate().unwrap();
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let name = direct_address(&format!("LocalHost:{port}")).unwrap();
+            // The IPv4 listen address allows only the IPv4 answers of the name.
+            let origin: SocketAddr = "127.0.0.1:7879".parse().unwrap();
+            let (a, b) = tokio::join!(Pair::dial(&left, origin, name), async {
+                Pair::accept(listener.accept().await.unwrap().0, &right).await
+            });
+            let (a, b) = (a.unwrap(), b.unwrap());
+            assert_eq!(a.address.unwrap().to_string(), format!("localhost:{port}"));
+            assert_eq!(a.prompt.address, format!("localhost:{port}"));
+            assert_eq!(b.address, Some(origin.into()));
+            assert_eq!(a.prompt.code, b.prompt.code);
         })
         .await
         .unwrap()

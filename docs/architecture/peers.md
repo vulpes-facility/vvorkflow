@@ -40,7 +40,14 @@ app core ──WebSocket──► 127.0.0.1:7878 ══secure forwarding══�
 ### Connection manager
 
 1. The **Engine** category of Settings lists the local engine and each remote engine that the user added with a name, an address, and a device certificate or token.
-2. A direct address starts with `wss://` and contains an IP address and a port.\
+2. A direct address starts with `wss://` and contains a host and a port.\
+   The host is a DNS name, such as `wss://build-box:7879`, an IPv4 address, such as `wss://100.64.0.2:7879`, or an IPv6 address in brackets, such as `wss://[fd7a:115c:a1e0::1]:7879`.\
+   A short name, a Tailscale MagicDNS name, a full domain name, and a dynamic DNS name are all DNS names: the resolver of the operating system finds them, with its search domains and its hosts file.\
+   A name MUST NOT end with a label that is a number, such as `10.1`, because some resolvers read it as an IPv4 address.\
+   The app and the engine keep a name in lowercase and find its addresses again at each connection, so a new IP of the other computer does not need a new pairing.\
+   The client tries each address of the answer, IPv6 and IPv4 in turn, and starts the next address when an attempt fails or after 250 ms, while the earlier attempts continue ([RFC 8305](https://www.rfc-editor.org/rfc/rfc8305.html)).\
+   The client MUST NOT connect to an unspecified or multicast address, in an answer or as a literal.\
+   The pinned device certificate identifies the other engine, not its address.\
    A token connection uses a port on the loopback interface of the app computer: `127.0.0.1`, `[::1]`, or `localhost`, with the port.\
    The app MUST check each saved address before it reads the token.\
    The client MUST reject a non-loopback address before it opens a plain WebSocket.
@@ -100,6 +107,7 @@ vvorkflow MUST NOT open router ports, change firewall rules or require a specifi
 The desktop starts with **Remote connections** off.\
 This switch controls incoming and outgoing workbench connections, pairing and mail together.\
 The first use requires a specific local IP address and port.\
+A listener address is always an IP address of this computer, never a name.\
 The app keeps the preferred address when the switch is off.\
 The engine reads an existing listener address as an enabled preference.\
 Only the local native client uses the private `/access/v1` endpoint to configure its engine.\
@@ -128,6 +136,8 @@ Both owners MUST compare and confirm the digits within 90 seconds.\
 Each computer MUST select its own grants with no initial selection.\
 The `VVP2` handshake sends the listening port over TLS.\
 The receiving engine uses the source IP it observed on the connection for the return route.\
+The initiator keeps the address that its owner entered, also a name, as its route to the receiver.\
+The initiator connects from the IP of its listener, so it tries only the addresses of the same IP version.\
 Both peers MUST confirm the code before either can save a new grant and return route.\
 A failed exchange MUST roll back the new pairing on the side that detected the failure.\
 A grant stays unconfirmed until the other engine confirms that it saved its own grant.\
@@ -138,6 +148,7 @@ A computer can keep its route with no local grants.\
 Forgetting the peer removes its local route and grants.\
 An older grant without a return address continues to work in its original direction.\
 Update both engines before a new two-way pairing.\
+An engine of an earlier version cannot read a `trusted.json` file with a name in a route.\
 An [Android client](android.md#connection) has no listener or return route.\
 The PC grants read access and can allow file changes or terminal access.
 

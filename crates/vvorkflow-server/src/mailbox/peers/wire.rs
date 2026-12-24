@@ -110,15 +110,15 @@ pub(super) async fn connect(
     dest: &Destination,
     device: Option<Arc<crate::Device>>,
 ) -> Result<(WebSocketStream<Box<dyn crate::client::Transport>>, [u8; 32]), ()> {
-    let address = dest.address;
+    let address = &dest.address;
+    let loopback = address.socket().filter(|a| a.ip().is_loopback());
     let (scheme, stream, key): (_, Box<dyn crate::client::Transport>, _) = match &dest.key {
-        MailKey::Loopback(key) if address.ip().is_loopback() => {
-            let stream = tokio::net::TcpStream::connect(address)
+        MailKey::Loopback(key) => {
+            let stream = tokio::net::TcpStream::connect(loopback.ok_or(())?)
                 .await
                 .map_err(|_| ())?;
             ("ws", Box::new(stream), *key)
         }
-        MailKey::Loopback(_) => return Err(()),
         MailKey::Direct(cert) => {
             let device = match device {
                 Some(device) => device,
@@ -129,7 +129,7 @@ pub(super) async fn connect(
                         .map_err(|_| ())?,
                 ),
             };
-            let peer = crate::DirectClient::new(&device, address, cert).map_err(|_| ())?;
+            let peer = crate::DirectClient::new(&device, address.clone(), cert).map_err(|_| ())?;
             let (stream, key) = peer.connect().await.map_err(|_| ())?;
             ("wss", Box::new(stream), key)
         }
