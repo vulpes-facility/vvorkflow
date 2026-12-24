@@ -67,6 +67,8 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `crates/vvorkflow-server/` - The engine process, the app client and the primary engine that routes terminal requests to the earlier engines on the same computer.
 - `crates/vvorkflow-server/src/direct/access/primary.rs` - The local handover of the desktop listener and the recovery of the previous owner if the handover fails.
 - `crates/vvorkflow-engine/` - The engine: the projects root, the folders, the worktrees, the files and their entries, the watch of the worktrees, and the git status, inside the roots that the user opened, the terminal sessions with the state of their screens and the shells of their profiles, and the workspaces with the state of their tabs.
+- `third-party/` - The accepted licenses, the template and the script that write the third-party notices of each product, and the fixture of the license gate.
+- `apps/desktop/scripts/notices.ts` - The Vite plugin that writes the notices of the web packages of a build and refuses a license outside the list.
 - `.env.example` - The environment variables of the engine, such as the projects root `VVORKFLOW_ROOT`.
 - `package.json` - The root scripts that run each task with Turborepo and check the format of the documents, and the pinned versions of pnpm and Node.js.
 - `pnpm-workspace.yaml` - The workspace packages, and the packages that may run install scripts.

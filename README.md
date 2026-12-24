@@ -22,6 +22,9 @@ The design follows the [core values](docs/core-values.md), the [architecture](do
   The input file and the converted PDF must each fit in 64 MiB.
 - For the screen capture only: the Playwright browsers.\
   Install them with `pnpm --filter @vvorkflow/desktop exec playwright install --with-deps chromium webkit`.
+- For the third-party notices of a build: cargo-about 0.9.3.\
+  Install it with `node third-party/notices.mjs install`.\
+  Without it, a build has a short note in place of the notices.
 
 ## Start
 
@@ -865,13 +868,14 @@ Turborepo runs it in each package.\
 | Command                                      | Result                                                                                                                                                    |
 | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `pnpm dev`                                   | Starts the desktop app with hot reload.                                                                                                                   |
-| `pnpm build`                                 | Builds the web UI into `apps/desktop/dist`.                                                                                                               |
+| `pnpm build`                                 | Builds the web UI into `apps/desktop/dist`, with its third-party notices when cargo-about is installed.                                                   |
 | `pnpm lint`                                  | Checks the format and runs the linters: Prettier, oxlint, Steiger, rustfmt, and clippy.                                                                   |
 | `pnpm lint:docs`                             | Checks the format of the documents: the Markdown files of `docs/`, and `README.md`, `AGENTS.md`, and `CLAUDE.md`.                                         |
 | `pnpm check-types`                           | Checks the TypeScript types.                                                                                                                              |
 | `pnpm test`                                  | Runs the Vitest and Cargo tests.                                                                                                                          |
 | `pnpm format`                                | Formats the TypeScript and Rust code, and the documents.                                                                                                  |
 | `pnpm --filter @vvorkflow/desktop bundle`    | Builds the installable desktop app.                                                                                                                       |
+| `node third-party/notices.mjs check`         | Writes the third-party notices of each product and target, checks them, and checks that the license gate refuses a GPL crate.                             |
 | `pnpm --filter @vvorkflow/desktop storybook` | Opens the components and the screens in Storybook, at `http://localhost:6006`.                                                                            |
 | `pnpm --filter @vvorkflow/desktop screens`   | Captures each screen in Chromium and WebKit into `apps/desktop/screens/`, checks it against WCAG 2.2 AA, and runs the keyboard tests of the window shell. |
 
@@ -898,6 +902,7 @@ Each task MUST pass with no errors and no warnings before a pull request.
 │   └── vvorkflow-server/   The engine process, on a local socket
 ├── packages/               The shared packages (none yet)
 ├── docs/                   The core values, the architecture, and the conventions
+├── third-party/            The accepted licenses and the script of the third-party notices
 ├── Cargo.toml              The Cargo workspace
 ├── rust-toolchain.toml     The Rust version
 ├── pnpm-workspace.yaml     The pnpm workspace

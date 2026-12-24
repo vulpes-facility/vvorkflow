@@ -16,6 +16,7 @@ Version 0.18 adds these changes to [version 0.17](https://github.com/vulpes-faci
 - Android opens checked copies of PC files in other apps, and a tap on a terminal opens the keyboard ([M36](#m36-android)).
 - A build label for each development build in About, Settings and the server CLI ([M42](#m42-build-labels)).
 - **Toggle Markdown preview** switches a saved Markdown file in the same panel ([Tabs](architecture/workbench.md#tabs)).
+- Each package carries the license texts of its third-party software, which the build writes, and the build stops on a license outside the accepted list ([Third-party notices](conventions/release.md#third-party-notices)).
 
 The [milestone table](#existing-milestones) gives the status of each milestone.
 
@@ -24,6 +25,7 @@ The [milestone table](#existing-milestones) gives the status of each milestone.
 CI runs the screen tests in Chromium and WebKit.\
 It runs the app tests on Windows, Linux and macOS, and the Android check on an emulator.\
 It builds the Linux engine on x64 and ARM64.\
+It writes the third-party notices of each package and checks their licenses.\
 After the release, the [update check](../.github/workflows/update-check.yml) updates the installed Windows app of version 0.17 to version 0.18 through the status bar of the app.
 
 These checks are still open:

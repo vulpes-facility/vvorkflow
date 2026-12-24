@@ -40,12 +40,46 @@ Keep the `vvorkflow-mail` marketplace entry and source folder at the version in 
 5. The app checks for an update when it starts.\
    When one is there, the status bar tells its version; the user installs it after the question for unsaved edits, and the app starts again.\
    On Linux, the updater installs the `.deb` with `dpkg`, so the system asks for the password of an administrator.
-6. A local `pnpm bundle` makes the packages of the computer, with no updater signature.
+6. A local `pnpm bundle` makes the packages of the computer, with no updater signature.\
+   Without cargo-about, its packages have a short note in place of the [third-party notices](#third-party-notices).
 7. The bundle signs the whole macOS app ad hoc (`bundle.macOS.signingIdentity` is `-` in `tauri.bundle.json`).\
    Without that signature, only the executables have the signature of the linker, and macOS tells that a downloaded app is damaged, and its dialog has no button that opens the app.
 8. Known limits: there is no package for an Intel Mac.\
    With no Developer ID and no notarization, macOS refuses the first open of a downloaded app, until the user selects Open Anyway in System Settings > Privacy & Security.\
    With no code signature on Windows, SmartScreen warns at the first install.
+
+## Third-party notices
+
+Each package MUST carry the license texts of the third-party software in it.\
+The build writes these notices from the software that the package ships, and no person edits them.\
+The notices are not in the repository.
+
+1. Each build of the web UI writes the notices of its packages, through `apps/desktop/scripts/notices.ts` in the Vite configuration.\
+   These are the packages in the bundle, the packages that the CSS entry imports, and each file of `src/` that has a `*.LICENSE` file next to it, such as the shapes of the file icons.\
+   A package without a license file gets the standard text of its license from the pinned `spdx-license-list`.
+2. `third-party/notices.mjs` adds the notices of the Rust crates of the product for its target, from the pinned cargo-about.\
+   These are the normal dependencies for that target.\
+   Build scripts, test crates and the crates of this repository (`publish = false`) are not in the notices.\
+   For Windows, the notices also include the license of the ConPTY binaries.
+3. `third-party/about.toml` lists the licenses that MAY ship, for the crates and for the web packages.\
+   A crate or a package with a different license, or with no license, stops the build, which gives its name.\
+   Only the owner adds a license to the list, with a reason of one line.
+4. Each product has one plain-text file, `third-party-notices.txt`, in the places of this table.
+
+| Product                                | Packages                | Places of the notices                                                                                                      |
+| -------------------------------------- | ----------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Desktop app, with its engine           | `.dmg`, NSIS and `.deb` | In the web UI of the app, and as a resource of the bundle next to the app                                                  |
+| Android app                            | APK                     | In the web UI of the app, and in `assets/` of the APK                                                                      |
+| [Linux engine](#linux-engine-packages) | tar.gz and `.deb`       | In `LICENSE`, after the project license, and the same text in `/usr/share/doc/<package>/copyright` of both Debian packages |
+
+5. The Linux updater accepts only the three files of the engine archive.\
+   Thus the engine has its notices in `LICENSE`, and not in a file of their own.
+6. The release workflow sets `VVORKFLOW_NOTICES=required`, so a build without cargo-about fails.\
+   A development build without cargo-about writes a short note in place of the notices, and its log tells this.\
+   The engine packages always need cargo-about.
+7. The `notices` job of CI writes the notices of each product for each target, and checks known entries, such as React, Tauri, tokio and the Geist fonts.\
+   It also checks that the gate refuses the GPL crate of `third-party/fixtures/gpl-gate`.\
+   A Vitest test checks the gate of the web packages with licenses that it MUST accept and refuse.
 
 ## Version labels
 
@@ -87,6 +121,7 @@ It checks the exact version, the local greeting and the disabled listener.
 
 Each target has a tar archive, a versioned Debian package and an exact-dependency metapackage.
 The archive contains `vvorkflow-server`, `vvorkflow-engine@.service` and `LICENSE`.
+`LICENSE` has the project license, and then the [third-party notices](#third-party-notices) of the engine.
 The versioned package puts the same files in `/usr/lib/vvorkflow/<version>`.
 Neither package installs a system unit or runs service commands.
 See the [installation instructions](../../README.md#manage-a-headless-engine-on-linux).
