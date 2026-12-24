@@ -1,6 +1,7 @@
 import type { EngineSource } from '../model/engines'
 import {
   deviceAccess,
+  localSharing,
   addEngine,
   authorizeEngine,
   deviceCertificate,
@@ -16,6 +17,7 @@ import {
  */
 export const engineConnections: EngineSource = {
   access: deviceAccess,
+  sharing: localSharing,
   list: listEngines,
   certificate: deviceCertificate,
   add: addEngine,

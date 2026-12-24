@@ -85,6 +85,8 @@ function ThemePreview({ theme }: { theme: ColorTheme }) {
  * The Settings tab: each setting with its name, its description, and one
  * control. A change applies at once, and the source keeps it.
  *
+ * @param panel The id of the tab, whose notices the status bar shows while
+ *   the tab is the active one.
  * @param profiles The names of the terminal profiles of the engine, for the
  *   setting of the terminal profile.
  * @param defaultProfile The profile that the operating system names as the
@@ -96,6 +98,7 @@ function ThemePreview({ theme }: { theme: ColorTheme }) {
  *   current workspace and its projects, each with its own control.
  */
 export function SettingsView({
+  panel,
   platform,
   source,
   request,
@@ -112,6 +115,7 @@ export function SettingsView({
   terminalApps,
   layers = [],
 }: {
+  panel: string
   platform: Platform
   source: SettingsSource
   request?: SettingsRequest
@@ -522,7 +526,11 @@ export function SettingsView({
               terms:
                 'remote access IP address port certificates pairing permissions devices pager token local forward',
               control: (
-                <EngineSettings source={engines} version={engineVersion} />
+                <EngineSettings
+                  source={engines}
+                  version={engineVersion}
+                  panel={panel}
+                />
               ),
             }
           : undefined,

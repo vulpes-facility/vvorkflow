@@ -836,6 +836,7 @@ pub fn run() {
             agent_home::check_mail_plugin,
             agent_home::read_agent_instruction,
             access::local_access,
+            access::local_sharing,
             access::pair_device,
             access::pairing_decision,
             add_engine,

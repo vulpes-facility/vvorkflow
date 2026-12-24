@@ -673,7 +673,11 @@ Opening a workspace from the Welcome tab, the **File** menu or the command line 
 A workspace in the projects root is always visible, but its projects outside the projects root are shared only when you open it so.\
 The workspace that the app reopens at its start is not shared by that reopen.\
 A workspace stops being shared when you forget it, when it leaves the recent workspaces, or when another program changes its file.\
-Open it again to share it again.
+Open it again to share it again.\
+**Settings** > **Engine** > **Shared workspaces** lists each recent workspace of this computer as **Shared**, **Hidden** or **Not shared**, with **Hide**, **Show** or **Share**, and the menu of a workspace in the Workspaces view has the same action.\
+A hidden workspace is hidden from each other device, also in the projects root, and a hide ends their connections at once.\
+Each projects root keeps its own list of hidden workspaces.
+Only the engine that handles new connections changes it: when a newer engine took over, use the app of that engine.
 
 The engine checks the volume of a shared workspace and each entry that a remote device opens, including mounts inside a shared folder.
 If the check fails, the engine refuses access.

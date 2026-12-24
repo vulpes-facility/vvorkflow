@@ -22,7 +22,10 @@ mod search;
 mod search_trace;
 pub mod session;
 mod sharing;
-pub use sharing::{Admission, Handle, HiddenWorkspaces, SystemVolumes, Volumes};
+pub use sharing::{
+    Admission, Handle, HiddenWorkspaces, SharingEntry, SharingList, SharingStatus, SystemVolumes,
+    Volumes, same_workspace_key,
+};
 mod source_control;
 pub mod terminal;
 pub mod watch;

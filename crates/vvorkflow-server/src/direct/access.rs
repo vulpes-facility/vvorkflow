@@ -46,6 +46,52 @@ pub enum Action {
         address: String,
     },
 }
+/// A change of what the owner shares from this computer, on the local
+/// access endpoint only (`docs/architecture/peers.md`, "Shared workspaces").
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "camelCase")]
+pub enum SharingAction {
+    ReadSharing,
+    HideWorkspace {
+        key: String,
+    },
+    ShowWorkspace {
+        key: String,
+    },
+    /// Shares a recent workspace with the projects that it shows now.
+    ShareWorkspace {
+        key: String,
+    },
+    /// Replaces a list of hidden workspaces that cannot be read with an
+    /// empty one, as the owner confirmed.
+    ResetHidden,
+}
+
+/// The recent workspaces of the local engine with what the other devices
+/// see of each one, and the problem of the list of the hidden workspaces.
+#[derive(Serialize, Deserialize)]
+pub struct SharingState {
+    pub problem: Option<String>,
+    pub workspaces: Vec<SharedWorkspace>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct SharedWorkspace {
+    pub key: String,
+    pub name: String,
+    #[serde(default)]
+    pub file: Option<String>,
+    pub status: ShareStatus,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum ShareStatus {
+    Shared,
+    Hidden,
+    NotShared,
+}
+
 #[derive(Serialize, Deserialize)]
 pub struct State {
     /// The saved choice is independent of a successful bind. Earlier
@@ -116,6 +162,7 @@ struct Handover {
 #[derive(Serialize, Deserialize)]
 enum Local {
     Settings(Action),
+    Sharing(SharingAction),
     Handover(Handover),
     Listen,
     Dial {
@@ -149,7 +196,12 @@ enum Change {
         pairing: Uuid,
         saved: bool,
     },
+    Sharing(SharingChange),
 }
+/// A change of what this computer shares with the other devices. Only the
+/// primary engine makes it, between the handovers of the manager, so that
+/// the next owner reads it after its claim.
+pub(crate) type SharingChange = Box<dyn FnOnce() -> Result<(), String> + Send>;
 // A saved grant whose other engine has not confirmed its own save. The
 // device and the pairing identify it, so an edit keeps it unconfirmed, and
 // the end of an earlier exchange never names a new pairing of the device.
@@ -494,6 +546,15 @@ impl<M: MailHandover> Manager<M> {
             _ if self.secondary() => return Err(primary::SECONDARY.into()),
             _ => {}
         }
+        // An engine with explicit listeners also keeps its shared
+        // workspaces. The manager waits for the change, so a handover
+        // comes before it or after it.
+        if let Change::Sharing(change) = change {
+            return tokio::task::spawn_blocking(change)
+                .await
+                .map_err(|failure| format!("The change stopped: {failure}"))?
+                .map(|()| Reply::Done);
+        }
         if !managed && !matches!(change, Change::Settings(Action::Read)) {
             return Err("This engine is managed outside the app.".into());
         }
@@ -502,7 +563,10 @@ impl<M: MailHandover> Manager<M> {
             _ => None,
         };
         match change {
-            Change::Handover(_) | Change::Finish(_) | Change::Settle { .. } => unreachable!(),
+            Change::Handover(_)
+            | Change::Finish(_)
+            | Change::Settle { .. }
+            | Change::Sharing(_) => unreachable!(),
             Change::Settings(Action::Read) => {}
             Change::Settings(Action::Bind { address }) => {
                 let next = address.as_deref().map(listen_address).transpose()?;
@@ -821,6 +885,12 @@ async fn dispatch(tx: &Sender, change: Change) -> Result<Reply, String> {
     receive.await.map_err(|_| STOPPED)?
 }
 
+/// Makes a change of what this computer shares on the primary engine, in
+/// the order of its handovers. A secondary engine refuses it.
+pub(crate) async fn on_owner(tx: &Sender, change: SharingChange) -> Result<(), String> {
+    dispatch(tx, Change::Sharing(change)).await.map(drop)
+}
+
 async fn send<S: AsyncRead + AsyncWrite + Unpin>(
     ws: &mut WebSocketStream<S>,
     msg: &impl Serialize,
@@ -947,6 +1017,7 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     mut ws: WebSocketStream<S>,
     tx: &Sender,
     mail: &Arc<impl MailHandover>,
+    sharing: (&Arc<vvorkflow_engine::Engine>, &crate::sharing::Remotes),
 ) {
     match timeout(Duration::from_secs(5), read(&mut ws)).await {
         Ok(Ok(Local::Handover(claim))) => {
@@ -973,6 +1044,11 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
                 let _ = send(&mut ws, &true).await;
             }
         }
+        Ok(Ok(Local::Sharing(action))) => {
+            let (engine, remotes) = sharing;
+            let result = crate::sharing::apply(engine, remotes, tx, action).await;
+            let _ = send(&mut ws, &result).await;
+        }
         Ok(Ok(Local::Settings(action))) => {
             let discover = matches!(action, Action::Read);
             let change = match action {
@@ -997,7 +1073,7 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             let target = match action {
                 Local::Dial { name, address } => Some((name, address)),
                 Local::Listen => None,
-                Local::Settings(_) | Local::Handover(_) => unreachable!(),
+                Local::Settings(_) | Local::Sharing(_) | Local::Handover(_) => unreachable!(),
             };
             let result = pair_device(&mut ws, tx, target).await;
             let _ = send(&mut ws, &result).await;
@@ -1028,6 +1104,15 @@ pub async fn settings(endpoint: &Endpoint, action: Action) -> Result<State, Stri
     timeout(Duration::from_secs(12), async {
         let mut ws = connect(endpoint, Local::Settings(action)).await?;
         read::<_, Result<State, String>>(&mut ws).await?
+    })
+    .await
+    .map_err(|_| STOPPED)?
+}
+/// Changes or reads what the local engine shares with the other devices.
+pub async fn sharing(endpoint: &Endpoint, action: SharingAction) -> Result<SharingState, String> {
+    timeout(Duration::from_secs(30), async {
+        let mut ws = connect(endpoint, Local::Sharing(action)).await?;
+        read::<_, Result<SharingState, String>>(&mut ws).await?
     })
     .await
     .map_err(|_| STOPPED)?
