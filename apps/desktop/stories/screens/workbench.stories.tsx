@@ -85,6 +85,7 @@ import {
 declare global {
   interface Window {
     externalEntries?: string[][]
+    handlerRequests?: number
   }
 }
 
@@ -118,11 +119,13 @@ const meta = {
     onNewTerminalWith: startProfile,
     externalTerminals,
     onOpenExternalTerminal: openInTerminal,
-    externalEntryApps: () =>
-      Promise.resolve([
+    externalEntryApps: () => {
+      window.handlerRequests = (window.handlerRequests ?? 0) + 1
+      return Promise.resolve([
         { name: 'Notes', app: 'file:///Applications/Notes.app/' },
         { name: 'TextEdit', app: 'file:///System/Applications/TextEdit.app/' },
-      ]),
+      ])
+    },
     onOpenExternalEntry: (target, action) => {
       // A loose file outside the worktrees comes with its token.
       const [worktree, path] =
