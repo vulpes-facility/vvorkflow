@@ -85,7 +85,8 @@ export interface TerminalSurfaceProps {
   /**
    * A tap of a finger on a web address in the output gives it to
    * `onOpenLink`, as on a phone, where a touch screen has no modifier key.
-   * Without it, a web address opens only on a click with the modifier.
+   * A tap elsewhere focuses the terminal input. Without this option,
+   * a web address opens only on a click with the modifier.
    */
   tapLinks?: boolean
   /**

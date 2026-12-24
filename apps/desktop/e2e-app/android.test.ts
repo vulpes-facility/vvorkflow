@@ -196,7 +196,22 @@ test(
     await tap('Terminal')
     const proof = join(pc.project, 'terminal-proof')
     async function command(line: string, expected: string) {
-      await page.locator('.xterm-helper-textarea').focus()
+      // A script can focus the textarea even when a finger cannot open the
+      // keyboard. Tap the middle of the terminal in device pixels.
+      const screen = page.locator('.xterm-screen')
+      await expect(screen).toBeVisible()
+      const box = await screen.boundingBox()
+      assert.ok(box)
+      const scale = await page.evaluate<number>('devicePixelRatio')
+      const x = Math.round((box.x + box.width / 2) * scale)
+      const y = Math.round((box.y + box.height / 2) * scale)
+      adb('shell', 'input', 'tap', String(x), String(y))
+      await expect(page.locator('.xterm-helper-textarea')).toBeFocused()
+      await until(
+        async () =>
+          /\bmInputShown=true\b/.test(adb('shell', 'dumpsys', 'input_method')),
+        'soft keyboard after a tap on the terminal',
+      )
       await page.keyboard.type(line)
       await tap('Enter')
       await until(
