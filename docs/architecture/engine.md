@@ -254,6 +254,7 @@ Its supported range MUST include the protocol of every host, including those wit
    Before exec, the child MUST set `FD_CLOEXEC` on open descriptors from 3 up to that limit, exclusive.\
    The scan stops before Darwin `OPEN_MAX` (10,240), even for a higher or unlimited setting.\
    Descriptors at or above this bound are outside the scan.\
-   The child keeps its standard streams and can still report an exec failure through the pipe of the Rust standard library.
+   The child keeps its standard streams and can still report an exec failure through the pipe of the Rust standard library.\
+   Exec closes the marked descriptors one at a time from the highest, and that pipe is the highest, so `spawn` can return a moment before the child closes a socket.
 
 Status: done, in `crates/vvorkflow-engine/src/process.rs`.
