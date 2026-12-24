@@ -1,23 +1,165 @@
-//! The parts of the tray that differ by system. The controller and the model
-//! are the same on each system: a system adds its tray here.
+//! System rules for the tray of the local engines.
 
 use tauri::AppHandle;
 use tauri::tray::TrayIconBuilder;
 
-/// Whether this system has the tray of the engines. On macOS and Linux the
-/// app has no tray yet, and ends when its last window closes, as before.
-pub const AVAILABLE: bool = cfg!(windows);
+/// Windows uses the left button for a window. The menu owns the click on
+/// macOS, and the desktop host owns it on Linux.
+pub const LEFT_OPENS_WINDOW: bool = cfg!(windows);
 
-/// The tray icon of this system. On Windows: the color icon of the app, a
-/// left click that opens a window, and a right click that opens the menu.
-pub fn builder(app: &AppHandle, id: &str) -> TrayIconBuilder<tauri::Wry> {
-    let builder = TrayIconBuilder::with_id(id).show_menu_on_left_click(false);
-    match app.default_window_icon() {
-        Some(icon) => builder.icon(icon.clone()),
-        None => builder,
+#[cfg(not(target_os = "linux"))]
+pub fn available() -> bool {
+    cfg!(any(windows, target_os = "macos"))
+}
+
+/// Check the live host, including on the last close. A bus name alone
+/// (or a desktop name such as GNOME) does not mean an icon can be seen.
+#[cfg(target_os = "linux")]
+pub fn available() -> bool {
+    use gtk::gio::{self, BusType, Cancellable, DBusCallFlags};
+    use gtk::glib::variant::ToVariant;
+
+    const WATCHER: &str = "org.kde.StatusNotifierWatcher";
+    let Ok(bus) = gio::bus_get_sync(BusType::Session, Cancellable::NONE) else {
+        return false;
+    };
+    let reply = bus.call_sync(
+        Some(WATCHER),
+        "/StatusNotifierWatcher",
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        Some(&(WATCHER, "IsStatusNotifierHostRegistered").to_variant()),
+        None,
+        DBusCallFlags::NO_AUTO_START,
+        300,
+        Cancellable::NONE,
+    );
+    reply.is_ok_and(|reply| registered(&reply))
+}
+
+#[cfg(target_os = "linux")]
+fn registered(reply: &gtk::glib::Variant) -> bool {
+    reply
+        .get::<(gtk::glib::Variant,)>()
+        .and_then(|(value,)| value.get::<bool>())
+        == Some(true)
+}
+
+/// libappindicator-sys panics on its first use if the loader finds neither
+/// library. Check the same sonames on the GTK thread before building a tray
+/// and keep the selected library loaded for the life of the app.
+#[cfg(target_os = "linux")]
+fn indicator() -> bool {
+    use libloading::Library;
+    use std::sync::OnceLock;
+    static LIBRARY: OnceLock<Option<Library>> = OnceLock::new();
+    LIBRARY
+        .get_or_init(|| {
+            [
+                "libayatana-appindicator3.so.1",
+                "libappindicator3.so.1",
+                "libayatana-appindicator3.so",
+                "libappindicator3.so",
+            ]
+            .into_iter()
+            .find_map(|name| {
+                // SAFETY: these are the system AppIndicator libraries that the
+                // GTK backend loads on this same thread. Never unload the handle.
+                unsafe { Library::new(name) }.ok()
+            })
+        })
+        .is_some()
+}
+
+#[cfg(target_os = "macos")]
+fn template(scale: f64) -> tauri::image::Image<'static> {
+    if scale > 1.0 {
+        tauri::include_image!("./icons/trayTemplate@2x.png")
+    } else {
+        tauri::include_image!("./icons/trayTemplate.png")
     }
 }
 
-/// Tells the system that the app stays with no window for its tray, or that
-/// a window shows again. Windows needs nothing: the tray icon is enough.
+pub fn builder(app: &AppHandle, id: &str) -> Option<TrayIconBuilder<tauri::Wry>> {
+    #[cfg(target_os = "linux")]
+    if !indicator() {
+        return None;
+    }
+    let builder = TrayIconBuilder::with_id(id).show_menu_on_left_click(!LEFT_OPENS_WINDOW);
+    #[cfg(target_os = "macos")]
+    {
+        let scale = app
+            .primary_monitor()
+            .ok()
+            .flatten()
+            .map_or(2.0, |m| m.scale_factor());
+        Some(builder.icon_templated(template(scale)))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Some(builder.icon(app.default_window_icon()?.clone()))
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn policy(stays: bool) -> tauri::ActivationPolicy {
+    if stays {
+        tauri::ActivationPolicy::Accessory
+    } else {
+        tauri::ActivationPolicy::Regular
+    }
+}
+
+/// A window can open on the instance or first-window thread.
+#[cfg(target_os = "macos")]
+pub fn stayed(app: &AppHandle, stays: bool) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Err(error) = handle.set_activation_policy(policy(stays)) {
+            eprintln!("The app cannot change its Dock visibility: {error}");
+        }
+    });
+}
+
+#[cfg(not(target_os = "macos"))]
 pub fn stayed(_app: &AppHandle, _stays: bool) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_windows_opens_a_window_on_left_click() {
+        assert_eq!(LEFT_OPENS_WINDOW, cfg!(windows));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn only_the_stay_hides_the_dock_icon() {
+        assert!(matches!(policy(true), tauri::ActivationPolicy::Accessory));
+        assert!(matches!(policy(false), tauri::ActivationPolicy::Regular));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_template_is_a_monochrome_mask_at_both_scales() {
+        for scale in [1, 2] {
+            let image = template(f64::from(scale));
+            assert_eq!((image.width(), image.height()), (22 * scale, 22 * scale));
+            let pixels = image.rgba().as_chunks::<4>().0.iter();
+            assert!(pixels.clone().any(|p| p[3] == 0));
+            assert!(pixels.clone().any(|p| p[3] == 255));
+            assert!(pixels.filter(|p| p[3] != 0).all(|p| p[..3] == [0, 0, 0]));
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_a_registered_host_can_show_the_tray() {
+        use gtk::glib::variant::ToVariant;
+        assert!(registered(&(true.to_variant(),).to_variant()));
+        assert!(!registered(&(false.to_variant(),).to_variant()));
+        assert!(!registered(&("true".to_variant(),).to_variant()));
+        assert!(!registered(&true.to_variant()));
+    }
+}

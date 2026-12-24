@@ -235,13 +235,21 @@ async function windows(first) {
   await resumed.promise
   await request('session.kill', { session })
   await ended.promise
-  await request('shutdown', { force: false })
   await tell('windows-done', true)
+  await go('close-last')
+  await invoke('plugin:window|destroy')
 }
 
 async function main() {
   try {
     const folders = await invoke('startup_folders')
+    if (folders?.[0]?.endsWith('/tray-return')) {
+      await tell('tray-returned', true)
+      await go('stop-engine')
+      await request('shutdown', { force: false })
+      await tell('tray-stopped', true)
+      return
+    }
     if (folders === null || folders[0]?.endsWith('/windows-check')) {
       await windows(folders !== null)
       return

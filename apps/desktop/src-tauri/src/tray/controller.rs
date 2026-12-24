@@ -36,6 +36,8 @@ pub struct Tray {
 struct State {
     /// What the tray shows, or none while it hides.
     shown: Option<model::Menu>,
+    /// Discard a poll that began before a newer read or a last close.
+    revision: u64,
     lifecycle: model::Lifecycle,
     /// The window that had the focus last.
     last_window: Option<String>,
@@ -67,9 +69,6 @@ pub fn start(app: &AppHandle) {
         endpoint: Endpoint::of_user().ok(),
         state: Mutex::default(),
     });
-    if !platform::AVAILABLE {
-        return;
-    }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         loop {
@@ -95,50 +94,91 @@ fn view(engine: &LocalEngine) -> model::Engine {
     }
 }
 
-/// Reads the engines, shows the tray that they need, and ends the app that
-/// stayed for its tray when no engine runs and no window is open.
-async fn refresh(app: &AppHandle) {
-    let engines: Vec<_> = running(app).await.iter().map(view).collect();
-    let windows = app.windows().len();
-    let menu = model::menu(&app.package_info().name, &engines, windows);
-    let tray = app.state::<Tray>();
-    let (changed, ends) = {
-        let mut state = tray.state();
-        let changed = state.shown != menu;
-        state.shown.clone_from(&menu);
-        (changed, state.lifecycle.ends(menu.is_some(), windows))
-    };
-    if ends {
-        app.exit(0);
-    } else if changed {
-        // No lock while Tauri waits for the main thread, which can wait for
-        // the lock in a menu event.
-        if let Err(error) = show(app, menu.as_ref()) {
-            eprintln!("The tray of the engines fails: {error}");
-        }
+/// A host can appear and disappear while the app runs. Check it off the UI
+/// thread on each poll. Keep the file read independent of the engine IPC.
+fn engines(tray: &Tray) -> Vec<model::Engine> {
+    let running = tray.running();
+    if running.is_empty() || !platform::available() {
+        return Vec::new();
     }
+    running.iter().map(view).collect()
 }
 
-fn show(app: &AppHandle, menu: Option<&model::Menu>) -> tauri::Result<()> {
+fn next_read(app: &AppHandle) -> u64 {
+    let tray = app.state::<Tray>();
+    let mut state = tray.state();
+    state.revision = state.revision.wrapping_add(1);
+    state.revision
+}
+
+async fn refresh(app: &AppHandle) {
+    let revision = next_read(app);
+    let reader = app.clone();
+    let Ok(running) =
+        tauri::async_runtime::spawn_blocking(move || engines(&reader.state::<Tray>())).await
+    else {
+        return;
+    };
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let tray = handle.state::<Tray>();
+        if tray.state().revision != revision {
+            return;
+        }
+        let windows = handle.windows().len();
+        let visible = present(&handle, &running, windows);
+        if tray.state().lifecycle.ends(visible, windows) {
+            handle.exit(0);
+        }
+    });
+}
+
+/// Main thread only, from a refresh or ExitRequested. A menu counts as
+/// shown only after the native tray accepted it. Never hold the state lock
+/// across a system call.
+fn present(app: &AppHandle, engines: &[model::Engine], windows: usize) -> bool {
+    let tray = app.state::<Tray>();
+    let menu = model::menu(&app.package_info().name, engines, windows);
+    if tray.state().shown == menu {
+        return menu.is_some();
+    }
+    let visible = match show(app, menu.as_ref()) {
+        Ok(visible) => visible,
+        Err(error) => {
+            eprintln!("The tray of the engines fails: {error}");
+            false
+        }
+    };
+    tray.state().shown = if visible { menu } else { None };
+    visible
+}
+
+fn show(app: &AppHandle, menu: Option<&model::Menu>) -> tauri::Result<bool> {
     let Some(menu) = menu else {
-        return app
-            .tray_by_id(ID)
-            .map_or(Ok(()), |icon| icon.set_visible(false));
+        if let Some(icon) = app.tray_by_id(ID) {
+            icon.set_visible(false)?;
+        }
+        return Ok(false);
     };
     let items = rows(app, menu)?;
     match app.tray_by_id(ID) {
         Some(icon) => {
             icon.set_menu(Some(items))?;
             icon.set_tooltip(Some(&menu.tooltip))?;
-            icon.set_visible(true)
+            icon.set_visible(true)?;
         }
-        None => platform::builder(app, ID)
-            .menu(&items)
-            .tooltip(&menu.tooltip)
-            .on_tray_icon_event(on_icon)
-            .build(app)
-            .map(drop),
+        None => {
+            let Some(builder) = platform::builder(app, ID) else {
+                return Ok(false);
+            };
+            builder
+                .menu(&items)
+                .tooltip(&menu.tooltip)
+                .on_tray_icon_event(on_icon)
+                .build(app)?;
+        }
     }
+    Ok(true)
 }
 
 fn rows(app: &AppHandle, menu: &model::Menu) -> tauri::Result<Menu<tauri::Wry>> {
@@ -167,11 +207,12 @@ fn rows(app: &AppHandle, menu: &model::Menu) -> tauri::Result<Menu<tauri::Wry>> 
 }
 
 fn on_icon(icon: &TrayIcon, event: TrayIconEvent) {
-    if let TrayIconEvent::Click {
-        button: MouseButton::Left,
-        button_state: MouseButtonState::Up,
-        ..
-    } = event
+    if platform::LEFT_OPENS_WINDOW
+        && let TrayIconEvent::Click {
+            button: MouseButton::Left,
+            button_state: MouseButtonState::Up,
+            ..
+        } = event
     {
         show_window(icon.app_handle());
     }
@@ -198,8 +239,13 @@ pub fn focused(window: &Window) {
     window.state::<Tray>().state().last_window = Some(window.label().to_owned());
 }
 
-/// A left click on the tray: the window that had the focus last, or a new
-/// one when none is open.
+/// A Dock reopen with no visible window also restores a minimized window.
+#[cfg(target_os = "macos")]
+pub fn reopen(app: &AppHandle) {
+    show_window(app);
+}
+
+/// The window that had the focus last, or a new one when none is open.
 fn show_window(app: &AppHandle) {
     let last = app.state::<Tray>().state().last_window.clone();
     let windows = app.windows();
@@ -265,7 +311,7 @@ pub fn quit_canceled(app: &AppHandle) {
 /// a later start of the app. The app no longer stays for its tray, whose
 /// first row becomes New window.
 pub fn window_opened(app: &AppHandle) {
-    let Some(tray) = app.try_state::<Tray>().filter(|_| platform::AVAILABLE) else {
+    let Some(tray) = app.try_state::<Tray>() else {
         return;
     };
     if tray.state().lifecycle.window_opened() {
@@ -279,19 +325,17 @@ pub fn window_opened(app: &AppHandle) {
 /// (`RunEvent::ExitRequested` with `code`): see
 /// [`model::Lifecycle::exit_requested`].
 pub fn stays(app: &AppHandle, code: Option<i32>) -> bool {
-    if !platform::AVAILABLE {
+    let tray = app.state::<Tray>();
+    if !tray.state().lifecycle.may_stay(code) {
         return false;
     }
-    let tray = app.state::<Tray>();
-    // A read now: an engine can start or stop after the last poll.
-    let stays = tray
-        .state()
-        .lifecycle
-        .exit_requested(code, || !tray.running().is_empty());
+    // This event runs on the main thread. The engine or the desktop host
+    // may have changed since the poll, or the first poll may still be due.
+    next_read(app);
+    let visible = present(app, &engines(&tray), 0);
+    let stays = tray.state().lifecycle.exit_requested(code, visible);
     if stays {
         platform::stayed(app, true);
-        let app = app.clone();
-        tauri::async_runtime::spawn(async move { refresh(&app).await });
     }
     stays
 }
