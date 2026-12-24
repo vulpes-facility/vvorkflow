@@ -7,7 +7,6 @@ import type {
 import {
   Circle,
   Eye,
-  File,
   GitCompare,
   Globe,
   Info,
@@ -26,6 +25,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react'
+import { FileTypeIcon } from '@/shared/file-icon'
 import { cn } from '@/shared/lib'
 import {
   ContextMenu,
@@ -353,10 +353,10 @@ export function EditorTab({
               <LogoMark className="size-icon-sm shrink-0 text-foreground" />
             )}
             {params.kind === 'file' && (
-              <File
-                aria-hidden
+              <FileTypeIcon
+                name={params.path?.split(/[/\\]/).at(-1) ?? ''}
                 strokeWidth={1.75}
-                className="size-icon-sm shrink-0 text-subtle-foreground"
+                className="size-icon-sm"
               />
             )}
             {(params.kind === 'diff' || params.kind === 'review') && (

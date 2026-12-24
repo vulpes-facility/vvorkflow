@@ -2,6 +2,7 @@ import { displayPath } from '../../model/display-path'
 import { ChoiceButton } from '../command-palette/command-palette'
 import { useState } from 'react'
 import { GitBranch, Minus, Plus, RefreshCw, FileCode } from 'lucide-react'
+import { FileTypeIcon } from '@/shared/file-icon'
 import {
   Button,
   IconButton,
@@ -126,6 +127,10 @@ function Changes({
                 >
                   {code}
                 </span>
+                <FileTypeIcon
+                  name={path.slice(path.lastIndexOf('/') + 1)}
+                  className="size-icon-sm"
+                />
                 <button
                   type="button"
                   className="min-h-6 min-w-6 flex-1 truncate text-left focus-visible:outline-ring"
