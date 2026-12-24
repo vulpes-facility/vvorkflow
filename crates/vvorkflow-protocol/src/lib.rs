@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 /// The version of this protocol. It changes at each change that an older
 /// client or engine cannot read, also a new method.
-pub const PROTOCOL_VERSION: u32 = 18;
+pub const PROTOCOL_VERSION: u32 = 19;
 
 /// The first protocol version whose session requests, frames, and session
 /// events keep their shape in each later version, so that an app can use the
@@ -40,6 +40,10 @@ pub enum Request {
     /// Checks an entry for a local desktop action. Answers a [`ResolvedEntry`].
     #[serde(rename = "entry.resolve")]
     ResolveEntry(ResolveEntry),
+    /// Finds where a path that a terminal names is. Answers a [`Located`].
+    /// Since protocol 19.
+    #[serde(rename = "entry.locate")]
+    LocateEntry(LocateEntry),
     /// Answers each [`ChangedPath`] of the worktree.
     #[serde(rename = "git.status")]
     ReadStatus(ReadStatus),
@@ -245,6 +249,7 @@ pub enum Response {
     Repository(Repository),
     Entries(Vec<DirectoryEntry>),
     Entry(ResolvedEntry),
+    Located(Located),
     Status(Vec<ChangedPath>),
     Git(GitState),
     Patch(Patch),
@@ -437,6 +442,54 @@ pub struct ResolveEntry {
 pub struct ResolvedEntry {
     pub path: String,
     pub kind: EntryKind,
+}
+
+/// Finds where a path that a terminal names is, on the computer of the
+/// engine (`docs/architecture/terminals.md`, "Links"). The engine expands a
+/// path that starts with `~/`, or `~\` on Windows, to the home folder of its
+/// user by its own rules. It answers only an authenticated workbench client
+/// with `files.read`.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LocateEntry {
+    /// An absolute path, or a path that starts with `~/` or `~\`.
+    pub path: String,
+    /// The worktrees that the client knows, as `folder.open` answered them:
+    /// the engine finds an entry only in an open one of these, and each
+    /// other path is outside the worktrees of the client.
+    pub worktrees: Vec<String>,
+}
+
+/// Where a path of [`LocateEntry`] is. The answer never holds the absolute
+/// path that the engine found, so it never tells the home folder or a folder
+/// out of the reach of the client.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Located {
+    pub located: Location,
+}
+
+/// The place of a located path.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Location {
+    /// An entry of an open worktree: the worktree, as the client opened it,
+    /// and the path in it, with `/` between the names.
+    #[serde(rename_all = "camelCase")]
+    Worktree {
+        worktree: String,
+        path: String,
+        entry: EntryKind,
+    },
+    /// A file outside the open worktrees, which an opaque token names for
+    /// this connection only. The token reaches that one file, never its
+    /// folder, and ends after 10 minutes, when the connection ends, and when
+    /// the file changes. `name` is the name of the file, for the menus.
+    #[serde(rename_all = "camelCase")]
+    Loose { token: String, name: String },
+    /// No link: a path that does not exist, that the client does not reach,
+    /// or that is not a file or a folder. Each case gives this one answer.
+    None,
 }
 
 /// Reads the git status of a worktree.
@@ -1835,6 +1888,8 @@ pub fn schema() -> schemars::Schema {
         directory_entry: DirectoryEntry,
         resolve_entry: ResolveEntry,
         resolved_entry: ResolvedEntry,
+        locate_entry: LocateEntry,
+        located: Located,
         read_status: ReadStatus,
         git_state: GitState,
         git_update: GitUpdate,
@@ -1914,6 +1969,34 @@ mod tests {
 
     use super::*;
     use serde_json::json;
+
+    /// Each place of a located path reads back as the same answer, not as
+    /// another answer with the same fields.
+    #[test]
+    fn a_located_path_reads_back_as_itself() {
+        for (located, value) in [
+            (
+                Location::Worktree {
+                    worktree: "/r/api".into(),
+                    path: "src/a.rs".into(),
+                    entry: EntryKind::File,
+                },
+                json!({"located": {"kind": "worktree", "worktree": "/r/api", "path": "src/a.rs", "entry": "file"}}),
+            ),
+            (
+                Location::Loose {
+                    token: "t".into(),
+                    name: "notes.md".into(),
+                },
+                json!({"located": {"kind": "loose", "token": "t", "name": "notes.md"}}),
+            ),
+            (Location::None, json!({"located": {"kind": "none"}})),
+        ] {
+            let response = Response::Located(Located { located });
+            assert_eq!(serde_json::to_value(&response).unwrap(), value);
+            assert_eq!(serde_json::from_value::<Response>(value).unwrap(), response);
+        }
+    }
 
     #[test]
     fn only_an_explicit_usage_refresh_changes_the_request() {

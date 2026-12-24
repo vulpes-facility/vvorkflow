@@ -1443,6 +1443,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     explorer && props.files
       ? {
           worktrees,
+          locate: explorer.locateEntry,
           // The Explorer's reads of the folders, which a change reads again.
           listDirectory: (worktree, path) =>
             queryCache.fetchQuery({

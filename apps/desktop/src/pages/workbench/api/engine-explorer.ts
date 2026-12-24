@@ -11,6 +11,7 @@ import {
   isTauri,
   listDirectory,
   listEngines,
+  locateEntry,
   readSettings,
   writeSettings,
   openFolder,
@@ -53,6 +54,7 @@ const engineSource: ExplorerSource = {
     })
   },
   listDirectory,
+  locateEntry,
   readStatus,
   createFile: async (worktree, path) => {
     await writeFile(worktree, path, '')

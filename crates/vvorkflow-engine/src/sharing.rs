@@ -767,6 +767,18 @@ impl Engine {
         })
     }
 
+    /// Whether the text of `path` is in the private folder of the projects
+    /// root, as the engine has it or as the engine process gave it.
+    pub(crate) fn lexically_private(&self, path: &Path) -> bool {
+        let path = plain(path);
+        [
+            self.projects.canonical.as_path(),
+            self.projects.path.as_path(),
+        ]
+        .into_iter()
+        .any(|root| starts_with_any_case(&path, &plain(root).join(".vvorkflow")))
+    }
+
     /// Whether the text of a path that a remote request names lets the
     /// engine look it up: it is in the projects root, not in the private
     /// folder, or in a shared project. The engine then checks the entry that
