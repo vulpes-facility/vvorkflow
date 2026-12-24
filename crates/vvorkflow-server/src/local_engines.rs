@@ -35,9 +35,17 @@ pub(crate) struct StatusFile {
 }
 
 impl StatusFile {
+    /// The status file of the engine that holds the lock of `endpoint`. It
+    /// removes the file that an engine of the same version left when it
+    /// crashed, so that no reader takes its status for this engine.
     pub(crate) fn new(endpoint: &Endpoint) -> io::Result<StatusFile> {
+        let path = endpoint.status()?;
+        match std::fs::remove_file(&path) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
         Ok(StatusFile {
-            path: endpoint.status()?,
+            path,
             written: None,
         })
     }
@@ -180,6 +188,18 @@ mod tests {
             .collect();
         assert_eq!(names, [format!("{}.status", endpoint.name())]);
         drop(file);
+        assert_eq!(endpoint.read_status(), None);
+    }
+
+    #[test]
+    fn a_new_engine_removes_the_status_of_a_crashed_one() {
+        let (_base, endpoint) = folder();
+        let crashed = StatusFile::new(&endpoint).unwrap();
+        let mut crashed = std::mem::ManuallyDrop::new(crashed);
+        crashed.update(status(7));
+        assert_eq!(endpoint.read_status(), Some(status(7)));
+        let _lock = endpoint.lock().unwrap();
+        let _file = StatusFile::new(&endpoint).unwrap();
         assert_eq!(endpoint.read_status(), None);
     }
 

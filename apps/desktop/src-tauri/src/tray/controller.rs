@@ -36,10 +36,7 @@ pub struct Tray {
 struct State {
     /// What the tray shows, or none while it hides.
     shown: Option<model::Menu>,
-    /// Whether the app stays with no window for its tray.
-    stayed: bool,
-    /// Whether the app ends after its last window, for Quit or a restart.
-    quitting: bool,
+    lifecycle: model::Lifecycle,
     /// The window that had the focus last.
     last_window: Option<String>,
     /// Whether a stop of the engines runs.
@@ -109,7 +106,7 @@ async fn refresh(app: &AppHandle) {
         let mut state = tray.state();
         let changed = state.shown != menu;
         state.shown.clone_from(&menu);
-        (changed, model::ends(state.stayed, menu.is_some(), windows))
+        (changed, state.lifecycle.ends(menu.is_some(), windows))
     };
     if ends {
         app.exit(0);
@@ -228,8 +225,6 @@ fn open_window(app: &AppHandle) {
 }
 
 fn open_first(app: &AppHandle) {
-    app.state::<Tray>().state().stayed = false;
-    platform::stayed(app, false);
     let opened = workbenches::open_picked(app, |_, error| {
         eprintln!("The app cannot open its window: {}", error.message);
     });
@@ -256,28 +251,44 @@ pub fn quit(app: &AppHandle) {
 /// The app ends on purpose, such as for the restart of an update: the close
 /// of its last window does not keep it for the tray.
 pub fn ending(app: &AppHandle) {
-    app.state::<Tray>().state().quitting = true;
+    app.state::<Tray>().state().lifecycle.quit();
 }
 
-/// A window stays after its question about unsaved edits: Quit stops there,
-/// and a later close of the last window keeps the app for its tray again.
+/// A window stays after its question about unsaved edits, or an update
+/// fails: the quit stops there, and a later close of the last window keeps
+/// the app for its tray again.
 pub fn quit_canceled(app: &AppHandle) {
-    app.state::<Tray>().state().quitting = false;
+    app.state::<Tray>().state().lifecycle.quit_canceled();
+}
+
+/// A window of the app opened, by any path: at start, from the tray, or for
+/// a later start of the app. The app no longer stays for its tray, whose
+/// first row becomes New window.
+pub fn window_opened(app: &AppHandle) {
+    let Some(tray) = app.try_state::<Tray>().filter(|_| platform::AVAILABLE) else {
+        return;
+    };
+    if tray.state().lifecycle.window_opened() {
+        platform::stayed(app, false);
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move { refresh(&app).await });
 }
 
 /// Whether the app stays when the system asks it to exit
-/// (`RunEvent::ExitRequested` with `code`): see [`model::stays`].
+/// (`RunEvent::ExitRequested` with `code`): see
+/// [`model::Lifecycle::exit_requested`].
 pub fn stays(app: &AppHandle, code: Option<i32>) -> bool {
     if !platform::AVAILABLE {
         return false;
     }
     let tray = app.state::<Tray>();
-    let quitting = tray.state().quitting;
     // A read now: an engine can start or stop after the last poll.
-    let running = code.is_none() && !quitting && !tray.running().is_empty();
-    let stays = model::stays(code, running, quitting);
+    let stays = tray
+        .state()
+        .lifecycle
+        .exit_requested(code, || !tray.running().is_empty());
     if stays {
-        tray.state().stayed = true;
         platform::stayed(app, true);
         let app = app.clone();
         tauri::async_runtime::spawn(async move { refresh(&app).await });
@@ -311,10 +322,20 @@ async fn stop(app: &AppHandle) {
 /// A stop with no session asks nothing and ends nothing: an engine where a
 /// session starts in the meantime refuses, and tells why.
 async fn stop_engines(app: &AppHandle, engines: &[LocalEngine]) -> Result<(), EngineError> {
+    let mut live = Vec::with_capacity(engines.len());
     let mut sessions = Vec::with_capacity(engines.len());
     for engine in engines {
-        sessions.push(engine.sessions().await?);
+        match engine.sessions().await {
+            Ok(count) => {
+                live.push(engine);
+                sessions.push(count);
+            }
+            // An engine that stopped by itself in the meantime is no error.
+            Err(_) if !engine.endpoint.is_running().unwrap_or(false) => {}
+            Err(error) => return Err(error),
+        }
     }
+    let engines = live;
     let force = match model::question(&sessions) {
         None => false,
         Some(question) => {
@@ -325,7 +346,6 @@ async fn stop_engines(app: &AppHandle, engines: &[LocalEngine]) -> Result<(), En
         }
     };
     for engine in engines {
-        // An engine that stopped by itself in the meantime is no error.
         if let Err(error) = engine.stop(force).await
             && engine.endpoint.is_running().unwrap_or(false)
         {

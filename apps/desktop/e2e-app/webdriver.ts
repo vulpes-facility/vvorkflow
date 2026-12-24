@@ -104,22 +104,31 @@ export function exited(app: ChildProcess) {
 }
 
 /**
- * Waits until the app with the process id `pid` has no window, or ends, for
- * at most `ms` milliseconds, on Windows.
+ * Waits until the app with the process id `pid` has a window (`shown`), or
+ * has none, or ends, for at most `ms` milliseconds, on Windows.
+ *
+ * @returns Whether the app has a window at the end.
  */
-export function windowsGone(pid: number, ms: number): Promise<void> {
+export function windowShown(
+  pid: number,
+  shown: boolean,
+  ms: number,
+): Promise<boolean> {
+  const waiting = shown ? '-eq' : '-ne'
   return new Promise((resolve) => {
     const probe = spawn(
       'pwsh',
       [
         '-NoProfile',
         '-Command',
-        `$p = Get-Process -Id ${pid} -ErrorAction SilentlyContinue; $end = (Get-Date).AddMilliseconds(${ms}); while ($p -and -not $p.HasExited -and $p.MainWindowHandle -ne 0 -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 200; $p.Refresh() }`,
+        `$p = Get-Process -Id ${pid} -ErrorAction SilentlyContinue; $end = (Get-Date).AddMilliseconds(${ms}); while ($p -and -not $p.HasExited -and $p.MainWindowHandle ${waiting} 0 -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 200; $p.Refresh() }; [bool]($p -and -not $p.HasExited -and $p.MainWindowHandle -ne 0)`,
       ],
-      { stdio: 'ignore' },
+      { stdio: ['ignore', 'pipe', 'ignore'] },
     )
-    probe.once('exit', () => resolve())
-    probe.once('error', () => resolve())
+    let out = ''
+    probe.stdout.on('data', (chunk: Buffer) => (out += chunk.toString()))
+    probe.once('exit', () => resolve(out.trim() === 'True'))
+    probe.once('error', () => resolve(false))
   })
 }
 
@@ -269,7 +278,7 @@ export async function closeApp(app: ChildProcess): Promise<void> {
     app.once('exit', () => resolve(true)),
   )
   spawnSync('taskkill', ['/PID', String(pid)])
-  await Promise.race([ended, windowsGone(pid, 20_000)])
+  await Promise.race([ended, windowShown(pid, false, 20_000)])
   // An app with no engine ends by itself after its last window.
   let timer: ReturnType<typeof setTimeout> | undefined
   const late = new Promise<boolean>((resolve) => {

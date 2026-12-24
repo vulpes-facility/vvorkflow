@@ -431,6 +431,7 @@ fn build(
             #[cfg(target_os = "linux")]
             prevent_pinch_zoom(&window);
             let _ = window.set_zoom(app.state::<SettingsFile>().zoom_factor());
+            super::tray::window_opened(app);
             Ok(label)
         }
         Err(error) => {

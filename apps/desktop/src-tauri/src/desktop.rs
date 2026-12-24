@@ -697,11 +697,18 @@ async fn install_update(app: AppHandle, updates: State<'_, Updates>) -> Result<(
         .await
         .map_err(|error| update_error(format!("The app cannot check for updates: {error}.")))?
         .ok_or_else(|| update_error("No update is there.".to_owned()))?;
-    update
-        .download_and_install(|_, _| {}, || {})
-        .await
-        .map_err(|error| update_error(format!("The app cannot install the update: {error}.")))?;
-    tray::ending(&app);
+    // The installer of Windows closes the windows: from the end of the
+    // download on, their close ends the app, with no tray.
+    let installing = app.clone();
+    let installed = update
+        .download_and_install(|_, _| {}, move || tray::ending(&installing))
+        .await;
+    if let Err(error) = installed {
+        tray::quit_canceled(&app);
+        return Err(update_error(format!(
+            "The app cannot install the update: {error}."
+        )));
+    }
     app.restart()
 }
 

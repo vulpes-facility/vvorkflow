@@ -42,6 +42,7 @@ The notice follows the rule of the notices ([Design](../conventions/design.md), 
    It never keeps a connection to an engine or polls it, and it never starts an engine.
 3. When the last window closes while the tray shows, the app stays, with the tray and no window.\
    The engines keep their sessions, and stop by the idle rule ([Engine process](engine.md#engine-process), rule 8).\
+   Only a window that opens ends this stay, by any path, such as the tray or a later start of the app: a window that fails to open keeps the stay.\
    When no local engine runs and no window is open, the app hides the tray and ends.
 4. A left click on the icon gives the focus to the window that had it last, or opens a window as a start of the app does when no window is open.\
    A right click opens the menu:
@@ -60,7 +61,7 @@ The notice follows the rule of the notices ([Design](../conventions/design.md), 
 6. **Quit** in the tray, **Quit vvorkflow** on macOS, and **File > Exit** on Windows and Linux close each window, with the question about its unsaved edits, and end the app after the last window.\
    When a window stays after its question, the quit stops there, and a later close of the last window keeps the app for the tray again.\
    The engines and their sessions keep running.\
-   The restart of an update also ends the app, with no tray.
+   An update also ends the app with no tray, from the end of its download, because the installer closes the windows; an update that fails keeps the tray again.
 7. The model of the tray has the rules of the rows, the question and the exit, with no Tauri (`apps/desktop/src-tauri/src/tray/model.rs`).\
    The controller runs them with Tauri, and each system adds its icon and its behavior in `apps/desktop/src-tauri/src/tray/platform.rs`.
 

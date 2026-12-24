@@ -113,17 +113,53 @@ pub fn question(sessions: &[usize]) -> Option<Question> {
     })
 }
 
-/// Whether the app stays when the system asks it to exit: only when the
-/// last window closed (`code` none), not for Quit or a restart, while a
-/// local engine runs, so that its tray stays.
-pub fn stays(code: Option<i32>, running: bool, quitting: bool) -> bool {
-    code.is_none() && running && !quitting
+/// The life of the app around its tray: whether it stays with no window
+/// for the tray, and whether it ends after its last window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Lifecycle {
+    /// The app stays with no window for its tray.
+    stayed: bool,
+    /// The app ends after its last window, for Quit or a restart.
+    quitting: bool,
 }
 
-/// Whether the app that stayed for its tray ends: when no local engine runs
-/// and no window is open.
-pub fn ends(stayed: bool, running: bool, windows: usize) -> bool {
-    stayed && !running && windows == 0
+impl Lifecycle {
+    /// The system asks the app to exit with `code`. The app stays only when
+    /// its last window closed (`code` none), not for Quit or a restart,
+    /// while a local engine runs (`running`, which it reads only then).
+    ///
+    /// Returns whether the app stays.
+    pub fn exit_requested(&mut self, code: Option<i32>, running: impl FnOnce() -> bool) -> bool {
+        let stays = code.is_none() && !self.quitting && running();
+        self.stayed |= stays;
+        stays
+    }
+
+    /// A window opened, by any path: the app no longer stays for its tray.
+    ///
+    /// Returns whether it stayed.
+    pub fn window_opened(&mut self) -> bool {
+        std::mem::take(&mut self.stayed)
+    }
+
+    /// Whether the app that stayed for its tray ends: when no local engine
+    /// runs and no window is open. An app that never stayed, such as at its
+    /// start, does not end.
+    pub fn ends(&self, running: bool, windows: usize) -> bool {
+        self.stayed && !running && windows == 0
+    }
+
+    /// Quit, or the restart of an update: the next close of the last window
+    /// ends the app.
+    pub fn quit(&mut self) {
+        self.quitting = true;
+    }
+
+    /// A window stayed after its question about unsaved edits: the quit
+    /// stops, and a later close of the last window keeps the app again.
+    pub fn quit_canceled(&mut self) {
+        self.quitting = false;
+    }
 }
 
 #[cfg(test)]
@@ -219,22 +255,46 @@ mod tests {
 
     #[test]
     fn the_app_stays_for_its_tray_only_when_the_last_window_closes() {
-        assert!(stays(None, true, false));
+        let stays = |code, running| Lifecycle::default().exit_requested(code, || running);
+        assert!(stays(None, true));
         // No engine runs: the app ends as before.
-        assert!(!stays(None, false, false));
-        // Quit and File > Exit.
-        assert!(!stays(None, true, true));
+        assert!(!stays(None, false));
         // An exit of the app itself, such as the restart of an update.
-        assert!(!stays(Some(0), true, false));
-        assert!(!stays(Some(tauri::RESTART_EXIT_CODE), true, false));
+        assert!(!stays(Some(0), true));
+        assert!(!stays(Some(tauri::RESTART_EXIT_CODE), true));
+        // Quit and File > Exit, until a window stays after its question.
+        let mut life = Lifecycle::default();
+        life.quit();
+        assert!(!life.exit_requested(None, || panic!("no read for a quit")));
+        life.quit_canceled();
+        assert!(life.exit_requested(None, || true));
     }
 
     #[test]
     fn the_app_that_stayed_ends_when_its_engines_stop_with_no_window() {
-        assert!(ends(true, false, 0));
-        assert!(!ends(true, true, 0));
-        assert!(!ends(true, false, 1));
         // An app that never stayed, such as at its start, does not end.
-        assert!(!ends(false, false, 0));
+        assert!(!Lifecycle::default().ends(false, 0));
+        let mut life = Lifecycle::default();
+        life.exit_requested(None, || true);
+        assert!(life.ends(false, 0));
+        assert!(!life.ends(true, 0));
+        assert!(!life.ends(false, 1));
+    }
+
+    #[test]
+    fn only_a_window_that_opens_ends_the_stay() {
+        // The tray asks for a window that never opens: the app still ends
+        // when its engines stop, and is never left with no window and no
+        // tray.
+        let mut life = Lifecycle::default();
+        life.exit_requested(None, || true);
+        assert!(life.ends(false, 0));
+        // A window opens, from the tray or from a later start of the app:
+        // the app no longer stays, and the next close of the last window
+        // asks again.
+        assert!(life.window_opened());
+        assert!(!life.window_opened());
+        assert!(!life.ends(false, 0));
+        assert!(life.exit_requested(None, || true));
     }
 }

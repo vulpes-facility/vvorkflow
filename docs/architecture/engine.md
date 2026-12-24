@@ -154,11 +154,12 @@ The `app` job of CI checks it in the real apps on Linux: a terminal of the app o
 1. Each engine writes `engine-<version>.status` beside its lock: a JSON object with its release (`version`), whether it is the primary (`primary`, which is `false` for an earlier engine after a handover), and the count of its sessions whose shell did not end (`sessions`).\
    It writes the file at start, after a handover, and after each start and end of a session, but only when the status changes.\
    It writes the status to a file beside it, and then gives that file the name, so a reader never reads a part of a status.\
-   It removes the file when it stops.
+   It removes the file when it stops.\
+   As soon as it holds its lock, it removes the file that an engine of its version left when it crashed, so that no reader takes that status for it.
 2. A reader, such as the tray of the desktop app ([Tray](workbench.md#tray)), finds the engines that run through their locks, with no connection.\
    It takes a shared lock of `engine-<version>.lock`, and gives it back at once: an engine holds its lock while it runs, so a lock that the reader cannot take is an engine that runs.\
    So a status file that an engine left when it crashed counts for nothing.\
-   An engine that starts at that moment does not get its lock and stops, and the app that starts it tries again, as for an engine at the end of its idle time.
+   An engine that starts at that moment tries its lock four times, 10 ms apart, before it stops as a second engine of its version, so the probe never stops it.
 3. A connection keeps an engine from its idle stop ([Memory limits](limits.md#memory-limits)), so a reader MUST NOT keep a connection to an engine or poll it.\
    An engine of a release before the status files has only its lock: the reader knows its release from the names of its files.\
    The reader asks it for its sessions through one connection that ends at once, and only for an action of the user, such as Stop.

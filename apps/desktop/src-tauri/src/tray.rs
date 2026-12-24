@@ -6,4 +6,4 @@ mod controller;
 mod model;
 mod platform;
 
-pub use controller::{ending, focused, on_menu, quit, quit_canceled, start, stays};
+pub use controller::{ending, focused, on_menu, quit, quit_canceled, start, stays, window_opened};

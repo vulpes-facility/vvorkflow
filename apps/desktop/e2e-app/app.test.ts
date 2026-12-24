@@ -39,9 +39,10 @@ import {
   Session,
   startDriver,
   stopDriver,
+  startApp,
   until,
   warmWebView,
-  windowsGone,
+  windowShown,
 } from './webdriver.ts'
 
 /** The app of this commit, built without a bundle. */
@@ -1667,9 +1668,22 @@ test(
           '[role="group"][aria-label="Window"] [aria-label="Close"]',
         )
       ).click()
-      await windowsGone(started.pid!, 20_000)
+      assert.equal(await windowShown(started.pid!, false, 20_000), false)
       await pause(5_000)
       assert.equal(exited(started), false, 'the app stays for its tray')
+      // A later start of the app opens a window in the app of the tray, and
+      // the close of that window keeps the tray again.
+      const later = startApp(app!, [], environment())
+      await new Promise((resolve) => later.once('exit', resolve))
+      assert.equal(
+        await windowShown(started.pid!, true, 60_000),
+        true,
+        'a later start opens a window',
+      )
+      spawnSync('taskkill', ['/PID', String(started.pid)])
+      assert.equal(await windowShown(started.pid!, false, 20_000), false)
+      await pause(3_000)
+      assert.equal(exited(started), false, 'the app stays for its tray again')
       const engine = join(dirname(app!), 'vvorkflow-server.exe')
       assert.ok(
         running(engineIds(base), [engine]).length > 0,

@@ -354,6 +354,26 @@ async fn an_engine_tells_its_sessions_in_its_status_file_until_it_stops() {
     );
 }
 
+// The tray probes the lock of an engine with a shared lock for a moment
+// (`Endpoint::is_running`): an engine that starts in that moment waits for
+// it, and does not stop.
+#[tokio::test]
+async fn an_engine_takes_its_lock_after_a_probe_of_it() {
+    let place = place();
+    place.endpoint.prepare().unwrap();
+    let lock = place
+        .endpoint
+        .folder()
+        .join(format!("{}.lock", place.endpoint.name()));
+    let probe = std::fs::File::create(lock).unwrap();
+    probe.try_lock_shared().unwrap();
+    let server = start(&place, limits());
+    tokio::time::sleep(Duration::from_millis(15)).await;
+    drop(probe);
+    let _socket = connect(&place.endpoint).await;
+    assert!(!server.is_finished());
+}
+
 #[tokio::test]
 async fn only_one_engine_listens_on_an_endpoint() {
     let place = place();

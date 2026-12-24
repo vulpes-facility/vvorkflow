@@ -106,7 +106,15 @@ pub async fn serve_configured(
     endpoint.prepare()?;
     // The lock stays held until this function returns, after the listener
     // removes the socket.
-    let _lock = endpoint.lock()?;
+    let _lock = take_lock(endpoint).await?;
+    // The status file goes before the lock, when this function returns. A
+    // status that a crashed engine left goes at once.
+    let mut status = crate::local_engines::StatusFile::new(endpoint).map_err(|error| {
+        format!(
+            "The engine cannot use {}: {error}.",
+            endpoint.folder().display()
+        )
+    })?;
     let listener = endpoint.bind().map_err(|error| {
         format!(
             "The engine cannot listen in {}: {error}.",
@@ -184,13 +192,6 @@ pub async fn serve_configured(
             wake.notify_one();
         }));
     }
-    // The status file goes before the lock, when this function returns.
-    let mut status = crate::local_engines::StatusFile::new(endpoint).map_err(|error| {
-        format!(
-            "The engine cannot use {}: {error}.",
-            endpoint.folder().display()
-        )
-    })?;
     // The private files of the agent tools are beside `listener.json`, so an
     // isolated endpoint keeps its own copy.
     let beside = |name: &str| settings.as_ref().map(|path| path.with_file_name(name));
@@ -304,6 +305,19 @@ pub async fn serve_configured(
             }
         }
     }
+}
+
+/// Takes the lock of the endpoint, as [`Endpoint::lock`] does. A reader
+/// that probes the lock ([`Endpoint::is_running`]) holds it for a moment, so
+/// a busy lock gets a few short waits before the engine gives up.
+async fn take_lock(endpoint: &Endpoint) -> Result<std::fs::File, String> {
+    for _ in 0..4 {
+        if let Some(lock) = endpoint.try_take()? {
+            return Ok(lock);
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    endpoint.lock()
 }
 
 /// Read the latest saved choice only on transition to idle. A new
