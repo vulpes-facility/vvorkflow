@@ -631,6 +631,12 @@ fn broadcasts_snapshot_recipients_and_replies_stay_in_their_room() {
             .is_err()
     );
     data(&mail, b, reply(Target::RoomReply(id.into()), "reply"));
+    for run in [from, to] {
+        assert_eq!(
+            json!(mail.members()[&run].subscriptions)["partners"],
+            json!([])
+        );
+    }
     assert_eq!(data(&mail, a, Command::Inbox)[0]["room"], "ship");
     assert_eq!(data(&mail, d, Command::Inbox), json!([]));
     data(&mail, a, send(to, "two"));
@@ -1097,6 +1103,39 @@ fn contacts_cover_the_workspace_the_rooms_and_the_partners_of_dms() {
 }
 
 #[test]
+fn a_direct_reply_restores_an_evicted_public_contact_only_once() {
+    let mail = Mail::default();
+    let (viewer, a, _) = mail.join("viewer".into(), Agent::Codex);
+    let (sender, b, _) = mail.join("other".into(), Agent::Claude);
+    let address = Uuid::new_v4();
+    mail.members().get_mut(&sender).unwrap().address = address;
+    let original = data(&mail, b, send(viewer, "first"));
+    // The original stays in the inbox after 64 other partners displace its sender.
+    for n in 0..64 {
+        let (other, _, _) = mail.join(format!("other-{n}"), Agent::Claude);
+        data(&mail, a, send(other, &format!("to-{n}")));
+    }
+    data(&mail, a, subscription("agent.offline", true));
+    let reply = || Command::Send {
+        target: Target::Reply(original["id"].as_str().unwrap().into()),
+        key: "reply".into(),
+        body: "answer".into(),
+    };
+    data(&mail, a, reply());
+    let (next, _, _) = mail.join("next".into(), Agent::Claude);
+    data(&mail, a, send(next, "next"));
+    assert_eq!(data(&mail, a, reply())["duplicate"], true);
+    let partners = json!(mail.members()[&viewer].subscriptions)["partners"].clone();
+    assert_eq!(partners[62], json!(address));
+    assert_eq!(partners[63], json!(next));
+    mail.unregister(&mut mail.members(), sender);
+    assert_eq!(
+        changes(&mail, a),
+        [("agent.offline".into(), json!(address))]
+    );
+}
+
+#[test]
 fn scopes_add_remove_combine_and_have_a_limit() {
     use subscriptions::Scope;
     let mail = Mail::default();
@@ -1273,18 +1312,21 @@ fn the_subscription_of_an_earlier_engine_keeps_each_agent() {
 }
 
 #[test]
-fn a_run_keeps_the_partners_of_its_last_dms() {
+fn a_run_keeps_its_last_64_distinct_dm_partners() {
     let mut subscriptions = subscriptions::Subscriptions::default();
     let ids: Vec<_> = (0..65).map(|_| Uuid::new_v4()).collect();
     for id in &ids {
         subscriptions.partner(*id);
     }
-    subscriptions.partner(ids[1]);
+    // Many messages with one partner do not displace the other 63.
+    for _ in 0..64 {
+        subscriptions.partner(ids[1]);
+    }
     let partners = serde_json::to_value(&subscriptions).unwrap()["partners"].clone();
     let partners: Vec<Uuid> = serde_json::from_value(partners).unwrap();
     assert_eq!(partners.len(), 64);
-    assert!(!partners.contains(&ids[0]));
-    assert_eq!(partners.last(), Some(&ids[1]));
+    assert_eq!(partners[..63], ids[2..]);
+    assert_eq!(partners[63], ids[1]);
 }
 
 #[test]

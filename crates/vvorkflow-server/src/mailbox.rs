@@ -846,28 +846,24 @@ impl Mail {
         broadcast: Option<(&str, Uuid)>,
     ) -> Result<Answer, &'static str> {
         let member = &members[&id];
-        // The target of a DM becomes a partner of the sender (contacts).
-        let partner = match (&target, broadcast) {
-            (Target::Agent(to), None) => Some(*to),
-            _ => None,
-        };
         let digest: [u8; 32] = Sha256::digest(body.as_bytes()).into();
-        let (message, to, previous, room) = if let Some(receipt) = member.sent.get(&key) {
+        let (message, to, previous, room, partner) = if let Some(receipt) = member.sent.get(&key) {
             if receipt.target != target || receipt.digest != digest {
                 return Err("This key already names a different message.");
             }
             let Some((link, to)) = receipt.pending else {
                 return Ok(Answer::Once(json!({"id":receipt.id,"duplicate":true})));
             };
-            (receipt.id, to, Some(link), receipt.room.clone())
+            (receipt.id, to, Some(link), receipt.room.clone(), None)
         } else {
             if member.sent.len() >= MAX_SENT {
                 return Err("This run has reached its message limit.");
             }
-            let (to, room) = match target {
+            // A reply goes to the original run, but contacts use public addresses.
+            let (to, room, partner) = match target {
                 Target::Agent(to) => match broadcast {
-                    Some((name, _)) => (to, Some(name.to_owned())),
-                    None => (self.destination(members, to)?, None),
+                    Some((name, _)) => (to, Some(name.to_owned()), None),
+                    None => (self.destination(members, to)?, None, Some(to)),
                 },
                 Target::Reply(parent) | Target::RoomReply(parent) => {
                     let original = member
@@ -881,10 +877,11 @@ impl Mail {
                     (
                         original.sender_run.ok_or("Unknown sender run.")?,
                         original.room.clone(),
+                        original.room.is_none().then_some(original.from),
                     )
                 }
             };
-            (Uuid::new_v4(), to, None, room)
+            (Uuid::new_v4(), to, None, room, partner)
         };
         let reply_to = match target {
             Target::Reply(parent) | Target::RoomReply(parent) => Some(parent),
@@ -942,7 +939,8 @@ impl Mail {
             }
             let (link, rx) = forwarded?;
             receipt.pending = Some((link, to));
-            members.get_mut(&id).unwrap().sent(key, receipt, partner);
+            // Only a receipt from the peer confirms a new DM partner.
+            members.get_mut(&id).unwrap().sent(key, receipt, None);
             return Ok(Answer::Forward(rx));
         }
         let recipient = members

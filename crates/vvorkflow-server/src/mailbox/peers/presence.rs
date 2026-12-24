@@ -87,20 +87,20 @@ impl Routes {
 }
 
 impl Peers {
-    /// Public addresses for notices only. Lookups and delivery use live routes.
-    pub(in crate::mailbox) fn presence(&self) -> BTreeSet<Uuid> {
+    /// Visit the live runs and return the public addresses in the grace period.
+    /// One lock prevents a new roster from putting an address in the snapshot
+    /// without the rooms and workspace that determine its first notice.
+    pub(in crate::mailbox) fn visit_presence(
+        &self,
+        mut visit: impl FnMut(Uuid, &rooms::Rooms, &str),
+    ) -> BTreeSet<Uuid> {
         let routes = self.routes();
-        let mut present = BTreeSet::new();
         for route in routes.live.values() {
-            present.extend(
-                route
-                    .runs
-                    .iter()
-                    .map(|(&id, run)| run.address.unwrap_or(id)),
-            );
+            for (&id, run) in &route.runs {
+                visit(run.address.unwrap_or(id), &run.rooms, &run.workspace);
+            }
         }
-        present.extend(routes.lost.values().map(|(seen, _)| seen.address));
-        present
+        routes.lost.values().map(|(seen, _)| seen.address).collect()
     }
 
     pub(in crate::mailbox) fn transfer_presence(&self) -> Presence {

@@ -19,7 +19,7 @@ const ROOM_TOPICS: [&str; 3] = ["room.join", "room.leave", "room.describe"];
 /// The most agents, rooms and workspaces in the scopes of all the topics of
 /// a run together. A scope of a group counts once for each of its topics.
 const MAX_SCOPES: usize = 32;
-/// The most agents that a run keeps as the partners of its last DMs.
+/// The maximum number of distinct DM partners a run remembers.
 const MAX_PARTNERS: usize = 64;
 /// The longest workspace name of a scope, as a peer advertises at most.
 const MAX_WORKSPACE: usize = 512;
@@ -48,9 +48,8 @@ fn expand(selector: &str) -> Result<Vec<&'static str>, &'static str> {
 pub(super) enum Scope<A = Uuid> {
     /// Each visible agent.
     All,
-    /// The local runs of the workspace of the run, the agents that share a
-    /// room with it, and the partners of its last DMs: the default of an
-    /// agent topic.
+    /// Agent topics default to the local runs of the workspace, the agents
+    /// that share a room with the run, and its recent DM partners.
     Contacts,
     /// Each room of the run: the default of a room topic.
     Joined,
@@ -153,8 +152,7 @@ pub(super) struct Facts {
     local: Option<String>,
 }
 
-/// The run whose scopes match: its workspace key, its rooms, and the
-/// partners of its last DMs.
+/// The workspace key, rooms and recent DM partners of the subscriber.
 struct Viewer<'a> {
     workspace: &'a str,
     rooms: &'a rooms::Rooms,
@@ -186,7 +184,7 @@ pub(super) struct Subscriptions {
     /// their IDs.
     #[serde(default, skip_serializing)]
     agents: Option<BTreeSet<Uuid>>,
-    /// The partners of the last DMs of the run, the oldest first.
+    /// Distinct DM partners, least recently contacted first.
     #[serde(default)]
     partners: VecDeque<Uuid>,
     pub(super) rooms: Option<rooms::Roster>,
@@ -357,7 +355,7 @@ impl Subscriptions {
     fn seen(
         &mut self,
         live: &Arc<BTreeMap<Uuid, Facts>>,
-        lost: &[Uuid],
+        lost: &BTreeSet<Uuid>,
     ) -> Option<Arc<BTreeMap<Uuid, Facts>>> {
         if self.seen.is_none()
             && let Some(ids) = self.agents.take()
@@ -430,7 +428,7 @@ impl Mail {
                 facts.workspace = activity::label(&member.workspace);
             }
         }
-        self.peers.each_run(|address, rooms, workspace| {
+        let mut lost = self.peers.visit_presence(|address, rooms, workspace| {
             let facts = live.entry(address).or_default();
             facts.rooms.extend(rooms.keys().cloned());
             if facts.workspace.is_empty() {
@@ -440,12 +438,7 @@ impl Mail {
         // The runs of a lost route stay present for notices only, without
         // facts of their own (docs/architecture/mail.md, "Pager between
         // engines", rule 4).
-        let lost: Vec<_> = self
-            .peers
-            .presence()
-            .into_iter()
-            .filter(|id| !live.contains_key(id))
-            .collect();
+        lost.retain(|id| !live.contains_key(id));
         let live = Arc::new(live);
         for member in members
             .values_mut()

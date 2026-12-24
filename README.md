@@ -391,7 +391,7 @@ vv event list
 ```
 
 A change in agent visibility can mean a run started or ended, or a connection changed.\
-The agent topics cover your contacts: the agents of your workspace, the agents in your rooms and the agents of your last DMs.\
+The agent topics cover your contacts: the agents of your workspace, the agents in your rooms and your last 64 distinct DM partners.\
 Add or remove scopes with `--agent <id>`, `--room <room>`, `--workspace <name>`, `--contacts` or `--all`.\
 The room topics take `--room`. An `unsub` with scopes removes only those scopes.
 

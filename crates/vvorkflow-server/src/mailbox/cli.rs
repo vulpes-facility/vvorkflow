@@ -86,7 +86,7 @@ Use vv help <group> [command] for details.");
 Other topics: room.join, room.leave, room.describe, agent.online, agent.offline
 Use a topic or a quoted group wildcard, e.g. vv event sub \"room.*\".
 agent.online and agent.offline cover your contacts by default: the agents of your
-workspace, the agents in your rooms and the agents of your last DMs.
+workspace, the agents in your rooms and your last 64 distinct DM partners.
 Scopes: --contacts, --agent <id>, --room <room>, --workspace <name> or --all, e.g.
 vv event sub agent.offline --room vvorkflow-team. room.join, room.leave and
 room.describe take --room. unsub with scopes removes only those scopes.

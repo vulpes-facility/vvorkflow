@@ -322,16 +322,6 @@ impl Peers {
         }
     }
 
-    /// Visits each remote run with its public address, its rooms and the
-    /// name of its workspace.
-    pub(super) fn each_run(&self, mut visit: impl FnMut(Uuid, &rooms::Rooms, &str)) {
-        for route in self.routes().live.values() {
-            for (&id, run) in &route.runs {
-                visit(run.address.unwrap_or(id), &run.rooms, &run.workspace);
-            }
-        }
-    }
-
     pub(super) fn describe(&self, run: Uuid) -> Option<MailRun> {
         let routes = self.routes();
         routes
@@ -929,19 +919,23 @@ impl<'a> Link<'a> {
             Delivery::Gone => history::Delivery::Gone,
         };
         let now = self.mail.history.now();
+        let recipient = history::Recipient::new(
+            history::Party::of(&out.recipient),
+            delivery,
+            out.letter.group.map(|_| out.letter.id),
+        );
         self.mail.history.record(
             &history::Entry::new(&out.letter, party, out.letter.from, now),
-            &history::Recipient::new(
-                history::Party::of(&out.recipient),
-                delivery,
-                out.letter.group.map(|_| out.letter.id),
-            ),
+            &recipient,
             Some(&owner),
             None,
         );
         let reply = match result {
             Delivery::Accepted | Delivery::Duplicate => {
                 receipt.pending = None;
+                if out.letter.room.is_none() {
+                    sender.subscriptions.partner(recipient.party.id);
+                }
                 let id = receipt.id;
                 Ok(json!({"id":id,"duplicate":matches!(result,Delivery::Duplicate)}))
             }

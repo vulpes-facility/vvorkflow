@@ -112,6 +112,115 @@ async fn lost_receipt_after_ack_retries_the_same_id_without_waking_twice() {
 }
 
 #[tokio::test]
+async fn only_a_confirmed_remote_dm_adds_its_public_address_to_contacts() {
+    for result in [
+        Delivery::Full,
+        Delivery::Gone,
+        Delivery::Accepted,
+        Delivery::Duplicate,
+    ] {
+        let mail = Mail::default();
+        let (viewer, access, _) = mail.join("viewer".into(), Agent::Codex);
+        let (run, address) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut link = route(&mail, run);
+        mail.peers
+            .routes()
+            .live
+            .get_mut(&link.id)
+            .unwrap()
+            .runs
+            .get_mut(&run)
+            .unwrap()
+            .address = Some(address);
+        mail.call(
+            access,
+            Command::Subscribe {
+                topic: "agent.offline".into(),
+                enabled: true,
+            },
+        )
+        .unwrap();
+        let send = || Command::Send {
+            target: Target::Agent(address.to_string()),
+            key: "review".into(),
+            body: "ready".into(),
+        };
+        let Ok(Answer::Forward(rx)) = mail.call(access, send()) else {
+            panic!()
+        };
+        let out = delivery(link.outgoing.recv().await);
+        let partners = || json!(mail.members()[&viewer].subscriptions)["partners"].clone();
+        assert_eq!(partners(), json!([]));
+        let accepted = matches!(result, Delivery::Accepted | Delivery::Duplicate);
+        link.finish(out, result);
+        assert_eq!(rx.await.unwrap().is_ok(), accepted);
+        if accepted {
+            assert_eq!(partners(), json!([address]));
+            let next = Uuid::new_v4();
+            mail.members()
+                .get_mut(&viewer)
+                .unwrap()
+                .subscriptions
+                .partner(next);
+            assert!(matches!(mail.call(access, send()), Ok(Answer::Once(_))));
+            assert_eq!(partners(), json!([address, next]));
+        }
+        publish(&link, HashMap::new());
+        assert_eq!(
+            departures(&mail, viewer),
+            if accepted { vec![address] } else { vec![] }
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_confirmed_remote_room_reply_does_not_add_a_dm_partner() {
+    let mail = Mail::default();
+    let (viewer, access, _) = mail.join("viewer".into(), Agent::Codex);
+    let from = Uuid::new_v4();
+    let mut link = route(&mail, from);
+    mail.call(
+        access,
+        Command::Join {
+            room: "test".into(),
+            description: None,
+        },
+    )
+    .unwrap();
+    let id = Uuid::new_v4();
+    let letter = Letter {
+        muted: false,
+        sender_run: None,
+        room: Some("test".into()),
+        broadcast: true,
+        from,
+        id,
+        reply_to: None,
+        body: "question".into(),
+        group: None,
+    };
+    assert!(matches!(
+        link.deliver(viewer, letter),
+        Ok(Delivery::Accepted)
+    ));
+    let reply = Command::Send {
+        target: Target::RoomReply(id.to_string()),
+        key: "reply".into(),
+        body: "answer".into(),
+    };
+    let Ok(Answer::Forward(rx)) = mail.call(access, reply) else {
+        panic!()
+    };
+    let out = delivery(link.outgoing.recv().await);
+    link.finish(out, Delivery::Accepted);
+    assert!(rx.await.unwrap().is_ok());
+    assert_eq!(
+        json!(mail.members()[&viewer].subscriptions)["partners"],
+        json!([])
+    );
+}
+
+#[tokio::test]
 async fn a_peer_acknowledgment_reaches_the_history_of_the_sender() {
     let root = tempfile::tempdir().unwrap();
     let clock: history::Clock = Arc::new(|| 1_800_000_000_000);
@@ -446,6 +555,48 @@ fn publish(link: &Link<'_>, runs: HashMap<Uuid, Run>) {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_roster_published_during_a_presence_read_cannot_hide_a_scoped_arrival() {
+    let mail = Mail::default();
+    let (viewer, access, _) = mail.join("viewer".into(), Agent::Codex);
+    let lost = Uuid::new_v4();
+    drop(route(&mail, lost));
+    let live = Uuid::new_v4();
+    let link = route(&mail, live);
+    mail.call(
+        access,
+        Command::SubscribeScoped {
+            topic: "agent.online".into(),
+            scopes: vec![subscriptions::Scope::Workspace("other".into())],
+            enabled: true,
+        },
+    )
+    .unwrap();
+
+    let remote = Mail::default();
+    let (arrival, _, _) = remote.join("other".into(), Agent::Claude);
+    let mut roster = remote.roster();
+    // Try to publish after the last live run, before reading lost addresses.
+    let mut visited = Vec::new();
+    let grace = mail.peers.visit_presence(|address, _, _| {
+        visited.push(address);
+        if let Ok(mut routes) = mail.peers.routes.try_lock() {
+            routes
+                .publish(link.id, std::mem::take(&mut roster))
+                .unwrap();
+        }
+    });
+    assert_eq!(visited, [live]);
+    assert_eq!(grace.into_iter().collect::<Vec<_>>(), [lost]);
+    assert!(roster.contains_key(&arrival));
+    publish(&link, roster);
+    mail.refresh_subscriptions(&mut mail.members(), None);
+    let changes = json!(mail.members()[&viewer].changes);
+    assert_eq!(changes.as_array().unwrap().len(), 1);
+    assert_eq!(changes[0]["event"], "agent.online");
+    assert_eq!(changes[0]["agent"], json!(arrival));
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_missing_run_leaves_only_with_the_complete_roster_after_a_drop() {
     let mail = Mail::default();
     let remote = Mail::default();
@@ -507,7 +658,7 @@ async fn a_lost_peer_expires_after_sixty_seconds_without_a_packet() {
     assert!(departures(&mail, viewer).is_empty());
     timeout(Duration::from_secs(1), timer).await.unwrap();
     assert_eq!(departures(&mail, viewer), [public]);
-    assert!(mail.peers.presence().is_empty());
+    assert!(mail.peers.visit_presence(|_, _, _| {}).is_empty());
 }
 
 #[tokio::test(start_paused = true)]
@@ -536,7 +687,10 @@ async fn restored_presence_wakes_an_idle_timer_and_can_shorten_an_existing_wait(
         timeout(Duration::from_secs(11), timer).await.unwrap();
         assert_eq!(start.elapsed(), Duration::from_secs(10));
         assert_eq!(departures(&next, viewer), [run]);
-        assert_eq!(next.peers.presence().contains(&other), already_waiting);
+        assert_eq!(
+            next.peers.visit_presence(|_, _, _| {}).contains(&other),
+            already_waiting
+        );
     }
 }
 

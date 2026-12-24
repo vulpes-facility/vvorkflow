@@ -294,7 +294,9 @@ An ordinary question in the final text of a turn has no distinct hook in any of 
    Changes cannot receive replies.
 4. A scope chooses the agents or the rooms whose changes a topic reports.
    - `agent.online` and `agent.offline` take `--contacts`, `--agent <id>`, `--room <room>`, `--workspace <name>` and `--all`.\
-     `--contacts` covers the local runs of the workspace of the run, the visible agents that share a room with it, and the agents of its last 64 DMs, sent or received.\
+     `--contacts` covers the local runs of the workspace of the run, the visible agents that share a room with it, and its last 64 distinct DM partners.\
+     A received DM or a confirmed DM delivery moves the partner to the most recent position. This includes direct replies.\
+     Room messages, room replies, failed deliveries and retries of confirmed sends do not change the list.\
      `--agent` takes a full ID, or a unique prefix of a visible agent.\
      `--room` covers the current members of a room, and `--workspace` the agents of the workspace with the name that `vv agent list` shows.\
      `--all` covers each visible agent.
