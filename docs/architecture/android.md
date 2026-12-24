@@ -118,9 +118,8 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
   The column has the line numbers of the file and collapses the unchanged lines far from a change.\
   Long lines scroll sideways.\
   The phone shows a diff of at most 20,000 lines and 2,000,000 characters for its two texts together.\
-  The editor draws each removed line of the diff, also out of sight, so the phone also shows at most 2,000 removed lines.\
-  The diff of `@codemirror/merge` gives up on a range of more than 16,000 characters that it cannot split, and shows all the lines of the range as removed and added.\
-  So a few changes far apart in a large file can reach this limit.\
+  The diff makes a small chunk of each group of changed lines, as on the desktop ([Design](../conventions/design.md), "Editor", rule 5).\
+  The editor draws all the removed lines of a chunk when a part of the chunk is in sight, so the phone also shows at most 2,000 removed lines.\
   A larger diff shows a message with its size, and stays on the PC.
 - The app core sends the PC only the requests of these views (`pc_requests.rs`), such as `search.files`, `search.text`, `search.more`, `search.cancel`, `git.status` and `git.show`.\
   It refuses `search.replace` and each request that changes git.

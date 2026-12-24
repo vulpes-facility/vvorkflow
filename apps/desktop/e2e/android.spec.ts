@@ -1216,14 +1216,14 @@ test('a diff with more removed lines than the phone draws shows its size and dra
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto(files)
   await page.getByRole('button', { name: 'Changes' }).click()
-  // One change in 70 of 9,900 long lines that repeat: the diff makes one
-  // deleted chunk of nearly all of them, which the editor draws out of sight.
+  // 2,500 removed lines of 9,900: the diff makes one deleted chunk of them,
+  // which the editor would draw also out of sight.
   await page
     .getByRole('button', { name: 'ticks.ndjson data , modified' })
     .click()
   await expect(
     page.getByText(
-      'This diff has 9,801 removed lines, more than the 2,000 that the phone shows. Open the file on the PC to see its changes.',
+      'This diff has 2,500 removed lines, more than the 2,000 that the phone shows. Open the file on the PC to see its changes.',
     ),
   ).toBeVisible()
   await expect(page.locator('.cm-editor')).toHaveCount(0)

@@ -35,7 +35,7 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `apps/desktop/` - The desktop app: the React web UI in `src/`, and the Tauri 2 shell in `src-tauri/`.
 - `apps/desktop/src/app/android.tsx` - The Android entry point, theme and query cache.
 - `apps/desktop/src/pages/android/` - PC pairing, workspace navigation, text editing and terminal controls on Android.
-- `apps/desktop/src/shared/editor/` - The common CodeMirror theme, indentation and line endings.
+- `apps/desktop/src/shared/editor/` - The common CodeMirror theme, indentation, line endings, and the diff of the diff views.
 - `apps/desktop/src-tauri/src/android.rs` - The native commands available to the Android WebView.
 - `apps/desktop/src-tauri/src/pc.rs` - The Android device identity, PC pins and remote connections.
 - `apps/desktop/src-tauri/gen/android/` - The Android Gradle project, activity and network permission request.
