@@ -7,7 +7,7 @@
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
-use vvorkflow_protocol::EntryKind;
+use vvorkflow_protocol::{EngineError, EntryKind, ErrorCode, FileRange};
 
 use crate::{Engine, RealPath, Root, files, is_private_folder, sharing};
 
@@ -133,6 +133,47 @@ impl Engine {
             self.locate_entry(file.path.as_str(), worktrees),
             Location::Loose(now) if now == *file
         )
+    }
+
+    /// Reads a part of the loose file `file`, as [`Engine::read_range`]
+    /// reads a file of a worktree, with the name of the file. The file MUST
+    /// still have the revision that the engine found, and `revision`, when
+    /// the client gives one, MUST be the same: each other file gives
+    /// `conflict`. A message names the file only by its name.
+    ///
+    /// The caller checks first that the token of the file holds
+    /// ([`Engine::loose_file_holds`]); the revision then holds the read to
+    /// that one file, also when its path leads to another file after the
+    /// check.
+    pub fn read_loose(
+        &self,
+        file: &LooseFile,
+        offset: u64,
+        length: u32,
+        revision: Option<&str>,
+    ) -> Result<FileRange, EngineError> {
+        let _reads = self.reads();
+        let shown = &file.name;
+        files::check_part(offset, length)?;
+        if revision.is_some_and(|revision| revision != file.revision) {
+            return Err(EngineError {
+                code: ErrorCode::Conflict,
+                message: format!("{shown} changed after the app read it."),
+            });
+        }
+        let parent = file.path.parent().ok_or_else(|| EngineError {
+            code: ErrorCode::NotFound,
+            message: format!("{shown} is no longer there."),
+        })?;
+        let dir =
+            cap_std::fs::Dir::open_ambient_dir(parent.as_path(), cap_std::ambient_authority())
+                .map_err(|error| EngineError {
+                    code: ErrorCode::NotFound,
+                    message: format!("{shown} is no longer there: {error}"),
+                })?;
+        let mut opened = files::open_file(&dir, Path::new(shown), shown, false)?;
+        let range = files::read_range(&mut opened, offset, length, Some(&file.revision), shown)?;
+        Ok(range.answer(Some(file.name.clone())))
     }
 
     /// The deepest open root of `worktrees` that holds `real`.

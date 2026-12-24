@@ -60,6 +60,7 @@ impl Permissions {
             | ListDirectory(_)
             | ResolveEntry(_)
             | ResolveLoose(_)
+            | ReadLoose(_)
             | LocateEntry(_)
             | ReadStatus(_)
             | GitState(_)

@@ -40,10 +40,10 @@ use cap_std::fs::Dir;
 use vvorkflow_protocol::{
     ChangedPath, CreateDirectory, CreateProject, CreateSession, DeleteEntry, DirectoryEntry, Done,
     EngineError, EntryKind, ErrorCode, FileRange, FileText, FileVersion, Hello, ListDirectory,
-    ListProfiles, ListProjects, ListSessions, MAX_OFFSET, MAX_RANGE, OpenFolder, PROTOCOL_VERSION,
-    Project, ReadFile, ReadRange, ReadStatus, RenameEntry, Repository, Request, ResolveEntry,
-    ResolvedEntry, Response, SearchMatch, SearchResult, SearchText, SessionInfo, SessionRef,
-    ShowFile, TerminalProfile, Welcome, Worktree, WorktreeRef, WriteFile,
+    ListProfiles, ListProjects, ListSessions, OpenFolder, PROTOCOL_VERSION, Project, ReadFile,
+    ReadRange, ReadStatus, RenameEntry, Repository, Request, ResolveEntry, ResolvedEntry, Response,
+    SearchMatch, SearchResult, SearchText, SessionInfo, SessionRef, ShowFile, TerminalProfile,
+    Welcome, Worktree, WorktreeRef, WriteFile,
 };
 
 pub use files::TEXT_LIMIT;
@@ -451,8 +451,9 @@ impl Engine {
             | Request::CancelSearch(_)
             | Request::Shutdown(_) => return Ok(()),
             // The engine checks the reach of the located path itself, and
-            // tells nothing of a path out of it (`locate.rs`).
-            Request::LocateEntry(_) => return Ok(()),
+            // tells nothing of a path out of it (`locate.rs`). A token of a
+            // loose file holds only in that reach.
+            Request::LocateEntry(_) | Request::ReadLoose(_) => return Ok(()),
             // The events of a workspace carry the paths of its worktrees.
             Request::WatchIde(watch) => {
                 return match &watch.workspace {
@@ -727,7 +728,8 @@ impl Engine {
             | Request::CancelSearch(_)
             // The connection keeps the tokens of the loose files.
             | Request::LocateEntry(_)
-            | Request::ResolveLoose(_) => {
+            | Request::ResolveLoose(_)
+            | Request::ReadLoose(_) => {
                 return Err(error(
                     ErrorCode::FailedPrecondition,
                     "Only the engine process does this request.".to_owned(),
@@ -1579,16 +1581,10 @@ impl Engine {
     /// request, before or after the read (`conflict`); and each path that
     /// [`Engine::read_file`] refuses.
     pub fn read_range(&self, request: ReadRange) -> Result<FileRange, EngineError> {
-        use base64::Engine as _;
         let root = self.root(&request.worktree)?;
         let shown = &request.path;
         let path = files::file_path(shown)?;
-        if request.offset > MAX_OFFSET || request.length > MAX_RANGE {
-            return Err(error(
-                ErrorCode::InvalidArgument,
-                "A part starts at most at 2^53 − 1, and has at most 1 MiB.".to_owned(),
-            ));
-        }
+        files::check_part(request.offset, request.length)?;
         let mut file = {
             let _changes = self.changes()?;
             root.check_entry(path, shown)?;
@@ -1601,11 +1597,7 @@ impl Engine {
             request.revision.as_deref(),
             shown,
         )?;
-        Ok(FileRange {
-            data: base64::engine::general_purpose::STANDARD.encode(range.bytes),
-            size: range.size,
-            revision: range.revision,
-        })
+        Ok(range.answer(None))
     }
 
     /// Makes a folder in an opened worktree.

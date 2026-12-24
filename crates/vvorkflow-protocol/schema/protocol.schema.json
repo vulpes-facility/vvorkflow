@@ -1196,6 +1196,20 @@
           "description": "The bytes of the part, in Base64 (RFC 4648, with padding).",
           "type": "string"
         },
+        "executable": {
+          "description": "Whether the file has an execute bit of Unix, which a file on Windows\nnever has. Since protocol 19.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "The name of the file, for `file.readLoose`, whose client knows no\npath of it. Since protocol 19.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "revision": {
           "description": "An opaque text that changes when the file is another file, has\nanother size, or has another time of change.",
           "type": "string"
@@ -2516,6 +2530,39 @@
     "read_launch_policy": {
       "description": "Reads the launch policy of the engine.",
       "type": "object"
+    },
+    "read_loose": {
+      "description": "Reads a part of the loose file of a token that `entry.locate` gave this\nconnection, as `file.readRange` reads a file of a worktree, for a copy on\nthe computer of the client. The token holds only while the file is the\nsame, so each part has the revision of the first.",
+      "type": "object",
+      "properties": {
+        "length": {
+          "description": "The largest number of bytes of the part, from 0 to 1,048,576.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "offset": {
+          "description": "The first byte of the part, at most 2^53 − 1.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "revision": {
+          "description": "The revision of an earlier read. The engine refuses the read when the\nfile has another one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "token": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "token",
+        "offset",
+        "length"
+      ]
     },
     "read_mail": {
       "description": "Reads the live state of the mail on the engine: the runs and the rooms.\nThe messages are in the history (`mail.history`).",
@@ -4027,6 +4074,53 @@
               "required": [
                 "worktree",
                 "path",
+                "offset",
+                "length"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Answers a [`FileRange`] of the loose file of a token of\n[`Location::Loose`], with the name of the file. Since protocol 19.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "file.readLoose"
+            },
+            "params": {
+              "description": "Reads a part of the loose file of a token that `entry.locate` gave this\nconnection, as `file.readRange` reads a file of a worktree, for a copy on\nthe computer of the client. The token holds only while the file is the\nsame, so each part has the revision of the first.",
+              "type": "object",
+              "properties": {
+                "length": {
+                  "description": "The largest number of bytes of the part, from 0 to 1,048,576.",
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0
+                },
+                "offset": {
+                  "description": "The first byte of the part, at most 2^53 − 1.",
+                  "type": "integer",
+                  "format": "uint64",
+                  "minimum": 0
+                },
+                "revision": {
+                  "description": "The revision of an earlier read. The engine refuses the read when the\nfile has another one.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "token": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "token",
                 "offset",
                 "length"
               ]
@@ -5848,6 +5942,7 @@
     "file_text",
     "file_version",
     "read_range",
+    "read_loose",
     "file_range",
     "create_directory",
     "rename_entry",

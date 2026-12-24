@@ -1117,7 +1117,7 @@ async fn read<S>(
                     if attached.remote.is_some() {
                         let request = Request::ResolveLoose(resolve);
                         let value = shared.engine.refuse_outside_projects(&request);
-                        answer(&send, id, value.map(|()| Response::Done(Done {}))).await;
+                        answer(send, id, value.map(|()| Response::Done(Done {}))).await;
                         continue;
                     }
                     let engine = Arc::clone(&shared.engine);
@@ -1137,6 +1137,47 @@ async fn read<S>(
                                 .while_open(|| loose.file(&resolve.token, &engine, now))
                                 .flatten();
                             loose_entry(file)
+                        })
+                        .await
+                        .map_err(|error| {
+                            let message = format!("The request stopped: {error}");
+                            refusal(ErrorCode::FailedPrecondition, message)
+                        })
+                        .and_then(|value| value);
+                        answer(&send, id, value).await;
+                    });
+                    continue;
+                }
+                if let Request::ReadLoose(read) = request {
+                    let engine = Arc::clone(&shared.engine);
+                    let workers = Arc::clone(&shared.workers);
+                    let (send, loose) = (send.clone(), Arc::clone(&attached.loose));
+                    let (lifetime, admission) = (attached.lifetime.clone(), attached.admission);
+                    requests.spawn(async move {
+                        let Ok(worker) = workers.acquire_owned().await else {
+                            return;
+                        };
+                        let value = tokio::task::spawn_blocking(move || {
+                            let _worker = worker;
+                            // Each part commits only while the connection is
+                            // active, under its admission, as an open does.
+                            let now = std::time::Instant::now();
+                            lifetime
+                                .while_open(|| {
+                                    let file = loose
+                                        .file(&read.token, &engine, now)
+                                        .ok_or_else(loose_gone)?;
+                                    admitted(&engine, admission, || {
+                                        engine.read_loose(
+                                            &file,
+                                            read.offset,
+                                            read.length,
+                                            read.revision.as_deref(),
+                                        )
+                                    })
+                                })
+                                .unwrap_or_else(|| Err(loose_gone()))
+                                .map(Response::Range)
                         })
                         .await
                         .map_err(|error| {
@@ -1522,13 +1563,7 @@ async fn close(send: &mpsc::Sender<Message>, code: CloseCode, reason: &'static s
 /// The answer of `entry.resolveLoose` for the loose file of a token, or
 /// the error of a token that no longer holds.
 fn loose_entry(file: Option<vvorkflow_engine::locate::LooseFile>) -> Result<Response, EngineError> {
-    let file = file.ok_or_else(|| {
-        refusal(
-            ErrorCode::NotFound,
-            "The file of this link changed, or the link is too old. Point at the link again."
-                .to_owned(),
-        )
-    })?;
+    let file = file.ok_or_else(loose_gone)?;
     let path = file.path.as_path().to_str().ok_or_else(|| {
         refusal(
             ErrorCode::InvalidArgument,
@@ -1539,6 +1574,15 @@ fn loose_entry(file: Option<vvorkflow_engine::locate::LooseFile>) -> Result<Resp
         path: path.to_owned(),
         kind: vvorkflow_protocol::EntryKind::File,
     }))
+}
+
+/// The error of a token of a loose file that no longer holds.
+fn loose_gone() -> EngineError {
+    refusal(
+        ErrorCode::NotFound,
+        "The file of this link changed, or the link is too old. Point at the link again."
+            .to_owned(),
+    )
 }
 
 fn refusal(code: ErrorCode, message: String) -> EngineError {

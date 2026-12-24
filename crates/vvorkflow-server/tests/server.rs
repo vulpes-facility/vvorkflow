@@ -90,6 +90,17 @@ async fn receive(socket: &mut Socket) -> Option<Value> {
     }
 }
 
+/// The answer to one request on a local connection, which has no events
+/// before it.
+async fn local(socket: &mut Socket, id: u64, method: &str, params: Value) -> Value {
+    send(
+        socket,
+        json!({"id": id, "method": method, "params": params}),
+    )
+    .await;
+    receive(socket).await.unwrap()
+}
+
 async fn hello(socket: &mut Socket, protocol: u32) -> Value {
     let message = json!({"id": 1, "method": "hello", "params": {"protocol": protocol}});
     send(socket, message).await;
@@ -2086,6 +2097,81 @@ echo '{"command":{"data":{"groups":[{"name":"test","buckets":[{"window":"5h","re
     );
 }
 
+/// A token of a loose file reads that one file in parts, with its name,
+/// only on its connection and only while the file is the same.
+#[tokio::test]
+async fn a_token_reads_its_loose_file_in_parts() {
+    let place = place();
+    let notes = place.root.parent().unwrap().join("loose-notes.md");
+    std::fs::write(&notes, "one").unwrap();
+    let engine = Arc::new(Engine::new(&place.root).unwrap());
+    let endpoint = place.endpoint.clone();
+    let (remote, port) = remote_listener().await;
+    let server = {
+        let engine = Arc::clone(&engine);
+        tokio::spawn(async move { serve(&endpoint, engine, limits(), Some(remote)).await })
+    };
+    let mut socket = connect(&place.endpoint).await;
+    hello(&mut socket, PROTOCOL_VERSION).await;
+    let path = notes.to_string_lossy();
+    let located = local(
+        &mut socket,
+        2,
+        "entry.locate",
+        json!({"path": path, "worktrees": []}),
+    )
+    .await;
+    let token = located["result"]["located"]["token"].clone();
+    let part = |offset: u64, length: u32, revision: Option<&str>| json!({"token": token, "offset": offset, "length": length, "revision": revision});
+    let probe = local(&mut socket, 3, "file.readLoose", part(0, 0, None)).await;
+    assert_eq!(probe["result"]["size"], 3, "{probe}");
+    assert_eq!(probe["result"]["data"], "", "{probe}");
+    assert_eq!(probe["result"]["name"], "loose-notes.md", "{probe}");
+    assert_eq!(probe["result"]["executable"], false, "{probe}");
+    let revision = probe["result"]["revision"].as_str().unwrap().to_owned();
+    let whole = local(
+        &mut socket,
+        4,
+        "file.readLoose",
+        part(0, 1 << 20, Some(&revision)),
+    )
+    .await;
+    assert_eq!(whole["result"]["data"], "b25l", "{whole}");
+    let other = local(&mut socket, 5, "file.readLoose", part(0, 1, Some("other"))).await;
+    assert_eq!(other["error"]["code"], "conflict", "{other}");
+    let wide = local(
+        &mut socket,
+        6,
+        "file.readLoose",
+        part(0, (1 << 20) + 1, None),
+    )
+    .await;
+    assert_eq!(wide["error"]["code"], "invalidArgument", "{wide}");
+
+    // The token of one connection reads nothing on another.
+    let header = format!("Bearer {TOKEN}");
+    let mut stranger = connect_remote(port, Some(&header)).await.unwrap();
+    request(
+        &mut stranger,
+        1,
+        "hello",
+        json!({"protocol": PROTOCOL_VERSION}),
+    )
+    .await;
+    let foreign = request(&mut stranger, 2, "file.readLoose", part(0, 1, None)).await;
+    assert_eq!(foreign["error"]["code"], "notFound", "{foreign}");
+
+    std::fs::write(&notes, "two, longer").unwrap();
+    let changed = local(&mut socket, 7, "file.readLoose", part(0, 1, None)).await;
+    assert_eq!(changed["error"]["code"], "notFound", "{changed}");
+    send(
+        &mut socket,
+        json!({"id": 8, "method": "shutdown", "params": {}}),
+    )
+    .await;
+    receive(&mut socket).await;
+    server.await.unwrap().unwrap();
+}
 /// A loose file that `entry.locate` gave a local client opens through its
 /// token while the file stays the same; a remote client never gets a path.
 #[tokio::test]

@@ -142,6 +142,9 @@ Protocol 18 has two changes, and a client MUST greet an engine of protocol 18 wi
 
 Protocol 19 adds `entry.locate`, which finds where a path that a terminal names is, also a path in the home folder of the engine computer, among the worktrees that the client knows ([Links](terminals.md#links), rule 15).\
 `entry.resolveLoose`, of the same protocol, gives a client on the computer of the engine the path of the loose file of a token of `entry.locate`, for an open in another app ([External apps and file managers](files.md#external-apps-and-file-managers)).\
+`file.readLoose`, of the same protocol, reads a part of the loose file of a token, as `file.readRange` reads a file of a worktree, for each client that got the token, also a remote one with the read permission: it gives the bytes, the size, the revision and the name of the file, never its path ([Copies of remote files](files.md#copies-of-remote-files)).\
+Each part runs under the admission of the connection while the connection is open, and the file MUST still have the revision of the token.\
+From protocol 19, each answer of `file.readRange` and `file.readLoose` also tells whether the file has an execute bit of Unix (`executable`), which a file on Windows never has.\
 A client MUST greet an engine of protocol 19 with protocol 19.\
 The primary engine does not send `entry.locate` to an earlier engine, because an earlier engine takes only the session requests ([Engine versions](engine.md#engine-versions)).
 

@@ -133,6 +133,10 @@ pub enum Request {
     /// Answers a [`FileRange`]: a part of a file of each size.
     #[serde(rename = "file.readRange")]
     ReadRange(ReadRange),
+    /// Answers a [`FileRange`] of the loose file of a token of
+    /// [`Location::Loose`], with the name of the file. Since protocol 19.
+    #[serde(rename = "file.readLoose")]
+    ReadLoose(ReadLoose),
     /// Makes a folder. Answers [`Done`].
     #[serde(rename = "directory.create")]
     CreateDirectory(CreateDirectory),
@@ -1567,6 +1571,32 @@ pub struct FileRange {
     /// An opaque text that changes when the file is another file, has
     /// another size, or has another time of change.
     pub revision: String,
+    /// Whether the file has an execute bit of Unix, which a file on Windows
+    /// never has. Since protocol 19.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub executable: Option<bool>,
+    /// The name of the file, for `file.readLoose`, whose client knows no
+    /// path of it. Since protocol 19.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+/// Reads a part of the loose file of a token that `entry.locate` gave this
+/// connection, as `file.readRange` reads a file of a worktree, for a copy on
+/// the computer of the client. The token holds only while the file is the
+/// same, so each part has the revision of the first.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadLoose {
+    pub token: String,
+    /// The first byte of the part, at most 2^53 − 1.
+    pub offset: u64,
+    /// The largest number of bytes of the part, from 0 to 1,048,576.
+    pub length: u32,
+    /// The revision of an earlier read. The engine refuses the read when the
+    /// file has another one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
 }
 
 /// Makes a folder in a worktree.
@@ -1941,6 +1971,7 @@ pub fn schema() -> schemars::Schema {
         file_text: FileText,
         file_version: FileVersion,
         read_range: ReadRange,
+        read_loose: ReadLoose,
         file_range: FileRange,
         create_directory: CreateDirectory,
         rename_entry: RenameEntry,
