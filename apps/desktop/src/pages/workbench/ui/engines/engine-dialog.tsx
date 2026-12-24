@@ -70,7 +70,7 @@ export function EngineDialog({
             {children}
           </fieldset>
           {error && (
-            <p role="alert" className="text-xs wrap-anywhere text-destructive">
+            <p role="alert" className="text-xs text-destructive">
               {error}
             </p>
           )}

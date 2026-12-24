@@ -210,9 +210,7 @@ function MessageRow({
           <DialogTitle className="pr-6">
             {sender} to {recipient}
           </DialogTitle>
-          <p className="wrap-anywhere whitespace-pre-wrap select-text">
-            {record.body}
-          </p>
+          <p className="whitespace-pre-wrap select-text">{record.body}</p>
           <section className="grid gap-2">
             <h3 className="text-xs font-medium text-muted-foreground">
               Delivery details
@@ -234,11 +232,11 @@ function MessageRow({
               <dt>Sent</dt>
               <dd>{new Date(record.timeMs).toLocaleString()}</dd>
               <dt>Message ID</dt>
-              <dd className="font-mono wrap-anywhere">{record.id}</dd>
+              <dd className="font-mono">{record.id}</dd>
               {record.replyTo && (
                 <>
                   <dt>In reply to</dt>
-                  <dd className="font-mono wrap-anywhere">{record.replyTo}</dd>
+                  <dd className="font-mono">{record.replyTo}</dd>
                 </>
               )}
             </dl>
@@ -441,7 +439,7 @@ export function ClearHistory({
           </DialogDescription>
         </DialogHeader>
         {problem && (
-          <p role="alert" className="wrap-anywhere text-destructive">
+          <p role="alert" className="text-destructive">
             {problem}
           </p>
         )}

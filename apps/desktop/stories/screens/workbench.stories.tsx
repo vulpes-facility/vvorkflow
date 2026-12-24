@@ -49,6 +49,7 @@ import {
 } from '../../fixtures/terminals'
 import {
   closeFile,
+  closeFiles,
   closeTerminal,
   createProject,
   projects,
@@ -201,6 +202,13 @@ export const CloseFileLight: Story = {
 }
 export const CloseFileReflow320: Story = { ...CloseFile }
 export const CloseFileLightReflow320: Story = { ...CloseFileLight }
+export const CloseFiles = closeStory(closeFiles)
+export const CloseFilesLight: Story = {
+  ...CloseFiles,
+  globals: { colorScheme: 'light' },
+}
+export const CloseFilesReflow320: Story = { ...CloseFiles }
+export const CloseFilesLightReflow320: Story = { ...CloseFilesLight }
 
 /** The first start: an empty projects root, and no status. */
 export const FirstRun: Story = {

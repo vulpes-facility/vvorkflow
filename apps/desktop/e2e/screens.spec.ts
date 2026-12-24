@@ -137,6 +137,10 @@ const screens = [
   'screens-workbench--close-file-light',
   'screens-workbench--close-file-reflow-320',
   'screens-workbench--close-file-light-reflow-320',
+  'screens-workbench--close-files',
+  'screens-workbench--close-files-light',
+  'screens-workbench--close-files-reflow-320',
+  'screens-workbench--close-files-light-reflow-320',
   'screens-workbench--settings-hotkeys',
   'screens-workbench--settings-hotkeys-reflow-320',
   'screens-workbench--command-palette',
@@ -291,6 +295,11 @@ const viewports: Record<string, { width: number; height: number }> = {
   },
   'screens-workbench--close-file-reflow-320': { width: 320, height: 640 },
   'screens-workbench--close-file-light-reflow-320': { width: 320, height: 640 },
+  'screens-workbench--close-files-reflow-320': { width: 320, height: 640 },
+  'screens-workbench--close-files-light-reflow-320': {
+    width: 320,
+    height: 640,
+  },
   'screens-workbench--engines-remove-reflow-320': { width: 320, height: 560 },
   'screens-workbench--engines-permissions-reflow-320': {
     width: 320,
@@ -1046,6 +1055,12 @@ for (const id of screens) {
       const dialog = page.getByRole('dialog', {
         name: terminal ? /^End the terminal / : /^Save the changes to /,
       })
+      if (id.startsWith('screens-workbench--close-files')) {
+        await expect(dialog.getByRole('listitem')).toHaveText([
+          /^.{200}\.ts$/,
+          'README.md',
+        ])
+      }
       const buttons = dialog.getByRole('button')
       await expect(buttons).toHaveText(
         terminal
@@ -1107,6 +1122,23 @@ for (const id of screens) {
       path: `screens/${testInfo.project.name}/${id}.png`,
       fullPage: id.startsWith('foundations-'),
     })
+
+    if (id === 'screens-workbench--close-terminal') {
+      // A nested scroller can have a large min-content width even when the
+      // popup wraps words. Only the child should scroll in that case.
+      const widths = await page.getByRole('dialog').evaluate((popup) => {
+        const title = popup.querySelector<HTMLElement>(
+          '[data-slot="dialog-title"]',
+        )!
+        title.style.whiteSpace = 'nowrap'
+        title.style.overflowX = 'auto'
+        return {
+          childScrolls: title.scrollWidth > title.clientWidth,
+          popupOverflow: popup.scrollWidth - popup.clientWidth,
+        }
+      })
+      expect(widths).toEqual({ childScrolls: true, popupOverflow: 0 })
+    }
 
     if (id.startsWith('screens-workbench--macos-')) {
       const mark = page.locator(

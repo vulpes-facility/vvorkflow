@@ -25,6 +25,11 @@ export const closeFile = {
   terminals: [],
 }
 
+export const closeFiles = {
+  ...closeFile,
+  titles: [...closeFile.titles, 'README.md'],
+}
+
 export const projects: WelcomeProject[] = [
   { id: '/home/me/vvorkflow/atlas-api', name: 'atlas-api', git: true },
   { id: '/home/me/vvorkflow/field-notes', name: 'field-notes', git: false },
