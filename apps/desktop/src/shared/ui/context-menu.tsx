@@ -153,8 +153,8 @@ function Chooser(props: Required<FileLinkItem>) {
   )
 }
 
-// On macOS, listing the handlers can require a download. Mount this
-// request only inside the open submenu. The Linux menu checks the portal.
+// On macOS, probe the remote file only when the submenu opens to list
+// its handlers. The Linux menu checks the portal.
 function Choices({ chooser, label, run }: Required<FileLinkItem>) {
   const [load] = useState(() => chooser.load)
   const [apps, setApps] = useState<Awaited<ReturnType<typeof load>> | null>()

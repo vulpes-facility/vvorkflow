@@ -230,7 +230,9 @@ The web UI has no direct permission to start an external app.
 
 A file of an engine on another computer opens in an app of this computer only as a copy that the app core makes and checks: on the desktop from the menu of a terminal link ([Links](terminals.md#links), rule 16), and on Android from its sheet.\
 The Explorer keeps its actions for local worktrees, and the file manager never shows a copy.\
-On macOS, the app gets a checked copy when the user opens the **Open with** submenu and checks the file again at launch, also after **Other…** returns.\
+On macOS, the **Open with** submenu probes the file and lists handlers with an empty file that has the name of the copy in a private temporary folder.\
+The app removes the folder after the lookup.\
+Only a choice starts the download, also after **Other…** returns, and the app checks a listed handler against the checked copy before launch.\
 On Linux, the menu checks the portal before a download and sends a read-only descriptor for the checked copy only when the user selects **Open with…**.\
 The desktop and Android share the classifier, the names, the cache and the checks of each launch; only the mark of origin (rule 4) and the openers are of each system.
 

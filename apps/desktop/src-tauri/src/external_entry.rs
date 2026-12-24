@@ -165,9 +165,20 @@ pub(crate) async fn external_entry_apps(
     entry: Target,
 ) -> Result<Vec<App>, EngineError> {
     let (router, device) = views.route(window.label())?;
+    // The remote submenu reads only the probe. The actual launch checks
+    // the selected handler against the full, marked copy in macos::listed.
+    #[cfg(target_os = "macos")]
+    if !router.is_local() {
+        let probe = copies.probe(&router, &copy_source(entry)).await?;
+        return tauri::async_runtime::spawn_blocking(move || {
+            let opener = SystemOpener { chosen: None };
+            probe.with_empty_file(|path| opener.apps(Some(path)).map_err(failed))
+        })
+        .await
+        .map_err(|err| failed(err.to_string()))?;
+    }
     // Linux needs only the portal version until the user selects Open with.
-    // NSWorkspace requires a local file, so the submenu obtains a checked copy.
-    let resolved = if router.is_local() || cfg!(target_os = "macos") {
+    let resolved = if router.is_local() {
         Some(
             resolve(
                 &router,
