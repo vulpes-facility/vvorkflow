@@ -242,7 +242,8 @@ export function Shell({
       <div className="min-h-0 flex-1 overflow-hidden bg-terminal">
         <TerminalSurface
           session={session}
-          readOnly={offline || confirm}
+          readOnly={confirm}
+          pauseInput={offline}
           screenReaderMode
           description="Press Back to leave this terminal running on the PC."
           onTitleChange={setTitle}
