@@ -596,10 +596,20 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// that each other thread gets before the next part. The lock of the standard
 /// library is not fair: without the turns, the reader could take it again at
 /// once after each part.
+///
+/// The reader sleeps until those threads have the value. A spin with
+/// `yield_now` gives the processor to any other program that waits for it:
+/// on a busy computer, each yield could cost the reader a whole time slice,
+/// and a flood of output took several times longer than the work.
 struct Turns<T> {
     value: Mutex<T>,
     /// The threads that wait for the value, except the reader.
     waiting: AtomicUsize,
+    /// Held between the check of the reader and its sleep, so that the wake
+    /// of the last waiting thread cannot come between them.
+    turn: Mutex<()>,
+    /// Wakes the reader when no other thread waits for the value.
+    turned: Condvar,
 }
 
 impl<T> Turns<T> {
@@ -607,6 +617,8 @@ impl<T> Turns<T> {
         Turns {
             value: Mutex::new(value),
             waiting: AtomicUsize::new(0),
+            turn: Mutex::new(()),
+            turned: Condvar::new(),
         }
     }
 
@@ -614,15 +626,24 @@ impl<T> Turns<T> {
     fn lock(&self) -> MutexGuard<'_, T> {
         self.waiting.fetch_add(1, Ordering::AcqRel);
         let value = lock(&self.value);
-        self.waiting.fetch_sub(1, Ordering::AcqRel);
+        if self.waiting.fetch_sub(1, Ordering::AcqRel) == 1 {
+            drop(lock(&self.turn));
+            self.turned.notify_all();
+        }
         value
     }
 
     /// The value, for the next part of the reader, after each thread that
     /// waits for it.
     fn lock_part(&self) -> MutexGuard<'_, T> {
-        while self.waiting.load(Ordering::Acquire) > 0 {
-            std::thread::yield_now();
+        if self.waiting.load(Ordering::Acquire) > 0 {
+            let mut turn = lock(&self.turn);
+            while self.waiting.load(Ordering::Acquire) > 0 {
+                turn = self
+                    .turned
+                    .wait(turn)
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+            }
         }
         lock(&self.value)
     }
@@ -2157,5 +2178,35 @@ mod tests {
         turns.lock_part().push("next part");
         other.join().unwrap();
         assert_eq!(*turns.lock(), ["other", "next part"]);
+    }
+
+    /// The reader sleeps until each thread that waited had the lock, also
+    /// when one of them keeps it for a while.
+    #[test]
+    fn the_reader_sleeps_until_each_waiting_thread_had_the_lock() {
+        let turns = Arc::new(Turns::new(Vec::new()));
+        let part = turns.lock_part();
+        let others: Vec<_> = ["first", "second"]
+            .into_iter()
+            .map(|name| {
+                let turns = Arc::clone(&turns);
+                std::thread::spawn(move || {
+                    let mut value = turns.lock();
+                    std::thread::sleep(Duration::from_millis(20));
+                    value.push(name);
+                })
+            })
+            .collect();
+        while turns.waiting.load(Ordering::Acquire) < 2 {
+            std::thread::yield_now();
+        }
+        drop(part);
+        turns.lock_part().push("next part");
+        for other in others {
+            other.join().unwrap();
+        }
+        let value = turns.lock();
+        assert_eq!(value.len(), 3);
+        assert_eq!(value[2], "next part");
     }
 }

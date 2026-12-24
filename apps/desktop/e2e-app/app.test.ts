@@ -93,8 +93,11 @@ const pathKey =
  * test runs. On Linux, the apps get it from the driver; on Windows, from the
  * test.
  */
+/** The pipe size of the pseudo console of the engine, for an experiment. */
+const pipeFile = join(base, 'pipe-size')
 const environment = () => ({
   ...runEnvironment(base),
+  VVORKFLOW_PIPE_FILE: pipeFile,
   ...(shapes && { [pathKey]: `${shapes};${process.env[pathKey]}` }),
 })
 
@@ -1125,6 +1128,12 @@ for (let repeat = 1; repeat <= 8; repeat++)
     { skip: !app, timeout },
     async () => {
       const folder = project(`flood-${repeat}`)
+      // Repeats 3, 4, 7 and 8 use a pipe of 1 MiB, the others the default.
+      const pipe = (repeat - 1) % 4 >= 2 ? 1 << 20 : 0
+      writeFileSync(pipeFile, String(pipe))
+      console.log(
+        `# flood ${repeat}: pipe ${pipe}, ${repeat % 2 === 0 ? 'busy' : 'idle'}`,
+      )
       const started = Date.now()
       const mark = (what: string) =>
         console.log(`# flood ${repeat}: ${what} at ${Date.now() - started} ms`)
