@@ -50,6 +50,7 @@ test(
       )
     let browser: Browser | undefined
     let port: string | undefined
+    let origin: { screenX: number; screenY: number }
     async function detach() {
       await browser?.close()
       browser = undefined
@@ -69,11 +70,40 @@ test(
         'debug WebView',
       )
       port = adb('forward', 'tcp:0', 'localabstract:' + socket)
-      browser = await chromium.connectOverCDP('http://127.0.0.1:' + port, {
+      // The socket can appear before the WebView has a page, or while its
+      // URL is still empty. Attach once DevTools lists the app document.
+      const endpoint = 'http://127.0.0.1:' + port
+      origin = await until(async () => {
+        const response = await fetch(endpoint + '/json/list', {
+          signal: AbortSignal.timeout(2000),
+        })
+        const targets = (await response.json()) as {
+          type: string
+          url: string
+          webSocketDebuggerUrl?: string
+          description: string
+        }[]
+        const target = targets.find(
+          (item) =>
+            item.type === 'page' &&
+            item.webSocketDebuggerUrl &&
+            /^https?:\/\/tauri\.localhost\//.test(item.url),
+        )
+        if (!target) return
+        const view = JSON.parse(target.description)
+        if (
+          view.visible &&
+          Number.isFinite(view.screenX) &&
+          Number.isFinite(view.screenY)
+        )
+          return { screenX: view.screenX, screenY: view.screenY }
+      }, 'visible app page in the debug WebView')
+      browser = await chromium.connectOverCDP(endpoint, {
         timeout: 10_000,
       })
       const context = browser.contexts()[0]
-      const page = context.pages()[0] ?? (await context.waitForEvent('page'))
+      const page = context.pages()[0]
+      assert.ok(page, 'DevTools attached to the app page')
       page.setDefaultTimeout(10_000)
       return page
     }
@@ -197,14 +227,16 @@ test(
     const proof = join(pc.project, 'terminal-proof')
     async function command(line: string, expected: string) {
       // A script can focus the textarea even when a finger cannot open the
-      // keyboard. Tap the middle of the terminal in device pixels.
-      const screen = page.locator('.xterm-screen')
-      await expect(screen).toBeVisible()
-      const box = await screen.boundingBox()
+      // keyboard. The restored PTY grid can be wider than the phone until
+      // the PC answers the resize. Tap the center of the visible host.
+      await expect(button('Enter')).toBeEnabled()
+      await expect(page.locator('.xterm-screen')).toBeVisible()
+      const box = await page.locator('[data-terminal]').boundingBox()
       assert.ok(box)
       const scale = await page.evaluate<number>('devicePixelRatio')
-      const x = Math.round((box.x + box.width / 2) * scale)
-      const y = Math.round((box.y + box.height / 2) * scale)
+      // adb uses device pixels from the display origin, including system bars.
+      const x = origin.screenX + Math.round((box.x + box.width / 2) * scale)
+      const y = origin.screenY + Math.round((box.y + box.height / 2) * scale)
       adb('shell', 'input', 'tap', String(x), String(y))
       await expect(page.locator('.xterm-helper-textarea')).toBeFocused()
       await until(
