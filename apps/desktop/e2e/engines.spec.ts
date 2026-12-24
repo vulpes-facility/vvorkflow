@@ -648,7 +648,9 @@ test('Engine settings hides, shows and shares the workspaces of this computer', 
   ])
 })
 
-test('a list of hidden workspaces that cannot be read resets after a question', async ({
+// The problem and its action are in the status bar, so the rows never move
+// (docs/conventions/design.md, "Shell", item 8).
+test('a list of hidden workspaces that cannot be read resets from the status bar after a question', async ({
   page,
 }) => {
   await openEngines(
@@ -656,18 +658,24 @@ test('a list of hidden workspaces that cannot be read resets after a question', 
     story.replace('--engines', '--engines-sharing-problem'),
   )
   const shared = page.getByRole('region', { name: 'Shared workspaces' })
-  await expect(shared.getByRole('alert')).toContainText('cannot be read')
+  const notice = page.locator('[data-slot="status-notice"]')
+  await expect(notice.getByRole('alert')).toContainText('cannot be read')
+  await expect(shared.getByRole('alert')).toHaveCount(0)
   await expect(
     shared.getByRole('button', { name: 'Show notes' }),
   ).toBeDisabled()
-  await shared.getByRole('button', { name: 'Reset list' }).click()
+  const before = await shared.getByRole('listitem').first().boundingBox()
+  await notice.getByRole('button', { name: 'Reset list' }).click()
   const question = page.getByRole('dialog', {
     name: 'Reset the list of hidden workspaces',
   })
   await question.getByRole('button', { name: 'Reset list' }).click()
   await expect(question).toHaveCount(0)
-  await expect(shared.getByRole('alert')).toHaveCount(0)
-  await expect(
-    shared.getByRole('button', { name: 'Hide vvorkflow' }),
-  ).toBeEnabled()
+  await expect(notice.getByRole('alert')).toHaveText('')
+  const hide = shared.getByRole('button', { name: 'Hide vvorkflow' })
+  await expect(hide).toBeEnabled()
+  await expect(hide).toBeFocused()
+  expect(await shared.getByRole('listitem').first().boundingBox()).toEqual(
+    before,
+  )
 })

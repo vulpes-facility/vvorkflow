@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Folder, Layers } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 import type {
   LocalSharing,
   ShareStatus,
@@ -10,6 +10,7 @@ import type {
 import { errorText } from '@/shared/lib'
 import { Button, DialogDescription } from '@/shared/ui'
 import { displayPath } from '../../model/display-path'
+import { PanelNoticesContext, type Notice } from '../../model/notices'
 import { EngineDialog } from './engine-dialog'
 
 const key = ['local-sharing']
@@ -29,13 +30,18 @@ const statuses: Record<
  * of each one (docs/architecture/peers.md, "Shared workspaces"): Shared,
  * Hidden or Not shared, with the action that changes it. A list of hidden
  * workspaces that cannot be read hides each one, until the owner resets it.
+ * The problems go to the status bar while the Settings tab `panel` is the
+ * active one, so the rows never move (`docs/conventions/design.md`,
+ * "Shell", item 8).
  */
 export function SharingSettings({
   sharing,
   disabled,
+  panel,
 }: {
   sharing: LocalSharing
   disabled: boolean
+  panel: string
 }) {
   const cache = useQueryClient()
   const state = useQuery({
@@ -54,7 +60,46 @@ export function SharingSettings({
   const [busy, setBusy] = useState<string>()
   const [problem, setProblem] = useState<string>()
   const [resetting, setResetting] = useState(false)
-  const resetButton = useRef<HTMLButtonElement>(null)
+  const list = useRef<HTMLUListElement>(null)
+  // The Reset list action of the status bar, which has the focus again when
+  // the owner keeps the list.
+  const opener = useRef<HTMLElement | null>(null)
+  const notices = useContext(PanelNoticesContext)
+  const readProblem = state.error ? errorText(state.error) : undefined
+  const listProblem = state.data?.problem ?? undefined
+  const { refetch } = state
+  useEffect(() => {
+    const found: Notice[] = []
+    if (problem)
+      found.push({
+        message: problem,
+        level: 'action',
+        dismiss: () => setProblem(undefined),
+      })
+    if (listProblem)
+      found.push({
+        message: listProblem,
+        level: 'state',
+        action: {
+          label: 'Reset list',
+          run: () => {
+            opener.current =
+              document.activeElement instanceof HTMLElement
+                ? document.activeElement
+                : null
+            setResetting(true)
+          },
+        },
+      })
+    if (readProblem)
+      found.push({
+        message: readProblem,
+        level: 'state',
+        retry: () => void refetch(),
+      })
+    notices.set(panel, found)
+  }, [notices, panel, problem, listProblem, readProblem, refetch])
+  useEffect(() => () => notices.set(panel, []), [notices, panel])
   async function change(action: SharingAction, id: string) {
     setBusy(id)
     setProblem(undefined)
@@ -76,35 +121,10 @@ export function SharingSettings({
         except the ones that you hide.
       </p>
       {state.isLoading && <p role="status">Reading shared workspaces…</p>}
-      {state.error && (
-        <p role="alert" className="text-xs wrap-anywhere text-destructive">
-          {errorText(state.error)}
-        </p>
-      )}
-      {data?.problem && (
-        <div className="grid justify-items-start gap-2">
-          <p role="alert" className="text-xs wrap-anywhere text-destructive">
-            {data.problem}
-          </p>
-          <Button
-            ref={resetButton}
-            size="sm"
-            variant="outline"
-            disabled={blocked}
-            onClick={() => setResetting(true)}
-          >
-            Reset list
-          </Button>
-        </div>
-      )}
-      {problem && (
-        <p role="alert" className="text-xs wrap-anywhere text-destructive">
-          {problem}
-        </p>
-      )}
       {data &&
         (data.workspaces.length ? (
           <ul
+            ref={list}
             aria-label="Recent workspaces of this computer"
             className="grid min-w-0 divide-y divide-hairline"
           >
@@ -174,7 +194,15 @@ export function SharingSettings({
           cache.setQueryData<SharingState>(key, next)
         }}
         onClose={() => setResetting(false)}
-        finalFocus={() => resetButton.current}
+        // After a reset, the action of the status bar goes with the problem:
+        // the first action of the list has the focus.
+        finalFocus={() =>
+          opener.current?.isConnected
+            ? opener.current
+            : (list.current?.querySelector<HTMLElement>(
+                'button:not(:disabled)',
+              ) ?? null)
+        }
       >
         <DialogDescription>
           The new list is empty, so each workspace that you hid before is

@@ -53,9 +53,12 @@ function mailStatus(mail: AccessState['mail'], address: string) {
 export function EngineSettings({
   version,
   source,
+  panel,
 }: {
   version?: string
   source: EngineSource
+  /** The Settings tab, whose notices the status bar shows. */
+  panel: string
 }) {
   const list = useQuery({ queryKey: ['engines'], queryFn: source.list })
   const { access } = source
@@ -307,7 +310,11 @@ export function EngineSettings({
       )}
       {!receiving && source.sharing && (
         <div className="border-b border-hairline pb-3">
-          <SharingSettings sharing={source.sharing} disabled={busy} />
+          <SharingSettings
+            sharing={source.sharing}
+            disabled={busy}
+            panel={panel}
+          />
         </div>
       )}
       {!receiving && current && !enabled && (

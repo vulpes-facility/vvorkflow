@@ -84,13 +84,12 @@ export function useEngineWorkspaces(
     placeholderData: includeSaved ? (windows) => windows : undefined,
     gcTime: includeSaved ? 0 : undefined,
   })
-  const refresh = useCallback(
-    () =>
-      void queryClient.invalidateQueries({
-        queryKey: sectionsKey,
-      }),
-    [queryClient],
-  )
+  // What the other devices see follows the recent workspaces of the local
+  // engine, so a change of the list reads it again too.
+  const refresh = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: sectionsKey })
+    void queryClient.invalidateQueries({ queryKey: sharingKey })
+  }, [queryClient])
   useEffect(
     () => (tauri ? onWorkspaceClaims(refresh) : undefined),
     [tauri, refresh],

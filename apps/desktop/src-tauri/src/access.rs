@@ -124,13 +124,15 @@ pub async fn local_sharing(
         }))
         .await
         .map_err(|e| e.message)?;
-    let state = access::sharing(&Endpoint::of_user()?, action).await?;
+    let state = access::sharing(&Endpoint::of_user()?, action).await;
+    // A change can be saved and still fail its answer, as when a connection
+    // of another device has not ended yet: each window reads the list again.
     if !reading {
         for label in app.windows().keys() {
             let _ = app.emit_to(label.as_str(), "sharing-changed", ());
         }
     }
-    Ok(state)
+    state
 }
 
 #[derive(Deserialize)]
