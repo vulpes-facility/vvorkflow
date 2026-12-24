@@ -390,17 +390,27 @@ async fn refresh_sharing(engine: &Arc<Engine>) {
     let _ = tokio::task::spawn_blocking(move || engine.refresh_sharing()).await;
 }
 
+/// A child between fork and exec can hold a copy of the descriptor.
+/// Unlock when the host stops, even if that copy is still open.
+struct EndpointLock(std::fs::File);
+
+impl Drop for EndpointLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 /// Takes the lock of the endpoint, as [`Endpoint::lock`] does. A reader
 /// that probes the lock ([`Endpoint::is_running`]) holds it for a moment, so
 /// a busy lock gets a few short waits before the engine gives up.
-async fn take_lock(endpoint: &Endpoint) -> Result<std::fs::File, String> {
+async fn take_lock(endpoint: &Endpoint) -> Result<EndpointLock, String> {
     for _ in 0..4 {
         if let Some(lock) = endpoint.try_take()? {
-            return Ok(lock);
+            return Ok(EndpointLock(lock));
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    endpoint.lock()
+    endpoint.lock().map(EndpointLock)
 }
 
 /// Read the latest saved choice only on transition to idle. A new
@@ -646,9 +656,23 @@ fn workspace_cli(endpoint: &Endpoint) -> std::io::Result<Option<tempfile::TempDi
 
 #[cfg(all(test, unix))]
 mod tests {
-    use super::publish_mail_cli;
+    use super::{Endpoint, publish_mail_cli, take_lock};
     use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
+
+    #[tokio::test]
+    async fn an_inherited_descriptor_does_not_keep_the_endpoint_locked() {
+        let base = tempfile::tempdir().unwrap();
+        let endpoint = Endpoint::in_folder(base.path().canonicalize().unwrap().join("run"));
+        endpoint.prepare().unwrap();
+        let lock = take_lock(&endpoint).await.unwrap();
+        let inherited = lock.0.try_clone().unwrap();
+        assert!(endpoint.is_running().unwrap());
+        drop(lock);
+        assert!(!endpoint.is_running().unwrap());
+        let _next = endpoint.lock().unwrap();
+        drop(inherited);
+    }
 
     fn mode(path: &Path) -> u32 {
         std::fs::symlink_metadata(path)
