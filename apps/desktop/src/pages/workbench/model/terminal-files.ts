@@ -222,10 +222,8 @@ export function linkMenu(
   const openWith = openWithItem(host.platform, target, host.apps, (action) =>
     external(target, action),
   )
-  // A copy has no file manager. Only the chooser of Windows needs no list of
-  // the apps of a file before the copy is there.
-  if (host.remote)
-    return host.platform === 'windows' ? [open, openWith] : [open]
+  // Only a local file can be revealed in the file manager.
+  if (host.remote) return [open, openWith]
   return [open, openWith, reveal]
 }
 

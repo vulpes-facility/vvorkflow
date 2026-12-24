@@ -221,6 +221,7 @@ The engine resolves symbolic links through the handle of the worktree and checks
 It refuses remote requests, paths outside the worktree, and paths in the git data.\
 The operating system takes a path, so the time between the check and the operation has the same limit as a move to the trash ([Engine rules](../conventions/engine.md), rule 8).
 
+Status: done (M10), with **Open with…** on Windows, macOS and Linux.\
 The `external_entry_apps` command lists the apps on macOS and checks the portal on Linux.\
 The `open_external_entry` command in `apps/desktop/src-tauri/src/external_entry.rs` calls the system opener.\
 The web UI has no direct permission to start an external app.
@@ -229,6 +230,8 @@ The web UI has no direct permission to start an external app.
 
 A file of an engine on another computer opens in an app of this computer only as a copy that the app core makes and checks: on the desktop from the menu of a terminal link ([Links](terminals.md#links), rule 16), and on Android from its sheet.\
 The Explorer keeps its actions for local worktrees, and the file manager never shows a copy.\
+On macOS, the app gets a checked copy when the user opens the **Open with** submenu and checks the file again at launch, also after **Other…** returns.\
+On Linux, the menu checks the portal before a download and sends a read-only descriptor for the checked copy only when the user selects **Open with…**.\
 The desktop and Android share the classifier, the names, the cache and the checks of each launch; only the mark of origin (rule 4) and the openers are of each system.
 
 1. The app core MUST read a copy only through the engine, by the parts of `file.readCopyRange`, for an entry of an open worktree or the loose file of a token ([Terminal paths](protocol.md#terminal-paths)).\

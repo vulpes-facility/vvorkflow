@@ -348,6 +348,36 @@ describe('the menu of a file link', () => {
     expect(linkMenu('file', { token: 't' }, { platform: 'linux' })).toEqual([])
   })
 
+  it('offers the Mac and Linux chooser for the checked remote target only', async () => {
+    for (const platform of ['macos', 'linux'] as const) {
+      const target = { token: 'remote-token' }
+      const apps = vi
+        .fn()
+        .mockResolvedValue(
+          platform === 'macos' ? [{ name: 'Notes', app: 'notes' }] : [],
+        )
+      const items = linkMenu('file', target, {
+        platform,
+        apps,
+        external,
+        remote: true,
+      })
+      expect(items.map((item) => item.label)).toEqual([
+        'Open in default app',
+        platform === 'macos' ? 'Open with' : 'Open with…',
+      ])
+      expect(apps).not.toHaveBeenCalled()
+      const choices = await items[1].chooser?.load()
+      expect(apps).toHaveBeenCalledWith(target)
+      if (platform === 'macos') choices?.[0].run()
+      else items[1].run?.()
+      expect(external).toHaveBeenLastCalledWith(
+        target,
+        platform === 'macos' ? { openWithApp: { app: 'notes' } } : 'openWith',
+      )
+    }
+  })
+
   it('asks the app core whether a link of another computer is a program', async () => {
     // The app core reads the name and the first bytes of the file.
     const classify = vi.fn((target: ExternalTarget) =>

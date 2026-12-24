@@ -1470,7 +1470,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
             setRevealed({ worktree, path, at: Date.now() })
           },
           refuse: setActionError,
-          apps: local ? props.externalEntryApps : undefined,
+          apps: props.externalEntryApps,
           // A link of another computer opens a checked copy of its file.
           external:
             props.onOpenExternalEntry &&

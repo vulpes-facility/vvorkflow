@@ -68,18 +68,34 @@ pub(crate) async fn open_external_entry(
     entry: Target,
     action: Action,
 ) -> Result<(), EngineError> {
-    let (router, current) = views.route(window.label())?;
-    let resolved = if router.is_local() {
-        resolve(&window, &views, entry).await?
-    } else {
-        let wanted = Wanted {
-            device: current.ok_or_else(|| failed("The window has no engine.".to_owned()))?,
-            workspace: views.workspace(window.label()).unwrap_or_default(),
-            source: copy_source(entry),
+    let (router, device) = views.route(window.label())?;
+    let workspace = views.workspace(window.label());
+    // The user may leave Other… open through a revocation or file change.
+    // Resolve the file for launch only after the panel returns.
+    #[cfg(target_os = "macos")]
+    let chosen = if matches!(action, Action::OpenWith) {
+        let Some(bundle) = macos::pick(&window).await.map_err(failed)? else {
+            return Ok(());
         };
-        remote_copy(&copies, &router, &wanted, &action).await?
+        Some(bundle)
+    } else {
+        None
     };
-    let opener = SystemOpener { window };
+
+    let resolved = resolve(&router, device, workspace.clone(), &copies, entry, &action).await?;
+    if !std::sync::Arc::ptr_eq(&router, &views.router(window.label())?)
+        || workspace != views.workspace(window.label())
+    {
+        return Err(failed(
+            "The workspace changed before the file opened.".into(),
+        ));
+    }
+    let opener = SystemOpener {
+        #[cfg(not(target_os = "macos"))]
+        window,
+        #[cfg(target_os = "macos")]
+        chosen,
+    };
     tauri::async_runtime::spawn_blocking(move || open(&opener, resolved, action))
         .await
         .map_err(|err| failed(err.to_string()))?
@@ -113,17 +129,20 @@ async fn remote_copy(
 }
 
 async fn resolve(
-    window: &tauri::Window,
-    views: &Workbenches,
+    router: &vvorkflow_server::EngineRouter,
+    device: Option<String>,
+    workspace: Option<String>,
+    copies: &RemoteCopies,
     entry: Target,
+    action: &Action,
 ) -> Result<ResolvedEntry, EngineError> {
-    let router = views.router(window.label())?;
-    // Never interpret an answer from another computer as a local path.
     if !router.is_local() {
-        return Err(EngineError {
-            code: ErrorCode::PermissionDenied,
-            message: "Only local files and folders can open on this computer.".to_owned(),
-        });
+        let wanted = Wanted {
+            device: device.ok_or_else(|| failed("The window has no engine.".to_owned()))?,
+            workspace: workspace.unwrap_or_default(),
+            source: copy_source(entry),
+        };
+        return remote_copy(copies, router, &wanted, action).await;
     }
     let request = match entry {
         Target::Entry(entry) => Request::ResolveEntry(entry),
@@ -142,28 +161,41 @@ async fn resolve(
 pub(crate) async fn external_entry_apps(
     window: tauri::Window,
     views: State<'_, Workbenches>,
+    copies: State<'_, RemoteCopies>,
     entry: Target,
 ) -> Result<Vec<App>, EngineError> {
-    let resolved = resolve(&window, &views, entry).await?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let path = validate(&resolved, true)?;
-        apps(path).map_err(failed)
-    })
-    .await
-    .map_err(|err| failed(err.to_string()))?
+    let (router, device) = views.route(window.label())?;
+    // Linux needs only the portal version until the user selects Open with.
+    // NSWorkspace requires a local file, so the submenu obtains a checked copy.
+    let resolved = if router.is_local() || cfg!(target_os = "macos") {
+        Some(
+            resolve(
+                &router,
+                device,
+                views.workspace(window.label()),
+                &copies,
+                entry,
+                &Action::OpenWith,
+            )
+            .await?,
+        )
+    } else {
+        None
+    };
+    let opener = SystemOpener {
+        #[cfg(not(target_os = "macos"))]
+        window,
+        #[cfg(target_os = "macos")]
+        chosen: None,
+    };
+    tauri::async_runtime::spawn_blocking(move || list_apps(&opener, resolved.as_ref()))
+        .await
+        .map_err(|err| failed(err.to_string()))?
 }
 
-fn apps(_path: &Path) -> Result<Vec<App>, String> {
-    #[cfg(target_os = "macos")]
-    {
-        macos::apps(_path)
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        #[cfg(target_os = "linux")]
-        linux::available()?;
-        Ok(Vec::new())
-    }
+fn list_apps(opener: &impl Opener, entry: Option<&ResolvedEntry>) -> Result<Vec<App>, EngineError> {
+    let path = entry.map(|entry| validate(entry, true)).transpose()?;
+    opener.apps(path).map_err(failed)
 }
 
 /// The class of a file of the remote engine of the window, by its name, its
@@ -192,16 +224,33 @@ fn copy_source(entry: Target) -> CopySource {
 
 /// The apps of the system that open a file or show it.
 trait Opener {
+    fn apps(&self, path: Option<&Path>) -> Result<Vec<App>, String>;
     fn open(&self, path: &Path) -> Result<(), String>;
     fn open_with(&self, path: &Path, app: Option<&str>) -> Result<(), String>;
     fn reveal(&self, path: &Path) -> Result<(), String>;
 }
 
 struct SystemOpener {
+    #[cfg(not(target_os = "macos"))]
     window: tauri::Window,
+    #[cfg(target_os = "macos")]
+    chosen: Option<std::path::PathBuf>,
 }
 
 impl Opener for SystemOpener {
+    fn apps(&self, _path: Option<&Path>) -> Result<Vec<App>, String> {
+        #[cfg(target_os = "macos")]
+        {
+            macos::apps(_path.ok_or("Missing checked file.")?)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            #[cfg(target_os = "linux")]
+            linux::available()?;
+            Ok(Vec::new())
+        }
+    }
+
     fn open(&self, path: &Path) -> Result<(), String> {
         open_path(path, None::<&str>).map_err(|err| err.to_string())
     }
@@ -209,7 +258,7 @@ impl Opener for SystemOpener {
     fn open_with(&self, path: &Path, app: Option<&str>) -> Result<(), String> {
         #[cfg(target_os = "macos")]
         {
-            macos::open_with(&self.window, path, app)
+            macos::open_with(path, app, self.chosen.as_deref())
         }
         #[cfg(not(target_os = "macos"))]
         {
@@ -323,6 +372,13 @@ mod tests {
     struct Calls(RefCell<Vec<&'static str>>);
 
     impl Opener for Calls {
+        fn apps(&self, path: Option<&Path>) -> Result<Vec<App>, String> {
+            self.0
+                .borrow_mut()
+                .push(if path.is_some() { "list" } else { "portal" });
+            Ok(Vec::new())
+        }
+
         fn open(&self, _path: &Path) -> Result<(), String> {
             self.0.borrow_mut().push("open");
             Ok(())
@@ -341,6 +397,30 @@ mod tests {
 
     fn entry(path: String, kind: EntryKind) -> ResolvedEntry {
         ResolvedEntry { path, kind }
+    }
+
+    #[test]
+    fn handlers_only_receive_checked_files_or_a_portal_probe() {
+        let calls = Calls::default();
+        let folder = std::env::temp_dir();
+        assert!(
+            list_apps(
+                &calls,
+                Some(&entry(folder.display().to_string(), EntryKind::Folder))
+            )
+            .is_err()
+        );
+        assert!(list_apps(&calls, Some(&entry("notes.txt".into(), EntryKind::File))).is_err());
+        list_apps(
+            &calls,
+            Some(&entry(
+                folder.join("notes.txt").display().to_string(),
+                EntryKind::File,
+            )),
+        )
+        .unwrap();
+        list_apps(&calls, None).unwrap();
+        assert_eq!(*calls.0.borrow(), ["list", "portal"]);
     }
 
     #[test]
