@@ -1406,6 +1406,23 @@ export const protocol = z.object({
     ),
   open_workspace: z
     .object({
+      approve: z
+        .union([
+          z
+            .boolean()
+            .describe(
+              'The user asked for this open, so the owner shares the workspace and\nthe projects that it shows now with the devices that reach this\nengine (`docs/architecture/peers.md`, "Shared workspaces"). The app\nsets it for each open that the user asks for, never for the restore\nof the last workspace. The engine takes it only from a client on its\nown computer, and ignores it from a remote client. Earlier clients\nomit it.',
+            ),
+          z
+            .null()
+            .describe(
+              'The user asked for this open, so the owner shares the workspace and\nthe projects that it shows now with the devices that reach this\nengine (`docs/architecture/peers.md`, "Shared workspaces"). The app\nsets it for each open that the user asks for, never for the restore\nof the last workspace. The engine takes it only from a client on its\nown computer, and ignores it from a remote client. Earlier clients\nomit it.',
+            ),
+        ])
+        .describe(
+          'The user asked for this open, so the owner shares the workspace and\nthe projects that it shows now with the devices that reach this\nengine (`docs/architecture/peers.md`, "Shared workspaces"). The app\nsets it for each open that the user asks for, never for the restore\nof the last workspace. The engine takes it only from a client on its\nown computer, and ignores it from a remote client. Earlier clients\nomit it.',
+        )
+        .optional(),
       path: z
         .string()
         .describe(
@@ -2731,6 +2748,23 @@ export const protocol = z.object({
             method: z.literal('workspace.open'),
             params: z
               .object({
+                approve: z
+                  .union([
+                    z
+                      .boolean()
+                      .describe(
+                        'The user asked for this open, so the owner shares the workspace and\nthe projects that it shows now with the devices that reach this\nengine (`docs/architecture/peers.md`, "Shared workspaces"). The app\nsets it for each open that the user asks for, never for the restore\nof the last workspace. The engine takes it only from a client on its\nown computer, and ignores it from a remote client. Earlier clients\nomit it.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'The user asked for this open, so the owner shares the workspace and\nthe projects that it shows now with the devices that reach this\nengine (`docs/architecture/peers.md`, "Shared workspaces"). The app\nsets it for each open that the user asks for, never for the restore\nof the last workspace. The engine takes it only from a client on its\nown computer, and ignores it from a remote client. Earlier clients\nomit it.',
+                      ),
+                  ])
+                  .describe(
+                    'The user asked for this open, so the owner shares the workspace and\nthe projects that it shows now with the devices that reach this\nengine (`docs/architecture/peers.md`, "Shared workspaces"). The app\nsets it for each open that the user asks for, never for the restore\nof the last workspace. The engine takes it only from a client on its\nown computer, and ignores it from a remote client. Earlier clients\nomit it.',
+                  )
+                  .optional(),
                 path: z
                   .string()
                   .describe(
