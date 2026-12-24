@@ -260,4 +260,4 @@ The desktop and Android share the classifier, the names, the cache and the check
 
 Status: done on Windows, macOS and Linux, with the copies in `apps/desktop/src-tauri/src/remote_copies/`, which Android also compiles, and the quarantine of macOS in `remote_copies/provenance/macos.rs`.\
 The media type of a copy comes from a table of extensions, for the intent of Android.\
-The sheet of Android comes later.
+The [Android confirmation sheet](android.md#workspaces-and-files) shows the refusal before a download and sends a checked copy to the viewer with a temporary read grant.
