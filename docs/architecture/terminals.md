@@ -258,7 +258,10 @@ It has no rule for one program, such as Claude Code or Codex.
     The menu of a link to a folder has only the action of the file manager, because the default app of a folder is the file manager.\
     They are the actions of the Explorer menu, through the same command of the app core ([External apps and file managers](files.md#external-apps-and-file-managers)), and they open each type of file, as the system does.\
     A file outside the open worktrees opens by the token of its `loose` answer.\
-    For an engine on another computer, the menu has one item that is off and tells that the file or the folder is on another computer, because its path names nothing on this computer.
+    For an engine on another computer, a path names nothing on this computer, so:
+    - a link to a file has **Open in default app** and **Open with…**, which open a checked copy of the file ([Copies of remote files](files.md#copies-of-remote-files)), and no action of the file manager;
+    - a link to a program has one item that is off: "Programs from another computer do not open here"; the app core tells the class by the name of the file, and a class that the menu cannot get counts as a program;
+    - a link to a folder has one item that is off and tells that the folder is on another computer.
 
 ### Keyboard focus and the IME
 
