@@ -100,6 +100,10 @@ export const methods = {
   'file.write': { params: types.write_file, result: types.file_version },
   'git.show': { params: types.show_file, result: types.file_text },
   'file.readRange': { params: types.read_range, result: types.file_range },
+  'file.readCopyRange': {
+    params: types.read_copy_range,
+    result: types.copy_range,
+  },
   'directory.create': { params: types.create_directory, result: types.done },
   'entry.copy': { params: types.rename_entry, result: types.done },
   'entry.rename': { params: types.rename_entry, result: types.done },
