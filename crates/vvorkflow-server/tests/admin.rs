@@ -1,0 +1,176 @@
+//! A managed engine with its own home, runtime and device files. Never use
+//! the OS credential store of a developer.
+#![cfg(unix)]
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::process::{Child, Command, Output, Stdio};
+use std::time::{Duration, Instant};
+
+const SERVER: &str = env!("CARGO_BIN_EXE_vvorkflow-server");
+
+fn cli(home: &Path) -> Command {
+    let mut command = Command::new(SERVER);
+    command
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", home)
+        .env("XDG_RUNTIME_DIR", home)
+        .env("VVORKFLOW_ROOT", home.join("projects"))
+        .stdin(Stdio::null());
+    command
+}
+
+fn success(output: Output) -> String {
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+
+struct Server(Child);
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[test]
+fn a_server_command_never_runs_through_the_agent_name_or_confirms_from_a_pipe() {
+    let folder = tempfile::Builder::new()
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir_in("/tmp")
+        .unwrap();
+    let home = folder.path();
+    let vv = home.join("vv");
+    std::os::unix::fs::symlink(SERVER, &vv).unwrap();
+    for group in ["device", "remote", "devices", "pair"] {
+        let output = Command::new(&vv)
+            .env_clear()
+            .env("HOME", home)
+            .arg(group)
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("Unknown command"));
+    }
+    for args in [
+        &["pair", "allow", "--grant", "files.read"][..],
+        &[
+            "pair",
+            "connect",
+            "pc",
+            "wss://127.0.0.1:7879",
+            "--grant",
+            "none",
+        ],
+        &["remote", "on"],
+    ] {
+        let output = cli(home).args(args).output().unwrap();
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("interactive terminal"));
+    }
+    assert_eq!(std::fs::read_dir(home).unwrap().count(), 1);
+}
+
+#[test]
+fn only_the_right_profile_can_change_the_listener_and_its_trust_survives() {
+    let folder = tempfile::Builder::new()
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir_in("/tmp")
+        .unwrap();
+    let home = folder.path();
+    let config = home.join(if cfg!(target_os = "macos") {
+        "Library/Application Support"
+    } else {
+        ".config"
+    });
+    let settings = config.join("io.github.vulpes-facility.vvorkflow/settings.json");
+    let trust = config
+        .join(vvorkflow_server::PROFILE_DIR)
+        .join("direct/trusted.json");
+    let other = home.join("other");
+    std::fs::create_dir(home.join("projects")).unwrap();
+    std::fs::create_dir(&other).unwrap();
+    let run = |args: &[&str]| cli(home).args(args).output().unwrap();
+    assert!(!run(&["remote", "status"]).status.success());
+    let _server = Server(
+        cli(home)
+            .arg("--app-settings")
+            .arg(&settings)
+            .spawn()
+            .unwrap(),
+    );
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        let status = run(&["remote", "status"]);
+        if status.status.success() {
+            let status = success(status);
+            assert!(status.contains(vvorkflow_server::ENGINE_VERSION));
+            assert!(status.contains(&format!(
+                "Protocol: {}",
+                vvorkflow_protocol::PROTOCOL_VERSION
+            )));
+            assert!(status.contains("Remote connections: off"));
+            break;
+        }
+        assert!(Instant::now() < until, "{status:?}");
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    // The calling binary can have another release. It must find this
+    // primary by its profile even though its own endpoint is absent.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let local = vvorkflow_server::Endpoint::in_folder(home.join(vvorkflow_server::PROFILE_DIR));
+    let earlier = local.of_version("0.0.1");
+    let root = vvorkflow_engine::RealPath::resolve(home.join("projects")).unwrap();
+    let probe = |settings: &Path| {
+        runtime.block_on(vvorkflow_server::access::managed(&earlier, &root, settings))
+    };
+    assert_eq!(probe(&settings).unwrap().0.name(), local.name());
+    assert!(probe(&other.join("settings.json")).is_err());
+    let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = socket.local_addr().unwrap().to_string();
+    let on = ["remote", "on", "--address", &address];
+    assert!(!run(&on).status.success());
+    drop(socket);
+    for (key, value) in [
+        ("VVORKFLOW_ROOT", other.as_path()),
+        ("VVORKFLOW_DIRECT_ADDR", Path::new("127.0.0.1:7879")),
+    ] {
+        assert!(
+            !cli(home)
+                .env(key, value)
+                .args(on)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    }
+    assert!(!trust.exists());
+    assert!(success(run(&on)).contains(&address));
+    assert_eq!(std::fs::read_to_string(&trust).unwrap().trim(), "[]");
+    success(run(&["remote", "off"]));
+    let peer = vvorkflow_server::Device::generate().unwrap();
+    let id = peer.fingerprint().unwrap();
+    let entries = serde_json::json!([{"certificate":peer.certificate(),"name":"box\nterminal","permissions":["files.read"],"address":"127.0.0.1:7879"}]);
+    std::fs::write(&trust, entries.to_string()).unwrap();
+    success(run(&on));
+    let devices = success(run(&["devices", "list"]));
+    assert_eq!(devices.lines().count(), 1);
+    assert!(devices.contains(&id));
+    assert!(devices.contains("files.read"));
+    success(run(&["devices", "grant", &id, "terminal"]));
+    let devices = success(run(&["devices", "list"]));
+    assert!(devices.contains(r#""terminal""#));
+    assert!(!devices.contains("files.read"));
+    success(run(&["devices", "forget", &id]));
+    assert!(success(run(&["devices", "list"])).is_empty());
+    success(run(&["remote", "off"]));
+}

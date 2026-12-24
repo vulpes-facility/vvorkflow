@@ -7,7 +7,7 @@ pub use vvorkflow_protocol::Permission;
 pub struct Permissions(pub std::collections::BTreeSet<Permission>);
 
 impl Permissions {
-    pub(super) fn check_client(&self) -> Result<(), String> {
+    pub fn check_client(&self) -> Result<(), String> {
         if !self.0.contains(&Permission::Read)
             || self.0.contains(&Permission::Mail)
             || self.0.contains(&Permission::Admin)
