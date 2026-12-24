@@ -1,16 +1,19 @@
 //! The loose files of one connection (`docs/architecture/terminals.md`,
-//! "Links"): each file outside the open worktrees that `entry.locate` found,
-//! by an opaque token that only this connection holds. A token reaches that
-//! one file, never its folder. It ends after [`LOOSE_TIME`], when the file
-//! changes, and with the connection, which a change of the grants of the
-//! device and a contraction of what the engine shares also end.
+//! "Links"): each file outside the worktrees of the client that
+//! `entry.locate` found, by an opaque token that only this connection holds.
+//! A token reaches that one file, never its folder. It holds only under the
+//! admission of the connection that it was issued under (`sharing.rs` of the
+//! engine), for [`LOOSE_TIME`], while the file is the same, and until the
+//! connection ends, which a change of the grants of the device and a
+//! contraction of what the engine shares also do. A token that no longer
+//! holds goes at its next use.
 
 use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use vvorkflow_engine::Engine;
 use vvorkflow_engine::locate::{Location, LooseFile};
+use vvorkflow_engine::{Admission, Engine};
 use vvorkflow_protocol::{Located, Location as Place};
 
 /// The time of a token.
@@ -19,29 +22,52 @@ pub(crate) const LOOSE_TIME: Duration = Duration::from_secs(10 * 60);
 /// The tokens of one connection at most: a new one ends the oldest.
 pub(crate) const LOOSE_LIMIT: usize = 64;
 
+/// What a token is bound to: the admission of its connection, and the
+/// worktrees that the client knew, which its file stays outside of.
+#[derive(Clone)]
 struct Kept {
     token: String,
     at: Instant,
     file: LooseFile,
+    admission: Option<Admission>,
+    worktrees: Vec<String>,
+}
+
+#[derive(Default)]
+struct State {
+    kept: VecDeque<Kept>,
+    /// The connection ended: no token is issued or used.
+    closed: bool,
 }
 
 #[derive(Default)]
 pub(crate) struct LooseFiles {
-    kept: Mutex<VecDeque<Kept>>,
+    state: Mutex<State>,
+}
+
+/// The request that a token would be issued for.
+pub(crate) struct Issue<'a> {
+    pub(crate) engine: &'a Engine,
+    pub(crate) admission: Option<Admission>,
+    pub(crate) worktrees: Vec<String>,
+    pub(crate) now: Instant,
 }
 
 impl LooseFiles {
-    fn kept(&self, now: Instant) -> std::sync::MutexGuard<'_, VecDeque<Kept>> {
-        let mut kept = self
-            .kept
+    fn state(&self, now: Instant) -> std::sync::MutexGuard<'_, State> {
+        let mut state = self
+            .state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        kept.retain(|file| now.duration_since(file.at) < LOOSE_TIME);
-        kept
+        state
+            .kept
+            .retain(|kept| now.duration_since(kept.at) < LOOSE_TIME);
+        state
     }
 
-    /// The answer of a location: a loose file gets a new token.
-    pub(crate) fn answer(&self, location: Location, now: Instant) -> Located {
+    /// The answer of a location: a loose file gets a new token while the
+    /// connection is open and its admission holds, and is no link after.
+    pub(crate) fn answer(&self, location: Location, issue: Issue<'_>) -> Located {
         let located = match location {
             Location::Worktree {
                 worktree,
@@ -53,16 +79,26 @@ impl LooseFiles {
                 entry,
             },
             Location::Loose(file) => {
+                let mut state = self.state(issue.now);
+                let holds = issue
+                    .admission
+                    .is_none_or(|admission| issue.engine.admission_holds(admission));
+                if state.closed || !holds {
+                    return Located {
+                        located: Place::None,
+                    };
+                }
                 let name = file.name.clone();
                 let token = uuid::Uuid::new_v4().simple().to_string();
-                let mut kept = self.kept(now);
-                while kept.len() >= LOOSE_LIMIT {
-                    kept.pop_front();
+                while state.kept.len() >= LOOSE_LIMIT {
+                    state.kept.pop_front();
                 }
-                kept.push_back(Kept {
+                state.kept.push_back(Kept {
                     token: token.clone(),
-                    at: now,
+                    at: issue.now,
                     file,
+                    admission: issue.admission,
+                    worktrees: issue.worktrees,
                 });
                 Place::Loose { token, name }
             }
@@ -71,25 +107,47 @@ impl LooseFiles {
         Located { located }
     }
 
-    /// The loose file of `token`, while it holds: in its time, and still the
-    /// same file, in the reach of the client and outside the open worktrees.
+    /// The loose file of `token`, while it holds: the connection is open,
+    /// its admission holds, the token is in its time, and the file is the
+    /// same, in the reach of the client and outside its worktrees. A token
+    /// that does not hold goes.
     #[cfg_attr(
         not(test),
         expect(dead_code, reason = "the external open of a loose file takes it")
     )]
-    pub(crate) fn file(
-        &self,
-        token: &str,
-        engine: &Engine,
-        remote: bool,
-        now: Instant,
-    ) -> Option<LooseFile> {
-        let file = self
-            .kept(now)
-            .iter()
-            .find(|kept| kept.token == token)
-            .map(|kept| kept.file.clone())?;
-        engine.loose_file_holds(&file, remote).then_some(file)
+    pub(crate) fn file(&self, token: &str, engine: &Engine, now: Instant) -> Option<LooseFile> {
+        let kept = {
+            let state = self.state(now);
+            if state.closed {
+                return None;
+            }
+            state
+                .kept
+                .iter()
+                .find(|kept| kept.token == token)
+                .cloned()?
+        };
+        let holds = kept
+            .admission
+            .is_none_or(|admission| engine.admission_holds(admission))
+            && crate::connection::admitted(engine, kept.admission, || {
+                engine.loose_file_holds(&kept.file, &kept.worktrees)
+            });
+        if !holds {
+            self.state(now).kept.retain(|other| other.token != token);
+            return None;
+        }
+        Some(kept.file)
+    }
+
+    /// Ends each token, and each later one, at the end of the connection.
+    pub(crate) fn close(&self) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.closed = true;
+        state.kept.clear();
     }
 }
 
@@ -118,24 +176,39 @@ mod tests {
         }
     }
 
+    /// The answer of a local location of `path` now.
+    fn local(files: &LooseFiles, engine: &Engine, path: &str, now: Instant) -> Located {
+        let issue = Issue {
+            engine,
+            admission: None,
+            worktrees: Vec::new(),
+            now,
+        };
+        files.answer(engine.locate_entry(path, &[]), issue)
+    }
+
     #[test]
     fn a_token_names_its_file_until_it_ends_or_the_file_changes() {
         let (_base, engine, path) = place();
         let files = LooseFiles::default();
         let now = Instant::now();
-        let first = token(&files.answer(engine.locate_entry(&path, false), now));
-        assert!(files.file(&first, &engine, false, now).is_some());
-        assert!(files.file("other", &engine, false, now).is_none());
-        assert!(
-            files
-                .file(&first, &engine, false, now + LOOSE_TIME)
-                .is_none()
-        );
+        let first = token(&local(&files, &engine, &path, now));
+        assert!(files.file(&first, &engine, now).is_some());
+        assert!(files.file("other", &engine, now).is_none());
+        assert!(files.file(&first, &engine, now + LOOSE_TIME).is_none());
 
-        let second = token(&files.answer(engine.locate_entry(&path, false), now));
+        let second = token(&local(&files, &engine, &path, now));
         std::thread::sleep(Duration::from_millis(20));
         std::fs::write(&path, "# notes, changed\n").unwrap();
-        assert!(files.file(&second, &engine, false, now).is_none());
+        assert!(files.file(&second, &engine, now).is_none());
+        // A token that did not hold is gone, also when the file comes back.
+        assert!(
+            files
+                .state(now)
+                .kept
+                .iter()
+                .all(|kept| kept.token != second)
+        );
     }
 
     #[test]
@@ -144,22 +217,76 @@ mod tests {
         let files = LooseFiles::default();
         let now = Instant::now();
         let tokens: Vec<String> = (0..=LOOSE_LIMIT)
-            .map(|_| token(&files.answer(engine.locate_entry(&path, false), now)))
+            .map(|_| token(&local(&files, &engine, &path, now)))
             .collect();
-        assert!(files.file(&tokens[0], &engine, false, now).is_none());
-        assert!(files.file(&tokens[1], &engine, false, now).is_some());
-        assert!(
-            files
-                .file(&tokens[LOOSE_LIMIT], &engine, false, now)
-                .is_some()
-        );
+        assert!(files.file(&tokens[0], &engine, now).is_none());
+        assert!(files.file(&tokens[1], &engine, now).is_some());
+        assert!(files.file(&tokens[LOOSE_LIMIT], &engine, now).is_some());
     }
 
     #[test]
     fn a_remote_client_gets_no_token_out_of_its_reach() {
         let (_base, engine, path) = place();
         let files = LooseFiles::default();
-        let located = files.answer(engine.locate_entry(&path, true), Instant::now());
-        assert_eq!(located.located, Place::None);
+        let admission = engine.admission();
+        let location = engine.admitted(admission, || engine.locate_entry(&path, &[]));
+        let issue = Issue {
+            engine: &engine,
+            admission: Some(admission),
+            worktrees: Vec::new(),
+            now: Instant::now(),
+        };
+        assert_eq!(files.answer(location, issue).located, Place::None);
+    }
+
+    /// A token holds only under the admission that it was issued under, and
+    /// none comes or holds after the end of the connection.
+    #[test]
+    fn a_token_ends_with_a_contraction_and_with_its_connection() {
+        let (_base, engine, path) = place();
+        let outside = std::path::Path::new(&path).parent().unwrap().to_owned();
+        let shared = engine
+            .open_workspace(vvorkflow_protocol::OpenWorkspace {
+                approve: Some(true),
+                watch: None,
+                path: outside.to_str().unwrap().to_owned(),
+            })
+            .unwrap();
+        let files = LooseFiles::default();
+        let now = Instant::now();
+        let admission = engine.admission();
+        let issue = |files: &LooseFiles| {
+            let location = engine.admitted(admission, || engine.locate_entry(&path, &[]));
+            let issue = Issue {
+                engine: &engine,
+                admission: Some(admission),
+                worktrees: Vec::new(),
+                now,
+            };
+            files.answer(location, issue)
+        };
+        let first = token(&issue(&files));
+        assert!(files.file(&first, &engine, now).is_some());
+        engine
+            .forget_workspace(vvorkflow_protocol::ForgetWorkspace { key: shared.key })
+            .unwrap();
+        assert!(files.file(&first, &engine, now).is_none());
+        // A location that a contraction came after gets no token.
+        let location = Location::Loose(match engine.locate_entry(&path, &[]) {
+            Location::Loose(file) => file,
+            other => panic!("{other:?}"),
+        });
+        let late = Issue {
+            engine: &engine,
+            admission: Some(admission),
+            worktrees: Vec::new(),
+            now,
+        };
+        assert_eq!(files.answer(location, late).located, Place::None);
+
+        let local_token = token(&local(&files, &engine, &path, now));
+        files.close();
+        assert!(files.file(&local_token, &engine, now).is_none());
+        assert_eq!(local(&files, &engine, &path, now).located, Place::None);
     }
 }

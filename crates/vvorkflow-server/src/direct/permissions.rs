@@ -97,6 +97,7 @@ mod tests {
     fn locating_a_terminal_path_requires_the_read_grant() {
         let request = Request::LocateEntry(vvorkflow_protocol::LocateEntry {
             path: "~/notes.md".into(),
+            worktrees: Vec::new(),
         });
         for permission in [
             Permission::Write,

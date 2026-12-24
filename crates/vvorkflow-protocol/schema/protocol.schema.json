@@ -1812,10 +1812,18 @@
         "path": {
           "description": "An absolute path, or a path that starts with `~/` or `~\\`.",
           "type": "string"
+        },
+        "worktrees": {
+          "description": "The worktrees that the client knows, as `folder.open` answered them:\nthe engine finds an entry only in an open one of these, and each\nother path is outside the worktrees of the client.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "required": [
-        "path"
+        "path",
+        "worktrees"
       ]
     },
     "located": {
@@ -2993,7 +3001,7 @@
           ]
         },
         {
-          "description": "Finds where a path that a terminal names is. Answers a [`Located`].",
+          "description": "Finds where a path that a terminal names is. Answers a [`Located`].\nSince protocol 19.",
           "type": "object",
           "properties": {
             "method": {
@@ -3007,10 +3015,18 @@
                 "path": {
                   "description": "An absolute path, or a path that starts with `~/` or `~\\`.",
                   "type": "string"
+                },
+                "worktrees": {
+                  "description": "The worktrees that the client knows, as `folder.open` answered them:\nthe engine finds an entry only in an open one of these, and each\nother path is outside the worktrees of the client.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
                 }
               },
               "required": [
-                "path"
+                "path",
+                "worktrees"
               ]
             }
           },
@@ -5821,5 +5837,5 @@
     "watch_ide",
     "engine_error"
   ],
-  "x-protocol-version": 18
+  "x-protocol-version": 19
 }

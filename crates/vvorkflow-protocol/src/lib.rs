@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 /// The version of this protocol. It changes at each change that an older
 /// client or engine cannot read, also a new method.
-pub const PROTOCOL_VERSION: u32 = 18;
+pub const PROTOCOL_VERSION: u32 = 19;
 
 /// The first protocol version whose session requests, frames, and session
 /// events keep their shape in each later version, so that an app can use the
@@ -41,6 +41,7 @@ pub enum Request {
     #[serde(rename = "entry.resolve")]
     ResolveEntry(ResolveEntry),
     /// Finds where a path that a terminal names is. Answers a [`Located`].
+    /// Since protocol 19.
     #[serde(rename = "entry.locate")]
     LocateEntry(LocateEntry),
     /// Answers each [`ChangedPath`] of the worktree.
@@ -453,6 +454,10 @@ pub struct ResolvedEntry {
 pub struct LocateEntry {
     /// An absolute path, or a path that starts with `~/` or `~\`.
     pub path: String,
+    /// The worktrees that the client knows, as `folder.open` answered them:
+    /// the engine finds an entry only in an open one of these, and each
+    /// other path is outside the worktrees of the client.
+    pub worktrees: Vec<String>,
 }
 
 /// Where a path of [`LocateEntry`] is. The answer never holds the absolute

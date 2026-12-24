@@ -232,19 +232,24 @@ It has no rule for one program, such as Claude Code or Codex.
     On a page that enables these taps, a tap elsewhere focuses the terminal input in the same gesture.\
     The desktop keeps the modifier of rule 1 also on a touch screen.
 15. A path that starts with `~/`, or `~\` on Windows, names a place in the home folder of the user of the engine, which the client never knows.\
-    The terminal asks the engine with `entry.locate`, which takes the path as the program wrote it, and the engine expands `~` by the rules of its own system: `HOME` on Linux and macOS, and the profile folder on Windows.\
+    The terminal asks the engine with `entry.locate` (protocol 19), which takes the path as the program wrote it and the worktrees that the workbench knows, and the engine expands `~` by the rules of its own system.\
+    On Linux and macOS the home folder is `HOME`, and a missing, empty or relative `HOME` gives no link.\
+    On Windows it is the profile folder of the known folders (`SHGetKnownFolderPath` with `FOLDERID_Profile`), not the `USERPROFILE` variable.\
+    The engine joins the rest of the path to the home folder after its links, so a linked home folder works, and a rest with a root or a drive, such as `~//etc/hosts` or `~\C:\Windows`, gives no link.\
     `~user/` and a `~` alone are not expanded.\
     The answer never holds the absolute path that the engine found, so it never tells the home folder or a folder out of the reach of the client.\
-    For a remote client, the engine answers only in its reach ([Remote engine](peers.md#remote-engine), rule 5), and an entry of a worktree out of it gets the answer `none`.\
+    For a remote client, the engine decides from the text of the path before it looks it up, and then checks the entry that it leads to, as for each remote path ([Shared workspaces](peers.md#shared-workspaces), rule 1): an entry out of the reach gets the answer `none`.\
+    A path in the private folder `.vvorkflow` of the projects root gets `none` for each client, whether or not a worktree that holds it is open.\
+    The engine finds an entry only in an open worktree that the request names, and the workbench uses a `worktree` answer only for one of its worktrees.\
     `entry.locate` requires `files.read` for a device.\
-    The connection keeps each token of a `loose` answer: a token ends after 10 minutes, when the connection ends, which a change of the grants of the device also does, and when the file changes, by its revision.\
+    The connection keeps each token of a `loose` answer, under the admission of the connection.\
+    A token ends after 10 minutes, after a contraction of what the engine shares, when the connection ends, which a change of the grants of the device also does, and when the file changes, by its revision; a token that no longer holds goes at its next use.\
     A connection keeps at most 64 tokens, and a new one ends the oldest.\
     For now, a click on a `loose` file tells that it is not in an open folder of the workspace, as for another path outside the open worktrees.\
-    An engine of an earlier version refuses `entry.locate`, so a path in the home folder is then not a link.\
     The answer is one of these:
-    - `worktree`: an entry of an open worktree that the rules of an entry allow, with the worktree as the client opened it and the path in it; the link then opens as rule 11 says;
-    - `loose`: a regular file outside the open worktrees, by an opaque token and the name of the file; the token reaches that one file, never its folder, its other files, git, a search or a watch;
-    - `none`: one answer for a path that does not exist, that the client does not reach, that has a `.git` name, or that is not a file or a folder.
+    - `worktree`: an entry of a worktree of the request that the rules of an entry allow, also the worktree itself, with the worktree as the client opened it and the path in it; the link then opens as rule 11 says;
+    - `loose`: a regular file outside the worktrees of the request, by an opaque token and the name of the file; the token reaches that one file, never its folder, its other files, git, a search or a watch;
+    - `none`: one answer for a path that does not exist, that the client does not reach, that has a `.git` name, that is in the private folder, or that is not a file or a folder.
 
 ### Keyboard focus and the IME
 

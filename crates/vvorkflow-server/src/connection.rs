@@ -179,7 +179,7 @@ impl Lifetime {
 
 /// Runs `run` as a request of a connection with `admission`: a remote one
 /// runs under it.
-fn admitted<T>(
+pub(crate) fn admitted<T>(
     engine: &Engine,
     admission: Option<vvorkflow_engine::Admission>,
     run: impl FnOnce() -> T,
@@ -577,10 +577,12 @@ where
     for (_, session) in attached.sessions().drain() {
         session.detach(attached.client);
     }
-    // A watch that a worker registers after this never comes.
-    attached
-        .lifetime
-        .close(|| shared.engine.forget_watches(attached.client));
+    // A watch that a worker registers after this never comes, and no token
+    // of a loose file is issued or used after this.
+    attached.lifetime.close(|| {
+        shared.engine.forget_watches(attached.client);
+        attached.loose.close();
+    });
     drop(send);
     if !writer_ended && tokio::time::timeout(CLOSE_TIME, &mut writer).await.is_err() {
         writer.abort();
@@ -1084,15 +1086,23 @@ async fn read<S>(
                     let engine = Arc::clone(&shared.engine);
                     let workers = Arc::clone(&shared.workers);
                     let (send, loose) = (send.clone(), Arc::clone(&attached.loose));
-                    let remote = attached.remote.is_some();
+                    let admission = attached.admission;
                     requests.spawn(async move {
                         let Ok(worker) = workers.acquire_owned().await else {
                             return;
                         };
                         let value = tokio::task::spawn_blocking(move || {
                             let _worker = worker;
-                            let location = engine.locate_entry(&locate.path, remote);
-                            Response::Located(loose.answer(location, std::time::Instant::now()))
+                            let location = admitted(&engine, admission, || {
+                                engine.locate_entry(&locate.path, &locate.worktrees)
+                            });
+                            let issue = crate::loose::Issue {
+                                engine: &engine,
+                                admission,
+                                worktrees: locate.worktrees,
+                                now: std::time::Instant::now(),
+                            };
+                            Response::Located(loose.answer(location, issue))
                         })
                         .await
                         .map_err(|error| {
