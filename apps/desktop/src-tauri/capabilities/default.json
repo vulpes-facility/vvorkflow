@@ -31,6 +31,7 @@
     "allow-external-terminals",
     "allow-open-external-terminal",
     "allow-open-external-entry",
+    "allow-external-entry-apps",
     "allow-inspect-dropped-paths",
     "allow-import-dropped-entries",
     "allow-list-engines",
