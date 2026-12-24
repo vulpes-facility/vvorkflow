@@ -32,6 +32,8 @@ import {
 } from './profile.ts'
 import { activePanel, activeTitle, screen, typeInTerminal } from './terminal.ts'
 import {
+  closeApp,
+  exited,
   Key,
   listens,
   Session,
@@ -39,6 +41,7 @@ import {
   stopDriver,
   until,
   warmWebView,
+  windowsGone,
 } from './webdriver.ts'
 
 /** The app of this commit, built without a bundle. */
@@ -1641,6 +1644,50 @@ test(
       }
     } finally {
       if (engine.pid !== undefined) await endProcess(engine.pid)
+    }
+  },
+)
+
+// The tray of the engines (docs/architecture/workbench.md, "Tray"): the app
+// stays with no window while its engine runs, and ends when the engine
+// stops. The test stops the engines of the run, so it runs last.
+test(
+  'the app stays in the tray after its last window while its engine runs, and ends when the engine stops',
+  { skip: !app || process.platform !== 'win32', timeout },
+  async () => {
+    const folder = project('tray')
+    const session = await Session.start(driver, app!, [folder], environment())
+    const started = session.app!
+    try {
+      await opened(session, 'tray')
+      await runInNewTerminal(session, printLine('-tray'), '42-tray')
+      // The close button of the title bar, as a user closes the window.
+      await (
+        await session.wait(
+          '[role="group"][aria-label="Window"] [aria-label="Close"]',
+        )
+      ).click()
+      await windowsGone(started.pid!, 20_000)
+      await pause(5_000)
+      assert.equal(exited(started), false, 'the app stays for its tray')
+      const engine = join(dirname(app!), 'vvorkflow-server.exe')
+      assert.ok(
+        running(engineIds(base), [engine]).length > 0,
+        'the engine keeps its session',
+      )
+      // With its engine stopped, the app ends by itself.
+      const end = new Promise<number | null>((resolve) =>
+        started.once('exit', (code) => resolve(code)),
+      )
+      stopRun([], base, app!)
+      assert.equal(
+        await Promise.race([end, pause(15_000).then(() => 'late')]),
+        0,
+        'the app ends when its engine stops',
+      )
+    } finally {
+      await session.close().catch(() => undefined)
+      await closeApp(started)
     }
   },
 )

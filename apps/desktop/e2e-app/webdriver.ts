@@ -99,8 +99,28 @@ export function listens(port: number): Promise<boolean> {
   })
 }
 
-function exited(app: ChildProcess) {
+export function exited(app: ChildProcess) {
   return app.exitCode !== null || app.signalCode !== null
+}
+
+/**
+ * Waits until the app with the process id `pid` has no window, or ends, for
+ * at most `ms` milliseconds, on Windows.
+ */
+export function windowsGone(pid: number, ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const probe = spawn(
+      'pwsh',
+      [
+        '-NoProfile',
+        '-Command',
+        `$p = Get-Process -Id ${pid} -ErrorAction SilentlyContinue; $end = (Get-Date).AddMilliseconds(${ms}); while ($p -and -not $p.HasExited -and $p.MainWindowHandle -ne 0 -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 200; $p.Refresh() }`,
+      ],
+      { stdio: 'ignore' },
+    )
+    probe.once('exit', () => resolve())
+    probe.once('error', () => resolve())
+  })
 }
 
 /**
@@ -237,23 +257,28 @@ export async function warmWebView(
 
 /**
  * Closes the windows of an app that the test started, as a user does, and
- * waits until it ends; an app that stays after 20 seconds ends by force.
- * Only the app ends: its engine is another process, and keeps its sessions.
+ * then ends it, as Quit does: an app whose engine runs stays in the tray
+ * with no window (docs/architecture/workbench.md, "Tray"). An app whose
+ * windows stay after 20 seconds ends by force too. Only the app ends: its
+ * engine is another process, and keeps its sessions.
  */
 export async function closeApp(app: ChildProcess): Promise<void> {
-  if (app.pid === undefined || exited(app)) return
-  const ended = new Promise<void>((resolve) =>
-    app.once('exit', () => resolve()),
+  const pid = app.pid
+  if (pid === undefined || exited(app)) return
+  const ended = new Promise<boolean>((resolve) =>
+    app.once('exit', () => resolve(true)),
   )
-  spawnSync('taskkill', ['/PID', String(app.pid)])
+  spawnSync('taskkill', ['/PID', String(pid)])
+  await Promise.race([ended, windowsGone(pid, 20_000)])
+  // An app with no engine ends by itself after its last window.
   let timer: ReturnType<typeof setTimeout> | undefined
   const late = new Promise<boolean>((resolve) => {
-    timer = setTimeout(() => resolve(true), 20_000)
+    timer = setTimeout(() => resolve(false), 2_000)
   })
-  const stayed = await Promise.race([ended.then(() => false), late])
+  const done = await Promise.race([ended, late])
   clearTimeout(timer)
-  if (stayed) {
-    spawnSync('taskkill', ['/F', '/PID', String(app.pid)])
+  if (!done && !exited(app)) {
+    spawnSync('taskkill', ['/F', '/PID', String(pid)])
     await ended
   }
 }

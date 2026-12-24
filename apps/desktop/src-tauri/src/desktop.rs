@@ -15,6 +15,7 @@ mod media;
 mod media_listener;
 mod menu;
 mod settings;
+mod tray;
 mod workbenches;
 mod workspace_list;
 use std::sync::Arc;
@@ -700,7 +701,21 @@ async fn install_update(app: AppHandle, updates: State<'_, Updates>) -> Result<(
         .download_and_install(|_, _| {}, || {})
         .await
         .map_err(|error| update_error(format!("The app cannot install the update: {error}.")))?;
+    tray::ending(&app);
     app.restart()
+}
+
+/// File > Exit: see [`tray::quit`].
+#[tauri::command]
+fn quit_app(app: AppHandle) {
+    tray::quit(&app);
+}
+
+/// A window stays after its question about unsaved edits: see
+/// [`tray::quit_canceled`].
+#[tauri::command]
+fn cancel_quit(app: AppHandle) {
+    tray::quit_canceled(&app);
 }
 
 /// The settings of the app, or their defaults.
@@ -781,10 +796,10 @@ pub fn run() {
     let builder = builder.menu(menu::build);
     builder
         .plugin(tauri_plugin_dialog::init())
-        .on_window_event(|window, event| {
-            if matches!(event, tauri::WindowEvent::Destroyed) {
-                workbenches::destroyed(window);
-            }
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::Destroyed => workbenches::destroyed(window),
+            tauri::WindowEvent::Focused(true) => tray::focused(window),
+            _ => {}
         })
         .manage(StartupFolders(folders))
         .manage(access::Pairing::default())
@@ -835,6 +850,8 @@ pub fn run() {
             browser_close,
             check_update,
             install_update,
+            quit_app,
+            cancel_quit,
             about::about_app
         ])
         // The images, videos, and sounds of the worktrees, off the thread of
@@ -898,6 +915,7 @@ pub fn run() {
             app.manage(engine_client(None, config.join("settings.json")));
             app.manage(Workbenches::new(config.join("settings.json")));
             app.manage(engines);
+            tray::start(app.handle());
             if cfg!(debug_assertions) {
                 app.handle().plugin(
                     tauri_plugin_log::Builder::default()
@@ -905,19 +923,21 @@ pub fn run() {
                         .build(),
                 )?;
             }
-            let (handle, settings) = (app.handle().clone(), config.join("settings.json"));
-            let reader = handle.clone();
-            workbenches::first(
-                move || workbenches::picked(&reader.state::<Engines>(), &settings),
-                move |picked| {
-                    if let Err(error) = workbenches::open_first(&handle, picked) {
-                        eprintln!("The app cannot open its window: {}", error.message);
-                        handle.exit(1);
-                    }
-                },
-            )?;
+            workbenches::open_picked(app.handle(), |handle, error| {
+                eprintln!("The app cannot open its window: {}", error.message);
+                handle.exit(1);
+            })?;
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while building tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            // The app stays for the tray of its engines when its last window
+            // closes.
+            if let tauri::RunEvent::ExitRequested { code, api, .. } = event
+                && tray::stays(app, code)
+            {
+                api.prevent_exit();
+            }
+        });
 }

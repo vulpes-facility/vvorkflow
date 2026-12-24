@@ -36,6 +36,8 @@ rustls = { version = "0.23", default-features = false, features = ["ring"] }
 webpki-root-certs = "1.0.12"
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
+# The tray of the local engines.
+tauri = { version = "2.13.0", features = ["unstable", "tray-icon"] }
 vvorkflow-server = { version = "0.1.0", path = "../../../crates/vvorkflow-server", features = ["host"] }
 vvorkflow-engine = { version = "0.1.0", path = "../../../crates/vvorkflow-engine" }
 tokio = { version = "1.54.1", features = ["net", "io-util", "process", "fs"] }

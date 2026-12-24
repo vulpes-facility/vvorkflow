@@ -278,6 +278,82 @@ async fn shutdown_works_before_hello() {
     server.await.unwrap().unwrap();
 }
 
+/// The status of the only engine of the folder, once it has `sessions`.
+async fn status_with(endpoint: &Endpoint, sessions: usize) -> vvorkflow_server::LocalEngine {
+    for _ in 0..500 {
+        if let [engine] = vvorkflow_server::local_engines(endpoint)
+            .unwrap()
+            .as_slice()
+            && engine
+                .status
+                .as_ref()
+                .is_some_and(|s| s.sessions == sessions)
+        {
+            return engine.clone();
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("the status of the engine has no {sessions} sessions");
+}
+
+// The tray of the desktop app reads the status and the lock of an engine,
+// with no connection, and stops it with one.
+#[tokio::test]
+async fn an_engine_tells_its_sessions_in_its_status_file_until_it_stops() {
+    let place = place();
+    let server = start(&place, limits());
+    let engine = status_with(&place.endpoint, 0).await;
+    let status = engine.status.clone().unwrap();
+    assert!(status.primary);
+    assert_eq!(status.version, vvorkflow_server::ENGINE_VERSION);
+    assert_eq!(engine.sessions().await.unwrap(), 0);
+
+    let mut socket = connect(&place.endpoint).await;
+    hello(&mut socket, PROTOCOL_VERSION).await;
+    let create = json!({"columns": 80, "rows": 24});
+    let mut sessions = Vec::new();
+    for id in [2, 3, 4] {
+        send(
+            &mut socket,
+            json!({"id": id, "method": "session.create", "params": create}),
+        )
+        .await;
+        sessions.push(receive(&mut socket).await.unwrap()["result"]["id"].clone());
+    }
+    status_with(&place.endpoint, 3).await;
+    // The end of a shell changes the status too.
+    send(
+        &mut socket,
+        json!({"id": 5, "method": "session.kill", "params": {"session": sessions[0]}}),
+    )
+    .await;
+    let engine = status_with(&place.endpoint, 2).await;
+    assert_eq!(engine.sessions().await.unwrap(), 2);
+    let refused = engine.stop(false).await.unwrap_err();
+    assert_eq!(
+        refused.code,
+        vvorkflow_protocol::ErrorCode::FailedPrecondition
+    );
+    assert!(place.endpoint.is_running().unwrap());
+
+    engine.stop(true).await.unwrap();
+    server.await.unwrap().unwrap();
+    assert!(!place.endpoint.is_running().unwrap());
+    assert!(
+        vvorkflow_server::local_engines(&place.endpoint)
+            .unwrap()
+            .is_empty()
+    );
+    let names: Vec<_> = std::fs::read_dir(place.endpoint.folder())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert!(
+        !names.iter().any(|name| name.ends_with(".status")),
+        "{names:?}"
+    );
+}
+
 #[tokio::test]
 async fn only_one_engine_listens_on_an_endpoint() {
     let place = place();

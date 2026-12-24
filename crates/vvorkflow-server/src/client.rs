@@ -251,12 +251,13 @@ enum Target {
         workbench: bool,
     },
     /// The engine of another version on this computer, which the client
-    /// never starts, and uses only for its sessions.
+    /// never starts, and uses only for its sessions. With no scope, the
+    /// client takes the engine of each profile of the user.
     #[cfg(feature = "host")]
     Other {
         endpoint: Endpoint,
         on_end: OnEnd,
-        scope: crate::router::Scope,
+        scope: Option<crate::router::Scope>,
     },
     /// A remote engine, at a loopback address.
     #[cfg(feature = "host")]
@@ -354,9 +355,25 @@ impl EngineClient {
             Target::Other {
                 endpoint,
                 on_end,
-                scope,
+                scope: Some(scope),
             },
             flow,
+        )
+    }
+
+    /// A client of the engine of any version and profile on `endpoint`, in
+    /// the runtime folder of the user, which the client never starts: for a
+    /// tool of the user, such as the tray of the desktop app, that asks an
+    /// engine of its sessions or stops it.
+    #[cfg(feature = "host")]
+    pub fn of_user(endpoint: Endpoint) -> EngineClient {
+        EngineClient::to(
+            Target::Other {
+                endpoint,
+                on_end: Arc::new(|_| ()),
+                scope: None,
+            },
+            Arc::default(),
         )
     }
 
@@ -784,7 +801,9 @@ impl EngineClient {
                     _ => Refused::Absent,
                 })?;
         #[cfg(feature = "host")]
-        if let Target::Other { scope, .. } = &self.target
+        if let Target::Other {
+            scope: Some(scope), ..
+        } = &self.target
             && !scope.allows(
                 _reply
                     .headers()

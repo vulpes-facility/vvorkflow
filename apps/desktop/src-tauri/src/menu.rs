@@ -243,19 +243,19 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
 }
 
 /// Closes the focused window for Close Window, through its close request,
-/// which asks first about unsaved edits, and tells the web UI each other
-/// command.
-pub fn on_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
+/// which asks first about unsaved edits, quits the app for Quit, does the
+/// actions of the tray, and tells the web UI each other command.
+pub fn on_event(app: &AppHandle, event: MenuEvent) {
     let id = event.id().as_ref();
     if id == "quit-app" {
-        for window in app.windows().values() {
-            let _ = window.close();
-        }
+        super::tray::quit(app);
     } else if id == CLOSE_WINDOW {
         if let Some(window) = app.get_focused_window() {
             let _ = window.close();
         }
-    } else if let Some(window) = app.get_focused_window() {
+    } else if !super::tray::on_menu(app, id)
+        && let Some(window) = app.get_focused_window()
+    {
         let _ = app.emit_to(window.label(), MENU_COMMAND, id);
     }
 }

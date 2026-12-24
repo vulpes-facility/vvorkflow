@@ -164,22 +164,33 @@ pub async fn serve_configured(
     // client reaches an engine that stops.
     let mut listener = Some(listener);
     let stop = Arc::new(Stop::default());
-    let empty = Arc::new(Notify::new());
+    // Each start and end of a shell wakes the engine, also without a client,
+    // for its status and its idle stop.
+    let sessions_changed = Arc::new(Notify::new());
     {
-        let wake = empty.clone();
+        let wake = sessions_changed.clone();
         engine
             .sessions()
-            .on_empty(Arc::new(move || wake.notify_one()));
+            .on_ended(Arc::new(move || wake.notify_one()));
     }
     let ide = Arc::new(crate::ide::Ide::default());
     {
         let ide = Arc::clone(&ide);
+        let wake = sessions_changed.clone();
         engine.sessions().on_created(Arc::new(move |info| {
             ide.send(crate::ide::IdeEvent::session_created(
                 vvorkflow_engine::session_info(info),
             ));
+            wake.notify_one();
         }));
     }
+    // The status file goes before the lock, when this function returns.
+    let mut status = crate::local_engines::StatusFile::new(endpoint).map_err(|error| {
+        format!(
+            "The engine cannot use {}: {error}.",
+            endpoint.folder().display()
+        )
+    })?;
     // The private files of the agent tools are beside `listener.json`, so an
     // isolated endpoint keeps its own copy.
     let beside = |name: &str| settings.as_ref().map(|path| path.with_file_name(name));
@@ -223,6 +234,11 @@ pub async fn serve_configured(
     let mut starting_session = false;
     let mut retire_at = None;
     loop {
+        status.update(crate::EngineStatus {
+            version: crate::ENGINE_VERSION.to_owned(),
+            primary: !manager.secondary(),
+            sessions: shared.engine.sessions().count(),
+        });
         let alone = *count.borrow_and_update() == 0;
         let draining = manager.secondary() && !manager.pending();
         let idle = (alone || draining)
@@ -274,7 +290,7 @@ pub async fn serve_configured(
                 stop.closed.notify_one();
             }
             () = stop.done.notified() => return Ok(()),
-            () = empty.notified() => starting_session = false,
+            () = sessions_changed.notified() => starting_session = false,
             () = idle_delay(settings.as_deref(), can_stop_now, delay), if idle => {
                 // Reserve the gate against a session starting on a worker
                 // after its client disconnected.

@@ -21,6 +21,8 @@ mod host;
 #[cfg(feature = "host")]
 mod ide;
 #[cfg(feature = "host")]
+mod local_engines;
+#[cfg(feature = "host")]
 mod mailbox;
 #[cfg(feature = "host")]
 mod remote;
@@ -36,6 +38,8 @@ pub use endpoint::server_process;
 pub use endpoint::{ClientStream, Endpoint, Listener, ServerStream};
 #[cfg(feature = "host")]
 pub use host::*;
+#[cfg(feature = "host")]
+pub use local_engines::{EngineStatus, LocalEngine, local_engines};
 #[cfg(feature = "host")]
 pub use mailbox::{
     cli,

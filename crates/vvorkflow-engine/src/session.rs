@@ -996,7 +996,7 @@ pub struct Sessions {
     mail_profile: std::sync::OnceLock<String>,
     list: Mutex<Vec<Arc<Session>>>,
     changed: Condvar,
-    on_empty: Mutex<Option<Waker>>,
+    on_ended: Mutex<Option<Waker>>,
     on_created: Mutex<Option<Created>>,
     closed: Mutex<bool>,
     next: AtomicU64,
@@ -1037,9 +1037,10 @@ impl Sessions {
         let _ = self.cli_dir.set(dir.to_owned());
     }
 
-    /// Wake the engine when the last shell has ended, even without a client.
-    pub fn on_empty(&self, wake: Waker) {
-        *lock(&self.on_empty) = Some(wake);
+    /// Wakes the engine after each shell ends, also the last one, even
+    /// without a client.
+    pub fn on_ended(&self, wake: Waker) {
+        *lock(&self.on_ended) = Some(wake);
     }
 
     /// Tells `created` of each new session, a terminal of the user or a
@@ -1319,9 +1320,8 @@ impl Sessions {
             let mut list = lock(&sessions.list);
             list.retain(|session| !Arc::ptr_eq(session, &ending));
             sessions.changed.notify_all();
-            let empty = list.is_empty();
             drop(list);
-            if empty && let Some(wake) = lock(&sessions.on_empty).clone() {
+            if let Some(wake) = lock(&sessions.on_ended).clone() {
                 wake();
             }
         });

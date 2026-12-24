@@ -19,7 +19,7 @@
    Each operation on the endpoint does these checks again on the canonical path, from `/` down, and does not follow a link.\
    A folder that passes cannot change under the next one, because no other user can rename an entry in it.\
    So no other user can replace the folder or lead an operation to another folder.
-4. The folder holds the files of each engine, with the version of its `vvorkflow-server` in their names, such as `engine-<version>.lock`, `engine-<version>.log`, and the socket `engine-<version>.sock` ([Engine versions](#engine-versions)), and `engine.turn` of the apps.\
+4. The folder holds the files of each engine, with the version of its `vvorkflow-server` in their names, such as `engine-<version>.lock`, `engine-<version>.log`, `engine-<version>.status` ([Engine status](#engine-status)), and the socket `engine-<version>.sock` ([Engine versions](#engine-versions)), and `engine.turn` of the apps.\
    A client does the same checks of the folder before it connects.\
    Each side refuses the other side when it runs as another user (the peer credentials of the socket).
 5. On Windows, the folder is in the profile of the user, which other users cannot open.\
@@ -148,6 +148,23 @@ local workbench ─────► primary engine ◄───── paired work
 The handover and routing tests in `crates/vvorkflow-server/tests/managed_access.rs` use three release endpoints, a paired device and real shells.\
 CI checks the router with the engine of the last release whose endpoint differs from that of the commit as a real process, from its Linux package (`crates/vvorkflow-server/tests/earlier_release.rs`); on this Mac, the engine of v0.3.0 passed the same test.\
 The `app` job of CI checks it in the real apps on Linux: a terminal of the app of that release keeps its session, its tab, and its screen after the update to the app of the commit (`apps/desktop/e2e-app/app.test.ts`).
+
+### Engine status
+
+1. Each engine writes `engine-<version>.status` beside its lock: a JSON object with its release (`version`), whether it is the primary (`primary`, which is `false` for an earlier engine after a handover), and the count of its sessions whose shell did not end (`sessions`).\
+   It writes the file at start, after a handover, and after each start and end of a session, but only when the status changes.\
+   It writes the status to a file beside it, and then gives that file the name, so a reader never reads a part of a status.\
+   It removes the file when it stops.
+2. A reader, such as the tray of the desktop app ([Tray](workbench.md#tray)), finds the engines that run through their locks, with no connection.\
+   It takes a shared lock of `engine-<version>.lock`, and gives it back at once: an engine holds its lock while it runs, so a lock that the reader cannot take is an engine that runs.\
+   So a status file that an engine left when it crashed counts for nothing.\
+   An engine that starts at that moment does not get its lock and stops, and the app that starts it tries again, as for an engine at the end of its idle time.
+3. A connection keeps an engine from its idle stop ([Memory limits](limits.md#memory-limits)), so a reader MUST NOT keep a connection to an engine or poll it.\
+   An engine of a release before the status files has only its lock: the reader knows its release from the names of its files.\
+   The reader asks it for its sessions through one connection that ends at once, and only for an action of the user, such as Stop.
+4. A reader MUST NOT start an engine.
+
+Status: done, in `crates/vvorkflow-server/src/local_engines.rs` (`vvorkflow_server::local_engines`), with the test of the status file and the stop in `crates/vvorkflow-server/tests/server.rs`.
 
 ## Child processes
 
