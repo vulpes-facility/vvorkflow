@@ -303,7 +303,7 @@ impl Engine {
                     .as_ref()
                     .is_ok_and(|keys| !keys.contains(&approval.key))
             })
-            .filter(|approval| self.approval_holds(approval, volumes.as_ref()))
+            .filter_map(|approval| self.approval_holds(approval, volumes.as_ref()))
             .collect();
         let next = Arc::new(Policy { hidden, shared });
         let narrower = next.narrower_than(&self.sharing_policy());
@@ -312,22 +312,34 @@ impl Engine {
         }
         put(&self.sharing.policy, next);
         drop(held);
-        if narrower && let Some(contracted) = lock(&self.sharing.contracted).clone() {
+        let contracted = lock(&self.sharing.contracted).clone();
+        if narrower && let Some(contracted) = contracted {
             contracted();
         }
     }
 
-    /// Whether a shared workspace and its projects are still the entries
-    /// that the owner shared, on volumes of this computer.
-    fn approval_holds(&self, approval: &Approval, volumes: &dyn Volumes) -> bool {
-        let entry_holds = |path: &RealPath, identity: &str| {
-            volumes.local(path) && crate::sharing::identity(path).as_deref() == Some(identity)
-        };
-        RealPath::issued(&approval.key).is_some_and(|key| entry_holds(&key, &approval.identity))
-            && approval.projects.iter().all(|project| {
-                RealPath::issued(&project.path)
-                    .is_some_and(|path| entry_holds(&path, &project.identity))
+    /// The shared workspace, when its file or folder is still the entry
+    /// that the owner shared, on a volume of this computer, with each of its
+    /// projects that still is. A project that changed leaves the reach, and
+    /// the workspace stays shared with the others.
+    fn approval_holds(&self, approval: Approval, volumes: &dyn Volumes) -> Option<Approval> {
+        let entry_holds = |text: &str, identity: &str| {
+            RealPath::issued(text).is_some_and(|path| {
+                volumes.local(&path) && crate::sharing::identity(&path).as_deref() == Some(identity)
             })
+        };
+        if !entry_holds(&approval.key, &approval.identity) {
+            return None;
+        }
+        let projects = approval
+            .projects
+            .into_iter()
+            .filter(|project| entry_holds(&project.path, &project.identity))
+            .collect();
+        Some(Approval {
+            projects,
+            ..approval
+        })
     }
 
     fn shared_store(&self) -> Store {
@@ -471,9 +483,15 @@ impl Engine {
         let Some((approval, project)) = policy.project(path) else {
             return false;
         };
-        self.still_shared(approval)
-            && RealPath::issued(&project.path)
-                .is_some_and(|base| identity(&base).as_deref() == Some(&project.identity))
+        if !self.still_shared(approval) {
+            return false;
+        }
+        let holds = RealPath::issued(&project.path)
+            .is_some_and(|base| identity(&base).as_deref() == Some(&project.identity));
+        if !holds {
+            self.sharing.stale.store(true, Ordering::Release);
+        }
+        holds
     }
 
     /// Whether a remote client may name the workspace `key` in a workspace

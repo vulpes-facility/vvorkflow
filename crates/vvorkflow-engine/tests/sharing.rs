@@ -160,7 +160,11 @@ fn a_remote_open_never_shares_a_workspace() {
     denied(asked);
     denied(remote_open(&place, &place.one));
     let api = place.root.join("api");
-    remote(&place, Request::OpenWorkspace(open_request(&api, Some(true)))).unwrap();
+    remote(
+        &place,
+        Request::OpenWorkspace(open_request(&api, Some(true))),
+    )
+    .unwrap();
     denied(remote_open(&place, &place.one));
 }
 
@@ -349,4 +353,24 @@ fn a_shared_folder_that_holds_the_projects_root_keeps_the_private_folder() {
             }),
         ));
     }
+}
+
+#[test]
+fn a_project_folder_that_another_folder_replaces_leaves_the_reach_alone() {
+    let place = place();
+    let extra = place.one.join("extra");
+    std::fs::create_dir(&extra).unwrap();
+    let file = workspace_file(&place.one, &[&place.two, &extra]);
+    open_here(&place, &file, true);
+    // An open root holds its folder on Windows, so the folder changes before
+    // a remote client opens it.
+    std::fs::remove_dir(&extra).unwrap();
+    std::fs::create_dir(&extra).unwrap();
+    denied(remote_folder(&place, &extra));
+    // The next request makes the policy again: the workspace and its other
+    // project stay shared.
+    remote_folder(&place, &place.two).unwrap();
+    assert!(place.contractions.load(Ordering::SeqCst) >= 1);
+    remote_open(&place, &file).unwrap();
+    denied(remote_folder(&place, &extra));
 }

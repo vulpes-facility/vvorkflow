@@ -51,7 +51,7 @@ The owner decides which workspaces outside the projects root the other devices s
 3. The engine keeps the shared workspaces in `.vvorkflow/state/shared.json` of the projects root.\
    For each one, it keeps the identity of its file or folder, and each of its projects outside the projects root with the identity of its folder.\
    The identity of a folder is its volume and its file index, and the identity of a file also has its size and the time of its last change.\
-   So a workspace file that another program changes or replaces is no longer shared, and a folder that another folder replaces at the same path leaves the reach, until the owner opens the workspace again.
+   So a workspace file that another program changes or replaces is no longer shared, and a project folder that another folder replaces at the same path leaves the reach while the workspace stays shared, until the owner opens the workspace again.
 4. The reach of a remote client is the projects root, except its private folder `.vvorkflow`, and the projects of the shared workspaces that the owner did not hide.\
    Hiding hides the workspace, not the files: a folder of the projects root stays in the reach when the owner hides its workspace.\
    A workspace file outside the reach is usable only through the requests of rule 1, and its watch reports only that file, never its folder.\
@@ -59,7 +59,7 @@ The owner decides which workspaces outside the projects root the other devices s
 5. A remote `workspace.write` can list only projects in the reach, and it never adds a shared project: the engine keeps only the shared projects that the file still lists.\
    A write of a client on the computer of the engine shares what the owner wrote.\
    A new workspace file of a remote client goes only in the projects root.
-6. A workspace stops being shared when the owner forgets it, when it leaves the recent workspaces, when its file or one of its projects changes as rule 3 says, or when the owner hides it.
+6. A workspace stops being shared when the owner forgets it, when it leaves the recent workspaces, when its file or folder changes as rule 3 says, or when the owner hides it.
 7. The engine process gives the engine the list of the hidden workspaces.\
    A list that cannot be read hides each workspace, also each one in the projects root.
 8. The engine keeps one policy and replaces it under the lock of the changes.\
