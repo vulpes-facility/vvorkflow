@@ -138,6 +138,11 @@ The `VVP2` handshake sends the listening port over TLS.\
 The receiving engine uses the source IP it observed on the connection for the return route.\
 The initiator keeps the address that its owner entered, also a name, as its route to the receiver.\
 The initiator connects from the IP of its listener, so it tries only the addresses of the same IP version.\
+A device MUST NOT take a return route from an address that the other device sends.\
+The owner can change the saved route of a paired device on this computer with **Change address** in Settings > Engine, to a host name or to another IP.\
+A name MUST resolve when the owner saves it.\
+`trusted.json` keeps an IP for each route, and `routes.json` beside it keeps the name, because an engine of an earlier version still reads `trusted.json` for its sessions and refuses unknown fields ([Engine versions](engine.md#engine-versions)).\
+Each connection checks the pinned certificate, whatever the route.\
 Both peers MUST confirm the code before either can save a new grant and return route.\
 A failed exchange MUST roll back the new pairing on the side that detected the failure.\
 A grant stays unconfirmed until the other engine confirms that it saved its own grant.\
@@ -148,7 +153,6 @@ A computer can keep its route with no local grants.\
 Forgetting the peer removes its local route and grants.\
 An older grant without a return address continues to work in its original direction.\
 Update both engines before a new two-way pairing.\
-An engine of an earlier version cannot read a `trusted.json` file with a name in a route.\
 An [Android client](android.md#connection) has no listener or return route.\
 The PC grants read access and can allow file changes or terminal access.
 

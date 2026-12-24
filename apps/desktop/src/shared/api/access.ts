@@ -46,6 +46,7 @@ type Action =
   | { action: 'bind'; address: string | null }
   | { action: 'forget'; id: string }
   | { action: 'update'; id: string; permissions: Permission[] }
+  | { action: 'route'; id: string; address: string }
 
 export interface DeviceAccess {
   subscribe?: (changed: () => void) => () => void

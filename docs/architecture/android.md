@@ -60,7 +60,8 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
    It MUST NOT start a local engine, listen for peers or expose Pager messages, administration or local OS commands.
 2. Start [pairing](peers.md#desktop-access-and-pairing) on the PC.\
    The phone sends port zero to identify a client with no return route.\
-   The PC address is a DNS name or an IP address with a port, by the rules of the [connection manager](peers.md#connection-manager), rule 2, and a name stays a name in the pin.\
+   The PC address is a DNS name or an IP address with a port, by the rules of the [connection manager](peers.md#connection-manager), rule 2.\
+   The pin keeps the IP that pairing reached, which an earlier version of the app reads, and a name in a separate field, which resolves again at each connection.\
    On [Android 17](https://developer.android.com/privacy-and-security/local-network-permission) the app requests nearby device access when the user connects to a private or link-local address, also when a name has such an address.
 3. Compare all eight digits and approve on both screens.\
    The PC MUST grant **Read files**.\

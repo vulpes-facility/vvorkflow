@@ -52,6 +52,11 @@ export function sampleEngines(
       list.engines = list.engines.filter((e) => e.id !== id)
     },
     devices,
+    (id, address) => {
+      list.engines = list.engines.map((e) =>
+        e.id === id ? { ...e, address } : e,
+      )
+    },
   )
   return {
     access: {

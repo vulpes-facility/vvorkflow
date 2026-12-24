@@ -2,9 +2,9 @@
 //! The webview gets public identifiers. It cannot choose a credential, send
 //! mail, run local programs or administer the PC engine.
 use crate::drafts::Drafts;
-use serde::{Deserialize, Serialize};
+pub use crate::pc_pins::Computer;
+use crate::pc_pins::Pin;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
@@ -13,31 +13,6 @@ use std::{
 use tokio::{sync::oneshot, time::timeout};
 use vvorkflow_protocol::{EngineError, ErrorCode, Hello, PROTOCOL_VERSION, Request};
 use vvorkflow_server::{Device, DirectAddress, DirectClient, EngineClient, Pair, Prompt};
-
-#[derive(Clone, Serialize)]
-pub struct Computer {
-    pub id: String,
-    pub name: String,
-    pub address: DirectAddress,
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-struct Pin {
-    name: String,
-    // A host name stays a name, and resolves again at each connection.
-    address: DirectAddress,
-    certificate: String,
-}
-
-impl Pin {
-    fn computer(&self) -> Computer {
-        Computer {
-            id: format!("{:x}", Sha256::digest(self.certificate.as_bytes())),
-            name: self.name.clone(),
-            address: self.address.clone(),
-        }
-    }
-}
 
 struct Pending {
     attempt: String,
@@ -105,7 +80,7 @@ impl Computers {
     }
 
     pub fn address(&self, id: &str) -> Result<DirectAddress, String> {
-        Ok(self.find(id)?.address)
+        Ok(self.find(id)?.route())
     }
 
     fn save(&self, pins: Vec<Pin>) -> Result<(), String> {
@@ -189,7 +164,7 @@ impl Computers {
             return Err("Use a PC name of 1 to 64 characters.".into());
         }
         let mut pins = self.pins.lock().unwrap().clone();
-        if pins.iter().any(|p| p.address == address) {
+        if pins.iter().any(|p| p.route() == address) {
             return Err("This PC address is already saved.".into());
         }
         let device = Device::from_file(self.root.join("device.json"))?;
@@ -226,7 +201,8 @@ impl Computers {
         let mut pair = result?;
         let pin = Pin {
             name: name.into(),
-            address,
+            address: pair.address.ok_or("Pairing found no address of the PC.")?,
+            host: address.socket().is_none().then_some(address),
             certificate: pair.peer.clone(),
         };
         let pc = pin.computer();
@@ -250,7 +226,7 @@ impl Computers {
         let device = Device::from_file(self.root.join("device.json"))?;
         let client = Arc::new(EngineClient::direct(DirectClient::new(
             &device,
-            saved.address,
+            saved.route(),
             &saved.certificate,
         )?));
         let welcome = check(&client).await?;

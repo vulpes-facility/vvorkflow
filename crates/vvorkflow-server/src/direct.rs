@@ -143,15 +143,81 @@ struct Entry {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     name: String,
     certificate: String,
-    // Legacy grants and mobile clients have no return endpoint.
+    // Legacy grants and mobile clients have no return endpoint. The file
+    // keeps an IP, so an earlier engine of the same profile reads it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    address: Option<DirectAddress>,
+    address: Option<SocketAddr>,
     permissions: Permissions,
+    /// A host name for the return endpoint, which the routes file keeps
+    /// beside the trust file (`routes`).
+    #[serde(skip)]
+    name_route: Option<DirectAddress>,
+}
+
+#[cfg(feature = "host")]
+impl Entry {
+    /// The return endpoint: the host name, or else the IP.
+    fn route(&self) -> Option<DirectAddress> {
+        self.name_route
+            .clone()
+            .or_else(|| self.address.map(DirectAddress::from))
+    }
+}
+
+/// The host names of the return endpoints, by device fingerprint, in
+/// `routes.json` beside the trust file. An earlier engine refuses each
+/// unknown field of the trust file, so a name stays out of it, and the trust
+/// file keeps an IP of the same endpoint.
+#[cfg(feature = "host")]
+mod routes {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    type Names = BTreeMap<String, DirectAddress>;
+
+    pub(super) fn path(trust: &Path) -> PathBuf {
+        trust.with_file_name("routes.json")
+    }
+
+    /// The entries of a trust file with the names of their routes. A name
+    /// of a device that is not in the trust file, or that has no IP there,
+    /// does not count.
+    pub(super) fn read(trust: &Path, mut entries: Vec<Entry>) -> Result<Vec<Entry>, String> {
+        let file = path(trust);
+        let names: Names = match std::fs::read(&file) {
+            Ok(data) => serde_json::from_slice(&data)
+                .map_err(|e| format!("Cannot read {}: {e}", file.display()))?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(entries),
+            Err(e) => return Err(format!("Cannot read {}: {e}", file.display())),
+        };
+        for entry in &mut entries {
+            if entry.address.is_some() {
+                entry.name_route = names.get(&access::fingerprint(entry)?).cloned();
+            }
+        }
+        Ok(entries)
+    }
+
+    /// Writes the names first: a name of a device that the trust file does
+    /// not have yet does not count.
+    pub(super) fn write(trust: &Path, entries: &[Entry]) -> Result<(), String> {
+        let mut names = Names::new();
+        for entry in entries {
+            if let (Some(name), Some(_)) = (&entry.name_route, entry.address) {
+                names.insert(access::fingerprint(entry)?, name.clone());
+            }
+        }
+        let file = path(trust);
+        if names.is_empty() && !file.try_exists().map_err(|e| e.to_string())? {
+            return Ok(());
+        }
+        access::write(&file, &names)
+    }
 }
 
 #[cfg(feature = "host")]
 struct Grant {
-    address: Option<DirectAddress>,
+    route: Option<DirectAddress>,
     permissions: Permissions,
     // Removal closes the channel, even if the same device is added back.
     active: watch::Sender<()>,
@@ -175,11 +241,20 @@ struct Trust {
 // another handle reads.
 #[cfg(feature = "host")]
 impl Trust {
-    /// The grants of a trust file.
+    /// The grants of a trust file, with the names of their routes.
     fn entries(path: &Path) -> Result<Vec<Entry>, String> {
         let data =
             std::fs::read(path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
-        serde_json::from_slice(&data).map_err(|e| e.to_string())
+        routes::read(
+            path,
+            serde_json::from_slice(&data).map_err(|e| e.to_string())?,
+        )
+    }
+
+    /// Writes the grants of a trust file and the names of their routes.
+    fn write(path: &Path, entries: &[Entry]) -> Result<(), String> {
+        routes::write(path, entries)?;
+        access::write(path, &entries)
     }
     /// The trust of `entries`. A grant that does not change keeps its state.
     fn next(&self, entries: Vec<Entry>, device: &Device) -> Result<Self, String> {
@@ -199,14 +274,14 @@ impl Trust {
                     return Err("A client cannot have a return address.".into());
                 }
             }
+            let route = entry.route();
             let Entry {
                 certificate: text,
-                address,
                 permissions,
                 ..
             } = entry;
             let der = certificate(&text, &mut roots)?;
-            if grants.contains_key(&der) || (permissions.is_empty() && address.is_none()) {
+            if grants.contains_key(&der) || (permissions.is_empty() && route.is_none()) {
                 return Err(
                     "Check for duplicate devices and empty grants without a return address.".into(),
                 );
@@ -214,13 +289,13 @@ impl Trust {
             let active = self
                 .grants
                 .get(&der)
-                .filter(|old| old.permissions == permissions && old.address == address)
+                .filter(|old| old.permissions == permissions && old.route == route)
                 .map(|old| old.active.clone())
                 .unwrap_or_else(|| watch::channel(()).0);
             grants.insert(
                 der,
                 Grant {
-                    address,
+                    route,
                     permissions,
                     active,
                 },
@@ -330,7 +405,7 @@ impl DirectListener {
             return Err("Keep the device configuration outside the projects root.".into());
         }
         if initialize && !path.try_exists().map_err(|e| e.to_string())? {
-            access::write(&path, &Vec::<Entry>::new())?;
+            Trust::write(&path, &[])?;
         }
         Self::new(listener, Device::load()?, path)
     }
@@ -450,7 +525,7 @@ impl Incoming {
                 mail_key,
                 device,
                 active: grant.active.subscribe(),
-                address: grant.address.clone(),
+                address: grant.route.clone(),
             }
         };
         crate::connection::serve(stream, shared, client, origin).await;

@@ -92,7 +92,11 @@ pub struct Prompt {
 // owners use the same review, commit and confirmation protocol.
 pub struct Pair {
     pub peer: String,
-    pub address: Option<DirectAddress>,
+    /// The return endpoint as an IP: the address that the connection
+    /// reached, or the IP that the listener saw with the port of the peer.
+    pub address: Option<SocketAddr>,
+    /// The host name that the owner entered to dial, if it is a name.
+    pub route: Option<DirectAddress>,
     pub prompt: Prompt,
     tls: tokio_rustls::TlsStream<TcpStream>,
 }
@@ -152,6 +156,7 @@ impl Pair {
     ) -> Result<Self, String> {
         stream.write_all(PREFIX).await.map_err(lost)?;
         let peer = exchange(&mut stream, device).await?;
+        let reached = stream.peer_addr().map_err(lost)?;
         let (mut tls, key) = DirectClient::new(device, address.clone(), &peer)?
             .handshake(stream, LABEL)
             .await?;
@@ -173,7 +178,8 @@ impl Pair {
                 client_only: false,
                 code: code(&key, &client, &server),
             },
-            address: Some(address),
+            address: Some(reached),
+            route: address.socket().is_none().then_some(address),
             tls: tls.into(),
         })
     }
@@ -219,7 +225,7 @@ impl Pair {
         }
         let port = tls.read_u16().await.map_err(lost)?;
         let address = (port != 0)
-            .then(|| direct_address(&SocketAddr::new(ip, port).to_string()))
+            .then(|| listen_address(&SocketAddr::new(ip, port).to_string()))
             .transpose()?;
         Ok(Self {
             peer,
@@ -232,6 +238,7 @@ impl Pair {
                 code: code(&key, &client, &server),
             },
             address,
+            route: None,
             tls: tls.into(),
         })
     }
@@ -296,8 +303,9 @@ mod tests {
                 let (mut a, mut b) = (a.unwrap(), b.unwrap());
                 assert_eq!(a.peer, right.certificate());
                 assert_eq!(b.peer, left.certificate());
-                assert_eq!(a.address, Some(dest.into()));
-                assert_eq!(b.address, Some(origin.into()));
+                assert_eq!(a.address, Some(dest));
+                assert_eq!((a.route.as_ref(), b.route.as_ref()), (None, None));
+                assert_eq!(b.address, Some(origin));
                 assert_eq!(a.prompt.code, b.prompt.code);
                 let permissions = Permissions([Permission::Mail].into());
                 let (x, y) = tokio::join!(
@@ -333,9 +341,11 @@ mod tests {
                 Pair::accept(listener.accept().await.unwrap().0, &right).await
             });
             let (a, b) = (a.unwrap(), b.unwrap());
-            assert_eq!(a.address.unwrap().to_string(), format!("localhost:{port}"));
+            assert_eq!(a.route.unwrap().to_string(), format!("localhost:{port}"));
+            assert_eq!(a.address, Some(SocketAddr::from(([127, 0, 0, 1], port))));
             assert_eq!(a.prompt.address, format!("localhost:{port}"));
-            assert_eq!(b.address, Some(origin.into()));
+            assert_eq!(b.address, Some(origin));
+            assert_eq!(b.route, None);
             assert_eq!(a.prompt.code, b.prompt.code);
         })
         .await

@@ -550,6 +550,7 @@ Select the engine name in the status bar to go directly to this category.
 Older engines can show **Pager status unavailable**.
 
 Use **Manage permissions** to change what this computer shares.\
+Use **Change address** to give a paired device a host name or a new IP on this computer.\
 Use **Forget device** to remove the local pairing and revoke its access.\
 If the saved address is busy or unavailable, **Remote connections** stays on.\
 The engine retries automatically.\
