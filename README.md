@@ -677,8 +677,16 @@ Open it again to share it again.\
 **Settings** > **Engine** > **Shared workspaces** lists each recent workspace of this computer as **Shared**, **Hidden** or **Not shared**, with **Hide**, **Show** or **Share**, and the menu of a workspace in the Workspaces view has the same action.\
 A hidden workspace is hidden from each other device, also in the projects root, and a hide ends their connections at once.\
 Each projects root keeps its own list of hidden workspaces.
-Only the engine that handles new connections changes it: when a newer engine took over, use the app of that engine.\
-On Windows, a workspace on a network drive is never shared, and a device never reaches a folder on a network drive, also one mounted in a shared folder.
+Only the engine that handles new connections changes it: when a newer engine took over, use the app of that engine.
+
+The engine checks the volume of a shared workspace and each entry that a remote device opens, including mounts inside a shared folder.
+If the check fails, the engine refuses access.
+Local access is unchanged.
+
+- Windows and macOS refuse network volumes.
+- Linux refuses NFS, CIFS, SMB, SMB2, 9p (including Windows drives in WSL), Ceph and AFS.
+  Linux reports the same file system type for local and remote FUSE mounts.
+  The engine allows FUSE, so keep mounts such as SSHFS and rclone outside shared folders.
 
 Keep your home folder, configuration folders and the folders of the engine state out of the workspaces that you share.\
 A device with file access can read each file in a shared project, and a device with write access can change it.
