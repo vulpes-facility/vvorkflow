@@ -29,6 +29,13 @@ export type MenuItem =
     }
   | { kind: 'edit'; action: EditAction; name: string }
   | { kind: 'system'; item: SystemItem }
+  | {
+      kind: 'submenu'
+      id: string
+      name: string
+      enabled: boolean
+      items: MenuItem[]
+    }
   | { kind: 'separator' }
 
 export interface Menu {
