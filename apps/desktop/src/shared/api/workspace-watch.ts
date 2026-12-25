@@ -1,4 +1,4 @@
-import { displayPath } from '../lib/display-path'
+import { displayPath } from '../lib/paths/display-path'
 import { errorText } from '../lib/error-text'
 import { watchWorkspace, type Workspace } from './engine'
 
