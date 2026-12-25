@@ -191,7 +191,8 @@ function sampleRecords(): Record<string, MailRecord[]> {
         launch: {
           profile: 'claude',
           session: launched,
-          folder: '/Users/dev/code/vvorkflow',
+          // An agent on a PC on Windows, whose engine gives verbatim paths.
+          folder: '\\\\?\\C:\\Users\\dev\\code\\vvorkflow',
           model: 'opus',
           effort: 'high',
           child: claude.id,

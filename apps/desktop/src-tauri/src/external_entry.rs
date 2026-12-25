@@ -295,7 +295,10 @@ fn validate(entry: &ResolvedEntry, file_only: bool) -> Result<&Path, EngineError
     if !path.is_absolute() || (file_only && entry.kind != EntryKind::File) {
         return Err(EngineError {
             code: ErrorCode::InvalidArgument,
-            message: format!("Cannot open {} with this action.", entry.path),
+            message: format!(
+                "Cannot open {} with this action.",
+                vvorkflow_engine::paths::shown(&entry.path)
+            ),
         });
     }
     Ok(path)
@@ -309,7 +312,12 @@ fn open(opener: &impl Opener, entry: ResolvedEntry, action: Action) -> Result<()
         Action::OpenWithApp { app } => opener.open_with(path, Some(&app)),
         Action::Reveal => opener.reveal(path),
     }
-    .map_err(|err| failed(format!("The system could not open {}: {err}.", entry.path)))
+    .map_err(|err| {
+        failed(format!(
+            "The system could not open {}: {err}.",
+            vvorkflow_engine::paths::shown(&entry.path)
+        ))
+    })
 }
 
 /// The "Open with" chooser of Windows (`SHOpenWithDialog`), which opens the
