@@ -133,6 +133,7 @@ On Linux with no tray host, it checks that the app exits after its last window a
    The window reads it again when the view or the list opens, when a window of the app shows another workspace or closes, when the window opens a workspace, after **Remove from recent**, and when a terminal on the engine of the window starts or ends.\
    When the window gets the focus, it reads the list again only if the Workspaces view is closed, so a change of focus cannot start temporary connections.\
    With the view closed, the list has only the engines of the windows, so the Welcome tab, the menus, the focus, and the terminals make no connection of their own.\
+   After **Remove from recent** on a local engine that no window uses, the view takes the row out of the answer of that engine and does not ask it again.\
    The list does not change by itself while the window has no focus: a terminal that starts on another engine shows at the next read.\
    On Windows and Linux, the window also reads the list when the File menu opens.\
    On macOS, the window with the focus updates the system menu when the list changes.\

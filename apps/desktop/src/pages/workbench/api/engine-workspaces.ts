@@ -1,4 +1,8 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from '@tanstack/react-query'
 import { open } from '@tauri-apps/plugin-dialog'
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react'
 import {
@@ -35,6 +39,29 @@ const sectionsKey = ['engine', 'workspaces', 'sections'] as const
 const localKey = ['engine', 'workspaces', 'local'] as const
 /** The same list as Settings > Engine reads. */
 const sharingKey = ['local-sharing'] as const
+
+/**
+ * Takes a workspace that Remove from recent took out of the local engine
+ * from the answer of the probe, which the view keeps until it closes: the
+ * list of the windows reads again by itself, and a removal asks the local
+ * engine nothing more (`docs/architecture/workbench.md`, "Workspaces view",
+ * rule 7).
+ */
+export function forgotten(
+  queryClient: QueryClient,
+  engine: string | null,
+  key: string,
+) {
+  if (engine !== null) return
+  queryClient.setQueriesData<WorkspaceSection | null>(
+    { queryKey: localKey },
+    (section) =>
+      section && {
+        ...section,
+        workspaces: section.workspaces.filter((row) => row.key !== key),
+      },
+  )
+}
 
 function onVisibilityChange(refresh: () => void) {
   document.addEventListener('visibilitychange', refresh)
@@ -212,6 +239,7 @@ export function useEngineWorkspaces(
             },
             forget: async (group, entry) => {
               await forgetWorkspace(group.engine, entry.key).finally(refresh)
+              forgotten(queryClient, group.engine, entry.key)
             },
             // The list reads again before Start ends, so that its section
             // shows the engine that runs.
