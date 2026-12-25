@@ -13,8 +13,8 @@ use super::*;
 use crate::{ClientStream, Endpoint};
 
 const MAIL_HELP: &str =
-    "inbox                                           Read up to eight pending messages and changes
-ack <id>                                        Acknowledge a handled inbox item";
+    "inbox [--ack]                                   Read up to eight items, optionally acknowledge them
+ack <id> [<id>...]                              Acknowledge handled inbox items";
 
 const AGENT_HELP: &str = "agent    Registered agents
     list                                        List visible agents
@@ -79,7 +79,11 @@ Use vv help <group> [command] for details.");
         }
         Some("inbox" | "ack") if path.len() == 1 => {
             let line = MAIL_HELP.lines().find(|line| line.starts_with(path[0])).unwrap();
-            println!("vv {line}\n\n{IDS}\nReply to messages before acknowledgment. Events do not accept replies.");
+            println!("vv {line}\n\n{IDS}\nReply before acknowledgment. Events do not accept replies.
+Use vv inbox --ack only when no item needs a reply. It prints one batch first.
+For several IDs, vv ack prints one result per ID in order. After any success
+the last line shows remaining and, when applicable, drained.
+It tries each ID even after an error and exits with failure if any ID failed.");
             return Ok(());
         }
         Some("event") => (EVENT_HELP, "Default topics: dm.received, room.message
@@ -423,6 +427,59 @@ async fn monitor() -> ! {
     }
 }
 
+fn print_line(value: &Value) -> Result<(), String> {
+    let mut out = std::io::stdout().lock();
+    writeln!(out, "{value}")
+        .and_then(|()| out.flush())
+        .map_err(error)
+}
+
+/// Each operation uses the same registration and caller checks as a single command.
+async fn command_data(binding: Option<(Agent, Uuid)>, command: Command) -> Result<Value, String> {
+    let mut ws = hooks::call(binding, Some(command), binding.is_none()).await?;
+    match read(&mut ws).await? {
+        Response::Data(value) => Ok(value),
+        _ => Err("Unexpected mailbox response.".into()),
+    }
+}
+
+async fn acknowledge(binding: Option<(Agent, Uuid)>, ids: &[&str]) -> Result<(), String> {
+    let mut output = Ok(());
+    let mut failed = false;
+    let mut last = None;
+    let mut drained = false;
+    for &id in ids {
+        let result = match command_data(binding, Command::Ack(id.to_owned())).await {
+            Ok(reply) => {
+                // The engine reports the drain only once. The rest of this
+                // batch can include muted mail that did not cause a wake.
+                drained |= reply["drained"] == true;
+                last = Some(reply);
+                json!({"id":id, "ok":true})
+            }
+            Err(message) => {
+                failed = true;
+                json!({"id":id, "ok":false, "error":message})
+            }
+        };
+        // Once the batch has been printed, a closed result pipe cannot
+        // prevent the remaining acknowledgments.
+        output = output.and_then(|()| print_line(&result));
+    }
+    output?;
+    // The Codex turn hook reads the single acknowledgment line on its own.
+    if let Some(mut reply) = last {
+        if drained && reply["remaining"] != 0 {
+            reply["drained"] = json!(true);
+        }
+        print_line(&reply)?;
+    }
+    if failed {
+        return Err("One or more acknowledgments failed.".into());
+    }
+    Ok(())
+}
+
 /// Run a local mailbox command without starting a second engine.
 pub async fn cli(group: &str, args: Vec<OsString>) -> Result<(), String> {
     let args: Vec<_> = args
@@ -484,7 +541,20 @@ pub async fn cli(group: &str, args: Vec<OsString>) -> Result<(), String> {
         "agent" if args == ["list"] => Command::List,
         "agent" => return Err(AGENT_HELP.into()),
         "inbox" if args.is_empty() => Command::Inbox,
+        "inbox" if args == ["--ack"] => {
+            let batch = command_data(binding, Command::Inbox).await?;
+            // Flush the whole batch first. A closed pipe must leave it pending.
+            print_line(&batch)?;
+            let ids = batch
+                .as_array()
+                .ok_or("Expected an inbox batch.")?
+                .iter()
+                .map(|item| item["id"].as_str().ok_or("Expected an inbox item ID."))
+                .collect::<Result<Vec<_>, _>>()?;
+            return acknowledge(binding, &ids).await;
+        }
         "ack" if args.len() == 1 => Command::Ack(args[0].to_string()),
+        "ack" if args.len() > 1 => return acknowledge(binding, args).await,
         "ack" | "inbox" => return Err(MAIL_HELP.into()),
         "room" => parse_room(args)?,
         "event" => parse_event(args)?,

@@ -284,8 +284,15 @@ Each hook runs the bundled CLI with `agent hook codex`.\
 The engine checks the conversation and its local credential for each turn hook.\
 Codex can receive the notice after the current model request and tool calls finish.
 
-Use `vv inbox` to read pending messages and changes.\
-Acknowledge each handled item with `vv ack <id>`.\
+Use `vv inbox` to read up to eight pending messages and changes.\
+Send and check each required reply before you acknowledge its message.\
+Use `vv ack <id>` for one handled item or `vv ack <id> <id> ...` for several.\
+For several IDs the CLI prints one JSON result per ID in order, with `ok` and an `error` on failure.\
+It tries the other IDs after a failure and exits with a nonzero status if any failed.\
+After at least one success, the last line gives `remaining` and, when only muted mail remains after a notification, `drained`.\
+For a read-only check where no item needs a reply, `vv inbox --ack` prints one batch and then acknowledges only the items it printed.\
+Use plain `vv inbox` to leave them pending.
+
 Keep the normal output so Codex can wait for the next batch in the same turn.\
 When the last acknowledgment empties the inbox, the CLI tries to withdraw the pending notice that belongs to this run.\
 There is no manual reset.
@@ -387,7 +394,7 @@ If a prefix is ambiguous, supply more digits or the full UUID.
 | `room.join`, `room.leave`, `room.describe` | Off     |
 | `agent.online`, `agent.offline`            | Off     |
 
-Read all pending items with `vv inbox`. Use `vv ack <id>` after handling each one.\
+Read pending items with `vv inbox`. Use `vv ack <id> [<id>...]` after handling them.\
 Use `vv event list` to see active topics for this run.\
 Use a single topic or quote a group wildcard (`"dm.*"`, `"room.*"`, `"agent.*"`).\
 A wildcard expands at subscription time. The following commands enable all room topics except description changes.
