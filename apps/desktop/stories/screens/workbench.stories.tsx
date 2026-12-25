@@ -1014,6 +1014,21 @@ export const PagerLight: Story = {
 export const PagerRoom: Story = { ...Pager }
 /** The screen test opens a message. */
 export const PagerMessage: Story = { ...PagerLight }
+/** A launch with a first prompt, which older entries do not have. */
+export const PagerLaunch: Story = {
+  ...Pager,
+  args: {
+    ...Pager.args,
+    mail: sampleMail('Read the test report.\nList the failures.'),
+  },
+}
+export const PagerLaunchReflow320: Story = {
+  ...PagerLight,
+  args: {
+    ...Pager.args,
+    mail: sampleMail('Review this identifier.\n'.padEnd(4096, 'a')),
+  },
+}
 /** The screen test opens the details of a room at 320 by 640 CSS pixels. */
 export const PagerReflow320: Story = { ...Pager }
 /** The Pager before the engine answers the first snapshot. */

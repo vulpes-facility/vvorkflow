@@ -1104,6 +1104,15 @@
                     "profile": {
                       "description": "The launch profile: `claude`, `codex`, `agy` or `shell`.",
                       "type": "string"
+                    },
+                    "promptBytes": {
+                      "description": "The size of the first prompt in UTF-8 bytes. Only the ledger keeps the text.",
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "uint",
+                      "minimum": 0
                     }
                   },
                   "required": [
@@ -2175,6 +2184,13 @@
                   },
                   "profile": {
                     "type": "string"
+                  },
+                  "prompt": {
+                    "description": "The first prompt, absent for a shell or a record from an earlier engine.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   },
                   "session": {
                     "description": "The terminal session that the launch started.",
@@ -5770,6 +5786,15 @@
             "profile": {
               "description": "The launch profile: `claude`, `codex`, `agy` or `shell`.",
               "type": "string"
+            },
+            "promptBytes": {
+              "description": "The size of the first prompt in UTF-8 bytes. Only the ledger keeps the text.",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint",
+              "minimum": 0
             }
           },
           "required": [

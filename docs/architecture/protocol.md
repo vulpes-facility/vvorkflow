@@ -114,6 +114,11 @@ Each new field is optional, so the primary reads the sessions of an earlier engi
    These events carry data, so the engine sends each one, not one notice for many.\
    A connection that falls 256 events behind misses the oldest ones.
 5. `SessionInfo.launched` names the launch of a session: its ID, the session, the mail ID and the program of the agent that launched it, the profile, the model and the effort, the depth, and the time.\
+   Its optional `promptBytes` gives the size of the first prompt in UTF-8 bytes.\
+   The local IDE launch request MUST include `prompt` for an agent and MUST omit it for a shell.\
+   The `launch` field of the record in the caller's ledger keeps the first prompt in `MailLaunch.prompt`.\
+   A shell launch and records from earlier engines have no prompt fields.\
+   A session and the list of terminals MUST NOT include the prompt text.\
    The title of a launched session is its profile until its program sets one.\
    `MailRun.launchedBy` and `MailRun.terminal` are only in `mail.read` of the owner, never in the runs of a peer, and the mail history has a `launch` record for each launch.
 

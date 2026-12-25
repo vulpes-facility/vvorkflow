@@ -56,6 +56,24 @@ An agent launches a terminal only through `vv ide`, on the local mail endpoint o
    At most 4 launched sessions run at once, whatever the policy says, and an accepted launch comes at least 3 seconds after the last one.\
    A terminal of the user does not count as a launch, but each session counts toward the limit of 64 sessions.
 
+7. The CLI and the engine MUST require a first prompt of 1 to 4096 UTF-8 bytes for an agent.\
+   A shell launch MUST have no prompt.\
+   The CLI reads at most 4097 bytes for `--prompt -` and rejects a larger prompt or invalid UTF-8.\
+   The only allowed control characters are tab and line feed.\
+   The selected shell starts a private helper whose command contains no prompt text.\
+   The helper passes the prompt as one program argument and removes its launch variables from the environment of the child.\
+   Only the launch record in the caller's ledger keeps the text.
+8. On Windows, the engine finds a program name without an extension, such as `codex`, as a shell does: the first `.exe`, `.cmd` or `.bat` file in `PATH` and in the folders where the agents install themselves.\
+   A program path without an extension gets the first of these files that exists.\
+   The standard library starts a batch program (`.cmd` or `.bat`) through `cmd.exe`, with each argument escaped, and `cmd.exe` runs a line of at most 8191 characters.\
+   Before it starts a terminal, the engine MUST refuse a line feed in the prompt of a batch program, and a line longer than 8191 characters.\
+   The error MUST NOT show the prompt, and it MUST ask for a shorter prompt or a native program.\
+   A native program takes each prompt of 1 to 4096 bytes.
+9. On Windows, the helper waits for the agent and exits with its exit code.\
+   When the agent handles a Ctrl+C event, the helper and the shell keep the terminal until the agent exits.\
+   A PowerShell profile also exits with the code of the agent after a Ctrl+C.\
+   Known limit: after a Ctrl+C, `cmd.exe` asks whether to end a batch program when its agent exits, as in any terminal.
+
 ## Linux engine update limits
 
 The CLI accepts a manifest of at most 64 KiB, checksums and individual signatures of at most 8 KiB each and packages of at most 64 MiB each.

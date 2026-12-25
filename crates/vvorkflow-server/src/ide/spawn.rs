@@ -1,26 +1,25 @@
-//! The command of a launched agent (`docs/architecture/limits.md`, "Agent
-//! launches"): one rule set for each system. The default shell, or the shell
-//! profile that the agent names, runs the program of the owner as one
-//! command and ends with it, so the terminal closes when the agent exits.
-//! The words are quoted as the harness command of the web UI quotes them
-//! (`apps/desktop/src/pages/workbench/model/harness-command.ts`), and the
-//! engine never types the command into a shell.
+//! Agent launches from the local IDE endpoint. The chosen shell starts a
+//! native forwarding helper. Only that helper sees the program arguments.
+mod arguments;
+mod batch;
+mod native;
+
 use serde::Deserialize;
+use std::path::Path;
 use vvorkflow_protocol::{MailAgent, TerminalProfile};
 
-/// How a shell reads one command.
+pub use native::run_agent;
+use native::{HELPER, PROGRAM, PROMPT, Program};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Shell {
-    /// `cmd.exe`: double quotes, and `%` expands even inside them.
+enum Shell {
     Cmd,
-    /// PowerShell: single quotes, and `&` calls a quoted path.
     Pwsh,
-    /// A POSIX shell, such as zsh, bash or fish: single quotes.
     Posix,
 }
 
 /// The shell of a program path, by the name of its file.
-pub(crate) fn shell_of(program: &str) -> Shell {
+fn shell_of(program: &str) -> Shell {
     let name = program
         .rsplit(['/', '\\'])
         .next()
@@ -34,48 +33,7 @@ pub(crate) fn shell_of(program: &str) -> Shell {
     }
 }
 
-/// The words that need no quotes in any shell.
-fn is_plain(word: &str) -> bool {
-    !word.is_empty()
-        && word
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"_./:+-".contains(&b))
-}
-
-/// One word in quotes, for `shell`.
-fn quoted(word: &str, shell: Shell) -> String {
-    match shell {
-        Shell::Cmd => format!("\"{word}\""),
-        Shell::Pwsh => format!("'{}'", word.replace('\'', "''")),
-        Shell::Posix => format!("'{}'", word.replace('\'', "'\\''")),
-    }
-}
-
-/// Refuses for `cmd.exe` a word that its double quotes do not keep as it
-/// is: a `"` ends the quotes, `%` expands also inside them, and so does `!`
-/// where delayed expansion is on. The program path and each word that the
-/// line quotes pass this one check.
-fn cmd_keeps(what: &str, word: &str) -> Result<(), String> {
-    if word.contains(['"', '%', '!']) {
-        return Err(format!(
-            "cmd.exe cannot pass {what} {word:?}: it has \", % or !, which its quotes do not \
-             keep. Use a PowerShell profile for this launch."
-        ));
-    }
-    Ok(())
-}
-
-/// One word for `shell`, in quotes only when it needs them.
-fn word(word: &str, shell: Shell) -> String {
-    if is_plain(word) {
-        word.to_owned()
-    } else {
-        quoted(word, shell)
-    }
-}
-
-/// The arguments of the owner for an agent program: one line of shell text,
-/// which the shell reads as it is, or a list of words.
+/// The owner's argument line or the list of words in old settings.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(untagged)]
 pub(crate) enum Args {
@@ -178,79 +136,88 @@ pub(crate) fn model_args(
     Ok(args)
 }
 
-/// The one command line that runs `program` with the arguments of the owner
-/// and then `extra`, which are always in quotes. Refuses a line with a
-/// control character, which a terminal reads as a key, and for `cmd.exe` a
-/// program path or a word with a character that its quotes do not keep. A
-/// line of the owner is shell text that `cmd.exe` reads as the owner wrote
-/// it, so it has no such check.
-pub(crate) fn command_line(
-    program: &str,
-    owner: &Args,
-    extra: &[String],
-    shell: Shell,
-) -> Result<String, String> {
-    if shell == Shell::Cmd {
-        cmd_keeps("the program", program)?;
-        let words = match owner {
-            Args::Words(words) => words.as_slice(),
-            Args::Line(_) => &[],
-        };
-        for word in words.iter().chain(extra) {
-            cmd_keeps("the argument", word)?;
-        }
+/// Construct the final argument vector once. The shell has no part in
+/// the interpretation of these arguments, even for a program in a shim.
+pub(crate) fn program(
+    agent: MailAgent,
+    path: String,
+    owner: Args,
+    model: Option<&str>,
+    effort: Option<&str>,
+    prompt: String,
+) -> Result<Program, String> {
+    if path.is_empty() || path.chars().any(char::is_control) {
+        return Err("Check the program path in Settings > Agents.".into());
     }
-    let path = word(program, shell);
-    let call = if shell == Shell::Pwsh && path.starts_with('\'') {
-        "& "
-    } else {
-        ""
+    let extra = model_args(agent, &owner, model, effort)?;
+    let mut args = arguments::owner_args(agent, &owner)?;
+    args.extend(extra);
+    let flag = match agent {
+        MailAgent::Claude | MailAgent::Codex => "--",
+        MailAgent::Agy => "--prompt-interactive",
     };
-    let mut parts = vec![format!("{call}{path}")];
-    match owner {
-        Args::Line(line) if !line.trim().is_empty() => parts.push(line.trim().to_owned()),
-        Args::Line(_) => {}
-        Args::Words(words) => parts.extend(words.iter().map(|w| word(w, shell))),
+    args.extend([flag.into(), prompt]);
+    // A batch file has limits that a native program has not. Report them
+    // before a session or a ledger record exists.
+    if cfg!(windows) && batch::is_batch(&path) {
+        batch::check(&path, &args)?;
     }
-    parts.extend(extra.iter().map(|w| quoted(w, shell)));
-    let line = parts.join(" ");
-    if line.chars().any(char::is_control) {
-        return Err("The command of the agent has a control character.".into());
-    }
-    Ok(line)
+    Ok(Program { path, args })
 }
 
-/// The variable that holds the command for `cmd.exe`, which expands it once,
-/// so that its quotes reach `cmd.exe` as they are.
-pub(crate) const CMD_LINE: &str = "VVORKFLOW_LAUNCH";
-
-/// The shell profile that runs `line` and ends with it, and the variables
-/// that it needs. macOS starts a login shell, as its terminals do, so the
-/// agent gets the PATH of the user.
+/// The profile still runs a single command and ends with it. Only the
+/// private CLI path is part of that command. The payload goes through
+/// the environment to the helper, which removes it before starting the agent.
 pub(crate) fn launch_profile(
     shell: &TerminalProfile,
-    line: String,
-) -> (TerminalProfile, Vec<(String, String)>) {
+    helper: &Path,
+    mut program: Program,
+) -> Result<(TerminalProfile, Vec<(String, String)>), String> {
+    let path = helper
+        .to_str()
+        .ok_or("The workspace CLI path is not UTF-8.")?;
     let mut profile = shell.clone();
-    let mut env = Vec::new();
+    let mut command = path.to_owned();
     profile.arguments = match shell_of(&shell.program) {
         Shell::Cmd => {
-            env.push((CMD_LINE.into(), line));
-            ["/d", "/s", "/c", "%VVORKFLOW_LAUNCH%"]
+            // No outer quotes on /c. cmd expands the variable once after
+            // removing the outer quotes, so it keeps those of the path.
+            command = format!(r#""{path}" --run-agent"#);
+            ["/d", "/v:off", "/s", "/c", "%VVORKFLOW_LAUNCH%"]
                 .map(Into::into)
                 .into()
         }
-        Shell::Pwsh => vec!["-NoLogo".into(), "-Command".into(), line],
+        // A Ctrl+C stops the script of PowerShell after the agent exits, so
+        // a plain `; exit` would not run. The `finally` block runs anyway.
+        Shell::Pwsh => vec![
+            "-NoLogo".into(),
+            "-Command".into(),
+            "try { & $env:VVORKFLOW_LAUNCH --run-agent } finally { exit $LASTEXITCODE }".into(),
+        ],
         Shell::Posix => {
             let mut args = Vec::new();
             if cfg!(target_os = "macos") {
                 args.push("-l".into());
             }
-            args.extend(["-c".into(), format!("exec {line}")]);
+            args.extend([
+                "-c".into(),
+                r#"exec "$VVORKFLOW_LAUNCH" --run-agent"#.into(),
+            ]);
             args
         }
     };
-    (profile, env)
+    // cmd ignores inherited variables over 8191 characters. Even a
+    // 4096-byte prompt can exceed that limit after JSON escaping.
+    let prompt = program.args.pop().ok_or("Missing first prompt.")?;
+    let value = serde_json::to_string(&program).map_err(|error| error.to_string())?;
+    Ok((
+        profile,
+        vec![
+            (HELPER.into(), command),
+            (PROGRAM.into(), value),
+            (PROMPT.into(), prompt),
+        ],
+    ))
 }
 
 #[cfg(test)]
@@ -266,45 +233,55 @@ mod tests {
     }
 
     #[test]
-    fn the_model_and_the_effort_follow_the_owner_in_quotes() {
-        let none = Args::default();
-        let owner = Args::Line("--verbose".into());
-        let extra =
-            model_args(MailAgent::Claude, &owner, Some("sonnet[1m]"), Some("high")).unwrap();
-        assert_eq!(extra, ["--model", "sonnet[1m]", "--effort", "high"]);
-        assert_eq!(
-            command_line("claude", &owner, &extra, Shell::Posix).unwrap(),
-            "claude --verbose '--model' 'sonnet[1m]' '--effort' 'high'"
-        );
-        let codex = model_args(MailAgent::Codex, &none, Some("gpt-5.5"), Some("xhigh")).unwrap();
-        assert_eq!(
-            codex,
-            ["-m", "gpt-5.5", "-c", "model_reasoning_effort=xhigh"]
-        );
-        assert_eq!(
-            command_line(
-                r"C:\Program Files\nodejs\codex.cmd",
-                &Args::Words(vec!["--a b".into()]),
-                &codex,
-                Shell::Cmd
+    fn the_first_prompt_is_one_argument_after_the_owner_model_and_effort() {
+        let prompt = "--help ! \"quoted\" | '*'\t한글 \\";
+        let build = |agent| {
+            program(
+                agent,
+                "agent path".into(),
+                line("--verbose"),
+                Some("sonnet[1m]"),
+                Some("high"),
+                prompt.into(),
             )
-            .unwrap(),
-            r#""C:\Program Files\nodejs\codex.cmd" "--a b" "-m" "gpt-5.5" "-c" "model_reasoning_effort=xhigh""#
+            .unwrap()
+            .args
+        };
+        assert_eq!(
+            build(MailAgent::Claude),
+            [
+                "--verbose",
+                "--model",
+                "sonnet[1m]",
+                "--effort",
+                "high",
+                "--",
+                prompt
+            ]
         );
         assert_eq!(
-            command_line(
-                r"C:\it's\agy.exe",
-                &Args::default(),
-                &model_args(MailAgent::Agy, &none, None, Some("low")).unwrap(),
-                Shell::Pwsh
-            )
-            .unwrap(),
-            r"& 'C:\it''s\agy.exe' '--effort' 'low'"
+            build(MailAgent::Codex),
+            [
+                "--verbose",
+                "-m",
+                "sonnet[1m]",
+                "-c",
+                "model_reasoning_effort=high",
+                "--",
+                prompt
+            ]
         );
-        assert!(
-            model_args(MailAgent::Agy, &none, None, None)
-                .unwrap()
-                .is_empty()
+        assert_eq!(
+            build(MailAgent::Agy),
+            [
+                "--verbose",
+                "--model",
+                "sonnet[1m]",
+                "--effort",
+                "high",
+                "--prompt-interactive",
+                prompt
+            ]
         );
     }
 
@@ -374,88 +351,113 @@ mod tests {
     }
 
     #[test]
-    fn a_control_character_or_a_cmd_metacharacter_is_refused() {
-        let none = Args::default();
-        assert!(command_line("claude", &Args::Line("a\rb".into()), &[], Shell::Posix).is_err());
-        assert!(command_line("cla\u{1b}ude", &none, &[], Shell::Pwsh).is_err());
-        for program in [
-            r"C:\a%PATH%\claude.cmd",
-            r#"C:\a"b\claude.cmd"#,
-            r"C:\a!b\x.cmd",
+    fn only_the_helper_is_a_shell_command() {
+        let prompt = "\" % ! & | < > ^ ( )\t한글";
+        for name in [
+            r"C:\Windows\System32\cmd.exe",
+            "pwsh.exe",
+            "powershell.exe",
+            "/bin/zsh",
         ] {
-            assert!(
-                command_line(program, &none, &[], Shell::Cmd).is_err(),
-                "{program}"
-            );
-        }
-        assert!(command_line(r"C:\a%b\claude.cmd", &none, &[], Shell::Pwsh).is_ok());
-    }
-
-    /// Each word that `cmd.exe` gets in quotes has the rule of the program
-    /// path: a word of the owner or of the launch with `"` could end the
-    /// quotes and run a second command, and one with `%` or `!` expands.
-    #[test]
-    fn each_quoted_word_for_cmd_has_the_rule_of_the_program_path() {
-        let program = r"C:\Program Files\nodejs\codex.cmd";
-        for word in [r#"a" & calc & ""#, "%USERPROFILE%", "!PATH!", "50%"] {
-            let owner = words(&["--profile", word]);
-            let reason = command_line(program, &owner, &[], Shell::Cmd).unwrap_err();
-            assert!(reason.contains(&format!("{word:?}")), "{reason}");
-            let extra = [word.to_owned()];
-            assert!(command_line(program, &Args::default(), &extra, Shell::Cmd).is_err());
-            for shell in [Shell::Pwsh, Shell::Posix] {
-                assert!(command_line(program, &owner, &extra, shell).is_ok());
+            let shell = TerminalProfile {
+                name: "shell".into(),
+                program: name.into(),
+                arguments: vec!["-l".into()],
+                default: true,
+            };
+            let target = program(
+                MailAgent::Codex,
+                "codex".into(),
+                Args::default(),
+                None,
+                None,
+                prompt.into(),
+            )
+            .unwrap();
+            let (profile, env) = launch_profile(&shell, Path::new("a path/vv"), target).unwrap();
+            assert!(profile.arguments.iter().all(|word| !word.contains(prompt)));
+            let payload: Program = serde_json::from_str(&env[1].1).unwrap();
+            assert_eq!(payload.args, ["--"]);
+            assert_eq!(env[2], (PROMPT.to_owned(), prompt.to_owned()));
+            match shell_of(name) {
+                Shell::Cmd => {
+                    assert_eq!(
+                        profile.arguments,
+                        ["/d", "/v:off", "/s", "/c", "%VVORKFLOW_LAUNCH%"]
+                    );
+                    assert_eq!(env[0].1, r#""a path/vv" --run-agent"#);
+                }
+                Shell::Pwsh => assert!(
+                    profile
+                        .arguments
+                        .last()
+                        .unwrap()
+                        .contains("& $env:VVORKFLOW_LAUNCH --run-agent")
+                ),
+                Shell::Posix => {
+                    assert_eq!(
+                        profile.arguments.contains(&"-l".into()),
+                        cfg!(target_os = "macos")
+                    );
+                    assert_eq!(
+                        profile.arguments.last().unwrap(),
+                        r#"exec "$VVORKFLOW_LAUNCH" --run-agent"#
+                    );
+                }
             }
         }
-        // A line of the owner is cmd text as the owner wrote it.
-        let line = line(r#"--profile "%USERPROFILE%\review""#);
-        assert!(command_line(program, &line, &[], Shell::Cmd).is_ok());
+    }
+
+    /// A native program takes each first prompt that the CLI allows. A
+    /// batch file takes only the prompts whose line `cmd.exe` can run.
+    #[test]
+    fn a_native_program_takes_the_longest_prompt_and_a_batch_file_its_line() {
+        let prompt = "%".repeat(crate::agent_tools::launch::MAX_PROMPT_BYTES);
+        let start = |path: &str| {
+            program(
+                MailAgent::Codex,
+                path.into(),
+                Args::default(),
+                None,
+                None,
+                prompt.clone(),
+            )
+        };
+        assert_eq!(start("codex.exe").unwrap().args.last(), Some(&prompt));
+        assert_eq!(start("codex.cmd").is_err(), cfg!(windows));
+        assert!(start("codex.cmd").map_or_else(|e| !e.contains('%'), |_| true));
     }
 
     #[test]
-    fn each_shell_runs_the_line_once_and_ends_with_it() {
-        let shell = |program: &str| TerminalProfile {
-            name: "shell".into(),
-            program: program.into(),
-            arguments: vec!["-l".into()],
-            default: true,
-        };
-        let (cmd, env) = launch_profile(&shell(r"C:\Windows\System32\cmd.exe"), "a \"b\"".into());
-        assert_eq!(cmd.arguments, ["/d", "/s", "/c", "%VVORKFLOW_LAUNCH%"]);
-        assert_eq!(env, [(CMD_LINE.to_owned(), "a \"b\"".to_owned())]);
-        let (pwsh, env) = launch_profile(&shell("pwsh.exe"), "& 'a b'".into());
-        assert_eq!(pwsh.arguments, ["-NoLogo", "-Command", "& 'a b'"]);
-        assert!(env.is_empty());
-        let (posix, _) = launch_profile(&shell("/bin/zsh"), "claude".into());
-        let login: &[&str] = if cfg!(target_os = "macos") {
-            &["-l"]
-        } else {
-            &[]
-        };
-        assert_eq!(posix.arguments, [login, &["-c", "exec claude"]].concat());
-        assert_eq!(shell_of("PowerShell.EXE"), Shell::Pwsh);
-        assert_eq!(shell_of("/usr/bin/fish"), Shell::Posix);
-    }
-
-    // zsh expands `[1m]` as a pattern unless it is in quotes.
-    #[cfg(unix)]
-    #[test]
-    fn zsh_keeps_a_model_with_brackets() {
-        if !std::path::Path::new("/bin/zsh").exists() {
-            return;
+    fn only_a_windows_batch_file_cannot_take_a_line_feed() {
+        for name in [
+            "program.exe",
+            "program.BaT",
+            "program.cMd",
+            "bat.exe",
+            "claude",
+        ] {
+            let result = program(
+                MailAgent::Claude,
+                name.into(),
+                Args::default(),
+                None,
+                None,
+                "a\nb".into(),
+            );
+            let refused = cfg!(windows) && matches!(name, "program.BaT" | "program.cMd");
+            assert_eq!(result.is_err(), refused);
         }
-        let line = command_line(
-            "printf",
-            &Args::Line("%s\\\\n".into()),
-            &["sonnet[1m]".into()],
-            Shell::Posix,
-        )
-        .unwrap();
-        let output = std::process::Command::new("/bin/zsh")
-            .args(["-c", &format!("exec {line}")])
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-        assert_eq!(String::from_utf8_lossy(&output.stdout), "sonnet[1m]\n");
+        assert!(
+            program(
+                MailAgent::Claude,
+                "bad\npath".into(),
+                Args::default(),
+                None,
+                None,
+                "ok".into()
+            )
+            .is_err()
+        );
     }
 }
