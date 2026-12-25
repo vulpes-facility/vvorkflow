@@ -42,5 +42,8 @@ The type of a local path in the Rust code is `RealPath` (`crates/vvorkflow-engin
 3. A text that this code wrote from a value, such as the base of the linked worktrees or an approved worktree, becomes a value again with no call to the file system, so a link at that path cannot widen an access.\
    A text in another form matches nothing.
 4. `RealPath::for_external` gives the form for a shell, another program, or a person, on Windows without `\\?\` where a plain path names the same entry.\
+   `paths::external` gives the same form for a path that is not a value, such as the text of a request in a message, with no call to the file system.\
+   Each message for a person MUST show a path in that form.\
    The code MUST NOT store or compare that form.
 5. A key of another engine, such as the key of a workspace of a remote PC, stays opaque text: this computer never resolves it.
+6. A client keeps the exact text of each path of an engine as a key and as an argument of a request, and shows it through `displayPath` (`apps/desktop/src/shared/lib/display-path.ts`), which shows the plain form of a drive or a share of Windows.

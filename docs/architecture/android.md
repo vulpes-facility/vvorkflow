@@ -99,7 +99,8 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
 
 - Show recent workspace files and folders on the PC and the projects under its projects root.\
   A workspace can have multiple projects and worktrees.\
-  Use paths from the PC and the protocol's relative paths for entries.
+  Use paths from the PC and the protocol's relative paths for entries.\
+  Each row, top bar and option shows a path of a PC on Windows in its plain form, without `\\?\` ([Engineering](../conventions/engineering.md#normalize-paths-at-each-boundary), rule 6).
 - Watch an open worktree before reading its contents.\
   File changes invalidate the relevant queries.\
   A clean editor takes the new text and line endings.\
