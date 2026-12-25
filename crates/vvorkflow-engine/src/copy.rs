@@ -4,8 +4,6 @@
 //! connection. An answer gives the name and the execute bit of the file,
 //! for the checks of the client, and never its path.
 
-use std::path::Path;
-
 use vvorkflow_protocol::{CopyRange, EngineError, ErrorCode};
 
 use crate::locate::LooseFile;
@@ -65,19 +63,9 @@ impl Engine {
                 {
                     return Err(changed(shown));
                 }
-                let gone = |detail: String| EngineError {
-                    code: ErrorCode::NotFound,
-                    message: format!("{shown} is no longer there.{detail}"),
-                };
-                let parent = loose.path.parent().ok_or_else(|| gone(String::new()))?;
                 let opened = {
                     let _changes = self.changes()?;
-                    let dir = cap_std::fs::Dir::open_ambient_dir(
-                        parent.as_path(),
-                        cap_std::ambient_authority(),
-                    )
-                    .map_err(|error| gone(format!(" {error}")))?;
-                    files::open_file(&dir, Path::new(shown), shown, false)?
+                    loose.open(false)?
                 };
                 (opened, shown, shown, Some(loose.revision.as_str()))
             }

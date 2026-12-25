@@ -368,6 +368,17 @@ impl Engine {
                     "Only the local app can ask for a system path.".to_owned(),
                 ));
             }
+            // A tab of a file outside the worktrees is only of the local app
+            // (`docs/architecture/files.md`, "Files outside the worktrees").
+            Request::OpenLoose(_)
+            | Request::CloseLoose(_)
+            | Request::ReadLoose(_)
+            | Request::WriteLoose(_) => {
+                return Err(error(
+                    ErrorCode::PermissionDenied,
+                    "Only the local app can open a file outside the open folders.".to_owned(),
+                ));
+            }
             Request::OpenFolder(open) => {
                 return self
                     .remote_real(&absolute(&open.path)?, &open.path)
@@ -747,6 +758,10 @@ impl Engine {
             // The connection keeps the tokens of the loose files.
             | Request::LocateEntry(_)
             | Request::ResolveLoose(_)
+            | Request::OpenLoose(_)
+            | Request::CloseLoose(_)
+            | Request::ReadLoose(_)
+            | Request::WriteLoose(_)
             | Request::ReadCopyRange(_) => {
                 return Err(error(
                     ErrorCode::FailedPrecondition,

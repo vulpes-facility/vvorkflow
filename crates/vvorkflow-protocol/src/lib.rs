@@ -12,7 +12,7 @@ pub mod windows_names;
 
 /// The version of this protocol. It changes at each change that an older
 /// client or engine cannot read, also a new method.
-pub const PROTOCOL_VERSION: u32 = 19;
+pub const PROTOCOL_VERSION: u32 = 20;
 
 /// The first protocol version whose session requests, frames, and session
 /// events keep their shape in each later version, so that an app can use the
@@ -50,6 +50,14 @@ pub enum Request {
     /// desktop action. Answers a [`ResolvedEntry`]. Since protocol 19.
     #[serde(rename = "entry.resolveLoose")]
     ResolveLoose(ResolveLoose),
+    /// Keeps the loose file of a token of [`Location::Loose`] for a tab of a
+    /// local desktop, until [`Request::CloseLoose`]. Answers [`Done`]. Since
+    /// protocol 20.
+    #[serde(rename = "entry.openLoose")]
+    OpenLoose(LooseRef),
+    /// Ends a token of a loose file. Answers [`Done`]. Since protocol 20.
+    #[serde(rename = "entry.closeLoose")]
+    CloseLoose(LooseRef),
     /// Answers each [`ChangedPath`] of the worktree.
     #[serde(rename = "git.status")]
     ReadStatus(ReadStatus),
@@ -129,6 +137,14 @@ pub enum Request {
     /// Writes a file. Answers its new [`FileVersion`].
     #[serde(rename = "file.write")]
     WriteFile(WriteFile),
+    /// Answers the [`FileText`] of the loose file of a token that
+    /// [`Request::OpenLoose`] keeps. Since protocol 20.
+    #[serde(rename = "file.readLoose")]
+    ReadLoose(LooseRef),
+    /// Writes the loose file of a token that [`Request::OpenLoose`] keeps.
+    /// Answers its new [`FileVersion`]. Since protocol 20.
+    #[serde(rename = "file.writeLoose")]
+    WriteLoose(WriteLoose),
     /// Answers the [`FileText`] of a file in the commit `HEAD`.
     #[serde(rename = "git.show")]
     ShowFile(ShowFile),
@@ -479,6 +495,27 @@ pub struct LocateEntry {
 #[serde(rename_all = "camelCase")]
 pub struct ResolveLoose {
     pub token: String,
+}
+
+/// The loose file of a token that `entry.locate` gave this connection, for
+/// a tab of a local desktop: only a client on the computer of the engine
+/// opens, reads, writes or closes it, and the token reaches that one file.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LooseRef {
+    pub token: String,
+}
+
+/// Writes the text of the loose file of a token that `entry.openLoose`
+/// keeps, as [`WriteFile`] writes a file of a worktree, only over the file
+/// that is there.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WriteLoose {
+    pub token: String,
+    pub text: String,
+    /// The version of the file that the text replaces.
+    pub expected: String,
 }
 
 /// Where a path of [`LocateEntry`] is. The answer never holds the absolute
@@ -1972,6 +2009,8 @@ pub fn schema() -> schemars::Schema {
         locate_entry: LocateEntry,
         located: Located,
         resolve_loose: ResolveLoose,
+        loose_ref: LooseRef,
+        write_loose: WriteLoose,
         read_status: ReadStatus,
         git_state: GitState,
         git_update: GitUpdate,

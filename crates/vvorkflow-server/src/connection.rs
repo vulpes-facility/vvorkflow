@@ -1192,6 +1192,48 @@ async fn read<S>(
                     });
                     continue;
                 }
+                if let Request::OpenLoose(_)
+                | Request::CloseLoose(_)
+                | Request::ReadLoose(_)
+                | Request::WriteLoose(_) = &request
+                {
+                    // A tab of a file outside the worktrees is only of the
+                    // local app.
+                    if attached.remote.is_some() {
+                        let value = shared.engine.refuse_outside_projects(&request);
+                        answer(send, id, value.map(|()| Response::Done(Done {}))).await;
+                        continue;
+                    }
+                    let engine = Arc::clone(&shared.engine);
+                    let workers = Arc::clone(&shared.workers);
+                    let (send, loose) = (send.clone(), Arc::clone(&attached.loose));
+                    let lifetime = attached.lifetime.clone();
+                    requests.spawn(async move {
+                        let Ok(worker) = workers.acquire_owned().await else {
+                            return;
+                        };
+                        let value = tokio::task::spawn_blocking(move || {
+                            let _worker = worker;
+                            // Each request commits only while the connection
+                            // is active: its cleanup runs after its end.
+                            let now = std::time::Instant::now();
+                            lifetime
+                                .while_open(|| loose_tab(&engine, &loose, request, now))
+                                .unwrap_or_else(|| {
+                                    let message = "The connection ended.".to_owned();
+                                    Err(refusal(ErrorCode::FailedPrecondition, message))
+                                })
+                        })
+                        .await
+                        .map_err(|error| {
+                            let message = format!("The request stopped: {error}");
+                            refusal(ErrorCode::FailedPrecondition, message)
+                        })
+                        .and_then(|value| value);
+                        answer(&send, id, value).await;
+                    });
+                    continue;
+                }
                 if let Request::ReadCopyRange(read) = request {
                     // The worktree of an entry is in the reach of a remote
                     // client, as for each request of a worktree.
@@ -1614,6 +1656,48 @@ fn loose_entry(file: Option<vvorkflow_engine::locate::LooseFile>) -> Result<Resp
     }))
 }
 
+/// The answer of a request of a tab of a loose file of the local app
+/// (`docs/architecture/files.md`, "Files outside the worktrees"): the open
+/// and the close of its token, and the read and the write of its text, only
+/// through a token that the tab opened.
+fn loose_tab(
+    engine: &Engine,
+    loose: &crate::loose::LooseFiles,
+    request: Request,
+    now: std::time::Instant,
+) -> Result<Response, EngineError> {
+    let done = Response::Done(Done {});
+    match request {
+        Request::OpenLoose(open) => {
+            loose
+                .open(&open.token, engine, now)
+                .ok_or_else(loose_gone)?;
+            Ok(done)
+        }
+        Request::CloseLoose(close) => {
+            loose.end(&close.token);
+            Ok(done)
+        }
+        Request::ReadLoose(read) => {
+            let file = loose
+                .opened(&read.token, engine, now)
+                .ok_or_else(tab_gone)?;
+            Ok(Response::Text(engine.read_loose(&file)?))
+        }
+        Request::WriteLoose(write) => {
+            let file = loose
+                .opened(&write.token, engine, now)
+                .ok_or_else(tab_gone)?;
+            let version = engine.write_loose(&file, &write.text, &write.expected)?;
+            Ok(Response::Version(version))
+        }
+        _ => Err(refusal(
+            ErrorCode::InvalidArgument,
+            "This is no request of a loose file.".to_owned(),
+        )),
+    }
+}
+
 /// A part of a file for a copy on the computer of the client. Each part
 /// commits only while the connection is active, under its admission, as an
 /// open does; a loose file only while its token holds.
@@ -1658,6 +1742,15 @@ fn loose_gone() -> EngineError {
     refusal(
         ErrorCode::NotFound,
         "The file of this link changed, or the link is too old. Point at the link again."
+            .to_owned(),
+    )
+}
+
+/// The error of a token of a tab that no longer holds.
+fn tab_gone() -> EngineError {
+    refusal(
+        ErrorCode::NotFound,
+        "This tab no longer reaches its file: the file moved, another file replaced it, or the engine started again. Open it again from the terminal."
             .to_owned(),
     )
 }
