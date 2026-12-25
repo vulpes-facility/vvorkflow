@@ -516,12 +516,16 @@ test(
       await session.run(
         `[...document.querySelectorAll('[role="dialog"] button')].find((button) => button.textContent === 'Copy').click()`,
       )
+      // The app makes the file of the copy and then writes it, so the test
+      // waits for its text, and not only for the file.
       const copy = join(folder, 'inbox', 'dropped.txt')
       await until(
-        async () => existsSync(copy) || undefined,
-        'the copy is in inbox',
+        async () =>
+          (existsSync(copy) &&
+            readFileSync(copy, 'utf8') === 'from another program\n') ||
+          undefined,
+        'the copy in inbox has the text of the dropped file',
       )
-      assert.equal(readFileSync(copy, 'utf8'), 'from another program\n')
       // The copy question has ended. Its paths cannot start a second copy.
       await until(
         async () => !(await session.find('[role="dialog"]')),
