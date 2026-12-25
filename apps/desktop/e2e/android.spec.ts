@@ -149,6 +149,43 @@ test('the last row of the PCs shows the version of the app and opens its third-p
   expect((await studio.boundingBox())?.y).toBe(before)
 })
 
+test('the version and licenses fit above the bottom inset with large text', async ({
+  page,
+}) => {
+  // Android gives the whole WebView, including portals, the space above the bar.
+  const bottomInset = 48
+  const height = 640 - bottomInset
+  await page.setViewportSize({ width: 320, height })
+  await page.goto(story)
+  const version = page.getByText('vvorkflow 0.16.0', { exact: true })
+  const open = page.getByRole('button', { name: 'Third-party licenses' })
+  await expect(version).toBeVisible()
+  await page.evaluate(() => {
+    const root = document.documentElement
+    for (const token of ['--vv-text-sm', '--vv-leading-sm']) {
+      const size = getComputedStyle(root).getPropertyValue(token)
+      root.style.setProperty(token, `calc(${size} * 1.3)`)
+    }
+  })
+  await open.scrollIntoViewIfNeeded()
+  for (const item of [version, open]) {
+    await expect(item).toBeInViewport({ ratio: 1 })
+    expect(await item.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+      true,
+    )
+  }
+  expect((await open.boundingBox())!.height).toBeGreaterThanOrEqual(48)
+  await open.click()
+  const sheet = page.getByRole('dialog', { name: 'Third-party licenses' })
+  await expect
+    .poll(() => sheet.boundingBox())
+    .toEqual({ x: 0, y: 0, width: 320, height })
+  const close = sheet.getByRole('button', { name: 'Close' })
+  await expect(close).toBeInViewport({ ratio: 1 })
+  await close.click()
+  await expect(sheet).toBeHidden()
+})
+
 test('one Back closes the licenses sheet over the pairing form or the question before Forget PC, and the next Back closes that', async ({
   page,
 }) => {
