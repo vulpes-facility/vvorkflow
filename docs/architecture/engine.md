@@ -204,9 +204,13 @@ Status: done, in `crates/vvorkflow-server/src/local_engines.rs` (`vvorkflow_serv
    This applies to the user archive and the Debian packages.
    A switch back to an earlier service follows the same rule.
    A failed readiness check MUST leave the previous link in place.\
-   The installer creates the user command folder if it is missing.
-   It MUST replace only a link to a versioned server in `~/.local/lib/vvorkflow` or `/usr/lib/vvorkflow`.
+   Only the link step creates the user command folder if it is missing.\
+   The command check MUST NOT create either parent folder.\
+   The installer MUST replace only a link to a versioned server in `~/.local/lib/vvorkflow` or `/usr/lib/vvorkflow`.
    It MUST preserve and report any other entry and leave `/usr/bin` alone.
+   If the file system refuses [`RENAME_EXCHANGE`](https://man7.org/linux/man-pages/man2/rename.2.html) with `EINVAL`, the installer MAY use a plain rename under the service update lock.\
+   It MUST first read both links again and refuse the change if either stored target differs.\
+   The rename is atomic, but a writer that ignores the lock can change an entry between the last check and the rename.\
    Uninstall removes only a managed link to its own release.\
    Installation and `service status` show how to put `~/.local/bin` first on `PATH` if it is missing or a different executable comes first.
 
