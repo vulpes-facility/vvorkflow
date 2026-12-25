@@ -8,6 +8,8 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+pub mod windows_names;
+
 /// The version of this protocol. It changes at each change that an older
 /// client or engine cannot read, also a new method.
 pub const PROTOCOL_VERSION: u32 = 19;

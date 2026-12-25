@@ -24,7 +24,7 @@ use std::sync::{Arc, Mutex, RwLock, RwLockWriteGuard};
 use serde::{Deserialize, Serialize};
 use vvorkflow_protocol::{EngineError, ErrorCode, Workspace};
 
-use crate::{Engine, RealPath, error, is_private_folder, not_shared, starts_with_any_case};
+use crate::{Engine, RealPath, error, is_private_folder, not_shared, strip_prefix_any_case};
 
 /// The file of the shared workspaces in the state folder of the engine.
 const SHARED: &str = "shared.json";
@@ -163,7 +163,7 @@ pub(crate) struct Policy {
 /// the verbatim prefix of Windows: a check that refuses more never lets more
 /// through.
 fn same_key(a: &Path, b: &Path) -> bool {
-    starts_with_any_case(a, b) && a.components().count() == b.components().count()
+    strip_prefix_any_case(a, b).is_some_and(|rest| rest.as_os_str().is_empty())
 }
 
 /// Whether the hidden `keys` hold `key` by [`same_key`]: the one comparison
@@ -374,13 +374,28 @@ fn put<T: ?Sized>(lock: &RwLock<Arc<T>>, value: Arc<T>) {
 fn plain(path: &Path) -> PathBuf {
     let plain = crate::workspaces::plain(path);
     #[cfg(windows)]
+    let plain = crate::paths::windows_lexical(plain);
+    plain
+}
+
+/// The path in a root or project, before a lookup. A long path or a name
+/// that needs the verbatim form can still have a root with a plain form.
+/// Compare only the prefix, so the suffix cannot hide a private folder.
+fn lexical_relative<'a>(path: &'a Path, base: &Path) -> Option<&'a Path> {
+    #[cfg(windows)]
+    if let Some(std::path::Component::Prefix(prefix)) = path.components().next()
+        && prefix.kind().is_verbatim()
     {
-        dunce::simplified(&plain).to_path_buf()
+        return windows_relative(path, base);
     }
-    #[cfg(not(windows))]
-    {
-        plain
-    }
+    strip_prefix_any_case(path, base)
+}
+
+#[cfg(any(windows, test))]
+fn windows_relative<'a>(path: &'a Path, base: &Path) -> Option<&'a Path> {
+    let mut parts = path.components();
+    let prefix = parts.by_ref().take(base.components().count()).collect();
+    same_key(&crate::paths::windows_lexical(prefix), base).then_some(parts.as_path())
 }
 
 /// The identity of an entry: the volume and the index of a folder, and also
@@ -752,31 +767,30 @@ impl Engine {
             .is_some_and(|relative| !is_private_folder(relative))
     }
 
-    /// Whether the text of `path` is in the projects root, as the engine has
-    /// it or as the engine process gave it, and out of its private folder.
-    fn lexically_in_root(&self, path: &Path) -> bool {
-        [
+    /// The part of the text in the projects root, under the canonical
+    /// path or the path given at startup. A private folder under either
+    /// spelling takes precedence, even in a shared parent.
+    fn relative_to_projects<'a>(&self, path: &'a Path) -> Option<&'a Path> {
+        let mut found = None;
+        for root in [
             self.projects.canonical.as_path(),
             self.projects.path.as_path(),
-        ]
-        .into_iter()
-        .map(plain)
-        .any(|root| {
-            starts_with_any_case(path, &root)
-                && !starts_with_any_case(path, &root.join(".vvorkflow"))
-        })
+        ] {
+            if let Some(relative) = lexical_relative(path, &plain(root)) {
+                if is_private_folder(relative) {
+                    return Some(relative);
+                }
+                found = Some(relative);
+            }
+        }
+        found
     }
 
     /// Whether the text of `path` is in the private folder of the projects
     /// root, as the engine has it or as the engine process gave it.
     pub(crate) fn lexically_private(&self, path: &Path) -> bool {
-        let path = plain(path);
-        [
-            self.projects.canonical.as_path(),
-            self.projects.path.as_path(),
-        ]
-        .into_iter()
-        .any(|root| starts_with_any_case(&path, &plain(root).join(".vvorkflow")))
+        self.relative_to_projects(&plain(path))
+            .is_some_and(is_private_folder)
     }
 
     /// Whether the text of a path that a remote request names lets the
@@ -785,13 +799,15 @@ impl Engine {
     /// the path leads to, after its links.
     pub(crate) fn lexically_reached(&self, path: &Path) -> bool {
         let path = plain(path);
-        self.lexically_in_root(&path)
-            || self.sharing_policy().shared.iter().any(|approval| {
-                approval
-                    .projects
-                    .iter()
-                    .any(|project| starts_with_any_case(&path, &plain(Path::new(&project.path))))
-            })
+        if let Some(relative) = self.relative_to_projects(&path) {
+            return !is_private_folder(relative);
+        }
+        self.sharing_policy().shared.iter().any(|approval| {
+            approval
+                .projects
+                .iter()
+                .any(|project| lexical_relative(&path, &plain(Path::new(&project.path))).is_some())
+        })
     }
 
     /// Whether the text of a workspace key that a remote request names lets
@@ -804,11 +820,13 @@ impl Engine {
             return false;
         }
         let path = plain(path);
-        self.lexically_in_root(&path)
-            || policy
-                .shared
-                .iter()
-                .any(|approval| same_key(&path, &plain(Path::new(&approval.key))))
+        if let Some(relative) = self.relative_to_projects(&path) {
+            return !is_private_folder(relative);
+        }
+        policy
+            .shared
+            .iter()
+            .any(|approval| same_key(&path, &plain(Path::new(&approval.key))))
     }
 
     /// Whether a remote client reaches `path`: the projects root, or a
@@ -1228,6 +1246,99 @@ mod tests {
         }
         let file = tempfile::tempfile().unwrap();
         assert!(volume::local_handle(file.as_handle()));
+    }
+
+    /// Exercise the Windows rule on each system, without a share or lookup.
+    #[test]
+    fn a_share_and_a_drive_have_one_spelling_for_hidden_keys() {
+        let windows = |text: &str| crate::paths::windows_lexical(PathBuf::from(text));
+        for (issued, request) in [
+            (r"\\?\UNC\server\share\secret", r"\\SERVER\Share\Secret"),
+            (r"\\?\C:\projects\secret", r"c:\projects\SECRET"),
+        ] {
+            let key = windows(issued);
+            let other = windows(request);
+            assert!(same_key(&key, &other));
+            assert!(same_key(&other, &key));
+            assert!(!same_key(&key, &other.join("child")));
+            assert!(!same_key(&key, &windows(&format!("{request}2"))));
+        }
+        for name in ["secret.", "COM0.txt", &"a".repeat(260)] {
+            let key = windows(&format!(r"\\?\UNC\server\share\{name}"));
+            assert!(!same_key(
+                &key,
+                &windows(&format!(r"\\server\share\{name}"))
+            ));
+        }
+    }
+
+    #[test]
+    fn a_verbatim_suffix_does_not_hide_the_private_folder_of_a_share() {
+        let base = Path::new(r"\\server\share\projects");
+        let root = Path::new(r"\\?\UNC\server\share\Projects");
+        for name in ["file.", "conout$.txt", &"a".repeat(260)] {
+            let path = root.join(".VVORKFLOW").join(name);
+            assert!(windows_relative(&path, base).is_some_and(is_private_folder));
+            assert!(windows_relative(&path, Path::new(r"\\server\share\project")).is_none());
+        }
+    }
+
+    /// Use an open local folder for the engine and only text for the UNC
+    /// paths. No request here looks up a file or connects to the share.
+    #[cfg(windows)]
+    #[test]
+    fn either_spelling_of_a_hidden_share_key_blocks_both_checks() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut engine = Engine::new(folder.path()).unwrap();
+        engine.projects.path = PathBuf::from(r"\\server\share\projects");
+        engine.projects.canonical = RealPath::issued(r"\\?\UNC\server\share\projects").unwrap();
+        let key = RealPath::issued(r"\\?\UNC\server\share\projects\secret").unwrap();
+        let request = r"\\SERVER\share\projects\Secret";
+        assert!(engine.lexically_named(Path::new(request)));
+        assert!(engine.shows_workspace(&key));
+        for (hidden, other) in [(key.as_str(), request), (request, key.as_str())] {
+            assert!(same_workspace_key(hidden, other));
+            let mut policy = Policy::empty();
+            policy.hidden = Ok(BTreeSet::from([hidden.to_owned()]));
+            put(&engine.sharing.policy, Arc::new(policy));
+            assert!(!engine.lexically_named(Path::new(other)));
+            assert!(!engine.lexically_named(Path::new(r"\\server\share\projects\a\..\secret")));
+            assert!(!engine.shows_workspace(&key));
+            assert!(engine.lexically_named(Path::new(r"\\server\share\projects\secret2")));
+        }
+        let private = Path::new(r"\\?\UNC\server\share\projects\.vvorkflow\file.");
+        assert!(engine.lexically_private(private));
+        assert!(!engine.lexically_reached(private));
+        assert!(!engine.lexically_reached(Path::new(r"\\server\share\projects2")));
+    }
+
+    #[test]
+    fn a_shared_parent_keeps_the_private_folder_out_of_a_lookup() {
+        let parent = tempfile::tempdir().unwrap();
+        let root = parent.path().join("projects");
+        std::fs::create_dir(&root).unwrap();
+        let engine = Engine::new(&root).unwrap();
+        let parent = RealPath::resolve(parent.path()).unwrap();
+        let mut policy = Policy::empty();
+        policy.shared.push(Approval {
+            key: parent.as_str().to_owned(),
+            identity: String::new(),
+            projects: vec![Project {
+                path: parent.as_str().to_owned(),
+                identity: String::new(),
+            }],
+        });
+        put(&engine.sharing.policy, Arc::new(policy));
+        assert!(engine.lexically_reached(&parent.as_path().join("public")));
+        let root = engine.canonical_projects_root().as_path();
+        assert!(engine.lexically_reached(&root.join(".vvorkflow2")));
+        assert!(engine.lexically_named(&root.join(".vvorkflow2")));
+        for name in ["private.json", "file.", &"a".repeat(260)] {
+            let private = root.join(".VVORKFLOW").join("state").join(name);
+            assert!(engine.lexically_private(&private));
+            assert!(!engine.lexically_reached(&private));
+            assert!(!engine.lexically_named(&private));
+        }
     }
 
     /// A key matches a hidden key in any letter case and with or without the

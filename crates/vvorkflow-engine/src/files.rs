@@ -10,9 +10,9 @@ use std::path::{Component, Path, PathBuf};
 use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, File, OpenOptions};
 use sha2::{Digest, Sha256};
-use vvorkflow_protocol::{EngineError, ErrorCode};
+use vvorkflow_protocol::{EngineError, ErrorCode, windows_names};
 
-use crate::{DEVICE_NAMES, error, io_error};
+use crate::{error, io_error};
 
 /// The largest text that the engine reads or writes: 4 MiB.
 pub const TEXT_LIMIT: usize = 4 * 1024 * 1024;
@@ -33,7 +33,7 @@ pub(crate) fn file_path(relative: &str) -> Result<&Path, EngineError> {
     }
     if cfg!(windows) {
         for name in relative.split(['/', '\\']) {
-            if name.contains(':') || is_device_name(name) {
+            if name.contains(':') || windows_names::is_device_name(name) {
                 return Err(error(
                     ErrorCode::InvalidArgument,
                     format!("{name} is not a name that the engine takes on Windows."),
@@ -42,14 +42,6 @@ pub(crate) fn file_path(relative: &str) -> Result<&Path, EngineError> {
         }
     }
     Ok(path)
-}
-
-/// Whether Windows keeps this name for a device, with each extension.
-pub(crate) fn is_device_name(name: &str) -> bool {
-    let stem = name.split('.').next().unwrap_or(name).trim_end();
-    DEVICE_NAMES
-        .iter()
-        .any(|device| device.eq_ignore_ascii_case(stem))
 }
 
 /// Refuses (`permissionDenied`) a path that reaches a `.git` entry at any
