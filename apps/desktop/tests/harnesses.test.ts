@@ -32,3 +32,14 @@ it('never sends extra terminal keystrokes from settings', () => {
   expect(harnessCommand('codex', '\x1b[A', 'bash')).toBeUndefined()
   expect(harnessCommand('%TEMP%\\codex.exe', '', 'cmd')).toBeUndefined()
 })
+
+it('gives cmd.exe no quoted word that its quotes do not keep', () => {
+  for (const word of ['a" & calc & "', '%USERPROFILE%', '!PATH!']) {
+    expect(harnessCommand('codex', ['--profile', word], 'cmd')).toBeUndefined()
+    expect(harnessCommand('codex', ['--profile', word], 'pwsh')).toBeDefined()
+  }
+  // A line of the owner is cmd text as the owner wrote it.
+  expect(harnessCommand('codex', '--profile "%USERPROFILE%"', 'cmd')).toBe(
+    'codex --profile "%USERPROFILE%"',
+  )
+})

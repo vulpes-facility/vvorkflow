@@ -29,7 +29,10 @@ export function harnessCommand(
     .join(' ')
   // A terminal interprets control bytes as keystrokes. Only Start sends Enter.
   if (/\p{Cc}/u.test(line)) return
-  if (cmd.test(shell) && /["%!]/.test(program)) return
+  // cmd.exe does not keep ", % or ! in its quotes: the program path and each
+  // quoted word of old settings have one rule. A line is cmd text as written.
+  const quoted = typeof args === 'string' ? [program] : [program, ...args]
+  if (cmd.test(shell) && quoted.some((word) => /["%!]/.test(word))) return
   if (agent !== 'codex') return line
 
   // Codex 0.178 checks KITTY_WINDOW_ID before its terminal allowlist.
