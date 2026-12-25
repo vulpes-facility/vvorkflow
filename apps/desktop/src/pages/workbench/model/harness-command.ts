@@ -16,6 +16,34 @@ export function argumentLine(args: string | string[], shell: string) {
     : args.map((arg) => shellWord(arg, shell)).join(' ')
 }
 
+/** The program and the arguments of an agent in Settings > Agents. */
+export interface HarnessLaunch {
+  program: string
+  /** One line of shell text, or the words of old settings. */
+  args: string | string[]
+}
+
+/** An edit of the form: `args` stays unset until the user edits that field. */
+export interface HarnessDraft {
+  program: string
+  args?: string
+}
+
+/**
+ * The launch that Save keeps, or none for the defaults. The words of old
+ * settings stay words, with their quotes and their checks, until the user
+ * edits the line of arguments: only that edit makes them shell text as the
+ * owner writes it.
+ */
+export function draftLaunch(
+  draft: HarnessDraft,
+  saved?: HarnessLaunch,
+): HarnessLaunch | undefined {
+  const program = draft.program.trim()
+  const args = draft.args?.trim() ?? saved?.args ?? ''
+  return program || args.length ? { program, args } : undefined
+}
+
 export function harnessCommand(
   program: string,
   args: string | string[],
