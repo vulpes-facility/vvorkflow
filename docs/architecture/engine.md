@@ -248,7 +248,12 @@ Its supported range MUST include the protocol of every host, including those wit
    So a helper starts with a console without a window (`CREATE_NO_WINDOW`), and each program that it starts shares that console.\
    The caller reads or discards the output of a helper as before.
 3. The engine that the app starts is detached: it is in a group of its own, and on Windows it has a console without a window.\
-   So it keeps running when the app or the terminal of the app stops, and a program that it starts without the rule shares that console and shows no window either.
+   So it keeps running when the app or the terminal of the app stops, and a program that it starts without the rule shares that console and shows no window either.\
+   On Windows, a process in a group of its own ignores Ctrl+C, and each process that it starts inherits that, also the shell of a terminal.\
+   So at its start, the engine MUST take normal Ctrl+C again for the processes that it starts (`restore_ctrl_c`), and a program in a terminal gets Ctrl+C as in a terminal of the system ([Terminals](terminals.md#keys-on-windows), rule 8).\
+   Without a console window, the engine itself ignores the console events Ctrl+C and Ctrl+Break.\
+   In a terminal of the user, Ctrl+C stops the engine, as it stops each program there.\
+   The engine stops, hands over and exits from the tray by its requests, never by a console event.
 4. A command that the user starts in a terminal, such as an install of the Pager plugin, shares the console window of that terminal for its prompts, its output, and Ctrl+C.\
    Without a console window, as in the app and the engine, it starts as a helper.
 5. The external terminal shows its window on purpose: on Windows, a console program gets a console window of its own ([Workbench](workbench.md)).\

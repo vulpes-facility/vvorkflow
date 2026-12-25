@@ -371,6 +371,10 @@ It has no rule for one program, such as Claude Code or Codex.
    If a later version does not have one of them, the terminal takes the Kitty keyboard protocol only and sends no records, the app writes one warning to the log, and `apps/desktop/tests/terminal-keyboard.test.ts` fails for the installed xterm.js package.
 7. `apps/desktop/e2e/terminal-keyboard-modes.spec.ts` checks the records and the Kitty keys of Enter, Shift+Enter, Ctrl+Enter, and Alt+Enter in Chromium, with one layout for each class: English (US), German (AltGr text), French (AZERTY), and Korean (2-set) with a composition.\
    The `app-windows` job of CI runs a reader of key records and a Kitty program in the real app.
+8. Ctrl+C in a terminal on Windows does what it does in Windows Terminal.\
+   A program that reads its input in raw mode, such as Claude Code or Codex, reads Ctrl+C as a key.\
+   For a program that does not, such as `ping -t`, ConPTY sends the Ctrl+C event to the processes of the terminal, which the engine lets them take ([Child processes](engine.md#child-processes), rule 3).\
+   The `crates (windows-2025)` job of CI starts the engine as the app starts it and checks that a program in a terminal gets the event (`crates/vvorkflow-server/tests/client.rs`).
 
 ### Zoom
 
