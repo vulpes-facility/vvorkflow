@@ -125,11 +125,11 @@ pub fn projects_root(
         Ok(folder) if folder.is_dir() && folder.to_str().is_some() => Ok(folder),
         Ok(folder) if folder.is_dir() => Err(refused(format!(
             "The path of the projects root is not UTF-8: {}.",
-            folder.display()
+            paths::external(&folder).display()
         ))),
         _ => Err(refused(format!(
             "The projects root {} is not a folder.",
-            path.display()
+            paths::external(&path).display()
         ))),
     }
 }
@@ -766,7 +766,10 @@ impl Engine {
                 if !same_folder(&root.dir, root.path.as_path()) {
                     return Err(error(
                         ErrorCode::PermissionDenied,
-                        format!("{} is no longer the open folder.", root.path.as_str()),
+                        format!(
+                            "{} is no longer the open folder.",
+                            root.path.for_external().display()
+                        ),
                     ));
                 }
                 root.path.as_path().to_path_buf()
@@ -777,7 +780,7 @@ impl Engine {
                         ErrorCode::PermissionDenied,
                         format!(
                             "{} is no longer the projects root.",
-                            self.projects.path.display()
+                            paths::external(&self.projects.path).display()
                         ),
                     ));
                 }
@@ -900,7 +903,10 @@ impl Engine {
         if !same_folder(&root.dir, root.path.as_path()) {
             return Err(error(
                 ErrorCode::FailedPrecondition,
-                format!("{} is no longer the projects root.", root.path.display()),
+                format!(
+                    "{} is no longer the projects root.",
+                    paths::external(&root.path).display()
+                ),
             ));
         }
         // A remote request that a contraction came after makes nothing.
@@ -955,7 +961,7 @@ impl Engine {
         if !folder.as_path().is_dir() {
             return Err(error(
                 ErrorCode::NotFound,
-                format!("{} is not a folder.", request.path),
+                format!("{} is not a folder.", paths::shown(&request.path)),
             ));
         }
         files::refuse_git_name(folder.as_path(), &request.path)?;
@@ -1187,7 +1193,10 @@ impl Engine {
         if !same_folder(&root.dir, root.path.as_path()) {
             return Err(error(
                 ErrorCode::PermissionDenied,
-                format!("{} is no longer the open folder.", root.path.as_str()),
+                format!(
+                    "{} is no longer the open folder.",
+                    root.path.for_external().display()
+                ),
             ));
         }
         let path = path.into_os_string().into_string().map_err(|_| {
@@ -1218,7 +1227,10 @@ impl Engine {
         if !same_folder(&root.dir, root.path.as_path()) {
             return Err(error(
                 ErrorCode::PermissionDenied,
-                format!("{} is no longer the open folder.", root.path.as_str()),
+                format!(
+                    "{} is no longer the open folder.",
+                    root.path.for_external().display()
+                ),
             ));
         }
         let mut changed = git::status(git_dir, root.path.as_path())?;
@@ -1348,7 +1360,10 @@ impl Engine {
         if !same_folder(&root.dir, root.path.as_path()) {
             return Err(error(
                 ErrorCode::PermissionDenied,
-                format!("{} is no longer the open folder.", root.path.as_str()),
+                format!(
+                    "{} is no longer the open folder.",
+                    root.path.for_external().display()
+                ),
             ));
         }
         // The watch leaves out the ignored files, so only a list without
@@ -1567,13 +1582,19 @@ impl Engine {
         let Some(git_dir) = &root.git_dir else {
             return Err(error(
                 ErrorCode::NotFound,
-                format!("{} is not in a git repository.", root.path.as_str()),
+                format!(
+                    "{} is not in a git repository.",
+                    root.path.for_external().display()
+                ),
             ));
         };
         if !same_folder(&root.dir, root.path.as_path()) {
             return Err(error(
                 ErrorCode::PermissionDenied,
-                format!("{} is no longer the open folder.", root.path.as_str()),
+                format!(
+                    "{} is no longer the open folder.",
+                    root.path.for_external().display()
+                ),
             ));
         }
         let bytes = git::show(git_dir, root.path.as_path(), revision, shown, TEXT_LIMIT)?;
@@ -1839,7 +1860,7 @@ impl Engine {
             .ok_or_else(|| {
                 error(
                     ErrorCode::PermissionDenied,
-                    format!("{path} is not an open folder."),
+                    format!("{} is not an open folder.", paths::shown(path)),
                 )
             })
     }
@@ -1892,7 +1913,7 @@ pub(crate) fn same_folder(dir: &Dir, path: &Path) -> bool {
 fn not_shared(name: &str) -> EngineError {
     error(
         ErrorCode::PermissionDenied,
-        format!("{name} is not shared with other devices."),
+        format!("{} is not shared with other devices.", paths::shown(name)),
     )
 }
 
@@ -1992,7 +2013,7 @@ pub(crate) fn resolved(path: &Path, name: &str) -> Result<RealPath, EngineError>
         if failed.kind() == std::io::ErrorKind::InvalidData {
             error(
                 ErrorCode::InvalidArgument,
-                format!("{name} is not a valid UTF-8 path."),
+                format!("{} is not a valid UTF-8 path.", paths::shown(name)),
             )
         } else {
             io_error(failed, name)
@@ -2001,6 +2022,7 @@ pub(crate) fn resolved(path: &Path, name: &str) -> Result<RealPath, EngineError>
 }
 
 pub(crate) fn io_error(error: std::io::Error, path: &str) -> EngineError {
+    let path = paths::shown(path);
     match error.kind() {
         std::io::ErrorKind::NotFound => {
             self::error(ErrorCode::NotFound, format!("{path} does not exist."))

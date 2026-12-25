@@ -6,6 +6,13 @@ The Android app is a client of a PC engine.\
 Use it to check a workspace, change a text file or use a running terminal on the PC.\
 The PC owns all files and processes.
 
+## Window insets
+
+The activity keeps the WebView clear of the system bars, the display cutout and the soft keyboard.\
+It applies the largest inset on each side once, as padding on the content frame of the app.\
+Padding the whole window would move the background of the navigation bar over the WebView.\
+All screens and sheets use the resulting viewport without adding the insets again.
+
 ## Release APK
 
 The `android:release` script in `apps/desktop` builds an APK for ARM64.\
@@ -55,7 +62,8 @@ The screen of the PCs ends with one static row below the [update notice](#update
 3. Back or **Close** closes the sheet.\
    The screen has one handler of Back, which closes the top layer first: the sheet, and with the next Back the pairing, the pairing form or the question before **Forget PC** under it.
 4. The row keeps its height while the version comes, so it MUST NOT move other content.\
-   It stays in the safe areas of the window and fits a width of 320 CSS pixels.
+   It fits a width of 320 CSS pixels inside the [window insets](#window-insets).\
+   If the text is too wide for one line, the button moves below the version.
 
 ## PC preview
 
@@ -99,7 +107,8 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
 
 - Show recent workspace files and folders on the PC and the projects under its projects root.\
   A workspace can have multiple projects and worktrees.\
-  Use paths from the PC and the protocol's relative paths for entries.
+  Use paths from the PC and the protocol's relative paths for entries.\
+  Each row, top bar and option shows a path of a PC on Windows in its plain form, without `\\?\` ([Engineering](../conventions/engineering.md#normalize-paths-at-each-boundary), rule 6).
 - Watch an open worktree before reading its contents.\
   File changes invalidate the relevant queries.\
   A clean editor takes the new text and line endings.\
@@ -257,8 +266,11 @@ The app has no image viewer: a copy of an image opens in another app, which zoom
   The tap does not give the focus to the terminal, so the soft keyboard does not open behind the sheet.\
   A tap elsewhere on the terminal MUST focus its input in the same gesture to open the soft keyboard.\
   Back can hide the keyboard while the input keeps the focus.\
-  When the IME closes, `MainActivity` tells the page.\
+  `MainActivity` MUST tell the page only when the IME closes.\
   The focused terminal then sets `inputmode="none"` so the WebView cannot reopen the keyboard at the end of a scroll.\
+  `MainActivity` MUST ignore a temporary loss of the IME inset, for example while the IME opens or until the next layout after a rotation or a change in window size.\
+  Back can cancel a request to open the IME before Android reports an inset or starts an animation.\
+  In that case the activity receives no dismissal to report and a scroll can open the keyboard again.\
   A tap for typing or **Resume input** restores the normal input mode before it focuses the terminal.\
   For the tap limit, `MainActivity` gives the page the touch slop of Android in CSS pixels.\
   On a WebView without document start scripts, the page uses 8 CSS pixels.\

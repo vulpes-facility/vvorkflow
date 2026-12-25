@@ -22,6 +22,7 @@ import {
   type TerminalSession,
   type Workspace,
 } from '@/shared/api'
+import { displayPath } from '@/shared/lib'
 import {
   Button,
   TerminalSurface,
@@ -132,7 +133,7 @@ export function Terminals({
             key={info.id}
             icon={SquareTerminal}
             title={info.title || 'Terminal'}
-            detail={info.folder}
+            detail={displayPath(info.folder)}
             disabled={disabled}
             action={() => open(info)}
           />
@@ -150,7 +151,7 @@ export function Terminals({
             >
               {trees.map((tree) => (
                 <option key={tree.worktree} value={tree.worktree}>
-                  {tree.worktree}
+                  {displayPath(tree.worktree)}
                 </option>
               ))}
             </select>
@@ -246,7 +247,11 @@ export function Shell({
   }
   return (
     <>
-      <TopBar title={title || 'Terminal'} detail={info.folder} back={back}>
+      <TopBar
+        title={title || 'Terminal'}
+        detail={displayPath(info.folder)}
+        back={back}
+      >
         <TextSizeAction
           ref={sizer}
           shown={sizing}

@@ -5,11 +5,12 @@ A feature stays in testing until the checks for its target platforms finish.
 
 ## Version 0.19
 
-Version 0.19 adds these changes to [version 0.18](https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.18.0):
+Version 0.19 adds these changes to [version 0.18](https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.18.0).
 
 - Scrolling an [Android terminal](architecture/android.md#terminals-and-recovery) keeps the soft keyboard open or closed, as it was before the scroll.
-- A pinch of two fingers or **Text size** zooms the Android terminal, and the device keeps its font size ([Text size](architecture/android.md#text-size)).
-- The same pinch and **Text size** zoom the text of the Android editor, Markdown preview and diff, and the device keeps one text size for them ([Text size](architecture/android.md#text-size)).
+- The [Linux user service](architecture/engine.md#linux-user-service) keeps `~/.local/bin/vvorkflow-server` on the installed release for archives and Debian packages.
+- The soft keyboard of an [Android terminal](architecture/android.md#terminals-and-recovery) stays open after a switch from the editor, a rotation or a change in window size.
+- The Android app, the Pager history of the desktop, and the messages of the engine show each path of a PC on Windows in its plain form, without `\\?\` ([Engineering](conventions/engineering.md#normalize-paths-at-each-boundary), rules 4 and 6).
 
 ## Version 0.18
 
