@@ -245,6 +245,7 @@ export function Shell({
           icon={ALargeSmall}
           action={() => setSizing(!sizing)}
           pressed={sizing}
+          keepFocus
         />
         {/* The hub keeps the rule of the desktop: only an engine that does
             not know the request clears the view alone. */}

@@ -422,9 +422,14 @@ test('Text size zooms each terminal by one pixel with 48 px controls and no layo
       ),
     )
   const before = await places()
+  // The toggle and the controls keep the focus in the terminal, so that the
+  // soft keyboard stays open.
+  const input = page.locator('.xterm-helper-textarea')
+  await input.focus()
   await expect(toggle).toHaveAttribute('aria-pressed', 'false')
   await toggle.click()
   await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  await expect(input).toBeFocused()
   const controls = page.getByRole('group', { name: 'Text size' })
   await expect(controls.getByRole('button')).toHaveCount(3)
   expect(await places()).toEqual(before)
@@ -439,6 +444,7 @@ test('Text size zooms each terminal by one pixel with 48 px controls and no layo
   const first = (await sizes()).at(-1)!
   await controls.getByRole('button', { name: 'Zoom in' }).click()
   await expect.poll(fontSize).toBe('14px')
+  await expect(input).toBeFocused()
   await expect.poll(async () => (await sizes()).length).toBe(grids + 1)
   await page.waitForTimeout(500)
   expect(await sizes()).toHaveLength(grids + 1)
@@ -454,10 +460,17 @@ test('Text size zooms each terminal by one pixel with 48 px controls and no layo
   await page.reload()
   await open()
   expect(await fontSize()).toBe('14px')
-  await page.getByRole('button', { name: 'Text size' }).click()
-  await page.getByRole('button', { name: 'Reset zoom, 14px' }).click()
+  await input.focus()
+  await toggle.click()
+  await controls.getByRole('button', { name: 'Reset zoom, 14px' }).click()
   await expect.poll(fontSize).toBe('13px')
   expect(await saved()).toBeNull()
+  await controls.getByRole('button', { name: 'Zoom out' }).click()
+  await expect.poll(fontSize).toBe('12px')
+  await expect(input).toBeFocused()
+  await toggle.click()
+  await expect(page.getByRole('group', { name: 'Terminal keys' })).toBeVisible()
+  await expect(input).toBeFocused()
 })
 
 test('a workspace failure scrolls above navigation and Retry keeps the first row in place', async ({
