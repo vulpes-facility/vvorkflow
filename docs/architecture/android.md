@@ -244,7 +244,7 @@ The app has no image viewer: a copy of an image opens in another app, which zoom
   The preview does not use CSS `zoom`, which would also scale the targets and the spaces, and which the WebViews before Chromium 128 place wrongly.\
   The block at the top of the preview stays at the top: the preview keeps it in its place itself, the same way in each browser.
 - `apps/desktop/tests/android-zoom.test.ts` checks the steps of a pinch, their range, the saved sizes, and the checks of the caret around a new size, also through the steps of a pinch.\
-  `apps/desktop/e2e/android.spec.ts` checks the controls, their targets, the focus, the places of the bars, the one size request of a terminal, the same size in the three text views, the line heights, the top line, the caret after a scroll while the text settles, **More options**, and the saved sizes.
+  `apps/desktop/e2e/android.spec.ts` checks the controls, their targets, the focus, the places of the bars, the one size request of a terminal, the same size in the three text views, the line heights, the top line, the caret after a scroll while the text settles and through quick sizes, **More options**, and the saved sizes.
 
 ## Terminals and recovery
 

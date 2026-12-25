@@ -1823,6 +1823,7 @@ test('Text size in More options zooms the editor, the preview and the diff toget
           ),
         ),
     )
+  // The editor draws the lines of a new place at its next frames.
   const scrollThird = async () => {
     await scroller.evaluate((element) =>
       element.scrollTo(0, element.scrollHeight / 3),
@@ -1830,12 +1831,14 @@ test('Text size in More options zooms the editor, the preview and the diff toget
     expect(
       await scroller.evaluate((element) => element.scrollTop),
     ).toBeGreaterThan(0)
+    await settled()
   }
 
   // A caret out of view stays there: a new size keeps the line at the top.
   await scrollThird()
   await expect.poll(caret).toBe(false)
   const focusedLine = await topLine()
+  expect(focusedLine).toBeTruthy()
   await controls.getByRole('button', { name: 'Zoom in' }).click()
   await expect.poll(() => font('fontSize')).toBe('21px')
   await expect(editor).toBeFocused()
@@ -1890,10 +1893,29 @@ test('Text size in More options zooms the editor, the preview and the diff toget
   expect(await topLine()).toBe(scrolledLine)
   expect(await caret()).toBe(false)
 
+  // A caret in view stays in view through quick sizes.
+  await page.keyboard.press(end)
+  await expect.poll(caret).toBe(true)
+  for (const [name, size] of [
+    ['Zoom in', '21px'],
+    ['Zoom in', '22px'],
+    ['Zoom in', '23px'],
+    ['Zoom out', '22px'],
+    ['Zoom out', '21px'],
+    ['Zoom out', '20px'],
+  ]) {
+    await controls.getByRole('button', { name }).click()
+    await expect.poll(() => font('fontSize')).toBe(size)
+    await expect.poll(caret).toBe(true)
+  }
+  await settled()
+  expect(await caret()).toBe(true)
+
   // A size that changes while the preview shows keeps the top line of the
   // editor, which the preview hides.
   await scrollThird()
   const editorLine = await topLine()
+  expect(editorLine).toBeTruthy()
 
   // The preview takes the same size in each font size, keeps its width,
   // and keeps the block at the top.
