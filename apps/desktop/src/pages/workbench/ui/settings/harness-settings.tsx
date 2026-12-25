@@ -47,6 +47,7 @@ export function HarnessSettings({
       current?.program || path || command,
       current?.args ?? '',
       shell,
+      command,
     ) !== undefined
   function discard() {
     setDraft(undefined)

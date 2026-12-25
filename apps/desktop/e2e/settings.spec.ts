@@ -760,6 +760,27 @@ test('a change of the path alone keeps the words of old arguments and their chec
   await expect(form.getByRole('alert')).toHaveCount(0)
 })
 
+test('Save checks the Codex path for the outer cmd.exe that runs Start', async ({
+  page,
+}) => {
+  await page.goto(story('agents-old-words'))
+  await settingsAgents(page)
+  const form = page.getByRole('group', { name: 'Codex', exact: true })
+  const path = form.getByLabel('Path', { exact: true })
+  const save = form.getByRole('button', { name: 'Save', exact: true })
+  await form.getByLabel('Arguments', { exact: true }).fill('--help')
+  await path.fill(String.raw`C:\A & B\codex.cmd`)
+  await expect(save).toBeDisabled()
+  await expect(form.getByRole('alert')).toBeVisible()
+  const program = String.raw`C:\Agent Tools\codex.cmd`
+  await path.fill(program)
+  await save.click()
+  await form.getByRole('button', { name: 'Start Codex' }).click()
+  expect(await page.evaluate(() => window.terminalInput)).toEqual([
+    `cmd.exe /d /s /c "set KITTY_WINDOW_ID=0&&"${program}" --help"`,
+  ])
+})
+
 test('Start gives Codex the Kitty hint without a daemon flag or custom profile', async ({
   page,
 }) => {

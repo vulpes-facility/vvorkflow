@@ -65,8 +65,12 @@ export function harnessCommand(
 
   // Codex 0.178 checks KITTY_WINDOW_ID before its terminal allowlist.
   // Limit the hint to this launch and keep the shell's terminal identity.
-  if (cmd.test(shell))
+  if (cmd.test(shell)) {
+    // The quotes of the path and of each word end the outer quotes of /c.
+    // The cmd.exe of the terminal would read operators in those words.
+    if (quoted.some((word) => /[&|<>^()]/.test(word))) return
     return `cmd.exe /d /s /c "set KITTY_WINDOW_ID=0&&${line}"`
+  }
   if (powershell.test(shell))
     return `& { $previous = $env:KITTY_WINDOW_ID; try { $env:KITTY_WINDOW_ID = '0'; ${line} } finally { $env:KITTY_WINDOW_ID = $previous } }`
   return 'env KITTY_WINDOW_ID=0 ' + line
