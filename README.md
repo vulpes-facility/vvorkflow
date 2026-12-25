@@ -41,7 +41,8 @@ On Windows, the app then stays in the notification area while a local engine run
 An engine that accepts remote connections stays available even with no clients.\
 The engine keeps the projects in `~/vvorkflow`.\
 To use a different folder, set `VVORKFLOW_ROOT` to its absolute path, as `.env.example` shows.\
-To open only the web UI in a browser, run `pnpm --filter @vvorkflow/desktop dev:web`.
+To open only the web UI in a browser, run `pnpm --filter @vvorkflow/desktop dev:web`.\
+On Windows, a workbench window has no browser keys of WebView2, such as F5 or F12; to open DevTools in a debug build, set `VVORKFLOW_DEVTOOLS=1` before `pnpm dev`, and each window opens with DevTools.
 
 ## View images in a terminal
 
@@ -100,8 +101,9 @@ The preview leaves the installed desktop app in place and does not check for rel
    Use a route the phone can reach, for example a Tailscale address.\
    Select **Allow pairing** and enter that address and port in the app on the phone.
 4. Compare all eight digits.\
-   If they match, select **Read files** on the PC and confirm on both devices.\
-   Select **Change files** to save text or **Run terminals** to control shells.\
+   On the PC, select **Read only** to read files or **Work** to also change files and run terminals.\
+   You can change the selection, but the phone needs **Read files**.\
+   If the codes match, confirm on both devices.\
    A shell runs with the permissions of the PC user.
 5. Select a workspace under **Recent** or a folder under **Projects**.\
    **Files** opens text files and keeps drafts on the phone.\
@@ -122,7 +124,7 @@ CI builds the debug APK for ARM64 devices and runs this check on an x86_64 emula
 
 - Press `Cmd+P` on macOS or `Ctrl+P` on Windows and Linux to open a file by name or path.
   Add Shift to open the command palette.
-- In a text editor, press `Ctrl+G` to go to a line and `Ctrl+Alt+B` to return to a previous location.\
+- In a text editor, press `Ctrl+G` to go to a line, and `Alt+Left` on Windows, `Ctrl+Alt+-` on Linux or `Ctrl+-` on macOS to return to a previous location.\
   To change a shortcut, open **Settings** and select **Hotkeys**.\
   Search by command or key combination, then focus the hotkey field in that row and press the new keys.
 - In Explorer, select **Copy** and then **Paste…** within the same worktree.
@@ -268,7 +270,7 @@ When the Pager registration or version in Codex changes, the dot and the Codex i
 Restart those sessions.\
 The notice clears when they end.
 
-If you use `vvorkflow-mail` from a marketplace or local folder, it stays active until you confirm the switch to Pager.\
+An active `vvorkflow-mail` plugin from an earlier installation continues to run until you confirm the switch to Pager.\
 If two registrations are active, resolve the conflict in the agent first.\
 Claude Code and Antigravity disable the previous registration before they install Pager.\
 Codex changes the registration in one write and keeps the old cache and approvals.\
@@ -284,8 +286,15 @@ Each hook runs the bundled CLI with `agent hook codex`.\
 The engine checks the conversation and its local credential for each turn hook.\
 Codex can receive the notice after the current model request and tool calls finish.
 
-Use `vv inbox` to read pending messages and changes.\
-Acknowledge each handled item with `vv ack <id>`.\
+Use `vv inbox` to read up to eight pending messages and changes.\
+Send and check each required reply before you acknowledge its message.\
+Use `vv ack <id>` for one handled item or `vv ack <id> <id> ...` for several.\
+For several IDs the CLI prints one JSON result per ID in order, with `ok` and an `error` on failure.\
+It tries the other IDs after a failure and exits with a nonzero status if any failed.\
+After at least one success, the last line gives `remaining` and, when only muted mail remains after a notification, `drained`.\
+For a read-only check where no item needs a reply, `vv inbox --ack` prints one batch and then acknowledges only the items it printed.\
+Use plain `vv inbox` to leave them pending.
+
 Keep the normal output so Codex can wait for the next batch in the same turn.\
 When the last acknowledgment empties the inbox, the CLI tries to withdraw the pending notice that belongs to this run.\
 There is no manual reset.
@@ -322,8 +331,8 @@ The engine keeps unacknowledged messages under the [mailbox limits](docs/archite
 ### Pager instructions
 
 The [Pager skill](crates/vvorkflow-server/mail/skills/vpager/SKILL.md) is part of the plugin.\
-Install the plugin from one marketplace only.\
-If an earlier setup also installed a separate `vvorkflow-mail` skill,
+Use the [Pager plugin included with the IDE](#install-the-pager-plugin).\
+If you still have a separate `vvorkflow-mail` skill from an earlier installation,
 remove that copy from the same agent and scope with its skill manager.\
 A skill alone cannot register a mailbox or deliver notices.
 
@@ -387,7 +396,7 @@ If a prefix is ambiguous, supply more digits or the full UUID.
 | `room.join`, `room.leave`, `room.describe` | Off     |
 | `agent.online`, `agent.offline`            | Off     |
 
-Read all pending items with `vv inbox`. Use `vv ack <id>` after handling each one.\
+Read pending items with `vv inbox`. Use `vv ack <id> [<id>...]` after handling them.\
 Use `vv event list` to see active topics for this run.\
 Use a single topic or quote a group wildcard (`"dm.*"`, `"room.*"`, `"agent.*"`).\
 A wildcard expands at subscription time. The following commands enable all room topics except description changes.
@@ -462,6 +471,33 @@ The default limit is 20. Valid limits are 1–50. A null `next_cursor` ends the 
 History reads leave the inbox and notifications unchanged.
 Only pending items can return in a new run. The separate [Pager view](#read-pager-activity) shows the history of each agent and room.
 See [Workspace messages](docs/architecture/mail.md#workspace-messages) for limits and delivery rules.
+
+### Launch an agent from a workspace terminal
+
+Use `vv ide agents` to check which programs, models and efforts the owner allows.\
+The caller MUST be a registered agent in its own workspace terminal.
+
+```sh
+vv ide launch codex --prompt "Review the changes in this workspace."
+vv ide launch claude --prompt - < instructions.txt
+vv ide launch agy --prompt "List the failing tests."
+vv ide terminals
+```
+
+The first prompt starts an interactive session.\
+Use 1 to 4096 UTF-8 bytes.
+The only allowed control characters are a tab and a line feed.
+A Windows batch file, such as the `.cmd` file that npm installs, cannot receive a line feed.\
+It also cannot receive a prompt that makes its command line longer than the 8191 characters of `cmd.exe`.\
+Each `%` counts as eight characters there.\
+For these prompts, select a native executable, such as an `.exe` file, in **Settings > Agents**.
+
+Use `--worktree <path>` to choose an open worktree and `--profile <name>` to choose a shell profile.\
+The owner can read the first prompt in the launch record in **Pager**.
+The terminal list shows its size in bytes.
+Send later instructions by direct message or in a room.
+`vv ide launch shell` takes no prompt.
+See [IDE actions of agents](docs/architecture/workbench.md#ide-actions-of-agents).
 
 ## Resume work
 
@@ -565,8 +601,9 @@ The metapackage depends on the exact versioned package.
 Keep each earlier package marked as manually installed until its last terminal ends and its unit exits.
 Only then can you remove that earlier package.\
 The packages leave the service stopped on first installation.
-Use the full path `/usr/lib/vvorkflow/<version>/vvorkflow-server` for the commands below.
-The desktop package keeps its own server.
+Follow the [service steps](#run-the-engine-as-a-user-service) to put the server on your path.
+For a foreground engine without a service, use the full path `/usr/lib/vvorkflow/<version>/vvorkflow-server`.
+The desktop package keeps its own server in `/usr/bin`.
 
 Run the engine as the user who owns the projects.\
 Use the desktop settings path to let the engine manage connections.\
@@ -589,7 +626,10 @@ The commands do not start an engine.
    To start pairing from this computer instead, run `vvorkflow-server pair connect build-box wss://build-box:7879` with the name and address of the other computer.
 3. Compare all eight digits on both devices.\
    Confirm the match and select the permissions on each device within 90 seconds.\
-   To specify the local permissions in advance, add `--grant files.read,terminal` to either pairing command.\
+   To specify the local permissions in advance, add a [preset](#pairing-permissions) such as `--preset work` to either pairing command.\
+   You can also list the exact permissions with `--grant files.read,terminal` or select none with `--grant none`.\
+   If you supply both options, `--grant` replaces the preset in either order.\
+   Check the displayed permissions before confirming.\
    You MUST still confirm the code in an interactive terminal.\
    Terminal access lets the other device run commands as your OS user.
 
@@ -630,18 +670,32 @@ A readable list stays intact.
 To keep the engine running without a desktop or a remote connection, use the [Linux service](docs/architecture/engine.md#linux-user-service).\
 Close the foreground engine of this release first.\
 Use your login account and the same `VVORKFLOW_ROOT`, home, configuration and runtime folders as the service.\
-For a local installation, put the server in the folder of its release.\
 Set `version` to the release number of your binary.
+
+For an archive, run these commands in the extracted folder.
 
 ```sh
 server="$HOME/.local/lib/vvorkflow/$version/vvorkflow-server"
 install -D -m 755 ./vvorkflow-server "$server"
 "$server" service install
-"$server" service status
 ```
 
-For a package installation, use `/usr/lib/vvorkflow/<version>/vvorkflow-server` as the server path.\
-Run the commands once for each new release.
+For Debian, run this command after installing both packages.
+
+```sh
+"/usr/lib/vvorkflow/$version/vvorkflow-server" service install
+```
+
+Both installations link `~/.local/bin/vvorkflow-server` to the server of the new service when it is ready.
+If an unrelated file or link already has that name, the installer keeps it and reports the conflict.
+Move it before you repeat the installation.\
+If the installer reports that `~/.local/bin` is missing from `PATH` or that another server comes first, run this line and add it to your shell profile.
+
+```sh
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+Run `vvorkflow-server service status` to check the service.
 Keep the earlier binary while its unit has sessions.\
 The service uses the saved listener settings.
 To allow the first connection, use `remote on` and pair the device as above.
@@ -652,16 +706,17 @@ If the system refuses, ask an administrator to enable it for your account.
 If the status is unknown, check your login session and user bus.\
 For logs, use `journalctl --user -u "vvorkflow-engine@$version.service"`.
 
-To remove automatic startup and stop this instance, close its terminals and run `"$server" service uninstall`.
+To remove automatic startup and stop this instance, close its terminals and run `vvorkflow-server service uninstall`.
+This removes the command link only if it still points to this release.
 The command keeps the binary, shared unit template, settings, projects and paired devices.
 
 #### Update the Linux user service
 
-Use the installed server path and the same login account and projects root as the service.
+Use the same login account and projects root as the service.
 
 ```sh
-"$server" update check
-"$server" update apply
+vvorkflow-server update check
+vvorkflow-server update apply
 ```
 
 The first command checks the signed release and compares its protocol range with each running engine.
@@ -672,11 +727,12 @@ Live terminals stay on the earlier engine until they end.
 Keep its files in place.
 
 For Debian, the second command first saves both verified packages and prints the installation commands.
-Review and run those commands, then repeat `"$server" update apply` as your login user.
+Review and run those commands, then repeat `vvorkflow-server update apply` as your login user.
 The updater never runs `sudo`.\
 If an update stops, check the service status and journal.
 Repeat `update apply` with the same account, projects root and installation format to resume the signed release.
-After the switch, set `server` to the new versioned path and use the matching desktop release.
+After the switch, `vvorkflow-server` points to the new release.
+Use the matching desktop release.
 
 ### Pair two computers
 
@@ -696,7 +752,7 @@ Select the engine name in the status bar to go directly to this category.
 3. Compare all eight digits on both computers.\
    If the codes differ or you did not start the request, select **Reject**.\
    On each computer, select what to share from that computer.\
-   All permissions start off.\
+   All permissions start off. You can select a [preset](#pairing-permissions) and then edit the checkboxes.\
    Terminal access lets the other device run commands with your OS account.
 4. If the codes match, select **Codes match** on each computer within 90 seconds.\
    For Pager, select **Pager** on both computers and keep the local workspaces open.\
@@ -721,6 +777,23 @@ The app keeps the paired devices and terminal sessions.\
 Turning it back on lets an open window reconnect.\
 While remote connections are on, the engine stays available after the last window closes.\
 The app does not change your firewall rules.
+
+### Pairing permissions
+
+In **Settings > Engine**, a preset replaces the selection in the pairing form or **Manage permissions**.\
+You can still change each checkbox before you confirm or save.
+
+| Preset         | CLI option       | What the other computer can do                                            |
+| -------------- | ---------------- | ------------------------------------------------------------------------- |
+| **Full**       | `--preset full`  | Use Pager, read and change files, run terminals and administer the engine |
+| **Work**       | `--preset work`  | Use Pager, read and change files and run terminals                        |
+| **Read only**  | `--preset read`  | Use Pager and read files                                                  |
+| **Pager only** | `--preset pager` | Use Pager                                                                 |
+
+For example, run `vvorkflow-server pair allow --preset read` to share files and Pager with another computer.\
+For an Android client, the PC offers only **Work** and **Read only**.\
+Neither gives the phone Pager or administration access.\
+The CLI refuses `full` and `pager` for these clients.
 
 ### Shared workspaces
 
@@ -950,4 +1023,14 @@ The project conventions are in [`docs/conventions/`](docs/conventions/).
 
 ## License
 
-[MIT](LICENSE)
+Copyright (C) 2026 Chan-yeong Kang
+
+This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License, version 3 only, as published by the Free Software Foundation.\
+This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.\
+See the GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License along with this program in [`LICENSE`](LICENSE).\
+If not, see <https://www.gnu.org/licenses/>.
+
+The SPDX identifier of the license is `AGPL-3.0-only`.\
+The releases up to 0.18.0 are under the MIT License, in the `LICENSE` file of each release.

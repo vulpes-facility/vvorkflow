@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager, State};
-use vvorkflow_protocol::{EngineError, ErrorCode, FileRange, ReadRange, Request};
+use vvorkflow_protocol::{CopyRange, EngineError, ErrorCode, FileRange, Request};
 use vvorkflow_server::{Endpoint, EngineRouter};
 
 use self::engines::{EngineList, Engines, RemoteEngine, SystemSecrets};
@@ -38,13 +38,28 @@ const MAIN_WEBVIEW: &str = "main";
 /// The folders of the command line, which the app opens at start.
 struct StartupFolders(Vec<String>);
 
-async fn read_range(engine: EngineState, read: ReadRange) -> Result<FileRange, EngineError> {
+async fn read_range(engine: EngineState, read: media::Read) -> Result<FileRange, EngineError> {
     let client = engine?;
-    let value = client.request(Request::ReadRange(read)).await?;
-    serde_json::from_value::<FileRange>(value).map_err(|error| EngineError {
+    let invalid = |error: serde_json::Error| EngineError {
         code: ErrorCode::FailedPrecondition,
         message: format!("The engine answered no part of a file: {error}."),
-    })
+    };
+    match read {
+        media::Read::Range(read) => {
+            let value = client.request(Request::ReadRange(read)).await?;
+            serde_json::from_value::<FileRange>(value).map_err(invalid)
+        }
+        // The loose file of a token that a tab of this window opened.
+        media::Read::Copy(read) => {
+            let value = client.request(Request::ReadCopyRange(read)).await?;
+            let part = serde_json::from_value::<CopyRange>(value).map_err(invalid)?;
+            Ok(FileRange {
+                data: part.data,
+                size: part.size,
+                revision: part.revision,
+            })
+        }
+    }
 }
 
 /// The base of the URLs of the images, the videos, and the sounds of the
@@ -244,9 +259,7 @@ async fn list_engines(
     views: State<'_, Workbenches>,
     engines: State<'_, Engines>,
 ) -> Result<EngineList, EngineError> {
-    let mut list = engines.catalog();
-    list.current = views.current(window.label());
-    Ok(list)
+    Ok(views.engine_list(window.label(), engines.catalog()))
 }
 
 // Keep terminal mail on the local daemon when the window changes engines.
@@ -338,7 +351,8 @@ async fn remove_engine(
     let views = app.state::<Workbenches>();
     if views.in_use(&id) {
         return Err(browser_error(
-            "Switch the windows that use this engine to another engine first.".into(),
+            "Close the windows that use this engine, or open a workspace on another engine in them first."
+                .into(),
         ));
     }
     // No copy of its files opens again, also when the removal fails.
@@ -349,6 +363,8 @@ async fn remove_engine(
             app.state::<SettingsFile>()
                 .forget_engine(&id)
                 .map_err(|e| e.message)?;
+            // A saved engine and a paired device alike.
+            engines.unselect(&id).map_err(|e| e.message)?;
             if let Some(peer) = id.strip_prefix(engines::PEER) {
                 access::control(
                     &app,
@@ -359,9 +375,6 @@ async fn remove_engine(
                 .await
                 .map(drop)
             } else {
-                if engines.list().current.as_deref() == Some(&id) {
-                    engines.select(None).map_err(|e| e.message)?;
-                }
                 engines.remove(&id).map_err(|e| e.message)
             }
         })
@@ -372,31 +385,32 @@ async fn remove_engine(
     Ok(())
 }
 
-/// Retry access for mail without switching an open workspace.
+/// Reads the credential of the engine `id` again, for Pager and for the
+/// windows that use it (`docs/architecture/peers.md`, "Connection manager").
+/// A window that uses that engine connects to it again with the credential.
+///
+/// Returns whether that window connected again, so that the web UI loads
+/// again.
 #[tauri::command]
 async fn authorize_engine(
-    app: AppHandle,
-    engines: State<'_, Engines>,
-    id: String,
-) -> Result<(), EngineError> {
-    let _change = engines.change.lock().await;
-    access::require_enabled(&app).await?;
-    engines.target(&engines.find(&id)?, engines::Prompt::Allow)?;
-    sync_mail(app.clone()).await;
-    access::changed(&app);
-    Ok(())
-}
-
-/// Switch this workbench only. A failed preflight leaves its router intact.
-#[tauri::command]
-async fn use_engine(
     app: AppHandle,
     window: Window,
     views: State<'_, Workbenches>,
     engines: State<'_, Engines>,
-    id: Option<String>,
-) -> Result<(), EngineError> {
-    change_engine(&app, &window, &views, &engines, id, None).await
+    id: String,
+) -> Result<bool, EngineError> {
+    {
+        let _change = engines.change.lock().await;
+        access::require_enabled(&app).await?;
+        engines.target(&engines.find(&id)?, engines::Prompt::Allow)?;
+        sync_mail(app.clone()).await;
+        access::changed(&app);
+    }
+    if views.current(window.label()).as_deref() != Some(id.as_str()) {
+        return Ok(false);
+    }
+    change_engine(&app, &window, &views, &engines, Some(id), None).await?;
+    Ok(true)
 }
 
 /// Gives the focus to the window, other than `except`, that owns the
@@ -451,11 +465,157 @@ async fn switch_workspace(
     key: String,
     path: String,
 ) -> Result<bool, EngineError> {
-    if focus_owner(&app, &views, engine.as_deref(), &key, Some(window.label()))? {
+    show_on(&app, &window, &views, &engines, engine, &key, path).await
+}
+
+/// Gives the focus to the other window that owns the workspace `key` of the
+/// engine `engine`, or moves this window to that engine, where it opens
+/// `path`. Returns whether this window moved.
+async fn show_on(
+    app: &AppHandle,
+    window: &Window,
+    views: &Workbenches,
+    engines: &Engines,
+    engine: Option<String>,
+    key: &str,
+    path: String,
+) -> Result<bool, EngineError> {
+    if focus_owner(app, views, engine.as_deref(), key, Some(window.label()))? {
         return Ok(false);
     }
-    change_engine(&app, &window, &views, &engines, engine, Some(vec![path])).await?;
+    change_engine(app, window, views, engines, engine, Some(vec![path])).await?;
     Ok(true)
+}
+
+/// The router of the engine `id`, the local engine for none: the router of a
+/// window that uses it, or a new one, which starts the local engine at its
+/// first request.
+async fn router_of(
+    app: &AppHandle,
+    views: &Workbenches,
+    engines: &Engines,
+    id: Option<&str>,
+) -> EngineState {
+    if let Some((_, router)) = views
+        .engines()
+        .into_iter()
+        .find(|(engine, _)| engine.as_deref() == id)
+    {
+        return router;
+    }
+    let target = engine_target(app, engines, id).await?;
+    engine_client(target, views.settings.clone())
+}
+
+/// Starts the local engine, which no window uses
+/// (`docs/architecture/workbench.md`, "Workspaces view"): the window that
+/// asks stays on its engine, and the engine stops at the end of its idle
+/// time when no window comes to it.
+#[tauri::command]
+async fn start_local_engine(views: State<'_, Workbenches>) -> Result<(), EngineError> {
+    use vvorkflow_protocol::{Hello, PROTOCOL_VERSION};
+    let router = engine_client(None, views.settings.clone())?;
+    router
+        .request(Request::Hello(Hello {
+            protocol: PROTOCOL_VERSION,
+        }))
+        .await
+        .map(drop)
+}
+
+/// Makes the project `name` in the projects root of the engine `engine`, the
+/// local engine for none, and gives its path, which opens it as a
+/// workspace. The engine refuses a name that it does not take, or that is
+/// there already.
+#[tauri::command]
+async fn create_engine_workspace(
+    app: AppHandle,
+    views: State<'_, Workbenches>,
+    engines: State<'_, Engines>,
+    engine: Option<String>,
+    name: String,
+) -> Result<String, EngineError> {
+    use vvorkflow_protocol::{CreateProject, Project};
+    let router = router_of(&app, &views, &engines, engine.as_deref()).await?;
+    let made = router
+        .request(Request::CreateProject(CreateProject { name }))
+        .await?;
+    let project: Project = serde_json::from_value(made)
+        .map_err(|error| browser_error(format!("The engine gave no project: {error}.")))?;
+    Ok(project.path)
+}
+
+/// The projects in the projects root of the engine `engine`, from which
+/// Open folder picks a folder of a remote engine. Waits at most 3 seconds.
+#[tauri::command]
+async fn list_engine_projects(
+    app: AppHandle,
+    views: State<'_, Workbenches>,
+    engines: State<'_, Engines>,
+    engine: Option<String>,
+) -> Result<Vec<vvorkflow_protocol::Project>, EngineError> {
+    use vvorkflow_protocol::ListProjects;
+    let list = async {
+        let router = router_of(&app, &views, &engines, engine.as_deref()).await?;
+        let projects = router
+            .request(Request::ListProjects(ListProjects {}))
+            .await?;
+        serde_json::from_value(projects)
+            .map_err(|error| browser_error(format!("The engine gave no projects: {error}.")))
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(3), list)
+        .await
+        .unwrap_or_else(|_| Err(browser_error("The engine does not answer.".into())))
+}
+
+/// Opens the folder `path` of the engine `engine`, the local engine for none,
+/// as a workspace: the other window that owns it gets the focus, or this
+/// window moves to that engine and opens it. A folder of the local engine is
+/// a path of this computer, whose real path is the key of its workspace.
+///
+/// Returns whether this window moved, so that the web UI loads again.
+#[tauri::command]
+async fn open_engine_folder(
+    app: AppHandle,
+    window: Window,
+    views: State<'_, Workbenches>,
+    engines: State<'_, Engines>,
+    engine: Option<String>,
+    path: String,
+) -> Result<bool, EngineError> {
+    let key = folder_key(engine.as_deref(), &path).await?;
+    show_on(&app, &window, &views, &engines, engine, &key, path).await
+}
+
+/// Gives the focus to the other window that owns the folder `path` of the
+/// engine `engine` as its workspace, with no change of this window, so that
+/// no backup or question comes before.
+///
+/// Returns whether a window got the focus.
+#[tauri::command]
+async fn focus_engine_folder(
+    app: AppHandle,
+    window: Window,
+    views: State<'_, Workbenches>,
+    engine: Option<String>,
+    path: String,
+) -> Result<bool, EngineError> {
+    let key = folder_key(engine.as_deref(), &path).await?;
+    focus_owner(&app, &views, engine.as_deref(), &key, Some(window.label()))
+}
+
+/// The key of the workspace of a folder: the path of a remote engine, or the
+/// real path of a folder of this computer for the local engine.
+async fn folder_key(engine: Option<&str>, path: &str) -> Result<String, EngineError> {
+    if engine.is_some() {
+        return Ok(path.to_owned());
+    }
+    let folder = path.to_owned();
+    tauri::async_runtime::spawn_blocking(move || {
+        vvorkflow_engine::RealPath::resolve(&folder).map_or(folder, |real| real.as_str().to_owned())
+    })
+    .await
+    .map_err(|error| browser_error(error.to_string()))
 }
 
 /// Opens the workspace `key` of the engine `engine` in a new window, with
@@ -519,9 +679,9 @@ async fn change_engine(
     }
     let mut next = Workbench::new(Ok(router), id.clone())?;
     next.startup = startup;
-    if window.label() == MAIN_WEBVIEW {
-        engines.select(id.as_deref())?;
-    }
+    // The first window of a later start opens on the engine that a window
+    // moved to last.
+    engines.select(id.as_deref())?;
     // The new view owns no workspace, so the claims of the window end here.
     views.replace(window.label(), next)?;
     workbenches::claims_changed(app);
@@ -760,19 +920,33 @@ fn external_terminals() -> Vec<external_terminal::ExternalTerminal> {
 /// Opens a folder of the local engine in the terminal app of the settings.
 /// See [`external_terminal::open`].
 #[tauri::command]
-fn open_external_terminal(
+async fn open_external_terminal(
     window: Window,
     views: State<'_, Workbenches>,
     settings: State<'_, SettingsFile>,
-    folder: String,
+    folder: external_terminal::Folder,
 ) -> Result<(), EngineError> {
-    if !views.router(window.label())?.is_local() {
+    let router = views.router(window.label())?;
+    if !router.is_local() {
         return Err(browser_error(
             "Open external terminals only for local folders.".into(),
         ));
     }
+    let workspace = views.workspace(window.label());
+    let folder = folder.resolve(|request| router.request(request)).await?;
+    if !Arc::ptr_eq(&router, &views.router(window.label())?)
+        || workspace != views.workspace(window.label())
+    {
+        return Err(browser_error(
+            "The workspace changed before the terminal opened.".into(),
+        ));
+    }
     let wanted = settings.read().external_terminal;
-    external_terminal::open(wanted.as_deref(), &PathBuf::from(folder))
+    tauri::async_runtime::spawn_blocking(move || {
+        external_terminal::open(wanted.as_deref(), &folder)
+    })
+    .await
+    .map_err(|error| browser_error(error.to_string()))?
 }
 
 /// Opens a link of the Markdown preview outside the app: a web link in the
@@ -806,7 +980,25 @@ pub fn run() {
     let builder = builder.menu(menu::build);
     builder
         .plugin(tauri_plugin_dialog::init())
+        // With support for child webviews, Wry sends the drop to the
+        // webview. Only the workbench has the label of its window. A
+        // browser tab in that window cannot give it any paths.
+        .on_webview_event(|webview, event| {
+            if let tauri::WebviewEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event
+                && webview.label() == webview.window().label()
+            {
+                webview
+                    .state::<Workbenches>()
+                    .receive_drop(webview.label(), paths);
+            }
+        })
         .on_window_event(|window, event| match event {
+            // Wry sends the drop here for a window with a single content webview.
+            tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => {
+                window
+                    .state::<Workbenches>()
+                    .receive_drop(window.label(), paths);
+            }
             tauri::WindowEvent::Destroyed => workbenches::destroyed(window),
             tauri::WindowEvent::Focused(true) => tray::focused(window),
             _ => {}
@@ -848,12 +1040,17 @@ pub fn run() {
             authorize_engine,
             engine_drafts,
             switch_workspace,
+            start_local_engine,
+            create_engine_workspace,
+            list_engine_projects,
+            open_engine_folder,
+            focus_engine_folder,
             focus_workspace,
             open_workspace_window,
             workspace_list::list_workspaces,
+            workspace_list::probe_local_workspaces,
             workspace_list::forget_workspace,
             remove_engine,
-            use_engine,
             read_settings,
             write_settings,
             browser_open,

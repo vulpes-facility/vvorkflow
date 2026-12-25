@@ -52,8 +52,12 @@ test('F10 gives the focus to the menu bar, whose menus show their shortcuts and 
   const menu = page.getByRole('menu')
   await expect(menu).toBeVisible()
   await expect(
-    menu.getByRole('menuitem', { name: /^New project…/ }),
+    menu.getByRole('menuitem', { name: /^New text file/ }),
   ).toContainText('Ctrl+N')
+  // New project has no key, as in VS Code.
+  await expect(
+    menu.getByRole('menuitem', { name: /^New project…/ }),
+  ).not.toContainText('Ctrl+')
   // No tab has unsaved edits, so Save cannot run.
   await expect(menu.getByRole('menuitem', { name: /^Save/ })).toHaveAttribute(
     'aria-disabled',
@@ -181,7 +185,10 @@ test('New window runs once from File, the palette and its shortcut and respects 
   await page.keyboard.press('Control+Shift+n')
   await expect.poll(count).toBe(3)
 
-  await page.keyboard.press('Control+n')
+  // A dialog keeps the keys: New window does not run under it.
+  await page.keyboard.press('F1')
+  await command.fill('new project')
+  await command.press('Enter')
   const dialog = page.getByRole('dialog', { name: 'New project' })
   await expect(dialog).toBeVisible()
   await page.keyboard.press('Control+Shift+n')
@@ -228,6 +235,7 @@ test('Help ends with About vvorkflow, whose dialog takes the focus, copies its f
   await page.keyboard.press('ArrowDown')
   const menu = page.getByRole('menu')
   await expect(menu.getByRole('menuitem')).toHaveText([
+    'Keyboard shortcuts',
     'Check for updates',
     'About vvorkflow',
   ])
@@ -236,11 +244,17 @@ test('Help ends with About vvorkflow, whose dialog takes the focus, copies its f
 
   const dialog = page.getByRole('dialog', { name: 'About vvorkflow' })
   await expect(dialog.getByRole('button', { name: 'OK' })).toBeFocused()
-  await expect(dialog).toContainText('0.17.0-dev.12+a1b2c3d')
-  await expect(dialog).toContainText('0.17.0-dev.10+123abcd, protocol 15')
+  await expect(dialog).toContainText('0.19.0-dev.12+a1b2c3d')
+  await expect(dialog).toContainText('0.19.0-dev.10+123abcd, protocol 19')
   await expect(dialog).toContainText('Windows 10.0.26100, x86_64')
   await expect(dialog).toContainText('WebView2 143.0.3650.80')
-  await expect(dialog).toContainText('MIT License')
+  await expect(dialog).toContainText('GNU Affero General Public License v3.0')
+  await expect(
+    dialog.getByRole('link', { name: 'Source code of this version' }),
+  ).toHaveAttribute(
+    'href',
+    'https://github.com/vulpes-facility/vvorkflow/tree/a1b2c3d',
+  )
   if (browserName === 'chromium') {
     await context.grantPermissions(['clipboard-read', 'clipboard-write'])
     await dialog.getByRole('button', { name: 'Copy' }).click()
@@ -250,7 +264,7 @@ test('Help ends with About vvorkflow, whose dialog takes the focus, copies its f
     // The clipboard of Windows ends each line with CR LF.
     const copied = await page.evaluate(() => navigator.clipboard.readText())
     expect(copied.replaceAll('\r\n', '\n')).toContain(
-      'vvorkflow 0.17.0-dev.12+a1b2c3d\nEngine: 0.17.0-dev.10+123abcd, protocol 15',
+      'vvorkflow 0.19.0-dev.12+a1b2c3d\nEngine: 0.19.0-dev.10+123abcd, protocol 19',
     )
   }
   await page.keyboard.press('Escape')
@@ -286,7 +300,7 @@ test('Third-party licenses opens over About, scrolls by keyboard, and Escape giv
   const licenses = page.getByRole('dialog', { name: 'Third-party licenses' })
   await expect(licenses.getByRole('button', { name: 'Close' })).toBeFocused()
   const text = licenses.getByRole('region', { name: 'License texts' })
-  await expect(text).toContainText('Third-party software in vvorkflow 0.18.0')
+  await expect(text).toContainText('Third-party software in vvorkflow 0.19.0')
   await page.keyboard.press('Shift+Tab')
   await expect(text).toBeFocused()
   await page.keyboard.press('PageDown')
@@ -450,7 +464,9 @@ async function recentWorkspaceMenu(page: Page, platform: string) {
     await expect(
       page.getByRole('menuitem', { name: /^New window/ }),
     ).toBeFocused()
-    for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowDown')
+    // New text file, New project, Quick Open, Open folder, Open workspace
+    // and Open Recent follow New window.
+    for (let i = 0; i < 6; i++) await page.keyboard.press('ArrowDown')
     await expect(recent).toBeFocused()
     await page.keyboard.press('ArrowRight')
     await expect(item('atlas-api')).toBeFocused()
@@ -491,7 +507,7 @@ for (const platform of ['windows', 'linux']) {
     await expect(item('vvorkflow')).toHaveAttribute('aria-disabled', 'true')
     await expect(item('Build box')).toHaveAttribute('aria-disabled', 'true')
     await expect(page.getByRole('menuitem', { name: /^More…/ })).toContainText(
-      'Ctrl+Shift+O',
+      'Ctrl+R',
     )
     await settled(page)
     // File has its own audit above. While the submenu is open its WebKit

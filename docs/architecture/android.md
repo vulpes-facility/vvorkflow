@@ -6,6 +6,13 @@ The Android app is a client of a PC engine.\
 Use it to check a workspace, change a text file or use a running terminal on the PC.\
 The PC owns all files and processes.
 
+## Window insets
+
+The activity keeps the WebView clear of the system bars, the display cutout and the soft keyboard.\
+It applies the largest inset on each side once, as padding on the content frame of the app.\
+Padding the whole window would move the background of the navigation bar over the WebView.\
+All screens and sheets use the resulting viewport without adding the insets again.
+
 ## Release APK
 
 The `android:release` script in `apps/desktop` builds an APK for ARM64.\
@@ -55,7 +62,8 @@ The screen of the PCs ends with one static row below the [update notice](#update
 3. Back or **Close** closes the sheet.\
    The screen has one handler of Back, which closes the top layer first: the sheet, and with the next Back the pairing, the pairing form or the question before **Forget PC** under it.
 4. The row keeps its height while the version comes, so it MUST NOT move other content.\
-   It stays in the safe areas of the window and fits a width of 320 CSS pixels.
+   It fits a width of 320 CSS pixels inside the [window insets](#window-insets).\
+   If the text is too wide for one line, the button moves below the version.
 
 ## PC preview
 
@@ -99,7 +107,8 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
 
 - Show recent workspace files and folders on the PC and the projects under its projects root.\
   A workspace can have multiple projects and worktrees.\
-  Use paths from the PC and the protocol's relative paths for entries.
+  Use paths from the PC and the protocol's relative paths for entries.\
+  Each row, top bar and option shows a path of a PC on Windows in its plain form, without `\\?\` ([Engineering](../conventions/engineering.md#normalize-paths-at-each-boundary), rule 6).
 - Watch an open worktree before reading its contents.\
   File changes invalidate the relevant queries.\
   A clean editor takes the new text and line endings.\
@@ -182,6 +191,61 @@ Tables and code blocks scroll horizontally inside the preview.
   It passes its serialization to Android, which MUST match the scheme and host before it sends a browsable intent.\
   **Cancel** and Back close the sheet without opening the link.
 
+## Text size
+
+The terminals and the text views zoom their text with a pinch and with **Text size**.\
+The text views are the editor, the Markdown preview and the read-only diff.\
+The app has no image viewer: a copy of an image opens in another app, which zooms it, and a preview shows no image ([Markdown preview](#markdown-preview)).
+
+- A pinch of two fingers changes the font size, as Termux does.\
+  Each time the distance of the fingers becomes more than 1.1 times or less than 0.9 times the distance at the last step, the font size changes by one pixel, in the range of the desktop zoom ([Zoom](terminals.md#zoom), rule 5).\
+  Termux multiplies the scales of the gesture and starts again from 1 after each step (`TerminalView` and `TermuxTerminalViewClient.onScale`), but its step comes from its own preferences.\
+  A pinch MUST NOT scroll the view or count as a tap.\
+  From the second finger until the last finger lifts, no other listener of the view gets the moves of the fingers, and the browser does not scroll for them.\
+  So xterm.js does not scroll a terminal, and does not send the arrow keys or the wheel reports of a scroll to the program.\
+  The fingers that touch and lift still go to the view, and xterm.js tracks each touch from its start to its end.\
+  The text views take `touch-action: pan-x pan-y`, so one finger scrolls them and the WebView never zooms the page.
+- **Text size** gives the pinch an alternative with one pointer (WCAG 2.2 SC 2.5.1).\
+  It shows **Zoom out**, the font size as **Reset zoom**, and **Zoom in** in the bar at the bottom of the view.\
+  In a terminal and in a diff, **Text size** is in the top bar.\
+  In a terminal, these controls take the place of the keys, in a bar of the same height, so no control moves and the terminal keeps its size.\
+  The key bar needs 384 pixels for its eight keys, and three more buttons in the top bar would leave no room for the title at a width of 320 pixels.\
+  In a text view, the bar comes at the bottom only after that press, so the top line of the text stays in its place.\
+  Each control has a target of 48 by 48 pixels or more.\
+  A press of a pointer on **Text size** or on a control of the bar keeps the focus where it is, so the soft keyboard stays open, and Tab still reaches them.\
+  When the bar closes with the focus in it, the focus goes to the control that showed the bar, not to the page.
+- The top bar of the editor has at most three actions after the title: **Preview** or **Edit** for a Markdown file, **More options** and **Save**.\
+  In a window narrower than a common phone, 360 CSS pixels (the token `--vv-phone-min-w`), **Preview** or **Edit** is the first action of **More options** instead, so that the name of the file and **Unsaved changes** stay readable at a width of 320 pixels.\
+  The width alone decides the place, so the top bar does not change while the width stays the same.\
+  **More options** lists **Text size** and, with a draft, **Discard changes**, which still asks before it discards.\
+  **Text size** in the list shows its state with the color of a selection and a check mark, not with a color alone.\
+  The list shows under the button, over the view, so nothing moves.\
+  A press of a pointer on the button or an action keeps the focus in the editor; Tab reaches the list after the button.\
+  An action closes the list, and so do a press outside, Escape, Back and a focus that leaves the list; Back then leaves the file only at the next press.\
+  **Save** keeps its width while the file saves, so the title does not move for **Saving…**.
+- The device keeps two sizes, as the steps of one pixel from the default size of each view, in the storage of the WebView, as it keeps the dismissed update notice.\
+  `vvorkflow.terminal.zoom` is the size of all the terminals, from the token `--vv-terminal-font-size`.\
+  `vvorkflow.text.zoom` is the size of all the text views, from the large text of the theme, `--vv-text-lg`.\
+  A view that opens later or after a restart takes its size, and each view that shows the same size follows a change at once.\
+  **Reset zoom** goes back to the default size and removes the saved steps.
+- A new font size of a terminal fits the grid again and sends `session.resize` once, as a rotation does, so it also changes the size of the shared session on the PC.\
+  The zoom also works while the PC cannot be reached: the size request fails, and the next attachment sends the new grid, because the restored screen no longer fits.
+- The editor and the diff take the new size through the font variables of the editor theme, with the line height as a ratio, 1.5 as for the large text, so the lines never overlap (WCAG 2.2 SC 1.4.4), and then measure their lines again.\
+  CodeMirror keeps the line at the top in its place, also in a diff or a read-only file that has the focus.\
+  An editor that the preview hid goes back to the line at its top when it shows again, also after a new size.\
+  While an editor that the user can change has the focus, a caret that was in view stays in view when the bar shows or the text grows (WCAG 2.2 SC 2.4.11).\
+  A caret out of view stays out of view, so the text does not jump to it.\
+  A new size scrolls the text for two frames, so a check of the caret in them waits:
+  the last check counts when they end, and a new size before then drops it.
+  A check that reads a size before the editor takes it does not count, because the text moved under the caret, not the user.
+  A scroll of the user in those frames is not lost, and quick sizes, as the steps of a pinch, keep a caret in view.
+- The headings of the Markdown preview have sizes of their own, so the preview multiplies each type size of the theme by the new size over the default size, and its line heights become ratios of the font sizes.\
+  The spaces, the images and the targets keep their sizes, and the lines wrap again at the width of the preview.\
+  The preview does not use CSS `zoom`, which would also scale the targets and the spaces, and which the WebViews before Chromium 128 place wrongly.\
+  The block at the top of the preview stays at the top: the preview keeps it in its place itself, the same way in each browser.
+- `apps/desktop/tests/android-zoom.test.ts` checks the steps of a pinch, their range, the saved sizes, and the checks of the caret around a new size, also through the steps of a pinch.\
+  `apps/desktop/e2e/android.spec.ts` checks the controls, their targets, the focus, the places of the bars, the one size request of a terminal, the same size in the three text views, the line heights, the top line, the caret after a scroll while the text settles and through quick sizes, **More options**, and the saved sizes.
+
 ## Terminals and recovery
 
 - Show the sessions of the current workspace only.\
@@ -205,7 +269,17 @@ Tables and code blocks scroll horizontally inside the preview.
 - A tap on a web address in the output opens the confirmation sheet of the web links of a Markdown preview ([Links](terminals.md#links), rule 14).\
   The tap does not give the focus to the terminal, so the soft keyboard does not open behind the sheet.\
   A tap elsewhere on the terminal MUST focus its input in the same gesture to open the soft keyboard.\
+  Back can hide the keyboard while the input keeps the focus.\
+  `MainActivity` MUST tell the page only when the IME closes.\
+  The focused terminal then sets `inputmode="none"` so the WebView cannot reopen the keyboard at the end of a scroll.\
+  `MainActivity` MUST ignore a temporary loss of the IME inset, for example while the IME opens or until the next layout after a rotation or a change in window size.\
+  Back can cancel a request to open the IME before Android reports an inset or starts an animation.\
+  In that case the activity receives no dismissal to report and a scroll can open the keyboard again.\
+  A tap for typing or **Resume input** restores the normal input mode before it focuses the terminal.\
+  For the tap limit, `MainActivity` gives the page the touch slop of Android in CSS pixels.\
+  On a WebView without document start scripts, the page uses 8 CSS pixels.\
   A mouse or a hardware keyboard keeps the modifier of rule 1.
+- A pinch or **Text size** zooms a terminal, and the device keeps its font size ([Text size](#text-size)).
 - Back detaches the view.\
   Only a confirmed **End terminal** request from this view stops a shell.\
   Closing the app or switching workspaces MUST NOT end a session.

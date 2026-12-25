@@ -1,15 +1,20 @@
 // Real input of the system in the app on Windows: a drag of a tab with the
 // mouse, the keys of the tabs from the keyboard of the system
 // (docs/architecture/workbench.md, "Tabs"), and a drag of a file from
-// another program ("Drops from the system"). The tests through WebDriver give
-// their keys to WebView2 through its automation input, not through the
-// messages of the window. It runs with `VVORKFLOW_APP` only on a runner of
-// CI (`CI`), because it moves the mouse, presses keys and takes the
-// foreground. It runs after the foreground test, which needs a computer with
-// no input in the last minutes.
+// another program ("Drops from the system"), the keys of the browser that
+// the workbench does not have ("Commands and input"), and Alt+V and a paste
+// of an image in a terminal (docs/architecture/terminals.md, "Paste
+// warnings").
+// The tests through WebDriver give their keys to WebView2 through its
+// automation input, not through the messages of the window. It runs with
+// `VVORKFLOW_APP` only in the Windows job of GitHub Actions, which also sets
+// `VVORKFLOW_SYSTEM_INPUT=1`, because it moves the mouse, presses keys,
+// takes the foreground and changes the clipboard. It runs after the
+// foreground test, which needs a computer with no input in the last minutes.
 import assert from 'node:assert/strict'
 import { spawnSync, type ChildProcess } from 'node:child_process'
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -21,11 +26,17 @@ import { dirname, join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { runEnvironment, stopRun } from './profile.ts'
-import { activeTitle, screen } from './terminal.ts'
+import { activeTitle, newTerminal, screen, typeInTerminal } from './terminal.ts'
 import { Key, Session, startDriver, stopDriver, until } from './webdriver.ts'
 
 const app = process.env.VVORKFLOW_APP
-const runs = !!app && process.platform === 'win32' && !!process.env.CI
+const runs =
+  !!app &&
+  process.platform === 'win32' &&
+  process.env.GITHUB_ACTIONS === 'true' &&
+  process.env.VVORKFLOW_SYSTEM_INPUT === '1'
+/** The most time of a helper of PowerShell of these tests. */
+const helperTime = 60_000
 const driver = 'http://127.0.0.1:4444'
 const here = dirname(fileURLToPath(import.meta.url))
 const script = join(here, 'system-input.ps1')
@@ -67,9 +78,14 @@ async function input(session: Session, steps: Step[]) {
     {
       encoding: 'utf8',
       env: { ...process.env, VVORKFLOW_INPUT_STEPS: JSON.stringify(steps) },
+      timeout: helperTime,
     },
   )
-  assert.equal(sent.status, 0, sent.stderr || sent.stdout)
+  assert.equal(
+    sent.status,
+    0,
+    String(sent.error ?? (sent.stderr || sent.stdout)),
+  )
 }
 
 /**
@@ -136,7 +152,7 @@ test(
         async () => (await activeTitle(session)) === 'notes.md',
         'the tab of notes.md is active',
       )
-      await session.keys([Key.control, Key.shift, 't'])
+      await newTerminal(session)
       await until(
         async () => (await screen(session)).trim().length > 0,
         'the prompt shows',
@@ -190,9 +206,268 @@ test(
         async () => (await titles(session)).join('\n') === dragged.join('\n'),
         `the drag of ${last.title} gives ${dragged.join(', ')}`,
       )
+
+      // The workbench has no browser keys of WebView2: F5 and Ctrl+R do not
+      // reload the page, and Ctrl+R opens Switch workspace, as in VS Code.
+      // The keys start in the Explorer, because a terminal, which can have
+      // the focus after the drag, gives Ctrl+R to its program.
+      await (await session.findText('[role="treeitem"]', 'notes.md'))!.click()
+      await session.run('window.vvKept = true')
+      const page = () =>
+        session.run<{ kept: boolean; focus: string; palette: string | null }>(
+          `const focus = document.activeElement
+           return {
+             kept: window.vvKept === true,
+             focus: focus ? focus.tagName + ' ' + (focus.getAttribute('aria-label') ?? focus.getAttribute('role') ?? '') : 'none',
+             palette: document.querySelector('[role="combobox"]')?.getAttribute('aria-label') ?? null,
+           }`,
+        )
+      await input(session, [{ keys: ['F5'] }])
+      // A reload takes a moment, and it drops the mark of the page.
+      await new Promise((done) => setTimeout(done, 1500))
+      const afterF5 = await page()
+      assert.ok(
+        afterF5.kept,
+        `F5 reloaded the page: ${JSON.stringify(afterF5)}`,
+      )
+      await input(session, [{ keys: ['Control', 'R'] }])
+      await until(
+        async () => (await page()).palette === 'Switch workspace' || undefined,
+        'Ctrl+R opens Switch workspace',
+      ).catch(async (thrown: unknown) => {
+        throw new Error(`${String(thrown)}: ${JSON.stringify(await page())}`)
+      })
+      const afterR = await page()
+      assert.ok(
+        afterR.kept,
+        `Ctrl+R reloaded the page: ${JSON.stringify(afterR)}`,
+      )
+      await session.keys([Key.escape])
     } finally {
       await session.close()
     }
+  },
+)
+
+/**
+ * The modes of the xterm.js terminal of the active tab, which the app keeps
+ * in a ref of its terminal surface: whether a mode that a program in ConPTY
+ * writes reaches the terminal.
+ */
+const terminalModes = (session: Session) =>
+  session.run<{
+    bracketedPaste: boolean
+    kitty: boolean
+    win32: boolean
+  } | null>(
+    `for (let element = document.querySelector('.dv-active-group .xterm'); element; element = element.parentElement) {
+       const key = Object.keys(element).find((name) => name.startsWith('__reactFiber$'))
+       for (let fiber = key && element[key]; fiber; fiber = fiber.return)
+         for (let hook = fiber.memoizedState; hook && typeof hook === 'object' && 'next' in hook; hook = hook.next) {
+           const terminal = hook.memoizedState && hook.memoizedState.current
+           if (terminal && terminal.modes && typeof terminal.paste === 'function') {
+             const keys = terminal._core && terminal._core._keyboardService
+             return { bracketedPaste: terminal.modes.bracketedPasteMode, kitty: !!keys && keys.useKitty, win32: !!keys && keys.useWin32InputMode }
+           }
+         }
+     }
+     return null`,
+  )
+
+/**
+ * Clears the clipboard of the runner, and then puts an image with no text on
+ * it when `image` is true.
+ */
+function setClipboard(image: boolean) {
+  const commands = [
+    'Add-Type -AssemblyName System.Windows.Forms, System.Drawing',
+    '[System.Windows.Forms.Clipboard]::Clear()',
+  ]
+  if (image)
+    commands.push(
+      '[System.Windows.Forms.Clipboard]::SetImage((New-Object System.Drawing.Bitmap 7, 5))',
+    )
+  const set = spawnSync(
+    'pwsh',
+    ['-NoProfile', '-STA', '-Command', commands.join('; ')],
+    { encoding: 'utf8', timeout: helperTime },
+  )
+  assert.equal(set.status, 0, String(set.error ?? (set.stderr || set.stdout)))
+}
+
+test(
+  'Alt+V and Ctrl+V with an image on the clipboard reach a program in a terminal as in Windows Terminal, and the program reads the image',
+  { skip: !runs, timeout: 300_000 },
+  async (t) => {
+    // Claude Code pastes an image of the clipboard with Alt+V on Windows, or
+    // learns of a paste from the empty bracketed paste of Ctrl+V, and then
+    // reads the image itself (docs/architecture/terminals.md, "Paste
+    // warnings", rule 3).
+    const folder = join(environment.VVORKFLOW_ROOT!, 'paste-input')
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(join(folder, 'notes.md'), '# paste-input\n')
+    for (const name of [
+      'paste-probe.cjs',
+      'console-records.ps1',
+      'clipboard-image.ps1',
+    ])
+      copyFileSync(join(here, name), join(folder, name))
+    const readers = [
+      ['node', 'plain'],
+      ['node', 'kitty'],
+      ['bun', 'plain'],
+      ['bun', 'kitty'],
+      ['bun', 'claude'],
+    ] as const
+    const session = await Session.start(driver, app!, [folder], environment)
+    const shows = (text: string | RegExp) =>
+      until(
+        async () => {
+          const seen = await screen(session)
+          return typeof text === 'string'
+            ? seen.includes(text)
+            : text.test(seen)
+        },
+        `${String(text)} shows`,
+      )
+    const seen: Record<string, unknown> = {}
+    // Each reader runs in the terminal, and real keys of the system go to it:
+    // Alt+V, Ctrl+V and q, which ends the reader.
+    const read = async (name: string, line: string) => {
+      const log = join(folder, `${name}.json`)
+      await typeInTerminal(session, line)
+      await shows(`${name}-ready`)
+      // Whether the modes that the reader wrote through ConPTY reached the
+      // terminal: bracketed paste, and the Kitty keys.
+      seen[`${name}-modes`] = await terminalModes(session)
+      const box = await session.run<{ x: number; y: number }>(
+        `const box = document.querySelector('.dv-active-group .xterm-screen').getBoundingClientRect()
+         return { x: box.left + box.width / 2, y: box.top + box.height / 2 }`,
+      )
+      await input(session, [
+        { click: [box.x, box.y] },
+        { keys: ['Alt', 'V'] },
+        { keys: ['Control', 'V'] },
+        { keys: ['Q'] },
+      ])
+      return JSON.parse(
+        await until(
+          async () =>
+            existsSync(log)
+              ? readFileSync(log, 'utf8') || undefined
+              : undefined,
+          `${name} writes its input`,
+        ),
+      ) as unknown
+    }
+    try {
+      setClipboard(true)
+      await until(
+        () => session.findText('[role="treeitem"]', 'notes.md'),
+        'notes.md shows in the Explorer',
+      )
+      await newTerminal(session)
+      await until(
+        async () => (await screen(session)).trim().length > 0,
+        'the prompt shows',
+      )
+      seen.records = await read(
+        'records',
+        'pwsh -NoProfile -File console-records.ps1 -Name records -Log records.json',
+      )
+      // The reader that turns the win32 input mode off goes last: the mode
+      // stays off in the terminal.
+      for (const [runtime, keys] of readers)
+        seen[`${runtime}-${keys}`] = await read(
+          `${runtime}-${keys}`,
+          `${runtime} paste-probe.cjs ${runtime}-${keys} ${runtime}-${keys}.json ${keys}`,
+        )
+      await typeInTerminal(
+        session,
+        'powershell -NoProfile -Sta -File clipboard-image.ps1',
+      )
+      await shows(/clipboard-(image \d+x\d+|empty)/)
+      seen.clipboard = /clipboard-(image \d+x\d+|empty)/.exec(
+        await screen(session),
+      )?.[0]
+    } catch (thrown) {
+      throw new Error(
+        `${String(thrown)}\nSeen: ${JSON.stringify(seen)}\nThe screen: ${await screen(session)}`,
+        { cause: thrown },
+      )
+    } finally {
+      try {
+        await session.close()
+      } finally {
+        setClipboard(false)
+      }
+    }
+    const report = JSON.stringify(seen)
+    // The log of the job keeps what each reader got, also when it passes.
+    t.diagnostic(report)
+    // A reader of records gets the record of Windows Terminal for Alt+V:
+    // the key V with its character and Alt. ConPTY gives it no record for
+    // the empty bracketed paste, which only a reader of VT input gets: the
+    // characters of its key presses are `v` and `q`, and the key releases
+    // do not count.
+    const pressed = (seen.records as number[][]).filter(
+      ([, , , down]) => down === 1,
+    )
+    assert.equal(
+      String.fromCharCode(
+        ...pressed.flatMap(([, , character]) => (character ? [character] : [])),
+      ),
+      'vq',
+      report,
+    )
+    assert.ok(
+      pressed.some(
+        ([key, , character, , state]) =>
+          key === 0x56 && character === 0x76 && (state! & 3) > 0,
+      ),
+      report,
+    )
+    // The paste of the WebView takes the press of Ctrl+V, so the reader
+    // sees the chord only as the release of V, with its control character
+    // and Ctrl, between the press and the release of Ctrl.
+    const records = seen.records as number[][]
+    const control = (down: number) =>
+      records.findIndex(
+        ([key, , , pressed]) => key === 0x11 && pressed === down,
+      )
+    const release = records.findIndex(
+      ([key, , character, down, state]) =>
+        key === 0x56 && character === 0x16 && down === 0 && (state! & 0xc) > 0,
+    )
+    assert.ok(
+      control(1) >= 0 && control(1) < release && release < control(0),
+      report,
+    )
+    // Each mode that a reader writes through ConPTY reaches the terminal:
+    // bracketed paste, and the Kitty keys, which take the place of the win32
+    // input records.
+    assert.deepEqual(
+      seen['records-modes'],
+      { bracketedPaste: true, kitty: false, win32: true },
+      report,
+    )
+    // A reader of VT input gets exactly ESC v for Alt+V, or with the Kitty
+    // keys CSI 118;3u, then the empty bracketed paste for Ctrl+V, then q.
+    for (const [runtime, keys] of readers) {
+      const kitty = keys !== 'plain'
+      assert.deepEqual(
+        seen[`${runtime}-${keys}-modes`],
+        { bracketedPaste: true, kitty, win32: !kitty },
+        `${runtime}-${keys}: ${report}`,
+      )
+      assert.equal(
+        seen[`${runtime}-${keys}`],
+        `${kitty ? '\x1b[118;3u' : '\x1bv'}\x1b[200~\x1b[201~q`,
+        `${runtime}-${keys}: ${report}`,
+      )
+    }
+    // A program in the terminal reads the image of the clipboard.
+    assert.equal(seen.clipboard, 'clipboard-image 7x5', report)
   },
 )
 
@@ -253,7 +528,10 @@ test(
         )
       } catch (thrown) {
         const seen = await session.run<string>(
-          'return JSON.stringify(window.vvDragLog ?? [])',
+          `return JSON.stringify({
+            events: window.vvDragLog ?? [],
+            status: document.querySelector('footer[aria-label="Status"]')?.textContent
+          })`,
         )
         throw new Error(
           `${String(thrown)}\nThe row: ${JSON.stringify(row)} in CSS pixels, scale ${scale}\nThe drag: ${sent.stdout.trim()}\nThe page: ${seen}`,
@@ -263,12 +541,29 @@ test(
       await session.run(
         `[...document.querySelectorAll('[role="dialog"] button')].find((button) => button.textContent === 'Copy').click()`,
       )
+      // The app makes the file of the copy and then writes it, so the test
+      // waits for its text, and not only for the file.
       const copy = join(folder, 'inbox', 'dropped.txt')
       await until(
-        async () => existsSync(copy) || undefined,
-        'the copy is in inbox',
+        async () =>
+          (existsSync(copy) &&
+            readFileSync(copy, 'utf8') === 'from another program\n') ||
+          undefined,
+        'the copy in inbox has the text of the dropped file',
       )
-      assert.equal(readFileSync(copy, 'utf8'), 'from another program\n')
+      // The copy question has ended. Its paths cannot start a second copy.
+      await until(
+        async () => !(await session.find('[role="dialog"]')),
+        'the copy question closes',
+      )
+      const again = await session.runAsync<string>(
+        `const done = arguments[arguments.length - 1]
+         const sources = window.vvDragLog.find(event => event.type === 'drop').paths
+         window.__TAURI_INTERNALS__.invoke('import_dropped_entries', {
+           sources, destination: null
+         }).then(() => done('allowed'), error => done(error.code))`,
+      )
+      assert.equal(again, 'permissionDenied')
     } finally {
       await session.close()
     }

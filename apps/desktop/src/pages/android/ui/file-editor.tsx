@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type CSSProperties,
 } from 'react'
 import {
   readFile,
@@ -28,12 +29,24 @@ import {
   separatorHistory,
   tabSize,
 } from '@/shared/editor'
-import { Eye, Pencil } from 'lucide-react'
+import { ALargeSmall, Eye, Pencil, Undo2 } from 'lucide-react'
 import { isMarkdown } from '@/shared/markdown'
 import { MarkdownFile } from './markdown-file'
 import { Button } from '@/shared/ui'
 import { sameFile, type DraftBook, type FileRef } from '../model/drafts'
-import { Failure, IconAction, Note, TopBar } from './controls'
+import { useNarrowPhone } from '../model/narrow'
+import { useFileTextZoom } from '../model/text-zoom'
+import {
+  Failure,
+  IconAction,
+  MoreAction,
+  MoreOptions,
+  Note,
+  TopBar,
+  ZoomBar,
+} from './controls'
+import { usePinchZoom } from './pinch-zoom'
+import { textPlace } from './text-place'
 
 /**
  * A new text from the PC replaces a clean buffer only, by the rule of the
@@ -50,6 +63,8 @@ function Source({
   readOnly,
   change,
   reveal,
+  font,
+  zoom,
 }: {
   name: string
   hidden: boolean
@@ -60,9 +75,15 @@ function Source({
   change: (text: string, base: string) => void
   /** The place that the editor opens at, such as a match of a search. */
   reveal?: Place
+  /** The font of the zoom of the text (docs/architecture/android.md, "Text size"). */
+  font: CSSProperties
+  /** Takes a step of the zoom, for a pinch. */
+  zoom: (step: 1 | -1) => void
 }) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | undefined>(undefined)
+  const [keep] = useState(textPlace)
+  usePinchZoom(host, zoom)
   const displayed = useRef(text)
   // The version that the content of the editor comes from.
   const base = useRef(version)
@@ -82,6 +103,7 @@ function Source({
       doc,
       extensions: [
         editorTheme,
+        keep.extension,
         access.of([]),
         lineNumbers(),
         EditorView.lineWrapping,
@@ -132,7 +154,7 @@ function Source({
       view.current = undefined
       editor.destroy()
     }
-  }, [name, access])
+  }, [name, access, keep])
   useEffect(() => {
     view.current?.dispatch({
       effects: access.reconfigure([
@@ -155,11 +177,20 @@ function Source({
       base.current = version
     }
   }, [text, version])
+  // A new font size changes the height of each line, also while the preview
+  // hides the editor.
+  const wasHidden = useRef(hidden)
+  useEffect(() => {
+    const shownAgain = wasHidden.current && !hidden
+    wasHidden.current = hidden
+    if (!hidden && view.current) keep.refit(view.current, shownAgain)
+  }, [font, hidden, keep])
   return (
     <div
       ref={host}
       hidden={hidden}
-      className="min-h-0 flex-1 overflow-hidden select-text [--vv-editor-font-size:var(--vv-text-lg)] [--vv-editor-line-height:var(--vv-leading-lg)]"
+      style={font}
+      className="min-h-0 flex-1 touch-pan-x touch-pan-y overflow-hidden select-text"
     />
   )
 }
@@ -214,9 +245,23 @@ export function FileEditor({
   const [error, setError] = useState<unknown>()
   const [preview, setPreview] = useState(false)
   const [discard, setDiscard] = useState(false)
+  // One text size for the editor, the preview and the diff of this device.
+  const textZoom = useFileTextZoom()
+  const [sizing, setSizing] = useState(false)
+  const more = useRef<HTMLButtonElement>(null)
+  const narrow = useNarrowPhone()
   const conflict = draft && disk.data && draft.version !== disk.data.version
   const text = draft?.text ?? disk.data?.text
   const version = draft?.version ?? disk.data?.version
+  // Preview and Edit switch the views of a Markdown file.
+  const switchView = isMarkdown(path)
+    ? {
+        label: preview ? 'Edit' : 'Preview',
+        icon: preview ? Pencil : Eye,
+        action: () => setPreview(!preview),
+        disabled: text === undefined || discard,
+      }
+    : undefined
   function change(next: string, base: string) {
     if (readOnly) return
     book.update(
@@ -264,24 +309,33 @@ export function FileEditor({
         title={name}
         detail={draft ? 'Unsaved changes' : path}
       >
-        {isMarkdown(path) && (
+        {/* At most three actions after the title, and under the width of a
+            common phone two, so that the name of the file stays readable. */}
+        {switchView && !narrow && (
           <IconAction
-            label={preview ? 'Edit' : 'Preview'}
-            icon={preview ? Pencil : Eye}
-            action={() => setPreview(!preview)}
-            disabled={text === undefined || discard}
+            label={switchView.label}
+            icon={switchView.icon}
+            action={switchView.action}
+            disabled={switchView.disabled}
           />
         )}
-        {draft && !discard && (
-          <Button
-            variant="ghost"
-            className="h-12"
-            disabled={busy}
-            onClick={() => setDiscard(true)}
-          >
-            Discard
-          </Button>
-        )}
+        <MoreOptions ref={more}>
+          {switchView && narrow && <MoreAction {...switchView} />}
+          <MoreAction
+            label="Text size"
+            icon={ALargeSmall}
+            pressed={sizing}
+            action={() => setSizing(!sizing)}
+          />
+          {draft && !discard && (
+            <MoreAction
+              label="Discard changes"
+              icon={Undo2}
+              disabled={busy}
+              action={() => setDiscard(true)}
+            />
+          )}
+        </MoreOptions>
         <Button
           className="h-12 min-w-16"
           disabled={
@@ -295,7 +349,12 @@ export function FileEditor({
           }
           onClick={() => void save()}
         >
-          {busy ? 'Saving…' : 'Save'}
+          {/* Both labels take the same place, so the title keeps its width
+              while the file saves. */}
+          <span className="grid *:col-start-1 *:row-start-1">
+            <span className={busy ? 'invisible' : undefined}>Save</span>
+            <span className={busy ? undefined : 'invisible'}>Saving…</span>
+          </span>
         </Button>
       </TopBar>
       {discard && (
@@ -352,6 +411,8 @@ export function FileEditor({
           readOnly={readOnly}
           change={change}
           reveal={reveal}
+          font={textZoom.editor}
+          zoom={textZoom.zoom}
         />
       )}
       {preview && text !== undefined && (
@@ -363,6 +424,15 @@ export function FileEditor({
             else openFile(target)
           }}
           confirmLink={confirmLink}
+          scale={textZoom.scale}
+          zoom={textZoom.zoom}
+        />
+      )}
+      {sizing && (
+        <ZoomBar
+          fontSize={textZoom.fontSize}
+          zoom={textZoom.zoom}
+          opener={more}
         />
       )}
     </>

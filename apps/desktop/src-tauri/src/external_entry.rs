@@ -206,7 +206,11 @@ pub(crate) async fn external_entry_apps(
 
 fn list_apps(opener: &impl Opener, entry: Option<&ResolvedEntry>) -> Result<Vec<App>, EngineError> {
     let path = entry.map(|entry| validate(entry, true)).transpose()?;
-    opener.apps(path).map_err(failed)
+    let path = path
+        .map(vvorkflow_engine::paths::for_shell)
+        .transpose()
+        .map_err(|limit| failed(limit.to_string()))?;
+    opener.apps(path.as_deref()).map_err(failed)
 }
 
 /// The class of a file of the remote engine of the window, by its name, its
@@ -295,7 +299,10 @@ fn validate(entry: &ResolvedEntry, file_only: bool) -> Result<&Path, EngineError
     if !path.is_absolute() || (file_only && entry.kind != EntryKind::File) {
         return Err(EngineError {
             code: ErrorCode::InvalidArgument,
-            message: format!("Cannot open {} with this action.", entry.path),
+            message: format!(
+                "Cannot open {} with this action.",
+                vvorkflow_engine::paths::shown(&entry.path)
+            ),
         });
     }
     Ok(path)
@@ -303,13 +310,22 @@ fn validate(entry: &ResolvedEntry, file_only: bool) -> Result<&Path, EngineError
 
 fn open(opener: &impl Opener, entry: ResolvedEntry, action: Action) -> Result<(), EngineError> {
     let path = validate(&entry, !matches!(action, Action::Reveal))?;
+    // A path with no plain form shows as it is: the plain text would name
+    // another entry.
+    let path = vvorkflow_engine::paths::for_shell(path)
+        .map_err(|limit| failed(format!("Cannot open {}: {limit}.", entry.path)))?;
     match action {
-        Action::Open => opener.open(path),
-        Action::OpenWith => opener.open_with(path, None),
-        Action::OpenWithApp { app } => opener.open_with(path, Some(&app)),
-        Action::Reveal => opener.reveal(path),
+        Action::Open => opener.open(&path),
+        Action::OpenWith => opener.open_with(&path, None),
+        Action::OpenWithApp { app } => opener.open_with(&path, Some(&app)),
+        Action::Reveal => opener.reveal(&path),
     }
-    .map_err(|err| failed(format!("The system could not open {}: {err}.", entry.path)))
+    .map_err(|err| {
+        failed(format!(
+            "The system could not open {}: {err}.",
+            path.display()
+        ))
+    })
 }
 
 /// The "Open with" chooser of Windows (`SHOpenWithDialog`), which opens the
@@ -378,31 +394,35 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
 
-    /// The calls of the actions, in place of the apps of the system.
+    /// The calls of the actions, in place of the apps of the system, with
+    /// the path that each one gets.
     #[derive(Default)]
-    struct Calls(RefCell<Vec<&'static str>>);
+    struct Calls(RefCell<Vec<&'static str>>, RefCell<Vec<std::path::PathBuf>>);
+
+    impl Calls {
+        fn call(&self, name: &'static str, path: Option<&Path>) -> Result<(), String> {
+            self.0.borrow_mut().push(name);
+            self.1.borrow_mut().extend(path.map(Path::to_path_buf));
+            Ok(())
+        }
+    }
 
     impl Opener for Calls {
         fn apps(&self, path: Option<&Path>) -> Result<Vec<App>, String> {
-            self.0
-                .borrow_mut()
-                .push(if path.is_some() { "list" } else { "portal" });
+            self.call(if path.is_some() { "list" } else { "portal" }, path)?;
             Ok(Vec::new())
         }
 
-        fn open(&self, _path: &Path) -> Result<(), String> {
-            self.0.borrow_mut().push("open");
-            Ok(())
+        fn open(&self, path: &Path) -> Result<(), String> {
+            self.call("open", Some(path))
         }
 
-        fn open_with(&self, _path: &Path, _app: Option<&str>) -> Result<(), String> {
-            self.0.borrow_mut().push("openWith");
-            Ok(())
+        fn open_with(&self, path: &Path, _app: Option<&str>) -> Result<(), String> {
+            self.call("openWith", Some(path))
         }
 
-        fn reveal(&self, _path: &Path) -> Result<(), String> {
-            self.0.borrow_mut().push("reveal");
-            Ok(())
+        fn reveal(&self, path: &Path) -> Result<(), String> {
+            self.call("reveal", Some(path))
         }
     }
 
@@ -466,6 +486,48 @@ mod tests {
         let folder = std::env::temp_dir().display().to_string();
         open(&calls, entry(folder, EntryKind::Folder), Action::Reveal).unwrap();
         assert_eq!(*calls.0.borrow(), ["open", "openWith", "reveal", "reveal"]);
+    }
+
+    /// Each call of the shell gets the plain form of a `\\?\` path, and a
+    /// path with no plain form reaches no app.
+    #[cfg(windows)]
+    #[test]
+    fn each_shell_call_gets_the_plain_form_of_a_verbatim_path() {
+        for (given, plain) in [
+            (
+                r"\\?\C:\Users\dev\AppData\Local\Temp\run\x.png",
+                r"C:\Users\dev\AppData\Local\Temp\run\x.png",
+            ),
+            (r"\\?\UNC\server\share\x.png", r"\\server\share\x.png"),
+            (r"C:\Users\dev\x.png", r"C:\Users\dev\x.png"),
+        ] {
+            let calls = Calls::default();
+            for action in [Action::Open, Action::OpenWith, Action::Reveal] {
+                open(&calls, entry(given.into(), EntryKind::File), action).unwrap();
+            }
+            list_apps(&calls, Some(&entry(given.into(), EntryKind::File))).unwrap();
+            assert_eq!(*calls.0.borrow(), ["open", "openWith", "reveal", "list"]);
+            assert_eq!(*calls.1.borrow(), [Path::new(plain); 4]);
+        }
+        let calls = Calls::default();
+        let long = format!(r"\\?\C:\{}\x.png", "a".repeat(255));
+        for refused in [
+            long.as_str(),
+            r"\\?\C:\a\NUL.tar.gz",
+            r"\\?\UNC\server\share\COM¹.txt",
+        ] {
+            for action in [Action::Open, Action::OpenWith, Action::Reveal] {
+                let reason = open(&calls, entry(refused.into(), EntryKind::File), action)
+                    .unwrap_err()
+                    .message;
+                assert!(
+                    reason.contains("Windows apps cannot open this path"),
+                    "{reason}"
+                );
+            }
+            assert!(list_apps(&calls, Some(&entry(refused.into(), EntryKind::File))).is_err());
+        }
+        assert!(calls.0.borrow().is_empty());
     }
 
     #[test]

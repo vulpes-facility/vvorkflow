@@ -38,8 +38,11 @@ const screens = [
   'screens-android--diff',
   'screens-android--markdown',
   'screens-android--editor',
+  'screens-android--editor-more-options',
+  'screens-android--editor-text-size',
   'screens-android--read-only',
   'screens-android--terminal',
+  'screens-android--terminal-text-size',
   'screens-android--pair-landscape',
   'screens-android--computers-landscape',
   'screens-android--computers-forget-landscape',
@@ -54,8 +57,11 @@ const screens = [
   'screens-android--diff-landscape',
   'screens-android--markdown-landscape',
   'screens-android--editor-landscape',
+  'screens-android--editor-more-options-landscape',
+  'screens-android--editor-text-size-landscape',
   'screens-android--read-only-landscape',
   'screens-android--terminal-landscape',
+  'screens-android--terminal-text-size-landscape',
   'screens-workbench--app-start',
   'screens-workbench--zoomed-200',
   'screens-workbench--reflow-320',
@@ -73,8 +79,15 @@ const screens = [
   'screens-workbench--workspace-switch-menu',
   'screens-workbench--workspace-switch-reflow-320',
   'screens-workbench--workspace-switch-palette',
+  'screens-workbench--workspace-switch-remote',
+  'screens-workbench--workspace-switch-remote-light',
+  'screens-workbench--workspace-switch-remote-reflow-320',
+  'screens-workbench--workspace-switch-remote-folders',
   'screens-workbench--terminal',
   'screens-workbench--terminal-link-menu',
+  'screens-workbench--terminal-link-target',
+  'screens-workbench--terminal-outside-file',
+  'screens-workbench--terminal-outside-file-light',
   'screens-workbench--agent-actions',
   'screens-workbench--agent-actions-light',
   'screens-workbench--agent-actions-reflow-320',
@@ -128,6 +141,9 @@ const screens = [
   'screens-workbench--notice',
   'screens-workbench--notice-light',
   'screens-workbench--notice-reflow-320',
+  'screens-workbench--notifications',
+  'screens-workbench--notifications-light',
+  'screens-workbench--notifications-reflow-320',
   'screens-workbench--reconnecting',
   'screens-workbench--file-notice',
   'screens-workbench--file-notice-light',
@@ -159,6 +175,10 @@ const screens = [
   'screens-workbench--settings-hotkeys-reflow-320',
   'screens-workbench--command-palette',
   'screens-workbench--command-palette-light',
+  'screens-workbench--keyboard-shortcuts',
+  'screens-workbench--keyboard-shortcuts-light',
+  'screens-workbench--keyboard-shortcuts-gestures',
+  'screens-workbench--keyboard-shortcuts-reflow-320',
   'screens-workbench--agents',
   'screens-workbench--agents-light',
   'screens-workbench--agents-usage',
@@ -169,6 +189,8 @@ const screens = [
   'screens-workbench--pager-light',
   'screens-workbench--pager-room',
   'screens-workbench--pager-message',
+  'screens-workbench--pager-launch',
+  'screens-workbench--pager-launch-reflow-320',
   'screens-workbench--pager-reflow-320',
   'screens-workbench--source-control',
   'screens-workbench--source-control-commit',
@@ -259,8 +281,11 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-android--diff': { width: 390, height: 844 },
   'screens-android--markdown': { width: 390, height: 844 },
   'screens-android--editor': { width: 320, height: 640 },
+  'screens-android--editor-more-options': { width: 320, height: 640 },
+  'screens-android--editor-text-size': { width: 320, height: 640 },
   'screens-android--read-only': { width: 320, height: 640 },
   'screens-android--terminal': { width: 390, height: 844 },
+  'screens-android--terminal-text-size': { width: 320, height: 640 },
   // The same screens on a phone on its side.
   'screens-android--pair-landscape': { width: 640, height: 320 },
   'screens-android--computers-landscape': { width: 844, height: 390 },
@@ -275,14 +300,18 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-android--diff-landscape': { width: 844, height: 390 },
   'screens-android--markdown-landscape': { width: 640, height: 320 },
   'screens-android--editor-landscape': { width: 640, height: 320 },
+  'screens-android--editor-more-options-landscape': { width: 640, height: 320 },
+  'screens-android--editor-text-size-landscape': { width: 640, height: 320 },
   'screens-android--read-only-landscape': { width: 640, height: 320 },
   'screens-android--terminal-landscape': { width: 844, height: 390 },
+  'screens-android--terminal-text-size-landscape': { width: 640, height: 320 },
   'screens-workbench--zoomed-200': { width: 720, height: 450 },
   'screens-workbench--reflow-320': { width: 320, height: 256 },
   'screens-workbench--root-error-reflow-320': { width: 320, height: 256 },
   'screens-workbench--long-tab-names-reflow-320': { width: 320, height: 640 },
   'screens-workbench--many-tabs-reflow-320': { width: 320, height: 640 },
   'screens-workbench--notice-reflow-320': { width: 320, height: 256 },
+  'screens-workbench--notifications-reflow-320': { width: 320, height: 256 },
   'screens-workbench--agent-actions-reflow-320': { width: 320, height: 256 },
   'screens-workbench--file-notice-reflow-320': { width: 320, height: 256 },
   'screens-editor--reflow-320': { width: 320, height: 256 },
@@ -306,6 +335,10 @@ const viewports: Record<string, { width: number; height: number }> = {
     height: 640,
   },
   'screens-workbench--about-reflow-320': { width: 320, height: 640 },
+  'screens-workbench--keyboard-shortcuts-reflow-320': {
+    width: 320,
+    height: 480,
+  },
   'screens-workbench--third-party-licenses-reflow-320': {
     width: 320,
     height: 640,
@@ -340,6 +373,7 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-details--reflow-320': { width: 320, height: 640 },
   'screens-workbench--agents-reflow-320': { width: 320, height: 640 },
   'screens-workbench--pager-reflow-320': { width: 320, height: 640 },
+  'screens-workbench--pager-launch-reflow-320': { width: 320, height: 640 },
   'screens-workbench--source-control-partial-reflow-320': {
     width: 320,
     height: 640,
@@ -348,6 +382,10 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-workbench--drawer-reflow-320': { width: 320, height: 640 },
   'screens-workbench--pinned-tabs-reflow-320': { width: 320, height: 640 },
   'screens-workbench--workspace-switch-reflow-320': {
+    width: 320,
+    height: 640,
+  },
+  'screens-workbench--workspace-switch-remote-reflow-320': {
     width: 320,
     height: 640,
   },
@@ -384,8 +422,11 @@ for (const id of screens) {
         diff: 'const RETRY_DELAY_MS = 100',
         markdown: 'Atlas API',
         editor: 'job-queue.ts',
+        'editor-more-options': 'Discard changes',
+        'editor-text-size': '16px',
         'read-only': 'job-queue.ts',
         terminal: 'Ctrl+C',
+        'terminal-text-size': '13px',
       }
       const screen = id.split('--')[1].replace(/-landscape$/, '')
       await page
@@ -401,7 +442,9 @@ for (const id of screens) {
           page.getByRole('textbox', { name: 'job-queue.ts' }),
         ).toHaveAttribute('aria-readonly', String(screen === 'read-only'))
       }
-      if (screen === 'terminal')
+      if (screen === 'editor-text-size' || screen === 'editor-more-options')
+        await page.locator('.cm-line span[class]').first().waitFor()
+      if (screen === 'terminal' || screen === 'terminal-text-size')
         await page.locator('.xterm-screen').first().waitFor()
       if (screen === 'computers-licenses') {
         await page.getByRole('region', { name: 'License texts' }).waitFor()
@@ -480,6 +523,15 @@ for (const id of screens) {
         .first()
         .waitFor()
     }
+    if (id === 'screens-workbench--terminal-link-target') {
+      await page
+        .locator('.xterm-rows > div')
+        .filter({ visible: true, hasText: 'https://good.example' })
+        .hover({ force: true, position: { x: 12, y: 6 } })
+      await expect(
+        page.getByRole('region', { name: 'Link address' }),
+      ).toHaveText('https://xn--bcher-kva.example/a%20b?part=1#top')
+    }
     if (id === 'screens-workbench--terminal-link-menu') {
       const file = page
         .locator('.xterm-rows > div')
@@ -491,6 +543,23 @@ for (const id of screens) {
       await expect(
         page.getByRole('menuitem', { name: 'Open with…' }),
       ).toBeEnabled()
+      await page.evaluate(() =>
+        Promise.allSettled(
+          document.getAnimations().map((animation) => animation.finished),
+        ),
+      )
+    }
+    if (id.startsWith('screens-workbench--terminal-outside-file')) {
+      const hosts = page
+        .locator('.xterm-rows > div')
+        .filter({ visible: true, hasText: 'hosts' })
+      const position = { x: 12, y: 6 }
+      await hosts.hover({ force: true, position })
+      await page.locator('.xterm-screen.xterm-cursor-pointer').waitFor()
+      await hosts.click({ force: true, position, modifiers: ['Control'] })
+      await page
+        .getByRole('dialog', { name: 'Open a file outside the workspace?' })
+        .waitFor()
       await page.evaluate(() =>
         Promise.allSettled(
           document.getAnimations().map((animation) => animation.finished),
@@ -558,6 +627,14 @@ for (const id of screens) {
         .getByRole('button', { name: 'Retry' })
         .waitFor()
       await page.getByRole('tab', { name: 'README.md', exact: true }).waitFor()
+    }
+
+    if (id.startsWith('screens-workbench--notifications')) {
+      await page.getByRole('tab', { name: 'README.md', exact: true }).waitFor()
+      await page
+        .getByRole('button', { name: 'Notifications, 2 unseen errors' })
+        .click()
+      await page.getByRole('list', { name: 'Recent notices' }).waitFor()
     }
 
     if (id === 'screens-workbench--reconnecting') {
@@ -801,6 +878,21 @@ for (const id of screens) {
         ),
       )
     }
+    if (id.startsWith('screens-workbench--keyboard-shortcuts')) {
+      await page.locator('body').press('F1')
+      await page
+        .getByRole('combobox', { name: 'Command' })
+        .fill('Keyboard shortcuts')
+      await page.keyboard.press('Enter')
+      const filter = page.getByRole('textbox', { name: 'Filter shortcuts' })
+      await expect(filter).toBeFocused()
+      if (id.endsWith('-gestures')) await filter.fill('pointer')
+      await page.evaluate(() =>
+        Promise.allSettled(
+          document.getAnimations().map((animation) => animation.finished),
+        ),
+      )
+    }
     if (id.startsWith('screens-workbench--command-palette')) {
       await page.locator('body').press('F1')
       await page.getByRole('combobox', { name: 'Command' }).fill('show')
@@ -815,7 +907,14 @@ for (const id of screens) {
       await page
         .getByText('Select a room or an agent to see its messages')
         .waitFor()
-      if (id.endsWith('-room') || id.endsWith('-reflow-320')) {
+      if (id.startsWith('screens-workbench--pager-launch')) {
+        await page
+          .getByRole('region', { name: 'Agents' })
+          .getByRole('button', { name: /Ended/ })
+          .click()
+        await page.getByRole('button', { name: /launched claude,/ }).click()
+        await page.getByRole('textbox', { name: 'First prompt' }).waitFor()
+      } else if (id.endsWith('-room') || id.endsWith('-reflow-320')) {
         await page.getByRole('button', { name: 'win-tests details' }).click()
         await page.getByRole('dialog', { name: 'win-tests' }).waitFor()
       }
@@ -880,7 +979,9 @@ for (const id of screens) {
           .waitFor()
       else
         await page
-          .getByText(onRow ? 'Copy into apps' : 'Open file', { exact: true })
+          .getByText(onRow ? 'Copy into apps' : 'Open files or a folder', {
+            exact: true,
+          })
           .waitFor()
       await page.evaluate(() =>
         Promise.allSettled(
@@ -911,7 +1012,24 @@ for (const id of screens) {
         .all())
         await expect(editor).toContainText('# Job queue')
     }
-    if (id.startsWith('screens-workbench--workspace-switch')) {
+    if (id.startsWith('screens-workbench--workspace-switch-remote')) {
+      await page.getByRole('tab', { name: 'Workspaces' }).click()
+      await page
+        .getByRole('region', { name: 'Local engine' })
+        .getByRole('button', { name: 'Start' })
+        .waitFor()
+      if (id.endsWith('-folders')) {
+        await page
+          .getByRole('button', { name: 'Open folder on Build box' })
+          .click()
+        await page.getByRole('option', { name: /^deploy/ }).waitFor()
+      }
+      await page.evaluate(() =>
+        Promise.allSettled(
+          document.getAnimations().map((animation) => animation.finished),
+        ),
+      )
+    } else if (id.startsWith('screens-workbench--workspace-switch')) {
       if (id.endsWith('-palette')) {
         await page
           .locator('footer[aria-label="Status"]')

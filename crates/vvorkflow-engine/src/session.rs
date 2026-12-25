@@ -124,6 +124,8 @@ pub struct LaunchOrigin {
     pub profile: String,
     pub model: Option<String>,
     pub effort: Option<String>,
+    /// The launch ledger keeps the actual text separately.
+    pub prompt_bytes: Option<usize>,
     /// UTC milliseconds.
     pub launched_ms: u64,
 }
@@ -1068,6 +1070,15 @@ impl Sessions {
         let _ = self.cli_dir.set(dir.to_owned());
     }
 
+    /// The private workspace CLI, or the engine executable when a private
+    /// CLI directory is unavailable. Never search the worktree or PATH.
+    pub fn workspace_cli(&self) -> std::io::Result<std::path::PathBuf> {
+        match self.cli_dir.get() {
+            Some(dir) => Ok(dir.join(if cfg!(windows) { "vv.exe" } else { "vv" })),
+            None => std::env::current_exe(),
+        }
+    }
+
     /// Wakes the engine after each shell ends, also the last one, even
     /// without a client.
     pub fn on_ended(&self, wake: Waker) {
@@ -1207,9 +1218,12 @@ impl Sessions {
         let program = &profile.program;
         let mut command = CommandBuilder::new(program);
         command.args(&profile.arguments);
-        // cmd.exe can fall back to the Windows directory for a verbatim
-        // path, so the shell gets the plain spelling of the folder.
-        command.cwd(folder.for_external());
+        // The shell gets the plain form of the folder, because cmd.exe falls
+        // back to the Windows folder for a verbatim one. A folder with no
+        // plain form keeps its verbatim text, so that a terminal still opens
+        // there (`docs/conventions/engineering.md`, "Normalize paths at each
+        // boundary", rule 4).
+        command.cwd(&*folder.for_external());
         command.env("TERM", "xterm-256color");
         command.env("COLORTERM", "truecolor");
         command.env("TERM_PROGRAM", "vvorkflow");
@@ -1489,6 +1503,7 @@ fn a_launched_session_has_its_origin_and_counts_apart_from_the_others() {
             profile: "shell".into(),
             model: None,
             effort: None,
+            prompt_bytes: None,
             launched_ms: 1,
         },
         max_concurrent: 1,

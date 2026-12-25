@@ -48,6 +48,7 @@ const meta = {
       context.parameters.saved !== false,
       context.parameters.readOnly === true,
       context.parameters.release as string | null | undefined,
+      context.parameters.windows === true,
     ),
   decorators: [
     (Story) => (
@@ -76,7 +77,7 @@ export const ComputersForget: Story = {
   },
 }
 /** A newer release, in the row below the PCs. */
-export const ComputersUpdate: Story = { parameters: { release: 'v0.17.0' } }
+export const ComputersUpdate: Story = { parameters: { release: 'v0.20.0' } }
 /** Third-party licenses, from the last row of the PCs screen. */
 export const ComputersLicenses: Story = {
   play: async ({ canvas, userEvent }) => {
@@ -105,6 +106,11 @@ export const Workspaces: Story = {
     )
     await canvas.findByText('atlas-api')
   },
+}
+/** The workspaces of a PC on Windows, whose engine gives verbatim paths. */
+export const WorkspacesWindows: Story = {
+  ...Workspaces,
+  parameters: { windows: true },
 }
 export const Files: Story = {
   globals: { colorScheme: 'light' },
@@ -207,6 +213,36 @@ export const Editor: Story = {
     await context.canvas.findByRole('textbox', { name: 'job-queue.ts' })
   },
 }
+/**
+ * More options of a Markdown file with a draft, whose top bar is the widest
+ * of the editor.
+ */
+export const EditorMoreOptions: Story = {
+  play: async (context) => {
+    await Files.play!(context)
+    const { canvas, userEvent } = context
+    await userEvent.click(await canvas.findByText('README.md'))
+    await userEvent.click(
+      await canvas.findByRole('textbox', { name: 'README.md' }),
+    )
+    await userEvent.keyboard(' draft')
+    await userEvent.click(
+      await canvas.findByRole('button', { name: 'More options' }),
+    )
+    await canvas.findByRole('button', { name: 'Discard changes' })
+  },
+}
+/** Text size of the editor, with its zoom controls at the bottom. */
+export const EditorTextSize: Story = {
+  play: async (context) => {
+    await EditorMoreOptions.play!(context)
+    const { canvas, userEvent } = context
+    await userEvent.click(
+      await canvas.findByRole('button', { name: 'Text size' }),
+    )
+    await canvas.findByRole('group', { name: 'Text size' })
+  },
+}
 export const ReadOnly: Story = {
   ...Editor,
   parameters: { readOnly: true },
@@ -214,6 +250,16 @@ export const ReadOnly: Story = {
 }
 export const Terminal: Story = {
   render: () => <PhoneTerminal session={phoneSession} info={phoneTerminal} />,
+}
+/** Text size puts the zoom controls in the place of the terminal keys. */
+export const TerminalTextSize: Story = {
+  ...Terminal,
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(
+      await canvas.findByRole('button', { name: 'Text size' }),
+    )
+    await canvas.findByRole('group', { name: 'Text size' })
+  },
 }
 /** A terminal of a PC on Windows, whose shell asks for win32 input records. */
 export const TerminalWindows: Story = {
@@ -241,5 +287,8 @@ export const ChangesLandscape: Story = { ...Changes }
 export const DiffLandscape: Story = { ...Diff }
 export const MarkdownLandscape: Story = { ...Markdown }
 export const EditorLandscape: Story = { ...Editor }
+export const EditorMoreOptionsLandscape: Story = { ...EditorMoreOptions }
+export const EditorTextSizeLandscape: Story = { ...EditorTextSize }
 export const ReadOnlyLandscape: Story = { ...ReadOnly }
 export const TerminalLandscape: Story = { ...Terminal }
+export const TerminalTextSizeLandscape: Story = { ...TerminalTextSize }

@@ -72,16 +72,31 @@ export interface EditorTabParams {
     | 'preview'
     | 'settings'
     | 'browser'
+    | 'untitled'
+  /** The name of an untitled tab, as `Untitled-1`. */
+  name?: string
   /** The id of a browser panel, which names its page. */
   browserId?: string
   /** The address of the page of a browser panel. */
   url?: string
   /** The terminal session of a terminal panel. */
   sessionId?: string
-  /** The worktree of a project file. A local user instruction has none. */
+  /**
+   * The worktree of a project file. A local user instruction and a file
+   * outside the worktrees have none.
+   */
   worktree?: string
-  /** The relative project path or a label from the user instruction inventory. */
+  /**
+   * The relative project path, a label from the user instruction inventory,
+   * or the full path of a file outside the worktrees.
+   */
   path?: string
+  /**
+   * The token of a file outside the worktrees, which the tab keeps
+   * (`docs/architecture/files.md`, "Files outside the worktrees"). The
+   * workspace does not keep such a tab.
+   */
+  loose?: string
   comparison?: string
   language?: string
   viewer?: ViewerSnapshot
@@ -351,6 +366,13 @@ export function EditorTab({
           >
             {params.kind === 'welcome' && (
               <LogoMark className="size-icon-sm shrink-0 text-foreground" />
+            )}
+            {params.kind === 'untitled' && (
+              <FileTypeIcon
+                name={`${params.name ?? ''}.txt`}
+                strokeWidth={1.75}
+                className="size-icon-sm"
+              />
             )}
             {params.kind === 'file' && (
               <FileTypeIcon

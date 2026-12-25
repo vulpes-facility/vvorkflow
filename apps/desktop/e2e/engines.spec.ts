@@ -5,7 +5,6 @@ import { audit } from './screen-checks.js'
 // "Connection manager").
 declare global {
   interface Window {
-    pickedEngine?: string | null
     sharingActions?: ({ action: string; key?: string } | undefined)[]
   }
 }
@@ -25,7 +24,7 @@ async function openEngines(page: Page, url = story) {
   return { engine, connections }
 }
 
-test('retrying a mail credential keeps the local window in place', async ({
+test('retrying a credential of an engine that this window does not use keeps the window in place', async ({
   page,
 }) => {
   const { connections } = await openEngines(
@@ -40,9 +39,11 @@ test('retrying a mail credential keeps the local window in place', async ({
   await expect(retry).toHaveCount(0)
   await expect(connections.getByText('Credential unavailable')).toHaveCount(0)
   await expect(
-    connections.getByRole('button', { name: 'Switch to Build box' }),
+    connections.getByRole('button', { name: 'Remove Build box' }),
   ).toBeVisible()
-  expect(await page.evaluate(() => window.pickedEngine)).toBeUndefined()
+  await expect(
+    connections.getByRole('listitem').first().getByText('In use'),
+  ).toBeVisible()
 })
 
 test('the status bar opens Engine in Settings and reuses the tab after a search', async ({
@@ -71,8 +72,17 @@ test('the status bar opens Engine in Settings and reuses the tab after a search'
   await expect(rows.first()).toContainText('v0.9.0-dev.14+123abcd')
   await expect(rows.nth(1)).not.toContainText('v0.9.0-dev.14+123abcd')
   await expect(rows.nth(1)).toContainText('Build box127.0.0.1:7878')
-  // The engine in use has no Switch or Remove button.
+  // The engine in use has no Remove button, and no engine has a button
+  // that moves this window: a workspace moves it (docs/architecture/peers.md,
+  // "Connection manager").
   await expect(rows.first().getByRole('button')).toHaveCount(0)
+  await expect(rows.nth(1).getByRole('button')).toHaveCount(1)
+  await expect(
+    rows.nth(1).getByRole('button', { name: 'Remove Build box' }),
+  ).toBeVisible()
+  await expect(
+    connections.getByRole('button', { name: /^Switch/ }),
+  ).toHaveCount(0)
 
   await page.evaluate(() =>
     Promise.allSettled(
@@ -152,7 +162,7 @@ test('a remote engine is added after a refused address, and removed', async ({
   // The next row moves into the removed row's place.
   await connections.getByRole('button', { name: 'Remove Build box' }).click()
   await dialog.getByRole('button', { name: 'Remove engine' }).click()
-  await expect(lab.getByRole('button', { name: 'Switch to Lab' })).toBeFocused()
+  await expect(remove).toBeFocused()
   await remove.click()
   await dialog.getByRole('button', { name: 'Remove engine' }).click()
   await expect(lab).toHaveCount(0)
@@ -196,38 +206,6 @@ test('an engine without drafts keeps the removal question as it was', async ({
   ).toBeEnabled()
 })
 
-test('Switch requires confirmation and only changes this window', async ({
-  page,
-}) => {
-  const { connections } = await openEngines(page)
-  const use = connections.getByRole('button', { name: 'Switch to Build box' })
-  const row = connections.getByRole('listitem').filter({ hasText: 'Build box' })
-  const before = await row.boundingBox()
-  const dialog = page.getByRole('dialog', { name: 'Switch to Build box?' })
-  await use.press('Enter')
-  const cancel = dialog.getByRole('button', { name: 'Cancel' })
-  const apply = dialog.getByRole('button', { name: 'Switch window' })
-  await expect(cancel).toBeFocused()
-  expect(
-    await page.locator('li').filter({ hasText: 'Build box' }).boundingBox(),
-  ).toEqual(before)
-  await page.keyboard.press('Shift+Tab')
-  await expect(apply).toBeFocused()
-  await page.keyboard.press('Tab')
-  await expect(cancel).toBeFocused()
-  await page.keyboard.press('F6')
-  await page.keyboard.press('F1')
-  await expect(cancel).toBeFocused()
-  await page.keyboard.press('Escape')
-  await expect(use).toBeFocused()
-  expect(await page.evaluate(() => window.pickedEngine)).toBeUndefined()
-  await use.click()
-  await apply.click()
-  await expect.poll(() => page.evaluate(() => window.pickedEngine)).toBe('1')
-  await expect(row).toContainText('In use')
-  await expect(row).toBeFocused()
-})
-
 test('direct engines use a public certificate and never reuse the token', async ({
   page,
 }) => {
@@ -260,6 +238,43 @@ test('direct engines use a public certificate and never reuse the token', async 
   ).toContainText('wss://100.64.0.2:7879')
 })
 
+test('a pairing preset replaces the selection and lets the user edit it before confirmation', async ({
+  page,
+}) => {
+  const { connections } = await openEngines(page)
+  await connections.getByRole('button', { name: 'Allow pairing' }).click()
+  const grants = connections.getByRole('group', {
+    name: 'Share from this device',
+  })
+  const presets = grants.getByRole('group', { name: 'Permission presets' })
+  const checked = grants.getByRole('checkbox', { checked: true })
+  const mail = 'Pager'
+  const read = 'Read files'
+  const write = 'Change files'
+  const terminal = 'Run terminals'
+  const admin = 'View Pager and stop the engine'
+  await expect(checked).toHaveCount(0)
+  for (const [name, selected] of [
+    ['Full', [mail, read, write, terminal, admin]],
+    ['Work', [mail, read, write, terminal]],
+    ['Pager only', [mail]],
+    ['Read only', [mail, read]],
+  ] as const) {
+    await presets.getByRole('button', { name, exact: true }).press('Enter')
+    await expect(checked).toHaveCount(selected.length)
+    for (const label of selected)
+      await expect(grants.getByLabel(label, { exact: true })).toBeChecked()
+    await expect(connections.getByText('8501 1934')).toBeVisible()
+    await expect(
+      connections.getByRole('button', { name: 'Manage permissions' }),
+    ).toHaveCount(0)
+  }
+  await grants.getByLabel(mail, { exact: true }).uncheck()
+  await grants.getByLabel(write).check()
+  await connections.getByRole('button', { name: 'Codes match' }).click()
+  await expect(connections.getByText('Read files, Change files')).toBeVisible()
+})
+
 test('a pairing saves a direct engine only after explicit confirmation', async ({
   page,
 }) => {
@@ -279,8 +294,9 @@ test('a pairing saves a direct engine only after explicit confirmation', async (
   await expect(connections.getByLabel('Remote device certificate')).toHaveCount(
     0,
   )
-  const use = connections.getByRole('button', { name: 'Switch to Evo' })
+  const use = connections.getByRole('button', { name: 'Remove Evo' })
   await expect(use).toHaveCount(0)
+  await connections.getByRole('button', { name: 'Full', exact: true }).click()
   await connections.getByRole('button', { name: 'Reject' }).click()
   await expect(use).toHaveCount(0)
   await pair.click()
@@ -322,9 +338,6 @@ test('a pairing saves a direct engine only after explicit confirmation', async (
   await save.click()
   await expect(edit).toBeFocused()
   await expect(connections.getByText('wss://build-box:7879')).toBeVisible()
-  await expect
-    .poll(() => page.evaluate(() => window.pickedEngine))
-    .toBeUndefined()
 })
 
 test('a busy port keeps remote connections on until the owner turns them off', async ({
@@ -336,8 +349,10 @@ test('a busy port keeps remote connections on until the owner turns them off', a
   )
   const toggle = connections.getByRole('switch', { name: 'Remote connections' })
   await expect(toggle).toBeChecked()
-  const saved = connections.getByRole('button', { name: 'Switch to Build box' })
-  await expect(saved).toBeDisabled()
+  const saved = connections
+    .getByRole('listitem')
+    .filter({ hasText: 'Build box' })
+  await expect(saved).toBeVisible()
   await expect(
     connections.getByRole('status').filter({ hasText: /retry/i }),
   ).toBeVisible()
@@ -358,7 +373,7 @@ test('a busy port keeps remote connections on until the owner turns them off', a
   await expect(dialog.getByRole('combobox')).toHaveValue('100.64.0.2:7879')
   await dialog.getByRole('button', { name: 'Turn on' }).click()
   await expect(toggle).toBeFocused()
-  await expect(saved).toBeEnabled()
+  await expect(saved).toBeVisible()
   await expect(connections.getByLabel('Connection address')).toHaveValue(
     'wss://100.64.0.2:7879',
   )
@@ -374,7 +389,7 @@ test('turning off remote connections hides both directions and keeps the saved d
   for (const name of [
     'Pair a device',
     'Allow pairing',
-    'Switch to Build box',
+    'Remove Build box',
     'Advanced',
   ]) {
     await expect(connections.getByRole('button', { name })).toHaveCount(0)
@@ -387,12 +402,11 @@ test('turning off remote connections hides both directions and keeps the saved d
     .click()
   await expect(toggle).toBeChecked()
   await expect(
-    connections.getByRole('button', { name: 'Switch to Build box' }),
+    connections.getByRole('button', { name: 'Remove Build box' }),
   ).toBeVisible()
 })
 
 for (const [trigger, action] of [
-  ['Switch to Build box', 'Switch window'],
   ['Remove Build box', 'Remove engine'],
   ['Remove 100.64.0.8', 'Forget device'],
   ['Remote connections', 'Turn on'],
@@ -450,7 +464,6 @@ for (const [trigger, action] of [
     refuse()
     await expect(dialog.getByRole('alert')).toHaveText('Connection refused.')
     await expect(submit).toBeEnabled()
-    expect(await page.evaluate(() => window.pickedEngine)).toBeUndefined()
     if (removed) await expect(removed).toBeAttached()
     await submit.click()
     await expect(dialog).toHaveCount(0)
@@ -490,6 +503,22 @@ test('incoming devices need a grant and a phone needs Read files', async ({
     await expect(dialog).toHaveAccessibleName('Manage permissions for ' + name)
     const save = dialog.getByRole('button', { name: 'Save permissions' })
     await expect(save).toBeEnabled()
+    if (name === 'Phone') {
+      const presets = dialog.getByRole('group', { name: 'Permission presets' })
+      await expect(presets.getByRole('button')).toHaveText([
+        'Work',
+        'Read only',
+      ])
+      await presets.getByRole('button', { name: 'Work' }).click()
+      await expect(dialog.getByRole('checkbox', { checked: true })).toHaveCount(
+        3,
+      )
+      await presets.getByRole('button', { name: 'Read only' }).click()
+      await expect(dialog.getByLabel('Read files')).toBeChecked()
+      await expect(dialog.getByLabel('Change files')).not.toBeChecked()
+      await expect(dialog.getByLabel('Run terminals')).not.toBeChecked()
+      await dialog.getByLabel('Run terminals').check()
+    }
     await dialog.getByLabel('Read files').uncheck()
     if (name === 'Studio') {
       await expect(save).toBeEnabled()
@@ -572,7 +601,6 @@ test('editing an address cannot turn connections back on after another window tu
 })
 
 for (const trigger of [
-  'Switch to Build box',
   'Remove Build box',
   'Remove Studio',
   'Manage permissions',
@@ -612,7 +640,6 @@ for (const trigger of [
     await expect(dialog).toHaveCount(0)
     await expect(connections.getByRole('listitem')).toBeFocused()
     expect(calls).toBe(0)
-    expect(await page.evaluate(() => window.pickedEngine)).toBeUndefined()
   })
 }
 

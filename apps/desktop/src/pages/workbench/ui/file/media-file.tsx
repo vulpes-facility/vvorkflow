@@ -3,15 +3,14 @@ import type { DockviewPanelApi } from 'dockview-react'
 import { FileX } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Button, EmptyState } from '@/shared/ui'
-import type { FileSource } from '../../model/files'
+import type { TabFile } from '../../model/files'
 import type { MediaKind } from '../../model/media'
 import { MediaViewer } from '../media-viewer/media-viewer'
 
 interface MediaFileProps {
-  /** A source that makes the URLs of media files. */
-  mediaUrl: NonNullable<FileSource['mediaUrl']>
-  sourceId: string
-  worktree: string
+  /** The file, which makes its URLs. */
+  file: TabFile & Required<Pick<TabFile, 'mediaUrl'>>
+  /** The path of the file, relative to its worktree, or its full path. */
   path: string
   kind: MediaKind
   panel: DockviewPanelApi
@@ -25,19 +24,11 @@ interface MediaFileProps {
  * window gets the focus or the tab shows again and the file changed
  * (`docs/architecture.md`, "Files", "Ranges", rule 3).
  */
-export function MediaFile({
-  mediaUrl,
-  sourceId,
-  worktree,
-  path,
-  kind,
-  panel,
-  mac,
-}: MediaFileProps) {
-  const name = path.split('/').at(-1) ?? path
+export function MediaFile({ file, path, kind, panel, mac }: MediaFileProps) {
+  const name = path.split(/[/\\]/).at(-1) ?? path
   const url = useQuery({
-    queryKey: ['media', sourceId, worktree, path],
-    queryFn: () => mediaUrl(worktree, path),
+    queryKey: ['media', ...file.key],
+    queryFn: () => file.mediaUrl(),
   })
   const { refetch } = url
   const [active, setActive] = useState(panel.isVisible)

@@ -20,12 +20,6 @@ import type { EngineSource } from '../../model/engines'
 import type { AccessState, Permission } from '@/shared/api'
 
 const questions = {
-  use: {
-    title: 'Switch to',
-    action: 'Switch window',
-    description:
-      'Only this window will switch engines. Other windows stay connected.',
-  },
   remove: {
     title: 'Remove',
     action: 'Remove engine',
@@ -115,35 +109,27 @@ export function EngineSettings({
       access && cache.invalidateQueries({ queryKey: ['local-access'] }),
     ])
   }
-  async function pick(id: string | null, button?: HTMLElement) {
-    if (!(await guard.confirmAll())) return
-    // The user can take time to answer a second question about unsaved edits.
-    if (button && (!button.isConnected || button.matches(':disabled'))) return
-    await source.pick(id)
-    clearProblem(id)
-    await refresh()
-  }
   function clearProblem(id: string | null) {
     setProblem((previous) => (previous?.id === id ? undefined : previous))
   }
+  // The window that uses the engine loads again with the credential: its
+  // backup comes first, as for each move of a window.
   async function retry(id: string, selected: boolean) {
     if (blocked) return
     setNotice(undefined)
     setBusy(true)
     const work = async () => {
-      if (selected) await pick(id)
-      else {
-        await source.authorize(id)
-        clearProblem(id)
-        await refresh()
-      }
+      if (selected && !(await guard.confirmAll())) return
+      await source.authorize(id)
+      clearProblem(id)
+      await refresh()
     }
     await work()
       .catch((error: unknown) => setProblem({ id, message: errorText(error) }))
       .finally(() => setBusy(false))
   }
-  // A switch can replace its button. A removal moves the next row to
-  // this position, or leaves the previous row at the end of the list.
+  // A removal moves the next row to this position, or leaves the previous
+  // row at the end of the list.
   function restoreFocus() {
     const target = trigger.current
     if (target?.button.isConnected && !target.button.matches(':disabled'))
@@ -161,8 +147,7 @@ export function EngineSettings({
   async function apply() {
     if (!confirm?.open || !available) return
     const { action, id, grants } = confirm
-    if (action === 'use') await pick(id, trigger.current?.button)
-    else if (action === 'permissions') {
+    if (action === 'permissions') {
       if (!access || !device || !grants) return
       const next = await access.change({
         action: 'update',
@@ -240,10 +225,6 @@ export function EngineSettings({
       ...engine,
       device,
       selected,
-      use:
-        !selected &&
-        (!device || !!device.address) &&
-        (ready || engine.id === null),
       forget: !selected && !!device && !!access,
       remove: !selected && engine.id !== null && !device,
       permissions: !!device && !!access && localState?.managed,
@@ -319,7 +300,8 @@ export function EngineSettings({
       )}
       {!receiving && current && !enabled && (
         <p role="status" className="text-xs">
-          Turn on remote connections to resume, or switch to the local engine.
+          Turn on remote connections to resume, or open a local workspace from
+          Workspaces.
         </p>
       )}
       {!receiving && (
@@ -359,7 +341,6 @@ export function EngineSettings({
                     ? (localState?.buildLabel ?? localState?.version)
                     : undefined
                 const release = (selected ? version : undefined) ?? localVersion
-                const incomingOnly = !!device && !device.address
                 function ask(button: HTMLElement, action: EngineAction) {
                   // In WebKit a click can focus the row. Escape can arrive
                   // before the dialog moves focus to Cancel.
@@ -437,27 +418,11 @@ export function EngineSettings({
                           Retry access
                         </Button>
                       )}
-                      {selected ? (
-                        !unavailable && (
-                          <span className="text-xs font-medium">In use</span>
-                        )
-                      ) : (
-                        <div className="flex flex-wrap items-center gap-1">
-                          {!incomingOnly && (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              aria-label={`Switch to ${engine.name}`}
-                              disabled={blocked || !engine.use}
-                              aria-haspopup="dialog"
-                              onClick={(event) =>
-                                ask(event.currentTarget, 'use')
-                              }
-                            >
-                              Switch
-                            </Button>
-                          )}
-                          {(engine.remove || engine.forget) && (
+                      {selected
+                        ? !unavailable && (
+                            <span className="text-xs font-medium">In use</span>
+                          )
+                        : (engine.remove || engine.forget) && (
                             <IconButton
                               icon={Trash2}
                               label={`Remove ${engine.name}`}
@@ -471,8 +436,6 @@ export function EngineSettings({
                               }
                             />
                           )}
-                        </div>
-                      )}
                     </div>
                     {(engine.permissions || engine.route) && (
                       <div className="flex flex-wrap gap-1">

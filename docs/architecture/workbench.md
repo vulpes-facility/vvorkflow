@@ -6,6 +6,7 @@
 
 **File > New window**, the palette command and the configurable `mod+Shift+N` shortcut open a native window.\
 The first window can restore the last workspace.\
+It opens on the engine that a window moved to last, and the folders of the command line always open on the local engine ([Workspace](workspaces.md#workspace), rule 7).\
 Each additional window starts on Welcome with the local engine.\
 The app MUST run one process for each settings folder and engine.\
 A second start of the app with the same settings folder MUST open a new window in the running app, as New window does, with the folders of its command line, and then stop.\
@@ -31,6 +32,27 @@ The title bar and the title of the native window, which the taskbar and the wind
 While the window restores its connection to the engine ([Protocol](protocol.md#protocol), rule 14), the status bar shows one notice, "Reconnecting…", from the first probe that does not reach the engine until a probe reaches it.\
 A first probe that reaches the engine shows no notice.\
 The notice follows the rule of the notices ([Design](../conventions/design.md), "Shell", item 8), so it never moves the layout.
+
+## Status bar notices
+
+1. The status bar MUST keep the order, actions and live regions of the [notice rules](../conventions/design.md#shell), item 8.\
+   Each window keeps its latest 100 notices in memory, newest first.\
+   A notice goes in the list even when another notice has priority or the tab of the notice is inactive.\
+   A new failed action can repeat a message.\
+   A redraw of the same state MUST NOT add it again.\
+   A failed Git action also goes in the list and keeps its message in Source Control.
+2. The **Notifications** button at the right end of the bar shows the count of unseen errors.\
+   Information goes in the list but does not add to the count.\
+   The button keeps the same width for each count.\
+   It opens the list over the content of the window.\
+   The current notice opens the same list with the focus on its entry.\
+   The list MUST NOT move or resize the editor or the status bar.
+3. Each entry shows its source, local time and full message.\
+   **Copy** writes the message to the clipboard with its line breaks.\
+   Opening the list marks its entries as seen, including entries that arrive while it is open.\
+   This MUST NOT dismiss a notice or run its actions.\
+   Dismissing a notice leaves its entry in the list.\
+   Closing the window discards the list.
 
 ## Tray
 
@@ -87,13 +109,19 @@ On Linux with no tray host, it checks that the app exits after its last window a
 
 1. **Workspaces** in the activity bar, after **Explorer**, and **Show Workspaces** in the command palette open the view.\
    The view shows one section per engine, with the local engine first.\
-   The local engine has a section only when a window uses it, so the view cannot start it or prevent its idle stop.\
+   In the view, the local engine always has a section, so the sections do not move when a window leaves it.\
+   When no window uses the local engine, the view asks the app core about it when the view opens, at **Retry**, and after **Start**, and at no other time.\
+   The app core then reads the lock of the engine, and asks it only when it runs, through one connection that never starts an engine and ends with the read, so the engine keeps its idle stop.\
+   Until the answer, the section shows **Checking…**.\
+   A local engine that does not run, also one that stops while it answers, shows **Not running** and **Start** (rule 9).\
+   The view reads what the other devices see of the workspaces of the local engine only while that engine answers, and that read never starts the engine.\
    When the view opens or becomes visible, the app core asks the engines of open windows and, when remote connections are on, each saved remote engine at the same time.\
    The app reuses the connection of an open window and makes one temporary connection for each other remote engine.\
    The remote engine checks the **Read files** permission of this device before it lists its recent workspaces.\
    If it refuses access, its section shows the reason.\
    The app MUST NOT poll the engines or connect to additional engines while the view is hidden.\
-   An engine that does not answer in 3 seconds shows its error in its section, and the other sections stay.
+   An engine that does not answer in 3 seconds shows its error in its section, and the other sections stay.\
+   A section with an error has no count and no actions in its header, and shows **Retry**, or **Engine settings** when the fix is in Settings > Engine: a credential that the app cannot read, also for the engine of a window, or an access that the engine turned off.
 2. A row shows the name and the path of a workspace.\
    Under them, the row tells in words the running terminals of the workspace, the unsaved edits of its last backup, and the window that shows it: this window or another window of the app.\
    A workspace that another window shows or continues ([Terminals of a workspace](workspaces.md#terminals-of-a-workspace)) is in another window.\
@@ -117,14 +145,15 @@ On Linux with no tray host, it checks that the app exits after its last window a
 5. The rows of a section follow the listbox pattern of the WAI-ARIA Authoring Practices, with one tab stop in each section.\
    The arrow keys, Home, and End move between the rows, as in the Explorer.\
    A section folds only as a whole ([Side bar views](../conventions/design.md#side-bar-views)).
-6. **Switch workspace…** (`mod+Shift+O`) in the command palette and **File → Open Recent → More…** open the same list in the palette.\
+6. **Switch workspace…** (`Ctrl+R`, also on macOS, the key of **Open Recent** of VS Code) in the command palette and **File → Open Recent → More…** open the same list in the palette.\
    Each choice tells its engine when the app uses more than one engine, and its window.\
    The workspace item of the status bar shows the name of the workspace of the window, or **No workspace**, and opens the same list.\
-   `mod+Shift+O` is not a default key of Windows Terminal, GNOME Terminal, or Terminal.app, and not a browser key of WebView2.\
-   `mod+Shift+R` is not used, because it reloads the page in WebView2.
+   A terminal gives Ctrl+R to its program, such as the history search of a shell.
 7. The view, the list, **Open Recent**, and the **Recent** section of the Welcome tab read one list of the app core.\
    The window reads it again when the view or the list opens, when a window of the app shows another workspace or closes, when the window opens a workspace, after **Remove from recent**, and when a terminal on the engine of the window starts or ends.\
    When the window gets the focus, it reads the list again only if the Workspaces view is closed, so a change of focus cannot start temporary connections.\
+   With the view closed, the list has only the engines of the windows, so the Welcome tab, the menus, the focus, and the terminals make no connection of their own.\
+   After **Remove from recent** on a local engine that no window uses, the view takes the row out of the answer of that engine and does not ask it again.\
    The list does not change by itself while the window has no focus: a terminal that starts on another engine shows at the next read.\
    On Windows and Linux, the window also reads the list when the File menu opens.\
    On macOS, the window with the focus updates the system menu when the list changes.\
@@ -135,12 +164,28 @@ On Linux with no tray host, it checks that the app exits after its last window a
    The local engine comes first. Each group gets one place, then a second if possible, before the first groups take the remaining places.\
    The workspace of this window is disabled. Each other entry has the same action as in **Switch workspace…**.\
    An empty list shows **No recent workspaces** disabled. A separator and **More…** always end the submenu.\
-   The window maps the command IDs `open-recent:0` to `open-recent:9` to the current entries. The native menu returns only the ID.
+   The window maps the command IDs `open-recent:0` to `open-recent:9` to the current entries. The native menu returns only the ID.\
+   A local engine that no window uses has entries only while the view shows them (rule 1), so **Open Recent** never asks it and never starts it.
+9. **Start** starts the local engine, and this window stays on its engine.\
+   Then the section shows the workspaces of the engine, or **No recent workspaces**.\
+   When **Start** had the focus, the focus goes to the first row of the section, or to its header when it has no rows.\
+   A failure of **Start** shows as a notice in the status bar, and the section keeps **Start**.\
+   With no window on it, the engine stops at the end of its idle time ([Memory limits](limits.md#memory-limits)), and the section shows **Start** again at the next read.
+10. The header of the section of an engine that answers has **New workspace** and **Open folder**, whose names name the engine, such as **New workspace on Build box**.\
+    **New workspace** asks for a name, makes a project of that name in the projects root of that engine, and shows it, as a click on a row does.\
+    A refusal of the engine, such as a name that the root has already, stays in the dialog with the name.\
+    **Open folder** of the local engine picks a folder of this computer.\
+    **Open folder** of a remote engine lists the folders of the projects root of that engine in the palette, in 3 seconds, and never opens a dialog of this computer; a root with no folders offers **New workspace on** that engine.\
+    The folder then shows, as a click on a row does: the window that shows it gets the focus with no question and no backup, or this window writes its backup and moves to that engine.\
+    **Open folder** of the Welcome tab follows the availability of **Open folder…**.\
+    **Open folder…** (`Ctrl+K Ctrl+O`; `Cmd+O` on macOS) of a window on a remote engine opens the same list for that engine, and such a window has no **Open workspace…**, because a workspace file is a file of this computer.\
+    The buttons are 24 by 24 pixels, and keep their names when the drawer of a window 320 pixels wide truncates the name of the engine.
 
 Status: done.\
-The list of the app core is in `apps/desktop/src-tauri/src/workspace_list.rs`, the switch and the new window in `apps/desktop/src-tauri/src/desktop.rs`, and the owners of the workspaces in `apps/desktop/src-tauri/src/workbenches.rs`.\
+The list of the app core is in `apps/desktop/src-tauri/src/workspace_list.rs`, the switch to a workspace, the new window, **Start**, **New workspace**, and **Open folder** of an engine in `apps/desktop/src-tauri/src/desktop.rs`, and the owners of the workspaces in `apps/desktop/src-tauri/src/workbenches.rs`.\
+Only a workspace or a folder of another engine moves a window there, from the Workspaces view, **Switch workspace…**, or **Open Recent**: Settings > Engine and the engine item of the status bar, which opens it, have no such action ([Connection manager](peers.md#connection-manager), rule 4).\
 The web UI part is in `apps/desktop/src/pages/workbench/api/engine-workspaces.ts`, `apps/desktop/src/pages/workbench/model/workspace-list.ts`, and `apps/desktop/src/pages/workbench/ui/workspaces/workspaces-view.tsx`.\
-`apps/desktop/e2e/workbench.spec.ts` checks the keys, the switch, and the menu.
+`apps/desktop/e2e/workbench.spec.ts` checks the keys, the switch, the menu, **Start**, and **New workspace** and **Open folder** of an engine.
 
 ## Commands and input
 
@@ -155,6 +200,9 @@ Two commands MUST NOT have the same key on a platform, and a test checks each pl
 A command MAY have more than one key, and each key runs it.\
 Its first key MUST be a key of each platform, because the menus, the palette and the tooltips show only the first key.\
 A key with `cmd` is a key of macOS only.\
+The default keys are the keys of VS Code on each system, from its keymaps for Windows, Linux and macOS.\
+A command that VS Code does not have keeps its own key, unless a key of VS Code takes that key.\
+A key that the user set in Hotkeys stays the key of the user, also when a later version of the table gives the same key to another command: that command then does not have the key, and a chord that starts with the key of the user has no key either.\
 A command whose keys differ by system has the keys of macOS and the keys of the other systems (`platformKeys`) in the place of its keys, and each place shows the first key of its system.\
 The keys that the system keeps are keys of their system only: Command+H hides the app on macOS, so Ctrl+H is **Replace** on Windows and Linux, and **Replace** is Option+Command+F on macOS, as in VS Code.\
 A command of the editor (`editor`) runs by its key only in a code editor, and from another place the key goes on to its target; its menu item and the palette run it for the editor of the active tab.\
@@ -170,7 +218,38 @@ Linux has no default key.
 The macOS Edit menu has the accelerator only while a terminal has focus.
 The editor keeps its key for Delete line.
 
+A chord is a key of two presses, such as `mod+k mod+o` (Ctrl+K Ctrl+O), as in VS Code.\
+In the table, a space separates the two presses, and the first press has Ctrl or Command.\
+The second press can be a key with no modifier, such as `p` or `Enter`.\
+One step of the window keys (`chordStep` in `apps/desktop/src/pages/workbench/model/chords.ts`) runs each chord of the table, and no command has code of its own for its chord.
+
+1. A press that is the first press of a chord MUST wait for the second press, unless it is a key of a command that runs from the target of the key.\
+   The window takes the press.\
+   Thus a key of the terminal only, such as Command+K of **Clear terminal** on macOS, runs in a terminal and starts a chord in another place.
+2. While a chord waits, the status bar MUST show the first press and ask for the second press, in the place of the status notice and with no layout shift ([Status bar notices](#status-bar-notices)).
+3. The next press ends the wait, and the window takes it.\
+   The second press of a chord runs the command of the chord.\
+   Escape, or a press of no chord, runs nothing.\
+   A modifier alone and a repeat of the first press do not end the wait.\
+   A key of an IME composition ends the wait and stays with the IME.
+4. A press of the pointer and a blur of the window end the wait with no command.
+5. The menus, the palette, the tooltips, the Keyboard shortcuts reference and Hotkeys show the two presses with a space between them, such as `Ctrl+K Ctrl+O` and `⌘K ⌘O`, and a screen reader reads them as "Control + K, then Control + O".\
+   The menu of the system on macOS shows no chord, because each of its accelerators has one press.\
+   While a chord waits on macOS, a command of that menu, whose key the menu takes before the webview, is the second press with the key of the command when that key ends a chord: Command+K and then Command+W runs **Close all tabs**, not **Close tab**.\
+   Another command of the menu ends the wait and runs, also after a click, because the menu does not tell a click from a key.
+6. Hotkeys records one press only.\
+   The user can set one press in the place of a chord, and cannot record a chord.\
+   A recorded key that is the first press of a chord of the table is reserved for that chord.
+
+`apps/desktop/tests/chords.test.ts` checks the steps of a chord, and `apps/desktop/e2e/chords.spec.ts` checks the wait in the status bar, the end of the wait, a chord, its text in the reference, and keys of VS Code in the app.
+
 In a terminal, a key that the terminal gives to a program still goes to the program ([Terminal](../conventions/design.md#terminal)).\
+This differs from the defaults of VS Code, whose terminal gives keys such as Ctrl+1 to Ctrl+8 of the editor groups to the workbench (`terminal.integrated.commandsToSkipShell`) and starts a chord with Ctrl+K (`terminal.integrated.allowChords`).\
+Here a terminal on Windows and Linux gives Ctrl with a digit and Ctrl+K to its program, as the standard terminals of the systems do, and Ctrl+Shift with a digit focuses an editor group from a terminal.\
+On Windows, the webview of a workbench window has no browser keys of WebView2 (`AreBrowserAcceleratorKeysEnabled` is off): F5 and Ctrl+R do not reload the page, and Ctrl+F, Ctrl+P, F12, Alt+Left and Alt+Right run no function of the browser, so the page gets each of these keys for its commands.\
+The keys of the text, such as Ctrl+C, Ctrl+V, Ctrl+A and Ctrl+Z, and the keys of an IME stay, and the page has its own zoom keys ([Zoom](#zoom)).\
+A page of a [browser tab](#browser-panel) keeps the browser keys, and a debug build opens DevTools with each window when `VVORKFLOW_DEVTOOLS` is set.\
+`apps/desktop/e2e-app/system-input.test.ts` presses F5 and Ctrl+R with the real keys of Windows and checks that the page stays.\
 The menus, the palette, the tooltips, the editor, and Hotkeys read their keys from this table, and a key of the window runs the command of the table that has the key.\
 A command has one name: the menus, the palette, the buttons, and Hotkeys read it from this table, and no other list keeps a copy.\
 Only a command of a terminal profile or of a terminal session has a name of its own, from its profile or its title.
@@ -222,9 +301,12 @@ The position is only the fallback.
 
 A shortcut is Ctrl or Command with a letter, a digit, the comma, or a key with a name that the table uses, such as `Tab`.\
 For a command of the editor, a shortcut can also be Alt with no Ctrl and no Command and with a letter, a digit or the comma (see "Commands and input").\
+Alt with no Ctrl and no Command and with a key with a name that the table uses, such as `alt+ArrowLeft` of **Go back** on Windows, is a shortcut of each command.\
+The second press of a chord needs no modifier, such as `p` or `Enter`.\
 When `key` is `Unidentified`, the rule also accepts `code` for the named keys `Tab`, `PageUp` and `PageDown`.\
 Another name, such as `Shift`, `Dead` or `Process`, makes no shortcut.\
 Another ASCII character, such as `]`, makes a shortcut only when `key` has the character and Alt is not down, because Alt with a character makes text: AltGr on Windows, and Option on macOS.\
+On Linux, Ctrl and Alt with such a character, such as `ctrl+alt+-` of **Go back**, is a shortcut too, because AltGr has its own modifier there.\
 Thus the position of a dead key makes no shortcut.\
 The character is the value of `key` as the webview of the system gives it, and the rule has no case for a webview.\
 In the app on macOS, WKWebView gives Command+Shift+] as `key` `]` with `shiftKey` and `metaKey` (`code` `BracketRight`), and Command+Shift+[ as `[`, so their shortcuts are `cmd+shift+]` and `cmd+shift+[`.\
@@ -235,6 +317,15 @@ With a text area in focus, WebKitGTK 2.54.3 gives the page `key` `Unidentified`,
 For Ctrl+Tab, Ctrl+PageUp and Ctrl+PageDown, both `key` and `code` are `Tab`, `PageUp` and `PageDown`, respectively.
 
 `apps/desktop/tests/keyboard-layouts.test.ts` checks the rule with one layout for each class: Korean (not Latin, with an IME), English (US), English (US, international) with dead keys, German (AltGr text), French AZERTY (moved Latin letters) and Russian (not Latin, with no Latin letters).
+
+Known limit: a key of VS Code that a layout does not print has no default key on that layout, and the user can set a key in Hotkeys.\
+Korean and English (US) print each key of the table.
+
+| Command and key                                             | Layouts with no default key                                                  |
+| ----------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| New terminal, `ctrl+shift+~`: Shift with the key of `` ` `` | English (US, international), English (UK), German, French AZERTY and Russian |
+| Split editor right, `mod+\`                                 | German and French AZERTY, where `\` needs AltGr                              |
+| Go back and Go forward on Linux and macOS, with `-` and `_` | French AZERTY, where `-` and `_` are on the keys of 6 and 8                  |
 
 A key goes to the window, that is, to its shortcuts, to `F6` and to the keys of the menu bar, only when no control and no IME has it, no modal dialog is open, and the focus is not in a key recorder, a menu or an inert part.\
 An open menu keeps its keys, and on Windows and Linux, `F10` and `Alt` close it (see "Menus").\
@@ -282,7 +373,7 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
     - the user edits its file in the IDE: the first unsaved edit makes it a normal tab, and a change of the file on the disk does not,
     - the user double-clicks the tab, the row of the file in the Explorer, or a match of the Search,
     - the user drags the tab or moves it, with the keys or with the menu of the tab,
-    - the user selects **Keep open** in the menu of the tab, or **Keep tab open** in the command palette,
+    - the user selects **Keep open** in the menu of the tab, or **Keep tab open** (`mod+K Enter`) in the command palette,
     - an open that is not a preview, such as a file link of a terminal, opens the same file.
 11. The state of the workspace keeps the preview tab of each group for a file with no draft, including the Markdown view of that file ([Workspaces](workspaces.md#workspaces)).\
     A state with more than one preview tab in a group keeps the first one as a preview tab, and the other ones as normal tabs.
@@ -298,24 +389,25 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
     None of them closes a pinned tab.\
     **Close saved** closes only the tabs with no unsaved edits, and no terminal tab.\
     The menu shows a batch close only when it closes another tab than the tab of the menu.\
-    These commands have no default key, because Ctrl+Shift+K and Command+Shift+K delete a line in the editor; the user can give them keys in Hotkeys.
-15. **Reopen closed tab** (`mod+Shift+Y`, in the File menu) opens again the last tab that the user closed in the workspace of the window, in its group and at its place on its side of the pinned tabs, or in the active group when its group is gone.\
-    The window keeps the last 20 closed tabs of a file, a diff, a preview, a review and a browser page; a terminal tab, Welcome and Settings do not come back.\
+    **Close all tabs** has the chord of VS Code, `mod+K mod+W`; the other commands have no default key, because Ctrl+Shift+K and Command+Shift+K delete a line in the editor, and the user can give them keys in Hotkeys.
+15. **Reopen closed tab** (`mod+Shift+T`, in the File menu) opens again the last tab that the user closed in the workspace of the window, in its group and at its place on its side of the pinned tabs, or in the active group when its group is gone.\
+    The window keeps the last 20 closed tabs of a file, a diff, a preview, a review and a browser page; a terminal tab, an [untitled tab](#untitled-files), Welcome and Settings do not come back.\
     A closed tab keeps its place in the file, its scroll, its language, its viewer and its pin; it does not keep unsaved text, which the user saved or dropped at the close, and a preview tab comes back as a normal tab.\
     A browser tab comes back with its address in a new page.\
     A tab of a worktree that the window no longer shows does not come back, and a tab that is open shows.\
+    A tab of a [file outside the worktrees](files.md#files-outside-the-worktrees) does not come back either.\
     A rename in the Explorer gives the closed tabs of the file their new path, and a switch to another workspace starts a new list.\
     Only a close by the user adds a tab: a replace of a preview tab, a rename, a removed project and a workspace switch do not.
 16. The menu of a tab of a file, a diff, a preview or a review has **Copy path**, **Copy relative path**, **Reveal in Explorer** and the action of the file manager of the system (**Reveal in Finder**, **Show in File Explorer** or **Show in File Manager**), and the command palette has them for the active tab.\
-    **Copy path** copies the path of the file as the tooltip shows it, and **Copy relative path** its path in its worktree.\
+    **Copy path** (`mod+K P`) copies the path of the file as the tooltip shows it, and **Copy relative path** its path in its worktree.\
     **Reveal in Explorer** shows the Explorer, opens each folder above the file, and gives its row the focus.\
-    The file manager shows only a file of a local engine.\
-    A user instruction, which has no worktree, has only **Copy path**, because the engine resolves an entry only in an open worktree.\
+    The file manager shows only a file of a local engine, and its command **Reveal in file manager** has the chord `mod+K R`.\
+    A user instruction and a [file outside the worktrees](files.md#files-outside-the-worktrees), which have no worktree, have only **Copy path**, because the engine resolves an entry only in an open worktree.\
     A copy that the clipboard refuses shows its error in the status bar.
-17. **Split editor right** (`mod+Shift+D`), **Split editor down**, **Split editor left** and **Split editor up**, in the View menu, the command palette and Hotkeys, and **Split right** in the menu of a tab, open the file, the diff, the preview or the review of the tab in a new pane, in a new group on that side of its group, also for the only tab of a group.\
+17. **Split editor right** (`mod+\`), **Split editor down**, **Split editor left** and **Split editor up**, in the View menu, the command palette and Hotkeys, and **Split right** in the menu of a tab, open the file, the diff, the preview or the review of the tab in a new pane, in a new group on that side of its group, also for the only tab of a group.\
     The new pane starts at the cursor, the scroll and the word wrap of the tab, is not pinned and no preview tab, and gets the keyboard focus.\
     A terminal, a browser page, Welcome and Settings have one tab each: Split moves the tab to the new group when its group has other tabs, and does nothing for the only tab of a group.\
-    The key is not `Ctrl+\`, which a terminal program reads as SIGQUIT.
+    A terminal on Windows and Linux gives `Ctrl+\` to its program, which reads it as SIGQUIT.
 18. The panes of a file and its diff show one text: each edit of a pane and **Use disk version** go to the other panes.\
     The panes share one undo history, as in VS Code: an undo or a redo in a pane undoes or redoes the last edit of the file, whichever pane made it, and the cursor of the pane goes to that edit.\
     One pane of the file keeps the history, as in the split view of CodeMirror, and the next pane takes it when that pane closes.\
@@ -324,10 +416,10 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
     The question before a close counts the panes of a file as one: a pane closes with no question while another pane of its file stays open, and the close of the last panes asks once and saves once.\
     An open of a file shows its pane in the active group, or else its first pane.\
     The state of the workspace keeps a pane of a file in each group, with at most one in a group, and a rename in the Explorer gives each pane the new path in its group.
-19. **Focus editor group 1** to **Focus editor group 9** (`Cmd+1` to `Cmd+9` on macOS, `Ctrl+Shift+1` to `Ctrl+Shift+9` on Windows and Linux) show the active tab of a group, in the order of the groups from the top, and from the left in a row.\
+19. **Focus editor group 1** to **Focus editor group 9** (`Ctrl+1` to `Ctrl+9`, and also `Ctrl+Shift+1` to `Ctrl+Shift+9`, on Windows and Linux; `Cmd+1` to `Cmd+9` on macOS) show the active tab of a group, in the order of the groups from the top, and from the left in a row.\
     The content of the tab gets the keyboard focus in the event of the key, as after Next tab, and a group that is not there changes nothing.\
     **Focus next editor group** and **Focus previous editor group**, in the View menu, go to the first group after the last one, and to the last group before the first one.\
-    Ctrl+1 to Ctrl+9 stay with the programs of the terminals and the pages of the browser tabs, and a terminal gives Ctrl+Shift and a digit to the workbench ([Terminal](../conventions/design.md#terminal)).
+    A terminal on Windows and Linux gives Ctrl+1 to Ctrl+9 to its program and Ctrl+Shift with a digit to the workbench ([Terminal](../conventions/design.md#terminal)), so the second keys focus a group from a terminal; a page of a browser tab keeps its keys.
 20. **Toggle Markdown preview** (`Ctrl+Shift+V`) MUST switch a saved Markdown file between its editor and its rendered view in the same panel.\
     The tab keeps its group, position, pin and preview tab state. The new view gets the keyboard focus.\
     The editor stays open with its selection, scroll position and undo history. The switch does not read the file again.\
@@ -342,6 +434,41 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
 `apps/desktop/e2e/editor-groups.spec.ts` checks the split, the text of the panes, their close and the group keys.\
 `apps/desktop/e2e/tab-switch.spec.ts` and `apps/desktop/e2e/tab-move.spec.ts` check the keys from a terminal tab and from an editor tab, the drags, and the state of the workspace.\
 `apps/desktop/e2e-app/system-input.test.ts` checks a real drag of the mouse and real keys of the keyboard in the app on Windows, only on a runner of CI.
+
+### Untitled files
+
+1. **New text file**, in the File menu and the command palette, opens an untitled tab in the active group.\
+   A double-click on the empty part of the tab strip of a group, after its last tab, opens one in that group.\
+   A double-click on a tab opens none: it keeps a preview tab open ([Tabs](#tabs), rule 10).\
+   **New text file** has the key of VS Code, `mod+N`, and **New project** has no default key; the user can give each of them another key in Hotkeys, and Keyboard shortcuts lists the double-click with the other pointer gestures.\
+   In a terminal on Windows and Linux, `Ctrl+N` goes to the program, which reads it as the next line of its history, as in VS Code ([Terminal](../conventions/design.md#terminal)); on macOS, `Cmd+N` goes to the workbench, as each other Command key.
+2. The name of the tab is `Untitled-1`, or the lowest `Untitled-N` that no untitled tab of the window has, as in VS Code.\
+   Its editor gets the keyboard focus, and shows plain text until the save.
+3. Each text but the empty text is an unsaved edit.\
+   The state of the workspace keeps the tab, with its text as a draft, in the state of the local engine and in the backup of a remote workspace ([Workspace backups](workspaces.md#workspace-backups)).\
+   So a close of the window, a switch of the workspace and a restart bring the tab and its text back, and the counts of the drafts include it.
+4. A close of an untitled tab with text asks the question before a close, with **Save**, **Do not save** and **Cancel**; an empty untitled tab closes with no question.\
+   **Reopen closed tab** does not open an untitled tab again ([Tabs](#tabs), rule 15).
+5. `mod+S` and **Save** on an untitled tab ask where to save the text:
+   - A window of the local engine shows the save dialog of the system at `Untitled-N.txt` in the suggested folder.\
+     The dialog asks before it replaces a file that is there.
+   - A window of a remote engine cannot browse the folders of that engine with a dialog of the system.\
+     It shows the name dialog of the app, with the path of the new file in the worktree of the suggested folder, and refuses the path of a file that is there.
+
+   The suggested folder is the folder of the Explorer row that the user selected last: the folder of the row, the folder of a file, or the root of a worktree.\
+   With no selected row, it is the root of the worktree where a new terminal starts.\
+   A window of a remote engine with no open folder cannot save an untitled tab, and tells it in the status bar.
+
+6. The save writes the file by the rules of the engine:
+   - A path in an open worktree is a new file of `file.write` with no `expected` version, or, after the question of the save dialog, the file that is there, with the version of a new read.
+   - A path outside the worktrees, only in a window of the local engine, takes `entry.locate`, `entry.openLoose` and `file.writeLoose` for a file that is there, and `file.createLoose` for a new file ([Files outside the worktrees](files.md#files-outside-the-worktrees), rule 9).
+7. After the save, a file tab of the saved file takes the place of the untitled tab, with its cursor and its scroll, and a tab of that file that is open shows instead.\
+   After **Save** in the question before a close, the tab closes.\
+   A save that does not go through keeps the tab and its text, and shows its error in the status bar, or in the name dialog.
+
+`untitledName`, `folderOfRow` and `saveUntitled` in `apps/desktop/src/pages/workbench/model/untitled.ts` have the names, the suggested folder and the writes, and `useUntitledSaves` in `apps/desktop/src/pages/workbench/ui/editor-area/use-untitled-saves.tsx` asks for the path.\
+`openUntitled` and `replaceUntitled` in `apps/desktop/src/pages/workbench/ui/editor-area/tabs.ts` apply the tabs to dockview, and `chooseSavePath` in `apps/desktop/src/pages/workbench/api/save-dialog.ts` shows the save dialog of the system.\
+`apps/desktop/tests/untitled.test.ts` checks the names and the writes, and `apps/desktop/e2e/untitled.spec.ts` checks the double-click, the close question and the name dialog.
 
 ## Zoom
 
@@ -386,10 +513,12 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
    | The rest of the Explorer          | Adds each dropped folder to the workspace, or opens the first one when the window shows no workspace. A file does nothing.                                                                                                                                                    |
    | Editor area                       | Opens each file of an open worktree in the group under the pointer. A file in no open worktree shows a notice with **Add folder**, which adds its folder to the workspace. A folder opens in the window, as **Open folder…** does, and the workspace backup keeps the drafts. |
 
-3. While the drag moves, the zone shows a highlight with the name of the action: a border on a zone, or a ring on a row.\
+3. While the drag moves, a border on a zone or a ring on a row shows where the drop goes.\
+   The words of the highlight depend only on the zone and the workspace, even when the system gives no paths until the drop.\
    The highlight is over the layout and never moves it ([Shell](../conventions/design.md#shell)).
 4. A window of a remote engine takes no drop, because the dropped paths are paths of this computer: a drop shows the notice `Local files cannot be dropped into a remote engine.` in the status bar.
-5. The app core copies with `import_dropped_entries` only into a folder that the local engine resolves in an open worktree (`resolveEntry`), and `inspect_dropped_paths` gives the real path and the kind of each dropped path.\
+5. Only after a native drop does the app core read the paths of that window ([Files](files.md#drops-from-the-system)).\
+   The app core copies with `import_dropped_entries` only into a folder that the local engine resolves in an open worktree (`resolveEntry`), and `inspect_dropped_paths` gives the real path and the kind of each dropped path.\
    It checks the whole tree of each dropped path first, and copies nothing when a name exists in the folder, also in another letter case on Windows and macOS, when a folder would go into itself, or when the tree has a link, a special file such as a FIFO, or an entry named `.git` in any letter case.\
    A drop copies at most 100,000 entries, at most 64 folders deep.\
    Each folder and file of the copy comes through a handle of the target folder (`cap_std::fs::Dir`), so no path of it is read again between the check and the copy, and nothing replaces an entry.
@@ -417,20 +546,28 @@ Known limit: CI does not check a real drag of the system on macOS and Linux.
    Selecting a language MUST preserve edits and return focus to the editor.
 7. **Quick Open** (`mod+P`) uses the same dialog for the files of the workspace ([Tools](tools.md), rule 9).\
    Each option shows the icon of the type of its file, its name, and its folder after it ([File icons](../conventions/design.md#file-icons)).
+8. **Keyboard shortcuts** in the palette and the Help menu opens the same dialog.\
+   The dialog MUST show the first shortcut of each bound command in menu order, even when the command is disabled.\
+   It MUST use the keys of the current system and the changes in Settings > Hotkeys.\
+   Other commands and pointer gestures follow the menus.\
+   The gestures for terminal links MUST agree with the notice for a link outside the workspace.\
+   The filter matches words of the group, command or key names and accepts key combinations such as `Ctrl+P` or `⌘,`.\
+   The filter takes the focus when the dialog opens.\
+   Tab stays in the dialog and Escape closes it and returns the focus.
 
 ## Menus
 
 1. The window has a menu bar with the commands of the window: on macOS, the menu bar of the system; on Windows and Linux, a menu bar at the start of the title bar, as the custom title bar of VS Code has.
 2. The menus and their items:
 
-   | Menu      | Items                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-   | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-   | vvorkflow | macOS only: About vvorkflow, Settings (`mod+,`), Check for updates, Services, Hide vvorkflow, Hide others, Show all, Quit vvorkflow                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-   | File      | New window (`mod+Shift+N`), New project… (`mod+N`), Quick Open (`mod+P`), Open folder… (`mod+O`), Open workspace…, Open Recent, Add project to workspace…, New terminal (`mod+Shift+T`), New browser tab, Open in external terminal, Save (`mod+S`), Close tab (`mod+W`), Reopen closed tab (`mod+Shift+Y`), and Close window (`Cmd+Shift+W`) on macOS; on Windows and Linux, also Settings (`mod+,`) and Exit                                                                                                                                                                                                                                             |
-   | Edit      | Undo, Redo, Cut, Copy, Paste, Select all, Clear terminal, Find (`mod+F`; in a terminal tab, the [find of the terminal](terminals.md#find)), Replace (`Ctrl+H`; `Option+Cmd+F` on macOS), Replace in files (`mod+Shift+H`)                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-   | View      | Command palette (`mod+Shift+P`), Show Explorer (`mod+Shift+E`), Show Workspaces, Show Search (`mod+Shift+F`), Show Source Control (`Ctrl+Shift+G`), Show Agents, Show Pager, Toggle side bar (`mod+B`), [Toggle Markdown preview](#tabs) (`Ctrl+Shift+V`), Open Markdown preview to the side, Change language mode, Toggle word wrap (`Alt+Z`), Go back (`Ctrl+Alt+B`), Go forward (`Ctrl+Alt+F`), Split editor right (`mod+Shift+D`), Split editor down, Split editor left, Split editor up, Focus next editor group, Focus previous editor group, Zoom in (`mod+=`), Zoom out (`mod+-`), Reset zoom (`mod+0`), Engine settings, and Full screen on macOS |
-   | Window    | macOS only: Minimize, Zoom, Close window                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-   | Help      | Windows and Linux only: Check for updates, and after a separator, About vvorkflow                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+   | Menu      | Items                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+   | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | vvorkflow | macOS only: About vvorkflow, Settings (`mod+,`), Check for updates, Services, Hide vvorkflow, Hide others, Show all, Quit vvorkflow                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+   | File      | New window (`mod+Shift+N`), New text file (`mod+N`), New project…, Quick Open (`mod+P`), Open folder… (`Ctrl+K Ctrl+O`; `Cmd+O` on macOS), Open workspace…, Open Recent, Add project to workspace…, New terminal (`Ctrl+Shift+~`), New browser tab, Open in external terminal, Save (`mod+S`), Close tab (`mod+W`), Reopen closed tab (`mod+Shift+T`), and Close window (`Cmd+Shift+W`) on macOS; on Windows and Linux, also Settings (`mod+,`) and Exit                                                                                                                                                                                                                                                                                             |
+   | Edit      | Undo, Redo, Cut, Copy, Paste, Select all, Clear terminal, Find (`mod+F`; in a terminal tab, the [find of the terminal](terminals.md#find)), Replace (`Ctrl+H`; `Option+Cmd+F` on macOS), Replace in files (`mod+Shift+H`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+   | View      | Command palette (`mod+Shift+P`), Show Explorer (`mod+Shift+E`), Show Workspaces, Show Search (`mod+Shift+F`), Show Source Control (`Ctrl+Shift+G`), Show Agents, Show Pager, Toggle side bar (`mod+B`), [Toggle Markdown preview](#tabs) (`Ctrl+Shift+V`), Open Markdown preview to the side, Change language mode, Toggle word wrap (`Alt+Z`), Go back (`Alt+Left` on Windows, `Ctrl+Alt+-` on Linux, `Ctrl+-` on macOS), Go forward (`Alt+Right` on Windows, `Ctrl+Shift+_` on Linux and macOS), Split editor right (`mod+\`), Split editor down, Split editor left, Split editor up, Focus next editor group, Focus previous editor group, Zoom in (`mod+=`), Zoom out (`mod+-`), Reset zoom (`mod+0`), Engine settings, and Full screen on macOS |
+   | Window    | macOS only: Minimize, Zoom, Close window                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+   | Help      | Keyboard shortcuts on all systems. On Windows and Linux, also Check for updates and then, after a separator, About vvorkflow                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 
 3. One list of the web UI defines the menus.\
    An item can be a command, an edit action, a system item, a separator, or a submenu.\
@@ -455,7 +592,8 @@ Known limit: CI does not check a real drag of the system on macOS and Linux.
    It shows the build label of the engine of the window and its protocol.\
    An older engine shows its release in the place of the label, and with no engine, the dialog shows **Not connected**.\
    It shows the name, the version and the architecture of the system, and the web view and its version (WebView2 on Windows, WebKitGTK on Linux).\
-   It shows the license with its copyright line.\
+   It shows the license, **GNU Affero General Public License v3.0**, with the copyright line of the repository.\
+   **Source code of this version** opens the source of the build on GitHub outside the app: the tag of a release, such as `v0.19.0`, the commit of a development build, or the repository for a build with neither.\
    The app core reads these facts on the computer, with no network.\
    **Third-party licenses** opens a second modal dialog over About, with the [third-party notices](../conventions/release.md#third-party-notices) of the build.\
    The app core reads them from the web bundle in its executable, with no network.\
@@ -532,7 +670,11 @@ Project files and workspace settings cannot supply that line or select the shell
 
 Codex uses the same **Start** action as the other agents.\
 Until Codex detects vvorkflow directly, **Start** supplies `KITTY_WINDOW_ID=0` to the Codex process and its children for [inline images](terminals.md#inline-images).\
-The shell MUST keep its previous environment after Codex exits.
+The shell MUST keep its previous environment after Codex exits.\
+On Windows, **Start** sets the hint in a child `cmd.exe` when the terminal runs `cmd.exe`.\
+**Start** writes `^&^&` after `set KITTY_WINDOW_ID=0` so that only the child reads `&&`.\
+The command after `/c` MUST start with `set`, without outer quotes.
+Both shells then read the same quotes around the path, saved words and text such as `--profile "R&D"` in an edited argument line.\
 Commands that the user types and plugin management commands do not get this hint.\
 The app MUST NOT override the Codex daemon settings.\
 [Pager](mail.md) can register after the first prompt.\
@@ -625,16 +767,27 @@ A peer engine and a remote client never reach them.
 
 1. The caller MUST be one verified terminal: the terminal that its registration captured, which the processes of the command also name.
 2. A command reaches only the workspace of the caller and its open worktrees: the open folders that are its projects or in them, and the open worktrees of the repository of an open project.
-3. `vv ide terminals` lists the terminals of the workspace, also those of an earlier engine during a handover, with `launchedBy`, `profile`, `model`, `effort` and `depth`.
+3. `vv ide terminals` lists the terminals of the workspace, also those of an earlier engine during a handover, with `launchedBy`, `profile`, `model`, `effort`, `promptBytes` and `depth`.\
+   A first prompt contributes only its size in UTF-8 bytes.
 4. `vv ide agents` lists the agents of the workspace, and the profiles, models, efforts and defaults that the launch policy allows the caller.
 5. `vv ide open <path> [--line N] [--col N] [--diff]` reads the path forms of terminal links ([Links](terminals.md)): absolute and relative paths, file URLs, and a line and a column after the path.\
    It refuses a path outside the open worktrees, Git data, the private folder `.vvorkflow`, a link out of a worktree, a folder, a file that is not UTF-8 text, and `--diff` outside Git.\
    It sends `ide.open` to the workbenches that watch the workspace, which open the file or its diff in a background tab (rule 9), and returns `opened`, `worktree`, `path`, `diff`, `line`, `column` and `reason`.
-6. `vv ide launch <claude|codex|agy|shell> [--worktree <path>] [--profile <shell>] [--model <id>] [--effort <level>]` starts a terminal as the launch policy allows ([Limits](limits.md#agent-launches)).\
-   `shell` starts the shell profile, the named one or the default one.\
-   An agent runs as one command of that shell, and the shell ends with it: a login shell with `-l -c 'exec …'` on macOS, `-c 'exec …'` on Linux, and on Windows `cmd /d /s /c` with the command in a variable that `cmd.exe` expands once, or `pwsh -NoLogo -Command`.\
-   The command is the program and the arguments that the owner set for the local engine in **Settings > Agents**, or the program that the engine finds, and then the model and the effort, always in quotes: Claude Code and Antigravity `--model` and `--effort`, and Codex `-m` and `-c model_reasoning_effort=<level>`.\
-   The quotes are those of the harness command of the web UI; a control character, or for `cmd.exe` a `"`, `%` or `!` in the program path, refuses the launch.\
+6. `vv ide launch <claude|codex|agy|shell> [--prompt <text>|-] [--worktree <path>] [--profile <shell>] [--model <id>] [--effort <level>]` starts a terminal as the launch policy allows ([Limits](limits.md#agent-launches)).\
+   An agent launch MUST include `--prompt <text>` or `--prompt -` to read the first prompt from standard input.\
+   A shell launch takes no prompt and starts the named shell profile or the default one.\
+   **Start** in the Agents view is a separate user action.\
+   For an agent the selected shell runs the private CLI as its only command.\
+   On macOS the login shell uses `-l -c` and on Linux the shell uses `-c`.\
+   On Windows `cmd /d /v:off /s /c` expands one variable for the helper command without outer quotes, and PowerShell uses `-NoLogo -Command`.\
+   The engine takes the program and arguments of the local engine in **Settings > Agents**, or the program it finds.\
+   It splits an argument line into words with quotes for a value with spaces and keeps a list of words from old settings.\
+   It MUST NOT evaluate shell commands in the line.\
+   The launch MUST fail if the arguments already give a positional prompt or an option that sets a prompt or selects print mode.\
+   The model and the effort follow the arguments of the owner, as `--model` and `--effort` for Claude Code and Antigravity or `-m` and `-c model_reasoning_effort=<level>` for Codex.\
+   The helper reads the program and its arguments from the launch environment.\
+   It passes the first prompt as one argument after `--` for Claude Code and Codex, or after `--prompt-interactive` for Antigravity.\
+   It replaces itself with the program on Unix and waits for it and returns its exit code on Windows.\
    A program can refuse a flag twice, as Codex refuses a second `-m`, so the launch never sets a model or an effort that the arguments of the owner set: `--model`, `-m`, `--effort`, their `--flag=value` forms, and the Codex settings `model` and `model_reasoning_effort` after `-c` or `--config`.\
    Such a launch fails before any start, with a reason that names the flag and **Settings > Agents**.\
    For the same reason, the engine refuses a policy that is on and approves such a profile with models or efforts ([Protocol](protocol.md#ide-actions-of-agents), rule 1).\
@@ -674,6 +827,7 @@ A peer engine and a remote client never reach them.
    Selecting a room or an agent again clears the selection. Without a selection, **Messages** shows a hint.\
    The row of an agent in a terminal that an agent launched names that agent, and the profile, the model and the effort of the launch (`MailRun.launch`).\
    In the ledger of the agent that launched it, the `launch` record opens the profile, the model, the effort, the folder, the terminal and the new agent in a popover.\
+   If the record has a first prompt, **First prompt** shows it as selectable, read-only text with line breaks, wrapping and vertical scrolling.\
    **Show older** reads the next page, only on an action of the user.\
    A message opens a modal dialog with its full body and the delivery and the acknowledgment of each recipient.\
    **Clear history** asks for a confirmation in a modal dialog, which names the scope and the engine, and then calls `mail.clear` for the room, the agent or the whole history that it named.\
@@ -782,12 +936,19 @@ The project layer of a project is its file in the worktree that the window works
 1. Open in external terminal opens a folder of the local engine in a terminal app of the computer, as in VS Code.\
    The command palette opens the folder of a new terminal: the current worktree of the first project of the current workspace, or the projects root.\
    The menu of a worktree or a folder of the Explorer opens that folder.
-2. Only the local engine has this action: a folder of a remote engine is on another computer.
+2. Only the local engine has this action.\
+   The app core MUST get the projects root from the engine or ask it to resolve an entry of an open worktree.\
+   The web UI supplies the worktree and the path in it.\
+   The app core MUST NOT accept a launch path directly from the web UI.\
+   If the window changes its engine or workspace during the check, the app core MUST refuse the launch.
 3. Each platform supplies the installed apps and a launch command to the app core.
    - macOS: the apps that Launch Services names to run a program (`public.unix-executable` in the shell role), and its default one, which the user picks, for example with the default terminal setting of iTerm2.
      The app gets the folder as `open -b <bundle id> <folder>` gives it.
    - Linux: the desktop files of the category `TerminalEmulator` in the data folders of the XDG Base Directory Specification.
      The default app is the one that `x-terminal-emulator` leads to, where the system has that alternative.
+     The app core MUST use an absolute executable path or search only the absolute folders of `PATH`.\
+     It reads the [string escapes](https://specifications.freedesktop.org/desktop-entry/latest/value-types.html) before the [quotes and field codes of `Exec`](https://specifications.freedesktop.org/desktop-entry/latest/exec-variables.html).\
+     It omits the file and URL arguments and skips an invalid command.
      The app starts with the folder as its working folder.
    - Windows: the default opens a new console of the command interpreter.\
      The user can also select Windows Terminal or a shell installed on the local computer.\
@@ -796,7 +957,8 @@ The project layer of a project is its file in the worktree that the window works
    With no setting, or with an app that the computer does not have, the action uses the default app.\
    With no default app, the action fails, and tells the user to pick an app (`failedPrecondition`).
 5. The app core starts the app with the folder as one argument, never through a shell.\
-   It refuses a path that is not a folder (`invalidArgument`).
+   It refuses a path that is not a folder (`invalidArgument`).\
+   On Windows the app gets the plain form of the folder by the path rule of the engine ([Normalize paths at each boundary](../conventions/engineering.md#normalize-paths-at-each-boundary), rule 4), and the app core refuses a folder with no plain form, because `cmd.exe` would start in another folder (`invalidArgument`).
 
 ## Browser panel
 

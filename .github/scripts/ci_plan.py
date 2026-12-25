@@ -23,7 +23,8 @@ SPEC = re.compile(r"e2e/[^/]+\.spec\.ts")
 # The files that the Android app and its emulator check read: the web entry
 # and the code that it imports, the TypeScript configurations, the Rust files
 # of its app core and its icons, the Gradle project, the crates of the app
-# core and of the PC engine, the third-party notices that the APK carries,
+# core and of the PC engine, the third-party notices that the APK carries
+# with the license of the repository,
 # the workspace manifests, the locks, and CI itself
 # with the setup of the Android toolchain (docs/conventions/git.md).
 ANDROID = [
@@ -40,16 +41,16 @@ ANDROID = [
         "src-tauri/gen/android/**", "e2e-app/android.test.ts", "e2e-app/webdriver.ts",
     )),
     "crates/vvorkflow-engine/**", "crates/vvorkflow-protocol/**", "crates/vvorkflow-server/**",
-    "third-party/**", "Cargo.toml", "package.json", "pnpm-workspace.yaml",
+    "third-party/**", "LICENSE", "Cargo.toml", "package.json", "pnpm-workspace.yaml",
     "pnpm-lock.yaml", "Cargo.lock", "rust-toolchain.toml",
     ".github/workflows/ci.yml", ".github/actions/android/**", ".github/scripts/ci_plan.py",
 ]
 
 # The unit template and the embedded plugin are in the server crate, and the
-# license of each package carries the notices of `third-party/`.
+# license of each package carries the notices of `third-party/` and `LICENSE`.
 ENGINE = [
     "apps/desktop/src-tauri/tauri.bundle.json",
-    "crates/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "third-party/**",
+    "crates/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "third-party/**", "LICENSE",
     ".github/actions/engine/**", ".github/workflows/ci.yml",
     *(f".github/scripts/{name}" for name in (
         "ci_plan.py", "engine_packages.py", "test_engine_packages.py",
@@ -68,10 +69,6 @@ def newer_version(current, previous):
 
 def mail_versions(paths, base):
     """Plugin caches use the agent manifest version even for shared skill changes."""
-    legacy = "plugins/vvorkflow-mail"
-    if any(p.startswith(legacy + "/") for p in paths):
-        if git("rev-parse", "HEAD:" + legacy).strip() != "f99d3a1b3b264ecbac9aa1066e5f04444d11afee":
-            raise ValueError("Keep the legacy marketplace directory at its v0.15.0 tree")
     root = "crates/vvorkflow-server/mail/"
     owners = {"codex.json": "codex", "claude.json": "claude",
               "antigravity.json": "antigravity", "hooks.json": "antigravity",
@@ -83,10 +80,7 @@ def mail_versions(paths, base):
             affected.update([owner] if owner else owners.values())
     for agent in sorted(affected):
         manifest = f"{root}{agent}.json"
-        try:
-            previous = json.loads(git("show", f"{base}:{manifest}"))["version"]
-        except subprocess.CalledProcessError:
-            previous = json.loads(git("show", f"{base}:{legacy}/.{agent}-plugin/plugin.json"))["version"]
+        previous = json.loads(git("show", f"{base}:{manifest}"))["version"]
         current = json.loads(Path(manifest).read_text())["version"]
         if not newer_version(current, previous):
             raise ValueError(f"Increase the {agent} mail plugin version in {manifest} from {previous}")

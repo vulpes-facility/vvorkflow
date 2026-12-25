@@ -37,7 +37,14 @@ import {
   runEnvironment,
   stopRun,
 } from './profile.ts'
-import { activePanel, activeTitle, screen, typeInTerminal } from './terminal.ts'
+import {
+  activePanel,
+  activeTitle,
+  newTerminal,
+  newTerminalByCommand,
+  screen,
+  typeInTerminal,
+} from './terminal.ts'
 import {
   closeApp,
   exited,
@@ -179,10 +186,11 @@ async function runInNewTerminal(
   session: Session,
   line: string,
   shows: string,
+  start: (session: Session) => Promise<void> = newTerminal,
 ): Promise<{ title: string; panel: string }> {
   await ready(session)
   const before = await activePanel(session)
-  await session.keys([Key.control, Key.shift, 't'])
+  await start(session)
   // The tab of the new terminal is active before the line runs.
   const panel = await until(async () => {
     const id = await activePanel(session)
@@ -227,7 +235,13 @@ test(
     try {
       // A new terminal starts in the first open folder, once it is open.
       await opened(session, 'update')
-      await runInNewTerminal(session, printLine('-old'), '42-old')
+      // The key of New terminal of the last release can differ.
+      await runInNewTerminal(
+        session,
+        printLine('-old'),
+        '42-old',
+        newTerminalByCommand,
+      )
     } finally {
       await session.close()
     }
@@ -1177,7 +1191,7 @@ test(
       // terminal has output that it did not take yet.
       for (let round = 1; round <= 2; round++) {
         await ready(session)
-        await session.keys([Key.control, Key.shift, 't'])
+        await newTerminal(session)
         await typeInTerminal(
           session,
           `node -e "const b=Buffer.alloc(1<<20,120);for(let i=0;i<16;i++)process.stdout.write(b)" && exit`,
@@ -1734,7 +1748,7 @@ test(
 
 // It runs last: each later start of the app uses the remote engine.
 test(
-  'the connection manager changes only this window and remembers its engine',
+  'a folder of a saved remote engine moves only this window, and the app remembers its engine',
   { skip: !app, timeout },
   async () => {
     const far = join(base, 'far')
@@ -1832,12 +1846,33 @@ test(
           'the Add button shows',
         )
         await add.click()
-        const use = await session.wait('[aria-label="Switch to Far box"]')
-        await use.click()
-        await (await dialogAction('Switch window')).click()
+        await session.wait('[aria-label="Remove Far box"]')
+        // A folder of the remote engine moves the window there
+        // (docs/architecture/workbench.md, "Workspaces view", rule 10).
+        await (
+          await session.wait('button[role="tab"][aria-label="Workspaces"]')
+        ).click()
+        await (
+          await session.wait('[aria-label="Open folder on Far box"]')
+        ).click()
+        await (
+          await until(
+            () => session.findText('[role="option"]', 'remote'),
+            'the folders of the remote engine show in the palette',
+          )
+        ).click()
         await until(
           () => session.findText('[aria-label="Status"] button', 'Far box'),
           'the current window connects to the remote engine',
+        )
+        // The status comes from the list of the engines, before the window
+        // opens the folder and saves it as its last workspace.
+        await (
+          await session.wait('button[role="tab"][aria-label="Explorer"]')
+        ).click()
+        await until(
+          () => session.findText('[role="treeitem"]', 'far.md'),
+          'the folder of the remote engine opens in the window',
         )
       } finally {
         await session.close().catch(() => undefined)
@@ -1851,11 +1886,10 @@ test(
         ).catch(async (thrown: unknown) => {
           throw new Error(`${String(thrown)}: ${await describe(session)}`)
         })
-        const remote = await until(
-          () => session.findText('button[data-project]', 'remote'),
-          'the project of the remote engine shows',
-        )
-        await remote.click()
+        // The window opens the last workspace of the remote engine again.
+        await (
+          await session.wait('button[role="tab"][aria-label="Explorer"]')
+        ).click()
         await until(
           () => session.findText('[role="treeitem"]', 'far.md'),
           'the file of the remote engine shows in the Explorer',

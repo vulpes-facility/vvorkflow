@@ -71,8 +71,12 @@ open another one ──► its tabs take the place of the last tabs; the termina
    The Explorer, the Search view, New terminal, and Open in external terminal use the projects of the current workspace.
 6. Open project, Open folder, and Open workspace make the workspace that they open the current workspace, in place of the last one.\
    Add project to workspace adds a project to the current workspace, and Remove from workspace takes one away; each one writes the workspace file.\
-   Before the first added project of a workspace of one project, the app asks where to save the new workspace file.
+   Before the first added project of a workspace of one project, the app asks where to save the new workspace file.\
+   In a window on a remote engine, Open folder lists the folders of the projects root of that engine, and Open workspace is not there, because a workspace file is a file of the computer of the app ([Workspaces view](workbench.md#workspaces-view), rule 10).
 7. At start, the current workspace is the workspace of the folder of the command line, or else the last current workspace of the engine.\
+   The folders of the command line open on the local engine, also when the first window was last on a remote engine.\
+   With no folders, the first window opens on the engine that a window moved to last, or on the local engine when remote connections are off or that engine is gone.\
+   A saved engine that does not answer, or whose credential the app cannot read, stays the engine of the window, which shows the error, and the local engine does not start.\
    The folder of the command line MUST open with no other answer of the engine before it, so a failure of `workspace.recent` never drops it, and a failure of its open shows with the folder.\
    A failure of the reopen of the last workspace shows in the status bar with **Retry**, and the window shows Welcome.\
    The Welcome tab lists the recent workspaces of the engine, and the projects of the root.
@@ -127,8 +131,9 @@ open another one ──► its tabs take the place of the last tabs; the termina
 ### Tabs
 
 1. The Welcome tab and the Settings tab belong to no workspace: they stay when the current workspace changes.
-2. Each other tab belongs to the workspace that is current when the tab opens: a file tab with the text, the diff, the Markdown preview, or the media viewer, a terminal tab, and a browser tab.\
-   Only the tabs of the current workspace show.
+2. Each other tab belongs to the workspace that is current when the tab opens: a file tab with the text, the diff, the Markdown preview, or the media viewer, an [untitled tab](workbench.md#untitled-files), a terminal tab, and a browser tab.\
+   Only the tabs of the current workspace show.\
+   A tab of a [file outside the worktrees](files.md#files-outside-the-worktrees) closes with its workspace, and the state of the workspace does not keep it.
 3. The local engine keeps the state of each local workspace: its tabs, their groups, their order, the active tab, the [preview tab](workbench.md#tabs) of each group, and the pin of each tab.\
    It writes each state to `.vvorkflow/state/` in the projects root, in a file whose name is the SHA-256 of the key.\
    The state is not in a project, so that a change of the tabs changes no file of a repository.\
@@ -139,9 +144,11 @@ open another one ──► its tabs take the place of the last tabs; the termina
 5. When a workspace becomes current, the window restores its groups, tab order, active tabs and split sizes.\
    A file comes back with a pane in each group that had one ([Tabs](workbench.md#tabs), rule 18).\
    It waits for the list of live sessions before it restores terminal tabs.\
-   A tab with no live session or a missing file without a draft does not come back.
-6. Closing a file tab with edits MUST ask whether to save, discard or cancel.\
-   Switching workspaces and closing the window MUST keep the edits in a [workspace backup](#workspace-backups).
+   A tab with no live session or a missing file without a draft does not come back.\
+   An untitled tab has no file, so it comes back with its draft in each workspace.
+6. Closing a file tab or an untitled tab with edits MUST ask whether to save, discard or cancel.\
+   Switching workspaces and closing the window MUST keep the edits in a [workspace backup](#workspace-backups).\
+   No backup keeps the edits of a file outside the worktrees, so a switch and a close MUST ask about them first.
 
 ### Workspace backups
 
@@ -190,6 +197,9 @@ A remote backup MUST NOT replace the local backup.
 
 A file or diff tab records its selection and scroll position.\
 A draft also records the edited text and the version of the original file.\
+A group keeps its [untitled tabs](workbench.md#untitled-files) in `untitled`, apart from its other tabs: the place of each one in the group, its name, and its text as a draft of the empty text, whose version is `untitled`.\
+An app of an earlier version skips that field, as each field of the state that it does not know: it opens the other tabs with their drafts, and its next backup drops only the untitled tabs.\
+The counts of the drafts count an untitled tab with text as each other draft, also in a backup of a remote workspace.\
 The app keeps the undo and redo history of a draft when its serialized length is below 262144 UTF-16 code units.\
 If the original changes, the editor MUST keep the draft and check its original version on Save.\
 If the worktree is unavailable, the app retains the draft until that worktree opens again.\
@@ -240,5 +250,5 @@ The engine part is in `crates/vvorkflow-engine/src/workspaces.rs`: the requests 
 The checks of `workspace.forget` that need the engine process are in `crates/vvorkflow-server/src/connection.rs`.\
 The counts of the drafts and the check of a remote forget in the desktop app are in `apps/desktop/src-tauri/src/drafts.rs`, and the [Workspaces view](workbench.md#workspaces-view) shows the list.\
 The owner of each session is in `apps/desktop/src/pages/workbench/model/terminal-owner.ts` and `apps/desktop/src-tauri/src/workbenches.rs`, and `apps/desktop/e2e/engine-windows.spec.ts` checks these rules with the real workbench in two pages on one fake engine.\
-The web UI part is in `apps/desktop/src/pages/workbench/api/engine-workspace.ts` and `apps/desktop/src/pages/workbench/model/workspace-tabs.ts`: the dialogs of Open workspace and Add project to workspace are dialogs of the computer of the app, so they pick the paths of a remote engine only when the two computers have the same paths.\
+The web UI part is in `apps/desktop/src/pages/workbench/api/engine-workspace.ts` and `apps/desktop/src/pages/workbench/model/workspace-tabs.ts`: the dialog of Add project to workspace is a dialog of the computer of the app, so it picks the paths of a remote engine only when the two computers have the same paths.\
 The `app` and `app-windows` jobs of CI check in the real app on Linux and Windows that a file tab and a terminal tab of a workspace come back when the app starts again, with the screen of the session.

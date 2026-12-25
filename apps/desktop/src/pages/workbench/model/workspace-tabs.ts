@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { normalizeGroupPreviews, paneKind } from './preview-tab'
 import { pinnedFirst } from './tab-order'
+import { UNTITLED_NAME } from './untitled'
 
 const editorState = z.object({
   anchor: z.number().int().nonnegative(),
@@ -48,6 +49,17 @@ const tab = z.union([
     pinned,
   }),
   z.object({ kind: z.literal('terminal'), sessionId: z.string(), pinned }),
+  /**
+   * A new text file that has no path yet, as `Untitled-1`, with its text as
+   * the draft of its editor (`untitled.ts`). A kept state has it in the
+   * field `untitled` of its group ({@link untitledEntry}), never here.
+   */
+  z.object({
+    kind: z.literal('untitled'),
+    name: z.string().regex(UNTITLED_NAME),
+    editor: editorState.optional(),
+    pinned,
+  }),
   z.object({
     kind: z.literal('browser'),
     browserId: z.string(),
@@ -55,6 +67,21 @@ const tab = z.union([
     pinned,
   }),
 ])
+
+/**
+ * An untitled tab that a kept state has apart from the other tabs of its
+ * group, with its place in the order of the group and whether it is the
+ * active tab of the group. An app of an earlier version does not know the
+ * untitled tabs: it skips this field, as each field that it does not know,
+ * and keeps the other tabs and their drafts.
+ */
+const untitledEntry = z.object({
+  index: z.number().int().nonnegative(),
+  name: z.string().regex(UNTITLED_NAME),
+  editor: editorState.optional(),
+  pinned,
+  active: z.literal(true).optional(),
+})
 
 const tabs = z.object({
   expanded: z.array(z.string()).optional(),
@@ -85,8 +112,9 @@ const tabs = z.object({
           height: z.number().positive().max(1),
         })
         .optional(),
-      /** The index of the active tab of the group. */
+      /** The index of the active tab of the group in `tabs`. */
       active: z.number().int().nonnegative().optional(),
+      untitled: z.array(untitledEntry).optional(),
     }),
   ),
 })
@@ -125,6 +153,8 @@ export interface TabParams {
   comparison?: string
   worktree?: string
   path?: string
+  /** The token of a file outside the worktrees, whose tab no state keeps. */
+  loose?: string
   language?: string
   viewer?: ViewerSnapshot
   editor?: EditorSnapshot
@@ -136,6 +166,8 @@ export interface TabParams {
   sessionId?: string
   browserId?: string
   url?: string
+  /** The name of an untitled tab, as `Untitled-1`. */
+  name?: string
 }
 
 /** A group of the editor area, with its panels in their order. */
@@ -155,7 +187,8 @@ export function parseTabs(state: unknown): WorkspaceTabs | undefined {
   if (!parsed.success) return undefined
   return {
     ...parsed.data,
-    groups: parsed.data.groups.map((group) => {
+    groups: parsed.data.groups.map((stored) => {
+      const group = joinUntitled(stored)
       const kept = normalizeGroupPreviews(
         group.tabs.map((tab) => {
           if (!tab.pinned || !('preview' in tab)) return tab
@@ -174,6 +207,52 @@ export function parseTabs(state: unknown): WorkspaceTabs | undefined {
         ...(active !== undefined && active >= 0 ? { active } : {}),
       }
     }),
+  }
+}
+
+type StoredGroup = WorkspaceTabs['groups'][number]
+
+/**
+ * @returns The group with its untitled tabs ({@link untitledEntry}) in its
+ *   tabs, at their places, and the index of its active tab among them.
+ */
+function joinUntitled({ untitled = [], ...group }: StoredGroup): StoredGroup {
+  const joined = [...group.tabs]
+  let shown = group.active === undefined ? undefined : joined[group.active]
+  for (const { index, active, ...entry } of [...untitled].sort(
+    (a, b) => a.index - b.index,
+  )) {
+    const tab: WorkspaceTab = { kind: 'untitled', ...entry }
+    joined.splice(Math.min(index, joined.length), 0, tab)
+    if (active) shown = tab
+  }
+  const { active: _, ...rest } = group
+  const active = shown === undefined ? -1 : joined.indexOf(shown)
+  return { ...rest, tabs: joined, ...(active >= 0 ? { active } : {}) }
+}
+
+/**
+ * @returns The group as a state keeps it: its untitled tabs apart from
+ *   `tabs`, so that an app of an earlier version keeps the other tabs.
+ */
+function splitUntitled(kept: WorkspaceTab[], active: number): StoredGroup {
+  const tabs: WorkspaceTab[] = []
+  const untitled: NonNullable<StoredGroup['untitled']> = []
+  kept.forEach((tab, index) => {
+    if (tab.kind !== 'untitled') return void tabs.push(tab)
+    const { kind: _, ...entry } = tab
+    untitled.push({
+      index,
+      ...entry,
+      ...(index === active && { active: true }),
+    })
+  })
+  const shown = kept[active]
+  const index = shown && shown.kind !== 'untitled' ? tabs.indexOf(shown) : -1
+  return {
+    tabs,
+    ...(untitled.length ? { untitled } : {}),
+    ...(index >= 0 ? { active: index } : {}),
   }
 }
 
@@ -208,11 +287,58 @@ export function tabOf(params: TabParams | undefined): WorkspaceTab | undefined {
     return { kind, worktree, path, comparison: params.comparison, ...pin }
   if (kind === 'terminal' && sessionId !== undefined)
     return { kind, sessionId, ...pin }
+  if (
+    kind === 'untitled' &&
+    params?.name !== undefined &&
+    UNTITLED_NAME.test(params.name)
+  )
+    return {
+      kind,
+      name: params.name,
+      ...(params.editor && { editor: params.editor }),
+      ...pin,
+    }
   if (kind === 'browser' && browserId !== undefined)
     return url === undefined
       ? { kind, browserId, ...pin }
       : { kind, browserId, url, ...pin }
   return undefined
+}
+
+/**
+ * A tab of a file outside the worktrees, by the token that it keeps
+ * (`docs/architecture/files.md`, "Files outside the worktrees"). No state of
+ * a workspace keeps it, so {@link tabOf} gives none for it.
+ */
+export interface LooseTab {
+  kind: 'file' | 'preview'
+  /** The full path of the file. */
+  path: string
+  loose: string
+  worktree?: undefined
+  language?: string
+  inPlace?: boolean
+}
+
+/** @returns The tab of a file outside the worktrees of a panel, or none. */
+export function looseTabOf(
+  params: TabParams | undefined,
+): LooseTab | undefined {
+  const { kind, worktree, path, loose, language, inPlace } = params ?? {}
+  if (
+    (kind !== 'file' && kind !== 'preview') ||
+    worktree !== undefined ||
+    path === undefined ||
+    loose === undefined
+  )
+    return undefined
+  return {
+    kind,
+    path,
+    loose,
+    ...(language && { language }),
+    ...(inPlace && { inPlace }),
+  }
 }
 
 /**
@@ -229,10 +355,10 @@ export function captureTabs(groups: readonly TabGroup[]): WorkspaceTabs {
       if (kept.length === 0) return []
       const active = kept.findIndex(({ panel }) => panel === group.activePanel)
       return [
-        {
-          tabs: kept.map(({ tab }) => tab),
-          ...(active >= 0 ? { active } : {}),
-        },
+        splitUntitled(
+          kept.map(({ tab }) => tab),
+          active,
+        ),
       ]
     }),
   }

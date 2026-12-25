@@ -200,6 +200,20 @@ Status: done, in `crates/vvorkflow-server/src/local_engines.rs` (`vvorkflow_serv
    They share a single three-second deadline from the signal before the engine forces the remaining sessions to end.\
    The [mixed kill mode](https://www.freedesktop.org/software/systemd/man/latest/systemd.kill.html) and the ten-second stop timeout let systemd clean up the unit.
    A direct stop of the unit can therefore end active sessions.
+5. After both readiness checks and the change of enabled units, `service install` and `update apply` MUST link `~/.local/bin/vvorkflow-server` to the executable of the selected release.\
+   This applies to the user archive and the Debian packages.
+   A switch back to an earlier service follows the same rule.
+   A failed readiness check MUST leave the previous link in place.\
+   Only the link step creates the user command folder if it is missing.\
+   The command check MUST NOT create either parent folder.\
+   The installer MUST replace only a link to a versioned server in `~/.local/lib/vvorkflow` or `/usr/lib/vvorkflow`.
+   It MUST preserve and report any other entry and leave `/usr/bin` alone.
+   If the file system refuses [`RENAME_EXCHANGE`](https://man7.org/linux/man-pages/man2/rename.2.html) with `EINVAL` or `renameat2` returns `ENOSYS`, the installer MAY use a plain rename under the service update lock.\
+   It MUST first read both links again and refuse the change if either stored target differs.\
+   If `RENAME_NOREPLACE` fails with either error on removal, the installer MAY unlink the command under the same lock only after it reads the link again and finds the same stored target.\
+   A writer that ignores the lock can change an entry between the last check and the rename or unlink.\
+   Uninstall removes only a managed link to its own release.\
+   Installation and `service status` show how to put `~/.local/bin` first on `PATH` if it is missing or a different executable comes first.
 
 Status: done, in `crates/vvorkflow-server/src/service.rs` and `crates/vvorkflow-server/src/host.rs`.
 
@@ -234,7 +248,12 @@ Its supported range MUST include the protocol of every host, including those wit
    So a helper starts with a console without a window (`CREATE_NO_WINDOW`), and each program that it starts shares that console.\
    The caller reads or discards the output of a helper as before.
 3. The engine that the app starts is detached: it is in a group of its own, and on Windows it has a console without a window.\
-   So it keeps running when the app or the terminal of the app stops, and a program that it starts without the rule shares that console and shows no window either.
+   So it keeps running when the app or the terminal of the app stops, and a program that it starts without the rule shares that console and shows no window either.\
+   On Windows, a process in a group of its own ignores Ctrl+C, and each process that it starts inherits that, also the shell of a terminal.\
+   So at its start, the engine MUST take normal Ctrl+C again for the processes that it starts (`restore_ctrl_c`), and a program in a terminal gets Ctrl+C as in a terminal of the system ([Terminals](terminals.md#keys-on-windows), rule 8).\
+   Without a console window, the engine itself ignores the console events Ctrl+C and Ctrl+Break.\
+   In a terminal of the user, Ctrl+C stops the engine, as it stops each program there.\
+   The engine stops, hands over and exits from the tray by its requests, never by a console event.
 4. A command that the user starts in a terminal, such as an install of the Pager plugin, shares the console window of that terminal for its prompts, its output, and Ctrl+C.\
    Without a console window, as in the app and the engine, it starts as a helper.
 5. The external terminal shows its window on purpose: on Windows, a console program gets a console window of its own ([Workbench](workbench.md)).\

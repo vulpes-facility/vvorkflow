@@ -402,7 +402,15 @@ fn windows_refuses_a_stream_and_a_device_name() {
         code(place.write("con.txt", "x", None)),
         ErrorCode::InvalidArgument
     );
-    assert_eq!(code(place.read("src/NUL")), ErrorCode::InvalidArgument);
+    for path in [
+        "src/NUL",
+        "src/com0.txt",
+        "Lpt0/file.rs",
+        r"src\CONIN$",
+        "conout$ .tar.gz",
+    ] {
+        assert_eq!(code(place.read(path)), ErrorCode::InvalidArgument, "{path}");
+    }
 }
 
 /// `git.show` answers the file of the commit `HEAD`, with no filter, also

@@ -17,12 +17,15 @@ use vvorkflow_server::{
 
 const USAGE: &str = "Use vvorkflow-server with one of these commands:
   remote status | remote on [--address IP:PORT] | remote off
-  pair allow [--grant LIST] | pair connect NAME wss://HOST:PORT [--grant LIST]
+  pair allow [--preset PRESET] [--grant LIST]
+  pair connect NAME wss://HOST:PORT [--preset PRESET] [--grant LIST]
   devices list | devices grant ID LIST | devices forget ID
   devices address ID HOST:PORT
   workspaces | workspaces hide KEY | workspaces show KEY | workspaces share KEY
   workspaces reset [--yes]
-LIST is none or a comma-separated list of files.read, files.write, terminal, mail, admin.";
+PRESET is full, work, read or pager. For a workspace client, use work or read.
+LIST is none or a comma-separated list of files.read, files.write, terminal, mail, admin.
+An explicit --grant replaces the preset. Always compare the codes on both devices.";
 
 enum Command {
     Status,
@@ -32,7 +35,43 @@ enum Command {
     Change(Action),
     Sharing(SharingAction),
     ConfirmReset,
-    Pair(Option<(String, String)>, Option<Permissions>),
+    Pair(Option<(String, String)>, Option<PairGrant>),
+}
+
+// The peer type is known only when the engine presents the pairing code.
+enum PairGrant {
+    Explicit(Permissions),
+    Preset(Preset),
+}
+
+#[derive(serde::Deserialize)]
+struct Preset {
+    peer: Permissions,
+    client: Option<Permissions>,
+}
+
+fn pair_grant(options: &[&str]) -> Result<Option<PairGrant>, String> {
+    let mut explicit = None;
+    let mut preset = None;
+    for option in options.chunks(2) {
+        match option {
+            ["--grant", list] if explicit.is_none() => {
+                explicit = Some(PairGrant::Explicit(grants(list)?));
+            }
+            ["--preset", name] if preset.is_none() => {
+                let mut presets: std::collections::BTreeMap<String, Preset> =
+                    serde_json::from_str(vvorkflow_protocol::PAIRING_PRESETS)
+                        .map_err(|e| e.to_string())?;
+                preset = Some(PairGrant::Preset(
+                    presets
+                        .remove(*name)
+                        .ok_or("Choose full, work, read or pager.")?,
+                ));
+            }
+            _ => return Err("Use --preset and --grant at most once, each with a value.".into()),
+        }
+    }
+    Ok(explicit.or(preset))
 }
 
 fn grants(list: &str) -> Result<Permissions, String> {
@@ -86,16 +125,14 @@ fn parse(group: &str, args: &[&str]) -> Result<Command, String> {
         }),
         ("devices", ["forget", id]) => Command::Change(Action::Forget { id: id.to_string() }),
         ("pair", args) => {
-            let (args, grant) = match args {
-                [args @ .., "--grant", list] => (args, Some(grants(list)?)),
-                _ => (args, None),
-            };
-            let target = match args {
-                ["allow"] => None,
-                ["connect", name, url] if (1..=64).contains(&name.trim().chars().count()) => {
+            let (target, options) = match args {
+                ["allow", options @ ..] => (None, options),
+                ["connect", name, url, options @ ..]
+                    if (1..=64).contains(&name.trim().chars().count()) =>
+                {
                     let address =
                         direct_address(url.strip_prefix("wss://").ok_or("Use wss://HOST:PORT.")?)?;
-                    Some((name.trim().to_owned(), address.to_string()))
+                    (Some((name.trim().to_owned(), address.to_string())), options)
                 }
                 _ => {
                     return Err(format!(
@@ -103,7 +140,7 @@ fn parse(group: &str, args: &[&str]) -> Result<Command, String> {
                     ));
                 }
             };
-            Command::Pair(target, grant)
+            Command::Pair(target, pair_grant(options)?)
         }
         _ => {
             return Err(format!(
@@ -204,13 +241,26 @@ async fn choose(addresses: &[String]) -> Result<String, String> {
 
 async fn confirm(
     prompt: Prompt,
-    grant: Option<Permissions>,
+    grant: Option<PairGrant>,
     input: impl AsyncFn(&str) -> Result<String, String>,
 ) -> Result<Permissions, String> {
+    let grant = match grant {
+        Some(PairGrant::Explicit(list)) => Some(list),
+        Some(PairGrant::Preset(preset)) if prompt.client_only => Some(
+            preset
+                .client
+                .ok_or("For a workspace client, choose --preset work or --preset read.")?,
+        ),
+        Some(PairGrant::Preset(preset)) => Some(preset.peer),
+        None => None,
+    };
     let code = display(&prompt.code);
     let address = display(&prompt.address);
     let mut line = format!("Device {address}  Code {code}\n");
     if let Some(selected) = &grant {
+        if prompt.client_only {
+            selected.check_client()?;
+        }
         let list = serde_json::to_string(selected).map_err(|e| e.to_string())?;
         line.push_str(&format!("Grant on this computer: {list}\n"));
     }
@@ -219,15 +269,13 @@ async fn confirm(
     if !matches!(answer.to_ascii_lowercase().as_str(), "y" | "yes") {
         return Err("Pairing cancelled.".into());
     }
-    let permissions = match grant {
-        Some(grant) => grant,
-        None => grants(
-            &input(
-                "Grant on this computer (files.read, files.write, terminal, mail, admin or none):",
-            )
+    if let Some(selected) = grant {
+        return Ok(selected);
+    }
+    let permissions = grants(
+        &input("Grant on this computer (files.read, files.write, terminal, mail, admin or none):")
             .await?,
-        )?,
-    };
+    )?;
     if prompt.client_only {
         permissions.check_client()?;
     }
@@ -237,7 +285,7 @@ async fn confirm(
 async fn pair(
     endpoint: &Endpoint,
     target: Option<(String, String)>,
-    grant: Option<Permissions>,
+    grant: Option<PairGrant>,
 ) -> Result<(), String> {
     tty()?;
     let (prompt, shown) = oneshot::channel();
@@ -565,12 +613,102 @@ mod tests {
         }
     }
 
+    async fn check_pair_grant(args: &[&str], client_only: bool, list: &str) {
+        let Command::Pair(_, grant) = parse("pair", args).unwrap() else {
+            panic!("expected a pairing command");
+        };
+        let expected = grants(list).unwrap();
+        let shown = serde_json::to_string(&expected).unwrap();
+        let device = Prompt {
+            client_only,
+            ..prompt()
+        };
+        let selected = confirm(device, grant, async |line| {
+            assert!(line.contains("0001 0002"));
+            assert!(line.ends_with(&format!(
+                "Grant on this computer: {shown}\nCodes match? [y/N]"
+            )));
+            Ok("yes".into())
+        })
+        .await
+        .unwrap();
+        assert_eq!(selected, expected);
+    }
+
+    #[tokio::test]
+    async fn pairing_presets_show_only_the_permissions_of_the_peer_type() {
+        for (name, list) in [
+            ("full", "mail,files.read,files.write,terminal,admin"),
+            ("work", "mail,files.read,files.write,terminal"),
+            ("read", "files.read,mail"),
+            ("pager", "mail"),
+        ] {
+            check_pair_grant(&["allow", "--preset", name], false, list).await;
+            check_pair_grant(
+                &["connect", "pc", "wss://127.0.0.1:7879", "--preset", name],
+                false,
+                list,
+            )
+            .await;
+        }
+        check_pair_grant(&["allow", "--preset", "read"], true, "files.read").await;
+        check_pair_grant(
+            &["allow", "--preset", "work"],
+            true,
+            "files.read,files.write,terminal",
+        )
+        .await;
+        for name in ["full", "pager"] {
+            let selection = pair_grant(&["--preset", name]).unwrap();
+            assert!(
+                confirm(prompt(), selection, async |_| panic!("unsupported preset"))
+                    .await
+                    .is_err()
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn explicit_grants_replace_presets_in_either_order_and_still_need_confirmation() {
+        for list in ["none", "files.read"] {
+            check_pair_grant(&["allow", "--grant", list, "--preset", "full"], false, list).await;
+            check_pair_grant(&["allow", "--preset", "full", "--grant", list], false, list).await;
+        }
+        check_pair_grant(
+            &["allow", "--preset", "pager", "--grant", "files.read"],
+            true,
+            "files.read",
+        )
+        .await;
+        let selection = pair_grant(&["--preset", "work"]).unwrap();
+        assert!(
+            confirm(prompt(), selection, async |_| Ok("no".into()))
+                .await
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn pairing_refuses_unknown_incomplete_or_repeated_options() {
+        for options in [
+            &["--preset"][..],
+            &["--preset", "admin"],
+            &["--preset", "work", "--preset", "read"],
+            &["--grant", "none", "--grant", "mail"],
+            &["--grant", "none", "--preset"],
+            &["--preset", "work", "--grant", "all"],
+            &["--preset", "full", "--unknown", "none"],
+        ] {
+            assert!(pair_grant(options).is_err(), "{options:?}");
+        }
+    }
+
     #[tokio::test]
     async fn even_a_preselected_grant_needs_the_full_code_and_a_positive_answer() {
         for answer in ["", "n", "no", "unknown"] {
             let failed = confirm(
                 prompt(),
-                Some(grants("files.read").unwrap()),
+                Some(PairGrant::Explicit(grants("files.read").unwrap())),
                 async |line| {
                     assert!(line.contains("0001 0002"));
                     assert!(!line.contains('\u{1b}'));
@@ -588,15 +726,18 @@ mod tests {
         );
         for grant in [
             "none",
+            "mail",
             "files.read,mail",
             "admin",
             "files.read,admin",
             "terminal",
         ] {
             assert!(
-                confirm(prompt(), Some(grants(grant).unwrap()), async |_| Ok(
-                    "yes".into()
-                ))
+                confirm(
+                    prompt(),
+                    Some(PairGrant::Explicit(grants(grant).unwrap())),
+                    async |_| panic!("An unsupported grant must fail before the code prompt")
+                )
                 .await
                 .is_err()
             );

@@ -17,7 +17,7 @@ import type {
 } from '../model/explorer'
 import type { HarnessSource, TerminalStart } from '../model/harnesses'
 import type { TerminalFileHost } from '../model/terminal-files'
-import type { FileSource } from '../model/files'
+import type { FileSource, LooseFileSource } from '../model/files'
 import type { FileDropSource } from '../model/os-drop'
 import type { MenuBarSource } from '../model/menus'
 import type {
@@ -137,6 +137,19 @@ export interface WorkbenchPageProps {
    */
   files?: FileSource
   /**
+   * The files outside the open worktrees of the local engine, by the tokens
+   * of the terminal links. With it, a window of the local engine opens such
+   * a file in a tab after a question.
+   */
+  looseFiles?: LooseFileSource
+  /**
+   * The save dialog of the system, for the save of an untitled tab in a
+   * window of the local engine; the dialog asks before it replaces a file.
+   *
+   * @returns The full path, or none when the user cancels.
+   */
+  chooseSavePath?: (defaultPath: string) => Promise<string | undefined>
+  /**
    * The changes of the open worktrees. With it, the Explorer, the open files,
    * and the git status read again after each change.
    */
@@ -223,7 +236,7 @@ export interface WorkbenchPageProps {
    * folder of a new terminal with no folder. The command palette and the
    * Explorer offer it only while the app uses the local engine.
    */
-  onOpenExternalTerminal?: (folder?: string) => void
+  onOpenExternalTerminal?: (worktree?: string, path?: string) => void
   externalEntryApps?: TerminalFileHost['apps']
   /**
    * Opens a file or a folder in another app. The Explorer offers it only
@@ -249,6 +262,7 @@ type PanelProps = Pick<
   | 'engines'
   | 'repositories'
   | 'files'
+  | 'looseFiles'
   | 'git'
   | 'browser'
   | 'settings'
@@ -281,6 +295,18 @@ export const PageProps = createContext<
       terminalScreenReader: boolean
       /** What the file links of the terminals do in the workspace. */
       terminalFiles?: TerminalFileHost
+      /**
+       * Saves the text of an untitled tab in a file that the user chooses,
+       * and shows the file in its place, or closes the tab after the answer
+       * Save of a question before a close (`closing`).
+       *
+       * @returns Whether the file has the text.
+       */
+      onSaveUntitled?: (
+        panel: string,
+        text: string,
+        closing: boolean,
+      ) => Promise<boolean>
       /** Gets the zoom of the terminal of a tab, or none at the setting. */
       onTerminalZoom?: (
         tab: string,

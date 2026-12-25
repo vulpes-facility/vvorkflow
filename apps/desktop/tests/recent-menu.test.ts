@@ -18,6 +18,23 @@ function group(engine: string | null, count: number): WorkspaceGroup {
 }
 
 describe('recent workspaces in the File menu', () => {
+  it('leaves out a local engine that does not run, and names the remote engine of its entries', () => {
+    const stopped: WorkspaceGroup = {
+      engine: null,
+      current: false,
+      stopped: true,
+      entries: [],
+    }
+    const remote = { ...group('build', 2), current: true }
+    const { items, choices } = recentMenu([stopped, remote], engineName)
+    expect(items).toMatchObject([
+      { id: 'recent-engine:0', name: 'build', enabled: false },
+      { id: 'open-recent:0', name: 'work0', enabled: true },
+      { id: 'open-recent:1', name: 'work1', enabled: true },
+    ])
+    expect(choices.map((choice) => choice.group)).toEqual([remote, remote])
+  })
+
   it('uses flat names on one engine and identifies duplicate names by the parent', () => {
     const local = group(null, 3)
     Object.assign(local.entries[0]!, {

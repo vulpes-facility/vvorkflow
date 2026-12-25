@@ -1,11 +1,14 @@
 import { Terminal } from '@xterm/headless'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
+  blockHyperlink,
   fileUrlTarget,
   findFileLinks,
   findWebLinks,
   lineAt,
+  linkFiles,
   reportedFolder,
+  tapWebLinks,
   webLinkAt,
 } from '../src/shared/ui/terminal-links'
 
@@ -114,6 +117,15 @@ describe('file links in terminal output', () => {
   it('finds a file after a web address on the same line', () => {
     expect(found('https://example.com/docs and src/app.ts:3')).toEqual([
       ['src/app.ts:3', { path: 'src/app.ts', line: 3 }],
+    ])
+  })
+
+  it('skips the queries of accepted and refused addresses between two files', () => {
+    expect(
+      found('src/a.ts https://site/?q=/etc/hosts http:foo?q=src/b.ts src/c.ts'),
+    ).toEqual([
+      ['src/a.ts', { path: 'src/a.ts' }],
+      ['src/c.ts', { path: 'src/c.ts' }],
     ])
   })
 })
@@ -244,8 +256,19 @@ describe('web links in terminal output', () => {
     'https://',
     'https://:80/',
     'https://.',
+    'https://user:pass@example.org/private',
+    'http://user@example.org',
+    'https://:secret@example.org',
+    'https://user%40work:abc@example.org',
+    'http:foo',
+    'https:/example.com',
   ])('finds no web address in %j', (text) => {
     expect(web(text)).toEqual([])
+  })
+
+  it('keeps the query of a refused web address out of the file links', () => {
+    const line = 'https://user@host/?file=src/a.rs:2 http:foo?q=src/b.rs:3'
+    expect(found(line)).toEqual([])
   })
 
   it('takes linear time on a long line of brackets', () => {
@@ -320,6 +343,193 @@ describe('the text of a line of the terminal', () => {
   })
 })
 
+describe('taps on the terminal output', () => {
+  // Ten pixels per cell, a word at x=5 and a link at x=65.
+  async function surface(scrollback = 1000, address = 'https://example.org') {
+    const terminal = new Terminal({
+      cols: 30,
+      rows: 2,
+      scrollback,
+      allowProposedApi: true,
+    })
+    const write = (data: string) =>
+      new Promise<void>((resolve) => terminal.write(data, resolve))
+    await write(`older\r\nword ${address}\r\n`)
+    const host = new EventTarget() as HTMLElement
+    // Dispatch document capture and element listeners on the same target.
+    Object.assign(host, { ownerDocument: host })
+    const removeAttribute = vi.fn()
+    const screen = {
+      getBoundingClientRect: () => ({
+        left: 0,
+        top: 0,
+        width: 300,
+        height: 20,
+      }),
+    }
+    const focus = vi.fn()
+    const open = vi.fn()
+    const bindings = new AbortController()
+    tapWebLinks(
+      Object.assign(terminal, {
+        element: { querySelector: () => screen },
+        textarea: { inputMode: 'none', removeAttribute },
+        focus,
+      }) as unknown as Parameters<typeof tapWebLinks>[0],
+      host,
+      8,
+      () => open,
+      bindings.signal,
+    )
+    function touch(
+      type: string,
+      x: number,
+      y = 5,
+      id = 1,
+      samples: number[] = [],
+    ) {
+      host.dispatchEvent(
+        Object.assign(new Event(type, { cancelable: true }), {
+          pointerType: 'touch',
+          isPrimary: id === 1,
+          pointerId: id,
+          clientX: x,
+          clientY: y,
+          getCoalescedEvents: () =>
+            samples.map((clientX) => ({ clientX, clientY: y })),
+        }),
+      )
+    }
+    return {
+      terminal,
+      touch,
+      open,
+      focus,
+      write,
+      removeAttribute,
+      dispose() {
+        bindings.abort()
+        terminal.dispose()
+      },
+    }
+  }
+
+  it.each(['https://a:b@example.org', 'http:foo', 'https:/example.com'])(
+    'treats a tap on %s as ordinary text without opening a sheet',
+    async (address) => {
+      const { touch, open, focus, dispose } = await surface(1000, address)
+      touch('pointerdown', 65)
+      touch('pointerup', 65)
+      expect(open).not.toHaveBeenCalled()
+      expect(focus).toHaveBeenCalledOnce()
+      dispose()
+    },
+  )
+
+  it('focuses on a still tap and opens a tapped address without another focus', async () => {
+    const { touch, open, focus, removeAttribute, dispose } = await surface()
+    touch('pointerdown', 5)
+    touch('pointerup', 5)
+    expect(focus).toHaveBeenCalledOnce()
+    expect(open).not.toHaveBeenCalled()
+    touch('pointerdown', 65)
+    touch('pointerup', 68, 9)
+    expect(open).toHaveBeenCalledWith('https://example.org/')
+    expect(focus).toHaveBeenCalledOnce()
+    expect(removeAttribute).toHaveBeenCalledExactlyOnceWith('inputmode')
+    expect(removeAttribute).toHaveBeenCalledBefore(focus)
+    dispose()
+  })
+
+  it('keeps a tap while new output follows the bottom or leaves the view on its row', async () => {
+    const { terminal, write, touch, focus, dispose } = await surface()
+    touch('pointerdown', 5)
+    await write('a\r\nb\r\nc\r\n')
+    touch('pointerup', 5)
+    expect(focus).toHaveBeenCalledOnce()
+    terminal.scrollLines(-1)
+    touch('pointerdown', 5)
+    await write('d\r\ne\r\n')
+    touch('pointerup', 5)
+    expect(focus).toHaveBeenCalledTimes(2)
+    expect(terminal.markers).toHaveLength(0)
+    dispose()
+  })
+
+  it('follows a row when the scrollback trims and cancels when the user scrolls away', async () => {
+    const { terminal, write, touch, focus, dispose } = await surface(4)
+    await write('a\r\nb\r\nc\r\n')
+    terminal.scrollLines(-1)
+    touch('pointerdown', 5)
+    await write('d\r\n')
+    touch('pointerup', 5)
+    expect(focus).toHaveBeenCalledOnce()
+    touch('pointerdown', 5)
+    terminal.scrollLines(1)
+    terminal.scrollLines(-1)
+    touch('pointerup', 5)
+    expect(focus).toHaveBeenCalledOnce()
+    expect(terminal.markers).toHaveLength(0)
+    dispose()
+  })
+
+  it.each([5, 65])(
+    'cancels a tap at x=%i on movement, scroll, cancellation or a second finger',
+    async (x) => {
+      const { terminal, touch, open, focus, removeAttribute, dispose } =
+        await surface()
+      touch('pointerdown', x)
+      touch('pointermove', x, 7)
+      terminal.scrollLines(-1)
+      terminal.scrollLines(1)
+      touch('pointerup', x, 7)
+      // A fling with no intermediate events, and a move out and back.
+      touch('pointerdown', x)
+      touch('pointerup', x, 95)
+      touch('pointerdown', x)
+      touch('pointermove', x + 8)
+      touch('pointerup', x)
+      touch('pointerdown', x)
+      touch('pointermove', x, 5, 1, [x + 12])
+      touch('pointerup', x)
+      touch('pointerdown', x)
+      touch('pointerup', x + 6, 11)
+      touch('pointerdown', x)
+      touch('pointercancel', x)
+      touch('pointerup', x)
+      touch('pointerdown', x)
+      touch('pointerdown', x + 50, 5, 2)
+      touch('pointerup', x)
+      touch('pointerup', x + 50, 5, 2)
+      expect(focus).not.toHaveBeenCalled()
+      expect(removeAttribute).not.toHaveBeenCalled()
+      expect(open).not.toHaveBeenCalled()
+      dispose()
+    },
+  )
+})
+
+describe('hyperlinks in terminal output (OSC 8)', () => {
+  it.each([
+    ';http:foo',
+    ';https:/example.com',
+    ';https://user:secret@example.com',
+    'id=1;https://user@example.com/a;b',
+    ';javascript:alert(1)',
+  ])('blocks the target before xterm.js highlights %s', (data) => {
+    expect(blockHyperlink(data)).toBe(true)
+  })
+
+  it.each([
+    ';',
+    'id=1;HTTPS://example.com/a;b',
+    ';http://example.com',
+    ';file:///home/me/file.txt',
+  ])('leaves %s to xterm.js', (data) => {
+    expect(blockHyperlink(data)).toBe(false)
+  })
+})
+
 describe('file URLs of hyperlinks (OSC 8)', () => {
   it.each([
     ['file:///C:/repo/src/main.rs', { path: 'C:/repo/src/main.rs' }],
@@ -356,6 +566,141 @@ describe('file URLs of hyperlinks (OSC 8)', () => {
 // The shell reports its folder with OSC 7, as Terminal.app and GNOME
 // Terminal take it, or with OSC 9;9, as Windows Terminal takes it. A folder
 // has no line: its whole path counts, and the root is a folder too.
+describe('the file links of a line that a program draws again', () => {
+  type Provider = Parameters<
+    Parameters<typeof linkFiles>[0]['registerLinkProvider']
+  >[0]
+  type Links = Parameters<Parameters<Provider['provideLinks']>[1]>[0]
+
+  /**
+   * A terminal with the output `lines`, whose file links `check` accepts,
+   * and the question of xterm.js for the links of a row.
+   */
+  async function surface(lines: string) {
+    const terminal = new Terminal({ cols: 40, rows: 4, allowProposedApi: true })
+    await new Promise<void>((resolve) => terminal.write(lines, resolve))
+    let provider: Provider | undefined
+    Object.assign(terminal, {
+      registerLinkProvider: (registered: Provider) => {
+        provider = registered
+        return { dispose: () => {} }
+      },
+    })
+    // Each check waits for its answer: a link, no link, or a failure.
+    const answers: ((menu: boolean | 'fail') => void)[] = []
+    const check = vi.fn(
+      () =>
+        new Promise<{ menu: [] } | undefined>((resolve, reject) =>
+          answers.push((menu) =>
+            menu === 'fail'
+              ? reject(new Error('The engine is gone.'))
+              : resolve(menu ? { menu: [] } : undefined),
+          ),
+        ),
+    )
+    const links = linkFiles(
+      terminal as unknown as Parameters<typeof linkFiles>[0],
+      '/code/repo',
+      () => ({ check, open: vi.fn() }),
+      () => true,
+    )
+    /** The links of row `y`, and whether they came in the same task. */
+    const ask = (y: number) => {
+      let now = true
+      const answer = new Promise<{ links: Links; now: boolean }>((resolve) =>
+        provider!.provideLinks(y, (found) => resolve({ links: found, now })),
+      )
+      now = false
+      return answer
+    }
+    const settle = async () => {
+      await Promise.resolve()
+      for (const answer of answers.splice(0)) answer(true)
+    }
+    return { terminal, links, check, ask, settle, answers }
+  }
+
+  it('answers a redraw of the same paths at once with the same link, and checks a line with other paths again', async () => {
+    const { check, ask, settle } = await surface(
+      '~/notes/plan.md is the plan\r\nsrc/main.rs:3 fails\r\n',
+    )
+    const first = ask(1)
+    await settle()
+    const shown = await first
+    expect(shown.now).toBe(false)
+    expect(shown.links?.map(({ text }) => text)).toEqual(['~/notes/plan.md'])
+    expect(check).toHaveBeenCalledTimes(1)
+    // xterm.js asks again after each render of the row of the link.
+    for (let redraw = 0; redraw < 3; redraw++) {
+      const again = await ask(1)
+      expect(again.now).toBe(true)
+      expect(again.links?.map(({ range }) => range)).toEqual(
+        shown.links?.map(({ range }) => range),
+      )
+    }
+    expect(check).toHaveBeenCalledTimes(1)
+    const other = ask(2)
+    await settle()
+    expect((await other).links?.map(({ text }) => text)).toEqual([
+      'src/main.rs:3',
+    ])
+    // The answers of row 1 went with the line of other paths.
+    const back = ask(1)
+    await settle()
+    expect((await back).now).toBe(false)
+    expect(check).toHaveBeenCalledTimes(3)
+  })
+
+  it('checks again in another folder, and keeps no answer of an earlier question that ends last', async () => {
+    const { terminal, check, ask, answers } = await surface(
+      '~/notes/plan.md is the plan\r\nsrc/main.rs:3 fails\r\n',
+    )
+    const first = ask(1)
+    const second = ask(2)
+    await Promise.resolve()
+    // The answer of row 2 comes first, and then the one of row 1.
+    answers[1]!(true)
+    answers[0]!(true)
+    await Promise.all([first, second])
+    expect((await ask(2)).now).toBe(true)
+    const late = ask(1)
+    expect(check).toHaveBeenCalledTimes(3)
+    answers[2]!(true)
+    await late
+    // A shell that reports another folder makes each path new.
+    await new Promise<void>((resolve) =>
+      terminal.write('\x1b]7;file://host/code/other\x07', resolve),
+    )
+    const moved = ask(1)
+    expect(check).toHaveBeenCalledTimes(4)
+    answers[3]!(false)
+    expect((await moved).links).toBeUndefined()
+    expect((await ask(1)).now).toBe(true)
+  })
+
+  it('drops the answers when the pointer reaches a line with no path, and keeps no failed check', async () => {
+    const { check, ask, settle, answers } = await surface(
+      '~/notes/plan.md is the plan\r\nno path here\r\n',
+    )
+    const first = ask(1)
+    await settle()
+    await first
+    expect((await ask(1)).now).toBe(true)
+    expect((await ask(2)).links).toBeUndefined()
+    // Back on the line of the path, the engine checks it again.
+    const back = ask(1)
+    expect(check).toHaveBeenCalledTimes(2)
+    answers.splice(0)[0]!('fail')
+    expect((await back).links).toBeUndefined()
+    const retry = ask(1)
+    expect(check).toHaveBeenCalledTimes(3)
+    await settle()
+    expect((await retry).links?.map(({ text }) => text)).toEqual([
+      '~/notes/plan.md',
+    ])
+  })
+})
+
 describe('the current folder that a shell reports', () => {
   it.each([
     ['file://host/code/repo/apps', '/code/repo/apps'],

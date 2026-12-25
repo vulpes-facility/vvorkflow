@@ -536,7 +536,7 @@ test('peer connections start off, grant only selected permissions and can be rev
     connections
       .getByRole('listitem')
       .last()
-      .getByRole('button', { name: 'Switch to Build box' }),
+      .getByRole('button', { name: 'Remove Build box' }),
   ).toBeFocused()
   await expect(connections.getByText('100.64.0.8')).toHaveCount(0)
 })
@@ -598,18 +598,30 @@ for (const kind of ['dialog', 'palette', 'menu bar', 'context menu']) {
       await page.getByRole('button', { name: 'Settings', exact: true }).click()
       const next = page.getByLabel('Search settings')
       await expect(next).toBeVisible()
+      if (kind === 'dialog') {
+        // New project has no key: the palette opens its dialog, and closes
+        // before the check.
+        await page.keyboard.press('F1')
+        await page
+          .getByRole('combobox', { name: 'Command' })
+          .fill('new project')
+        await page.keyboard.press('Enter')
+        await expect(
+          page.getByRole('dialog', { name: 'New project' }),
+        ).toBeVisible()
+        await expect(page.locator('[data-focus-owner]')).toHaveCount(1)
+      }
       await page.addStyleTag({
         content:
           '[data-focus-owner][data-closed] {animation-play-state:paused!important}',
       })
-      if (kind === 'dialog') await page.keyboard.press('Control+n')
-      else if (kind === 'palette') await page.keyboard.press('F1')
+      if (kind === 'palette') await page.keyboard.press('F1')
       else if (kind === 'menu bar')
         await page
           .getByRole('menubar')
           .getByRole('menuitem', { name: 'File' })
           .click()
-      else await next.click({ button: 'right' })
+      else if (kind === 'context menu') await next.click({ button: 'right' })
       const popup = page.locator('[data-focus-owner]')
       await expect(popup).toHaveAttribute('data-open', '')
       await page.keyboard.press('Escape')
@@ -729,6 +741,55 @@ test('Start combines the executable with a single line of shell arguments only o
   expect(await commands()).toEqual([
     '/usr/local/bin/claude --model sonnet --name "review team"',
     `'/custom path/claude' --model sonnet --name "review team"`,
+  ])
+})
+
+// Old settings keep the arguments in words. cmd.exe expands % inside its
+// quotes, so such a word gets no command. A change of the path alone keeps
+// the words and their check; only an edit of the line of arguments makes
+// them shell text as the owner writes it.
+test('a change of the path alone keeps the words of old arguments and their check', async ({
+  page,
+}) => {
+  await page.goto(story('agents-old-words'))
+  await settingsAgents(page)
+  const form = page.getByRole('group', { name: 'Codex', exact: true })
+  const args = form.getByLabel('Arguments', { exact: true })
+  const save = form.getByRole('button', { name: 'Save', exact: true })
+  const start = page.getByRole('button', { name: 'Start Codex', exact: true })
+  await expect(args).toHaveValue('--display "50%"')
+  await expect(start).toHaveCount(0)
+  await expect(form.getByRole('alert')).toBeVisible()
+  await form
+    .getByLabel('Path', { exact: true })
+    .fill(String.raw`C:\Tools\codex.exe`)
+  await expect(save).toBeDisabled()
+  await expect(start).toHaveCount(0)
+  await args.fill('--display 50%%')
+  await expect(save).toBeEnabled()
+  await save.click()
+  await expect(start).toBeVisible()
+  await expect(form.getByRole('alert')).toHaveCount(0)
+})
+
+test('Save and Start keep the quotes of the Codex command on cmd.exe', async ({
+  page,
+}) => {
+  await page.goto(story('agents-old-words'))
+  await settingsAgents(page)
+  const form = page.getByRole('group', { name: 'Codex', exact: true })
+  const path = form.getByLabel('Path', { exact: true })
+  const save = form.getByRole('button', { name: 'Save', exact: true })
+  await form.getByLabel('Arguments', { exact: true }).fill('--profile "R&D"')
+  await path.fill(String.raw`%TEMP%\codex.cmd`)
+  await expect(save).toBeDisabled()
+  await expect(form.getByRole('alert')).toBeVisible()
+  const program = String.raw`C:\Program Files (x86)\A & B\codex.cmd`
+  await path.fill(program)
+  await save.click()
+  await form.getByRole('button', { name: 'Start Codex' }).click()
+  expect(await page.evaluate(() => window.terminalInput)).toEqual([
+    `cmd.exe /d /s /c set KITTY_WINDOW_ID=0^&^&"${program}" --profile "R&D"`,
   ])
 })
 

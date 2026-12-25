@@ -4,16 +4,33 @@ import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { Terminal, type ITheme } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
+import { createPortal } from 'react-dom'
 import type { TerminalSession, TerminalSink } from '@/shared/api'
-import { readColorToken, readPixelToken, readToken } from '@/shared/lib'
+import { readColorToken, readToken } from '@/shared/lib'
+import { defaultTerminalFontSize } from '@/shared/text-size'
+import { webUrl } from '../lib/paths/web-address'
 import { Button } from './button'
 import { bridgeHangulComposition } from './hangul-composition'
 import { terminalFind, type TerminalFind } from './terminal-find'
-import { refocus, terminalInput, type TerminalInput } from './terminal-input'
+import {
+  focusForTyping,
+  refocus,
+  terminalInput,
+  type TerminalInput,
+} from './terminal-input'
 import { holdKeyUps, windowsKeys } from './terminal-keyboard'
 import {
+  blockHyperlink,
   fileUrlTarget,
+  hyperlinkPreview,
   pointAt,
   linkFiles,
   linkWebAddresses,
@@ -84,17 +101,17 @@ export interface TerminalSurfaceProps {
    */
   onOpenLink?: (url: string) => void
   /**
-   * A tap of a finger on a web address in the output gives it to
+   * Touch slop in CSS pixels. A tap on a web address in the output gives it to
    * `onOpenLink`, as on a phone, where a touch screen has no modifier key.
    * A tap elsewhere focuses the terminal input. Without this option,
    * a web address opens only on a click with the modifier.
    */
-  tapLinks?: boolean
+  tapSlop?: number
   /**
    * Checks and opens the files that the program names: a file hyperlink
    * (OSC 8) or a path in its output. Without it, neither is a link.
    */
-  fileLinks?: FileLinkActions
+  fileLinks?: (tracksMouse: () => boolean) => FileLinkActions
   /**
    * Gets the find of the terminal after the terminal opens, and undefined
    * when the terminal closes. Without it, the terminal has no find.
@@ -136,7 +153,7 @@ export function TerminalSurface({
   scrollback = 5000,
   cursorStyle = 'block',
   onOpenLink,
-  tapLinks = false,
+  tapSlop,
   fileLinks,
   onFind,
   onInput,
@@ -144,6 +161,7 @@ export function TerminalSurface({
   children,
 }: TerminalSurfaceProps) {
   const [problem, setProblem] = useState<string>()
+  const [preview, setPreview] = useState<ReturnType<typeof hyperlinkPreview>>()
   const host = useRef<HTMLDivElement>(null)
   // The terminal stays when the mode changes: only its option changes.
   const terminalRef = useRef<Terminal | undefined>(undefined)
@@ -190,6 +208,55 @@ export function TerminalSurface({
         endedRef.current || blocked.current
   }, [readOnly, problem])
   const hint = useId()
+
+  const bindPreview = useCallback((node: HTMLDivElement | null) => {
+    const element = host.current
+    if (!node || !element) return
+    // Only a long address needs a tab stop for keyboard scrolling.
+    if (node.scrollHeight > node.clientHeight) node.tabIndex = 0
+    // Win32 and Kitty can send the release too. Keep the closing key until
+    // it comes up, even when the address has already left the screen.
+    const keys = new AbortController()
+    let held = false
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.isComposing) return
+      const up = event.type === 'keyup'
+      if (up && !held) return
+      if (held && !up && !event.repeat) return keys.abort()
+      // The pointer can enter a link while another control has the focus.
+      // That control still needs the first Escape.
+      if (!held && !element.contains(document.activeElement))
+        return setPreview(undefined)
+      event.preventDefault()
+      event.stopPropagation()
+      if (up) return keys.abort()
+      held = true
+      setPreview(undefined)
+    }
+    const options = { capture: true, signal: keys.signal }
+    element.addEventListener(
+      'focusout',
+      ({ relatedTarget }) => {
+        if (!(relatedTarget instanceof Node && element.contains(relatedTarget)))
+          setPreview(undefined)
+      },
+      options,
+    )
+    window.addEventListener('keydown', escape, options)
+    window.addEventListener('keyup', escape, options)
+    window.addEventListener(
+      'blur',
+      () => {
+        keys.abort()
+        setPreview(undefined)
+      },
+      { signal: keys.signal },
+    )
+    return () => {
+      if (!held) keys.abort()
+      if (node === document.activeElement) terminalRef.current?.focus()
+    }
+  }, [])
   // The terminal stays when the parent gives another function.
   const titleChange = useRef(onTitleChange)
   useEffect(() => {
@@ -203,14 +270,13 @@ export function TerminalSurface({
   useEffect(() => {
     openLink.current = onOpenLink
   })
-  const taps = useRef(tapLinks)
+  const files = useRef<FileLinkActions | undefined>(undefined)
   useEffect(() => {
-    taps.current = tapLinks
-  })
-  const files = useRef(fileLinks)
-  useEffect(() => {
-    files.current = fileLinks
-  })
+    files.current = fileLinks?.(() => {
+      const terminal = terminalRef.current
+      return !!terminal && terminal.modes.mouseTrackingMode !== 'none'
+    })
+  }, [fileLinks])
   const findChange = useRef(onFind)
   useEffect(() => {
     findChange.current = onFind
@@ -234,8 +300,7 @@ export function TerminalSurface({
         fontFamily: next.fontFamily
           ? next.fontFamily + ', ' + mono
           : readToken('--vv-terminal-font-family', mono),
-        fontSize:
-          next.fontSize ?? readPixelToken('--vv-terminal-font-size', 13),
+        fontSize: next.fontSize ?? defaultTerminalFontSize(),
         lineHeight:
           next.lineHeight ??
           Number(readToken('--vv-terminal-line-height', '1.2')),
@@ -264,15 +329,24 @@ export function TerminalSurface({
         activate(event, uri) {
           if (!activates(event)) return
           const file = fileUrlTarget(uri)
-          if (file) files.current?.open(file, links.folder())
-          else if (/^https?:/i.test(uri)) openLink.current?.(uri)
+          if (file) {
+            files.current?.open(file, links.folder())
+            return
+          }
+          const url = webUrl(uri)
+          if (url) openLink.current?.(url)
         },
-        // The menu of a `file:` hyperlink, as of a file link in plain text.
-        hover(_event, uri) {
+        hover(event, uri) {
           const file = fileUrlTarget(uri)
           const act = files.current
           const ask = ++pointing.current
-          if (!file || !act) return
+          if (!file) {
+            if (openLink.current)
+              setPreview(hyperlinkPreview(terminal, event, uri))
+            return
+          }
+          // The menu of a `file:` hyperlink, as of a file link in plain text.
+          if (!act) return
           void act
             .check(file, links.folder())
             .catch(() => undefined)
@@ -282,10 +356,12 @@ export function TerminalSurface({
         },
         leave() {
           pointing.current++
+          setPreview(undefined)
           pointAt(terminal, undefined)
         },
       },
     })
+    const hyperlinks = terminal.parser.registerOscHandler(8, blockHyperlink)
     // xterm.js takes the link of a provider only after each provider before
     // it answers, and the file links wait for the engine, so the web
     // addresses come first.
@@ -570,12 +646,14 @@ export function TerminalSurface({
       opened = true
       attached.disconnect()
       terminal.open(element)
-      tapWebLinks(
-        terminal,
-        element,
-        () => (taps.current ? openLink.current : undefined),
-        bindings.signal,
-      )
+      if (tapSlop !== undefined)
+        tapWebLinks(
+          terminal,
+          element,
+          tapSlop,
+          () => openLink.current,
+          bindings.signal,
+        )
       if (find) findChange.current?.(find)
       // A paused terminal must let Tab reach the resume button.
       element.addEventListener('keydown', tabWhilePaused, true)
@@ -594,6 +672,7 @@ export function TerminalSurface({
       releaseRenderer()
       if (hidden) return
       hidden = true
+      setPreview(undefined)
       session.setShown?.(sink, false)
     }
     function show() {
@@ -660,6 +739,7 @@ export function TerminalSurface({
 
     return () => {
       disposed = true
+      setPreview(undefined)
       refresh.current = undefined
       keyUps?.dispose()
       element.removeEventListener('keydown', tabWhilePaused, true)
@@ -676,6 +756,7 @@ export function TerminalSurface({
       }
       finishComposition.current = undefined
       inputChange.current?.(undefined)
+      hyperlinks.dispose()
       web.dispose()
       links.dispose()
       input.dispose()
@@ -685,7 +766,7 @@ export function TerminalSurface({
       terminal.dispose()
       terminalRef.current = undefined
     }
-  }, [session, mac, windowsKeyboard, webgl, hint, bindInput])
+  }, [session, mac, windowsKeyboard, webgl, hint, bindInput, tapSlop])
 
   return (
     <div
@@ -694,6 +775,30 @@ export function TerminalSurface({
       className="relative h-full min-h-0 bg-terminal py-1 pl-3 font-mono"
     >
       <div ref={host} className="h-full" />
+      {/* Keep the address inside the screen (ILinkHandler.hover). Include
+          the boundary pixel of the row above, as xterm.js does. Stop mouse
+          events before xterm.js records a new cell or sends a report. */}
+      {preview &&
+        createPortal(
+          <div
+            ref={bindPreview}
+            role="region"
+            aria-label="Link address"
+            dir="ltr"
+            className="xterm-hover absolute z-10 max-h-1/3 max-w-sm translate-y-px cursor-default overflow-auto overscroll-contain rounded-md border border-border bg-popover px-2 py-1 text-xs wrap-anywhere whitespace-normal text-popover-foreground shadow-overlay outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+            style={preview.style}
+            onMouseDownCapture={(event) => {
+              event.stopPropagation()
+              if (event.currentTarget.tabIndex < 0) event.preventDefault()
+            }}
+            onMouseMoveCapture={(event) => event.stopPropagation()}
+            onWheel={(event) => event.stopPropagation()}
+          >
+            {preview.url}
+          </div>,
+          preview.screen,
+          preview.url,
+        )}
       {children}
       {problem && (
         <div className="absolute inset-x-0 bottom-0 z-10 flex flex-wrap items-center gap-2 bg-chrome p-2 font-sans text-ui text-foreground">
@@ -705,7 +810,7 @@ export function TerminalSurface({
             disabled={readOnly || pauseInput}
             onClick={() => {
               session.resumeInput?.()
-              terminalRef.current?.focus()
+              if (terminalRef.current) focusForTyping(terminalRef.current)
             }}
           >
             Resume input

@@ -13,6 +13,13 @@ import {
   type FileSource,
 } from '../src/pages/workbench'
 
+declare global {
+  interface Window {
+    /** The time in milliseconds that each answer of `locateEntry` waits. */
+    locateDelay?: number
+  }
+}
+
 /** A sample file or folder: the whole tree at once, as the engine never sends it. */
 export type SampleEntry =
   | { kind: 'file'; id: string; name: string; status?: GitStatus }
@@ -357,6 +364,20 @@ export function sampleSource(
   }
   return {
     id: 'sample',
+    // The file hyperlink outside the worktrees in the terminal link story,
+    // and a file of the home folder that a test prints. A test can make
+    // each answer wait as long as a request to the engine.
+    locateEntry: async (path) => {
+      if (window.locateDelay)
+        await new Promise((done) => setTimeout(done, window.locateDelay))
+      if (path === '~/notes/plan.md')
+        return { kind: 'loose', token: 'plan', name: 'plan.md' }
+      if (path === '/etc/hosts')
+        return { kind: 'loose', token: 'hosts', name: 'hosts' }
+      if (path === 'C:\\Windows\\win.ini')
+        return { kind: 'loose', token: 'win', name: 'win.ini' }
+      return { kind: 'none' }
+    },
     searchFiles:
       read &&
       (async (paths, query) => ({

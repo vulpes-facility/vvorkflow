@@ -142,7 +142,7 @@ class EngineTests(unittest.TestCase):
             for path in ("apps/desktop/src-tauri/tauri.bundle.json",
                          "crates/vvorkflow-engine/src/lib.rs", "crates/vvorkflow-protocol/src/lib.rs",
                          "crates/vvorkflow-server/vvorkflow-engine@.service", "Cargo.toml",
-                         "Cargo.lock", "rust-toolchain.toml", ".github/actions/engine/action.yml",
+                         "Cargo.lock", "rust-toolchain.toml", "LICENSE", ".github/actions/engine/action.yml",
                          ".github/scripts/engine_packages.py", ".github/scripts/test_engine_packages.py",
                          ".github/scripts/check-engine.sh", ".github/scripts/sign-engine.sh",
                          ".github/workflows/ci.yml", ".github/scripts/ci_plan.py"):
@@ -183,7 +183,7 @@ class AndroidTests(unittest.TestCase):
                      "crates/vvorkflow-engine/src/session.rs",
                      "crates/vvorkflow-protocol/src/lib.rs", "crates/vvorkflow-server/src/lib.rs",
                      "Cargo.toml", "package.json", "pnpm-workspace.yaml",
-                     "pnpm-lock.yaml", "Cargo.lock", "rust-toolchain.toml",
+                     "pnpm-lock.yaml", "Cargo.lock", "rust-toolchain.toml", "LICENSE",
                      ".github/workflows/ci.yml", ".github/actions/android/action.yml",
                      ".github/scripts/ci_plan.py"):
             for mode in ("changed", "native"):

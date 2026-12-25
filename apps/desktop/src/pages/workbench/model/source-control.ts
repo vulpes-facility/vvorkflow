@@ -2,6 +2,7 @@ import { useContext, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { gitSource, GitState, GitAction } from '@/shared/api'
 import { ChangesContext } from './changes'
+import { PanelNoticesContext } from './notices'
 import { errorText } from '@/shared/lib'
 
 export type GitSource = typeof gitSource
@@ -27,6 +28,17 @@ export function canRun(state: GitState, command: GitCommand) {
   }
 }
 
+/** Keep Git failures next to their actions and in this window's history. */
+export function useGitProblem() {
+  const { history } = useContext(PanelNoticesContext)
+  const [problem, setProblem] = useState('')
+  function report(message: string) {
+    if (message) history?.add({ source: 'Git', message })
+    setProblem(message)
+  }
+  return [problem, report] as const
+}
+
 export function useSourceControl(
   source: GitSource,
   tree: string,
@@ -42,7 +54,7 @@ export function useSourceControl(
     },
     retry: false,
   })
-  const [problem, setProblem] = useState('')
+  const [problem, setProblem] = useGitProblem()
   const [busy, setBusy] = useState(false)
   const pending = useRef(false)
   async function run(command: GitCommand) {

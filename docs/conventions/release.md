@@ -3,15 +3,20 @@
 The project releases the desktop app by the procedure of `desktop-release.md` of the `vulpes-conventions` plugin.\
 This file gives the decisions of the owner, which the owner made on 2026-12-09 and 2026-12-10, and the rules that come from them.
 
-| Item                     | Decision                                                                                 |
-| ------------------------ | ---------------------------------------------------------------------------------------- |
-| Target operating systems | macOS on Apple silicon, Windows on x64, and Linux on x64                                 |
-| Distribution             | Only to the owner                                                                        |
-| App identifier           | `io.github.vulpes-facility.vvorkflow`, which MUST NOT change                             |
-| Packaging formats        | `.dmg` for macOS, NSIS for Windows, and `.deb` for Linux                                 |
-| Signing on macOS         | An ad-hoc signature of the whole app, with no certificate and no Apple Developer account |
-| Signing on Windows       | None, because the distribution does not go past the owner                                |
-| Update channel           | GitHub Releases, with the updater of Tauri, which verifies the signature of the update   |
+| Item                     | Decision                                                                                                                        |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
+| Target operating systems | macOS on Apple silicon, Windows on x64, and Linux on x64                                                                        |
+| Distribution             | Only to the owner                                                                                                               |
+| App identifier           | `io.github.vulpes-facility.vvorkflow`, which MUST NOT change                                                                    |
+| Packaging formats        | `.dmg` for macOS, NSIS for Windows, and `.deb` for Linux                                                                        |
+| Signing on macOS         | An ad-hoc signature of the whole app, with no certificate and no Apple Developer account                                        |
+| Signing on Windows       | None, because the distribution does not go past the owner                                                                       |
+| Update channel           | GitHub Releases, with the updater of Tauri, which verifies the signature of the update                                          |
+| License                  | `AGPL-3.0-only` from version 0.19, which the owner decided on 2026-12-25. The releases up to 0.18.0 stay under the MIT License. |
+
+`LICENSE` has the text of the GNU Affero General Public License, version 3, and `README.md` has the copyright line and the notice of the license, which the [third-party notices](#third-party-notices) of each package repeat.\
+The `license` field of each package manifest of the repository is `AGPL-3.0-only`.\
+**About vvorkflow** shows the license and a link to the source of the build ([Menus](../architecture/workbench.md#menus), rule 6).
 
 Follow [Git Flow](git.md) to integrate changes in `develop`.
 Only a push to `main` starts the release workflow.
@@ -21,7 +26,7 @@ Each IDE package MUST include Pager (`vpager`), the workspace mail plugin, in it
 The project MUST release the plugin only with the IDE from `main`.\
 It MUST NOT publish a separate plugin release.\
 Direct installation and the desktop MUST use the plugin in the installed IDE, including after a downgrade.\
-Keep the `vvorkflow-mail` marketplace entry and source folder at the version in v0.15.0 for existing installations.
+The IDE MUST recognize existing `vvorkflow-mail` registrations so users can switch to Pager.
 
 1. release-please makes the version, the tag `v<version>`, `CHANGELOG.md`, and the release, from the Conventional Commits on `main`.\
    It writes the version in `apps/desktop/src-tauri/tauri.conf.json`, which is the version of the app and of its updates.\
@@ -52,7 +57,10 @@ Keep the `vvorkflow-mail` marketplace entry and source folder at the version in 
 
 Each package MUST carry the license texts of the third-party software in it.\
 The build writes these notices from the software that the package ships, and no person edits them.\
-The notices are not in the repository.
+The notices are not in the repository.\
+They start with the copyright line of vvorkflow from the "License" section of `README.md` and a short statement of its license, so each package that carries them also carries the copyright of the project; `LICENSE` stays the text of the license only.\
+The notices of the desktop app and of Android end with the text of `LICENSE`, so each of their packages carries a copy of the license, as sections 4 and 6 of the license ask.
+The packages of the Linux engine put `LICENSE` before the notices ([Linux engine packages](#linux-engine-packages)), so their notices do not repeat it.
 
 1. Each build of the web UI writes the notices of its packages, through `apps/desktop/scripts/notices.ts` in the Vite configuration.\
    These are the packages in the bundle, the packages that the CSS entry imports, and each file of `src/` that has a `*.LICENSE` file next to it, such as the shapes of the file icons.\
@@ -60,6 +68,8 @@ The notices are not in the repository.
 2. `third-party/notices.mjs` adds the notices of the Rust crates of the product for its target, from the pinned cargo-about.\
    These are the normal dependencies for that target.\
    Build scripts, test crates and the crates of this repository (`publish = false`) are not in the notices.\
+   Each crate has the place of its source, which MPL-2.0 asks to tell (sections 3.1 to 3.3): its page on crates.io, or the repository of the root package of a manifest of its own.\
+   The script stops when a lock file has a crate from another source than crates.io, until `third-party/about.hbs` gives the place of its source.\
    For Windows, the notices also include the license of the ConPTY binaries.\
    For Linux, they include the GStreamer plugin that the Tauri CLI puts in the package, with the crates that it includes, from its manifest and lock file in `third-party/gst-plugin-tauri/`.\
    The script stops when the Tauri CLI changes, until that folder holds the plugin of the new CLI.
@@ -132,6 +142,7 @@ Each target has a tar archive, a versioned Debian package and an exact-dependenc
 The archive contains `vvorkflow-server`, `vvorkflow-engine@.service` and `LICENSE`.
 `LICENSE` has the project license, and then the [third-party notices](#third-party-notices) of the engine.
 The versioned package puts the same files in `/usr/lib/vvorkflow/<version>`.
+Each directory and the executable have the mode 0755, and each other file 0644, whatever the umask of the build, and the check of the packages checks these modes.
 Neither package installs a system unit or runs service commands.
 See the [installation instructions](../../README.md#manage-a-headless-engine-on-linux).
 

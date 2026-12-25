@@ -254,3 +254,64 @@ fn the_private_folder_of_the_projects_root_is_no_link() {
         }
     }
 }
+
+/// A file that the user saves outside the worktrees from a save dialog of
+/// the system is new: it is never written over a file that is there, never
+/// in a worktree that the client knows, and only with a name and in a folder
+/// that the engine takes (`docs/architecture/files.md`, "Files outside the
+/// worktrees").
+#[test]
+fn a_new_file_outside_the_worktrees_is_made_only_where_the_rules_allow() {
+    use vvorkflow_protocol::ErrorCode;
+    let place = place();
+    let api = open(&place, &place.root.join("api"));
+    let path = place.outside.join("untitled.txt");
+    let (file, version) = place
+        .engine
+        .create_loose(&text(&path), "one\n", std::slice::from_ref(&api))
+        .unwrap();
+    assert_eq!(file.name, "untitled.txt");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "one\n");
+    assert_eq!(
+        place.engine.read_loose(&file).unwrap().version,
+        version.version
+    );
+    assert!(matches!(
+        locate(&place, &text(&path), std::slice::from_ref(&api), false),
+        Location::Loose(found) if found == file
+    ));
+
+    let again = place
+        .engine
+        .create_loose(&text(&path), "two\n", &[])
+        .unwrap_err();
+    assert_eq!(again.code, ErrorCode::Conflict, "{again:?}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "one\n");
+
+    let inside = place.root.join("api/src/new.rs");
+    let refused = place
+        .engine
+        .create_loose(&text(&inside), "", std::slice::from_ref(&api))
+        .unwrap_err();
+    assert_eq!(refused.code, ErrorCode::InvalidArgument, "{refused:?}");
+    assert!(!inside.exists());
+
+    // The private folder of the projects root is refused also when it is there.
+    std::fs::create_dir_all(place.root.join(".vvorkflow")).unwrap();
+    let mut others = vec![
+        "untitled.txt".to_owned(),
+        text(&place.outside.join("missing").join("a.txt")),
+        text(&place.outside.join(".git")),
+        text(&place.root.join(".vvorkflow").join("a.txt")),
+    ];
+    if cfg!(windows) {
+        others.push(text(&place.outside.join("NUL.txt")));
+        others.push(text(&place.outside.join("a:b.txt")));
+    }
+    for other in others {
+        assert!(
+            place.engine.create_loose(&other, "", &[]).is_err(),
+            "{other}"
+        );
+    }
+}

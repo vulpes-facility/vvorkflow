@@ -71,6 +71,10 @@ const us = keys({
   // The + of the number pad, which each layout has.
   Plus: ['+', 'NumpadAdd', '+'],
   '`': ['`', 'Backquote', '~'],
+  // The printed keys of Shift with the backquote and with -.
+  '~': ['`', 'Backquote', '~'],
+  _: ['-', 'Minus', '_'],
+  '\\': ['\\', 'Backslash', '|'],
   "'": ["'", 'Quote', '"'],
   // The keys that print { and } with Shift.
   '[': ['[', 'BracketLeft', '{'],
@@ -79,6 +83,9 @@ const us = keys({
   Tab: ['Tab', 'Tab', 'Tab'],
   PageUp: ['PageUp', 'PageUp', 'PageUp'],
   PageDown: ['PageDown', 'PageDown', 'PageDown'],
+  Enter: ['Enter', 'Enter', 'Enter'],
+  ArrowLeft: ['ArrowLeft', 'ArrowLeft', 'ArrowLeft'],
+  ArrowRight: ['ArrowRight', 'ArrowRight', 'ArrowRight'],
 })
 
 /** A layout without the keys that it does not print. */
@@ -95,6 +102,7 @@ const layouts: Record<string, Layout> = {
     ...us,
     ...keys({
       '`': ['Dead', 'Backquote', 'Dead'],
+      '~': ['Dead', 'Backquote', 'Dead'],
       "'": ['Dead', 'Quote', 'Dead'],
       '6': ['6', 'Digit6', 'Dead'],
     }),
@@ -109,7 +117,11 @@ const layouts: Record<string, Layout> = {
         z: ['z', 'KeyY'],
         ',': [',', 'Comma', ';'],
         '-': ['-', 'Slash', '_'],
+        _: ['-', 'Slash', '_'],
         '`': ['Dead', 'Backquote', '°'],
+        '~': ['Dead', 'Backquote', '°'],
+        // \ needs AltGr; the key of \ on a US layout prints #.
+        '\\': ['#', 'Backslash', "'"],
       }),
     },
     '=',
@@ -128,8 +140,12 @@ const layouts: Record<string, Layout> = {
       '1': ['&', 'Digit1', '1'],
       '3': ['"', 'Digit3', '3'],
       '7': ['è', 'Digit7', '7'],
-      // - is on the key of 6 of the number row.
+      // - is on the key of 6 of the number row, and _ on the key of 8.
       '-': ['-', 'Digit6', '6'],
+      _: ['_', 'Digit8', '8'],
+      '~': ['²', 'Backquote', '²'],
+      // \ needs AltGr; the key of \ on a US layout prints *.
+      '\\': ['*', 'Backslash', 'µ'],
     }),
   },
   // Not Latin, with an IME: the keys give Hangul jamo.
@@ -199,6 +215,8 @@ const layouts: Record<string, Layout> = {
     ...keys({
       ',': ['б', 'Comma'],
       '`': ['ё', 'Backquote'],
+      '~': ['ё', 'Backquote'],
+      '\\': ['\\', 'Backslash', '/'],
       "'": ['э', 'Quote'],
       '3': ['3', 'Digit3', '№'],
     }),
@@ -237,7 +255,10 @@ function keydown(
   }
 }
 
-/** The keydown of a key of the table, such as `mod+shift+b`, on a layout. */
+/**
+ * The keydown of one press of a key of the table, such as `mod+shift+b`, on
+ * a layout.
+ */
 function pressKey(layout: Layout, key: string, os: Platform) {
   const parts = key.split('+')
   const label = parts.pop() ?? ''
@@ -273,25 +294,30 @@ const windowsAltGraph = (
 
 /**
  * The keys of the table that a layout does not print as the table names
- * them: each has another key of its command (docs/architecture/terminals.md,
- * "Zoom").
+ * them. Zoom has another key (docs/architecture/terminals.md, "Zoom"); each
+ * other command has no default key on the layout, and the user can set one
+ * in Hotkeys (docs/architecture/workbench.md, "Keyboard").
  */
 const unprinted: Record<string, readonly string[]> = {
-  German: ['='],
-  'French AZERTY': ['-'],
+  'English (US, international)': ['~'],
+  German: ['=', '~', '\\'],
+  'French AZERTY': ['-', '_', '~', '\\'],
+  Russian: ['~'],
 }
 
 describe.each(Object.entries(layouts))('the layout %s', (name, layout) => {
   it('runs each command of the window by the key that is printed on it', () => {
     for (const os of platforms)
-      for (const key of tableKeys(os)) {
-        if (unprinted[name]?.includes(key.slice(key.lastIndexOf('+') + 1)))
-          continue
-        const event = pressKey(layout, key, os)
-        expect(chord(event, os), `${os} ${key}`).toBe(
-          windowsAltGraph(event, os) ? undefined : normalize(key, os),
-        )
-      }
+      for (const key of tableKeys(os))
+        key.split(' ').forEach((stroke, index) => {
+          const label = stroke.slice(stroke.lastIndexOf('+') + 1)
+          if (unprinted[name]?.includes(label)) return
+          const event = pressKey(layout, stroke, os)
+          // The second press of a chord needs no modifier.
+          expect(chord(event, os, index > 0), `${os} ${key}`).toBe(
+            windowsAltGraph(event, os) ? undefined : normalize(stroke, os),
+          )
+        })
   })
 
   it('records a digit of the number row as the digit, also when the layout needs Shift for it', () => {
@@ -576,14 +602,20 @@ describe('the zoom keys', () => {
   it('keep Ctrl+Shift+-, Insert of the number pad, and - of AZERTY for the terminal', () => {
     const shifted = { ctrlKey: true, shiftKey: true }
     for (const os of platforms) {
-      // US Ctrl+Shift+- gives _, the US of readline undo.
+      // US Ctrl+Shift+- gives _, the US of readline undo. It is Go forward
+      // of VS Code on macOS and Linux, and no zoom key.
       const underscore = zoom(layouts['English (US)']!['-']!, shifted, os)
-      expect(underscore.command, os).toBeUndefined()
+      expect(underscore.command, os).toBe(
+        os === 'windows' ? undefined : 'go-forward',
+      )
       expect(underscore.target, os).toBe('terminal')
       expect(underscore.control, os).toBe('\x1f')
-      // AZERTY prints - on the key of 6, which stays Ctrl+6, RS (#295).
+      // AZERTY prints - on the key of 6, which stays Ctrl+6: Focus editor
+      // group 6, and RS in the terminal (#295).
       const minus = zoom(azerty['-']!, { ctrlKey: true }, os)
-      expect(minus.command, os).toBeUndefined()
+      expect(minus.command, os).toBe(
+        os === 'macos' ? undefined : 'focus-group-6',
+      )
       expect(minus.target, os).toBe('terminal')
       expect(minus.control, os).toBe('\x1e')
     }
@@ -621,7 +653,7 @@ describe('the keys of an IME composition (Korean)', () => {
   it('run no command of the window', () => {
     for (const os of platforms)
       for (const extra of composing)
-        for (const key of tableKeys(os)) {
+        for (const key of tableKeys(os).flatMap((each) => each.split(' '))) {
           const event = { ...pressKey(korean, key, os), ...extra }
           expect(chord(event, os), `${os} ${key}`).toBeUndefined()
           expect(

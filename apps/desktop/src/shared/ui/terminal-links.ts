@@ -1,4 +1,6 @@
-import type { ILink, Terminal } from '@xterm/xterm'
+import type { ILink, IMarker, Terminal } from '@xterm/xterm'
+import { webUrl } from '../lib/paths/web-address'
+import { focusForTyping } from './terminal-input'
 
 /**
  * The links in the output of a terminal program
@@ -37,7 +39,7 @@ export interface WebLink extends TextSpan {
 // A web address starts with its scheme after a character that cannot be part
 // of a scheme, so `myhttp://` is not one, and runs to a space, an angle
 // bracket, a double quote, a backtick, or a control character.
-const webAddress = /(?<![A-Za-z0-9+.-])https?:\/\/[^\s<>"`\p{Cc}]+/giu
+const webAddress = /(?<![A-Za-z0-9+.-])https?:[^\s<>"`\p{Cc}]+/giu
 // The opening bracket of each closing bracket.
 const opening: Record<string, string> = { ')': '(', ']': '[', '}': '{' }
 
@@ -70,14 +72,15 @@ function webAddressEnd(text: string): number {
   return end
 }
 
-/** The URL of a web address, or nothing for an address without a host. */
-function webUrl(text: string): string | undefined {
-  try {
-    const url = new URL(text)
-    return /^https?:$/.test(url.protocol) && url.hostname ? url.href : undefined
-  } catch {
-    return undefined
+/** Keep even a refused address out of the file links, including its query. */
+function webSpans(text: string): TextSpan[] {
+  const spans: TextSpan[] = []
+  for (const match of text.matchAll(webAddress)) {
+    const start = match.index
+    const link = match[0].slice(0, webAddressEnd(match[0]))
+    spans.push({ text: link, start, end: start + link.length })
   }
+  return spans
 }
 
 /**
@@ -87,11 +90,9 @@ function webUrl(text: string): string | undefined {
  */
 export function findWebLinks(text: string): WebLink[] {
   const links: WebLink[] = []
-  for (const match of text.matchAll(webAddress)) {
-    const start = match.index ?? 0
-    const link = match[0].slice(0, webAddressEnd(match[0]))
-    const url = webUrl(link)
-    if (url) links.push({ text: link, start, end: start + link.length, url })
+  for (const span of webSpans(text)) {
+    const url = webUrl(span.text)
+    if (url) links.push({ ...span, url })
   }
   return links
 }
@@ -128,11 +129,14 @@ const reference = new RegExp(
  * a web address, such as a path in its query, is not a reference.
  */
 export function findFileLinks(text: string): FileLink[] {
-  const web = findWebLinks(text)
+  const web = webSpans(text)
+  let next = 0
   const links: FileLink[] = []
   for (const match of text.matchAll(reference)) {
     const groups = match.groups ?? {}
-    const start = match.index ?? 0
+    const start = match.index
+    // Both lists are in order. Skip each web span at most once.
+    while (next < web.length && web[next].end <= start) next++
     let link = match[0]
     let target: FileTarget | undefined
     if (groups.url) {
@@ -156,7 +160,7 @@ export function findFileLinks(text: string): FileLink[] {
         }
     }
     const end = start + link.length
-    if (target && !web.some((span) => start < span.end && span.start < end))
+    if (target && (next === web.length || end <= web[next].start))
       links.push({ text: link, start, end, target })
   }
   return links
@@ -201,6 +205,18 @@ export function fileUrlTarget(uri: string): FileTarget | undefined {
     ...(place && { line: Number(place[1]) }),
     ...(place?.[2] && { column: Number(place[2]) }),
   }
+}
+
+/**
+ * Consume a refused OSC 8 target before xterm.js gives its label a pointer
+ * and an underline. Only the first semicolon separates parameters from the
+ * URI. An empty URI ends a hyperlink and MUST reach xterm.js.
+ */
+export function blockHyperlink(data: string): boolean {
+  const separator = data.indexOf(';')
+  if (separator === -1) return false
+  const uri = data.slice(separator + 1)
+  return uri !== '' && !webUrl(uri) && !fileUrlTarget(uri)
 }
 
 /**
@@ -396,68 +412,139 @@ export function webLinkAt(
   )?.url
 }
 
-/**
- * The cell of the terminal under a point of the window: its column and its
- * buffer row, both from 1, or none outside the screen of the terminal.
- */
-function cellAt(terminal: Terminal, clientX: number, clientY: number) {
+/** The position in cells from the top left of the visible screen. */
+function screenPoint(terminal: Terminal, clientX: number, clientY: number) {
   const screen = terminal.element?.querySelector('.xterm-screen')
   if (!screen) return
   const box = screen.getBoundingClientRect()
-  const column = Math.floor(((clientX - box.left) / box.width) * terminal.cols)
-  const row = Math.floor(((clientY - box.top) / box.height) * terminal.rows)
+  if (!box.width || !box.height) return
+  const column = (clientX - box.left) / (box.width / terminal.cols)
+  const row = (clientY - box.top) / (box.height / terminal.rows)
   if (column < 0 || column >= terminal.cols || row < 0 || row >= terminal.rows)
     return
-  return { x: column + 1, y: terminal.buffer.active.viewportY + row + 1 }
+  return { screen, column, row }
+}
+
+/** Keep the target next to the hovered cell, on the side with more room. */
+export function hyperlinkPreview(
+  terminal: Terminal,
+  event: MouseEvent,
+  uri: string,
+) {
+  const url = webUrl(uri)
+  if (!url) return
+  const cell = screenPoint(terminal, event.clientX, event.clientY)
+  if (!cell) return
+  // xterm.js gives a point on the boundary to the row above it.
+  const row = Math.max(1, Math.ceil(cell.row))
+  const column = Math.floor(cell.column)
+  const below = row <= terminal.rows / 2
+  const offset = ((below ? row : terminal.rows - row + 1) / terminal.rows) * 100
+  return {
+    screen: cell.screen,
+    url,
+    style: {
+      ...(column < terminal.cols / 2
+        ? { left: `${(column / terminal.cols) * 100}%` }
+        : {
+            right: `${((terminal.cols - column - 1) / terminal.cols) * 100}%`,
+          }),
+      ...(below ? { top: `${offset}%` } : { bottom: `${offset}%` }),
+    },
+  }
 }
 
 /**
  * On a touch screen, give the tapped web address to the opener or focus
  * the terminal for typing. Without an opener, leave touch handling to
- * xterm.js. Use its tap limits to exclude scrolling and long presses.
+ * xterm.js. Keep its long press delay, but use the touch slop of the device.
  */
 export function tapWebLinks(
   terminal: Terminal,
   element: HTMLElement,
+  slop: number,
   opener: () => ((url: string) => void) | undefined,
   signal: AbortSignal,
 ) {
   let tap:
-    { id: number; x: number; y: number; time: number; url?: string } | undefined
+    | {
+        id: number
+        x: number
+        y: number
+        time: number
+        url?: string
+        top?: IMarker
+      }
+    | undefined
   const linkAt = (x: number, y: number) => {
-    const cell = cellAt(terminal, x, y)
-    return cell && webLinkAt(terminal, cell.x, cell.y)
+    const cell = screenPoint(terminal, x, y)
+    if (!cell) return
+    return webLinkAt(
+      terminal,
+      Math.floor(cell.column) + 1,
+      terminal.buffer.active.viewportY + Math.floor(cell.row) + 1,
+    )
   }
   const listen = <K extends keyof HTMLElementEventMap>(
     type: K,
     listener: (event: HTMLElementEventMap[K]) => void,
   ) => element.addEventListener(type, listener, { capture: true, signal })
-  listen('pointerdown', (event) => {
+  const cancel = () => {
+    tap?.top?.dispose()
     tap = undefined
+  }
+  // xterm.js also reports a scroll when a program prints. Let the view
+  // follow the bottom or keep its first row as the scrollback trims.
+  // A scroll away and back before release still cancels the tap.
+  const scroll = terminal.onScroll(() => {
+    if (!tap) return
+    const { viewportY, baseY } = terminal.buffer.active
+    if (viewportY !== (tap.top?.line ?? baseY)) cancel()
+  })
+  signal.addEventListener(
+    'abort',
+    () => {
+      cancel()
+      scroll.dispose()
+    },
+    { once: true },
+  )
+  // Cancel before the terminal starts a new tap. A second finger can land
+  // outside the terminal and lift after the first one.
+  element.ownerDocument.addEventListener('pointerdown', cancel, {
+    capture: true,
+    signal,
+  })
+  listen('pointercancel', cancel)
+  listen('pointerdown', (event) => {
     if (event.pointerType !== 'touch' || !event.isPrimary || !opener()) return
     const url = linkAt(event.clientX, event.clientY)
     // Suppress mouse events that could focus the terminal behind the link sheet.
     if (url) event.preventDefault()
+    const { viewportY, baseY, cursorY } = terminal.buffer.active
     tap = {
       id: event.pointerId,
       x: event.clientX,
       y: event.clientY,
       time: event.timeStamp,
       url,
+      top:
+        viewportY === baseY
+          ? undefined
+          : terminal.registerMarker(viewportY - baseY - cursorY),
     }
   })
+  const moved = (event: PointerEvent) =>
+    tap && Math.hypot(event.clientX - tap.x, event.clientY - tap.y) >= slop
   listen('pointermove', (event) => {
-    if (
-      tap?.id === event.pointerId &&
-      (Math.abs(event.clientX - tap.x) >= 30 ||
-        Math.abs(event.clientY - tap.y) >= 30)
-    )
-      tap = undefined
+    if (tap?.id !== event.pointerId) return
+    if (moved(event) || event.getCoalescedEvents?.().some(moved)) cancel()
   })
-  listen('pointercancel', () => (tap = undefined))
   listen('pointerup', (event) => {
+    // A fast swipe can end without a pointermove.
+    if (moved(event)) cancel()
     const start = tap
-    tap = undefined
+    cancel()
     if (start?.id !== event.pointerId || event.timeStamp - start.time >= 700)
       return
     const open = opener()
@@ -465,7 +552,7 @@ export function tapWebLinks(
     if (start.url) return open(start.url)
     // xterm.js consumes touchstart, so there is no mousedown to focus the
     // input. Android needs the focus in this gesture to open the keyboard.
-    if (!terminal.options.disableStdin) terminal.focus()
+    if (!terminal.options.disableStdin) focusForTyping(terminal)
   })
 }
 
@@ -475,6 +562,16 @@ export function tapWebLinks(
  * output that `actions` accepts, relative to the current folder, which
  * starts at `folder`. A click with the modifier of `activates` opens it.
  * Answers the current folder, for the hyperlinks of the program.
+ *
+ * xterm.js asks the providers again each time the rows of the link under
+ * the pointer render, also when a program such as Claude Code draws the same
+ * text again, and it has no link until the providers answer. A check waits
+ * for the engine, so the links of each terminal, and thus of its engine,
+ * keep the answers of the paths of the last line that xterm.js asked for, by
+ * the current folder and the path: the next question for the same paths
+ * answers at once, and the link stays with its underline and its pointer.
+ * Another line, another folder or a failed check asks the engine again, and
+ * a click always looks for the file again.
  */
 export function linkFiles(
   terminal: Terminal,
@@ -490,19 +587,24 @@ export function linkFiles(
       return reported !== undefined
     }),
   )
+  let answers = new Map<string, CheckedFileLink | undefined>()
+  let asked = 0
   const provider = terminal.registerLinkProvider({
     provideLinks(y, callback) {
       const act = actions()
       if (!act) return callback(undefined)
       const { text, cells } = lineAt(terminal, y)
       const found = findFileLinks(text).filter(onRow(cells, y))
-      if (found.length === 0) return callback(undefined)
+      if (found.length === 0) {
+        // The pointer is on another line: drop the answers, also of a
+        // question that has not ended.
+        answers = new Map()
+        asked++
+        return callback(undefined)
+      }
       const place = current
-      void Promise.all(
-        found.map(({ target }) =>
-          act.check(target, place).catch(() => undefined),
-        ),
-      ).then((checked) => {
+      const keys = found.map(({ target }) => JSON.stringify([place, target]))
+      const answer = (checked: readonly (CheckedFileLink | undefined)[]) => {
         const links = found.flatMap((link, index) => {
           const accepted = checked[index]
           if (!accepted) return []
@@ -517,6 +619,28 @@ export function linkFiles(
           ]
         })
         callback(links.length > 0 ? links : undefined)
+      }
+      if (keys.every((key) => answers.has(key)))
+        return answer(keys.map((key) => answers.get(key)))
+      // Only the answers of the last question stay, also when an earlier
+      // one comes later, and a check that failed is asked again.
+      const question = ++asked
+      void Promise.all(
+        found.map(({ target }, index) =>
+          answers.has(keys[index]!)
+            ? answers.get(keys[index]!)
+            : // null is a check that failed, which the links do not keep.
+              act.check(target, place).catch(() => null),
+        ),
+      ).then((results) => {
+        if (question === asked)
+          answers = new Map(
+            keys.flatMap((key, index) => {
+              const result = results[index]
+              return result === null ? [] : [[key, result] as const]
+            }),
+          )
+        answer(results.map((result) => result ?? undefined))
       })
     },
   })

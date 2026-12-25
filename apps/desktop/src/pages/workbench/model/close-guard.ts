@@ -11,11 +11,18 @@ export interface UnsavedPanel {
    */
   documentKey?: string
   /**
-   * Saves the edits.
+   * Whether no workspace backup keeps the edits, as for a file outside the
+   * worktrees: a switch of the workspace or a close of the window asks
+   * about them also when the backup keeps the others.
+   */
+  unkept?: boolean
+  /**
+   * Saves the edits. `closing` is true for the answer Save of a question
+   * before a close, after which the panel closes.
    *
    * @returns Whether the disk has them, so that the panel can close.
    */
-  save: () => Promise<boolean>
+  save: (closing?: boolean) => Promise<boolean>
 }
 
 /** The question before a close of panels with unsaved edits or terminals. */
@@ -140,8 +147,8 @@ export class CloseGuard {
    * @returns Whether the disk has them: true also for a panel with no
    *   unsaved edits.
    */
-  save(id: string): Promise<boolean> {
-    return this.unsaved.get(id)?.save() ?? Promise.resolve(true)
+  save(id: string, closing = false): Promise<boolean> {
+    return this.unsaved.get(id)?.save(closing) ?? Promise.resolve(true)
   }
 
   /**
@@ -151,7 +158,7 @@ export class CloseGuard {
    */
   private saveForAnswer(id: string): Promise<boolean> {
     return Promise.resolve()
-      .then(() => this.save(id))
+      .then(() => this.save(id, true))
       .catch((error: unknown) => {
         this.failed(error)
         return false
@@ -200,7 +207,8 @@ export class CloseGuard {
       | 'project-removed'
       | 'preview-hidden'
       | 'preview-replaced'
-      | 'entry-moved',
+      | 'entry-moved'
+      | 'untitled-saved',
   ) {
     if (!panel || this.released.has(panel)) return
     const kind = panel.params?.kind
@@ -268,14 +276,21 @@ export class CloseGuard {
   }
 
   /**
-   * Asks about each panel with unsaved edits before the window closes.
+   * Asks about each panel with unsaved edits before the window closes. With
+   * a backup of the workspace, it asks only about the edits that no backup
+   * keeps, and then writes the backup.
    *
    * @returns Whether the window can close: true when no panel has unsaved
    *   edits, or when the user saved them all or dropped them; false when the
    *   user keeps the window, or a save did not go through.
    */
-  confirmAll(): Promise<boolean> {
-    return this.checkpoint?.() ?? this.confirmEdits()
+  async confirmAll(): Promise<boolean> {
+    if (!this.checkpoint) return this.confirmEdits()
+    const unkept = new Set(
+      [...this.unsaved].flatMap(([id, panel]) => (panel.unkept ? [id] : [])),
+    )
+    if (unkept.size > 0 && !(await this.confirmEdits(unkept))) return false
+    return this.checkpoint()
   }
 
   confirmEdits(ids?: ReadonlySet<string>): Promise<boolean> {

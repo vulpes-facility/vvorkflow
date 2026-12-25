@@ -94,6 +94,38 @@ pub fn in_terminal(program: impl AsRef<OsStr>) -> Command {
     command(program)
 }
 
+/// Gives the programs of the terminals of the engine the Ctrl+C of a
+/// terminal of the system. Call it once at the start of the engine.
+///
+/// On Windows, a process in a group of its own, as [`detach`] starts the
+/// engine, ignores Ctrl+C, and each process that it starts inherits that,
+/// also the shell of a terminal: Ctrl+C would not stop a program such as
+/// `ping -t`. The engine takes normal Ctrl+C again, so the processes that it
+/// starts get it. Without a console window, as after [`detach`], the engine
+/// itself ignores the console events Ctrl+C and Ctrl+Break; in a terminal
+/// of the user, Ctrl+C stops it, as it stops each program there.
+pub fn restore_ctrl_c() {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Console::{
+            CTRL_BREAK_EVENT, CTRL_C_EVENT, GetConsoleWindow, SetConsoleCtrlHandler,
+        };
+        unsafe extern "system" fn ignore(event: u32) -> windows_sys::core::BOOL {
+            windows_sys::core::BOOL::from(matches!(event, CTRL_C_EVENT | CTRL_BREAK_EVENT))
+        }
+        // SAFETY: GetConsoleWindow only reads. The handler has the signature
+        // of a console handler, uses no state and stays valid while the
+        // process runs. A null handler changes only the Ctrl+C flag of this
+        // process.
+        unsafe {
+            if GetConsoleWindow().is_null() {
+                SetConsoleCtrlHandler(Some(ignore), 1);
+            }
+            SetConsoleCtrlHandler(None, 0);
+        }
+    }
+}
+
 /// Makes `command` a process that keeps running when its starter, or the
 /// terminal of its starter, stops, such as the engine that the app starts:
 /// a group of its own, and on Windows a console of its own without a window.

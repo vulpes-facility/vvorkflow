@@ -14,8 +14,13 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, before, test } from 'node:test'
-import { activeTitle, screen, typeInTerminal } from './terminal.ts'
-import { Key, Session, until } from './webdriver.ts'
+import {
+  activeTitle,
+  newTerminalByCommand,
+  screen,
+  typeInTerminal,
+} from './terminal.ts'
+import { Session, until } from './webdriver.ts'
 
 /** The program of the installed app of the release before the latest. */
 const installed = process.env.VVORKFLOW_INSTALLED_APP
@@ -110,7 +115,8 @@ test(
         'the test workspace opens',
       )
       // A terminal session keeps the engine of this version after the update.
-      await session.keys([Key.control, Key.shift, 't'])
+      // The installed release can have another key of New terminal.
+      await newTerminalByCommand(session)
       const id = await terminalId(session, 'before')
       const title = await until(
         () => activeTitle(session),

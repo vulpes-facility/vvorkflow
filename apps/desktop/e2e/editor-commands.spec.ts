@@ -66,7 +66,9 @@ test('Replace is in the Edit menu below Find, with its key', async ({
     .getByRole('menubar', { name: 'Menu' })
     .getByRole('menuitem', { name: 'Edit' })
     .click()
-  const items = page.getByRole('menu').getByRole('menuitem')
+  const menu = page.getByRole('menu')
+  await expect(menu.getByRole('menuitem', { name: /^Find\b/ })).toBeVisible()
+  const items = menu.getByRole('menuitem')
   const names = await items.allTextContents()
   const find = names.findIndex((name) => name.startsWith('Find'))
   expect(names[find + 1]).toMatch(/^ReplaceCtrl\+H$/)
@@ -127,6 +129,13 @@ for (const platform of ['windows', 'linux'] as const)
   test(`Ctrl+H and Alt+Z reach the program in a terminal (${platform})`, async ({
     page,
   }) => {
+    // xterm reads the platform on import. On a Mac it leaves Option to
+    // text input, even when the story shows Windows or Linux.
+    await page.addInitScript((platform) => {
+      Object.defineProperty(Navigator.prototype, 'platform', {
+        get: () => (platform === 'windows' ? 'Win32' : 'Linux x86_64'),
+      })
+    }, platform)
     await page.goto(workbench('terminal', platform))
     await page
       .locator('.xterm-screen')
@@ -156,14 +165,15 @@ test('Go forward returns to each place that Go back left', async ({ page }) => {
   await line.press('Enter')
   const current = page.locator('.cm-lineNumbers:visible .cm-activeLineGutter')
   await expect(current).toHaveText('10')
-  await editor.press('Control+Alt+b')
+  // The keys of VS Code on macOS: Control+- and Control+Shift+-.
+  await editor.press('Control+Minus')
   await expect(current).toHaveText('1')
-  await editor.press('Control+Alt+f')
+  await editor.press('Control+Shift+Minus')
   await expect(current).toHaveText('10')
   await expect(editor).toBeFocused()
 
   // The palette and the View menu name the pair.
-  await editor.press('Control+Alt+b')
+  await editor.press('Control+Minus')
   await expect(current).toHaveText('1')
   await editor.press('Meta+Shift+p')
   const palette = page.getByRole('combobox', { name: 'Command' })

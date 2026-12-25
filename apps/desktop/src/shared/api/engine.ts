@@ -8,7 +8,7 @@ import { errorText } from '../lib/error-text'
 const types = protocol.shape
 
 /** The protocol version of this client, which `hello` sends to the engine. */
-export const PROTOCOL_VERSION = 19
+export const PROTOCOL_VERSION = 20
 
 /**
  * The params and the value of each method of the engine. The generator types
@@ -117,6 +117,14 @@ export const methods = {
     result: types.resolved_entry,
   },
   'entry.locate': { params: types.locate_entry, result: types.located },
+  'entry.openLoose': { params: types.loose_ref, result: types.done },
+  'entry.closeLoose': { params: types.loose_ref, result: types.done },
+  'file.readLoose': { params: types.loose_ref, result: types.file_text },
+  'file.writeLoose': { params: types.write_loose, result: types.file_version },
+  'file.createLoose': {
+    params: types.create_loose,
+    result: types.loose_created,
+  },
   'worktree.watch': { params: types.worktree_ref, result: types.done },
   'worktree.unwatch': { params: types.worktree_ref, result: types.done },
   'search.files': { params: types.search_files, result: types.file_matches },
@@ -308,6 +316,8 @@ const aboutApp_ = z.object({
   webviewVersion: z.string().nullable(),
   license: z.string(),
   copyright: z.string(),
+  /** The source of the build: the tag of its release or its commit. */
+  source: z.string(),
 })
 /** The app, its build, the system and the web view, for About vvorkflow. */
 export type AppAbout = z.infer<typeof aboutApp_>
@@ -377,13 +387,19 @@ export function listExternalTerminals(): Promise<ExternalTerminal[]> {
 
 /**
  * Opens a folder of the local engine in the terminal app of the settings, or
- * in the default app of the operating system.
+ * in the default app of the operating system. Without a worktree, only the
+ * local engine chooses the projects root.
  *
  * @throws {EngineRequestError} `invalidArgument` for a path that is not a
  *   folder, and `failedPrecondition` when no app is there to open it, or the
  *   app does not start.
  */
-export async function openExternalTerminal(folder: string): Promise<void> {
+export async function openExternalTerminal(
+  worktree?: string,
+  path = '',
+): Promise<void> {
+  const folder =
+    worktree === undefined ? 'projectsRoot' : { entry: { worktree, path } }
   await command('open_external_terminal', { folder }, z.null())
 }
 
@@ -448,9 +464,14 @@ export function listEngines(): Promise<EngineList> {
   return command('list_engines', {}, engineList)
 }
 
-/** Retry an unavailable credential for mail without switching this window. */
+/**
+ * Reads an unavailable credential again, for Pager and for the windows that
+ * use the engine. This window loads again when it uses that engine, which
+ * then connects with the credential.
+ */
 export async function authorizeEngine(id: string): Promise<void> {
-  await command('authorize_engine', { id }, z.null())
+  const reconnected = await command('authorize_engine', { id }, z.boolean())
+  if (reconnected) window.location.reload()
 }
 
 /**
@@ -483,14 +504,6 @@ export async function removeEngine(id: string): Promise<void> {
 /** The unsaved drafts that removing a remote engine deletes. Deletes nothing. */
 export async function engineDrafts(id: string): Promise<number> {
   return command('engine_drafts', { id }, z.number().int().nonnegative())
-}
-
-/**
- * Switch only this workbench. Discard old queries and terminal channels.
- */
-export async function pickEngine(id: string | null): Promise<void> {
-  await command('use_engine', { id }, z.null())
-  window.location.reload()
 }
 
 /**
@@ -553,6 +566,71 @@ export async function locateEntry(
 ): Promise<Location> {
   return (await request('entry.locate', { path, worktrees: [...worktrees] }))
     .located
+}
+
+/**
+ * The files outside the open worktrees of the local engine, each by the
+ * token that `entry.locate` gave the window (docs/architecture/files.md,
+ * "Files outside the worktrees"). The engine answers each of them only for
+ * the local app, on the connection that got the token. Since protocol 20.
+ */
+export const looseFiles = {
+  /** The path of the file of a token on this computer, for the question. */
+  async resolve(token: string): Promise<string> {
+    return (await request('entry.resolveLoose', { token })).path
+  },
+  /** Keeps a token for a tab, with no time, until {@link looseFiles.close}. */
+  async open(token: string): Promise<void> {
+    await request('entry.openLoose', { token })
+  },
+  async close(token: string): Promise<void> {
+    await request('entry.closeLoose', { token })
+  },
+  /** Reads the text of the file of a token that a tab keeps. */
+  read(token: string): Promise<FileText> {
+    return request('file.readLoose', { token })
+  },
+  /**
+   * Writes the text of the file of a token that a tab keeps, when the file
+   * has the version `expected`.
+   *
+   * @returns The new version. Throws `conflict` when the file changed since
+   *   that read.
+   */
+  async write(token: string, text: string, expected: string): Promise<string> {
+    return (await request('file.writeLoose', { token, text, expected })).version
+  },
+  /**
+   * Makes a new file with the text at an absolute path outside `worktrees`,
+   * which the user chose in a save dialog of the system, and keeps its token
+   * for a tab, as {@link looseFiles.open} does. Throws `conflict` when a file
+   * is there.
+   */
+  create(
+    path: string,
+    text: string,
+    worktrees: readonly string[],
+  ): Promise<{ token: string; name: string; version: string }> {
+    return request('file.createLoose', {
+      path,
+      text,
+      worktrees: [...worktrees],
+    })
+  },
+  /**
+   * Makes the URL of an image, a video, or a sound of the file of a token,
+   * for one state of the file, as {@link mediaUrl} does for a file of a
+   * worktree. `name` gives only its media type.
+   */
+  async mediaUrl(token: string, name: string): Promise<string> {
+    const { revision } = await request('file.readCopyRange', {
+      source: { kind: 'loose', token },
+      offset: 0,
+      length: 0,
+    })
+    const query = new URLSearchParams({ token, name, revision })
+    return `${await baseOfMedia()}?${query}`
+  },
 }
 
 /**
@@ -852,7 +930,11 @@ const workspaceSection = z.object({
   engine: z.string().nullable(),
   /** Whether this window uses the engine. */
   current: z.boolean(),
+  /** Whether the local engine does not run, which the list never starts. */
+  stopped: z.boolean(),
   error: z.string().nullable(),
+  /** Whether the fix of the error is in Settings > Engine. */
+  settings: z.boolean(),
   workspaces: z
     .object({
       key: z.string(),
@@ -870,6 +952,15 @@ const workspaceSection = z.object({
  * (`docs/architecture/workbench.md`, "Workspaces view").
  */
 export type WorkspaceSection = z.infer<typeof workspaceSection>
+
+/**
+ * The section of the local engine for the shown Workspaces view, when no
+ * window uses it: stopped when it does not run, which this never changes.
+ * `null` when a window uses it, as the list then has its section.
+ */
+export function probeLocalWorkspaces(): Promise<WorkspaceSection | null> {
+  return command('probe_local_workspaces', {}, workspaceSection.nullable())
+}
 
 /** The engines of open windows and, for the view, saved remote engines. */
 export function listWorkspaces(
@@ -891,6 +982,63 @@ export async function switchWorkspace(
   const moved = await command(
     'switch_workspace',
     { engine, key, path },
+    z.boolean(),
+  )
+  if (moved) window.location.reload()
+}
+
+/**
+ * Starts the local engine, which no window uses: this window stays on its
+ * engine (`docs/architecture/workbench.md`, "Workspaces view").
+ */
+export async function startLocalEngine(): Promise<void> {
+  await command('start_local_engine', {}, z.null())
+}
+
+/**
+ * Makes the project `name` in the projects root of the engine `engine`
+ * (`null` for the local one).
+ *
+ * @returns The path of the project, which opens it as a workspace. Throws the
+ *   refusal of the engine, such as a name that it has already.
+ */
+export function createEngineWorkspace(
+  engine: string | null,
+  name: string,
+): Promise<string> {
+  return command('create_engine_workspace', { engine, name }, z.string())
+}
+
+/** The projects in the projects root of the engine `engine`, in 3 seconds. */
+export function listEngineProjects(engine: string | null): Promise<Project[]> {
+  return command('list_engine_projects', { engine }, types.project.array())
+}
+
+/**
+ * Gives the focus to the other window whose workspace is the folder `path`
+ * of the engine `engine`, with no change of this window.
+ *
+ * @returns Whether a window got the focus.
+ */
+export function focusEngineFolder(
+  engine: string | null,
+  path: string,
+): Promise<boolean> {
+  return command('focus_engine_folder', { engine, path }, z.boolean())
+}
+
+/**
+ * Opens the folder `path` of the engine `engine` (`null` for the local one)
+ * as a workspace: the window that owns it gets the focus, or this window
+ * loads again on that engine and opens it. Write the backup before.
+ */
+export async function openEngineFolder(
+  engine: string | null,
+  path: string,
+): Promise<void> {
+  const moved = await command(
+    'open_engine_folder',
+    { engine, path },
     z.boolean(),
   )
   if (moved) window.location.reload()

@@ -1,11 +1,13 @@
 import { describe, expect, test } from 'vitest'
 import {
   firstNotice,
+  NoticeHistory,
   PanelNotices,
   type Notice,
 } from '../src/pages/workbench/model/notices'
 
 const notice = (message: string, level: Notice['level']): Notice => ({
+  source: 'Workspace',
   message,
   level,
 })
@@ -43,5 +45,59 @@ describe('the notices of the panels', () => {
     panels.set('a', [])
     expect(panels.get('a')).toEqual([])
     expect(calls).toBe(2)
+  })
+})
+
+describe('the notices of a window', () => {
+  test('the latest 100 stay in this window, newest first, without the actions', () => {
+    const history = new NoticeHistory()
+    const other = new NoticeHistory()
+    let changes = 0
+    const unsubscribe = history.subscribe(() => changes++)
+    const action = {
+      ...notice('Saved', 'action'),
+      retry: () => {},
+      dismiss: () => {},
+    }
+    history.add(action)
+    const first = history.current(action)
+    expect(first).not.toHaveProperty('retry')
+    expect(first).not.toHaveProperty('dismiss')
+    expect(first.time).toBeGreaterThan(0)
+    unsubscribe()
+    for (let i = 1; i <= 100; i++) history.add(notice(String(i), 'action'))
+    expect(history.read()).toHaveLength(100)
+    expect(history.read()[0]?.message).toBe('100')
+    expect(history.read().at(-1)?.message).toBe('1')
+    expect(history.read()).toBe(history.read())
+    expect(changes).toBe(1)
+    expect(other.read()).toEqual([])
+    // The status bar can still open a persistent notice after it left the list.
+    expect(history.current(action).id).toBeGreaterThan(first.id)
+    expect(history.read()).toHaveLength(100)
+    expect(history.current(action)).toBe(history.read()[0])
+  })
+
+  test('a panel records each new state once, including on a hidden tab', () => {
+    const history = new NoticeHistory()
+    const panels = new PanelNotices(history)
+    const failure = notice('Save refused', 'edits')
+    const info = { ...notice('Changed', 'state'), tone: 'info' as const }
+    panels.set('a', [failure])
+    const persistent = { ...failure }
+    panels.set('a', [persistent, info])
+    panels.set('b', [{ ...failure }])
+    panels.set('b', [])
+    const newest = { ...failure }
+    panels.set('b', [newest])
+    expect(history.current(persistent)).toBe(history.read()[3])
+    expect(history.current(newest)).toBe(history.read()[0])
+    expect(history.read().map(({ message }) => message)).toEqual([
+      'Save refused',
+      'Save refused',
+      'Changed',
+      'Save refused',
+    ])
+    expect(history.read()[2]?.tone).toBe('info')
   })
 })

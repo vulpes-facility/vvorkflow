@@ -30,7 +30,7 @@ pub(crate) async fn read_document(
     let engine = window.state::<super::Workbenches>().router(window.label());
     let mut data = Vec::new();
     loop {
-        let part = super::read_range(engine.clone(), read.clone())
+        let part = super::read_range(engine.clone(), super::media::Read::Range(read.clone()))
             .await
             .map_err(|error| error.message)?;
         if part.size > LIMIT {

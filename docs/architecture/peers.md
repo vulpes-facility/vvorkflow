@@ -44,7 +44,13 @@ The owner decides which workspaces the other devices see, and which projects out
 1. A remote client can name a workspace in `workspace.open`, `workspace.write`, `workspace.saveState`, `workspace.forget` and `ide.watch` only when the workspace is visible: the owner did not hide it, and its key is in the projects root or the owner shared it.\
    `workspace.recent` lists only the visible workspaces.\
    A workspace that the client cannot name, a path out of the reach, a folder that is not open out of the reach and a path that does not exist give one answer (`permissionDenied`).\
-   The engine decides that answer from the text of the path before it looks up an entry or a link: a hidden key matches in any letter case and with or without the `\\?\` prefix of Windows, and the engine looks up a path only when its text is in the projects root, out of its private folder, or in a shared project, or when it is the key of a shared workspace.\
+   The engine decides that answer from the text of the path before it looks up an entry or a link.\
+   A hidden key matches in any letter case.
+   On Windows, a drive or a share with a [plain form](../conventions/engineering.md#normalize-paths-at-each-boundary) matches with or without the verbatim prefix.
+   For example, `\\?\UNC\server\share\secret` and `\\server\share\secret` hide the same workspace.\
+   The engine looks up a path only when its text is in the projects root, out of its private folder, or in a shared project, or when it is the key of a shared workspace.
+   The check of a folder uses only the part of the path up to that folder.
+   Thus a name after the folder that needs the verbatim form cannot change the check.\
    The same holds for the file of a `workspace.write` and for each project that a workspace file lists: a project whose text is out of the reach is left out of the remote list with no lookup, also when a link would lead into the reach, and the list then has no version.\
    `notFound` comes only for a path in the reach.
 2. The owner shares a workspace on the computer of the engine.\
@@ -168,10 +174,15 @@ The update preserves the device identity, permissions and routes.
    So the app core MUST NOT hold the list of engines or the credentials in memory while it reads, writes or deletes a credential, and the list of the manager MUST NOT be read on the UI thread.\
    At start, the app core reads the credential of the first window on a thread of its own and opens that window after the read, so the thread that starts the app and runs its windows never waits for the store.\
    If a read fails, Settings shows **Retry access** for that connection.\
-   A retry for mail MUST keep the current workspace on its engine.
-4. The workbench shows one engine at a time.\
-   Pairing a device MUST keep the current workbench active.\
-   When the user confirms a switch, the app saves the workspace, checks the selected engine and reloads only that window.
+   A retry for an engine that this window does not use MUST keep the window on its engine.\
+   A retry for the engine of this window writes its backup, reads the credential, and connects the window to that engine again, which loads it again.\
+   A window that has no connection to its engine MUST keep **Retry access** until it connects, also when the connection fails after the read or another window reads the credential.
+4. The workbench shows one engine at a time, and the manager has no action that moves a window to another engine.\
+   A window moves to another engine only when it opens a workspace or a folder of that engine ([Workspaces view](workbench.md#workspaces-view), rules 3 and 10), and the first window of a later start opens on that engine ([Workspace](workspaces.md#workspace), rule 7).\
+   The engine in use shows **In use**.\
+   **Remove** of an engine and **Forget** of a device refuse while a window uses that engine, and tell the user to close those windows or open a workspace on another engine in them first.\
+   A removed or forgotten engine is no longer the engine of the first window of a later start, and neither is a remote engine when the user turns off remote connections.\
+   Pairing a device MUST keep the current workbench active.
 5. The app does not start, stop, or replace a remote engine.\
    When the protocol version of a remote engine differs, the app shows the error, and the user updates the engine on that machine.
 6. The manager reads the local engine version and outgoing mail connections from the private local access endpoint when it opens or the user requests a refresh.\
@@ -182,7 +193,7 @@ The update preserves the device identity, permissions and routes.
 
 Status: done (M6): the remote engine in `crates/vvorkflow-server/src/remote.rs`, the remote client in `crates/vvorkflow-server/src/client.rs`, the engines and their tokens in `apps/desktop/src-tauri/src/engines.rs`, and the connection manager, which the engine in the status bar opens, in `apps/desktop/src/pages/workbench/ui/engines/`.\
 CI checks the credential store of macOS, Windows, and Linux with gnome-keyring (`apps/desktop/src-tauri/src/engines.rs`), and a remote engine through a real SSH tunnel to the `sshd` of a Linux runner (`crates/vvorkflow-server/tests/ssh_tunnel.rs`).\
-The `app` and `app-windows` jobs of CI check the connection manager in the real app on Linux and Windows: they add a remote engine with its token, pick it, and open its project and a terminal in the same window.
+The `app` and `app-windows` jobs of CI check the connection manager in the real app on Linux and Windows: they add a remote engine with its token, open a folder of its projects root from the Workspaces view, which moves the window, and after a new start open its file and a terminal in the same window.
 
 ### Direct remote access (M31)
 
@@ -274,6 +285,24 @@ An older grant without a return address continues to work in its original direct
 Update both engines before a new two-way pairing.\
 An [Android client](android.md#connection) has no listener or return route.\
 The PC grants read access and can allow file changes or terminal access.
+
+#### Pairing permissions
+
+The desktop and the local CLI use the same [presets](../../crates/vvorkflow-protocol/pairing-presets.json).\
+**Full** selects `mail`, `files.read`, `files.write`, `terminal` and `admin`.\
+**Work** selects all of these except `admin`.\
+**Read only** selects `files.read` and `mail`.\
+**Pager only** selects `mail`.
+
+For a workspace client, only **Work** and **Read only** are available and both omit `mail`.\
+The PC chooses the permissions. The phone only confirms or rejects the code.
+
+A preset MUST replace only the current selection in the form.\
+The user can change each checkbox before **Codes match** or **Save permissions**.\
+On `pair allow` and `pair connect`, `--grant` MUST replace `--preset` in either order, even for `--grant none`.\
+The CLI MUST show the selected permissions before it asks the user to confirm the code.\
+Without either option, it asks for a list after confirmation.\
+The pairing exchange MUST use the final permission list and keep the same code check and client restrictions.
 
 #### How the engine checks permissions
 

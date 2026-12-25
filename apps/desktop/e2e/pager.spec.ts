@@ -69,8 +69,13 @@ test('a launched agent names its launcher, and the ledger of the launcher keeps 
   const before = await layout(page)
   await launch.press('Enter')
   const popover = page.getByRole('dialog', { name: 'Launch' })
-  await expect(popover).toContainText('/Users/dev/code/vvorkflow')
+  // The folder of an engine on Windows shows in its plain form.
+  await expect(popover).toContainText('C:\\Users\\dev\\code\\vvorkflow')
+  await expect(popover).not.toContainText('\\?\\')
   await expect(popover).toContainText('cf4bac21-f537-4fe1-a85d-82427ad771ab')
+  await expect(
+    popover.getByRole('textbox', { name: 'First prompt' }),
+  ).toHaveCount(0)
   expect(await layout(page)).toEqual(before)
   await expect(
     (await audit(page).include('[data-region="side-bar"]').analyze())
@@ -80,6 +85,59 @@ test('a launched agent names its launcher, and the ledger of the launcher keeps 
   await expect(popover).toBeHidden()
   await expect(launch).toBeFocused()
 })
+
+for (const narrow of [false, true]) {
+  test(
+    'the launch details keep a selectable first prompt ' +
+      (narrow ? 'at 320 pixels' : 'with line breaks'),
+    async ({ page }) => {
+      if (narrow) await page.setViewportSize({ width: 320, height: 640 })
+      const id = narrow ? 'pager-launch-reflow-320' : 'pager-launch'
+      await page.goto(
+        '/iframe.html?id=screens-workbench--' +
+          id +
+          '&viewMode=story&globals=a11y.manual:!true',
+      )
+      await page.getByRole('tab', { name: 'Pager' }).click()
+      await agent(page, /Ended/).click()
+      const launch = records(page).getByRole('button', {
+        name: /launched claude,/,
+      })
+      await launch.focus()
+      const before = await layout(page)
+      await launch.press('Enter')
+      const detail = page.getByRole('dialog', { name: 'Launch' })
+      const prompt = detail.getByRole('textbox', { name: 'First prompt' })
+      const text = narrow
+        ? 'Review this identifier.\n'.padEnd(4096, 'a')
+        : 'Read the test report.\nList the failures.'
+      await expect(prompt).toHaveValue(text)
+      await expect(prompt).not.toBeEditable()
+      await prompt.selectText()
+      expect(
+        await prompt.evaluate((el: HTMLTextAreaElement) =>
+          el.value.slice(el.selectionStart, el.selectionEnd),
+        ),
+      ).toBe(text)
+      expect(
+        await prompt.evaluate((el) => el.scrollWidth <= el.clientWidth),
+      ).toBe(true)
+      expect(
+        await prompt.evaluate((el) => el.scrollHeight > el.clientHeight),
+      ).toBe(narrow)
+      if (narrow) {
+        await prompt.press('PageDown')
+        await expect
+          .poll(() => prompt.evaluate((el) => el.scrollTop))
+          .toBeGreaterThan(0)
+      }
+      expect(await layout(page)).toEqual(before)
+      await prompt.press('Escape')
+      await expect(detail).toBeHidden()
+      await expect(launch).toBeFocused()
+    },
+  )
+}
 
 test('an agent shows its ledger, older pages on request, and each delivery in a modal', async ({
   page,
@@ -334,11 +392,12 @@ for (const { name, platform, click, keys, opened, close } of [
     close: escape,
   },
   {
-    name: 'a dialog',
+    name: 'a new text file',
     platform: 'macos',
     keys: ['Meta+N'],
-    opened: (page: Page) => page.getByRole('dialog', { name: 'New project' }),
-    close: escape,
+    opened: (page: Page) =>
+      page.getByRole('textbox', { name: 'Untitled-1', exact: true }),
+    close: undefined,
   },
   {
     name: 'a menu',

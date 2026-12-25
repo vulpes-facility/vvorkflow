@@ -1,0 +1,20 @@
+{
+  "full": {
+    "label": "Full",
+    "peer": ["mail", "files.read", "files.write", "terminal", "admin"]
+  },
+  "work": {
+    "label": "Work",
+    "peer": ["mail", "files.read", "files.write", "terminal"],
+    "client": ["files.read", "files.write", "terminal"]
+  },
+  "read": {
+    "label": "Read only",
+    "peer": ["mail", "files.read"],
+    "client": ["files.read"]
+  },
+  "pager": {
+    "label": "Pager only",
+    "peer": ["mail"]
+  }
+}

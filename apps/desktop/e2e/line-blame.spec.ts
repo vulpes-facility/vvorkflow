@@ -252,7 +252,7 @@ for (const when of ['before', 'after'] as const) {
   })
 }
 
-test('the note opens the line history with a click and with a key, outside the Tab order', async ({
+test('the note opens the line history with a click and from the palette, outside the Tab order', async ({
   page,
 }) => {
   const editor = await open(page)
@@ -261,14 +261,18 @@ test('the note opens the line history with a click and with a key, outside the T
   expect(
     await note.evaluate((element) => (element as HTMLElement).tabIndex),
   ).toBe(-1)
-  await expect(note).toHaveAttribute('title', /Show the line history: ⇧⌘B/)
+  // The command has no default key, as Ctrl+Shift+B runs a build in VS Code.
+  await expect(note).toHaveAttribute('title', /\nShow the line history$/)
   await note.click()
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByText('Line history')).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(dialog).not.toBeVisible()
   await editor.focus()
-  await editor.press('Meta+Shift+b')
+  await editor.press('Meta+Shift+p')
+  const command = page.getByRole('combobox', { name: 'Command' })
+  await command.fill('line history')
+  await command.press('Enter')
   await expect(dialog.getByText('Line history')).toBeVisible()
 })
 
@@ -293,26 +297,21 @@ const altGraph = (page: Page, shift: boolean) =>
   }, shift)
 
 for (const platform of ['windows', 'linux'] as const) {
-  test(`on ${platform}, Ctrl+Shift+B opens the line history, and AltGr+B stays text`, async ({
+  test(`on ${platform}, AltGr+B stays text, and Ctrl+Shift+B opens no line history`, async ({
     page,
   }) => {
     const editor = await open(page, `&args=platform:${platform}`)
     await answer(page)
     const note = page.locator('.cm-line-blame')
-    await expect(note).toHaveAttribute(
-      'title',
-      /Show the line history: Ctrl\+Shift\+B/,
-    )
-    // AltGr comes as Ctrl+Alt on Windows. It makes a character, so neither
-    // Go back (Ctrl+Alt+B) nor the editor takes it.
+    await expect(note).toHaveAttribute('title', /\nShow the line history$/)
+    // AltGr comes as Ctrl+Alt on Windows. It makes a character, so no
+    // command and not the editor takes it.
     for (const shift of [false, true])
       expect(await altGraph(page, shift)).toEqual({
         altGraph: true,
         taken: false,
       })
     await editor.press('Control+Shift+b')
-    await expect(
-      page.getByRole('dialog').getByText('Line history'),
-    ).toBeVisible()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
   })
 }

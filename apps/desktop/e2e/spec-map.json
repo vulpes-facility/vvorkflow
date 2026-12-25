@@ -37,6 +37,7 @@
     "src/pages/workbench/ui/side-bar/**",
     "src/pages/workbench/ui/status-bar/**",
     "src/pages/workbench/ui/workbench-page.tsx",
+    "src/pages/workbench/model/chords.ts",
     "src/pages/workbench/model/command-input.ts",
     "src/pages/workbench/model/display-path.ts",
     "src/pages/workbench/model/layout.ts",
@@ -90,6 +91,7 @@
       "sources": [
         "src/shared/ui/hangul-composition.ts",
         "src/shared/ui/terminal-*",
+        "src/shared/text-size/**",
         "src/shared/api/session-list.ts",
         "src/shared/api/sessions.ts",
         "src/shared/api/stream.ts",
@@ -106,9 +108,11 @@
     {
       "sources": [
         "src/pages/workbench/ui/terminal/**",
+        "src/pages/workbench/ui/file/outside-file-dialog.tsx",
         "src/pages/workbench/model/terminal-*.ts",
         "src/pages/workbench/api/engine-terminals.ts",
-        "src/pages/workbench/api/external-terminals.ts"
+        "src/pages/workbench/api/external-terminals.ts",
+        "fixtures/loose-files.ts"
       ],
       "specs": [
         "e2e/terminal*.spec.ts",
@@ -130,6 +134,7 @@
       "specs": [
         "e2e/edit-menu.spec.ts",
         "e2e/editor-commands.spec.ts",
+        "e2e/keyboard-shortcuts.spec.ts",
         "e2e/terminal-clear.spec.ts",
         "e2e/menu-bar.spec.ts",
         "e2e/terminal-find.spec.ts",
@@ -191,8 +196,17 @@
         "e2e/editor-groups.spec.ts",
         "e2e/editor-lifecycle.spec.ts",
         "e2e/preview-tabs.spec.ts",
+        "e2e/untitled.spec.ts",
         "e2e/workbench.spec.ts"
       ]
+    },
+    {
+      "sources": [
+        "src/pages/workbench/model/untitled.ts",
+        "src/pages/workbench/ui/editor-area/use-untitled-saves.tsx",
+        "src/pages/workbench/api/save-dialog.ts"
+      ],
+      "specs": ["e2e/untitled.spec.ts"]
     },
     {
       "sources": [
@@ -206,7 +220,8 @@
         "e2e/editor*.spec.ts",
         "e2e/markdown-preview.spec.ts",
         "e2e/media-viewer.spec.ts",
-        "e2e/preview-tabs.spec.ts"
+        "e2e/preview-tabs.spec.ts",
+        "e2e/untitled.spec.ts"
       ]
     },
     {
@@ -355,8 +370,21 @@
       "specs": [
         "e2e/command-palette.spec.ts",
         "e2e/edit-menu.spec.ts",
+        "e2e/keyboard-shortcuts.spec.ts",
         "e2e/terminal-find.spec.ts",
         "e2e/zoom.spec.ts"
+      ]
+    },
+    {
+      "sources": [
+        "src/pages/workbench/ui/keyboard-shortcuts/**",
+        "src/pages/workbench/model/shortcut-groups.ts",
+        "src/pages/workbench/model/pointer-gestures.ts"
+      ],
+      "specs": [
+        "e2e/chords.spec.ts",
+        "e2e/keyboard-shortcuts.spec.ts",
+        "e2e/terminal-links.spec.ts"
       ]
     },
     {
@@ -400,6 +428,7 @@
         "e2e/new-project.spec.ts",
         "e2e/preview-tabs.spec.ts",
         "e2e/tab-move.spec.ts",
+        "e2e/untitled.spec.ts",
         "e2e/workbench.spec.ts"
       ]
     },

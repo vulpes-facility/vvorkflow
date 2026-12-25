@@ -84,4 +84,4 @@ The desktop app has its design tokens, its window shell, the Welcome tab, the te
 - `.github/workflows/release.yml` - release-please, and the packages of each system that go to its release.
 - `.github/actions/android/action.yml` - The JDK, Android SDK packages, NDK and Rust targets of the Android CI job and the Android release job.
 - `release-please-config.json` - The release-please settings: one version for the repository, with the tag `v<version>`, written in the configuration of Tauri.
-- `LICENSE` - The MIT License of the repository.
+- `LICENSE` - The GNU Affero General Public License, version 3, of the repository from version 0.19, with the copyright line and the notice in `README.md`.

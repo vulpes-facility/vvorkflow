@@ -18,6 +18,8 @@ pub use paths::RealPath;
 pub mod process;
 mod profiles;
 pub use profiles::agents as agent_programs;
+#[cfg(windows)]
+pub use profiles::program_file;
 mod quick_open;
 mod search;
 mod search_trace;
@@ -125,11 +127,11 @@ pub fn projects_root(
         Ok(folder) if folder.is_dir() && folder.to_str().is_some() => Ok(folder),
         Ok(folder) if folder.is_dir() => Err(refused(format!(
             "The path of the projects root is not UTF-8: {}.",
-            folder.display()
+            paths::external(&folder).display()
         ))),
         _ => Err(refused(format!(
             "The projects root {} is not a folder.",
-            path.display()
+            paths::external(&path).display()
         ))),
     }
 }
@@ -159,12 +161,18 @@ fn is_private_folder(relative: &Path) -> bool {
 
 /// Whether `path` is `base` or in it, with each name in any letter case.
 fn starts_with_any_case(path: &Path, base: &Path) -> bool {
+    strip_prefix_any_case(path, base).is_some()
+}
+
+/// The part of `path` after `base`, with each name in any letter case.
+fn strip_prefix_any_case<'a>(path: &'a Path, base: &Path) -> Option<&'a Path> {
     let mut parts = path.components();
-    base.components().all(|part| {
+    let matches = base.components().all(|part| {
         parts
             .next()
             .is_some_and(|other| other.as_os_str().eq_ignore_ascii_case(part.as_os_str()))
-    })
+    });
+    matches.then_some(parts.as_path())
 }
 
 impl Root {
@@ -360,6 +368,18 @@ impl Engine {
                 return Err(error(
                     ErrorCode::PermissionDenied,
                     "Only the local app can ask for a system path.".to_owned(),
+                ));
+            }
+            // A tab of a file outside the worktrees is only of the local app
+            // (`docs/architecture/files.md`, "Files outside the worktrees").
+            Request::OpenLoose(_)
+            | Request::CloseLoose(_)
+            | Request::ReadLoose(_)
+            | Request::WriteLoose(_)
+            | Request::CreateLoose(_) => {
+                return Err(error(
+                    ErrorCode::PermissionDenied,
+                    "Only the local app can open a file outside the open folders.".to_owned(),
                 ));
             }
             Request::OpenFolder(open) => {
@@ -741,6 +761,11 @@ impl Engine {
             // The connection keeps the tokens of the loose files.
             | Request::LocateEntry(_)
             | Request::ResolveLoose(_)
+            | Request::OpenLoose(_)
+            | Request::CloseLoose(_)
+            | Request::ReadLoose(_)
+            | Request::WriteLoose(_)
+            | Request::CreateLoose(_)
             | Request::ReadCopyRange(_) => {
                 return Err(error(
                     ErrorCode::FailedPrecondition,
@@ -766,7 +791,10 @@ impl Engine {
                 if !same_folder(&root.dir, root.path.as_path()) {
                     return Err(error(
                         ErrorCode::PermissionDenied,
-                        format!("{} is no longer the open folder.", root.path.as_str()),
+                        format!(
+                            "{} is no longer the open folder.",
+                            root.path.for_external().display()
+                        ),
                     ));
                 }
                 root.path.as_path().to_path_buf()
@@ -777,7 +805,7 @@ impl Engine {
                         ErrorCode::PermissionDenied,
                         format!(
                             "{} is no longer the projects root.",
-                            self.projects.path.display()
+                            paths::external(&self.projects.path).display()
                         ),
                     ));
                 }
@@ -900,7 +928,10 @@ impl Engine {
         if !same_folder(&root.dir, root.path.as_path()) {
             return Err(error(
                 ErrorCode::FailedPrecondition,
-                format!("{} is no longer the projects root.", root.path.display()),
+                format!(
+                    "{} is no longer the projects root.",
+                    paths::external(&root.path).display()
+                ),
             ));
         }
         // A remote request that a contraction came after makes nothing.
@@ -955,7 +986,7 @@ impl Engine {
         if !folder.as_path().is_dir() {
             return Err(error(
                 ErrorCode::NotFound,
-                format!("{} is not a folder.", request.path),
+                format!("{} is not a folder.", paths::shown(&request.path)),
             ));
         }
         files::refuse_git_name(folder.as_path(), &request.path)?;
@@ -1187,7 +1218,10 @@ impl Engine {
         if !same_folder(&root.dir, root.path.as_path()) {
             return Err(error(
                 ErrorCode::PermissionDenied,
-                format!("{} is no longer the open folder.", root.path.as_str()),
+                format!(
+                    "{} is no longer the open folder.",
+                    root.path.for_external().display()
+                ),
             ));
         }
         let path = path.into_os_string().into_string().map_err(|_| {
@@ -1218,7 +1252,10 @@ impl Engine {
         if !same_folder(&root.dir, root.path.as_path()) {
             return Err(error(
                 ErrorCode::PermissionDenied,
-                format!("{} is no longer the open folder.", root.path.as_str()),
+                format!(
+                    "{} is no longer the open folder.",
+                    root.path.for_external().display()
+                ),
             ));
         }
         let mut changed = git::status(git_dir, root.path.as_path())?;
@@ -1348,7 +1385,10 @@ impl Engine {
         if !same_folder(&root.dir, root.path.as_path()) {
             return Err(error(
                 ErrorCode::PermissionDenied,
-                format!("{} is no longer the open folder.", root.path.as_str()),
+                format!(
+                    "{} is no longer the open folder.",
+                    root.path.for_external().display()
+                ),
             ));
         }
         // The watch leaves out the ignored files, so only a list without
@@ -1567,13 +1607,19 @@ impl Engine {
         let Some(git_dir) = &root.git_dir else {
             return Err(error(
                 ErrorCode::NotFound,
-                format!("{} is not in a git repository.", root.path.as_str()),
+                format!(
+                    "{} is not in a git repository.",
+                    root.path.for_external().display()
+                ),
             ));
         };
         if !same_folder(&root.dir, root.path.as_path()) {
             return Err(error(
                 ErrorCode::PermissionDenied,
-                format!("{} is no longer the open folder.", root.path.as_str()),
+                format!(
+                    "{} is no longer the open folder.",
+                    root.path.for_external().display()
+                ),
             ));
         }
         let bytes = git::show(git_dir, root.path.as_path(), revision, shown, TEXT_LIMIT)?;
@@ -1839,7 +1885,7 @@ impl Engine {
             .ok_or_else(|| {
                 error(
                     ErrorCode::PermissionDenied,
-                    format!("{path} is not an open folder."),
+                    format!("{} is not an open folder.", paths::shown(path)),
                 )
             })
     }
@@ -1864,6 +1910,7 @@ pub fn session_info(info: session::Info) -> SessionInfo {
                 profile: origin.profile,
                 model: origin.model,
                 effort: origin.effort,
+                prompt_bytes: origin.prompt_bytes,
                 depth: session::LaunchOrigin::DEPTH,
                 launched_ms: origin.launched_ms,
             }),
@@ -1892,7 +1939,7 @@ pub(crate) fn same_folder(dir: &Dir, path: &Path) -> bool {
 fn not_shared(name: &str) -> EngineError {
     error(
         ErrorCode::PermissionDenied,
-        format!("{name} is not shared with other devices."),
+        format!("{} is not shared with other devices.", paths::shown(name)),
     )
 }
 
@@ -1924,14 +1971,6 @@ fn plain_relative(relative: &str) -> Result<&Path, EngineError> {
     }
 }
 
-/// The names that Windows keeps for devices, with each extension. The digits
-/// of a port are also the superscript digits one to three.
-pub(crate) const DEVICE_NAMES: [&str; 28] = [
-    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
-    "COM9", "COM¹", "COM²", "COM³", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8",
-    "LPT9", "LPT¹", "LPT²", "LPT³",
-];
-
 /// The name of a new project: one name that Linux, macOS, and Windows accept
 /// as a file name, so that a project has the same name on each machine. It
 /// does not start with a dot, because such a folder is not a project.
@@ -1961,7 +2000,7 @@ fn project_name(name: &str) -> Result<&str, EngineError> {
     if name.chars().any(char::is_control) {
         return refused("A project name cannot contain a control character.");
     }
-    if files::is_device_name(name) {
+    if vvorkflow_protocol::windows_names::is_device_name(name) {
         return Err(error(
             ErrorCode::InvalidArgument,
             format!("{name} is the name of a device on Windows."),
@@ -1992,7 +2031,7 @@ pub(crate) fn resolved(path: &Path, name: &str) -> Result<RealPath, EngineError>
         if failed.kind() == std::io::ErrorKind::InvalidData {
             error(
                 ErrorCode::InvalidArgument,
-                format!("{name} is not a valid UTF-8 path."),
+                format!("{} is not a valid UTF-8 path.", paths::shown(name)),
             )
         } else {
             io_error(failed, name)
@@ -2001,6 +2040,7 @@ pub(crate) fn resolved(path: &Path, name: &str) -> Result<RealPath, EngineError>
 }
 
 pub(crate) fn io_error(error: std::io::Error, path: &str) -> EngineError {
+    let path = paths::shown(path);
     match error.kind() {
         std::io::ErrorKind::NotFound => {
             self::error(ErrorCode::NotFound, format!("{path} does not exist."))

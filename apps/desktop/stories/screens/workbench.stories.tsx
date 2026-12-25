@@ -70,6 +70,7 @@ import {
   SampleWorkbench,
   type SampleWorkbenchProps,
 } from '../../fixtures/sample-workbench'
+import { sampleLooseFiles } from '../../fixtures/loose-files'
 import {
   endTerminal,
   longTabs,
@@ -182,6 +183,15 @@ export const WindowsDark: Story = {
 /** Linux has no native decorations: the title bar holds round GNOME buttons. */
 export const LinuxDark: Story = { args: { platform: 'linux', windowControls } }
 
+/** The reference uses the window's keycaps and the gestures of terminal links. */
+export const KeyboardShortcuts: Story = { ...WindowsDark }
+export const KeyboardShortcutsLight: Story = { ...MacosLight }
+export const KeyboardShortcutsGestures: Story = { ...MacosDark }
+export const KeyboardShortcutsReflow320: Story = {
+  ...LinuxDark,
+  globals: { colorScheme: 'light' },
+}
+
 /** About vvorkflow, which the Help menu and the palette open on Windows. */
 export const About: Story = {
   args: {
@@ -189,8 +199,8 @@ export const About: Story = {
     windowControls,
     about: sampleAbout,
     notices: sampleNotices,
-    engineVersion: '0.17.0-dev.10+123abcd',
-    engineProtocol: 15,
+    engineVersion: '0.19.0-dev.10+123abcd',
+    engineProtocol: 19,
   },
 }
 export const AboutLight: Story = {
@@ -531,7 +541,7 @@ export const Files: Story = {
       window.sampleFiles = created
       return created
     })
-    const [settings] = useState(() => sampleSettings())
+    const [settings] = useState(() => args.settings ?? sampleSettings())
     return (
       <SampleWorkbench
         {...args}
@@ -717,6 +727,25 @@ export const Agents: Story = {
       },
       { command: 'agy', path: null },
     ],
+  },
+}
+
+/** Old settings keep the arguments of Codex in words, for `cmd.exe`. */
+export const AgentsOldWords: Story = {
+  ...Agents,
+  args: {
+    ...Agents.args,
+    platform: 'windows',
+    defaultTerminalProfile: 'cmd',
+    settings: sampleSettings({
+      colorTheme: 'system',
+      terminalScreenReader: false,
+      terminalProfile: null,
+      externalTerminal: null,
+      agentCommands: {
+        'local:codex': { program: '', args: ['--display', '50%'] },
+      },
+    }),
   },
 }
 export const AgentsLight: Story = {
@@ -985,6 +1014,21 @@ export const PagerLight: Story = {
 export const PagerRoom: Story = { ...Pager }
 /** The screen test opens a message. */
 export const PagerMessage: Story = { ...PagerLight }
+/** A launch with a first prompt, which older entries do not have. */
+export const PagerLaunch: Story = {
+  ...Pager,
+  args: {
+    ...Pager.args,
+    mail: sampleMail('Read the test report.\nList the failures.'),
+  },
+}
+export const PagerLaunchReflow320: Story = {
+  ...PagerLight,
+  args: {
+    ...Pager.args,
+    mail: sampleMail('Review this identifier.\n'.padEnd(4096, 'a')),
+  },
+}
 /** The screen test opens the details of a room at 320 by 640 CSS pixels. */
 export const PagerReflow320: Story = { ...Pager }
 /** The Pager before the engine answers the first snapshot. */
@@ -1163,6 +1207,7 @@ export const TerminalLinks: Story = {
   render: function Render(args) {
     const windows = args.platform === 'windows'
     const [files] = useState(() => sampleFiles())
+    const [loose] = useState(() => sampleLooseFiles())
     const [terminal] = useState(() => linkTerminal(windows))
     const absolute = useMemo(
       () =>
@@ -1183,6 +1228,7 @@ export const TerminalLinks: Story = {
         repositories={absolute}
         terminals={[terminal]}
         files={files}
+        looseFiles={loose}
         changes={files.changes}
       />
     )
@@ -1192,6 +1238,19 @@ export const TerminalLinks: Story = {
 export const TerminalLinkMenu: Story = {
   ...TerminalLinks,
   args: { ...TerminalLinks.args, platform: 'linux', windowControls },
+}
+
+/** A program gives a web hyperlink the address of another host as its label. */
+export const TerminalLinkTarget: Story = { ...TerminalLinkMenu }
+
+/**
+ * The question before a file outside the open folders opens in a tab, which
+ * the screen capture opens with Ctrl+click on the link of `/etc/hosts`.
+ */
+export const TerminalOutsideFile: Story = { ...TerminalLinkMenu }
+export const TerminalOutsideFileLight: Story = {
+  ...TerminalLinkMenu,
+  globals: { colorScheme: 'light' },
 }
 
 /**
@@ -1356,6 +1415,52 @@ export const WorkspaceSwitchReflow320: Story = {
 export const WorkspaceSwitchPalette: Story = {
   beforeEach: WorkspaceSwitch.beforeEach,
   render: WorkspaceSwitch.render,
+}
+
+/** The list of the Workspaces stories of a window on Build box. */
+const remoteSwitch = workspaceListStore(true)
+
+/**
+ * The Workspaces view of a window on Build box: the local engine does not
+ * run, and shows Start, which starts it with no move of the window.
+ */
+export const WorkspaceSwitchRemote: Story = {
+  beforeEach: () => remoteSwitch.reset(),
+  render: function Render(args) {
+    const [engines] = useState(() =>
+      sampleEngines({ ...workspaceEngines, current: 'build' }),
+    )
+    const [settings] = useState(() => sampleSettings())
+    const list = useSyncExternalStore(remoteSwitch.subscribe, remoteSwitch.get)
+    return (
+      <SampleWorkbench
+        {...args}
+        engines={engines}
+        settings={settings}
+        onOpenSettings={undefined}
+        workspaceList={list}
+      />
+    )
+  },
+}
+
+/** The same view in the light theme. */
+export const WorkspaceSwitchRemoteLight: Story = {
+  beforeEach: WorkspaceSwitchRemote.beforeEach,
+  render: WorkspaceSwitchRemote.render,
+  globals: { colorScheme: 'light' },
+}
+
+/** The view of a window on Build box in the drawer of a window 320 pixels wide. */
+export const WorkspaceSwitchRemoteReflow320: Story = {
+  beforeEach: WorkspaceSwitchRemote.beforeEach,
+  render: WorkspaceSwitchRemote.render,
+}
+
+/** Open folder of a window on Build box: the folders of its projects root. */
+export const WorkspaceSwitchRemoteFolders: Story = {
+  beforeEach: WorkspaceSwitchRemote.beforeEach,
+  render: WorkspaceSwitchRemote.render,
 }
 
 /**
@@ -1563,6 +1668,22 @@ export const NoticeLight: Story = {
   globals: { colorScheme: 'light' },
 }
 export const NoticeReflow320: Story = { ...Notice }
+
+/** The current notice and two errors that it covers, newest first. */
+export const Notifications: Story = {
+  ...Notice,
+  args: {
+    ...Notice.args,
+    reconnecting: true,
+    terminalProblem:
+      'Cannot restore the terminal session.\nThe engine did not answer.',
+  },
+}
+export const NotificationsLight: Story = {
+  ...Notifications,
+  globals: { colorScheme: 'light' },
+}
+export const NotificationsReflow320: Story = { ...Notifications }
 
 /**
  * The notice while the window restores its connection to the engine, after

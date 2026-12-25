@@ -47,6 +47,8 @@ impl Permissions {
             CreateProject(_)
             | GitUpdate(_)
             | WriteFile(_)
+            | WriteLoose(_)
+            | CreateLoose(_)
             | CreateDirectory(_)
             | RenameEntry(_)
             | CopyEntry(_)
@@ -60,6 +62,9 @@ impl Permissions {
             | ListDirectory(_)
             | ResolveEntry(_)
             | ResolveLoose(_)
+            | OpenLoose(_)
+            | CloseLoose(_)
+            | ReadLoose(_)
             | ReadCopyRange(_)
             | LocateEntry(_)
             | ReadStatus(_)
@@ -110,6 +115,37 @@ mod tests {
             assert!(!Permissions([permission].into()).allows(&request));
         }
         assert!(Permissions([Permission::Read].into()).allows(&request));
+    }
+
+    /// A tab of a loose file reads with `files.read` and writes with
+    /// `files.write`; the engine refuses each of them for a device anyway.
+    #[test]
+    fn a_loose_tab_takes_the_grant_of_its_file_access() {
+        let token = || vvorkflow_protocol::LooseRef { token: "t".into() };
+        let read = Permissions([Permission::Read].into());
+        let write = Permissions([Permission::Write].into());
+        for request in [
+            Request::OpenLoose(token()),
+            Request::ReadLoose(token()),
+            Request::CloseLoose(token()),
+        ] {
+            assert!(read.allows(&request));
+            assert!(!write.allows(&request));
+        }
+        let request = Request::WriteLoose(vvorkflow_protocol::WriteLoose {
+            token: "t".into(),
+            text: String::new(),
+            expected: String::new(),
+        });
+        assert!(write.allows(&request));
+        assert!(!read.allows(&request));
+        let request = Request::CreateLoose(vvorkflow_protocol::CreateLoose {
+            path: "/a".into(),
+            text: String::new(),
+            worktrees: Vec::new(),
+        });
+        assert!(write.allows(&request));
+        assert!(!read.allows(&request));
     }
 
     #[test]

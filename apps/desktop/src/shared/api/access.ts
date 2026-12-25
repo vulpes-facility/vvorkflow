@@ -1,5 +1,6 @@
 import { Channel, invoke } from '@tauri-apps/api/core'
 import { z } from 'zod'
+import presets from '../../../../../crates/vvorkflow-protocol/pairing-presets.json'
 import { onWindowEvent } from './window'
 
 const permission = z.enum([
@@ -9,6 +10,17 @@ const permission = z.enum([
   'terminal',
   'admin',
 ])
+/** Local choices shared with the CLI. The pairing protocol only receives the edited list. */
+export const pairingPresets = z
+  .array(
+    z.object({
+      label: z.string(),
+      peer: z.array(permission),
+      client: z.array(permission).optional(),
+    }),
+  )
+  .parse(Object.values(presets))
+
 const state = z.object({
   managed: z.boolean(),
   enabled: z.boolean().nullish(),
@@ -96,6 +108,20 @@ export const localSharing: LocalSharing = {
   subscribe: (changed) => onWindowEvent('sharing-changed', () => changed()),
   change: async (action) =>
     sharingState.parse(await invoke('local_sharing', { action })),
+}
+
+/**
+ * Reads what the local engine shares, only while it runs: a local engine
+ * that does not run gives an error and does not start, so that a read of the
+ * Workspaces view keeps its idle stop.
+ */
+export async function readRunningSharing(): Promise<SharingState> {
+  return sharingState.parse(
+    await invoke('local_sharing', {
+      action: { action: 'readSharing' },
+      start: false,
+    }),
+  )
 }
 
 export const deviceAccess: DeviceAccess = {

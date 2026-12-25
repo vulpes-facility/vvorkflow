@@ -2423,3 +2423,140 @@ async fn only_a_local_client_gets_the_path_of_a_loose_file() {
     receive(&mut socket).await;
     server.await.unwrap().unwrap();
 }
+
+/// A tab of the local app opens a loose file by its token, reads and writes
+/// its text only after the open, and ends the token with its close; another
+/// connection and a remote client reach nothing through the token.
+/// A tab of the local app makes a new file outside the worktrees, never
+/// over a file that is there, and keeps it with its token; a remote client
+/// cannot make one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_local_tab_creates_a_new_file_outside_the_worktrees() {
+    let place = place();
+    let notes = place.root.parent().unwrap().join("untitled-notes.txt");
+    let engine = Arc::new(Engine::new(&place.root).unwrap());
+    let endpoint = place.endpoint.clone();
+    let (remote, port) = remote_listener().await;
+    let server = {
+        let engine = Arc::clone(&engine);
+        tokio::spawn(async move { serve(&endpoint, engine, limits(), Some(remote)).await })
+    };
+    let mut socket = connect(&place.endpoint).await;
+    hello(&mut socket, PROTOCOL_VERSION).await;
+    let create = json!({"path": notes.to_string_lossy(), "text": "one\n", "worktrees": []});
+    let made = local(&mut socket, 2, "file.createLoose", create.clone()).await;
+    assert_eq!(made["result"]["name"], "untitled-notes.txt", "{made}");
+    let token = made["result"]["token"].clone();
+    assert!(token.is_string(), "{made}");
+    assert_eq!(std::fs::read_to_string(&notes).unwrap(), "one\n");
+    let read = local(&mut socket, 3, "file.readLoose", json!({"token": token})).await;
+    assert_eq!(read["result"]["text"], "one\n", "{read}");
+    assert_eq!(read["result"]["version"], made["result"]["version"]);
+    let again = local(&mut socket, 4, "file.createLoose", create).await;
+    assert_eq!(again["error"]["code"], "conflict", "{again}");
+
+    let header = format!("Bearer {TOKEN}");
+    let mut other = connect_remote(port, Some(&header)).await.unwrap();
+    request(
+        &mut other,
+        1,
+        "hello",
+        json!({"protocol": PROTOCOL_VERSION}),
+    )
+    .await;
+    let elsewhere = place.root.parent().unwrap().join("remote-notes.txt");
+    let params = json!({"path": elsewhere.to_string_lossy(), "text": "", "worktrees": []});
+    let refused = request(&mut other, 2, "file.createLoose", params).await;
+    assert_eq!(refused["error"]["code"], "permissionDenied", "{refused}");
+    assert!(!elsewhere.exists());
+
+    send(
+        &mut socket,
+        json!({"id": 5, "method": "shutdown", "params": {}}),
+    )
+    .await;
+    receive(&mut socket).await;
+    server.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn a_local_tab_reads_and_writes_a_loose_file_through_its_token() {
+    let place = place();
+    let notes = place.root.parent().unwrap().join("tab-notes.md");
+    std::fs::write(&notes, "one\n").unwrap();
+    let engine = Arc::new(Engine::new(&place.root).unwrap());
+    let endpoint = place.endpoint.clone();
+    let (remote, port) = remote_listener().await;
+    let server = {
+        let engine = Arc::clone(&engine);
+        tokio::spawn(async move { serve(&endpoint, engine, limits(), Some(remote)).await })
+    };
+    let mut socket = connect(&place.endpoint).await;
+    hello(&mut socket, PROTOCOL_VERSION).await;
+    let path = notes.to_string_lossy();
+    let located = local(
+        &mut socket,
+        2,
+        "entry.locate",
+        json!({"path": path, "worktrees": []}),
+    )
+    .await;
+    let token = located["result"]["located"]["token"].clone();
+    assert!(token.is_string(), "{located}");
+    let params = json!({"token": token});
+
+    let early = local(&mut socket, 3, "file.readLoose", params.clone()).await;
+    assert_eq!(early["error"]["code"], "notFound", "{early}");
+    let opened = local(&mut socket, 4, "entry.openLoose", params.clone()).await;
+    assert_eq!(opened["result"], json!({}), "{opened}");
+    let read = local(&mut socket, 5, "file.readLoose", params.clone()).await;
+    assert_eq!(read["result"]["text"], "one\n", "{read}");
+    let version = read["result"]["version"].clone();
+    let write = json!({"token": token, "text": "two\n", "expected": version});
+    let written = local(&mut socket, 6, "file.writeLoose", write.clone()).await;
+    assert!(written["result"]["version"].is_string(), "{written}");
+    assert_eq!(std::fs::read_to_string(&notes).unwrap(), "two\n");
+    let stale = local(&mut socket, 7, "file.writeLoose", write).await;
+    assert_eq!(stale["error"]["code"], "conflict", "{stale}");
+
+    // The token is of its connection only.
+    let mut second = connect(&place.endpoint).await;
+    hello(&mut second, PROTOCOL_VERSION).await;
+    let elsewhere = local(&mut second, 2, "file.readLoose", params.clone()).await;
+    assert_eq!(elsewhere["error"]["code"], "notFound", "{elsewhere}");
+
+    let header = format!("Bearer {TOKEN}");
+    let mut other = connect_remote(port, Some(&header)).await.unwrap();
+    request(
+        &mut other,
+        1,
+        "hello",
+        json!({"protocol": PROTOCOL_VERSION}),
+    )
+    .await;
+    let text = json!({"token": token, "text": "", "expected": ""});
+    for (id, method, params) in [
+        (2, "entry.openLoose", params.clone()),
+        (3, "file.readLoose", params.clone()),
+        (4, "file.writeLoose", text),
+        (5, "entry.closeLoose", params.clone()),
+    ] {
+        let refused = request(&mut other, id, method, params).await;
+        assert_eq!(
+            refused["error"]["code"], "permissionDenied",
+            "{method}: {refused}"
+        );
+    }
+
+    let closed = local(&mut socket, 8, "entry.closeLoose", params.clone()).await;
+    assert_eq!(closed["result"], json!({}), "{closed}");
+    let after = local(&mut socket, 9, "file.readLoose", params).await;
+    assert_eq!(after["error"]["code"], "notFound", "{after}");
+    send(
+        &mut socket,
+        json!({"id": 10, "method": "shutdown", "params": {}}),
+    )
+    .await;
+    receive(&mut socket).await;
+    server.await.unwrap().unwrap();
+}

@@ -50,7 +50,7 @@ test(
       )
     let browser: Browser | undefined
     let port: string | undefined
-    let origin: { screenX: number; screenY: number }
+    let origin: { screenX: number; screenY: number; height: number }
     async function detach() {
       await browser?.close()
       browser = undefined
@@ -94,10 +94,25 @@ test(
         if (
           view.visible &&
           Number.isFinite(view.screenX) &&
-          Number.isFinite(view.screenY)
+          Number.isFinite(view.screenY) &&
+          view.height > 0
         )
-          return { screenX: view.screenX, screenY: view.screenY }
+          return {
+            screenX: view.screenX,
+            screenY: view.screenY,
+            height: view.height,
+          }
       }, 'visible app page in the debug WebView')
+      // Three-button navigation can draw a background inside the app window.
+      // Check the view itself: its position can differ from the system inset.
+      const bar = adb('shell', 'dumpsys', 'activity', app).match(
+        / 0,([1-9]\d*)-\d+,\d+ #\w+ android:id\/navigationBarBackground\b/,
+      )
+      if (bar)
+        assert.ok(
+          origin.screenY + origin.height <= Number(bar[1]),
+          'The navigation bar background must not cover the WebView',
+        )
       browser = await chromium.connectOverCDP(endpoint, {
         timeout: 10_000,
       })
@@ -194,15 +209,23 @@ test(
     await page.keyboard.insertText(
       ' draft [PC](src/main.ts) [Web](https://example.org/)',
     )
-    await tap('Preview')
+    // Under 360 CSS px, Preview and Edit are the first action of More options.
+    const switchView = async (name: 'Preview' | 'Edit') => {
+      if (!(await button(name).isVisible())) await tap('More options')
+      await tap(name)
+    }
+    await switchView('Preview')
     const preview = page.getByRole('region', { name: 'Markdown preview' })
     await expect(preview.getByRole('heading')).toContainText('Workflow draft')
     await preview.getByRole('link', { name: 'Web' }).click()
     await expect(page.getByRole('dialog')).toContainText('example.org')
     await tap('Cancel')
-    await tap('Edit')
+    await switchView('Edit')
     await expect(readme).toContainText('Workflow draft')
-    await tap('Discard')
+    // The action of More options asks, and the button of the question
+    // discards.
+    await tap('More options')
+    await tap('Discard changes')
     await tap('Discard changes')
     await expect(readme).not.toContainText('Workflow draft')
     await back()
@@ -226,7 +249,9 @@ test(
     }
     await append('2')
     await tap('Save')
-    await expect(button('Discard')).toHaveCount(0)
+    await tap('More options')
+    await expect(button('Discard changes')).toHaveCount(0)
+    await tap('More options')
     assert.equal(readFileSync(disk, 'utf8'), 'const value = 12\r\n')
     await append('3')
     writeFileSync(disk, 'const value = 99\n')
@@ -237,7 +262,12 @@ test(
     await expect(page.getByText('Draft')).toBeVisible()
     await tap('Terminal')
     const proof = join(pc.project, 'terminal-proof')
-    async function command(line: string, expected: string) {
+    // The full input method history can exceed the buffer of execFileSync.
+    const keyboardShown = () =>
+      /\bmInputShown=true\b/.test(
+        adb('shell', 'dumpsys input_method | grep mInputShown='),
+      )
+    async function terminalCenter() {
       // A script can focus the textarea even when a finger cannot open the
       // keyboard. The restored PTY grid can be wider than the phone until
       // the PC answers the resize. Tap the center of the visible host.
@@ -249,11 +279,14 @@ test(
       // adb uses device pixels from the display origin, including system bars.
       const x = origin.screenX + Math.round((box.x + box.width / 2) * scale)
       const y = origin.screenY + Math.round((box.y + box.height / 2) * scale)
+      return { x, y, scale }
+    }
+    async function command(line: string, expected: string) {
+      const { x, y } = await terminalCenter()
       adb('shell', 'input', 'tap', String(x), String(y))
       await expect(page.locator('.xterm-helper-textarea')).toBeFocused()
       await until(
-        async () =>
-          /\bmInputShown=true\b/.test(adb('shell', 'dumpsys', 'input_method')),
+        async () => keyboardShown(),
         'soft keyboard after a tap on the terminal',
       )
       await page.keyboard.type(line)
@@ -266,9 +299,89 @@ test(
     // Attach to a PC-created shell. Leaving the view preserves it. An end
     // event from the PC must remove the row without a manual refresh.
     await tap(/\/sample$/)
-    await command('echo "$VV_ORIGIN" > terminal-proof', 'desktop\n')
+    async function checkKeyboard(what: string) {
+      await until(async () => keyboardShown(), what)
+      const input = page.locator('.xterm-helper-textarea')
+      await expect(input).toBeFocused()
+      await expect(input).not.toHaveAttribute('inputmode', 'none')
+    }
+    // Switch from an editor to the terminal while Android retires the
+    // previous keyboard. The inset can briefly vanish during the new show.
+    // Keep navigation out of the interval between the two inputs.
+    const center = await terminalCenter()
+    for (const gap of [665, 700, 710, 720, 805, 825]) {
+      await page.evaluate(`
+        const field = document.createElement('div')
+        field.contentEditable = 'true'
+        field.id = 'temporary-editor'
+        field.textContent = 'Editor'
+        field.style.cssText = 'position:fixed;top:48px;left:8px;z-index:10'
+        document.body.append(field)
+      `)
+      await page.locator('#temporary-editor').click()
+      await until(async () => keyboardShown(), 'soft keyboard in the editor')
+      await page.waitForTimeout(400)
+      await page.evaluate(
+        "document.getElementById('temporary-editor').remove()",
+      )
+      await page.waitForTimeout(gap)
+      adb('shell', 'input', 'tap', String(center.x), String(center.y))
+      // The first visible frame alone does not prove the keyboard stayed open.
+      await page.waitForTimeout(500)
+      await checkKeyboard(`soft keyboard after switching inputs (${gap} ms)`)
+    }
+    await command('seq 1 150; echo "$VV_ORIGIN" > terminal-proof', 'desktop\n')
+    // Change size and orientation. Swapping the dimensions avoids the
+    // rotation screenshot that crashes the graphics driver of the CI image.
+    const sizes = adb('shell', 'wm', 'size')
+    const override = /Override size: (\d+x\d+)/.exec(sizes)?.[1]
+    const size = override ?? /Physical size: (\d+x\d+)/.exec(sizes)?.[1]
+    assert.ok(size)
+    const [width, height] = size.split('x').map(Number)
+    const display = () =>
+      page.evaluate<string>('screen.width + "x" + screen.height')
+    const initial = await display()
+    try {
+      for (const next of [`${width}x${height + 100}`, `${height}x${width}`]) {
+        const before = await display()
+        adb('shell', 'wm', 'size', next)
+        await expect.poll(display).not.toBe(before)
+        await checkKeyboard('soft keyboard after resize')
+      }
+    } finally {
+      adb('shell', 'wm', 'size', override ?? 'reset')
+    }
+    await expect.poll(display).toBe(initial)
+    await checkKeyboard('soft keyboard after restoring the size')
+    // Back hides the IME while the input still has the focus. A real swipe
+    // can reopen it even when the page never calls focus() a second time.
+    assert.ok(keyboardShown())
+    adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+    await until(async () => !keyboardShown(), 'hidden IME')
+    await expect(page.locator('.xterm-helper-textarea')).toBeFocused()
+    const { x, y, scale } = await terminalCenter()
+    const end = y + Math.round(27 * scale)
+    adb(
+      'shell',
+      'input',
+      'swipe',
+      String(x),
+      String(y),
+      String(x),
+      String(end),
+      '430',
+    )
+    // Give Android time to deliver an asynchronous show request from touchend.
+    await page.waitForTimeout(500)
+    assert.equal(keyboardShown(), false)
+    await expect(page.locator('.xterm-helper-textarea')).toBeFocused()
+    await command('echo again > terminal-proof', 'again\n')
     await back()
     await expect(button(/\/sample$/)).toBeVisible()
+    await until(
+      async () => !keyboardShown(),
+      'hidden IME after leaving the terminal',
+    )
     host.stdin.write('end-desktop\n')
     await wait('ANDROID_DESKTOP_ENDED')
     await page.getByText(/No running terminals/).waitFor()
@@ -314,9 +427,11 @@ test(
     await tap(/^src\/main\.ts /)
     await conflict().waitFor()
     await expect(editor()).toContainText('const value = 123')
-    await tap('Discard')
+    await tap('More options')
+    await tap('Discard changes')
     await tap('Cancel')
-    await tap('Discard')
+    await tap('More options')
+    await tap('Discard changes')
     await tap('Discard changes')
     await expect(editor()).toContainText('const value = 99')
     await back()
@@ -359,7 +474,8 @@ test(
     await expect(editor()).toHaveAttribute('aria-readonly', 'true')
     await expect(editor()).toContainText('const value = 994')
     await expect(button('Save')).toBeDisabled()
-    await tap('Discard')
+    await tap('More options')
+    await tap('Discard changes')
     await tap('Discard changes')
     await expect(editor()).toContainText('const value = 99')
     await back()

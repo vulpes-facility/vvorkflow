@@ -1,16 +1,21 @@
 import { expect, test, type Page } from '@playwright/test'
+import { audit } from './screen-checks.js'
 
 declare global {
   interface Window {
     openedLinks?: string[]
     externalEntries?: string[][]
+    terminalInput?: string[]
+    terminalOutput?: (data: string, passive?: boolean) => Promise<void>
+    looseCalls?: string[]
+    locateDelay?: number
   }
 }
 
 // The files and the web addresses that a program names in a terminal: a
 // click with the modifier of the system opens a file at its line, shows a
-// folder in the Explorer, tells why a file outside the open folders does not
-// open, and opens a web address outside the app
+// folder in the Explorer, opens a file outside the open folders in a tab
+// after a question, and opens a web address outside the app
 // (docs/architecture/terminals.md, "Links").
 const story = (platform: 'macos' | 'linux' | 'windows') =>
   `/iframe.html?id=screens-workbench--terminal-links&viewMode=story&globals=a11y.manual:!true&args=platform:${platform}`
@@ -174,7 +179,7 @@ for (const [platform, modifier] of [
     expect((await items())[0]).toBe('Copy')
   })
 
-  test(`on ${platform}, a file outside the open folders tells why it does not open, and a missing file is no link`, async ({
+  test(`on ${platform}, a file outside the open folders opens in a tab after its question, and a missing file is no link`, async ({
     page,
   }) => {
     await openTerminal(page, platform)
@@ -185,14 +190,157 @@ for (const [platform, modifier] of [
     await page.waitForTimeout(300)
     await expect(pointer(page)).toHaveCount(0)
 
-    await line(page, 'hosts').click({
+    const hosts = line(page, 'hosts')
+    const point = { force: true, position: { x: 12, y: 6 } }
+    // The engine gives the path of Windows in its verbatim form, and the
+    // question shows its plain form.
+    const file = windows ? 'C:\\Windows\\win.ini' : '/etc/hosts'
+    const token = windows ? 'win' : 'hosts'
+    const question = page.getByRole('dialog', {
+      name: 'Open a file outside the workspace?',
+    })
+    const tab = page.getByRole('tab', {
+      name: windows ? /^win\.ini/ : /^hosts/,
+    })
+    const calls = () => page.evaluate(() => window.looseCalls)
+    await hover(page, 'hosts')
+    await expect(pointer(page)).toHaveCount(1)
+    await hosts.click({ ...point, modifiers: [modifier] })
+    await expect(question).toBeVisible()
+    await expect(question).toContainText(file)
+    // Cancel has the focus first, so Enter opens nothing.
+    await expect(question.getByRole('button', { name: 'Cancel' })).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(question).toBeHidden()
+    await expect(page.locator('.xterm-helper-textarea:visible')).toBeFocused()
+    await expect(tab).toHaveCount(0)
+    expect(await calls()).toBeUndefined()
+
+    // The dialog covered the screen, and xterm.js looks for a link again only
+    // when the pointer reaches another cell of the screen, as a user moves
+    // it: a move out of the screen and back to the same cell is not enough.
+    await hover(page, 'scratch.md')
+    await hover(page, 'hosts')
+    await expect(pointer(page)).toHaveCount(1)
+    await hosts.click({ ...point, modifiers: [modifier] })
+    await question.getByRole('button', { name: 'Open' }).click()
+    await expect(tab).toBeVisible()
+    const editor = page.locator('.cm-content:visible')
+    await expect(editor).toContainText(windows ? '16-bit' : 'localhost')
+    expect(await calls()).toEqual([`open ${token}`])
+
+    // The tab of an open file shows with no question.
+    await page.getByRole('tab', { name: windows ? /^pwsh/ : /^zsh/ }).click()
+    await hover(page, 'scratch.md')
+    await hover(page, 'hosts')
+    await hosts.click({ ...point, modifiers: [modifier] })
+    await expect(tab).toHaveAttribute('aria-selected', 'true')
+    await expect(question).toBeHidden()
+    await expect(tab).toHaveCount(1)
+
+    // A save writes through the token, and the close of the tab ends it.
+    await editor.click()
+    await page.keyboard.press('End')
+    await page.keyboard.type(' # edited')
+    await expect(tab).toHaveAccessibleDescription('Unsaved changes')
+    await page.keyboard.press(`${modifier}+s`)
+    await expect(tab).toHaveAccessibleDescription('')
+    expect(await calls()).toEqual([`open ${token}`, `write ${token}`])
+    await page.keyboard.press(`${modifier}+w`)
+    await expect(tab).toHaveCount(0)
+    await expect
+      .poll(calls)
+      .toEqual([`open ${token}`, `write ${token}`, `close ${token}`])
+
+    // While the program requests mouse reports, Shift+right-click opens the
+    // menu, whose first item opens the file in a tab.
+    await page.getByRole('tab', { name: windows ? /^pwsh/ : /^zsh/ }).click()
+    await hover(page, 'pnpm test')
+    await page.evaluate(() => window.terminalOutput!('\x1b[?1000h\x1b[?1006h'))
+    await hover(page, 'hosts')
+    await expect(pointer(page)).toHaveCount(1)
+    await hosts.click({ ...point, button: 'right' })
+    await expect(page.getByRole('menu')).toBeHidden()
+    await hosts.click({ ...point, button: 'right', modifiers: ['Shift'] })
+    const first = page.getByRole('menu').getByRole('menuitem').first()
+    await expect(first).toHaveText('Open in tab')
+    await first.click()
+    await expect(question).toBeVisible()
+    await question.getByRole('button', { name: 'Cancel' }).click()
+    await expect(question).toBeHidden()
+  })
+
+  test(`on ${platform}, refused web addresses and hyperlinks have no pointer and do not open`, async ({
+    page,
+  }) => {
+    await openTerminal(page, platform)
+    const opened = () => page.evaluate(() => window.openedLinks ?? [])
+    const click = (text: string) =>
+      line(page, text).click({
+        force: true,
+        position: { x: 12, y: 6 },
+        modifiers: [modifier],
+      })
+    for (const text of [
+      'https://user:secret@example.com',
+      'Private report',
+      'Missing slashes',
+    ]) {
+      await hover(page, 'Public report')
+      await expect(pointer(page)).toHaveCount(1)
+      await hover(page, text)
+      await expect(pointer(page)).toHaveCount(0)
+      await expect(page.locator('.xterm-hover')).toHaveCount(0)
+      await click(text)
+    }
+    await hover(page, 'Public report')
+    await expect(pointer(page)).toHaveCount(1)
+    await click('Public report')
+    await expect.poll(opened).toEqual(['https://example.com/a%20b'])
+  })
+
+  test(`on ${platform}, a hyperlink shows the address it opens even when its label names another host`, async ({
+    page,
+  }) => {
+    await openTerminal(page, platform)
+    const label = 'https://good.example'
+    const target = 'https://xn--bcher-kva.example/a%20b?part=1#top'
+    const screen = page.locator('.xterm-screen:visible')
+    const preview = screen.getByRole('region', { name: 'Link address' })
+    const before = await screen.boundingBox()
+    const opened = () => page.evaluate(() => window.openedLinks ?? [])
+
+    const keyboard = page.locator('.xterm-helper-textarea:visible')
+    await keyboard.focus()
+    const input = () => page.evaluate(() => window.terminalInput ?? [])
+    const sent = await input()
+    await hover(page, label)
+    await expect(preview).toHaveText(target)
+    await expect(preview).not.toHaveAttribute('tabindex')
+    expect(await screen.boundingBox()).toEqual(before)
+    expect(await opened()).toEqual([])
+    await preview.hover()
+    await expect(preview).toBeVisible()
+    await preview.click()
+    await expect(keyboard).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(preview).toHaveCount(0)
+    expect(await input()).toEqual(sent)
+
+    await hover(page, 'Public report')
+    await expect(preview).toHaveText('https://example.com/a%20b')
+    await hover(page, 'scratch.md')
+    await expect(preview).toHaveCount(0)
+    await hover(page, label)
+    await expect(preview).toHaveText(target)
+    await line(page, label).click({
       force: true,
       position: { x: 12, y: 6 },
       modifiers: [modifier],
     })
-    await expect(page.getByRole('contentinfo')).toContainText(
-      `${windows ? 'C:\\Windows\\win.ini' : '/etc/hosts'} is not in an open folder of the workspace.`,
-    )
+    await expect.poll(opened).toEqual([target])
+    await hover(page, 'https://en.wikipedia.org')
+    await expect(preview).toHaveCount(0)
   })
 
   test(`on ${platform}, ${modifier}+click on a web address of the output opens it outside the app, also on the last row of a wrapped address, and a click does not`, async ({
@@ -228,3 +376,169 @@ for (const [platform, modifier] of [
       .toEqual([wiki, `https://example.com/${'a'.repeat(300)}/end`])
   })
 }
+
+test('the first Escape closes the command palette with the pointer still on a hyperlink', async ({
+  page,
+}) => {
+  await openTerminal(page, 'linux')
+  const input = page.locator('.xterm-helper-textarea:visible')
+  await input.focus()
+  await hover(page, 'Public report')
+  const preview = page.locator('.xterm-hover')
+  await expect(preview).toBeVisible()
+  await page.keyboard.press('Control+Shift+P')
+  const palette = page.getByRole('combobox', { name: 'Command' })
+  await expect(palette).toBeFocused()
+  await expect(preview).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(palette).toBeHidden()
+  await expect(input).toBeFocused()
+})
+
+test('a hyperlink under the pointer leaves Escape to the focused find field', async ({
+  page,
+}) => {
+  await openTerminal(page, 'linux')
+  const input = page.locator('.xterm-helper-textarea:visible')
+  await input.focus()
+  await hover(page, 'Public report')
+  const preview = page.locator('.xterm-hover')
+  await expect(preview).toBeVisible()
+  await page.keyboard.press('Control+Shift+F')
+  const field = page.getByRole('textbox', { name: 'Find in terminal' })
+  await expect(field).toBeFocused()
+  await expect(preview).toHaveCount(0)
+  await hover(page, 'https://good.example')
+  await expect(preview).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(field).toBeHidden()
+  await expect(preview).toHaveCount(0)
+  await expect(input).toBeFocused()
+})
+
+test('Win32 and Kitty get only the next Escape after the address closes', async ({
+  page,
+}) => {
+  await openTerminal(page, 'windows')
+  await page.locator('.xterm-helper-textarea:visible').focus()
+  const preview = page.getByRole('region', { name: 'Link address' })
+  for (const [mode, expected] of [
+    ['\x1b[?9001h', '\x1b[27;1;27;1;0;1_\x1b[27;1;27;0;0;1_'],
+    ['\x1b[>3u', '\x1b[27u\x1b[27;1:3u'],
+  ] as const) {
+    await page.evaluate((mode) => {
+      window.terminalInput = []
+      return window.terminalOutput!(mode)
+    }, mode)
+    await hover(page, 'Public report')
+    await expect(preview).toBeVisible()
+    await page.keyboard.down('Escape')
+    await expect(preview).toHaveCount(0)
+    await page.keyboard.down('Escape')
+    await page.keyboard.up('Escape')
+    await page.keyboard.press('Escape')
+    await expect
+      .poll(() => page.evaluate(() => window.terminalInput!.join('')))
+      .toBe(expected)
+    await hover(page, 'pnpm test')
+  }
+})
+
+test('a long hyperlink at the bottom right scrolls inside the preview without sending mouse reports', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 530 })
+  await openTerminal(page, 'linux')
+  await expect(line(page, 'good.example')).toBeVisible()
+  const url = 'https://example.org:8080/' + 'a'.repeat(1000)
+  // Ask for mouse reports and put a link in the last three cells.
+  await page.evaluate(
+    (url) =>
+      window.terminalOutput!(
+        `\x1b[?1000h\x1b[?1006h\x1b[999;999H\x1b[2D\x1b]8;;${url}\x07DOC\x1b]8;;\x07`,
+      ),
+    url,
+  )
+  const screen = page.locator('.xterm-screen:visible')
+  const grid = (await screen.boundingBox())!
+  const row = (await line(page, 'DOC').boundingBox())!
+  const x = row.x + row.width - 12
+  await page.mouse.move(x, row.y + row.height / 2)
+  const preview = screen.getByRole('region', { name: 'Link address' })
+  await expect(preview).toHaveText(url)
+  const box = (await preview.boundingBox())!
+  expect(box.x).toBeGreaterThanOrEqual(grid.x)
+  expect(box.x + box.width).toBeLessThanOrEqual(grid.x + grid.width)
+  expect(box.height).toBeLessThan(grid.height / 2)
+  // Cross the exact row boundary with the pointer, then read the rest.
+  await page.mouse.move(x, row.y)
+  await preview.click()
+  await expect(preview).toHaveAttribute('tabindex', '0')
+  await expect(preview).toBeFocused()
+  const results = await audit(page).include('.xterm-hover').analyze()
+  expect(results.violations.map(({ id }) => id)).toEqual([])
+  await page.mouse.wheel(0, 120)
+  const scroll = () => preview.evaluate((el) => el.scrollTop)
+  await expect.poll(scroll).toBeGreaterThan(0)
+  const afterWheel = await scroll()
+  await page.keyboard.press('PageDown')
+  await expect.poll(scroll).toBeGreaterThan(afterWheel)
+  expect(await page.evaluate(() => window.terminalInput ?? [])).toEqual([])
+  expect(await screen.boundingBox()).toEqual(grid)
+  await page.evaluate(() => window.terminalOutput!('\r\nNext'.repeat(10)))
+  await expect(preview).toHaveCount(0)
+  await expect(page.locator('.xterm-helper-textarea:visible')).toBeFocused()
+})
+
+test('a file link keeps its pointer and underline while the program draws its row again, as Claude Code does', async ({
+  page,
+}) => {
+  // Each check of a path waits as long as a request to the engine.
+  await page.addInitScript(() => {
+    window.locateDelay = 80
+  })
+  await openTerminal(page, 'linux')
+  const text = '~/notes/plan.md is the plan'
+  // A screen of a TUI: the path on row 3, and a spinner on row 5.
+  await page.evaluate(
+    (text) => window.terminalOutput!(`\x1b[2J\x1b[3;1H${text}\x1b[5;1H|`),
+    text,
+  )
+  await hover(page, text)
+  await expect(pointer(page)).toHaveCount(1)
+  // The program draws the row of the link and the spinner again at the rate
+  // of a TUI, with the same text, while the pointer stays. Each frame tells
+  // the pointer of the screen and the underline of the row. The draws go on
+  // until 20 draws and 40 frames have passed, whatever the frame rate of the
+  // browser, and stop after 300 draws.
+  const frames = await page.evaluate(async (text) => {
+    const screen = [...document.querySelectorAll('.xterm-screen')].find(
+      (element) => element.checkVisibility(),
+    )!
+    const shown: { pointer: boolean; underline: boolean }[] = []
+    let drawing = true
+    const sample = () => {
+      const row = [...screen.querySelectorAll('.xterm-rows > div')].find(
+        (element) => element.textContent?.includes(text),
+      )
+      shown.push({
+        pointer: screen.classList.contains('xterm-cursor-pointer'),
+        underline: !!row?.querySelector('span[style*="underline"]'),
+      })
+      if (drawing) requestAnimationFrame(sample)
+    }
+    requestAnimationFrame(sample)
+    for (let draw = 0; draw < 300 && (draw < 20 || shown.length < 40); draw++) {
+      await window.terminalOutput!(
+        `\x1b[3;1H${text}\x1b[K\x1b[5;1H${'|/-\\'[draw % 4]}`,
+      )
+      await new Promise((done) => setTimeout(done, 50))
+    }
+    drawing = false
+    return shown
+  }, text)
+  expect(frames.length).toBeGreaterThanOrEqual(40)
+  expect(frames.filter(({ pointer }) => !pointer)).toEqual([])
+  expect(frames.filter(({ underline }) => !underline)).toEqual([])
+  await expect(pointer(page)).toHaveCount(1)
+})

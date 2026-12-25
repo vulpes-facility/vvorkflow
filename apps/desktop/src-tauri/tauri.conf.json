@@ -21,7 +21,8 @@
         "minHeight": 600,
         "resizable": true,
         "decorations": false,
-        "zoomHotkeysEnabled": false
+        "zoomHotkeysEnabled": false,
+        "browserAcceleratorKeys": false
       }
     ],
     "security": {

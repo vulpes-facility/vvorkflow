@@ -41,6 +41,9 @@ fn run(_failure: &mut ExitCode) -> Result<(), String> {
             .is_some_and(|stem| stem.eq_ignore_ascii_case(std::ffi::OsStr::new("vv")))
     });
     let command = args.next().or_else(|| is_vv.then(|| "help".into()));
+    if command.as_deref() == Some(std::ffi::OsStr::new("--run-agent")) {
+        return vvorkflow_server::run_agent();
+    }
     if command.as_deref() == Some(std::ffi::OsStr::new("--version")) {
         println!("vvorkflow-server {}", vvorkflow_server::BUILD_LABEL);
         return Ok(());
@@ -101,6 +104,9 @@ fn run(_failure: &mut ExitCode) -> Result<(), String> {
     } else {
         None
     };
+    // The terminals of this engine get Ctrl+C, also when the app started it
+    // in a group of its own (docs/architecture/engine.md, "Child processes").
+    vvorkflow_engine::process::restore_ctrl_c();
     let root = projects_root_from_env().map_err(|error| error.message)?;
     let engine = local_engine(&root)?;
     let endpoint = Endpoint::of_user()?;

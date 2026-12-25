@@ -25,7 +25,7 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from '@/shared/ui'
-import { counted, errorText, plural } from '@/shared/lib'
+import { counted, displayPath, errorText, plural } from '@/shared/lib'
 import {
   deliveryState,
   type DeliveryState,
@@ -338,7 +338,7 @@ function LaunchRow({
     ['Profile', launch.profile],
     ['Model', launch.model],
     ['Effort', launch.effort],
-    ['Folder', launch.folder],
+    ['Folder', launch.folder && displayPath(launch.folder)],
     ['Terminal', launch.session],
     ['Agent', launch.child],
   ]
@@ -368,6 +368,17 @@ function LaunchRow({
                 ),
             )}
           </dl>
+          {launch.prompt && (
+            <label className="grid min-w-0 shrink-0 gap-1 text-xs text-muted-foreground">
+              First prompt
+              <textarea
+                readOnly
+                rows={3}
+                value={launch.prompt}
+                className="field-sizing-content max-h-32 min-h-6 w-full min-w-0 resize-none overflow-y-auto rounded-sm bg-secondary px-2 py-1 wrap-anywhere whitespace-pre-wrap text-foreground outline-none select-text focus-visible:ring-2 focus-visible:ring-ring"
+              />
+            </label>
+          )}
         </PopoverContent>
       </Popover>
     </li>

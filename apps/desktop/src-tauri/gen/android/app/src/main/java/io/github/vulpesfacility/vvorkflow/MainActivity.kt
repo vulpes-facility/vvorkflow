@@ -1,10 +1,17 @@
 package io.github.vulpesfacility.vvorkflow
 
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.os.Bundle
+import android.view.View
+import android.view.ViewConfiguration
 import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 
 class MainActivity : TauriActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -14,16 +21,76 @@ class MainActivity : TauriActivity() {
 
     override fun onWebViewCreate(webView: WebView) {
         super.onWebViewCreate(webView)
-        // Keep the command row above the IME on edge-to-edge displays.
-        ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { view, insets ->
+        // Pointer coordinates in the terminal are in CSS pixels. Give the
+        // app the device's touch slop in the same units before it starts.
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            val slop = ViewConfiguration.get(webView.context).scaledTouchSlop
+            WebViewCompat.addDocumentStartJavaScript(
+                webView,
+                "window.__VV_TOUCH_SLOP__ = $slop / window.devicePixelRatio;",
+                setOf("http://tauri.localhost", "https://tauri.localhost"),
+            )
+        }
+
+        // Padding the decor also moves the navigation bar background over the WebView.
+        val content = findViewById<View>(android.R.id.content)
+        var keyboardVisible = false
+        // Back can hide the IME without taking focus from the input.
+        fun keyboardClosed() {
+            webView.evaluateJavascript(
+                "window.dispatchEvent(new Event('vvorkflow-ime-hidden'))",
+                null,
+            )
+        }
+
+        // The inset can disappear for a frame while the IME opens. Telling
+        // the page that it closed would make WebView cancel the show.
+        val ime = WindowInsetsCompat.Type.ime()
+        var opening: WindowInsetsAnimationCompat? = null
+        ViewCompat.setWindowInsetsAnimationCallback(
+            content,
+            object : WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+                override fun onPrepare(animation: WindowInsetsAnimationCompat) {
+                    if (!keyboardVisible && animation.typeMask and ime != 0) opening = animation
+                }
+
+                override fun onProgress(
+                    insets: WindowInsetsCompat,
+                    runningAnimations: MutableList<WindowInsetsAnimationCompat>,
+                ) = insets
+
+                override fun onEnd(animation: WindowInsetsAnimationCompat) {
+                    if (opening !== animation) return
+                    opening = null
+                    // Back can cancel a show before its first visible frame.
+                    // Only the completed hide counts, not the cancelled show.
+                    if (animation.fraction == 1f && !keyboardVisible) keyboardClosed()
+                }
+            },
+        )
+        // Android can briefly hide the IME while the window rotates or resizes.
+        val windowChanges = ActivityInfo.CONFIG_ORIENTATION or ActivityInfo.CONFIG_SCREEN_SIZE or
+            ActivityInfo.CONFIG_SMALLEST_SCREEN_SIZE or ActivityInfo.CONFIG_SCREEN_LAYOUT
+        val layout = Configuration(resources.configuration)
+        webView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            layout.setTo(resources.configuration)
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
             val safe = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or
                     WindowInsetsCompat.Type.displayCutout() or
-                    WindowInsetsCompat.Type.ime(),
+                    ime,
             )
             view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+            val visible = insets.isVisible(ime)
+            val resized = (layout.diff(resources.configuration) and windowChanges) != 0
+            if (!visible) {
+                if (resized) opening = null
+                else if (keyboardVisible && opening == null) keyboardClosed()
+            }
+            keyboardVisible = visible
             WindowInsetsCompat.CONSUMED
         }
-        ViewCompat.requestApplyInsets(window.decorView)
+        ViewCompat.requestApplyInsets(content)
     }
 }

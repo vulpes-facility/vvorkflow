@@ -4,10 +4,14 @@
 //! A window owns the workspace that it shows and the workspaces that it
 //! continues, on its engine (`docs/architecture/workspaces.md`, "Terminals of
 //! a workspace"): no other window of the app owns them at the same time.
+mod drops;
 use super::{
-    EngineState, MAIN_WEBVIEW, access, browser_error, engine_client, engines::Engines,
-    media_listener, read_range, settings::SettingsFile,
+    EngineState, MAIN_WEBVIEW, access, browser_error, engine_client,
+    engines::{EngineList, Engines},
+    media_listener, read_range,
+    settings::SettingsFile,
 };
+use drops::DroppedPaths;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -34,6 +38,7 @@ pub struct Workbench {
     /// the app or a switch to a workspace of another engine handed over, or
     /// none.
     pub(crate) startup: Option<Vec<String>>,
+    dropped: DroppedPaths,
     media: Option<media_listener::MediaListener>,
 }
 
@@ -52,6 +57,7 @@ impl Workbench {
             engine,
             current,
             media,
+            dropped: DroppedPaths::default(),
             workspaces: Vec::new(),
             startup: None,
         })
@@ -115,6 +121,26 @@ impl Workbenches {
             .get(label)
             .and_then(|v| v.current.clone())
     }
+    /// The list of the engines for the window `label`: its engine, and Retry
+    /// access for an engine whose router the window could not make, until a
+    /// change of engine replaces the router. So a failed connection after
+    /// Retry, or a credential that another window read since, keeps the
+    /// action in this window (`docs/architecture/peers.md`, "Connection
+    /// manager").
+    pub fn engine_list(&self, label: &str, mut list: EngineList) -> EngineList {
+        let views = self.views.lock().unwrap();
+        let view = views.get(label);
+        list.current = view.and_then(|v| v.current.clone());
+        if let Some(id) = view
+            .filter(|v| v.engine.is_err())
+            .and_then(|v| v.current.clone())
+            && !list.unavailable_credentials.contains(&id)
+        {
+            list.unavailable_credentials.push(id);
+        }
+        list
+    }
+
     pub fn media(&self, label: &str) -> Option<String> {
         self.views
             .lock()
@@ -330,16 +356,24 @@ fn closed() -> EngineError {
 /// The engine of a window, and the id of its remote engine.
 pub type Picked = (EngineState, Option<String>);
 
-/// The engine of the first window: the engine that the app picked, or the
-/// local engine. The credential store can be slow or wait for the user.
-pub fn picked(engines: &Engines, settings: &Path) -> Picked {
-    if !vvorkflow_server::access::configured(settings) {
-        return (engine_client(None, settings.to_owned()), None);
+/// The engine of the first window (`docs/architecture/workspaces.md`,
+/// "Startup"): the local engine for the folders of the command line, else
+/// the engine that a window moved to last, or the local engine when remote
+/// connections are off or that engine is gone. A saved engine that does not
+/// answer or whose credential the app cannot read stays the engine of the
+/// window, which then shows the error, and the local engine does not start.
+/// The credential store can be slow or wait for the user.
+pub fn picked(engines: &Engines, settings: &Path, folders: bool) -> Picked {
+    let local = || (engine_client(None, settings.to_owned()), None);
+    if folders || !vvorkflow_server::access::configured(settings) {
+        return local();
     }
     let current = engines.list().current;
-    let engine = engines
-        .current()
-        .and_then(|target| engine_client(target, settings.to_owned()));
+    let engine = match engines.current() {
+        Ok(None) => return local(),
+        Err(error) if error.code == vvorkflow_protocol::ErrorCode::NotFound => return local(),
+        target => target.and_then(|target| engine_client(target, settings.to_owned())),
+    };
     (engine, current)
 }
 
@@ -371,8 +405,9 @@ pub fn open_picked(
 ) -> std::io::Result<()> {
     let (reader, handle) = (app.clone(), app.clone());
     let settings = app.state::<Workbenches>().settings.clone();
+    let folders = !app.state::<super::StartupFolders>().0.is_empty();
     first(
-        move || picked(&reader.state::<Engines>(), &settings),
+        move || picked(&reader.state::<Engines>(), &settings, folders),
         move |picked| {
             if let Err(error) = open_first(&handle, picked) {
                 failed(&handle, error);
@@ -438,6 +473,12 @@ fn build(
         Ok(window) => {
             #[cfg(target_os = "linux")]
             prevent_pinch_zoom(&window);
+            // The workbench has no browser keys of WebView2, also not F12 of
+            // DevTools; a debug build opens DevTools with the window instead.
+            #[cfg(debug_assertions)]
+            if std::env::var_os("VVORKFLOW_DEVTOOLS").is_some() {
+                window.open_devtools();
+            }
             let _ = window.set_zoom(app.state::<SettingsFile>().zoom_factor());
             super::tray::window_opened(app);
             Ok(label)
@@ -553,6 +594,7 @@ mod tests {
                 Workbench {
                     current,
                     engine: Err(closed()),
+                    dropped: DroppedPaths::default(),
                     workspaces: Vec::new(),
                     startup: None,
                     media: None,
@@ -560,6 +602,157 @@ mod tests {
             );
         }
         views
+    }
+
+    // Start on a saved engine whose credential the app could not read, then
+    // Retry access while the engine is offline: the read fills the shared
+    // cache, the connection fails, and the window keeps its failed router.
+    #[test]
+    fn a_window_keeps_retry_until_its_router_is_replaced() {
+        let views = three_windows();
+        let catalog = || EngineList {
+            current: Some("someone else".into()),
+            ..Default::default()
+        };
+        let list = views.engine_list("workbench-2", catalog());
+        assert_eq!(list.current.as_deref(), Some("peer"));
+        assert_eq!(list.unavailable_credentials, ["peer"]);
+        // A window on the local engine has nothing to retry.
+        let list = views.engine_list("main", catalog());
+        assert_eq!(list.current, None);
+        assert!(list.unavailable_credentials.is_empty());
+        // The catalog names it too: once.
+        let mut failed = catalog();
+        failed.unavailable_credentials.push("peer".into());
+        let list = views.engine_list("workbench-2", failed);
+        assert_eq!(list.unavailable_credentials, ["peer"]);
+        // A new router ends it.
+        let router = std::sync::Arc::new(vvorkflow_server::EngineRouter::remote(
+            "127.0.0.1:1".into(),
+            vvorkflow_server::Token::new(&"a".repeat(32)).unwrap(),
+        ));
+        views
+            .views
+            .lock()
+            .unwrap()
+            .get_mut("workbench-2")
+            .unwrap()
+            .engine = Ok(router);
+        let list = views.engine_list("workbench-2", catalog());
+        assert!(list.unavailable_credentials.is_empty());
+    }
+
+    fn drop_windows() -> Workbenches {
+        use std::sync::Arc;
+        use vvorkflow_server::{Endpoint, EngineRouter, Token};
+
+        let views = three_windows();
+        let local = Arc::new(EngineRouter::new(
+            Endpoint::in_folder(PathBuf::new()),
+            || panic!("a drop check must not start an engine"),
+        ));
+        let remote = Arc::new(EngineRouter::remote(
+            "127.0.0.1:1".into(),
+            Token::new(&"a".repeat(32)).unwrap(),
+        ));
+        {
+            let mut windows = views.views.lock().unwrap();
+            windows.get_mut("main").unwrap().engine = Ok(local.clone());
+            windows.get_mut("workbench-1").unwrap().engine = Ok(local);
+            windows.get_mut("workbench-2").unwrap().engine = Ok(remote);
+        }
+        views
+    }
+
+    #[test]
+    fn only_the_local_workbench_of_a_drop_can_inspect_and_copy_its_paths() {
+        use vvorkflow_protocol::ErrorCode;
+
+        let views = drop_windows();
+        let files = ["/a/one".to_owned(), "/a/two".to_owned()];
+        let first = &files[..1];
+        let paths = files.each_ref().map(PathBuf::from);
+        assert!(views.inspect_drop("main", first).is_err());
+        assert!(views.copy_drop("main", first).is_err());
+        views.receive_drop("main", &paths);
+        assert!(views.inspect_drop("workbench-1", first).is_err());
+        assert!(views.inspect_drop("main", &[]).is_err());
+        for extra in ["/a/other", "/a/./one", "/a/one/child"] {
+            let mixed = [files[0].clone(), extra.to_owned()];
+            assert!(views.inspect_drop("main", &mixed).is_err());
+        }
+        assert!(views.copy_drop("main", first).is_err());
+        views.inspect_drop("main", first).unwrap();
+        assert!(views.copy_drop("workbench-1", first).is_err());
+        assert!(views.copy_drop("main", &files).is_err());
+        // Another drop during the question does not change its sources.
+        views.receive_drop("main", &paths[1..]);
+        assert!(views.copy_drop("main", first).is_ok());
+        assert!(views.copy_drop("main", &files[1..]).is_err());
+        views.inspect_drop("main", &files[1..]).unwrap();
+        assert!(views.copy_drop("main", first).is_err());
+        assert!(views.copy_drop("main", &files[1..]).is_ok());
+
+        views.receive_drop("workbench-2", &paths);
+        let denied = views.inspect_drop("workbench-2", first).err().unwrap();
+        assert_eq!(denied.code, ErrorCode::PermissionDenied);
+        assert!(denied.message.contains("remote engine"));
+        assert!(views.copy_drop("workbench-2", first).is_err());
+
+        // Even another local workbench at the same label starts empty.
+        views.receive_drop("main", &paths);
+        let next = views.views.lock().unwrap().remove("workbench-1").unwrap();
+        views.replace("main", next).unwrap();
+        assert!(views.inspect_drop("main", first).is_err());
+        assert!(views.copy_drop("main", &files[1..]).is_err());
+        views.receive_drop("main", &paths);
+        views.inspect_drop("main", &files).unwrap();
+        assert!(views.copy_drop("main", first).is_ok());
+        views.remove("main");
+        assert!(views.copy_drop("main", first).is_err());
+    }
+
+    #[test]
+    fn a_drop_keeps_the_exact_drive_letter_at_inspection_and_copy() {
+        let views = drop_windows();
+        let original = [r"C:\a\x".to_owned()];
+        let changed = [r"c:\a\x".to_owned()];
+        views.receive_drop("main", &[PathBuf::from(&original[0])]);
+        assert!(views.inspect_drop("main", &changed).is_err());
+        views.inspect_drop("main", &original).unwrap();
+        assert!(views.copy_drop("main", &changed).is_err());
+        assert!(views.copy_drop("main", &original).is_ok());
+    }
+
+    #[test]
+    fn only_an_open_copy_question_keeps_its_sources() {
+        let views = drop_windows();
+        let files = ["/a/one".to_owned()];
+        let inspect = || {
+            views.receive_drop("main", &files.each_ref().map(PathBuf::from));
+            views.inspect_drop("main", &files).unwrap()
+        };
+        let copy = || views.copy_drop("main", &files);
+        let reading = inspect();
+        assert!(copy().is_err());
+        // A drop without a copy question, or an inspection that failed.
+        views.end_drop("main", reading);
+        assert!(copy().is_err());
+        drop(inspect());
+        let copying = copy().unwrap();
+        assert!(copy().is_err());
+        // A failed copy releases the selection for another try.
+        drop(copying);
+        let retry = copy().unwrap();
+        views.end_drop("main", retry);
+        assert!(copy().is_err());
+        // A late answer cannot clear the next drop of the same file.
+        let old = inspect();
+        drop(inspect());
+        views.end_drop("main", old);
+        let cancelled = copy().unwrap();
+        views.end_drop("main", cancelled);
+        assert!(copy().is_err());
     }
 
     fn claim(views: &Workbenches, label: &str, key: &str, continues: &[&str]) -> Claim {

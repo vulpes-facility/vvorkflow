@@ -7,7 +7,13 @@ import {
   useRef,
   useState,
 } from 'react'
-import { formatShortcut, readPixelToken, type Platform } from '@/shared/lib'
+import { formatShortcut, type Platform } from '@/shared/lib'
+import {
+  defaultTerminalFontSize,
+  zoomText,
+  textSize,
+  type ZoomStep,
+} from '@/shared/text-size'
 import {
   ContextMenu,
   ContextMenuContent,
@@ -28,11 +34,10 @@ import {
 } from './terminal-bindings'
 import { PasteWarningDialog } from './paste-warning-dialog'
 import { TerminalFindBar } from './terminal-find-bar'
-import { zoomedFontSize, zoomTerminal, type ZoomStep } from '../../model/zoom'
 
 /** The font size of the settings, or of the token when it has none. */
 const fontSizeOf = (setting: number | undefined) =>
-  setting ?? readPixelToken('--vv-terminal-font-size', 13)
+  setting ?? defaultTerminalFontSize()
 
 /** The zoom of a terminal that is not at the font size of the settings. */
 export interface TerminalZoom {
@@ -73,10 +78,10 @@ export function TerminalView({
   const windows = windowsKeyboard(props.session.folder)
   const base = fontSizeOf(props.fontSize)
   const [delta, zoom] = useReducer(
-    (current: number, step: ZoomStep) => zoomTerminal(base, current, step),
+    (current: number, step: ZoomStep) => zoomText(base, current, step),
     0,
   )
-  const fontSize = delta ? zoomedFontSize(base, delta) : props.fontSize
+  const fontSize = delta ? textSize(base, delta) : props.fontSize
   const reset = useCallback(() => zoom(0), [])
   const zoomChange = useRef(onZoom)
   useEffect(() => {

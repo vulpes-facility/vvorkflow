@@ -3,6 +3,86 @@
 See the [architecture](architecture.md) for the design and [core values](core-values.md) for owner decisions.\
 A feature stays in testing until the checks for its target platforms finish.
 
+## Version 0.19
+
+Version 0.19 adds these changes to [version 0.18](https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.18.0):
+
+- The repository is under the GNU Affero General Public License, version 3 only (`AGPL-3.0-only`), from this version ([Release](conventions/release.md)).\
+  The releases up to 0.18.0 stay under the MIT License.\
+  **About vvorkflow** shows the license and a link to the source of the build ([Menus](architecture/workbench.md#menus), rule 6).\
+  Each package has the text of the license and the copyright line with its [third-party notices](conventions/release.md#third-party-notices).
+- Scrolling an [Android terminal](architecture/android.md#terminals-and-recovery) keeps the soft keyboard open or closed, as it was before the scroll.
+- The soft keyboard of an [Android terminal](architecture/android.md#terminals-and-recovery) stays open after a switch from the editor, a rotation or a change in window size.
+- On Android, a pinch or **Text size** changes the text size of the terminals and of the editor, the Markdown preview and the diff of a file ([Text size](architecture/android.md#text-size)).\
+  The device keeps one size for all the terminals and one for all the text views.\
+  The line at the top stays in its place, and a caret in view stays in view.
+- The Android app keeps its content above the navigation bar, the display cutout and the soft keyboard ([Window insets](architecture/android.md#window-insets)).
+- A terminal highlights and opens only web addresses that start with `http://` or `https://`, have a host and have no user name or password ([Links](architecture/terminals.md#links), rule 3).\
+  The pointer on a hyperlink of a program shows the URL that the terminal opens.
+- While a program in a terminal requests mouse reports, the notice of a file link names **Shift+right-click** for the menu of the link ([Links](architecture/terminals.md#links)).
+- A file link in a terminal keeps its pointer and its underline while a program such as Claude Code draws its row again, with no move of the pointer ([Links](architecture/terminals.md#links), rule 1).
+- In a window of the local engine, a link in a terminal to a file outside the open folders opens that file in a tab after one question, which shows its full path ([Files outside the worktrees](architecture/files.md#files-outside-the-worktrees)).\
+  The tab reads and saves only that file, and it is not in the state or the backup of the workspace.\
+  A window of a remote engine keeps the notice.
+- On Windows, Ctrl+C reaches a program in a terminal that does not read its input in raw mode, such as `ping -t`, as in Windows Terminal ([Keys on Windows](architecture/terminals.md#keys-on-windows), rule 8).
+- The **Notifications** button at the right end of the status bar keeps the latest 100 notices of the window, with their source, time and full text, and counts the unseen errors ([Status bar notices](architecture/workbench.md#status-bar-notices)).\
+  A click on the current notice opens its entry, and a failed Git action also goes in the list.
+- **Help > Keyboard shortcuts** and the command palette open a list of the shortcuts and the pointer gestures of the window, with the keys of the system and a filter ([Command palette](architecture/workbench.md#command-palette), rule 8).
+- The Workspaces view always shows the local engine first, and the section of each engine has **New workspace** and **Open folder** for that engine ([Workspaces view](architecture/workbench.md#workspaces-view)).\
+  A window moves to another engine only when it opens a workspace or a folder of that engine, and Settings > Engine has no action that moves a window ([Connection manager](architecture/peers.md#connection-manager), rule 4).
+- The pairing form and **Manage permissions** in Settings > Engine have the permission presets **Full**, **Work**, **Read only** and **Pager only** ([Pairing permissions](architecture/peers.md#pairing-permissions)).\
+  A preset replaces the selection, which the user can still change before the confirmation, and an Android client gets only **Work** and **Read only**.\
+  `vvorkflow-server pair allow` and `pair connect` take the same presets with `--preset`, and an explicit `--grant` replaces the preset.
+- `vv ack` takes several IDs and prints one result for each ID in order, and `vv inbox --ack` prints one batch and then acknowledges only its items ([Workspace messages](architecture/mail.md#workspace-messages), rule 5).\
+  The Pager instructions use `--ack` only when no item needs a reply.
+- The repository no longer has the source of the legacy `vvorkflow-mail` plugin, and the public catalog no longer distributes it.\
+  The IDE still recognizes an installed `vvorkflow-mail` registration and switches it to Pager when the user confirms ([Install the Pager plugin](../README.md#install-the-pager-plugin)).
+- Only a window on the local engine takes the files that the user drops from the system, and only the files of that drop ([Drops from the system](architecture/files.md#drops-from-the-system)).
+- Copies of remote files refuse more types of programs, such as installers, disk images, shortcuts, Office add-ins and Remote Desktop connections ([Copies of remote files](architecture/files.md#copies-of-remote-files)).\
+  Access databases open with the mark of their origin, as office documents with macros do.
+- `vv ide launch` for an agent needs a first prompt of 1 to 4096 bytes, with `--prompt <text>`, or `--prompt -` for the standard input ([IDE actions of agents](architecture/workbench.md#ide-actions-of-agents)).\
+  A helper of the engine gives the prompt to Claude Code and Codex after `--`, and to Antigravity with `--prompt-interactive`, so no shell reads it.\
+  The launch record in Pager keeps the prompt, and the list of terminals shows only its size.\
+  On Windows, a batch program, such as the `.cmd` file of npm, refuses a line feed and a prompt that makes its command line longer than `cmd.exe` takes ([Agent launches](architecture/limits.md#agent-launches), rule 8).
+- On Windows, **Start** in the Agents view starts Codex in a `cmd.exe` terminal with no outer quotes around its command ([Agents](architecture/workbench.md#agents)).\
+  A quoted path, such as one in `C:\Program Files (x86)`, and a quoted word with `&`, `|`, `<`, `>`, `^`, `(` or `)`, such as `--profile "R&D"` in an argument line of the owner, stay as they are and do not run in the shell of the terminal.\
+  A `"`, `%` or `!` in the program path or in a saved word still refuses the launch.
+- The Android app, the Pager history of the desktop, and the messages of the engine show each path of a PC on Windows in its plain form, without `\\?\` ([Engineering](conventions/engineering.md#normalize-paths-at-each-boundary), rules 4 and 6).
+- On Windows, one path rule of the engine gives the plain form of a path to the shell, to the apps of the menu of an entry and to the external terminal ([Engineering](conventions/engineering.md#normalize-paths-at-each-boundary), rule 4).\
+  These actions refuse a path that has no plain form and tell this limit of Windows.
+- On Windows, the checks of shared workspaces match a drive or a share in its plain and its verbatim form by the same path rule, such as `\\server\share\secret` and `\\?\UNC\server\share\secret` ([Shared workspaces](architecture/peers.md#shared-workspaces), rule 1).\
+  The check of a folder reads the path only up to that folder, so the private folder of the engine stays private also under a shared parent.
+- One rule of the device names of Windows, such as `COM0` and `NUL.tar.gz`, covers the names of new projects on each system, the names of files on Windows, and the names of copies of remote files ([External apps and file managers](architecture/files.md#external-apps-and-file-managers)).
+- **Open in external terminal** opens only the projects root or a folder of an open worktree, after the local engine checks the folder ([External terminal](architecture/workbench.md#external-terminal)).
+- The [Linux user service](architecture/engine.md#linux-user-service) keeps `~/.local/bin/vvorkflow-server` on the installed release for archives and Debian packages.
+- The Linux user command also installs in a home folder on NFS or FUSE, where the file system cannot exchange two links in one step ([Linux user service](architecture/engine.md#linux-user-service)).
+- **New text file** (`mod+N`) and a double-click on the empty part of a tab strip open an untitled tab, such as `Untitled-1`, with plain text ([Untitled files](architecture/workbench.md#untitled-files)).\
+  The workspace keeps its text as a draft, and its save asks for the path in the save dialog of the system in a window of the local engine, or in the name dialog of the app in a window of a remote engine.\
+  As in VS Code, `mod+N` is now the key of **New text file**, and **New project** has no default key; it stays in the File menu, the command palette and the Welcome tab.
+- The default keys of the window are the keys of VS Code on each system ([Commands and input](architecture/workbench.md#commands-and-input)).\
+  **Reopen closed tab** is `mod+Shift+T`, **New terminal** is `Ctrl+Shift+~` (Shift with the key of `` ` ``), **Split editor right** is `mod+\`, and **Focus editor group 1** to **Focus editor group 9** are `Ctrl+1` to `Ctrl+9`, with `Ctrl+Shift+1` to `Ctrl+Shift+9` as second keys on Windows and Linux, and `Cmd+1` to `Cmd+9` on macOS.\
+  **Go back** and **Go forward** are `Alt+Left` and `Alt+Right` on Windows, `Ctrl+Alt+-` and `Ctrl+Shift+_` on Linux, and `Ctrl+-` and `Ctrl+Shift+_` on macOS.\
+  **Open folder…** is `Ctrl+K Ctrl+O` on Windows and Linux and stays `Cmd+O` on macOS, **Switch workspace…** is `Ctrl+R`, and **Show the line history** has no default key.\
+  The new chords are **Close all tabs** (`mod+K mod+W`), **Copy path** (`mod+K P`), **Reveal in file manager** (`mod+K R`) and **Keep tab open** (`mod+K Enter`), and the status bar shows that a chord waits for its second key.\
+  A key that the user set in Hotkeys stays the key of the user.\
+  A terminal on Windows and Linux gives Ctrl+Shift with the key of `` ` `` to the workbench, so **New terminal** also runs from a terminal.\
+  On Windows, a workbench window has no browser keys of WebView2, so F5 and Ctrl+R no longer reload it.
+
+The [milestone table](#existing-milestones) gives the status of each milestone.
+
+### Checks of version 0.19
+
+CI runs the screen tests in Chromium and WebKit.\
+It runs the app tests on Windows, Linux and macOS, and the Android check on an emulator.\
+It builds the Linux engine on x64 and ARM64.\
+It writes the third-party notices of each package and checks their licenses.\
+After the release, the [update check](../.github/workflows/update-check.yml) updates the installed Windows app of version 0.18 to version 0.19 through the status bar of the app.
+
+These checks are still open:
+
+- The [text size](architecture/android.md#text-size) and the soft keyboard of the [terminals](architecture/android.md#terminals-and-recovery) on a physical Android phone.
+- The [Linux user command](architecture/engine.md#linux-user-service) in a home folder on NFS on a real server.
+
 ## Version 0.18
 
 Version 0.18 adds these changes to [version 0.17](https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.17.0):
@@ -58,18 +138,18 @@ These checks are still open:
 - **Agents** MUST show the installed version and the actions to install, switch or remove the plugin.\
   Each action MUST run the bundled CLI in a new local terminal.\
   The app MUST NOT approve hooks, install a separate skill or automatically replace a previous registration.
-- Validate upgrades from the previous marketplace on macOS and Windows.\
+- Validate upgrades from an existing `vvorkflow-mail` installation on macOS and Windows.\
   Verify that a changed skill invalidates the build cache and requires a version change for each agent.\
   Check registration, notices during long tasks, acknowledgment and cleanup for each supported host.
 
-The [public catalog](https://github.com/vulpes-facility/agent-plugins/blob/main/.claude-plugin/marketplace.json) keeps the old plugin for existing installations.\
+When the IDE first included Pager, the public catalog still listed the old plugin for existing installations.\
 Tests in separate macOS and Windows profiles covered a new installation and an upgrade for all three agents.\
 Each profile had one active copy after the upgrade.\
 On both systems, updating the Codex mail plugin left the other installed plugin and its files unchanged.
 
 The [Windows Antigravity check](https://github.com/vulpes-facility/vvorkflow/actions/runs/49648173689) used the published 0.12.1 engine and Antigravity CLI 1.5.31.\
 It installed mail plugin 1.1.3 in a new account and upgraded the plugin from 1.1.1 to 1.1.3.\
-To repeat the check, run **Update check** on `develop` and select the Antigravity option.\
+To check installation, removal and reinstallation of the bundled Pager plugin, run **Update check** on `develop` and select the Antigravity option.\
 The check uses no model account.\
 Confirm notification, acknowledgment and the next notice during a live Antigravity task.
 
@@ -233,7 +313,7 @@ The live check between two computers is still open ([M35](#m35-peer-connections)
 | [M30 Cross-engine mail](#settings-and-agent-requirements)           | Exchange mail across workspaces on trusted engines.                                                                                                            | Done                  |
 | [M31 Direct access](architecture/peers.md#direct-remote-access-m31) | Connect over WSS with device authentication and permissions on a network the owner controls.                                                                   | In testing            |
 | [M32 Agent usage](#agent-usage-m32)                                 | Show the remaining allowance and the next reset for each supported agent in the Agents tab.                                                                    | Done                  |
-| [M33 Pager distribution](#m33-pager-distribution)                   | Use the organization marketplace and keep one skill for all three agents.                                                                                      | Published, in testing |
+| [M33 Pager distribution](#m33-pager-distribution)                   | Ship Pager in each IDE package and keep one skill for all three agents.                                                                                        | Published, in testing |
 | [M34 Workspace windows](#m34-workspace-windows)                     | Open more than one workspace in separate native windows.                                                                                                       | Done                  |
 | [M35 Peer connections](#m35-peer-connections)                       | Control all remote connections with one switch and grant access independently.                                                                                 | In testing            |
 | [M36 Android](#m36-android)                                         | Use PC workspaces, files and terminals from Android.                                                                                                           | Preview, in testing   |

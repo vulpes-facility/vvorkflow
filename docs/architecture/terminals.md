@@ -146,7 +146,13 @@ The next output can move the cursor to that row, but the engine does not restore
 6. The rules apply to each paste of the clipboard: Ctrl+V, Ctrl+Shift+V and Shift+Insert, which go through the paste event of the WebView, **Paste** in the terminal menu, and **Paste** in the Edit menu, which gives the text to the terminal as a paste event.\
    A drop of files sends their paths with no question, as a drop in Windows Terminal does.\
    The middle button does not paste on Windows.
-7. `tests/terminal-paste.test.ts` checks the rule, and `e2e/terminal-paste-rules.spec.ts` checks the dialog on the stories of each system.
+7. `tests/terminal-paste.test.ts` checks the rule, and `e2e/terminal-paste-rules.spec.ts` checks the dialog on the stories of each system.\
+   On a runner of CI, `e2e-app/system-input.test.ts` puts an image with no text on the clipboard and presses Alt+V and Ctrl+V with real keys of the system in a terminal of the app on Windows.\
+   A reader of the console input records gets the record of Alt+V that Windows Terminal sends, with the character `v` and Alt, and ConPTY gives it no record for the empty bracketed paste.\
+   It sees Ctrl+V only as the release of V with Ctrl, because the paste of the WebView takes the press.\
+   Programs of Node.js and Bun that read VT input, with and without the Kitty keys, as Claude Code, get exactly `ESC v`, or `CSI 118;3u` with the Kitty keys, and then the two markers of the empty bracketed paste.\
+   After each program starts, the terminal has the modes that it wrote through ConPTY: bracketed paste, and the Kitty keys in the place of the win32 input records.\
+   A program in the terminal reads the image as Claude Code does.
 
 ### Paste filter
 
@@ -181,13 +187,25 @@ It has no rule for one program, such as Claude Code or Codex.
 
 1. A link opens on Command+click on macOS, as in iTerm2 and Terminal.app, and on Ctrl+click on Windows and Linux, as in Windows Terminal and GNOME Terminal.\
    A click without the modifier selects text or goes to the program, as before.\
-   A link shows the pointer cursor and an underline while the pointer is on it.
+   A link shows the pointer cursor and an underline while the pointer is on it.\
+   The link MUST stay, with its pointer and its underline, while the program draws its row again and the pointer does not move, as Claude Code draws its screen many times in a second.\
+   xterm.js asks for the links of a row again after each draw of the row of the link, and a file link waits for the engine.\
+   Thus each terminal, and so its engine, keeps the answers of the paths of the last line that xterm.js asked for, by the current folder and the text of the path, and gives them at once for the same paths.\
+   A move of the pointer to another line, another current folder or a failed check asks the engine again.\
+   A click always looks for the file again: a file that is deleted after the check keeps its underline until the pointer moves to another line, and a click on it tells that it is not there.
 2. A link in plain text can continue on the next rows of a line that wraps, and the whole link opens from each of its rows.\
    The empty cells at the end of a row that wraps are not text:\
    a wide character that does not fit at the end of a row goes to the next row and leaves one,\
    and a terminal that grows without a reflow of the line, such as the line of the cursor, leaves the rest of the row.\
    A space that the program writes is text.
-3. A hyperlink of the program (OSC 8) to `http:` or `https:` opens outside the app, such as in the browser.\
+3. A web hyperlink of the program (OSC 8) opens outside the app, such as in the browser.\
+   Both a web hyperlink and a web address in plain text MUST start with `http://` or `https://`, have a host and have no user name or password.\
+   The terminal uses the same address check as the Markdown preview before it shows a link, offers to open it on Android or opens the standard form of the URL.\
+   A program can put a different address in the text of a hyperlink.\
+   On hover, the terminal MUST show the URL that it will open, including the ASCII form of an international host name, without moving the terminal grid.\
+   The pointer can move onto the address. A long address scrolls with the wheel or the keyboard.\
+   The address closes when the focus leaves the terminal.\
+   Escape closes the address without sending a key to the program. If another control has the focus, it still gets Escape.\
    A hyperlink to `file:` is a file link (rule 5).\
    A hyperlink with another scheme opens nothing.\
    A hyperlink comes before a link in plain text at the same place.
@@ -200,7 +218,8 @@ It has no rule for one program, such as Claude Code or Codex.
      A `)`, `]` or `}` at its end is not part of it when the address has no opening bracket for it:\
      `(https://example.com)` gives `https://example.com`,\
      and `https://en.wikipedia.org/wiki/Rust_(programming_language)` and `http://[::1]:8080/` stay whole.
-   - The text that remains MUST be a URL with a host, and the link opens that URL in its standard form, such as with the characters of a path that a URL encodes.
+   - The text that remains MUST pass the web address check in rule 3.\
+     A refused address such as `http:foo` or `https://user@example.com` and its query MUST NOT give a file link.
    - The rules take linear time in the length of the line, so a long line does not stop the terminal.
 5. A file link names a file or a folder on the computer of the engine, also for a remote engine.\
    It is a `file:` hyperlink, such as `file:///C:/repo/src/main.rs` on Windows or `file://host/home/me/repo/src/main.rs` on Linux and macOS, or a path in plain text:
@@ -223,17 +242,24 @@ It has no rule for one program, such as Claude Code or Codex.
     A path on a share of another computer, such as `\\server\share\notes.md`, is not a link either, because a lookup of a share can make the engine wait.\
     A path in a web link is a part of the web link, such as `src/app.ts` in `https://example.com/?p=src/app.ts`.
 11. A click on a file link of an open worktree opens the file in an editor tab, at its line and column, and a click on a folder shows it in the Explorer, selected and with the focus.\
-    A click on a file outside the open worktrees tells in the status bar that it is not in an open folder of the workspace, and, on an engine of this computer, that its menu opens it in another app (rule 16).\
+    In a window of the local engine, a click on a file outside the open worktrees asks first, and then opens that one file in a tab, at its line and column ([Files outside the worktrees](files.md#files-outside-the-worktrees)).\
+    A PDF or an Office document outside them, and each file outside them in a window of a remote engine, does not open in a tab: the click tells in the status bar that it is not in an open folder of the workspace ([Shared workspaces](peers.md#shared-workspaces), rule 5).\
+    When the menu can open the file in another app (rule 16), the notice MUST say **Shift+right-click** if the program requests mouse reports when the notice appears, or **Right-click** otherwise.\
     A click on a `file:` hyperlink that the workbench cannot open tells the reason in the status bar: a file that is not there, or a relative path without a known folder.
 12. Links do not change the mouse reports that a program asks for.\
-    A right-click on a file link or a `file:` hyperlink shows the items of the link (rule 16) before the items of the terminal menu.\
+    Use **Shift+right-click** when the program requests mouse reports and **Right-click** otherwise.\
+    On a file link or a `file:` hyperlink, the menu shows the items of the link (rule 16) before the items of the terminal menu.\
     A menu that the keyboard opens has no items of a link.
 13. The engine MUST NOT set `FORCE_HYPERLINK` in the environment of a session, as the standard terminals do not.\
     Each child process gets the variable, and the `supports-hyperlinks` package then writes OSC 8 also when its output is not a terminal.\
     So the commands that an agent runs with captured output, and the output that goes into a file, would get escape sequences.\
     The paths in plain text (rule 5) and the `file:` hyperlinks cover Claude Code and Codex without it.
 14. A touch screen has no modifier key, so a page can let a tap of a finger on a web address in plain text open it, as the [Android app](android.md#terminals-and-recovery) does.\
-    A tap ends in less than 700 ms and moves less than 30 px each way, as a tap of xterm.js, so a scroll and a long press open nothing.\
+    A tap ends in less than 700 ms.\
+    The distance from the first point MUST stay below the touch slop of the device, including at release.\
+    A scroll away from the first visible row, a second finger or a pointer cancellation MUST cancel the tap.\
+    Output that the view follows at the bottom, or that leaves the same row at the top of the view, MUST keep the tap.\
+    Scrolling MUST leave the soft keyboard open if it was open, or closed if it was closed.\
     The press on the address makes no mouse events, so the terminal does not take the focus for it.\
     On a page that enables these taps, a tap elsewhere focuses the terminal input in the same gesture.\
     The desktop keeps the modifier of rule 1 also on a touch screen.
@@ -251,12 +277,13 @@ It has no rule for one program, such as Claude Code or Codex.
     The connection keeps each token of a `loose` answer, under the admission of the connection.\
     A token ends after 10 minutes, after a contraction of what the engine shares, when the connection ends, which a change of the grants of the device also does, and when the file changes, by its revision; a token that no longer holds goes at its next use.\
     A connection keeps at most 64 tokens, and a new one ends the oldest.\
-    The terminal also asks for an absolute path outside the open worktrees, and a `loose` answer is a link (rule 10), whose menu opens the file in another app (rule 16).\
+    The terminal also asks for an absolute path outside the open worktrees, and a `loose` answer is a link (rule 10), which opens in a tab of a window of the local engine (rule 11), and whose menu opens the file in another app (rule 16).\
     The answer is one of these:
     - `worktree`: an entry of a worktree of the request that the rules of an entry allow, also the worktree itself, with the worktree as the client opened it and the path in it; the link then opens as rule 11 says;
     - `loose`: a regular file outside the worktrees of the request, by an opaque token and the name of the file; the token reaches that one file, never its folder, its other files, git, a search or a watch;
     - `none`: one answer for a path that does not exist, that the client does not reach, that has a `.git` name, that is in the private folder, or that is not a file or a folder.
 16. The menu of a link to a file has **Open in default app**, **Open with…** where the system has its chooser, and the action of the file manager of the system: **Reveal in Finder**, **Show in File Explorer** or **Show in File Manager**.\
+    In a window of the local engine, the menu of a file outside the open worktrees that a click opens in a tab (rule 11) starts with **Open in tab**, which asks as the click does.\
     The menu of a link to a folder has only the action of the file manager, because the default app of a folder is the file manager.\
     They are the actions of the Explorer menu, through the same command of the app core ([External apps and file managers](files.md#external-apps-and-file-managers)), and they open each type of file, as the system does.\
     A file outside the open worktrees opens by the token of its `loose` answer.\
@@ -314,7 +341,8 @@ It has no rule for one program, such as Claude Code or Codex.
    Ctrl+0 sends nothing: on Windows and Linux, Ctrl+0, Ctrl+- and Ctrl+= are keys of the [zoom](#zoom), as in Windows Terminal and GNOME Terminal.\
    Another key with no control character, such as Ctrl+;, goes on to xterm.js, which sends nothing for it.
 4. Known limit: what Terminal.app sends for Ctrl with a digit is not verified; a check on a real Mac follows.
-5. The keys of the workbench stay: Ctrl+Shift+1 to Ctrl+Shift+9 on Windows and Linux, and Command+1 to Command+9 on macOS ([Terminal](../conventions/design.md#terminal)).\
+5. On Windows and Linux, Ctrl+1 to Ctrl+9, the first keys of **Focus editor group** as in VS Code, go to the program by this rule, and the second keys Ctrl+Shift+1 to Ctrl+Shift+9 stay keys of the workbench.\
+   On macOS, Command+1 to Command+9 stay keys of the workbench ([Terminal](../conventions/design.md#terminal)).\
    On macOS, Ctrl goes to the program, so Ctrl+Shift+2 sends NUL there.
 6. `apps/desktop/tests/keyboard-layouts.test.ts` checks the rule with one layout for each class, and `apps/desktop/e2e/terminal-control-keys.spec.ts` checks the bytes that the terminal sends on each system, with the digits of French AZERTY and a Korean letter.
 
@@ -351,6 +379,10 @@ It has no rule for one program, such as Claude Code or Codex.
    If a later version does not have one of them, the terminal takes the Kitty keyboard protocol only and sends no records, the app writes one warning to the log, and `apps/desktop/tests/terminal-keyboard.test.ts` fails for the installed xterm.js package.
 7. `apps/desktop/e2e/terminal-keyboard-modes.spec.ts` checks the records and the Kitty keys of Enter, Shift+Enter, Ctrl+Enter, and Alt+Enter in Chromium, with one layout for each class: English (US), German (AltGr text), French (AZERTY), and Korean (2-set) with a composition.\
    The `app-windows` job of CI runs a reader of key records and a Kitty program in the real app.
+8. Ctrl+C in a terminal on Windows does what it does in Windows Terminal.\
+   A program that reads its input in raw mode, such as Claude Code or Codex, reads Ctrl+C as a key.\
+   For a program that does not, such as `ping -t`, ConPTY sends the Ctrl+C event to the processes of the terminal, which the engine lets them take ([Child processes](engine.md#child-processes), rule 3).\
+   The `crates (windows-2025)` job of CI starts the engine as the app starts it and checks that a program in a terminal gets the event (`crates/vvorkflow-server/tests/client.rs`).
 
 ### Zoom
 
@@ -383,7 +415,8 @@ It has no rule for one program, such as Claude Code or Codex.
    A key that the user holds zooms again at each repeat.\
    The terminal then fits its columns and rows to the new cells and sends the new size to its session, by the same path as a change of the font in the settings.
 6. The zoom belongs to the terminal of one tab, and the app does not keep it, as the standard terminals do not.\
-   While the terminal of the active tab has a zoom, the end of the status bar shows its font size, such as `15px`, and a press on it resets the zoom.
+   While the terminal of the active tab has a zoom, the end of the status bar shows its font size, such as `15px`, and a press on it resets the zoom.\
+   On Android, a pinch or **Text size** zooms all the terminals of the device by the same steps, and the device keeps the font size ([Text size](android.md#text-size)).
 7. On Windows, Ctrl with the wheel zooms the terminal under the pointer, as Windows Terminal does: `ControlInteractivity::_mouseZoomHandler` takes one step for each wheel event, by its sign.\
    A program that reads the mouse gets the wheel with Ctrl, and Ctrl+Shift with the wheel makes no zoom, as in `ControlInteractivity::MouseWheel`; Alt and the Windows key also make no zoom.\
    A touchpad pinch makes no zoom.\
@@ -622,5 +655,5 @@ An existing shell keeps its host until the session ends.
 Status: the sessions of the engine are done (M4), in `crates/vvorkflow-engine/src/session.rs`, with the methods, the frames, the events, and `shutdown` with `force`.\
 The engine in `crates/vvorkflow-engine/src/terminal/` follows the screen model of xterm.js 6.0.0.
 The desktop tests compare the restored screen with the pinned xterm.js version, including the way it wraps long lines after a resize.\
-The terminal tabs show the real sessions: New terminal on the Welcome tab (`mod+Shift+T`) starts a session in the first open worktree, a tab that stays hidden for 5 minutes drops its terminal, and the close of a terminal tab ends the session, after a question.\
+The terminal tabs show the real sessions: New terminal on the Welcome tab (`Ctrl+Shift+~`, Shift with the key of `` ` ``) starts a session in the first open worktree, a tab that stays hidden for 5 minutes drops its terminal, and the close of a terminal tab ends the session, after a question.\
 The primary uses the sessions of an earlier engine and stops it only when it has no session ([Engine versions](engine.md#engine-versions)).

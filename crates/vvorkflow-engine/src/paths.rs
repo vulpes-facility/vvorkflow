@@ -1,6 +1,8 @@
 //! The one form of a path of this computer at each boundary
 //! (`docs/conventions/engineering.md`, "Normalize paths at each boundary").
 
+use std::borrow::Cow;
+use std::fmt;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
@@ -29,7 +31,10 @@ impl RealPath {
             .map_err(|real| {
                 io::Error::new(
                     io::ErrorKind::InvalidData,
-                    format!("The path {} is not UTF-8.", Path::new(&real).display()),
+                    format!(
+                        "The path {} is not UTF-8.",
+                        external(Path::new(&real)).display()
+                    ),
                 )
             })
     }
@@ -92,18 +97,9 @@ impl RealPath {
         Path::new(&self.0)
     }
 
-    /// The path for a shell, another program, or a person: on Windows without
-    /// `\\?\` where a plain path names the same entry. It is never compared
-    /// or stored.
-    pub fn for_external(&self) -> &Path {
-        #[cfg(windows)]
-        {
-            dunce::simplified(self.as_path())
-        }
-        #[cfg(not(windows))]
-        {
-            self.as_path()
-        }
+    /// The path for another program or a person: [`external`].
+    pub fn for_external(&self) -> Cow<'_, Path> {
+        external(self.as_path())
     }
 
     /// Whether this path is `base` or an entry in it.
@@ -136,6 +132,120 @@ impl RealPath {
     }
 }
 
+/// A `\\?\` path of Windows whose plain form would name another entry or
+/// pass `MAX_PATH`, which a shell does not get.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NoPlainForm;
+
+impl fmt::Display for NoPlainForm {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(
+            "Windows apps cannot open this path: its plain form is longer than 259 characters, \
+             names another entry, or has a name that is reserved for a device or ends with a \
+             dot or a space",
+        )
+    }
+}
+
+/// The path that a shell or another program gets: on Windows the plain form
+/// of a `\\?\` path, of a drive or of a share, because a shell does not
+/// read the verbatim form in each call (the "Open with" chooser answers
+/// `E_INVALIDARG`, and `cmd.exe` does not start in such a folder); else the
+/// path as it is. Refuses a `\\?\` path with no plain form that names the
+/// same entry, so that no program, which can simplify it again, gets it.
+pub fn for_shell(path: &Path) -> Result<Cow<'_, Path>, NoPlainForm> {
+    #[cfg(windows)]
+    {
+        let Some(text) = path.to_str() else {
+            let verbatim = path.as_os_str().as_encoded_bytes().starts_with(br"\\?\");
+            return if verbatim {
+                Err(NoPlainForm)
+            } else {
+                Ok(Cow::Borrowed(path))
+            };
+        };
+        if let Some(plain) = plain_windows_path(text) {
+            return plain
+                .map(|plain| Cow::Owned(plain.into()))
+                .ok_or(NoPlainForm);
+        }
+    }
+    Ok(Cow::Borrowed(path))
+}
+
+/// The form of any path for a person or a program that also takes the
+/// verbatim form, also of a text that does not resolve, such as the path of
+/// a request in a message: [`for_shell`], or the text as it is for a
+/// `\\?\` path with no plain form, which still names the entry. It is never
+/// compared or stored.
+pub fn external(path: &Path) -> Cow<'_, Path> {
+    for_shell(path).unwrap_or(Cow::Borrowed(path))
+}
+
+/// The spelling for a check by text before a lookup on Windows. A path
+/// with no equivalent plain spelling keeps its prefix. This text never
+/// replaces a `RealPath` and is never used for the lookup itself.
+#[cfg(any(windows, test))]
+pub(crate) fn windows_lexical(path: PathBuf) -> PathBuf {
+    path.to_str()
+        .and_then(plain_windows_path)
+        .flatten()
+        .map(PathBuf::from)
+        .unwrap_or(path)
+}
+
+/// The text of [`external`] for a message, from the text of a path.
+pub fn shown(path: &str) -> impl fmt::Display + '_ {
+    struct Shown<'a>(Cow<'a, Path>);
+    impl fmt::Display for Shown<'_> {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            self.0.display().fmt(f)
+        }
+    }
+    Shown(external(Path::new(path)))
+}
+
+/// The plain form of a `\\?\` path of Windows, of a drive or of a share,
+/// when it names the same entry: none inside for a path with no plain form,
+/// and none at all for a path that is not in the `\\?\` form. The plain form
+/// and its NUL fit in `MAX_PATH` (260 UTF-16 units), and each name keeps its
+/// meaning: it is not empty, has no character that Windows refuses, does not
+/// end with a dot or a space, and is not a device
+/// (learn.microsoft.com, "Naming Files, Paths, and Namespaces").
+#[cfg(any(windows, test))]
+fn plain_windows_path(text: &str) -> Option<Option<String>> {
+    let rest = text.strip_prefix(r"\\?\")?;
+    let share = rest
+        .get(..4)
+        .filter(|prefix| prefix.eq_ignore_ascii_case(r"UNC\"))
+        .map(|_| &rest[4..]);
+    let (plain, names) = match (share, rest.as_bytes()) {
+        (Some(share), _) => (format!(r"\\{share}"), share),
+        (None, [drive, b':', b'\\', ..]) if drive.is_ascii_alphabetic() => {
+            (rest.to_owned(), &rest[3..])
+        }
+        _ => return Some(None),
+    };
+    let names = names.strip_suffix('\\').unwrap_or(names);
+    // A share path names a server and a share at least; a drive root none.
+    let kept = match share {
+        Some(_) => names.split('\\').count() >= 2 && names.split('\\').all(plain_name),
+        None => names.is_empty() || names.split('\\').all(plain_name),
+    };
+    Some((kept && plain.encode_utf16().count() < 260).then_some(plain))
+}
+
+/// Whether a name means the same in a plain path of Windows as in a `\\?\`
+/// path, where Windows takes each name as it is.
+#[cfg(any(windows, test))]
+fn plain_name(name: &str) -> bool {
+    let refused = |c: char| (c as u32) < 32 || r#"<>:"/|?*"#.contains(c);
+    if name.is_empty() || name.ends_with(['.', ' ']) || name.chars().any(refused) {
+        return false;
+    }
+    !vvorkflow_protocol::windows_names::is_device_in_plain_path(name)
+}
+
 impl Serialize for RealPath {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(&self.0)
@@ -144,7 +254,7 @@ impl Serialize for RealPath {
 
 #[cfg(test)]
 mod tests {
-    use super::RealPath;
+    use super::{RealPath, external, plain_windows_path};
     use std::path::Path;
 
     #[test]
@@ -230,6 +340,49 @@ mod tests {
         assert!(!plain.for_external().to_string_lossy().starts_with(r"\\?\"));
     }
 
+    /// A person reads the plain form of a path of a drive or a share of
+    /// Windows that names the same entry. A long path and a name that only
+    /// the verbatim form allows keep their text, which still names the entry,
+    /// and a shell does not get them.
+    #[cfg(windows)]
+    #[test]
+    fn a_person_reads_the_plain_form_where_it_names_the_same_entry() {
+        use super::{NoPlainForm, for_shell};
+        for (path, shown) in [
+            (r"\\?\C:\work\app", r"C:\work\app"),
+            (r"C:\work\app", r"C:\work\app"),
+            (r"\\?\UNC\server\share\app", r"\\server\share\app"),
+            (r"\\server\share\app", r"\\server\share\app"),
+            (r"\\?\C:\work\con", r"\\?\C:\work\con"),
+            (r"\\?\C:\work\name.", r"\\?\C:\work\name."),
+        ] {
+            assert_eq!(external(Path::new(path)), Path::new(shown), "{path}");
+        }
+        let long = format!(r"\\?\C:\{}", "a".repeat(300));
+        assert_eq!(external(Path::new(&long)), Path::new(&long));
+        for kept in [
+            long.as_str(),
+            r"\\?\C:\work\NUL.tar.gz",
+            r"\\?\C:\work\name.",
+        ] {
+            assert_eq!(external(Path::new(kept)), Path::new(kept));
+            assert_eq!(for_shell(Path::new(kept)), Err(NoPlainForm));
+        }
+        assert_eq!(
+            for_shell(Path::new(r"\\?\C:\work\app")).unwrap(),
+            Path::new(r"C:\work\app")
+        );
+        let real = RealPath::issued(r"\\?\UNC\server\share\app").unwrap();
+        assert_eq!(real.for_external(), Path::new(r"\\server\share\app"));
+        assert_eq!(real.as_str(), r"\\?\UNC\server\share\app");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_person_reads_a_path_of_unix_as_it_is() {
+        assert_eq!(external(Path::new("/work/app")), Path::new("/work/app"));
+    }
+
     #[test]
     fn an_issued_text_is_its_value_and_no_other_text_is() {
         let base = tempfile::tempdir().unwrap();
@@ -296,5 +449,77 @@ mod tests {
             serde_json::to_string(&real).unwrap(),
             serde_json::to_string(real.as_str()).unwrap()
         );
+    }
+
+    /// The plain form of a `\\?\` path names the same entry, of a drive or
+    /// of a share, and fits `MAX_PATH` with its NUL; else there is none.
+    #[test]
+    fn a_verbatim_path_has_a_plain_form_only_when_it_names_the_same_entry() {
+        let plain = |text: &str| plain_windows_path(text);
+        let kept =
+            |text: &str, form: &str| assert_eq!(plain(text), Some(Some(form.into())), "{text}");
+        let refused = |text: &str| assert_eq!(plain(text), Some(None), "{text}");
+        kept(
+            r"\\?\C:\Users\dev\AppData\Local\Temp\x.png",
+            r"C:\Users\dev\AppData\Local\Temp\x.png",
+        );
+        kept(r"\\?\UNC\server\share\x.png", r"\\server\share\x.png");
+        kept(r"\\?\unc\server\share\notes", r"\\server\share\notes");
+        kept(r"\\?\C:\", r"C:\");
+        kept(r"\\?\C:\a\console.txt", r"C:\a\console.txt");
+        kept(r"\\?\C:\a\COM10.txt", r"C:\a\COM10.txt");
+        kept(r"\\?\C:\a\LPT", r"C:\a\LPT");
+        kept("\\\\?\\C:\\a\\nul\u{a0}.txt", "C:\\a\\nul\u{a0}.txt");
+        assert_eq!(plain(r"C:\Users\dev\x.png"), None);
+        // 257 UTF-16 units, and the limit: 259 and a NUL.
+        for (prefix, folder) in [
+            (r"\\?\C:\", r"C:\"),
+            (r"\\?\UNC\srv\share\", r"\\srv\share\"),
+        ] {
+            let name = "a".repeat(257 - folder.len() - 5);
+            kept(
+                &format!(r"{prefix}{name}\x.rs"),
+                &format!(r"{folder}{name}\x.rs"),
+            );
+            let name = "a".repeat(259 - folder.len() - 5);
+            kept(
+                &format!(r"{prefix}{name}\x.rs"),
+                &format!(r"{folder}{name}\x.rs"),
+            );
+            refused(&format!(r"{prefix}{name}a\x.rs"));
+        }
+        for device in [
+            "NUL",
+            "nul.txt",
+            "NUL.tar.gz",
+            "con.txt.bak",
+            "Aux",
+            "prn .txt",
+            "COM1",
+            "com0.log",
+            "lpt0.tar.gz",
+            "COM¹.txt",
+            "LPT²",
+            "lpt³.md",
+            "LPT9.x",
+            "CONIN$",
+            "conout$.txt",
+        ] {
+            refused(&format!(r"\\?\C:\a\{device}"));
+            refused(&format!(r"\\?\UNC\server\share\{device}"));
+        }
+        for other in [
+            r"\\?\C:\a\draft.",
+            r"\\?\C:\a\draft ",
+            r"\\?\C:\a\..\b",
+            r"\\?\C:\a\\b",
+            r"\\?\C:\a\b:stream",
+            r"\\?\UNC\server",
+            r"\\?\UNC\",
+            r"\\?\Volume{0b0f}\a.txt",
+            r"\\?\GLOBALROOT\Device\x",
+        ] {
+            refused(other);
+        }
     }
 }

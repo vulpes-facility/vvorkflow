@@ -8,6 +8,7 @@ const {
   authorizeEngine,
   listEngines,
   listProjects,
+  openExternalTerminal,
   openFolder,
   readStatus,
   searchText,
@@ -21,16 +22,44 @@ beforeEach(() => {
 })
 
 describe('the engine client', () => {
+  it('requests the projects root or an entry of an open worktree for the external terminal', async () => {
+    invoke.mockResolvedValue(null)
+    await openExternalTerminal()
+    await openExternalTerminal('/code/app')
+    await openExternalTerminal('/code/app', 'src/a folder')
+    expect(invoke.mock.calls).toEqual([
+      ['open_external_terminal', { folder: 'projectsRoot' }],
+      [
+        'open_external_terminal',
+        { folder: { entry: { worktree: '/code/app', path: '' } } },
+      ],
+      [
+        'open_external_terminal',
+        { folder: { entry: { worktree: '/code/app', path: 'src/a folder' } } },
+      ],
+    ])
+  })
+
   it('reports and retries an unavailable credential using only the engine id', async () => {
     const list = {
       current: null,
       engines: [{ id: '1', name: 'Host', address: 'localhost:9000' }],
       unavailableCredentials: ['1'],
     }
-    invoke.mockResolvedValueOnce(list).mockResolvedValueOnce(null)
+    // Another engine than the one of this window: no reload.
+    const reload = vi.fn()
+    vi.stubGlobal('window', { location: { reload } })
+    invoke.mockResolvedValueOnce(list).mockResolvedValueOnce(false)
     expect(await listEngines()).toEqual(list)
     await authorizeEngine('1')
     expect(invoke).toHaveBeenLastCalledWith('authorize_engine', { id: '1' })
+    expect(reload).not.toHaveBeenCalled()
+    // The engine of this window: the app core reconnected it, and the page
+    // loads again on the new connection.
+    invoke.mockResolvedValueOnce(true)
+    await authorizeEngine('1')
+    expect(reload).toHaveBeenCalledOnce()
+    vi.unstubAllGlobals()
   })
 
   it('sends the request and returns the parsed answer', async () => {

@@ -8,9 +8,14 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+pub mod windows_names;
+
+/// The permission presets that the desktop and the pairing CLI share.
+pub const PAIRING_PRESETS: &str = include_str!("../pairing-presets.json");
+
 /// The version of this protocol. It changes at each change that an older
 /// client or engine cannot read, also a new method.
-pub const PROTOCOL_VERSION: u32 = 19;
+pub const PROTOCOL_VERSION: u32 = 20;
 
 /// The first protocol version whose session requests, frames, and session
 /// events keep their shape in each later version, so that an app can use the
@@ -48,6 +53,14 @@ pub enum Request {
     /// desktop action. Answers a [`ResolvedEntry`]. Since protocol 19.
     #[serde(rename = "entry.resolveLoose")]
     ResolveLoose(ResolveLoose),
+    /// Keeps the loose file of a token of [`Location::Loose`] for a tab of a
+    /// local desktop, until [`Request::CloseLoose`]. Answers [`Done`]. Since
+    /// protocol 20.
+    #[serde(rename = "entry.openLoose")]
+    OpenLoose(LooseRef),
+    /// Ends a token of a loose file. Answers [`Done`]. Since protocol 20.
+    #[serde(rename = "entry.closeLoose")]
+    CloseLoose(LooseRef),
     /// Answers each [`ChangedPath`] of the worktree.
     #[serde(rename = "git.status")]
     ReadStatus(ReadStatus),
@@ -127,6 +140,19 @@ pub enum Request {
     /// Writes a file. Answers its new [`FileVersion`].
     #[serde(rename = "file.write")]
     WriteFile(WriteFile),
+    /// Answers the [`FileText`] of the loose file of a token that
+    /// [`Request::OpenLoose`] keeps. Since protocol 20.
+    #[serde(rename = "file.readLoose")]
+    ReadLoose(LooseRef),
+    /// Writes the loose file of a token that [`Request::OpenLoose`] keeps.
+    /// Answers its new [`FileVersion`]. Since protocol 20.
+    #[serde(rename = "file.writeLoose")]
+    WriteLoose(WriteLoose),
+    /// Makes a new file outside the worktrees for a tab of a local desktop,
+    /// and keeps it as [`Request::OpenLoose`] keeps a token. Answers a
+    /// [`LooseCreated`]. Since protocol 20.
+    #[serde(rename = "file.createLoose")]
+    CreateLoose(CreateLoose),
     /// Answers the [`FileText`] of a file in the commit `HEAD`.
     #[serde(rename = "git.show")]
     ShowFile(ShowFile),
@@ -258,6 +284,8 @@ pub enum Response {
     Entries(Vec<DirectoryEntry>),
     Entry(ResolvedEntry),
     Located(Located),
+    // Before `Version`, which has a part of its fields.
+    LooseCreated(LooseCreated),
     // Before `Range`, which has a part of its fields.
     CopyRange(CopyRange),
     Status(Vec<ChangedPath>),
@@ -477,6 +505,53 @@ pub struct LocateEntry {
 #[serde(rename_all = "camelCase")]
 pub struct ResolveLoose {
     pub token: String,
+}
+
+/// The loose file of a token that `entry.locate` gave this connection, for
+/// a tab of a local desktop: only a client on the computer of the engine
+/// opens, reads, writes or closes it, and the token reaches that one file.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LooseRef {
+    pub token: String,
+}
+
+/// Writes the text of the loose file of a token that `entry.openLoose`
+/// keeps, as [`WriteFile`] writes a file of a worktree, only over the file
+/// that is there.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WriteLoose {
+    pub token: String,
+    pub text: String,
+    /// The version of the file that the text replaces.
+    pub expected: String,
+}
+
+/// Makes a new file with the text at an absolute path outside the worktrees
+/// that the client knows, which the user chose in a save dialog of the
+/// system. Only a client on the computer of the engine makes one, never
+/// over a file that is there, and only on a drive of that computer.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateLoose {
+    /// The absolute path of the new file.
+    pub path: String,
+    pub text: String,
+    /// The worktrees that the client knows, as `folder.open` answered them:
+    /// a path in an open one of these is refused, because the client writes
+    /// it with `file.write`.
+    pub worktrees: Vec<String>,
+}
+
+/// The new file of [`CreateLoose`]: the token that a tab keeps, as
+/// `entry.openLoose` keeps one, the name of the file, and its version.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LooseCreated {
+    pub token: String,
+    pub name: String,
+    pub version: String,
 }
 
 /// Where a path of [`LocateEntry`] is. The answer never holds the absolute
@@ -829,6 +904,9 @@ pub struct MailLaunch {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+    /// The first prompt, absent for a shell or a record from an earlier engine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
     /// The public mail ID of the agent in the new terminal, once it
     /// registered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -987,6 +1065,9 @@ pub struct SessionLaunch {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+    /// The size of the first prompt in UTF-8 bytes. Only the ledger keeps the text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_bytes: Option<usize>,
     /// 1: a launched session never launches another one.
     pub depth: u8,
     /// UTC milliseconds.
@@ -1970,6 +2051,10 @@ pub fn schema() -> schemars::Schema {
         locate_entry: LocateEntry,
         located: Located,
         resolve_loose: ResolveLoose,
+        loose_ref: LooseRef,
+        write_loose: WriteLoose,
+        create_loose: CreateLoose,
+        loose_created: LooseCreated,
         read_status: ReadStatus,
         git_state: GitState,
         git_update: GitUpdate,
@@ -2348,6 +2433,7 @@ mod tests {
                 profile: "codex".into(),
                 model: Some("gpt-5".into()),
                 effort: None,
+                prompt_bytes: Some(3),
                 depth: 1,
                 launched_ms: 7,
             }),
@@ -2356,7 +2442,7 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&launched).unwrap()["launched"],
             json!({"id": "l", "parentId": "p", "parentAgent": "a1", "parentProgram": "claude",
-                "profile": "codex", "model": "gpt-5", "depth": 1, "launchedMs": 7})
+                "profile": "codex", "model": "gpt-5", "promptBytes": 3, "depth": 1, "launchedMs": 7})
         );
         let run = MailRun {
             workspace: None,
@@ -2381,12 +2467,20 @@ mod tests {
             folder: "/r".into(),
             model: None,
             effort: Some("high".into()),
+            prompt: None,
             child: None,
         };
         assert_eq!(
-            serde_json::to_value(launch).unwrap(),
+            serde_json::to_value(&launch).unwrap(),
             json!({"profile": "claude", "session": "s", "folder": "/r", "effort": "high"})
         );
+        let old = serde_json::to_value(&launch).unwrap();
+        assert_eq!(serde_json::from_value::<MailLaunch>(old).unwrap(), launch);
+        let record = MailLaunch {
+            prompt: Some("한".into()),
+            ..launch
+        };
+        assert_eq!(serde_json::to_value(record).unwrap()["prompt"], "한");
     }
 
     /// The committed schema MUST match the types; the TypeScript client is

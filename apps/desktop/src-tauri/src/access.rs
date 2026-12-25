@@ -74,7 +74,10 @@ pub async fn local_access(app: AppHandle, action: Action) -> Result<access::Stat
     if let Action::Forget { id } = &action
         && views.in_use(&format!("{}{id}", super::engines::PEER))
     {
-        return Err("Switch the windows that use this device to another engine first.".into());
+        return Err(
+            "Close the windows that use this device, or open a workspace on another engine in them first."
+                .into(),
+        );
     }
     let binding = matches!(action, Action::Bind { .. });
     // A forgotten device is a removed engine: the same rule removes its
@@ -86,6 +89,7 @@ pub async fn local_access(app: AppHandle, action: Action) -> Result<access::Stat
                 app.state::<super::SettingsFile>()
                     .forget_engine(&engine)
                     .map_err(|e| e.message)?;
+                engines.unselect(&engine).map_err(|e| e.message)?;
                 control(&app, action).await
             })
             .await?
@@ -105,25 +109,30 @@ pub async fn local_access(app: AppHandle, action: Action) -> Result<access::Stat
 
 /// Reads or changes what the local engine shares with the other devices
 /// (`docs/architecture/peers.md`, "Shared workspaces"). Each window hears of
-/// a change.
+/// a change. A change, and a read of Settings > Engine, start the local
+/// engine; a read with `start` false, as of the Workspaces view, never does.
 #[tauri::command]
 pub async fn local_sharing(
     app: AppHandle,
     action: access::SharingAction,
+    start: Option<bool>,
 ) -> Result<access::SharingState, String> {
     let reading = matches!(action, access::SharingAction::ReadSharing);
-    let engine = app.state::<super::EngineState>();
-    let router = engine
-        .inner()
-        .as_ref()
-        .map_err(|error| error.message.clone())?;
-    // The hello starts the local engine when it does not run.
-    router
-        .request(Request::Hello(Hello {
-            protocol: PROTOCOL_VERSION,
-        }))
-        .await
-        .map_err(|e| e.message)?;
+    // A read that must not start the engine gives the error of its endpoint
+    // when the engine does not run, also when it stops between two reads.
+    if !reading || start.unwrap_or(true) {
+        let engine = app.state::<super::EngineState>();
+        let router = engine
+            .inner()
+            .as_ref()
+            .map_err(|error| error.message.clone())?;
+        router
+            .request(Request::Hello(Hello {
+                protocol: PROTOCOL_VERSION,
+            }))
+            .await
+            .map_err(|e| e.message)?;
+    }
     let state = access::sharing(&Endpoint::of_user()?, action).await;
     // A change can be saved and still fail its answer, as when a connection
     // of another device has not ended yet: each window reads the list again.

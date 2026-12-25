@@ -6,6 +6,7 @@ import { cn } from '@/shared/lib'
 import { IconButton } from '@/shared/ui'
 import type { MarkdownDocument } from '../markdown-document'
 import { countRemoteImages } from '../markdown-urls'
+import { scaledType, useReadingPlace } from './preview-scale'
 import { markdownComponents } from './markdown-components'
 import { PreviewContext, type PreviewState } from './preview-context'
 
@@ -13,6 +14,13 @@ import { PreviewContext, type PreviewState } from './preview-context'
 export interface MarkdownPreviewProps {
   /** Touch controls, heading links and text in place of local images. */
   touch?: boolean
+  /**
+   * The scale of the type, for a zoom of the text: it multiplies each font
+   * size of the preview, its headings included, and the line heights follow
+   * the font sizes. The lines wrap again at the width of the preview, and the
+   * block at the top stays at the top.
+   */
+  scale?: number
   initialTop?: number
   onScroll?: (change: { top: number }) => void
   /** The parsed document, which `useMarkdown` parses once for each change of its text. */
@@ -57,6 +65,7 @@ export interface MarkdownPreviewProps {
  */
 export function MarkdownPreview({
   touch = false,
+  scale,
   initialTop,
   onScroll,
   markdown,
@@ -67,6 +76,15 @@ export function MarkdownPreview({
 }: MarkdownPreviewProps) {
   const region = useRef<HTMLDivElement>(null)
   const start = useRef(initialTop)
+  const remember = useReadingPlace(region, scale)
+  // A scaled preview keeps its place itself, the same way in each browser.
+  const type = useMemo(
+    () =>
+      scale === undefined
+        ? undefined
+        : { ...scaledType(scale), overflowAnchor: 'none' as const },
+    [scale],
+  )
   useLayoutEffect(() => {
     const node = region.current
     if (!node || !start.current) return
@@ -106,7 +124,11 @@ export function MarkdownPreview({
       {/* The scroll area takes the focus, so that the keyboard can scroll it. */}
       <div
         ref={region}
-        onScroll={(event) => onScroll?.({ top: event.currentTarget.scrollTop })}
+        onScroll={(event) => {
+          remember()
+          onScroll?.({ top: event.currentTarget.scrollTop })
+        }}
+        style={type}
         role="region"
         data-tab-focus
         aria-label="Markdown preview"

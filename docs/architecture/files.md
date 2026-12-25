@@ -193,6 +193,22 @@ The listener of rule 7 of Ranges is done for WebKitGTK, in `apps/desktop/src-tau
 The `app-windows` job checks the same media from the scheme in the real app on Windows: WebView2 plays them, so Windows needs no listener.\
 The `app-macos` job checks a video of one part and a video of more than one part from the scheme on WKWebView, with the app core built with a page of the check in the place of the web UI (`apps/desktop/e2e-app/macos.test.ts`): WKWebView plays them, so macOS needs no listener.
 
+### Drops from the system
+
+1. Only a window that uses the local engine can inspect or copy dropped paths.\
+   The app core MUST take paths only from the native `Drop` event of that window or its workbench webview.\
+   A browser tab in the window cannot give it paths.\
+   A drag over the window shows the action of the zone without a file request ([Drops from the system](workbench.md#drops-from-the-system)).
+2. Before it reads any path, `inspect_dropped_paths` MUST check that each name is an exact UTF-8 name from that drop.\
+   The page can select some of the paths.\
+   It cannot supply a different spelling, a child path or a path from another window.
+3. Only a drop on a copy target keeps its paths after a successful inspection.\
+   Before it asks the engine for the target folder, `import_dropped_entries` MUST check that each source was in that inspection.\
+   A drop that the page ignores while it asks about a copy MUST keep the sources of the question.\
+   A failed copy permits another try.\
+   A successful copy, **Cancel**, or the next accepted drop ends the permission.\
+   A change of engine or the close of the window removes both lists.
+
 ### External apps and file managers
 
 The [roadmap](../roadmap.md#roadmap) includes these actions in the Explorer menu for local worktrees (M10), and the menu of a terminal link has them too ([Links](terminals.md#links), rule 16).
@@ -221,10 +237,68 @@ The engine resolves symbolic links through the handle of the worktree and checks
 It refuses remote requests, paths outside the worktree, and paths in the git data.\
 The operating system takes a path, so the time between the check and the operation has the same limit as a move to the trash ([Engine rules](../conventions/engine.md), rule 8).
 
+On Windows, the shell does not read the `\\?\` form of a path, which the engine gives, in each of its calls: the "Open with" chooser refuses it with `E_INVALIDARG`.\
+So each action MUST give the shell the plain form of the path, of a drive or of a share, by the path rule of the engine ([Normalize paths at each boundary](../conventions/engineering.md#normalize-paths-at-each-boundary), rule 4).\
+A device is `CON`, `PRN`, `AUX`, `NUL`, `CONIN$`, `CONOUT$`, `COM0` to `COM9`, `COM¹` to `COM³`, `LPT0` to `LPT9` or `LPT¹` to `LPT³`, in any letter case, also with one or more extensions, such as `NUL.tar.gz`.\
+The engine checks the same device names for files on Windows and for new projects on each system.
+The app also uses this rule for the names of copies of remote files.\
+A path with no such plain form MUST NOT reach the shell, which can simplify it again, and the action MUST tell this limit of Windows.
+
 Status: done (M10), with **Open with…** on Windows, macOS and Linux.\
 The `external_entry_apps` command lists the apps on macOS and checks the portal on Linux.\
 The `open_external_entry` command in `apps/desktop/src-tauri/src/external_entry.rs` calls the system opener.\
 The web UI has no direct permission to start an external app.
+
+### Files outside the worktrees
+
+A window of the local engine opens a file outside the open worktrees in a tab, from a link of a terminal ([Links](terminals.md#links), rules 11 and 16), and from the save of an [untitled tab](workbench.md#untitled-files).\
+The tab reaches that one file by the token of `entry.locate` or `file.createLoose`, and never its folder, its other files, git, a search or a watch.
+
+| Method             | Params                    | Result                   |
+| ------------------ | ------------------------- | ------------------------ |
+| `entry.openLoose`  | `{token}`                 | `{}`                     |
+| `entry.closeLoose` | `{token}`                 | `{}`                     |
+| `file.readLoose`   | `{token}`                 | `{text, version}`        |
+| `file.writeLoose`  | `{token, text, expected}` | `{version}`              |
+| `file.createLoose` | `{path, text, worktrees}` | `{token, name, version}` |
+
+1. A click on the link, or **Open in tab** in its menu, MUST first show one question with the full path of the file as plain text, and **Open** and **Cancel**.\
+   The web UI gets the path with `entry.resolveLoose`, and the question shows its plain form.\
+   **Cancel** has the focus first, so a key that the user meant for the terminal opens nothing.\
+   Nothing keeps the answer: each new file asks again in the window.\
+   A file that a tab of the window shows already shows in that tab, with no question.
+2. **Open** sends `entry.openLoose`, and then opens the file in a tab by its type: the editor for a text file, with **Toggle Markdown preview** for a Markdown file, and the media viewer for an image, a video or a sound.\
+   A PDF and an Office document do not open in a tab: the click tells in the status bar that the file is not in an open folder, and the menu of the link opens it in another app.
+3. The engine answers these methods only for a client on its computer, on the connection that got the token, and refuses each of them for a remote client (`permissionDenied`).\
+   `file.readLoose` and `file.writeLoose` take only a token that `entry.openLoose` opened, and answer `notFound` for each other token.\
+   They have the limits and the errors of `file.read` and `file.write` ([Text](#text)): a write needs `expected`, writes into the file that is there, and refuses a file with more than one name.\
+   The engine opens the file through its folder, and refuses a file that is not the file of its check (`conflict`).
+4. An opened token has no time, and is not one of the 64 tokens of a connection ([Links](terminals.md#links), rule 15).\
+   A connection keeps at most 64 opened tokens, and a new one ends the oldest opened one.\
+   The token holds while its path leads to the same entry of the file system, by its volume and file index or its device and inode, outside the worktrees that the client named.\
+   So a change of the bytes keeps it: the tab reads the file again, and a save after a change by another program asks as for a file of a worktree ([Text](#text), rule 7).\
+   The token ends with `entry.closeLoose`, which the web UI sends when the last pane of the file closes, with a new file at the path, also when the old file comes back later, and with the connection.\
+   A tab whose token ended tells that it no longer reaches its file, and the user opens the file again from the terminal.
+5. The app core reads an image, a video or a sound of such a tab with `file.readCopyRange` of the token, from a URL of the scheme `vvfile` that names the token, the name and the revision, as it reads a file of a worktree ([Ranges](#ranges), rules 3 to 5).\
+   The name gives only the media type.
+6. No watch reaches the file: the tab reads it again when its tab shows and when the window gets the focus.\
+   A Markdown preview of the file shows no image of its folder and opens no relative link, because the token reaches no other file.
+7. The state of the workspace does not keep such a tab, and no [workspace backup](workspaces.md#workspace-backups) keeps its edits: the tab drops at a restart, and **Reopen closed tab** does not open it again.\
+   So a switch of the workspace and a close of the window MUST ask about its unsaved edits, also when the backup keeps the other edits.\
+   The tab closes with its workspace.
+8. Of the path items of a tab menu, the tab has only **Copy path**, as a user instruction has ([Tabs](workbench.md#tabs), rule 16).
+9. `file.createLoose` makes a new file with the text at an absolute path that the user chose in the save dialog of the system for an [untitled tab](workbench.md#untitled-files), and keeps its token as `entry.openLoose` keeps one (rule 4).\
+   The engine MUST make the file only when no entry is at the path (`conflict`), also no link with no target.\
+   It refuses a relative path, a name that the engine does not take ([Paths](#paths)), a `.git` name, a folder that does not exist (`notFound`), the private folder of the projects root, and a folder that is not on a drive of this computer, such as a share or a network drive, by the rules of a shared project (`permissionDenied`).\
+   It refuses a path in an open worktree of `worktrees` (`invalidArgument`), because the client makes such a file with `file.write` and no `expected` version.\
+   A file that is there takes `entry.locate`, `entry.openLoose` and `file.writeLoose`, after the question of the save dialog.\
+   The user chose the path in a dialog of the system, so no question of the app asks before the save, and the tab opens the file with no question.
+
+Known limit: a program that puts a new file in the place of the file, as an editor that saves to a temporary file and renames it does, ends the token.
+
+`OutsideFileDialog` in `apps/desktop/src/pages/workbench/ui/file/outside-file-dialog.tsx` asks, `looseFile` in `apps/desktop/src/pages/workbench/model/files.ts` reads and writes through the token, and `apps/desktop/src/pages/workbench/ui/workbench-page.tsx` opens and closes the tabs.\
+`LooseFiles` in `crates/vvorkflow-server/src/loose.rs` keeps the tokens, and `Engine::read_loose`, `Engine::write_loose` and `Engine::create_loose` in `crates/vvorkflow-engine/src/locate.rs` read, write and make the file.\
+`apps/desktop/e2e/terminal-links.spec.ts` checks the question, the tab, its save and its close, and `crates/vvorkflow-engine/tests/locate.rs` and `crates/vvorkflow-server/tests/server.rs` check the rules of a new file.
 
 ### Copies of remote files
 
@@ -240,10 +314,18 @@ The desktop and Android share the classifier, the names, the cache and the check
    A probe reads the first 64 bytes, with the name, the size, the revision, the execute bit and the generation of the connection; each part of at most 1 MiB of a download then has that revision and that generation, and only a `conflict` or another generation starts the read once more.\
    The engine gives no path.\
    The menu of a link and the Android sheet run the probe before a download, so they tell why a file does not open before the user picks it.
-2. One classifier decides from the original remote name, before any change of it, from the first bytes, and from the execute bit:
-   - a **program** never opens from another computer: the last extension of a program, a script, a shortcut, an installer or a package of Windows, macOS or Linux, in any case, so `report.pdf.exe` is a program; the first bytes of a Windows program (`MZ`), of an ELF file, of a Mach-O file, of a universal Mach-O file with a plausible count of architectures, or of a script (`#!`); an execute bit of Unix; and a folder; a system with no execute bit, as Windows, leaves the name and the first bytes to decide;
-   - an **office document that can hold macros**, such as `docm`, `xls` or `odt`, opens as each other file, with the mark of its origin on Windows and macOS (rule 4);
-   - each **other file** opens as a copy.
+2. One classifier checks the original remote name, the first bytes and the Unix execute bit before the app changes the name.
+   - The app MUST NOT open a **program** from another computer.\
+     Each client checks the last extension against the same lists for Windows, macOS, Unix, Android and portable programs, in any letter case.\
+     The lists include scripts, shortcuts, installers, packages, disk images, configuration profiles, system tools and saved searches.\
+     They also include native Office add-ins (`xll`, `wll`), Remote Desktop connections (`rdp`), Excel query and interchange files (`iqy`, `slk`) and Windows themes (`theme`, `themepack`, `deskthemepack`).\
+     Thus `report.pdf.exe`, `disk.dmg`, `address.webloc` and `query.search-ms` are programs.\
+     With any name, the app also refuses a Windows program (`MZ`), a Windows shortcut (`4C 00 00 00 01 14 02 00`), an ELF file, a Mach-O file, a universal Mach-O file with a plausible count of architectures, or a script (`#!`) by its first bytes.\
+     The app refuses a folder and a file with the execute bit set.\
+     On a system with no execute bit, the name and the first bytes decide.
+   - An **office document that can hold macros**, such as `docm`, `xls` or `odt`, opens with the mark of its origin on Windows and macOS (rule 4).\
+     The same rule applies to Access databases and projects (`accdb`, `accde`, `mdb`, `mde`, `ade`, `adp`).
+   - Each **other file** opens as a copy.
 3. The copy keeps the original extension exactly: the part after the last dot of the name, also after a dot at its start, as Windows reads it, so `.bashrc` copies as `file.bashrc` and `.exe` is a program.\
    The classifier reads a name with no trailing dots and spaces, as Windows runs `evil.exe.` as `evil.exe`.\
    In the part before the extension, the characters that no system allows in a name become `_`, a name of a Windows device and a leading dot get a `_` before them, trailing dots and spaces go, and an empty part becomes `file`.\

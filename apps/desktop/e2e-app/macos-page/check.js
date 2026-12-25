@@ -22,6 +22,26 @@ async function go(step) {
 const request = (method, params) =>
   invoke('request', { request: { method, params } })
 
+/** A path outside the open folder and a file cannot start another app. */
+async function checkExternalTerminal(worktree) {
+  for (const [entry, expected] of [
+    [{ worktree: worktree + '/..', path: '' }, 'permissionDenied'],
+    [{ worktree, path: '..' }, 'invalidArgument'],
+    [{ worktree, path: 'clip.webm' }, 'invalidArgument'],
+  ]) {
+    const code = await invoke('open_external_terminal', {
+      folder: { entry },
+    }).then(
+      () => 'opened',
+      (error) => error?.code,
+    )
+    if (code !== expected)
+      throw new Error(
+        `open_external_terminal returned ${code}, expected ${expected}`,
+      )
+  }
+}
+
 /** Plays a video of a worktree from the scheme `vvfile`, and seeks in it. */
 async function video(worktree, path, play) {
   const { revision } = await request('file.readRange', {
@@ -177,6 +197,25 @@ async function checkAccess() {
     throw new Error(`pairing_decision: ${expired}`)
 }
 
+// No file of the test came from a drop, even one in this open worktree.
+async function checkDrop(worktree) {
+  const paths = [worktree + '/clip.webm']
+  for (const [command, args] of [
+    ['inspect_dropped_paths', { paths, forCopy: true }],
+    [
+      'import_dropped_entries',
+      { sources: paths, destination: { worktree, path: '' } },
+    ],
+  ]) {
+    const code = await invoke(command, args).then(
+      () => 'allowed',
+      (error) => error.code,
+    )
+    if (code !== 'permissionDenied')
+      throw new Error(`${command} without a drop: ${code}`)
+  }
+}
+
 // Each window installs its own IPC stream before writing to its shell.
 // The first window must still receive output after the second attaches.
 async function windows(first) {
@@ -316,8 +355,10 @@ async function main() {
     await checkAccess()
     const { worktrees } = await request('folder.open', { path: folder })
     const worktree = worktrees[0].path
+    await checkDrop(worktree)
     await tell('clip.webm', await video(worktree, 'clip.webm', false))
     await tell('long.webm', await video(worktree, 'long.webm', true))
+    await checkExternalTerminal(worktree)
     await page()
   } catch (thrown) {
     await tell('error', String(thrown?.message ?? JSON.stringify(thrown)))

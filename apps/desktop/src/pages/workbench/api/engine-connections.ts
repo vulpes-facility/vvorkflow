@@ -6,7 +6,6 @@ import {
   authorizeEngine,
   deviceCertificate,
   listEngines,
-  pickEngine,
   removeEngine,
   engineDrafts,
 } from '@/shared/api'
@@ -24,5 +23,4 @@ export const engineConnections: EngineSource = {
   authorize: authorizeEngine,
   remove: removeEngine,
   drafts: engineDrafts,
-  pick: pickEngine,
 }

@@ -16,6 +16,7 @@ import {
 } from '../../model/preview-tab'
 import {
   captureTabs,
+  looseTabOf,
   tabOf,
   type EditorSnapshot,
   type WorkspaceTab,
@@ -30,6 +31,7 @@ import {
   type CloseScope,
 } from '../../model/tab-order'
 import type { ClosedTab } from '../../model/closed-tabs'
+import { untitledName, type SavedFile } from '../../model/untitled'
 import { focusContent, focusTab } from './focus-tab'
 import type { EditorTabParams } from './editor-tab'
 
@@ -39,6 +41,11 @@ export type OpenFileOptions = {
   kind?: 'file' | 'diff' | 'preview'
   /** A place to select in the file, such as a match of the search. */
   reveal?: Reveal
+  /**
+   * The token of a file outside the worktrees, which has no worktree: its
+   * tab opens by its full path, apart from the tabs of the worktrees.
+   */
+  loose?: string
 } & (
   | { preview?: false }
   | {
@@ -63,9 +70,9 @@ export function openFile(
   path: string,
   options: OpenFileOptions = {},
 ) {
-  const { kind = 'file', reveal } = options
-  const id = filePanelId(kind, worktree, path)
-  const open = findFilePanel(api, kind, worktree, path)
+  const { kind = 'file', reveal, loose } = options
+  const id = filePanelId(kind, worktree, path, loose !== undefined)
+  const open = findFilePanel(api, kind, worktree, path, loose !== undefined)
   if (open) {
     if (open.params?.inPlace)
       setMarkdownView(open, path, { kind: 'file', inPlace: undefined })
@@ -75,7 +82,7 @@ export function openFile(
   }
   const group = api.activeGroup
   if (!options.preview || kind !== 'file' || !group)
-    return showTab(addFile(api, kind, worktree, path, { reveal }))
+    return showTab(addFile(api, kind, worktree, path, { reveal, loose }))
   const { guard } = options
   const replaced = replaceTarget(
     group.panels.map((panel) => ({
@@ -90,6 +97,7 @@ export function openFile(
   // that a group with only that tab stays.
   const added = addFile(api, kind, worktree, path, {
     reveal,
+    loose,
     preview: true,
     position: replaced
       ? {
@@ -294,6 +302,7 @@ export function splitTab(
         language,
         viewer,
         wordWrap,
+        loose: params.loose,
         // The new pane takes the text from the open pane, not from a backup.
         editor: editor && {
           anchor: editor.anchor,
@@ -374,6 +383,8 @@ function keptPanelId(kept: WorkspaceTab): string {
       return terminalPanelId(kept.sessionId)
     case 'browser':
       return `browser\0${kept.browserId}`
+    case 'untitled':
+      return untitledPanelId(kept.name)
     default:
       return filePanelId(paneKind(kept), kept.worktree, kept.path)
   }
@@ -433,8 +444,10 @@ export function filePanelId(
   kind: string,
   worktree: string | undefined,
   path: string,
+  /** A file outside the worktrees, which no tab of a worktree names. */
+  loose = false,
 ): string {
-  return `${kind}\0${worktree ?? ''}\0${path}`
+  return `${kind}\0${loose ? 'loose:' : ''}${worktree ?? ''}\0${path}`
 }
 
 /** Whether `panel` is a pane of the file whose first pane has the id `id`. */
@@ -462,8 +475,9 @@ export function findFilePanel(
   kind: string,
   worktree: string | undefined,
   path: string,
+  loose = false,
 ): IDockviewPanel | undefined {
-  const id = filePanelId(kind, worktree, path)
+  const id = filePanelId(kind, worktree, path, loose)
   return (
     (api.activeGroup && paneOf(api.activeGroup.panels, id)) ??
     paneOf(api.panels, id)
@@ -473,9 +487,11 @@ export function findFilePanel(
 function fileTitle(
   kind: 'file' | 'diff' | 'preview',
   path: string,
-  readOnly: boolean,
+  { worktree, loose }: Pick<EditorTabParams, 'worktree' | 'loose'>,
 ) {
-  const name = path.split(readOnly ? /[/\\]/ : '/').at(-1) ?? path
+  const name = path.split(worktree === undefined ? /[/\\]/ : '/').at(-1) ?? path
+  // A user instruction has no worktree and no token, and is read-only.
+  const readOnly = worktree === undefined && loose === undefined
   if (kind === 'diff') return `${name} (changes)`
   if (kind === 'preview') return `${name} (preview)`
   return readOnly ? `${name} (read-only)` : name
@@ -489,49 +505,60 @@ function setMarkdownView(
 ) {
   panel.api.updateParameters(view)
   panel.api.setTitle(
-    fileTitle(view.kind, path, panel.params?.worktree === undefined),
+    fileTitle(view.kind, path, (panel.params ?? {}) as EditorTabParams),
   )
 }
 
-/** Apply the tab model to the active Markdown panel without moving it. */
+/**
+ * Apply the tab model to the active Markdown panel without moving it. A
+ * file outside the worktrees toggles as a file of a worktree does; a user
+ * instruction does not toggle.
+ */
 export function toggleMarkdown(
   api: DockviewApi,
   panel: IDockviewPanel,
   guard: CloseGuard,
 ) {
-  const tab = tabOf(panel.params)
-  if (!tab || (tab.kind !== 'file' && tab.kind !== 'preview')) return
-  const action = markdownToggle(tab, guard.has(panel.id))
+  const params = (panel.params ?? {}) as EditorTabParams
+  const { kind, worktree, path, loose, inPlace } = params
+  if ((kind !== 'file' && kind !== 'preview') || !path) return
+  if (worktree === undefined && loose === undefined) return
+  const action = markdownToggle({ kind, inPlace }, guard.has(panel.id))
   if (!action) return
-  if (action === 'open-preview') return showPreview(api, tab.worktree, tab.path)
+  if (action === 'open-preview')
+    return showPreview(api, worktree, path, false, loose)
   if (action === 'return-to-file') {
-    openFile(api, tab.worktree, tab.path)
+    openFile(api, worktree, path, { loose })
     guard.release(panel, 'preview-hidden')
     return
   }
-  setMarkdownView(panel, tab.path, action)
+  setMarkdownView(panel, path, action)
   focusTab(panel)
 }
 
 export function showPreview(
   api: DockviewApi,
-  worktree: string,
+  worktree: string | undefined,
   path: string,
   split = false,
+  /** The token of a file outside the worktrees. */
+  loose?: string,
 ) {
-  const source = findFilePanel(api, 'file', worktree, path)
+  const outside = loose !== undefined
+  const source = findFilePanel(api, 'file', worktree, path, outside)
   // An in-place preview has a file id, including in another editor group.
-  const id = filePanelId('file', worktree, path)
+  const id = filePanelId('file', worktree, path, outside)
   const inPlace = source?.params?.inPlace
     ? source
     : api.panels.find((panel) => panel.params?.inPlace && isPaneOf(panel, id))
   if (inPlace) return showTab(inPlace)
-  const preview = findFilePanel(api, 'preview', worktree, path)
+  const preview = findFilePanel(api, 'preview', worktree, path, outside)
   if (preview && split && source && source.group === preview.group)
     preview.api.moveTo({ group: source.group, position: 'right' })
   showTab(
     preview ??
       addFile(api, 'preview', worktree, path, {
+        loose,
         position: source
           ? { referencePanel: source, direction: split ? 'right' : 'within' }
           : undefined,
@@ -550,6 +577,7 @@ interface FileTabOptions extends Pick<
   | 'preview'
   | 'pinned'
   | 'wordWrap'
+  | 'loose'
 > {
   position?: AddPanelPositionOptions
   /** Opens the tab behind the active tab of its group. */
@@ -572,6 +600,7 @@ function addFile(
     preview,
     pinned,
     wordWrap,
+    loose,
   }: FileTabOptions = {},
 ): IDockviewPanel {
   const component = paneKind({ kind, inPlace })
@@ -583,19 +612,121 @@ function addFile(
     editor,
     language,
     viewer,
+    ...(loose !== undefined && { loose }),
     ...(inPlace && { inPlace }),
     ...(preview && !pinned && { preview }),
     ...(pinned && { pinned }),
     ...(wordWrap !== undefined && { wordWrap }),
   }
   return api.addPanel({
-    id: paneId(api, filePanelId(component, worktree, path)),
+    id: paneId(
+      api,
+      filePanelId(component, worktree, path, loose !== undefined),
+    ),
     component,
-    title: fileTitle(kind, path, worktree === undefined),
+    title: fileTitle(kind, path, params),
     params,
     position,
     inactive,
   })
+}
+
+/** The id of the panel of an untitled tab, by its name. */
+export function untitledPanelId(name: string): string {
+  return `untitled\0${name}`
+}
+
+/** The names of the untitled tabs of the window. */
+function untitledNames(api: DockviewApi): string[] {
+  return api.panels.flatMap((panel) => {
+    const params = panel.params as EditorTabParams | undefined
+    return params?.kind === 'untitled' && params.name ? [params.name] : []
+  })
+}
+
+function addUntitled(
+  api: DockviewApi,
+  name: string,
+  {
+    position,
+    editor,
+    pinned,
+  }: {
+    position?: AddPanelPositionOptions
+    editor?: EditorSnapshot
+    pinned?: boolean
+  } = {},
+): IDockviewPanel {
+  const params: EditorTabParams = {
+    kind: 'untitled',
+    name,
+    ...(editor && { editor }),
+    ...(pinned && { pinned }),
+  }
+  return api.addPanel({
+    id: untitledPanelId(name),
+    component: 'untitled',
+    title: name,
+    params,
+    position,
+  })
+}
+
+/**
+ * New text file (`docs/architecture/workbench.md`, "Untitled files"): opens
+ * an empty untitled tab with the lowest free name, as `Untitled-1`, at the
+ * end of `group`, or of the active group, and gives its editor the focus.
+ */
+export function openUntitled(api: DockviewApi, group?: DockviewGroupPanel) {
+  const target = group ?? api.activeGroup
+  const panel = addUntitled(api, untitledName(untitledNames(api)), {
+    position: target && { referenceGroup: target, direction: 'within' },
+  })
+  placeTab(panel)
+  showTab(panel)
+}
+
+/**
+ * Shows the saved file of an untitled tab in a file tab, at the place of the
+ * untitled tab, which the guard then closes, with the cursor and the scroll
+ * position of its editor. A tab of the file that is open shows instead.
+ */
+export function replaceUntitled(
+  api: DockviewApi,
+  panel: IDockviewPanel,
+  saved: SavedFile,
+  guard: CloseGuard,
+  editor?: EditorSnapshot,
+) {
+  const loose = 'loose' in saved ? saved.loose : undefined
+  const worktree = 'worktree' in saved ? saved.worktree : undefined
+  const open = findFilePanel(
+    api,
+    'file',
+    worktree,
+    saved.path,
+    loose !== undefined,
+  )
+  const group = panel.group
+  const added =
+    open ??
+    addFile(api, 'file', worktree, saved.path, {
+      loose,
+      pinned: panel.params?.pinned === true,
+      editor: editor && {
+        anchor: editor.anchor,
+        head: editor.head,
+        top: editor.top,
+        left: editor.left,
+      },
+      position: {
+        referenceGroup: group,
+        direction: 'within',
+        index: group.panels.indexOf(panel),
+      },
+    })
+  guard.release(panel, 'untitled-saved')
+  showTab(added)
 }
 
 export function terminalPanelId(session: string): string {
@@ -643,12 +774,14 @@ export function openTerminals(
 }
 
 /**
- * Closes the tabs of a workspace after the window has backed up its edits.
- * The Welcome tab and the Settings tab stay.
+ * Closes the tabs of a workspace after the window has backed up its edits,
+ * and the tabs of the files outside the worktrees, whose edits the user
+ * saved or dropped first (`CloseGuard.confirmAll`). The Welcome tab and the
+ * Settings tab stay.
  */
 export function closeWorkspaceTabs(api: DockviewApi, guard: CloseGuard) {
   for (const panel of [...api.panels]) {
-    if (!tabOf(panel.params)) continue
+    if (!tabOf(panel.params) && !looseTabOf(panel.params)) continue
     guard.release(panel, 'workspace-saved')
   }
 }
@@ -764,6 +897,14 @@ function addTab(
   position: AddPanelPositionOptions | undefined,
   group: DockviewGroupPanel | undefined,
 ): IDockviewPanel | undefined {
+  if (kept.kind === 'untitled')
+    return api.getPanel(untitledPanelId(kept.name))
+      ? undefined
+      : addUntitled(api, kept.name, {
+          position,
+          editor: kept.editor,
+          pinned: kept.pinned,
+        })
   const file = kept.kind !== 'terminal' && kept.kind !== 'browser'
   if (file && group && paneOf(group.panels, keptPanelId(kept))) return
   if (kept.kind === 'review')

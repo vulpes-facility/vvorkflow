@@ -8,13 +8,6 @@ use super::classify::extension;
 /// The longest part of the name before its extension, in characters.
 const MAX_STEM: usize = 120;
 
-/// The names that Windows keeps for devices, also with an extension.
-const RESERVED: &[&str] = &[
-    "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
-    "com9", "com¹", "com²", "com³", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8",
-    "lpt9", "lpt¹", "lpt²", "lpt³",
-];
-
 /// The reason for a name whose extension would change.
 pub(crate) const CHANGED_EXTENSION: &str =
     "The name of this file has an extension that a copy cannot keep, so it does not open here.";
@@ -59,13 +52,7 @@ pub(crate) fn copy_name(name: &str) -> Result<String, &'static str> {
     if clean.is_empty() {
         clean.push_str("file");
     }
-    let device = clean
-        .split('.')
-        .next()
-        .unwrap_or_default()
-        .trim_end()
-        .to_lowercase();
-    if clean.starts_with('.') || RESERVED.contains(&device.as_str()) {
+    if clean.starts_with('.') || vvorkflow_protocol::windows_names::is_device_name(&clean) {
         clean.insert(0, '_');
     }
     Ok(match extension {
@@ -87,6 +74,16 @@ mod tests {
             ("con.txt", "_con.txt"),
             ("LPT1", "_LPT1"),
             ("nul .tar.gz", "_nul .tar.gz"),
+            ("CoM0.PDF", "_CoM0.PDF"),
+            ("lpt0", "_lpt0"),
+            ("CONIN$ .tar.gz", "_CONIN$ .tar.gz"),
+            ("conOut$.txt", "_conOut$.txt"),
+            ("COM¹.log", "_COM¹.log"),
+            ("LPT³.exe", "_LPT³.exe"),
+            ("nul\u{a0}.tar.gz", "_nul\u{a0}.tar.gz"),
+            ("com10.txt", "com10.txt"),
+            ("LPT00", "LPT00"),
+            ("conin.txt", "conin.txt"),
             (".bashrc", "file.bashrc"),
             (".hidden.txt", "_.hidden.txt"),
             ("..exe.txt", "_..exe.txt"),
@@ -144,6 +141,10 @@ mod tests {
             ".. .bat",
             "tab\there.sh",
             "lpt1.docm",
+            "com0.exe",
+            "lPt0.txt",
+            "CONIN$.tar.gz",
+            "conout$.PDF",
             "archive.tar.gz",
         ] {
             let Ok(copy) = copy_name(name) else {

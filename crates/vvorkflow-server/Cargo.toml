@@ -2,12 +2,12 @@
 name = "vvorkflow-server"
 version = "0.1.0"
 edition = "2024"
-license = "MIT"
+license = "AGPL-3.0-only"
 publish = false
 
 [features]
 default = ["host"]
-host = ["dep:ring", "dep:vvorkflow-engine", "dep:dirs", "dep:snow", "dep:cap-std", "dep:if-addrs", "dep:notify", "dep:semver", "dep:toml_edit", "dep:subtle", "tokio/process", "tokio/signal", "dep:time", "dep:hostname", "dep:flate2", "dep:minisign-verify", "dep:reqwest", "dep:rustix", "dep:tar", "dep:webpki-root-certs"]
+host = ["dep:ring", "dep:shell-words", "dep:vvorkflow-engine", "dep:dirs", "dep:snow", "dep:cap-std", "dep:if-addrs", "dep:notify", "dep:semver", "dep:toml_edit", "dep:subtle", "tokio/process", "tokio/signal", "dep:time", "dep:hostname", "dep:flate2", "dep:minisign-verify", "dep:reqwest", "dep:rustix", "dep:tar", "dep:webpki-root-certs"]
 
 [[bin]]
 name = "vvorkflow-server"
@@ -20,6 +20,7 @@ base64 = "0.23.1"
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
+shell-words = { version = "1.1.1", optional = true }
 tempfile = "3.27.0"
 time = { version = "0.3", features = ["parsing"], optional = true }
 sha2 = "0.10.9"

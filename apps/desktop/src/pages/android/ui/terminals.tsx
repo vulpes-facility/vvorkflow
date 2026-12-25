@@ -10,7 +10,8 @@ import {
   SquareTerminal,
   Trash2,
 } from 'lucide-react'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
+import { defaultTerminalFontSize } from '@/shared/text-size'
 import {
   createSession,
   killSession,
@@ -21,9 +22,34 @@ import {
   type TerminalSession,
   type Workspace,
 } from '@/shared/api'
-import { Button, TerminalSurface, type TerminalInput } from '@/shared/ui'
+import { displayPath } from '@/shared/lib'
+import {
+  Button,
+  TerminalSurface,
+  type TerminalInput,
+  type TerminalSurfaceProps,
+} from '@/shared/ui'
 import type { Checkout } from '../api/workspace'
-import { Failure, IconAction, Note, Row, TopBar } from './controls'
+import { useTextZoom } from '../model/text-zoom'
+import {
+  BarButton,
+  Failure,
+  IconAction,
+  Note,
+  Row,
+  TextSizeAction,
+  TopBar,
+  ZoomBar,
+  bottomBar,
+} from './controls'
+import { usePinchZoom } from './pinch-zoom'
+
+declare global {
+  interface Window {
+    /** Touch slop in CSS pixels, from MainActivity on WebViews with document start scripts. */
+    __VV_TOUCH_SLOP__?: number
+  }
+}
 
 export function Terminals({
   workspace,
@@ -107,7 +133,7 @@ export function Terminals({
             key={info.id}
             icon={SquareTerminal}
             title={info.title || 'Terminal'}
-            detail={info.folder}
+            detail={displayPath(info.folder)}
             disabled={disabled}
             action={() => open(info)}
           />
@@ -125,7 +151,7 @@ export function Terminals({
             >
               {trees.map((tree) => (
                 <option key={tree.worktree} value={tree.worktree}>
-                  {tree.worktree}
+                  {displayPath(tree.worktree)}
                 </option>
               ))}
             </select>
@@ -146,6 +172,25 @@ export function Terminals({
       </div>
     </>
   )
+}
+
+// Back leaves the textarea focused. WebView can show the keyboard again
+// on any touch release, even without a focus call. Suppress it only after
+// the IME closes. The next request to type restores the normal input mode.
+const bindKeyboard: NonNullable<TerminalSurfaceProps['bindInput']> = (
+  terminal,
+  signal,
+  send,
+) => {
+  const input = terminal.textarea
+  window.addEventListener(
+    'vvorkflow-ime-hidden',
+    () => {
+      if (input && document.activeElement === input) input.inputMode = 'none'
+    },
+    { signal },
+  )
+  return send
 }
 
 const keys = [
@@ -181,6 +226,14 @@ export function Shell({
   // recovery").
   const [input, setInput] = useState<TerminalInput>()
   const [error, setError] = useState<unknown>()
+  // One font size for each terminal of this device; Text size puts its
+  // controls in the place of the keys, in a bar of the same height.
+  const [base] = useState(defaultTerminalFontSize)
+  const { fontSize, zoom } = useTextZoom('vvorkflow.terminal.zoom', base)
+  const [sizing, setSizing] = useState(false)
+  const pinchArea = useRef<HTMLDivElement>(null)
+  const sizer = useRef<HTMLButtonElement>(null)
+  usePinchZoom(pinchArea, zoom)
   async function end() {
     if (ending || offline || !confirm) return
     setEnding(true)
@@ -194,7 +247,16 @@ export function Shell({
   }
   return (
     <>
-      <TopBar title={title || 'Terminal'} detail={info.folder} back={back}>
+      <TopBar
+        title={title || 'Terminal'}
+        detail={displayPath(info.folder)}
+        back={back}
+      >
+        <TextSizeAction
+          ref={sizer}
+          shown={sizing}
+          toggle={() => setSizing(!sizing)}
+        />
         {/* The hub keeps the rule of the desktop: only an engine that does
             not know the request clears the view alone. */}
         <IconAction
@@ -239,38 +301,40 @@ export function Shell({
           </div>
         </div>
       )}
-      <div className="min-h-0 flex-1 overflow-hidden bg-terminal">
+      <div
+        ref={pinchArea}
+        className="min-h-0 flex-1 overflow-hidden bg-terminal"
+      >
         <TerminalSurface
           session={session}
+          fontSize={fontSize}
           readOnly={confirm}
           pauseInput={offline}
           screenReaderMode
           description="Press Back to leave this terminal running on the PC."
           onTitleChange={setTitle}
           onInput={setInput}
+          bindInput={bindKeyboard}
           onOpenLink={confirmLink}
-          tapLinks
+          tapSlop={window.__VV_TOUCH_SLOP__ ?? 8}
         />
       </div>
-      <div
-        role="group"
-        aria-label="Terminal keys"
-        className="flex shrink-0 overflow-x-auto border-t border-hairline bg-chrome"
-      >
-        {keys.map(({ label, icon: Icon, value }) => (
-          <Button
-            key={label}
-            variant="ghost"
-            className="h-12 min-w-12 flex-1 rounded-none px-2 font-mono"
-            aria-label={label}
-            disabled={offline || confirm || !input}
-            onPointerDown={(e) => e.preventDefault()}
-            onClick={() => input?.send(value)}
-          >
-            {Icon ? <Icon className="size-5" /> : label}
-          </Button>
-        ))}
-      </div>
+      {sizing ? (
+        <ZoomBar fontSize={fontSize} zoom={zoom} opener={sizer} />
+      ) : (
+        <div role="group" aria-label="Terminal keys" className={bottomBar}>
+          {keys.map(({ label, icon: Icon, value }) => (
+            <BarButton
+              key={label}
+              label={label}
+              disabled={offline || confirm || !input}
+              onPress={() => input?.send(value)}
+            >
+              {Icon ? <Icon className="size-5" /> : label}
+            </BarButton>
+          ))}
+        </div>
+      )}
     </>
   )
 }

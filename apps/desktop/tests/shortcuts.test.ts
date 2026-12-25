@@ -6,8 +6,10 @@ import {
   conflict,
   keysOf,
   normalize,
+  altOnly,
   recordable,
   shortcutOf,
+  startsChord,
   systemKeys,
 } from '../src/pages/workbench/model/shortcuts.ts'
 import { terminalKeyTarget } from '../src/pages/workbench/model/terminal-keys.ts'
@@ -46,6 +48,17 @@ function press(
   }
 }
 
+/**
+ * The key of a key of the table as the presses of the keyboard give it: one
+ * press, or the two presses of a chord, such as `mod+k mod+o`.
+ */
+function pressed(key: string, platform: (typeof platforms)[number]) {
+  const [first, second] = key.split(' ')
+  const start = chord(press(first!, platform), platform)
+  if (second === undefined) return start
+  return `${start} ${chord(press(second, platform), platform, true)}`
+}
+
 describe('the table of the keys', () => {
   it('gives no key to two commands, or to a command and the system, on any platform', () => {
     for (const platform of platforms) {
@@ -55,6 +68,19 @@ describe('the table of the keys', () => {
       ].map((key) => normalize(key, platform))
       const twice = keys.filter((key, index) => keys.indexOf(key) !== index)
       expect(twice, platform).toEqual([])
+      // No key is the first press of a chord, but a key of the terminal
+      // only: Command+K clears a terminal on macOS, and starts a chord
+      // elsewhere, as in VS Code.
+      const terminal = new Set(
+        Object.keys(bindings)
+          .filter((id) => bindings[id]?.terminal)
+          .flatMap((id) => keysOf(id, platform))
+          .map((key) => normalize(key, platform)),
+      )
+      expect(
+        keys.filter((key) => !terminal.has(key) && startsChord(key, platform)),
+        platform,
+      ).toEqual([])
     }
   })
 
@@ -88,6 +114,13 @@ describe('the table of the keys', () => {
 
   it('keeps Command+H for the system on macOS only, so Ctrl+H is Replace elsewhere', () => {
     expect(conflict('go-back', 'cmd+h', {}, 'macos')).toBe('a built-in command')
+    expect(conflict('go-back', 'mod+alt+h', {}, 'macos')).toBe(
+      'a built-in command',
+    )
+    expect(conflict('go-back', 'mod+ctrl+f', {}, 'macos')).toBe(
+      'a built-in command',
+    )
+    expect(conflict('go-back', 'mod+alt+h', {}, 'windows')).toBeUndefined()
     expect(conflict('go-back', 'ctrl+h', {}, 'windows')).toBe('Replace')
     expect(conflict('go-back', 'ctrl+h', {}, 'macos')).toBeUndefined()
   })
@@ -97,7 +130,7 @@ describe('the table of the keys', () => {
       for (const id of Object.keys(bindings))
         for (const key of keysOf(id, platform))
           expect(
-            commandOf(chord(press(key, platform), platform)!, platform),
+            commandOf(pressed(key, platform)!, platform),
             `${platform} ${key}`,
           ).toBe(id)
     const bracket = chord(press('ctrl+shift+]', 'windows'), 'windows')
@@ -113,7 +146,7 @@ describe('the table of the keys', () => {
     ['Dead', { ctrlKey: true }],
     ['Unidentified', { ctrlKey: true }],
     ['Process', { ctrlKey: true }],
-    ['Enter', { ctrlKey: true }],
+    ['Insert', { ctrlKey: true }],
     ['F13', { ctrlKey: true }],
   ])(
     'gives no key for %s, a name that the table does not use',
@@ -135,7 +168,7 @@ describe('the table of the keys', () => {
     },
   )
 
-  it.each(['Tab', 'PageUp', 'PageDown'])(
+  it.each(['Tab', 'PageUp', 'PageDown', 'Enter'])(
     'gives a key for %s, a name that the table uses',
     (key) => {
       for (const platform of platforms)
@@ -167,7 +200,7 @@ describe('the table of the keys', () => {
         expect(chord(page, platform)).toBe(normalize('ctrl+' + code, platform))
       }
       for (const change of [
-        { code: 'Enter' },
+        { code: 'Insert' },
         { key: 'Dead' },
         { key: 'Process' },
         { isComposing: true },
@@ -241,6 +274,19 @@ describe('the table of the keys', () => {
     expect(conflict('go-back', 'mod+shift+]', {}, 'windows')).toBeUndefined()
   })
 
+  it('keeps a key that the user set before the table took it, also over a chord', () => {
+    // Ctrl+Shift+T was New terminal, and Ctrl+K was free on Windows.
+    const changes = { 'new-terminal': 'mod+shift+t', 'go-back': 'mod+k' }
+    expect(commandOf('mod+shift+t', 'windows', changes)).toBe('new-terminal')
+    expect(keysOf('reopen-closed-tab', 'windows', changes)).toEqual([])
+    expect(shortcutOf('reopen-closed-tab', 'windows', changes)).toBeUndefined()
+    expect(commandOf('mod+k', 'windows', changes)).toBe('go-back')
+    expect(keysOf('close-all-tabs', 'windows', changes)).toEqual([])
+    expect(startsChord('mod+k', 'windows', changes)).toBe(false)
+    // Without the key of the user, the table keeps its keys.
+    expect(keysOf('reopen-closed-tab', 'windows')).toEqual(['mod+shift+t'])
+  })
+
   it('records only Ctrl or Command with a letter, a digit or the comma', () => {
     expect(recordable('mod+shift+l')).toBe(true)
     expect(recordable('mod+1')).toBe(true)
@@ -261,9 +307,12 @@ describe('the table of the keys', () => {
         'alt+shift+3',
       )
       expect(commandOf('alt+z', platform), platform).toBe('toggle-word-wrap')
-      // Alt with a named key or another character is no key.
-      for (const key of ['alt+Tab', 'alt+PageDown', 'alt+]'])
-        expect(chord(press(key, platform), platform), key).toBeUndefined()
+      // Alt with another character is no key, and Alt with a named key of
+      // the table is a key for each command, such as Go back on Windows.
+      expect(chord(press('alt+]', platform), platform)).toBeUndefined()
+      for (const key of ['alt+Tab', 'alt+ArrowLeft'])
+        expect(chord(press(key, platform), platform), key).toBe(key)
+      expect(commandOf('alt+Tab', platform)).toBeUndefined()
       // A key of Alt alone that the user set for a command of the window
       // runs nothing.
       expect(
@@ -275,39 +324,83 @@ describe('the table of the keys', () => {
     expect(chord({ ...press('alt+z', 'macos'), key: 'Ω' }, 'macos')).toBe(
       'alt+z',
     )
-    // Each key of Alt alone in the table is a key of a command of the editor.
+    // Each key of Alt alone with a character in the table is a key of a
+    // command of the editor.
     for (const platform of platforms)
       for (const [id, spec] of Object.entries(bindings))
         for (const key of keysOf(id, platform))
-          if (key.startsWith('alt+')) expect(spec.editor, id).toBe(true)
+          if (altOnly(key)) expect(spec.editor, id).toBe(true)
+    expect(commandOf('alt+ArrowLeft', 'windows')).toBe('go-back')
   })
 
-  it('gives Replace the key of VS Code on each system, and Go forward the pair of Go back', () => {
+  it('gives Replace the key of VS Code on each system', () => {
     expect(shortcutOf('replace', 'macos')).toBe('cmd+alt+f')
     expect(shortcutOf('replace', 'windows')).toBe('ctrl+h')
     expect(shortcutOf('replace', 'linux')).toBe('ctrl+h')
     expect(commandOf('mod+h', 'windows')).toBe('replace')
     expect(commandOf('mod+alt+f', 'macos')).toBe('replace')
+  })
+
+  // The default keys of VS Code on each system: its keymaps for Windows,
+  // Linux and macOS, and the keys of its source where a keymap lists none.
+  it.each([
+    ['reopen-closed-tab', 'mod+shift+t', 'mod+shift+t', 'mod+shift+t'],
+    ['new-terminal', 'ctrl+shift+~', 'ctrl+shift+~', 'ctrl+shift+~'],
+    ['split-editor-right', 'mod+\\', 'mod+\\', 'mod+\\'],
+    ['focus-group-1', 'ctrl+1', 'ctrl+1', 'cmd+1'],
+    ['focus-group-9', 'ctrl+9', 'ctrl+9', 'cmd+9'],
+    ['go-back', 'alt+ArrowLeft', 'ctrl+alt+-', 'ctrl+-'],
+    ['go-forward', 'alt+ArrowRight', 'ctrl+shift+_', 'ctrl+shift+_'],
+    ['open-folder', 'mod+k mod+o', 'mod+k mod+o', 'cmd+o'],
+    ['switch-workspace', 'ctrl+r', 'ctrl+r', 'ctrl+r'],
+    ['close-all-tabs', 'mod+k mod+w', 'mod+k mod+w', 'mod+k mod+w'],
+    ['copy-path', 'mod+k p', 'mod+k p', 'mod+k p'],
+    ['reveal-in-os', 'mod+k r', 'mod+k r', 'mod+k r'],
+    ['keep-tab-open', 'mod+k Enter', 'mod+k Enter', 'mod+k Enter'],
+  ])('gives %s the key of VS Code', (id, windows, linux, macos) => {
+    expect(shortcutOf(id, 'windows')).toBe(windows)
+    expect(shortcutOf(id, 'linux')).toBe(linux)
+    expect(shortcutOf(id, 'macos')).toBe(macos)
+  })
+
+  it('gives the line history no default key, because Ctrl+Shift+B runs a build in VS Code', () => {
     for (const platform of platforms) {
-      expect(shortcutOf('go-forward', platform)).toBe('ctrl+alt+f')
-      expect(
-        commandOf(normalize('ctrl+alt+f', platform), platform),
-        platform,
-      ).toBe('go-forward')
+      expect(keysOf('line-history', platform)).toEqual([])
+      expect(commandOf('mod+shift+b', platform)).toBeUndefined()
     }
   })
 
-  it('gives the line history a key of the workbench, which a terminal keeps for no program', () => {
-    const key = bindings['line-history']?.keys?.[0]
-    expect(key).toBeDefined()
+  it('takes a chord by its first press, and a recorded key that starts a chord conflicts with it', () => {
     for (const platform of platforms) {
-      const event = press(key!, platform)
-      expect(chord(event, platform), platform).toBe(normalize(key!, platform))
-      expect(terminalKeyTarget(event, platform), platform).toBe('workbench')
-      expect(conflict('go-back', key!, {}, platform), platform).toBe(
-        'Show the line history',
+      expect(startsChord('mod+k', platform), platform).toBe(true)
+      expect(startsChord('mod+j', platform), platform).toBe(false)
+      expect(commandOf('mod+k mod+w', platform)).toBe('close-all-tabs')
+      const mac = platform === 'macos'
+      expect(commandOf('mod+k', platform)).toBe(
+        mac ? 'terminal-clear' : undefined,
       )
+      expect(conflict('go-back', 'mod+k', {}, platform)).toBe(
+        mac ? 'Clear terminal' : 'Open folder…',
+      )
+      // A chord that the user replaces with a key no longer starts with
+      // its first press.
+      const changes = Object.fromEntries(
+        [
+          'open-folder',
+          'close-all-tabs',
+          'copy-path',
+          'reveal-in-os',
+          'keep-tab-open',
+        ].map((id, index) => [id, `mod+shift+${index + 1}`]),
+      )
+      expect(startsChord('mod+k', platform, changes), platform).toBe(false)
     }
+    // The second press of a chord needs no modifier.
+    expect(chord(press('p', 'windows'), 'windows')).toBeUndefined()
+    expect(chord(press('p', 'windows'), 'windows', true)).toBe('p')
+    expect(chord(press('Enter', 'macos'), 'macos', true)).toBe('Enter')
+    expect(chord(press('mod+w', 'macos'), 'macos', true)).toBe('mod+w')
+    expect(chord(press('Shift', 'linux'), 'linux', true)).toBeUndefined()
   })
 
   it('takes AltGr for text, never for a shortcut', () => {

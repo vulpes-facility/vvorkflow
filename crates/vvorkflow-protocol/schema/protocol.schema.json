@@ -602,6 +602,31 @@
         "path"
       ]
     },
+    "create_loose": {
+      "description": "Makes a new file with the text at an absolute path outside the worktrees\nthat the client knows, which the user chose in a save dialog of the\nsystem. Only a client on the computer of the engine makes one, never\nover a file that is there, and only on a drive of that computer.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "The absolute path of the new file.",
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "worktrees": {
+          "description": "The worktrees that the client knows, as `folder.open` answered them:\na path in an open one of these is refused, because the client writes\nit with `file.write`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "path",
+        "text",
+        "worktrees"
+      ]
+    },
     "create_project": {
       "description": "Makes a project: a new, empty folder directly in the projects root.",
       "type": "object",
@@ -1079,6 +1104,15 @@
                     "profile": {
                       "description": "The launch profile: `claude`, `codex`, `agy` or `shell`.",
                       "type": "string"
+                    },
+                    "promptBytes": {
+                      "description": "The size of the first prompt in UTF-8 bytes. Only the ledger keeps the text.",
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "uint",
+                      "minimum": 0
                     }
                   },
                   "required": [
@@ -1945,6 +1979,38 @@
         "located"
       ]
     },
+    "loose_created": {
+      "description": "The new file of [`CreateLoose`]: the token that a tab keeps, as\n`entry.openLoose` keeps one, the name of the file, and its version.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "token": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "token",
+        "name",
+        "version"
+      ]
+    },
+    "loose_ref": {
+      "description": "The loose file of a token that `entry.locate` gave this connection, for\na tab of a local desktop: only a client on the computer of the engine\nopens, reads, writes or closes it, and the token reaches that one file.",
+      "type": "object",
+      "properties": {
+        "token": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "token"
+      ]
+    },
     "mail_history": {
       "description": "The index of the mail history, or one page of records.",
       "type": "object",
@@ -2118,6 +2184,13 @@
                   },
                   "profile": {
                     "type": "string"
+                  },
+                  "prompt": {
+                    "description": "The first prompt, absent for a shell or a record from an earlier engine.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   },
                   "session": {
                     "description": "The terminal session that the launch started.",
@@ -3179,6 +3252,58 @@
           ]
         },
         {
+          "description": "Keeps the loose file of a token of [`Location::Loose`] for a tab of a\nlocal desktop, until [`Request::CloseLoose`]. Answers [`Done`]. Since\nprotocol 20.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "entry.openLoose"
+            },
+            "params": {
+              "description": "The loose file of a token that `entry.locate` gave this connection, for\na tab of a local desktop: only a client on the computer of the engine\nopens, reads, writes or closes it, and the token reaches that one file.",
+              "type": "object",
+              "properties": {
+                "token": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "token"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Ends a token of a loose file. Answers [`Done`]. Since protocol 20.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "entry.closeLoose"
+            },
+            "params": {
+              "description": "The loose file of a token that `entry.locate` gave this connection, for\na tab of a local desktop: only a client on the computer of the engine\nopens, reads, writes or closes it, and the token reaches that one file.",
+              "type": "object",
+              "properties": {
+                "token": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "token"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
           "description": "Answers each [`ChangedPath`] of the worktree.",
           "type": "object",
           "properties": {
@@ -4061,6 +4186,106 @@
                 "worktree",
                 "path",
                 "text"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Answers the [`FileText`] of the loose file of a token that\n[`Request::OpenLoose`] keeps. Since protocol 20.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "file.readLoose"
+            },
+            "params": {
+              "description": "The loose file of a token that `entry.locate` gave this connection, for\na tab of a local desktop: only a client on the computer of the engine\nopens, reads, writes or closes it, and the token reaches that one file.",
+              "type": "object",
+              "properties": {
+                "token": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "token"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Writes the loose file of a token that [`Request::OpenLoose`] keeps.\nAnswers its new [`FileVersion`]. Since protocol 20.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "file.writeLoose"
+            },
+            "params": {
+              "description": "Writes the text of the loose file of a token that `entry.openLoose`\nkeeps, as [`WriteFile`] writes a file of a worktree, only over the file\nthat is there.",
+              "type": "object",
+              "properties": {
+                "expected": {
+                  "description": "The version of the file that the text replaces.",
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "token": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "token",
+                "text",
+                "expected"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Makes a new file outside the worktrees for a tab of a local desktop,\nand keeps it as [`Request::OpenLoose`] keeps a token. Answers a\n[`LooseCreated`]. Since protocol 20.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "file.createLoose"
+            },
+            "params": {
+              "description": "Makes a new file with the text at an absolute path outside the worktrees\nthat the client knows, which the user chose in a save dialog of the\nsystem. Only a client on the computer of the engine makes one, never\nover a file that is there, and only on a drive of that computer.",
+              "type": "object",
+              "properties": {
+                "path": {
+                  "description": "The absolute path of the new file.",
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "worktrees": {
+                  "description": "The worktrees that the client knows, as `folder.open` answered them:\na path in an open one of these is refused, because the client writes\nit with `file.write`.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "path",
+                "text",
+                "worktrees"
               ]
             }
           },
@@ -5561,6 +5786,15 @@
             "profile": {
               "description": "The launch profile: `claude`, `codex`, `agy` or `shell`.",
               "type": "string"
+            },
+            "promptBytes": {
+              "description": "The size of the first prompt in UTF-8 bytes. Only the ledger keeps the text.",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint",
+              "minimum": 0
             }
           },
           "required": [
@@ -5908,6 +6142,27 @@
         "text"
       ]
     },
+    "write_loose": {
+      "description": "Writes the text of the loose file of a token that `entry.openLoose`\nkeeps, as [`WriteFile`] writes a file of a worktree, only over the file\nthat is there.",
+      "type": "object",
+      "properties": {
+        "expected": {
+          "description": "The version of the file that the text replaces.",
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "token": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "token",
+        "text",
+        "expected"
+      ]
+    },
     "write_session": {
       "description": "Input for the program of a session.",
       "type": "object",
@@ -6017,6 +6272,10 @@
     "locate_entry",
     "located",
     "resolve_loose",
+    "loose_ref",
+    "write_loose",
+    "create_loose",
+    "loose_created",
     "read_status",
     "git_state",
     "git_update",
@@ -6084,5 +6343,5 @@
     "watch_ide",
     "engine_error"
   ],
-  "x-protocol-version": 19
+  "x-protocol-version": 20
 }

@@ -239,19 +239,18 @@ export interface DroppedPath {
   kind: 'file' | 'folder'
 }
 
-/** The real path and the kind of each dropped path. */
-export function inspectDroppedPaths(paths: string[]) {
-  return invoke<DroppedPath[]>('inspect_dropped_paths', { paths })
+/** Only a drop on a copy target keeps its paths for the question. */
+export function inspectDroppedPaths(paths: string[], forCopy: boolean) {
+  return invoke<DroppedPath[]>('inspect_dropped_paths', { paths, forCopy })
 }
 
 /**
  * Copies dropped paths into a folder of an open worktree of the local engine
- * of this window. It copies nothing when a name exists there.
+ * of this window. A null destination cancels the copy.
  */
 export function importDroppedEntries(
   sources: string[],
-  worktree: string,
-  folder: string,
+  destination: { worktree: string; path: string } | null,
 ) {
-  return invoke<void>('import_dropped_entries', { sources, worktree, folder })
+  return invoke<void>('import_dropped_entries', { sources, destination })
 }
