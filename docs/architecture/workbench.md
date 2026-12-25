@@ -33,6 +33,27 @@ While the window restores its connection to the engine ([Protocol](protocol.md#p
 A first probe that reaches the engine shows no notice.\
 The notice follows the rule of the notices ([Design](../conventions/design.md), "Shell", item 8), so it never moves the layout.
 
+## Status bar notices
+
+1. The status bar MUST keep the order, actions and live regions of the [notice rules](../conventions/design.md#shell), item 8.\
+   Each window keeps its latest 100 notices in memory, newest first.\
+   A notice goes in the list even when another notice has priority or the tab of the notice is inactive.\
+   A new failed action can repeat a message.\
+   A redraw of the same state MUST NOT add it again.\
+   A failed Git action also goes in the list and keeps its message in Source Control.
+2. The **Notifications** button at the right end of the bar shows the count of unseen errors.\
+   Information goes in the list but does not add to the count.\
+   The button keeps the same width for each count.\
+   It opens the list over the content of the window.\
+   The current notice opens the same list with the focus on its entry.\
+   The list MUST NOT move or resize the editor or the status bar.
+3. Each entry shows its source, local time and full message.\
+   **Copy** writes the message to the clipboard with its line breaks.\
+   Opening the list marks its entries as seen, including entries that arrive while it is open.\
+   This MUST NOT dismiss a notice or run its actions.\
+   Dismissing a notice leaves its entry in the list.\
+   Closing the window discards the list.
+
 ## Tray
 
 1. The app shows a tray icon while at least one local engine in the runtime folder of the user runs ([Engine status](engine.md#engine-status)).

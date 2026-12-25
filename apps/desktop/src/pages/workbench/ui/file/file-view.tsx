@@ -121,9 +121,11 @@ export function FileView({
   useEffect(() => {
     const list: Notice[] = []
     // A failed save or read keeps the edits only in the editor.
-    if (problem) list.push({ message: problem, level: 'edits' })
+    if (problem)
+      list.push({ source: 'Files', message: problem, level: 'edits' })
     if (changed)
       list.push({
+        source: 'Files',
         message: `${name} changed on the disk. A save asks before it overwrites it.`,
         tone: 'info',
         level: 'state',
