@@ -9,19 +9,30 @@ import {
   listEngineProjects,
   listWorkspaces,
   localSharing,
+  readRunningSharing,
   onWorkspaceClaims,
+  focusEngineFolder,
   openEngineFolder,
   openWorkspaceWindow,
+  probeLocalWorkspaces,
   startLocalEngine,
   switchWorkspace,
   type SharingAction,
   type SharingState,
   type WorkspaceSection,
 } from '@/shared/api'
+import { errorText } from '@/shared/lib'
 import { useLayout } from '../model/layout'
-import type { WorkspaceGroup, WorkspaceList } from '../model/workspace-list'
+import {
+  readsSharing,
+  withLocal,
+  type WorkspaceGroup,
+  type WorkspaceList,
+} from '../model/workspace-list'
 
 const sectionsKey = ['engine', 'workspaces', 'sections'] as const
+/** The local engine that no window uses, which only the shown view asks. */
+const localKey = ['engine', 'workspaces', 'local'] as const
 /** The same list as Settings > Engine reads. */
 const sharingKey = ['local-sharing'] as const
 
@@ -30,15 +41,7 @@ function onVisibilityChange(refresh: () => void) {
   return () => document.removeEventListener('visibilitychange', refresh)
 }
 
-function group(
-  section: WorkspaceSection,
-  sharing: SharingState | undefined,
-): WorkspaceGroup {
-  // Only the workspaces of the local engine have a status for the owner.
-  const status = (key: string) =>
-    section.engine === null
-      ? sharing?.workspaces.find((workspace) => workspace.key === key)?.status
-      : undefined
+function group(section: WorkspaceSection): WorkspaceGroup {
   return {
     engine: section.engine,
     current: section.current,
@@ -53,7 +56,20 @@ function group(
       terminals: row.terminals,
       drafts: row.drafts ?? undefined,
       window: row.window ?? undefined,
-      sharing: status(row.key),
+    })),
+  }
+}
+
+/**
+ * The group of the local engine with what the other devices see of each of
+ * its workspaces; only the workspaces of the local engine have a status.
+ */
+function withSharing(local: WorkspaceGroup, sharing: SharingState) {
+  return {
+    ...local,
+    entries: local.entries.map((entry) => ({
+      ...entry,
+      sharing: sharing.workspaces.find(({ key }) => key === entry.key)?.status,
     })),
   }
 }
@@ -64,7 +80,10 @@ function group(
  * view"). It reads the app core again when a window shows another workspace
  * or closes and when a terminal of this window's engine starts or ends
  * (`sessions` changes). Focus also refreshes the list of open windows
- * when the Workspaces view is closed.
+ * when the Workspaces view is closed. Only the shown view asks the local
+ * engine that no window uses whether it runs: when it opens, at Retry and at
+ * Start, never at a change of focus or of the terminals, so that the engine
+ * keeps its idle stop.
  *
  * @param openPath - Opens a path of this window's engine in this window.
  */
@@ -91,11 +110,20 @@ export function useEngineWorkspaces(
     placeholderData: includeSaved ? (windows) => windows : undefined,
     gcTime: includeSaved ? 0 : undefined,
   })
-  // What the other devices see follows the recent workspaces of the local
-  // engine, so a change of the list reads it again too.
+  // The probe of the shown view. Its key holds `includeSaved`, and the view
+  // that closes drops its answer, so that each opening asks again.
+  const probe = useQuery({
+    queryKey: [...localKey, includeSaved],
+    queryFn: probeLocalWorkspaces,
+    enabled: tauri && includeSaved,
+    staleTime: Infinity,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+  })
+  // A change of the windows or of the terminals reads the list of the
+  // windows again, and asks the local engine nothing more.
   const refresh = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: sectionsKey })
-    void queryClient.invalidateQueries({ queryKey: sharingKey })
   }, [queryClient])
   useEffect(
     () => (tauri ? onWorkspaceClaims(refresh) : undefined),
@@ -104,16 +132,34 @@ export function useEngineWorkspaces(
   useEffect(() => {
     if (tauri) refresh()
   }, [tauri, refresh, sessions])
+  // Retry and the opening of the list ask the local engine too, and what
+  // the other devices see of its workspaces.
+  const reread = useCallback(() => {
+    refresh()
+    void queryClient.invalidateQueries({ queryKey: localKey })
+    void queryClient.invalidateQueries({ queryKey: sharingKey })
+  }, [queryClient, refresh])
   const data = sections.data
-  // The local engine tells what the other devices see of its workspaces,
-  // when it gave its list.
-  const local = data?.some(
-    (section) => section.engine === null && !section.error,
+  const local = useMemo((): WorkspaceGroup | 'checking' | undefined => {
+    if (!includeSaved) return undefined
+    if (probe.isError)
+      return {
+        engine: null,
+        current: false,
+        entries: [],
+        error: errorText(probe.error),
+      }
+    if (probe.data === undefined) return 'checking'
+    return probe.data ? group(probe.data) : undefined
+  }, [includeSaved, probe.isError, probe.error, probe.data])
+  const groups = useMemo(
+    () => withLocal(data?.map(group) ?? [], local),
+    [data, local],
   )
   const sharing = useQuery({
     queryKey: sharingKey,
-    queryFn: () => localSharing.change({ action: 'readSharing' }),
-    enabled: tauri && visible && !!local,
+    queryFn: readRunningSharing,
+    enabled: tauri && readsSharing(includeSaved, groups),
     retry: false,
     refetchOnWindowFocus: false,
   })
@@ -142,8 +188,12 @@ export function useEngineWorkspaces(
     () =>
       tauri
         ? {
-            groups: data?.map((section) => group(section, shared)) ?? [],
-            refresh,
+            groups: groups.map((entry) =>
+              entry.engine === null && shared
+                ? withSharing(entry, shared)
+                : entry,
+            ),
+            refresh: reread,
             hide: change('hideWorkspace'),
             show: change('showWorkspace'),
             share: change('shareWorkspace'),
@@ -165,25 +215,23 @@ export function useEngineWorkspaces(
             },
             // The list reads again before Start ends, so that its section
             // shows the engine that runs.
-            start: async () => {
-              try {
-                await startLocalEngine()
-              } finally {
-                await queryClient.invalidateQueries({ queryKey: sectionsKey })
-              }
-            },
+            start: () =>
+              startLocalEngine().finally(() =>
+                queryClient.invalidateQueries({ queryKey: localKey }),
+              ),
             create: (group, name) => createEngineWorkspace(group.engine, name),
             chooseFolder: async () => {
               const path = await open({ directory: true })
               return typeof path === 'string' ? path : undefined
             },
             folders: (group) => listEngineProjects(group.engine),
+            focusFolder: (group, path) => focusEngineFolder(group.engine, path),
             openFolder: async (group, path) => {
               if (group.current) return openPath(path)
               await openEngineFolder(group.engine, path)
             },
           }
         : undefined,
-    [tauri, data, shared, refresh, openPath, change, queryClient],
+    [tauri, groups, shared, refresh, reread, openPath, change, queryClient],
   )
 }

@@ -63,6 +63,8 @@ export {
   createEngineWorkspace,
   listEngineProjects,
   openEngineFolder,
+  focusEngineFolder,
+  probeLocalWorkspaces,
   focusWorkspace,
   openWorkspaceWindow,
   forgetWorkspace,
@@ -165,6 +167,7 @@ export { WorktreeWatch, type WatchRequests } from './worktrees'
 export {
   deviceAccess,
   localSharing,
+  readRunningSharing,
   type Permission,
   type DeviceAccess,
   type AccessState,

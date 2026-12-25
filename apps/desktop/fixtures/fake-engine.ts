@@ -66,6 +66,8 @@ export class FakeEngine {
   /** Each window that got the focus because it owns a workspace. */
   readonly focused: string[] = []
   savedReads = 0
+  /** The asks of the shown Workspaces view for a local engine with no window. */
+  probes = 0
   switched?: Record<string, unknown>
   /** The paths that the next dialogs of the app pick, in order. */
   readonly picks: string[] = []
@@ -269,6 +271,10 @@ export class FakeEngine {
       case 'switch_workspace':
         this.switched = args
         return false
+      // Each window uses the local engine, which has its section in the list.
+      case 'probe_local_workspaces':
+        this.probes++
+        return null
       case 'list_workspaces':
         if (args.includeSaved) this.savedReads++
         return [

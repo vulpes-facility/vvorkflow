@@ -467,20 +467,29 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     group: WorkspaceGroup
     folders: EngineFolder[]
   }>()
+  // A folder that another window shows gives the focus to that window,
+  // with no question and no backup, as a row of the Workspaces view does.
+  const showFolder = useCallback(
+    async (group: WorkspaceGroup, path: string) => {
+      if (!workspaceList?.openFolder) return
+      if (await workspaceList.focusFolder?.(group, path)) return
+      if (await guard.confirmAll()) await workspaceList.openFolder(group, path)
+    },
+    [workspaceList, guard],
+  )
   const openFolderOf = useCallback(
     async (group: WorkspaceGroup) => {
       if (!workspaceList?.openFolder) return
       if (group.engine === null) {
         const path = await workspaceList.chooseFolder?.()
-        if (path && (await guard.confirmAll()))
-          await workspaceList.openFolder(group, path)
+        if (path) await showFolder(group, path)
         return
       }
       const folders = (await workspaceList.folders?.(group)) ?? []
       setFolderPicker({ group, folders })
       setPalette('folders')
     },
-    [workspaceList, guard, setPalette],
+    [workspaceList, showFolder, setPalette],
   )
   const pickFolderOf = useCallback(
     (group: WorkspaceGroup) =>
@@ -494,6 +503,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   const remoteGroup = local
     ? undefined
     : workspaceList?.groups.find((group) => group.current)
+  const remoteFolders = !!remoteGroup && !!workspaceList?.folders
   const worktrees = worktreePaths(repositories)
   const listFiles =
     props.files && worktrees.length ? props.explorer?.searchFiles : undefined
@@ -1801,10 +1811,9 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
           : [{ id: '', name: `New workspace on ${engineLabel}…` }],
         choose: (path) => {
           if (!path) return setNewWorkspace({ group, open: true })
-          void (async () => {
-            if (await guard.confirmAll())
-              await workspaceList?.openFolder?.(group, path)
-          })().catch((error: unknown) => setActionError(errorText(error)))
+          void showFolder(group, path).catch((error: unknown) =>
+            setActionError(errorText(error)),
+          )
         },
       },
     }
@@ -1894,7 +1903,11 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   const { onNewTerminalWith } = props
   const pageActions = useMemo(
     (): ContextType<typeof PageActions> => ({
-      onOpenFolder: props.onOpenFolder && action('open-folder'),
+      // The same availability as the command, so that no button does nothing.
+      onOpenFolder:
+        remoteFolders || (local && props.onOpenFolder)
+          ? action('open-folder')
+          : undefined,
       onOpenProject,
       onOpenWorkspace:
         local && props.onOpenWorkspace ? action('open-workspace') : undefined,
@@ -1921,6 +1934,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       props.onOpenFolder,
       props.onOpenWorkspace,
       local,
+      remoteFolders,
       props.onCreateProject,
       props.onNewTerminal,
       props.listAgents,

@@ -96,7 +96,7 @@ function EngineGroup({
       ) ?? box.current?.querySelector<HTMLElement>('h3 button')
     target?.focus()
   }, [stopped])
-  const answers = !stopped && !group.error
+  const answers = !stopped && !group.checking && !group.error
   return (
     <div ref={box} className="contents">
       <SideBarSection
@@ -123,7 +123,11 @@ function EngineGroup({
           )
         }
       >
-        {stopped ? (
+        {group.checking ? (
+          <p role="status" className="px-3 py-1 text-ui text-muted-foreground">
+            Checking…
+          </p>
+        ) : stopped ? (
           <StoppedEngine
             start={list.start}
             onError={onError}

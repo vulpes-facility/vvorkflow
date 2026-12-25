@@ -875,6 +875,15 @@ const workspaceSection = z.object({
  */
 export type WorkspaceSection = z.infer<typeof workspaceSection>
 
+/**
+ * The section of the local engine for the shown Workspaces view, when no
+ * window uses it: stopped when it does not run, which this never changes.
+ * `null` when a window uses it, as the list then has its section.
+ */
+export function probeLocalWorkspaces(): Promise<WorkspaceSection | null> {
+  return command('probe_local_workspaces', {}, workspaceSection.nullable())
+}
+
 /** The engines of open windows and, for the view, saved remote engines. */
 export function listWorkspaces(
   includeSaved: boolean,
@@ -925,6 +934,19 @@ export function createEngineWorkspace(
 /** The projects in the projects root of the engine `engine`, in 3 seconds. */
 export function listEngineProjects(engine: string | null): Promise<Project[]> {
   return command('list_engine_projects', { engine }, types.project.array())
+}
+
+/**
+ * Gives the focus to the other window whose workspace is the folder `path`
+ * of the engine `engine`, with no change of this window.
+ *
+ * @returns Whether a window got the focus.
+ */
+export function focusEngineFolder(
+  engine: string | null,
+  path: string,
+): Promise<boolean> {
+  return command('focus_engine_folder', { engine, path }, z.boolean())
 }
 
 /**
