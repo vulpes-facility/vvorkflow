@@ -57,7 +57,7 @@ interface ExplorerViewProps {
   /** Tells the id of each row that the user selects. */
   onSelect?: (id: string) => void
   /** Opens a folder in the external terminal, from the menu of its row. */
-  onOpenInTerminal?: (folder: string) => void
+  onOpenInTerminal?: (worktree: string, path: string) => void
   /** Takes a repository away from the workspace, from the menu of its row. */
   onRemoveRepository?: (repository: ExplorerRepository) => void
   /**
@@ -302,7 +302,7 @@ export function ExplorerView({
     reveal: external('reveal'),
     openInTerminal:
       onOpenInTerminal &&
-      ((place) => onOpenInTerminal(childPath(place.worktree, place.path))),
+      ((place) => onOpenInTerminal(place.worktree, place.path)),
     removeRepository:
       onRemoveRepository &&
       ((id) => {

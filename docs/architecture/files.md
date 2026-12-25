@@ -265,11 +265,13 @@ The desktop and Android share the classifier, the names, the cache and the check
    - The app MUST NOT open a **program** from another computer.\
      Each client checks the last extension against the same lists for Windows, macOS, Unix, Android and portable programs, in any letter case.\
      The lists include scripts, shortcuts, installers, packages, disk images, configuration profiles, system tools and saved searches.\
+     They also include native Office add-ins (`xll`, `wll`), Remote Desktop connections (`rdp`), Excel query and interchange files (`iqy`, `slk`) and Windows themes (`theme`, `themepack`, `deskthemepack`).\
      Thus `report.pdf.exe`, `disk.dmg`, `address.webloc` and `query.search-ms` are programs.\
      With any name, the app also refuses a Windows program (`MZ`), a Windows shortcut (`4C 00 00 00 01 14 02 00`), an ELF file, a Mach-O file, a universal Mach-O file with a plausible count of architectures, or a script (`#!`) by its first bytes.\
      The app refuses a folder and a file with the execute bit set.\
      On a system with no execute bit, the name and the first bytes decide.
-   - An **office document that can hold macros**, such as `docm`, `xls` or `odt`, opens with the mark of its origin on Windows and macOS (rule 4).
+   - An **office document that can hold macros**, such as `docm`, `xls` or `odt`, opens with the mark of its origin on Windows and macOS (rule 4).\
+     The same rule applies to Access databases and projects (`accdb`, `accde`, `mdb`, `mde`, `ade`, `adp`).
    - Each **other file** opens as a copy.
 3. The copy keeps the original extension exactly: the part after the last dot of the name, also after a dot at its start, as Windows reads it, so `.bashrc` copies as `file.bashrc` and `.exe` is a program.\
    The classifier reads a name with no trailing dots and spaces, as Windows runs `evil.exe.` as `evil.exe`.\

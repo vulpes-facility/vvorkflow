@@ -271,12 +271,20 @@ async fn a_probe_tells_the_reason_before_a_download() {
     let program = probe("photo.jpg", b"MZ\x90\x00").await;
     assert_eq!(program.class, Class::Executable);
     assert_eq!(program.refusal.unwrap().message, format!("{PROGRAMS}."));
+    let add_in = probe("report.XlL", b"").await;
+    assert_eq!(add_in.class, Class::Executable);
+    assert_eq!(add_in.refusal.unwrap().message, format!("{PROGRAMS}."));
     let renamed = probe("report.p df", b"plain").await.refusal.unwrap();
     assert_eq!(renamed.code, ErrorCode::InvalidArgument);
     let large = probe("large.txt", &[b'a'; 17]).await.refusal.unwrap();
     assert_eq!(large.code, ErrorCode::TooLarge);
     let macros = probe("budget.xlsm", b"PK\x03\x04").await;
     assert_eq!((macros.class, macros.refusal), (Class::MacroOffice, None));
+    let database = probe("work.AccDb", b"").await;
+    assert_eq!(
+        (database.class, database.refusal),
+        (Class::MacroOffice, None)
+    );
     // A Windows engine tells no execute bit, which refuses nothing by itself.
     let windows = Remote::new("notes.md", b"# Notes");
     windows.file().executable = None;

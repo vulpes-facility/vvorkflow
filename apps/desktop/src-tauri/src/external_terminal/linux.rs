@@ -2,6 +2,9 @@ use super::{ExternalTerminal, Found};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "exec.rs"]
+mod exec;
+
 pub(super) struct Launch {
     program: PathBuf,
     arguments: Vec<String>,
@@ -51,14 +54,11 @@ pub(super) fn found() -> Vec<Found> {
             seen.push(id.clone());
             let Some(entry) = std::fs::read_to_string(&file)
                 .ok()
-                .and_then(|text| desktop_entry(&text))
+                .and_then(|text| desktop_entry(&text, &file))
             else {
                 continue;
             };
-            let Some(program) = in_path(&entry.program).or_else(|| {
-                Some(PathBuf::from(&entry.program))
-                    .filter(|path| path.is_absolute() && path.is_file())
-            }) else {
+            let Some(program) = in_path(&entry.program) else {
                 continue;
             };
             let is_default = default.is_some() && real(&program) == default;
@@ -86,12 +86,12 @@ struct DesktopEntry {
     arguments: Vec<String>,
 }
 
-/// Reads the `[Desktop Entry]` group of a desktop file: an application in
-/// the category `TerminalEmulator` that shows. The field codes of `Exec`,
-/// such as `%U`, go away, because the app opens no file.
-fn desktop_entry(text: &str) -> Option<DesktopEntry> {
+/// Reads the visible `TerminalEmulator` application from the main group.
+/// No action group can replace its command.
+fn desktop_entry(text: &str, file: &Path) -> Option<DesktopEntry> {
     let mut group = false;
     let mut name = None;
+    let mut icon = "";
     let mut exec = None;
     let mut terminal = false;
     let mut application = false;
@@ -108,8 +108,9 @@ fn desktop_entry(text: &str) -> Option<DesktopEntry> {
             continue;
         };
         match key.trim() {
-            "Name" => name = Some(value.trim().to_owned()),
-            "Exec" => exec = Some(value.trim().to_owned()),
+            "Name" => name = Some(value.trim()),
+            "Icon" => icon = value.trim(),
+            "Exec" => exec = Some(value.trim()),
             "Type" => application = value.trim() == "Application",
             "Categories" => {
                 terminal = value
@@ -123,24 +124,29 @@ fn desktop_entry(text: &str) -> Option<DesktopEntry> {
     if !(application && terminal) || hidden {
         return None;
     }
-    let mut words = exec?
-        .split_whitespace()
-        .filter(|word| !(word.len() == 2 && word.starts_with('%')))
-        .map(|word| word.trim_matches('"').to_owned())
-        .collect::<Vec<_>>()
-        .into_iter();
-    let program = words.next()?;
+    let name = exec::value(name?)?;
+    let (program, arguments) = exec::command(exec?, &name, icon, file)?;
     Some(DesktopEntry {
-        name: name?,
+        name,
         program,
-        arguments: words.collect(),
+        arguments,
     })
 }
 
-/// The first file with this name in the folders of `PATH`.
+/// An absolute executable path or the first match in an absolute folder
+/// of `PATH`. The selected working folder cannot supply the executable.
 fn in_path(name: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    program_in(name, &path)
+}
+
+fn program_in(name: &str, path: &std::ffi::OsStr) -> Option<PathBuf> {
+    let program = Path::new(name);
+    if program.is_absolute() {
+        return program.is_file().then(|| program.to_owned());
+    }
+    std::env::split_paths(path)
+        .filter(|folder| folder.is_absolute())
         .map(|folder| folder.join(name))
         .find(|candidate| candidate.is_file())
 }
@@ -148,11 +154,87 @@ fn in_path(name: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn entry(exec: &str) -> Option<DesktopEntry> {
+        desktop_entry(
+            &format!(
+                "[Desktop Entry]\nType=Application\nCategories=TerminalEmulator;\nName=My Console\nIcon=my-icon\nExec={exec}\n"
+            ),
+            Path::new("/opt/My Console/app.desktop"),
+        )
+    }
+
+    #[test]
+    fn the_desktop_entry_keeps_quoted_arguments_and_undoes_the_two_escape_layers() {
+        let terminal =
+            entry(r#""/opt/My Console/run" --title "a\sb" "" "a\\"b" "\\$value" "a\\\\b" %% %U"#)
+                .unwrap();
+        assert_eq!(terminal.program, "/opt/My Console/run");
+        assert_eq!(
+            terminal.arguments,
+            ["--title", "a b", "", "a\"b", "$value", "a\\b", "%"]
+        );
+    }
+
+    #[test]
+    fn the_desktop_entry_expands_metadata_once_and_opens_no_files() {
+        let terminal = entry("console %i --name=%c %d %F --literal=%%c %k").unwrap();
+        assert_eq!(
+            terminal.arguments,
+            [
+                "--icon",
+                "my-icon",
+                "--name=My Console",
+                "--literal=%c",
+                "/opt/My Console/app.desktop"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_malformed_command_is_never_run_in_part() {
+        for exec in [
+            r#""unfinished path"#,
+            r#"console "unfinished"#,
+            r#"console "one"two"#,
+            r#"console "bad\\q""#,
+            r#"console 'not shell quotes'"#,
+            "console %X",
+            "console %f %U",
+            "console --files=%F",
+            "bad=name --new",
+            "console ;",
+            "bin/console",
+        ] {
+            assert_eq!(entry(exec), None, "{exec}");
+        }
+    }
+
+    #[test]
+    fn only_absolute_search_folders_can_supply_the_program() {
+        let folder = tempfile::tempdir().unwrap();
+        let program = folder.path().join("Cargo.toml");
+        std::fs::write(&program, "").unwrap();
+        let search = std::env::join_paths([
+            Path::new(""),
+            Path::new("."),
+            Path::new("bin"),
+            folder.path(),
+        ])
+        .unwrap();
+        assert_eq!(program_in("Cargo.toml", &search), Some(program.clone()));
+        assert_eq!(
+            program_in(program.to_str().unwrap(), std::ffi::OsStr::new("")),
+            Some(program)
+        );
+    }
+
     #[test]
     fn a_desktop_file_of_a_terminal_emulator_gives_its_program_without_field_codes() {
+        let file = Path::new("/usr/share/applications/console.desktop");
         let text = "[Desktop Entry]\nType=Application\nName=Console\nExec=kgx --new-window %U\nCategories=GNOME;GTK;System;TerminalEmulator;\n\n[Desktop Action new-window]\nName=New Window\nExec=kgx --tab\n";
         assert_eq!(
-            desktop_entry(text),
+            desktop_entry(text, file),
             Some(DesktopEntry {
                 name: "Console".to_owned(),
                 program: "kgx".to_owned(),
@@ -160,8 +242,8 @@ mod tests {
             })
         );
         let editor = "[Desktop Entry]\nType=Application\nName=Text\nExec=gedit %U\nCategories=Utility;TextEditor;\n";
-        assert_eq!(desktop_entry(editor), None);
+        assert_eq!(desktop_entry(editor, file), None);
         let hidden = "[Desktop Entry]\nType=Application\nName=X\nExec=x\nCategories=TerminalEmulator;\nNoDisplay=true\n";
-        assert_eq!(desktop_entry(hidden), None);
+        assert_eq!(desktop_entry(hidden, file), None);
     }
 }

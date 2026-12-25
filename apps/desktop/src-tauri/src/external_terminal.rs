@@ -2,7 +2,7 @@
 //! engine outside the app (`docs/architecture.md`, "Tools", "External
 //! terminal"). The apps and the default app come from the operating system.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[cfg_attr(windows, path = "external_terminal/windows.rs")]
 #[cfg_attr(target_os = "macos", path = "external_terminal/macos.rs")]
@@ -13,8 +13,50 @@ use std::path::Path;
 mod platform;
 use platform::{Launch, found};
 
-use serde::Serialize;
-use vvorkflow_protocol::{EngineError, ErrorCode};
+use serde::{Deserialize, Serialize};
+use vvorkflow_protocol::{
+    EngineError, EntryKind, ErrorCode, Hello, PROTOCOL_VERSION, Request, ResolveEntry,
+    ResolvedEntry, Welcome,
+};
+
+/// The web UI can name an entry of an open worktree or ask for the projects
+/// root. Only the local engine supplies a path to the terminal app.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Folder {
+    ProjectsRoot,
+    Entry(ResolveEntry),
+}
+
+impl Folder {
+    pub async fn resolve<F: Future<Output = Result<serde_json::Value, EngineError>>>(
+        self,
+        send: impl FnOnce(Request) -> F,
+    ) -> Result<PathBuf, EngineError> {
+        let invalid = |err| EngineError {
+            code: ErrorCode::FailedPrecondition,
+            message: format!("The engine did not return a folder: {err}."),
+        };
+        match self {
+            Self::ProjectsRoot => {
+                let value = send(Request::Hello(Hello {
+                    protocol: PROTOCOL_VERSION,
+                }))
+                .await?;
+                let welcome: Welcome = serde_json::from_value(value).map_err(invalid)?;
+                Ok(welcome.root.into())
+            }
+            Self::Entry(entry) => {
+                let value = send(Request::ResolveEntry(entry)).await?;
+                let target: ResolvedEntry = serde_json::from_value(value).map_err(invalid)?;
+                if target.kind != EntryKind::Folder {
+                    return Err(not_folder(Path::new(&target.path)));
+                }
+                Ok(target.path.into())
+            }
+        }
+    }
+}
 
 /// A terminal app of this computer.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -41,6 +83,16 @@ pub fn installed() -> Vec<ExternalTerminal> {
     found().into_iter().map(|found| found.terminal).collect()
 }
 
+fn not_folder(folder: &Path) -> EngineError {
+    EngineError {
+        code: ErrorCode::InvalidArgument,
+        message: format!(
+            "{} is not a folder.",
+            vvorkflow_engine::paths::external(folder).display()
+        ),
+    }
+}
+
 /// Opens `folder` in the app with the id `wanted`, or in the default app of
 /// the operating system when the computer does not have that app or
 /// `wanted` is none.
@@ -49,20 +101,13 @@ pub fn installed() -> Vec<ExternalTerminal> {
 /// no app is there to open it, or the app does not start
 /// (`failedPrecondition`).
 pub fn open(wanted: Option<&str>, folder: &Path) -> Result<(), EngineError> {
-    let not_folder = || EngineError {
-        code: ErrorCode::InvalidArgument,
-        message: format!(
-            "{} is not a folder.",
-            vvorkflow_engine::paths::external(folder).display()
-        ),
-    };
     if !folder.is_absolute() {
-        return Err(not_folder());
+        return Err(not_folder(folder));
     }
     let folder = vvorkflow_engine::RealPath::resolve(folder)
         .ok()
         .filter(|real| real.as_path().is_dir())
-        .ok_or_else(not_folder)?;
+        .ok_or_else(|| not_folder(folder))?;
     // Another app gets the folder in the form of a shell, or none: a shell
     // that starts in a `\\?\` folder, such as `cmd.exe`, starts elsewhere.
     let shell =
@@ -95,6 +140,65 @@ pub fn open(wanted: Option<&str>, folder: &Path) -> Result<(), EngineError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn only_the_projects_root_or_a_folder_of_an_open_worktree_reaches_the_launcher() {
+        use serde_json::json;
+        use vvorkflow_engine::{Engine, RealPath};
+        use vvorkflow_protocol::OpenFolder;
+
+        let projects = tempfile::tempdir().unwrap();
+        let opened = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let child = opened.path().join("a folder");
+        std::fs::create_dir(&child).unwrap();
+        std::fs::write(opened.path().join("file"), "text").unwrap();
+        let engine = Engine::new(projects.path()).unwrap();
+        let repository = engine
+            .open_folder(OpenFolder {
+                path: opened.path().to_str().unwrap().into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let tree = &repository.worktrees[0].path;
+        let send = |request| {
+            std::future::ready(
+                engine
+                    .handle(request)
+                    .map(|answer| serde_json::to_value(answer).unwrap()),
+            )
+        };
+        let entry = |worktree: &str, path: &str| {
+            serde_json::from_value::<Folder>(json!({"entry": {"worktree": worktree, "path": path}}))
+                .unwrap()
+        };
+        let root: Folder = serde_json::from_value(json!("projectsRoot")).unwrap();
+        assert_eq!(root.resolve(send).await.unwrap(), projects.path());
+        assert_eq!(
+            entry(tree, "").resolve(send).await.unwrap(),
+            Path::new(tree)
+        );
+        assert_eq!(
+            entry(tree, "a folder").resolve(send).await.unwrap(),
+            RealPath::resolve(child).unwrap().as_path()
+        );
+        let outside = RealPath::resolve(other.path()).unwrap();
+        assert!(serde_json::from_value::<Folder>(json!(outside.as_str())).is_err());
+        for refused in [
+            entry(outside.as_str(), ""),
+            entry(tree, outside.as_str()),
+            entry(tree, ".."),
+            entry(tree, ".git"),
+            entry(tree, "file"),
+        ] {
+            assert!(refused.resolve(send).await.is_err());
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(other.path(), opened.path().join("link")).unwrap();
+            assert!(entry(tree, "link").resolve(send).await.is_err());
+        }
+    }
 
     // A folder whose plain form passes MAX_PATH: cmd.exe would start in the
     // Windows folder, so no app starts.
