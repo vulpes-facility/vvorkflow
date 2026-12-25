@@ -508,7 +508,9 @@ test('a file link keeps its pointer and underline while the program draws its ro
   await expect(pointer(page)).toHaveCount(1)
   // The program draws the row of the link and the spinner again at the rate
   // of a TUI, with the same text, while the pointer stays. Each frame tells
-  // the pointer of the screen and the underline of the row.
+  // the pointer of the screen and the underline of the row. The draws go on
+  // until 20 draws and 40 frames have passed, whatever the frame rate of the
+  // browser, and stop after 300 draws.
   const frames = await page.evaluate(async (text) => {
     const screen = [...document.querySelectorAll('.xterm-screen')].find(
       (element) => element.checkVisibility(),
@@ -526,7 +528,7 @@ test('a file link keeps its pointer and underline while the program draws its ro
       if (drawing) requestAnimationFrame(sample)
     }
     requestAnimationFrame(sample)
-    for (let draw = 0; draw < 20; draw++) {
+    for (let draw = 0; draw < 300 && (draw < 20 || shown.length < 40); draw++) {
       await window.terminalOutput!(
         `\x1b[3;1H${text}\x1b[K\x1b[5;1H${'|/-\\'[draw % 4]}`,
       )
@@ -535,7 +537,7 @@ test('a file link keeps its pointer and underline while the program draws its ro
     drawing = false
     return shown
   }, text)
-  expect(frames.length).toBeGreaterThan(20)
+  expect(frames.length).toBeGreaterThanOrEqual(40)
   expect(frames.filter(({ pointer }) => !pointer)).toEqual([])
   expect(frames.filter(({ underline }) => !underline)).toEqual([])
   await expect(pointer(page)).toHaveCount(1)
