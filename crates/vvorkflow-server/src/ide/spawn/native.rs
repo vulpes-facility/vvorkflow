@@ -1,6 +1,4 @@
 //! The shell only runs the private CLI. It never parses an agent argument.
-use std::process::Command;
-
 use serde::{Deserialize, Serialize};
 
 pub(super) const HELPER: &str = "VVORKFLOW_LAUNCH";
@@ -21,7 +19,8 @@ pub fn run_agent() -> Result<(), String> {
     let program: Program =
         serde_json::from_str(&value).map_err(|_| "Invalid agent launch arguments.")?;
     let prompt = std::env::var(PROMPT).map_err(|_| "Missing first prompt.")?;
-    let mut command = Command::new(&program.path);
+    // The agent shares the terminal of the helper, with its Ctrl+C.
+    let mut command = vvorkflow_engine::process::in_terminal(&program.path);
     command
         .args(program.args)
         .arg(prompt)
