@@ -100,8 +100,9 @@ The preview leaves the installed desktop app in place and does not check for rel
    Use a route the phone can reach, for example a Tailscale address.\
    Select **Allow pairing** and enter that address and port in the app on the phone.
 4. Compare all eight digits.\
-   If they match, select **Read files** on the PC and confirm on both devices.\
-   Select **Change files** to save text or **Run terminals** to control shells.\
+   On the PC, select **Read only** to read files or **Work** to also change files and run terminals.\
+   You can change the selection, but the phone needs **Read files**.\
+   If the codes match, confirm on both devices.\
    A shell runs with the permissions of the PC user.
 5. Select a workspace under **Recent** or a folder under **Projects**.\
    **Files** opens text files and keeps drafts on the phone.\
@@ -597,7 +598,10 @@ The commands do not start an engine.
    To start pairing from this computer instead, run `vvorkflow-server pair connect build-box wss://build-box:7879` with the name and address of the other computer.
 3. Compare all eight digits on both devices.\
    Confirm the match and select the permissions on each device within 90 seconds.\
-   To specify the local permissions in advance, add `--grant files.read,terminal` to either pairing command.\
+   To specify the local permissions in advance, add a [preset](#pairing-permissions) such as `--preset work` to either pairing command.\
+   You can also list the exact permissions with `--grant files.read,terminal` or select none with `--grant none`.\
+   If you supply both options, `--grant` replaces the preset in either order.\
+   Check the displayed permissions before confirming.\
    You MUST still confirm the code in an interactive terminal.\
    Terminal access lets the other device run commands as your OS user.
 
@@ -720,7 +724,7 @@ Select the engine name in the status bar to go directly to this category.
 3. Compare all eight digits on both computers.\
    If the codes differ or you did not start the request, select **Reject**.\
    On each computer, select what to share from that computer.\
-   All permissions start off.\
+   All permissions start off. You can select a [preset](#pairing-permissions) and then edit the checkboxes.\
    Terminal access lets the other device run commands with your OS account.
 4. If the codes match, select **Codes match** on each computer within 90 seconds.\
    For Pager, select **Pager** on both computers and keep the local workspaces open.\
@@ -745,6 +749,23 @@ The app keeps the paired devices and terminal sessions.\
 Turning it back on lets an open window reconnect.\
 While remote connections are on, the engine stays available after the last window closes.\
 The app does not change your firewall rules.
+
+### Pairing permissions
+
+In **Settings > Engine**, a preset replaces the selection in the pairing form or **Manage permissions**.\
+You can still change each checkbox before you confirm or save.
+
+| Preset         | CLI option       | What the other computer can do                                            |
+| -------------- | ---------------- | ------------------------------------------------------------------------- |
+| **Full**       | `--preset full`  | Use Pager, read and change files, run terminals and administer the engine |
+| **Work**       | `--preset work`  | Use Pager, read and change files and run terminals                        |
+| **Read only**  | `--preset read`  | Use Pager and read files                                                  |
+| **Pager only** | `--preset pager` | Use Pager                                                                 |
+
+For example, run `vvorkflow-server pair allow --preset read` to share files and Pager with another computer.\
+For an Android client, the PC offers only **Work** and **Read only**.\
+Neither gives the phone Pager or administration access.\
+The CLI refuses `full` and `pager` for these clients.
 
 ### Shared workspaces
 
