@@ -9,6 +9,7 @@ Version 0.19 adds these changes to [version 0.18](https://github.com/vulpes-faci
 
 - Scrolling an [Android terminal](architecture/android.md#terminals-and-recovery) keeps the soft keyboard open or closed, as it was before the scroll.
 - [Android screens](architecture/android.md#window-insets) stay clear of the navigation bar, and the version and license button fit at large text sizes.
+- The soft keyboard of an [Android terminal](architecture/android.md#terminals-and-recovery) stays open after a switch from the editor, a rotation or a change in window size.
 
 ## Version 0.18
 
