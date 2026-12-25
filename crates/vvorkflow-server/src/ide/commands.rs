@@ -107,29 +107,24 @@ async fn terminals(shared: &Shared, caller: &IdeCaller) -> Result<Value, String>
     );
     let workspace = caller.workspace.clone();
     let own = caller.session.id.as_str().to_owned();
-    // `shown` resolves each folder on the file system.
-    let list = tokio::task::spawn_blocking(move || {
-        sessions
-            .into_iter()
-            .filter(|info| info.workspace.as_deref() == Some(workspace.as_str()))
-            .map(|info| {
-                let launched = info.launched.as_ref();
-                json!({
-                    "id": info.id,
-                    "title": info.title,
-                    "folder": shown(&info.folder),
-                    "launchedBy": launched.and_then(|l| l.parent_agent.clone()),
-                    "profile": launched.map(|l| l.profile.clone()),
-                    "model": launched.and_then(|l| l.model.clone()),
-                    "effort": launched.and_then(|l| l.effort.clone()),
-                    "depth": launched.map_or(0, |l| l.depth),
-                    "self": info.id == own,
-                })
+    let list: Vec<Value> = sessions
+        .into_iter()
+        .filter(|info| info.workspace.as_deref() == Some(workspace.as_str()))
+        .map(|info| {
+            let launched = info.launched.as_ref();
+            json!({
+                "id": info.id,
+                "title": info.title,
+                "folder": shown(&info.folder),
+                "launchedBy": launched.and_then(|l| l.parent_agent.clone()),
+                "profile": launched.map(|l| l.profile.clone()),
+                "model": launched.and_then(|l| l.model.clone()),
+                "effort": launched.and_then(|l| l.effort.clone()),
+                "depth": launched.map_or(0, |l| l.depth),
+                "self": info.id == own,
             })
-            .collect::<Vec<Value>>()
-    })
-    .await
-    .map_err(|error| error.to_string())?;
+        })
+        .collect();
     Ok(json!({ "terminals": list }))
 }
 
@@ -172,14 +167,10 @@ fn agents(shared: &Shared, caller: &IdeCaller) -> Value {
 }
 
 /// A folder of the protocol as an agent reads it
-/// ([`RealPath::for_external`]): on Windows, without the `\\?\` that the
-/// engine keeps. A folder that is gone keeps the text of the engine. It
-/// resolves the folder, so it runs off the async runtime.
+/// ([`vvorkflow_engine::paths::external`]): on Windows, without the `\\?\`
+/// that the engine keeps, also for a folder that is gone.
 fn shown(folder: &str) -> String {
-    RealPath::resolve(folder).map_or_else(
-        |_| folder.to_owned(),
-        |real| real.for_external().display().to_string(),
-    )
+    vvorkflow_engine::paths::shown(folder).to_string()
 }
 
 /// The open worktree of the absolute path `path` of an agent, and the path
@@ -189,14 +180,19 @@ fn shown(folder: &str) -> String {
 /// worktree, so that no answer tells whether a path outside the workspace
 /// exists.
 fn locate(worktrees: &[RealPath], path: &str) -> Result<(RealPath, String), String> {
-    let outside = || format!("{path} is not in an open worktree of this workspace.");
+    let outside = || {
+        format!(
+            "{} is not in an open worktree of this workspace.",
+            shown(path)
+        )
+    };
     let real = RealPath::resolve(path).map_err(|_| {
         let inside = Path::new(path)
             .parent()
             .and_then(RealPath::resolve_nearest)
             .is_some_and(|part| place(worktrees, &part).is_some());
         if inside {
-            format!("{path} does not exist.")
+            format!("{} does not exist.", shown(path))
         } else {
             outside()
         }
@@ -437,7 +433,12 @@ async fn launch(
             Some(worktree) => RealPath::resolve(&worktree)
                 .ok()
                 .filter(|real| worktrees.contains(real))
-                .ok_or_else(|| format!("{worktree} is not an open worktree of this workspace.")),
+                .ok_or_else(|| {
+                    format!(
+                        "{} is not an open worktree of this workspace.",
+                        shown(&worktree)
+                    )
+                }),
             None => RealPath::resolve(&own)
                 .ok()
                 .and_then(|own| place(&worktrees, &own))
