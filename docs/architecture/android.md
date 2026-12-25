@@ -205,6 +205,12 @@ Tables and code blocks scroll horizontally inside the preview.
 - A tap on a web address in the output opens the confirmation sheet of the web links of a Markdown preview ([Links](terminals.md#links), rule 14).\
   The tap does not give the focus to the terminal, so the soft keyboard does not open behind the sheet.\
   A tap elsewhere on the terminal MUST focus its input in the same gesture to open the soft keyboard.\
+  Back can hide the keyboard while the input keeps the focus.\
+  When the IME closes, `MainActivity` tells the page.\
+  The focused terminal then sets `inputmode="none"` so the WebView cannot reopen the keyboard at the end of a scroll.\
+  A tap for typing or **Resume input** restores the normal input mode before it focuses the terminal.\
+  For the tap limit, `MainActivity` gives the page the touch slop of Android in CSS pixels.\
+  On a WebView without document start scripts, the page uses 8 CSS pixels.\
   A mouse or a hardware keyboard keeps the modifier of rule 1.
 - A pinch of two fingers on a terminal changes its font size, as Termux does.\
   Each time the distance of the fingers becomes more than 1.1 times or less than 0.9 times the distance at the last step, the font size changes by one pixel, in the range of the desktop zoom ([Zoom](terminals.md#zoom), rule 5).\
