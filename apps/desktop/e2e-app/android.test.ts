@@ -242,7 +242,9 @@ test(
     await expect(page.getByText('Draft')).toBeVisible()
     await tap('Terminal')
     const proof = join(pc.project, 'terminal-proof')
-    async function command(line: string, expected: string) {
+    const keyboardShown = () =>
+      /\bmInputShown=true\b/.test(adb('shell', 'dumpsys', 'input_method'))
+    async function terminalCenter() {
       // A script can focus the textarea even when a finger cannot open the
       // keyboard. The restored PTY grid can be wider than the phone until
       // the PC answers the resize. Tap the center of the visible host.
@@ -254,11 +256,14 @@ test(
       // adb uses device pixels from the display origin, including system bars.
       const x = origin.screenX + Math.round((box.x + box.width / 2) * scale)
       const y = origin.screenY + Math.round((box.y + box.height / 2) * scale)
+      return { x, y, scale }
+    }
+    async function command(line: string, expected: string) {
+      const { x, y } = await terminalCenter()
       adb('shell', 'input', 'tap', String(x), String(y))
       await expect(page.locator('.xterm-helper-textarea')).toBeFocused()
       await until(
-        async () =>
-          /\bmInputShown=true\b/.test(adb('shell', 'dumpsys', 'input_method')),
+        async () => keyboardShown(),
         'soft keyboard after a tap on the terminal',
       )
       await page.keyboard.type(line)
@@ -271,9 +276,36 @@ test(
     // Attach to a PC-created shell. Leaving the view preserves it. An end
     // event from the PC must remove the row without a manual refresh.
     await tap(/\/sample$/)
-    await command('echo "$VV_ORIGIN" > terminal-proof', 'desktop\n')
+    await command('seq 1 150; echo "$VV_ORIGIN" > terminal-proof', 'desktop\n')
+    // Back hides the IME while the input still has the focus. A real swipe
+    // can reopen it even when the page never calls focus() a second time.
+    assert.ok(keyboardShown())
+    adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+    await until(async () => !keyboardShown(), 'hidden IME')
+    await expect(page.locator('.xterm-helper-textarea')).toBeFocused()
+    const { x, y, scale } = await terminalCenter()
+    const end = y + Math.round(27 * scale)
+    adb(
+      'shell',
+      'input',
+      'swipe',
+      String(x),
+      String(y),
+      String(x),
+      String(end),
+      '430',
+    )
+    // Give Android time to deliver an asynchronous show request from touchend.
+    await page.waitForTimeout(500)
+    assert.equal(keyboardShown(), false)
+    await expect(page.locator('.xterm-helper-textarea')).toBeFocused()
+    await command('echo again > terminal-proof', 'again\n')
     await back()
     await expect(button(/\/sample$/)).toBeVisible()
+    await until(
+      async () => !keyboardShown(),
+      'hidden IME after leaving the terminal',
+    )
     host.stdin.write('end-desktop\n')
     await wait('ANDROID_DESKTOP_ENDED')
     await page.getByText(/No running terminals/).waitFor()

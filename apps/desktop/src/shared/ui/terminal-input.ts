@@ -1,3 +1,12 @@
+import type { Terminal } from '@xterm/xterm'
+
+/** A tap or Resume input asks for typing, also after a keyboard dismissal. */
+export function focusForTyping(terminal: Terminal) {
+  const input = terminal.textarea
+  if (input?.inputMode === 'none') input.removeAttribute('inputmode')
+  terminal.focus()
+}
+
 /**
  * The input of a terminal for the keys that its page sends, such as the keys
  * of the toolbar of the Android terminal (docs/architecture/android.md,

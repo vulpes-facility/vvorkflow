@@ -1,4 +1,5 @@
-import type { ILink, Terminal } from '@xterm/xterm'
+import type { ILink, IMarker, Terminal } from '@xterm/xterm'
+import { focusForTyping } from './terminal-input'
 
 /**
  * The links in the output of a terminal program
@@ -414,16 +415,25 @@ function cellAt(terminal: Terminal, clientX: number, clientY: number) {
 /**
  * On a touch screen, give the tapped web address to the opener or focus
  * the terminal for typing. Without an opener, leave touch handling to
- * xterm.js. Use its tap limits to exclude scrolling and long presses.
+ * xterm.js. Keep its long press delay, but use the touch slop of the device.
  */
 export function tapWebLinks(
   terminal: Terminal,
   element: HTMLElement,
+  slop: number,
   opener: () => ((url: string) => void) | undefined,
   signal: AbortSignal,
 ) {
   let tap:
-    { id: number; x: number; y: number; time: number; url?: string } | undefined
+    | {
+        id: number
+        x: number
+        y: number
+        time: number
+        url?: string
+        top?: IMarker
+      }
+    | undefined
   const linkAt = (x: number, y: number) => {
     const cell = cellAt(terminal, x, y)
     return cell && webLinkAt(terminal, cell.x, cell.y)
@@ -432,32 +442,62 @@ export function tapWebLinks(
     type: K,
     listener: (event: HTMLElementEventMap[K]) => void,
   ) => element.addEventListener(type, listener, { capture: true, signal })
-  listen('pointerdown', (event) => {
+  const cancel = () => {
+    tap?.top?.dispose()
     tap = undefined
+  }
+  // xterm.js also reports a scroll when a program prints. Let the view
+  // follow the bottom or keep its first row as the scrollback trims.
+  // A scroll away and back before release still cancels the tap.
+  const scroll = terminal.onScroll(() => {
+    if (!tap) return
+    const { viewportY, baseY } = terminal.buffer.active
+    if (viewportY !== (tap.top?.line ?? baseY)) cancel()
+  })
+  signal.addEventListener(
+    'abort',
+    () => {
+      cancel()
+      scroll.dispose()
+    },
+    { once: true },
+  )
+  // Cancel before the terminal starts a new tap. A second finger can land
+  // outside the terminal and lift after the first one.
+  element.ownerDocument.addEventListener('pointerdown', cancel, {
+    capture: true,
+    signal,
+  })
+  listen('pointercancel', cancel)
+  listen('pointerdown', (event) => {
     if (event.pointerType !== 'touch' || !event.isPrimary || !opener()) return
     const url = linkAt(event.clientX, event.clientY)
     // Suppress mouse events that could focus the terminal behind the link sheet.
     if (url) event.preventDefault()
+    const { viewportY, baseY, cursorY } = terminal.buffer.active
     tap = {
       id: event.pointerId,
       x: event.clientX,
       y: event.clientY,
       time: event.timeStamp,
       url,
+      top:
+        viewportY === baseY
+          ? undefined
+          : terminal.registerMarker(viewportY - baseY - cursorY),
     }
   })
+  const moved = (event: PointerEvent) =>
+    tap && Math.hypot(event.clientX - tap.x, event.clientY - tap.y) >= slop
   listen('pointermove', (event) => {
-    if (
-      tap?.id === event.pointerId &&
-      (Math.abs(event.clientX - tap.x) >= 30 ||
-        Math.abs(event.clientY - tap.y) >= 30)
-    )
-      tap = undefined
+    if (tap?.id !== event.pointerId) return
+    if (moved(event) || event.getCoalescedEvents?.().some(moved)) cancel()
   })
-  listen('pointercancel', () => (tap = undefined))
   listen('pointerup', (event) => {
+    // A fast swipe can end without a pointermove.
+    if (moved(event)) cancel()
     const start = tap
-    tap = undefined
+    cancel()
     if (start?.id !== event.pointerId || event.timeStamp - start.time >= 700)
       return
     const open = opener()
@@ -465,7 +505,7 @@ export function tapWebLinks(
     if (start.url) return open(start.url)
     // xterm.js consumes touchstart, so there is no mousedown to focus the
     // input. Android needs the focus in this gesture to open the keyboard.
-    if (!terminal.options.disableStdin) terminal.focus()
+    if (!terminal.options.disableStdin) focusForTyping(terminal)
   })
 }
 
