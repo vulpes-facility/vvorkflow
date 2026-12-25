@@ -1,3 +1,4 @@
+import { useRef } from 'react'
 import {
   Button,
   Dialog,
@@ -27,6 +28,8 @@ export function OutsideFileDialog({
   onOpen,
   onCancel,
 }: OutsideFileDialogProps) {
+  // A long path scrolls, and a scroller can take the focus first.
+  const cancel = useRef<HTMLButtonElement>(null)
   return (
     <Dialog
       open={path !== undefined}
@@ -34,7 +37,7 @@ export function OutsideFileDialog({
         if (!next) onCancel()
       }}
     >
-      <DialogContent showCloseButton={false}>
+      <DialogContent showCloseButton={false} initialFocus={cancel}>
         <DialogHeader>
           <DialogTitle>Open a file outside the workspace?</DialogTitle>
           <DialogDescription>
@@ -49,7 +52,7 @@ export function OutsideFileDialog({
           {path}
         </p>
         <DialogFooter>
-          <Button type="button" variant="ghost" onClick={onCancel}>
+          <Button ref={cancel} type="button" variant="ghost" onClick={onCancel}>
             Cancel
           </Button>
           <Button type="button" onClick={onOpen}>
