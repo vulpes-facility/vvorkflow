@@ -424,14 +424,14 @@ An agent runs its real TUI in it (value 3).
      If a read fails, the terminal loses focus or the limit is exceeded, discard pending reads and input, including Enter.\
      If the program requests mouse events, give it the mouse unless the user holds Shift.\
      Only registered Ctrl+Shift letter and digit shortcuts run workbench commands. Send other Ctrl+Shift letters to the program.\
-     Ctrl+Shift with a digit from 1 to 9 goes to the workbench, as Windows Terminal keeps it for its tabs.\
+     Ctrl+Shift with a digit from 1 to 9 goes to the workbench, as Windows Terminal keeps it for its tabs, and Ctrl+Shift with the key of `` ` `` goes to the workbench for **New terminal**.\
      An IME keeps its keys during composition. A character from AltGr stays a character.\
      A terminal of a session on Windows sends the keys as Windows Terminal 1.25: win32 input records, and the Kitty keys after a program pushes flags ([Keys on Windows](../architecture/terminals.md#keys-on-windows)).\
      Use the same rules for all programs and clipboard formats. Remote programs have no access to the local clipboard through this feature.
    - On Linux, follow GNOME Terminal. Selecting text sets PRIMARY and leaves CLIPBOARD unchanged.\
      Ctrl+Shift+C and Ctrl+Insert copy to CLIPBOARD. Ctrl+Shift+V and Ctrl+Shift+Insert paste CLIPBOARD.\
      Shift+Insert and the middle button paste PRIMARY. Only a focused workbench can request either selection from GTK.\
-     Other registered Ctrl+Shift letters and digits go to the workbench. Send the remaining Ctrl keys to the program.
+     Other registered Ctrl+Shift letters and digits, and Ctrl+Shift with the key of `` ` `` for **New terminal**, go to the workbench. Send the remaining Ctrl keys to the program.
    - The terminal MUST prevent the default browser menu for both pointer and keyboard requests.\
      A right click MUST send the press and release to a program that requests mouse reports unless the user holds Shift.
    - On all desktop systems, a right click that does not go to the program, Shift+right click, the Menu key and Shift+F10 MUST open the terminal menu.\
@@ -563,8 +563,8 @@ Both are CodeMirror 6, in `apps/desktop/src/pages/workbench/ui/editor/`.
     It is a marker in a CodeMirror layer above the text, and not a widget in the line, so it does not change the cursor, a selection, a click, the goal column, Home and End, typing at the end of the line, an IME composition, the line height, or the scroll width.\
     It starts 24 CSS pixels after the end of the line and stops with an ellipsis at the right edge of the text area or of the visible area, whichever comes first. With less than 48 pixels of room, it does not show.\
     It is 24 pixels high, centered on the line, with the `--muted-foreground` color.\
-    A click on it, or the key of the command **Show the line history** (`mod+Shift+B`) in the editor, opens the line history.\
-    It has no tab stop, so Tab still indents, and its tooltip shows the shortcut.\
+    A click on it, or the command **Show the line history**, opens the line history.\
+    It has no tab stop, so Tab still indents, and its tooltip names the command, with its key when the user set one in Hotkeys.\
     An answer that comes during an IME composition does not show. The editor asks again when the composition ends.
 12. The editor keeps its cursor and its selection each time it gets the focus, from a tab, **Go back**, a shortcut or another source, also when the page is busy.\
     A browser puts the caret at the start of an editable element that gets the focus while the selection of the page is in another place.

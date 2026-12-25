@@ -473,6 +473,12 @@ fn build(
         Ok(window) => {
             #[cfg(target_os = "linux")]
             prevent_pinch_zoom(&window);
+            // The workbench has no browser keys of WebView2, also not F12 of
+            // DevTools; a debug build opens DevTools with the window instead.
+            #[cfg(debug_assertions)]
+            if std::env::var_os("VVORKFLOW_DEVTOOLS").is_some() {
+                window.open_devtools();
+            }
             let _ = window.set_zoom(app.state::<SettingsFile>().zoom_factor());
             super::tray::window_opened(app);
             Ok(label)

@@ -37,7 +37,13 @@ import {
   runEnvironment,
   stopRun,
 } from './profile.ts'
-import { activePanel, activeTitle, screen, typeInTerminal } from './terminal.ts'
+import {
+  activePanel,
+  activeTitle,
+  newTerminal,
+  screen,
+  typeInTerminal,
+} from './terminal.ts'
 import {
   closeApp,
   exited,
@@ -182,7 +188,7 @@ async function runInNewTerminal(
 ): Promise<{ title: string; panel: string }> {
   await ready(session)
   const before = await activePanel(session)
-  await session.keys([Key.control, Key.shift, 't'])
+  await newTerminal(session)
   // The tab of the new terminal is active before the line runs.
   const panel = await until(async () => {
     const id = await activePanel(session)
@@ -1177,7 +1183,7 @@ test(
       // terminal has output that it did not take yet.
       for (let round = 1; round <= 2; round++) {
         await ready(session)
-        await session.keys([Key.control, Key.shift, 't'])
+        await newTerminal(session)
         await typeInTerminal(
           session,
           `node -e "const b=Buffer.alloc(1<<20,120);for(let i=0;i<16;i++)process.stdout.write(b)" && exit`,

@@ -336,7 +336,8 @@ It has no rule for one program, such as Claude Code or Codex.
    Ctrl+0 sends nothing: on Windows and Linux, Ctrl+0, Ctrl+- and Ctrl+= are keys of the [zoom](#zoom), as in Windows Terminal and GNOME Terminal.\
    Another key with no control character, such as Ctrl+;, goes on to xterm.js, which sends nothing for it.
 4. Known limit: what Terminal.app sends for Ctrl with a digit is not verified; a check on a real Mac follows.
-5. The keys of the workbench stay: Ctrl+Shift+1 to Ctrl+Shift+9 on Windows and Linux, and Command+1 to Command+9 on macOS ([Terminal](../conventions/design.md#terminal)).\
+5. On Windows and Linux, Ctrl+1 to Ctrl+9, the first keys of **Focus editor group** as in VS Code, go to the program by this rule, and the second keys Ctrl+Shift+1 to Ctrl+Shift+9 stay keys of the workbench.\
+   On macOS, Command+1 to Command+9 stay keys of the workbench ([Terminal](../conventions/design.md#terminal)).\
    On macOS, Ctrl goes to the program, so Ctrl+Shift+2 sends NUL there.
 6. `apps/desktop/tests/keyboard-layouts.test.ts` checks the rule with one layout for each class, and `apps/desktop/e2e/terminal-control-keys.spec.ts` checks the bytes that the terminal sends on each system, with the digits of French AZERTY and a Korean letter.
 
@@ -649,5 +650,5 @@ An existing shell keeps its host until the session ends.
 Status: the sessions of the engine are done (M4), in `crates/vvorkflow-engine/src/session.rs`, with the methods, the frames, the events, and `shutdown` with `force`.\
 The engine in `crates/vvorkflow-engine/src/terminal/` follows the screen model of xterm.js 6.0.0.
 The desktop tests compare the restored screen with the pinned xterm.js version, including the way it wraps long lines after a resize.\
-The terminal tabs show the real sessions: New terminal on the Welcome tab (`mod+Shift+T`) starts a session in the first open worktree, a tab that stays hidden for 5 minutes drops its terminal, and the close of a terminal tab ends the session, after a question.\
+The terminal tabs show the real sessions: New terminal on the Welcome tab (`Ctrl+Shift+~`, Shift with the key of `` ` ``) starts a session in the first open worktree, a tab that stays hidden for 5 minutes drops its terminal, and the close of a terminal tab ends the session, after a question.\
 The primary uses the sessions of an earlier engine and stops it only when it has no session ([Engine versions](engine.md#engine-versions)).

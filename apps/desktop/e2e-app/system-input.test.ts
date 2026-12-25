@@ -1,8 +1,10 @@
 // Real input of the system in the app on Windows: a drag of a tab with the
 // mouse, the keys of the tabs from the keyboard of the system
 // (docs/architecture/workbench.md, "Tabs"), and a drag of a file from
-// another program ("Drops from the system"), and Alt+V and a paste of an
-// image in a terminal (docs/architecture/terminals.md, "Paste warnings").
+// another program ("Drops from the system"), the keys of the browser that
+// the workbench does not have ("Commands and input"), and Alt+V and a paste
+// of an image in a terminal (docs/architecture/terminals.md, "Paste
+// warnings").
 // The tests through WebDriver give their keys to WebView2 through its
 // automation input, not through the messages of the window. It runs with
 // `VVORKFLOW_APP` only in the Windows job of GitHub Actions, which also sets
@@ -24,7 +26,7 @@ import { dirname, join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { runEnvironment, stopRun } from './profile.ts'
-import { activeTitle, screen, typeInTerminal } from './terminal.ts'
+import { activeTitle, newTerminal, screen, typeInTerminal } from './terminal.ts'
 import { Key, Session, startDriver, stopDriver, until } from './webdriver.ts'
 
 const app = process.env.VVORKFLOW_APP
@@ -150,7 +152,7 @@ test(
         async () => (await activeTitle(session)) === 'notes.md',
         'the tab of notes.md is active',
       )
-      await session.keys([Key.control, Key.shift, 't'])
+      await newTerminal(session)
       await until(
         async () => (await screen(session)).trim().length > 0,
         'the prompt shows',
@@ -203,6 +205,18 @@ test(
       await until(
         async () => (await titles(session)).join('\n') === dragged.join('\n'),
         `the drag of ${last.title} gives ${dragged.join(', ')}`,
+      )
+
+      // The workbench has no browser keys of WebView2: F5 and Ctrl+R do not
+      // reload the page, and Ctrl+R opens Switch workspace, as in VS Code.
+      await session.run('window.vvKept = true')
+      await input(session, [{ keys: ['F5'] }, { keys: ['Control', 'R'] }])
+      await session.wait('[aria-label="Command"]')
+      await session.keys([Key.escape])
+      assert.equal(
+        await session.run<boolean>('return window.vvKept === true'),
+        true,
+        'the page did not reload',
       )
     } finally {
       await session.close()
@@ -327,7 +341,7 @@ test(
         () => session.findText('[role="treeitem"]', 'notes.md'),
         'notes.md shows in the Explorer',
       )
-      await session.keys([Key.control, Key.shift, 't'])
+      await newTerminal(session)
       await until(
         async () => (await screen(session)).trim().length > 0,
         'the prompt shows',

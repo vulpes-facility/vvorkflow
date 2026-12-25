@@ -37,6 +37,7 @@
     "src/pages/workbench/ui/side-bar/**",
     "src/pages/workbench/ui/status-bar/**",
     "src/pages/workbench/ui/workbench-page.tsx",
+    "src/pages/workbench/model/chords.ts",
     "src/pages/workbench/model/command-input.ts",
     "src/pages/workbench/model/display-path.ts",
     "src/pages/workbench/model/layout.ts",
@@ -370,7 +371,11 @@
         "src/pages/workbench/model/shortcut-groups.ts",
         "src/pages/workbench/model/pointer-gestures.ts"
       ],
-      "specs": ["e2e/keyboard-shortcuts.spec.ts", "e2e/terminal-links.spec.ts"]
+      "specs": [
+        "e2e/chords.spec.ts",
+        "e2e/keyboard-shortcuts.spec.ts",
+        "e2e/terminal-links.spec.ts"
+      ]
     },
     {
       "sources": [

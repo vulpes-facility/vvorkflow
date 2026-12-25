@@ -40,7 +40,7 @@ test('Split editor right shows a file in a new pane with one text, and only its 
     .press('Meta+ArrowDown')
   await expect(editors(page)).toContainText('# Job queue')
 
-  await page.keyboard.press('Meta+Shift+D')
+  await page.keyboard.press('Meta+Backslash')
   await expect(editors(page)).toHaveCount(2)
   const [left, right] = [editors(page).first(), editors(page).last()]
   await expect(right).toBeFocused()
@@ -81,7 +81,7 @@ test('a split of a file with edits past the end of the disk text starts at the c
   await page.keyboard.press('ArrowLeft')
   await page.keyboard.press('ArrowLeft')
 
-  await page.keyboard.press('Meta+Shift+D')
+  await page.keyboard.press('Meta+Backslash')
   await expect(editors(page)).toHaveCount(3)
   await page.keyboard.type('|')
   await expect(editors(page).first()).toContainText('And one mo|re')
@@ -98,7 +98,7 @@ test('a split keeps the word wrap of the tab, and each pane toggles its own', as
   const wraps = /\bcm-lineWrapping\b/
   await page.keyboard.press('Alt+z')
   await expect(editors(page)).toHaveClass(wraps)
-  await page.keyboard.press('Meta+Shift+D')
+  await page.keyboard.press('Meta+Backslash')
   await expect(editors(page)).toHaveCount(2)
   const [left, right] = [editors(page).first(), editors(page).last()]
   await expect(right).toBeFocused()

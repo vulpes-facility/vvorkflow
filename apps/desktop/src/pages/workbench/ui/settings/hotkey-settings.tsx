@@ -50,7 +50,9 @@ export function HotkeySettings({ platform, changes, save }: HotkeyProps) {
       keys.length ? shown(keys, platform) : 'Unassigned',
       // `Plus` is the key `+`, so `cmd+shift+p` does not find `cmd+shift+Plus`.
       ...keys.map((key) =>
-        key.replace(/^(mod|cmd)/, modifier).replace(/Plus$/, '+'),
+        key
+          .replace(/(^| )(mod|cmd)(?=\+)/g, '$1' + modifier)
+          .replace(/Plus$/, '+'),
       ),
     ]
       .join(' ')

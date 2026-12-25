@@ -145,11 +145,10 @@ On Linux with no tray host, it checks that the app exits after its last window a
 5. The rows of a section follow the listbox pattern of the WAI-ARIA Authoring Practices, with one tab stop in each section.\
    The arrow keys, Home, and End move between the rows, as in the Explorer.\
    A section folds only as a whole ([Side bar views](../conventions/design.md#side-bar-views)).
-6. **Switch workspace…** (`mod+Shift+O`) in the command palette and **File → Open Recent → More…** open the same list in the palette.\
+6. **Switch workspace…** (`Ctrl+R`, also on macOS, the key of **Open Recent** of VS Code) in the command palette and **File → Open Recent → More…** open the same list in the palette.\
    Each choice tells its engine when the app uses more than one engine, and its window.\
    The workspace item of the status bar shows the name of the workspace of the window, or **No workspace**, and opens the same list.\
-   `mod+Shift+O` is not a default key of Windows Terminal, GNOME Terminal, or Terminal.app, and not a browser key of WebView2.\
-   `mod+Shift+R` is not used, because it reloads the page in WebView2.
+   A terminal gives Ctrl+R to its program, such as the history search of a shell.
 7. The view, the list, **Open Recent**, and the **Recent** section of the Welcome tab read one list of the app core.\
    The window reads it again when the view or the list opens, when a window of the app shows another workspace or closes, when the window opens a workspace, after **Remove from recent**, and when a terminal on the engine of the window starts or ends.\
    When the window gets the focus, it reads the list again only if the Workspaces view is closed, so a change of focus cannot start temporary connections.\
@@ -179,7 +178,7 @@ On Linux with no tray host, it checks that the app exits after its last window a
     **Open folder** of a remote engine lists the folders of the projects root of that engine in the palette, in 3 seconds, and never opens a dialog of this computer; a root with no folders offers **New workspace on** that engine.\
     The folder then shows, as a click on a row does: the window that shows it gets the focus with no question and no backup, or this window writes its backup and moves to that engine.\
     **Open folder** of the Welcome tab follows the availability of **Open folder…**.\
-    **Open folder…** (`mod+O`) of a window on a remote engine opens the same list for that engine, and such a window has no **Open workspace…**, because a workspace file is a file of this computer.\
+    **Open folder…** (`Ctrl+K Ctrl+O`; `Cmd+O` on macOS) of a window on a remote engine opens the same list for that engine, and such a window has no **Open workspace…**, because a workspace file is a file of this computer.\
     The buttons are 24 by 24 pixels, and keep their names when the drawer of a window 320 pixels wide truncates the name of the engine.
 
 Status: done.\
@@ -201,6 +200,9 @@ Two commands MUST NOT have the same key on a platform, and a test checks each pl
 A command MAY have more than one key, and each key runs it.\
 Its first key MUST be a key of each platform, because the menus, the palette and the tooltips show only the first key.\
 A key with `cmd` is a key of macOS only.\
+The default keys are the keys of VS Code on each system, from its keymaps for Windows, Linux and macOS.\
+A command that VS Code does not have keeps its own key, unless a key of VS Code takes that key.\
+A key that the user set in Hotkeys stays the key of the user, also when a later version of the table gives the same key to another command: that command then does not have the key, and a chord that starts with the key of the user has no key either.\
 A command whose keys differ by system has the keys of macOS and the keys of the other systems (`platformKeys`) in the place of its keys, and each place shows the first key of its system.\
 The keys that the system keeps are keys of their system only: Command+H hides the app on macOS, so Ctrl+H is **Replace** on Windows and Linux, and **Replace** is Option+Command+F on macOS, as in VS Code.\
 A command of the editor (`editor`) runs by its key only in a code editor, and from another place the key goes on to its target; its menu item and the palette run it for the editor of the active tab.\
@@ -216,7 +218,38 @@ Linux has no default key.
 The macOS Edit menu has the accelerator only while a terminal has focus.
 The editor keeps its key for Delete line.
 
+A chord is a key of two presses, such as `mod+k mod+o` (Ctrl+K Ctrl+O), as in VS Code.\
+In the table, a space separates the two presses, and the first press has Ctrl or Command.\
+The second press can be a key with no modifier, such as `p` or `Enter`.\
+One step of the window keys (`chordStep` in `apps/desktop/src/pages/workbench/model/chords.ts`) runs each chord of the table, and no command has code of its own for its chord.
+
+1. A press that is the first press of a chord MUST wait for the second press, unless it is a key of a command that runs from the target of the key.\
+   The window takes the press.\
+   Thus a key of the terminal only, such as Command+K of **Clear terminal** on macOS, runs in a terminal and starts a chord in another place.
+2. While a chord waits, the status bar MUST show the first press and ask for the second press, in the place of the status notice and with no layout shift ([Status bar notices](#status-bar-notices)).
+3. The next press ends the wait, and the window takes it.\
+   The second press of a chord runs the command of the chord.\
+   Escape, or a press of no chord, runs nothing.\
+   A modifier alone and a repeat of the first press do not end the wait.\
+   A key of an IME composition ends the wait and stays with the IME.
+4. A press of the pointer and a blur of the window end the wait with no command.
+5. The menus, the palette, the tooltips, the Keyboard shortcuts reference and Hotkeys show the two presses with a space between them, such as `Ctrl+K Ctrl+O` and `⌘K ⌘O`, and a screen reader reads them as "Control + K, then Control + O".\
+   The menu of the system on macOS shows no chord, because each of its accelerators has one press.\
+   While a chord waits on macOS, a command of that menu, whose key the menu takes before the webview, is the second press with the key of the command when that key ends a chord: Command+K and then Command+W runs **Close all tabs**, not **Close tab**.\
+   Another command of the menu ends the wait and runs, also after a click, because the menu does not tell a click from a key.
+6. Hotkeys records one press only.\
+   The user can set one press in the place of a chord, and cannot record a chord.\
+   A recorded key that is the first press of a chord of the table is reserved for that chord.
+
+`apps/desktop/tests/chords.test.ts` checks the steps of a chord, and `apps/desktop/e2e/chords.spec.ts` checks the wait in the status bar, the end of the wait, a chord, its text in the reference, and keys of VS Code in the app.
+
 In a terminal, a key that the terminal gives to a program still goes to the program ([Terminal](../conventions/design.md#terminal)).\
+This differs from the defaults of VS Code, whose terminal gives keys such as Ctrl+1 to Ctrl+8 of the editor groups to the workbench (`terminal.integrated.commandsToSkipShell`) and starts a chord with Ctrl+K (`terminal.integrated.allowChords`).\
+Here a terminal on Windows and Linux gives Ctrl with a digit and Ctrl+K to its program, as the standard terminals of the systems do, and Ctrl+Shift with a digit focuses an editor group from a terminal.\
+On Windows, the webview of a workbench window has no browser keys of WebView2 (`AreBrowserAcceleratorKeysEnabled` is off): F5 and Ctrl+R do not reload the page, and Ctrl+F, Ctrl+P, F12, Alt+Left and Alt+Right run no function of the browser, so the page gets each of these keys for its commands.\
+The keys of the text, such as Ctrl+C, Ctrl+V, Ctrl+A and Ctrl+Z, and the keys of an IME stay, and the page has its own zoom keys ([Zoom](#zoom)).\
+A page of a [browser tab](#browser-panel) keeps the browser keys, and a debug build opens DevTools with each window when `VVORKFLOW_DEVTOOLS` is set.\
+`apps/desktop/e2e-app/system-input.test.ts` presses F5 and Ctrl+R with the real keys of Windows and checks that the page stays.\
 The menus, the palette, the tooltips, the editor, and Hotkeys read their keys from this table, and a key of the window runs the command of the table that has the key.\
 A command has one name: the menus, the palette, the buttons, and Hotkeys read it from this table, and no other list keeps a copy.\
 Only a command of a terminal profile or of a terminal session has a name of its own, from its profile or its title.
@@ -268,9 +301,12 @@ The position is only the fallback.
 
 A shortcut is Ctrl or Command with a letter, a digit, the comma, or a key with a name that the table uses, such as `Tab`.\
 For a command of the editor, a shortcut can also be Alt with no Ctrl and no Command and with a letter, a digit or the comma (see "Commands and input").\
+Alt with no Ctrl and no Command and with a key with a name that the table uses, such as `alt+ArrowLeft` of **Go back** on Windows, is a shortcut of each command.\
+The second press of a chord needs no modifier, such as `p` or `Enter`.\
 When `key` is `Unidentified`, the rule also accepts `code` for the named keys `Tab`, `PageUp` and `PageDown`.\
 Another name, such as `Shift`, `Dead` or `Process`, makes no shortcut.\
 Another ASCII character, such as `]`, makes a shortcut only when `key` has the character and Alt is not down, because Alt with a character makes text: AltGr on Windows, and Option on macOS.\
+On Linux, Ctrl and Alt with such a character, such as `ctrl+alt+-` of **Go back**, is a shortcut too, because AltGr has its own modifier there.\
 Thus the position of a dead key makes no shortcut.\
 The character is the value of `key` as the webview of the system gives it, and the rule has no case for a webview.\
 In the app on macOS, WKWebView gives Command+Shift+] as `key` `]` with `shiftKey` and `metaKey` (`code` `BracketRight`), and Command+Shift+[ as `[`, so their shortcuts are `cmd+shift+]` and `cmd+shift+[`.\
@@ -281,6 +317,15 @@ With a text area in focus, WebKitGTK 2.54.3 gives the page `key` `Unidentified`,
 For Ctrl+Tab, Ctrl+PageUp and Ctrl+PageDown, both `key` and `code` are `Tab`, `PageUp` and `PageDown`, respectively.
 
 `apps/desktop/tests/keyboard-layouts.test.ts` checks the rule with one layout for each class: Korean (not Latin, with an IME), English (US), English (US, international) with dead keys, German (AltGr text), French AZERTY (moved Latin letters) and Russian (not Latin, with no Latin letters).
+
+Known limit: a key of VS Code that a layout does not print has no default key on that layout, and the user can set a key in Hotkeys.\
+Korean and English (US) print each key of the table.
+
+| Command and key                                             | Layouts with no default key                                                  |
+| ----------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| New terminal, `ctrl+shift+~`: Shift with the key of `` ` `` | English (US, international), English (UK), German, French AZERTY and Russian |
+| Split editor right, `mod+\`                                 | German and French AZERTY, where `\` needs AltGr                              |
+| Go back and Go forward on Linux and macOS, with `-` and `_` | French AZERTY, where `-` and `_` are on the keys of 6 and 8                  |
 
 A key goes to the window, that is, to its shortcuts, to `F6` and to the keys of the menu bar, only when no control and no IME has it, no modal dialog is open, and the focus is not in a key recorder, a menu or an inert part.\
 An open menu keeps its keys, and on Windows and Linux, `F10` and `Alt` close it (see "Menus").\
@@ -345,7 +390,7 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
     **Close saved** closes only the tabs with no unsaved edits, and no terminal tab.\
     The menu shows a batch close only when it closes another tab than the tab of the menu.\
     These commands have no default key, because Ctrl+Shift+K and Command+Shift+K delete a line in the editor; the user can give them keys in Hotkeys.
-15. **Reopen closed tab** (`mod+Shift+Y`, in the File menu) opens again the last tab that the user closed in the workspace of the window, in its group and at its place on its side of the pinned tabs, or in the active group when its group is gone.\
+15. **Reopen closed tab** (`mod+Shift+T`, in the File menu) opens again the last tab that the user closed in the workspace of the window, in its group and at its place on its side of the pinned tabs, or in the active group when its group is gone.\
     The window keeps the last 20 closed tabs of a file, a diff, a preview, a review and a browser page; a terminal tab, Welcome and Settings do not come back.\
     A closed tab keeps its place in the file, its scroll, its language, its viewer and its pin; it does not keep unsaved text, which the user saved or dropped at the close, and a preview tab comes back as a normal tab.\
     A browser tab comes back with its address in a new page.\
@@ -359,10 +404,10 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
     The file manager shows only a file of a local engine.\
     A user instruction and a [file outside the worktrees](files.md#files-outside-the-worktrees), which have no worktree, have only **Copy path**, because the engine resolves an entry only in an open worktree.\
     A copy that the clipboard refuses shows its error in the status bar.
-17. **Split editor right** (`mod+Shift+D`), **Split editor down**, **Split editor left** and **Split editor up**, in the View menu, the command palette and Hotkeys, and **Split right** in the menu of a tab, open the file, the diff, the preview or the review of the tab in a new pane, in a new group on that side of its group, also for the only tab of a group.\
+17. **Split editor right** (`mod+\`), **Split editor down**, **Split editor left** and **Split editor up**, in the View menu, the command palette and Hotkeys, and **Split right** in the menu of a tab, open the file, the diff, the preview or the review of the tab in a new pane, in a new group on that side of its group, also for the only tab of a group.\
     The new pane starts at the cursor, the scroll and the word wrap of the tab, is not pinned and no preview tab, and gets the keyboard focus.\
     A terminal, a browser page, Welcome and Settings have one tab each: Split moves the tab to the new group when its group has other tabs, and does nothing for the only tab of a group.\
-    The key is not `Ctrl+\`, which a terminal program reads as SIGQUIT.
+    A terminal on Windows and Linux gives `Ctrl+\` to its program, which reads it as SIGQUIT.
 18. The panes of a file and its diff show one text: each edit of a pane and **Use disk version** go to the other panes.\
     The panes share one undo history, as in VS Code: an undo or a redo in a pane undoes or redoes the last edit of the file, whichever pane made it, and the cursor of the pane goes to that edit.\
     One pane of the file keeps the history, as in the split view of CodeMirror, and the next pane takes it when that pane closes.\
@@ -371,10 +416,10 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
     The question before a close counts the panes of a file as one: a pane closes with no question while another pane of its file stays open, and the close of the last panes asks once and saves once.\
     An open of a file shows its pane in the active group, or else its first pane.\
     The state of the workspace keeps a pane of a file in each group, with at most one in a group, and a rename in the Explorer gives each pane the new path in its group.
-19. **Focus editor group 1** to **Focus editor group 9** (`Cmd+1` to `Cmd+9` on macOS, `Ctrl+Shift+1` to `Ctrl+Shift+9` on Windows and Linux) show the active tab of a group, in the order of the groups from the top, and from the left in a row.\
+19. **Focus editor group 1** to **Focus editor group 9** (`Ctrl+1` to `Ctrl+9`, and also `Ctrl+Shift+1` to `Ctrl+Shift+9`, on Windows and Linux; `Cmd+1` to `Cmd+9` on macOS) show the active tab of a group, in the order of the groups from the top, and from the left in a row.\
     The content of the tab gets the keyboard focus in the event of the key, as after Next tab, and a group that is not there changes nothing.\
     **Focus next editor group** and **Focus previous editor group**, in the View menu, go to the first group after the last one, and to the last group before the first one.\
-    Ctrl+1 to Ctrl+9 stay with the programs of the terminals and the pages of the browser tabs, and a terminal gives Ctrl+Shift and a digit to the workbench ([Terminal](../conventions/design.md#terminal)).
+    A terminal on Windows and Linux gives Ctrl+1 to Ctrl+9 to its program and Ctrl+Shift with a digit to the workbench ([Terminal](../conventions/design.md#terminal)), so the second keys focus a group from a terminal; a page of a browser tab keeps its keys.
 20. **Toggle Markdown preview** (`Ctrl+Shift+V`) MUST switch a saved Markdown file between its editor and its rendered view in the same panel.\
     The tab keeps its group, position, pin and preview tab state. The new view gets the keyboard focus.\
     The editor stays open with its selection, scroll position and undo history. The switch does not read the file again.\
@@ -480,14 +525,14 @@ Known limit: CI does not check a real drag of the system on macOS and Linux.
 1. The window has a menu bar with the commands of the window: on macOS, the menu bar of the system; on Windows and Linux, a menu bar at the start of the title bar, as the custom title bar of VS Code has.
 2. The menus and their items:
 
-   | Menu      | Items                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-   | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-   | vvorkflow | macOS only: About vvorkflow, Settings (`mod+,`), Check for updates, Services, Hide vvorkflow, Hide others, Show all, Quit vvorkflow                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-   | File      | New window (`mod+Shift+N`), New project… (`mod+N`), Quick Open (`mod+P`), Open folder… (`mod+O`), Open workspace…, Open Recent, Add project to workspace…, New terminal (`mod+Shift+T`), New browser tab, Open in external terminal, Save (`mod+S`), Close tab (`mod+W`), Reopen closed tab (`mod+Shift+Y`), and Close window (`Cmd+Shift+W`) on macOS; on Windows and Linux, also Settings (`mod+,`) and Exit                                                                                                                                                                                                                                             |
-   | Edit      | Undo, Redo, Cut, Copy, Paste, Select all, Clear terminal, Find (`mod+F`; in a terminal tab, the [find of the terminal](terminals.md#find)), Replace (`Ctrl+H`; `Option+Cmd+F` on macOS), Replace in files (`mod+Shift+H`)                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-   | View      | Command palette (`mod+Shift+P`), Show Explorer (`mod+Shift+E`), Show Workspaces, Show Search (`mod+Shift+F`), Show Source Control (`Ctrl+Shift+G`), Show Agents, Show Pager, Toggle side bar (`mod+B`), [Toggle Markdown preview](#tabs) (`Ctrl+Shift+V`), Open Markdown preview to the side, Change language mode, Toggle word wrap (`Alt+Z`), Go back (`Ctrl+Alt+B`), Go forward (`Ctrl+Alt+F`), Split editor right (`mod+Shift+D`), Split editor down, Split editor left, Split editor up, Focus next editor group, Focus previous editor group, Zoom in (`mod+=`), Zoom out (`mod+-`), Reset zoom (`mod+0`), Engine settings, and Full screen on macOS |
-   | Window    | macOS only: Minimize, Zoom, Close window                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-   | Help      | Keyboard shortcuts on all systems. On Windows and Linux, also Check for updates and then, after a separator, About vvorkflow                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+   | Menu      | Items                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+   | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | vvorkflow | macOS only: About vvorkflow, Settings (`mod+,`), Check for updates, Services, Hide vvorkflow, Hide others, Show all, Quit vvorkflow                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+   | File      | New window (`mod+Shift+N`), New project… (`mod+N`), Quick Open (`mod+P`), Open folder… (`Ctrl+K Ctrl+O`; `Cmd+O` on macOS), Open workspace…, Open Recent, Add project to workspace…, New terminal (`Ctrl+Shift+~`), New browser tab, Open in external terminal, Save (`mod+S`), Close tab (`mod+W`), Reopen closed tab (`mod+Shift+T`), and Close window (`Cmd+Shift+W`) on macOS; on Windows and Linux, also Settings (`mod+,`) and Exit                                                                                                                                                                                                                                                                                                            |
+   | Edit      | Undo, Redo, Cut, Copy, Paste, Select all, Clear terminal, Find (`mod+F`; in a terminal tab, the [find of the terminal](terminals.md#find)), Replace (`Ctrl+H`; `Option+Cmd+F` on macOS), Replace in files (`mod+Shift+H`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+   | View      | Command palette (`mod+Shift+P`), Show Explorer (`mod+Shift+E`), Show Workspaces, Show Search (`mod+Shift+F`), Show Source Control (`Ctrl+Shift+G`), Show Agents, Show Pager, Toggle side bar (`mod+B`), [Toggle Markdown preview](#tabs) (`Ctrl+Shift+V`), Open Markdown preview to the side, Change language mode, Toggle word wrap (`Alt+Z`), Go back (`Alt+Left` on Windows, `Ctrl+Alt+-` on Linux, `Ctrl+-` on macOS), Go forward (`Alt+Right` on Windows, `Ctrl+Shift+_` on Linux and macOS), Split editor right (`mod+\`), Split editor down, Split editor left, Split editor up, Focus next editor group, Focus previous editor group, Zoom in (`mod+=`), Zoom out (`mod+-`), Reset zoom (`mod+0`), Engine settings, and Full screen on macOS |
+   | Window    | macOS only: Minimize, Zoom, Close window                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+   | Help      | Keyboard shortcuts on all systems. On Windows and Linux, also Check for updates and then, after a separator, About vvorkflow                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 
 3. One list of the web UI defines the menus.\
    An item can be a command, an edit action, a system item, a separator, or a submenu.\

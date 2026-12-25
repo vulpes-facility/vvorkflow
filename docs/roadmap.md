@@ -55,6 +55,14 @@ Version 0.19 adds these changes to [version 0.18](https://github.com/vulpes-faci
 - **Open in external terminal** opens only the projects root or a folder of an open worktree, after the local engine checks the folder ([External terminal](architecture/workbench.md#external-terminal)).
 - The [Linux user service](architecture/engine.md#linux-user-service) keeps `~/.local/bin/vvorkflow-server` on the installed release for archives and Debian packages.
 - The Linux user command also installs in a home folder on NFS or FUSE, where the file system cannot exchange two links in one step ([Linux user service](architecture/engine.md#linux-user-service)).
+- The default keys of the window are the keys of VS Code on each system ([Commands and input](architecture/workbench.md#commands-and-input)).\
+  **Reopen closed tab** is `mod+Shift+T`, **New terminal** is `Ctrl+Shift+~` (Shift with the key of `` ` ``), **Split editor right** is `mod+\`, and **Focus editor group 1** to **Focus editor group 9** are `Ctrl+1` to `Ctrl+9`, with `Ctrl+Shift+1` to `Ctrl+Shift+9` as second keys on Windows and Linux, and `Cmd+1` to `Cmd+9` on macOS.\
+  **Go back** and **Go forward** are `Alt+Left` and `Alt+Right` on Windows, `Ctrl+Alt+-` and `Ctrl+Shift+_` on Linux, and `Ctrl+-` and `Ctrl+Shift+_` on macOS.\
+  **Open folder…** is `Ctrl+K Ctrl+O` on Windows and Linux and stays `Cmd+O` on macOS, **Switch workspace…** is `Ctrl+R`, and **Show the line history** has no default key.\
+  The new chords are **Close all tabs** (`mod+K mod+W`), **Copy path** (`mod+K P`), **Reveal in file manager** (`mod+K R`) and **Keep tab open** (`mod+K Enter`), and the status bar shows that a chord waits for its second key.\
+  A key that the user set in Hotkeys stays the key of the user.\
+  A terminal on Windows and Linux gives Ctrl+Shift with the key of `` ` `` to the workbench, so **New terminal** also runs from a terminal.\
+  On Windows, a workbench window has no browser keys of WebView2, so F5 and Ctrl+R no longer reload it.
 
 The [milestone table](#existing-milestones) gives the status of each milestone.
 

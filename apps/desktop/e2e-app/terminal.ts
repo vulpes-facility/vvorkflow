@@ -1,6 +1,14 @@
 import { Key, type Session, until } from './webdriver.ts'
 
 /**
+ * Starts a terminal with the key of New terminal: Ctrl+Shift with the key of
+ * `, which prints ~ on the US layout of the runners. The key also works from
+ * a terminal.
+ */
+export const newTerminal = (session: Session) =>
+  session.keys([Key.control, Key.shift, '~'])
+
+/**
  * Read the active terminal. Native tests that require DOM text also exercise
  * recovery from context loss on WebView2. The session and buffer must survive.
  */

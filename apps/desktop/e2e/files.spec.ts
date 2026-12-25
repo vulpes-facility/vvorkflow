@@ -666,7 +666,7 @@ test('Open preview focuses the in-place preview of the same file across groups',
   await editor.press('Control+Shift+v')
   const preview = page.getByRole('region', { name: 'Markdown preview' })
   await expect(preview).toBeFocused()
-  await page.keyboard.press('Meta+Shift+D')
+  await page.keyboard.press('Meta+Backslash')
   await expect(preview).toHaveCount(2)
   await expect(preview.last()).toBeFocused()
   await expect(
@@ -1264,7 +1264,7 @@ test('Go to line and Go back restore the editor cursor', async ({ page }) => {
   await line.press('Enter')
   const current = page.locator('.cm-lineNumbers .cm-activeLineGutter')
   await expect(current).toHaveText('10')
-  await editor.press('Control+Alt+b')
+  await editor.press('Control+Minus')
   await expect(current).toHaveText('1')
   await expect(editor).toBeFocused()
 })
@@ -1279,7 +1279,7 @@ test('Go back crosses file tabs without saving the draft', async ({ page }) => {
     .press('Meta+ArrowDown')
   const readme = page.getByRole('textbox', { name: 'README.md' })
   await expect(readme).toBeFocused()
-  await readme.press('Control+Alt+b')
+  await readme.press('Control+Minus')
   await expect(editor).toBeFocused()
   await expect(editor).toContainText('draft text')
   await expect(
@@ -1311,7 +1311,7 @@ test('Go back from a media tab returns to the last place in a text editor', asyn
     }
     document.addEventListener('focusin', busy)
   })
-  await viewer.press('Control+Alt+b')
+  await viewer.press('Control+Minus')
   await expect(editor).toBeFocused()
   await expect(
     page.locator('.cm-lineNumbers:visible .cm-activeLineGutter'),

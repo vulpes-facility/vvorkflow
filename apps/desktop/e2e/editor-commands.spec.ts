@@ -165,14 +165,15 @@ test('Go forward returns to each place that Go back left', async ({ page }) => {
   await line.press('Enter')
   const current = page.locator('.cm-lineNumbers:visible .cm-activeLineGutter')
   await expect(current).toHaveText('10')
-  await editor.press('Control+Alt+b')
+  // The keys of VS Code on macOS: Control+- and Control+Shift+-.
+  await editor.press('Control+Minus')
   await expect(current).toHaveText('1')
-  await editor.press('Control+Alt+f')
+  await editor.press('Control+Shift+Minus')
   await expect(current).toHaveText('10')
   await expect(editor).toBeFocused()
 
   // The palette and the View menu name the pair.
-  await editor.press('Control+Alt+b')
+  await editor.press('Control+Minus')
   await expect(current).toHaveText('1')
   await editor.press('Meta+Shift+p')
   const palette = page.getByRole('combobox', { name: 'Command' })

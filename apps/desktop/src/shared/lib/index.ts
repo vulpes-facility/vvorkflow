@@ -3,7 +3,7 @@ export { childPath, displayPath, isWindowsPath } from './paths/display-path'
 export { errorText } from './error-text'
 export { cn } from './utils'
 export { detectPlatform, type Platform } from './platform'
-export { formatShortcut, shortcutKeys } from './shortcut'
+export { formatShortcut, shortcutKeys, strokesOf } from './shortcut'
 export {
   applyColorScheme,
   systemColorScheme,

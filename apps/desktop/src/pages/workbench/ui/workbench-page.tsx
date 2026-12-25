@@ -37,7 +37,7 @@ import {
   type ReactNode,
 } from 'react'
 import type { Menu, TerminalSession } from '@/shared/api'
-import { errorText, readPixelToken } from '@/shared/lib'
+import { errorText, formatShortcut, readPixelToken } from '@/shared/lib'
 import type { ZoomStep } from '@/shared/text-size'
 import {
   Button,
@@ -1124,14 +1124,15 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   const [removing, setRemoving] = useState(false)
   const [editorFocused, setEditorFocused] = useState(false)
   const [recording, setRecording] = useState(false)
-  const { commands, runCommand, action } = useWorkbenchCommands(
-    platform,
-    table,
-    removing || installing,
-    activePanel,
-    props.workspace?.key,
-    hotkeys,
-  )
+  const { commands, runCommand, runMenuCommand, action, waiting } =
+    useWorkbenchCommands(
+      platform,
+      table,
+      removing || installing,
+      activePanel,
+      props.workspace?.key,
+      hotkeys,
+    )
   // macOS processes menu accelerators before the web view gets the key, so
   // a key of the editor is an accelerator only while a code editor has the
   // focus: elsewhere Option+Z makes text.
@@ -1141,6 +1142,8 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       ? table
       : table.map((entry) =>
           recording ||
+          // A menu of the system shows no chord.
+          entry.shortcut?.includes(' ') ||
           (terminalFocused && entry.shortcut?.startsWith('ctrl+')) ||
           (!terminalFocused && bindings[entry.id]?.terminal) ||
           (!editorFocused && bindings[entry.id]?.editor)
@@ -1162,9 +1165,19 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     return () => window.removeEventListener('focus', update)
   }, [menuBarSource, menusKey])
   useEffect(
-    () => menuBarSource?.subscribe(runCommand),
-    [menuBarSource, runCommand],
+    () => menuBarSource?.subscribe(runMenuCommand),
+    [menuBarSource, runMenuCommand],
   )
+  // The first press of a chord waits for the second one, as in VS Code.
+  const chordNotice: Notice | undefined =
+    waiting === undefined
+      ? undefined
+      : {
+          source: 'Window',
+          message: `${formatShortcut(waiting, platform)} was pressed. Press the second key of the shortcut, or Escape.`,
+          tone: 'info',
+          level: 'action',
+        }
 
   // In a wide window the side bar is a panel next to the editor area. In a
   // narrow window it is a drawer over the editor area, which is then inert.
@@ -2249,7 +2262,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                               </div>
                               <StatusBar
                                 history={history}
-                                notice={notice}
+                                notice={chordNotice ?? notice}
                                 start={[
                                   ...engineItem,
                                   ...workspaceItem,

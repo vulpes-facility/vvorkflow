@@ -73,7 +73,9 @@ enum SystemItem {
 
 /// The accelerator of Tauri for a shortcut of the web UI, such as
 /// `CmdOrCtrl+Shift+T` for `mod+shift+t`. The key `Plus` of the web UI is the
-/// character `+`, which is Shift and `=` on the keyboard of the accelerators.
+/// character `+`, which is Shift and `=` on the keyboard of the accelerators,
+/// and the characters `~` and `_`, which a key with Shift prints, are the
+/// keys of the backquote and of `-`. The web UI sends no chord.
 fn accelerator(shortcut: &str) -> String {
     let mut parts: Vec<String> = shortcut
         .split('+')
@@ -85,7 +87,9 @@ fn accelerator(shortcut: &str) -> String {
             "ctrl" => "Ctrl".to_owned(),
             "," => "Comma".to_owned(),
             "=" => "Equal".to_owned(),
-            "-" => "Minus".to_owned(),
+            "-" | "_" => "Minus".to_owned(),
+            "`" | "~" => "Backquote".to_owned(),
+            "\\" => "Backslash".to_owned(),
             "Plus" => "Equal".to_owned(),
             key => key.to_uppercase(),
         })
@@ -341,6 +345,20 @@ mod tests {
                 Code::KeyK,
             ),
             ("mod+shift+t", Modifiers::empty(), Code::KeyT),
+            (
+                "ctrl+shift+~",
+                Modifiers::CONTROL | Modifiers::SHIFT,
+                Code::Backquote,
+            ),
+            (
+                "ctrl+shift+_",
+                Modifiers::CONTROL | Modifiers::SHIFT,
+                Code::Minus,
+            ),
+            ("ctrl+-", Modifiers::CONTROL, Code::Minus),
+            ("mod+\\", Modifiers::empty(), Code::Backslash),
+            ("ctrl+r", Modifiers::CONTROL, Code::KeyR),
+            ("mod+1", Modifiers::empty(), Code::Digit1),
         ];
         for (shortcut, modifiers, code) in cases {
             let parsed = parse(shortcut);
@@ -357,7 +375,7 @@ mod tests {
             {"kind":"submenu","id":"open-recent","name":"Open Recent","enabled":true,"items":[
                 {"kind":"command","id":"open-recent:0","name":"Notes","enabled":false},
                 {"kind":"separator"},
-                {"kind":"command","id":"switch-workspace","name":"More…","enabled":true,"shortcut":"mod+shift+o"}
+                {"kind":"command","id":"switch-workspace","name":"More…","enabled":true,"shortcut":"ctrl+r"}
             ]}
         ]}"#).unwrap();
         check_depth(&menu.items, 0).unwrap();
@@ -374,7 +392,7 @@ mod tests {
         );
         assert!(matches!(&items[1], ItemSpec::Separator));
         assert!(
-            matches!(&items[2], ItemSpec::Command{id,shortcut:Some(key),..} if id == "switch-workspace" && accelerator(key) == "CmdOrCtrl+Shift+O")
+            matches!(&items[2], ItemSpec::Command{id,shortcut:Some(key),..} if id == "switch-workspace" && accelerator(key) == "Ctrl+R")
         );
     }
 

@@ -193,6 +193,8 @@ describe('the shortcut reference of the window', () => {
     { id: 'command-palette', name: 'Command palette', shortcut: 'mod+shift+p' },
     { id: 'quick-open', name: 'Quick Open', shortcut: 'mod+p' },
     { id: 'other', name: 'Another command', shortcut: 'ctrl+alt+x' },
+    { id: 'close-all-tabs', name: 'Close all tabs', shortcut: 'mod+k mod+w' },
+    { id: 'copy-path', name: 'Copy path', shortcut: 'mod+k p' },
     { id: 'recent', name: 'Project', shortcut: 'mod+t', menuOnly: true },
   ]
 
@@ -219,7 +221,11 @@ describe('the shortcut reference of the window', () => {
       'Save',
       'Close window',
     ])
-    expect(names('Other commands')).toEqual(['Another command'])
+    expect(names('Other commands')).toEqual([
+      'Another command',
+      'Close all tabs',
+      'Copy path',
+    ])
     expect(names('Window')).toEqual(['Minimize'])
     expect(shortcutGroups('windows', commands, 'file set')[0]?.items).toEqual([
       { name: 'Settings', shortcut: 'mod+,', spoken: 'Control + Comma' },
@@ -254,6 +260,33 @@ describe('the shortcut reference of the window', () => {
     expect(shortcutGroups('macos', commands, '⌃⌥X')[0]?.items[0]?.spoken).toBe(
       'Control + Option + X',
     )
+  })
+
+  it('shows, speaks and finds the presses of a chord one after the other', () => {
+    expect(shortcutGroups('windows', commands, 'close all')[0]?.items).toEqual([
+      {
+        name: 'Close all tabs',
+        shortcut: 'mod+k mod+w',
+        spoken: 'Control + K, then Control + W',
+      },
+    ])
+    expect(shortcutGroups('macos', commands, 'copy path')[0]?.items).toEqual([
+      { name: 'Copy path', shortcut: 'mod+k p', spoken: 'Command + K, then P' },
+    ])
+    for (const [platform, input] of [
+      ['windows', 'Ctrl+K Ctrl+W'],
+      ['linux', 'ctrl+k ctrl+w'],
+      ['macos', '⌘K ⌘W'],
+    ] as const)
+      expect(
+        shortcutGroups(platform, commands, input).flatMap(({ items }) =>
+          items.map(({ name }) => name),
+        ),
+        `${platform} ${input}`,
+      ).toEqual(['Close all tabs'])
+    // A pointer gesture with words is one press.
+    const drag = shortcutGroups('windows', commands, 'drag')[0]?.items[0]
+    expect(drag?.spoken).toBe('Drag a tab')
   })
 
   it('distinguishes key combinations including punctuation from words of a command', () => {

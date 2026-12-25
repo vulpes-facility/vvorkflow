@@ -2,14 +2,17 @@ import type { SystemItem } from '@/shared/api'
 import type { Platform } from '@/shared/lib'
 
 /**
- * Focus editor group `number`, with the key of VS Code on macOS. Elsewhere
- * Ctrl+1 to Ctrl+9 stay with the programs of the terminals and the pages of
- * the browser tabs, so the key adds Shift, which a terminal gives to the
- * workbench.
+ * Focus editor group `number`, with the key of VS Code first. A terminal on
+ * Windows and Linux gives Ctrl and a digit to its program, as it gives each
+ * Ctrl key without Shift, and Ctrl+Shift and a digit to the workbench, so
+ * that key also focuses the group there.
  */
 const focusGroup = (number: number) => ({
   name: `Focus editor group ${number}`,
-  platformKeys: { macos: [`cmd+${number}`], other: [`ctrl+shift+${number}`] },
+  platformKeys: {
+    macos: [`cmd+${number}`],
+    other: [`ctrl+${number}`, `ctrl+shift+${number}`],
+  },
 })
 
 /** A command of the workbench or of the editor. */
@@ -17,8 +20,10 @@ export interface CommandSpec {
   /** The name, as the menus, the palette, the buttons and Hotkeys show it. */
   readonly name?: string
   /**
-   * The keys, such as `mod+shift+t`. Each key runs the command. The menus,
-   * the palette and the tooltips show the first key, which each platform has.
+   * The keys, such as `mod+shift+t`, or a chord of two presses with a space
+   * between them, such as `mod+k mod+o`. Each key runs the command. The
+   * menus, the palette and the tooltips show the first key, which each
+   * platform has.
    */
   readonly keys?: readonly string[]
   /**
@@ -49,8 +54,23 @@ export const assignable = {
     keys: ['ctrl+shift+v'],
   },
   'go-to-line': { name: 'Go to line', keys: ['ctrl+g'] },
-  'go-back': { name: 'Go back', keys: ['ctrl+alt+b'] },
-  'go-forward': { name: 'Go forward', keys: ['ctrl+alt+f'] },
+  // The keys of VS Code on each system. Shift with - prints _.
+  'go-back': {
+    name: 'Go back',
+    platformKeys: {
+      macos: ['ctrl+-'],
+      other: ['alt+ArrowLeft'],
+      linux: ['ctrl+alt+-'],
+    },
+  },
+  'go-forward': {
+    name: 'Go forward',
+    platformKeys: {
+      macos: ['ctrl+shift+_'],
+      other: ['alt+ArrowRight'],
+      linux: ['ctrl+shift+_'],
+    },
+  },
   // Command+H hides the app on macOS, so Option+Command+F, as in VS Code.
   replace: {
     name: 'Replace',
@@ -71,18 +91,24 @@ export const assignable = {
     terminal: true,
     platformKeys: { macos: ['cmd+k'], other: ['ctrl+shift+k'], linux: [] },
   },
-  'line-history': { name: 'Show the line history', keys: ['mod+shift+b'] },
+  // No default key: Ctrl+Shift+B is Run Build Task in VS Code.
+  'line-history': { name: 'Show the line history' },
   'language-mode': { name: 'Change language mode' },
   'markdown-split': { name: 'Open Markdown preview to the side' },
   'new-window': { name: 'New window', keys: ['mod+shift+n'] },
   'new-project': { name: 'New project…', keys: ['mod+n'] },
-  'open-folder': { name: 'Open folder…', keys: ['mod+o'] },
+  // The keys of VS Code: Command+O opens a file or a folder on macOS.
+  'open-folder': {
+    name: 'Open folder…',
+    platformKeys: { macos: ['cmd+o'], other: ['mod+k mod+o'] },
+  },
   'open-workspace': { name: 'Open workspace…' },
-  // No default key of Windows Terminal, GNOME Terminal or Terminal.app, and
-  // no key of the webviews: Ctrl+Shift+R and Command+Shift+R reload them.
-  'switch-workspace': { name: 'Switch workspace…', keys: ['mod+shift+o'] },
+  // The key of Open Recent of VS Code, also Control+R on macOS.
+  'switch-workspace': { name: 'Switch workspace…', keys: ['ctrl+r'] },
   'add-project': { name: 'Add project to workspace…' },
-  'new-terminal': { name: 'New terminal', keys: ['mod+shift+t'] },
+  // Ctrl+Shift+` of VS Code, by the keyboard rule: Shift with the backquote
+  // prints ~ on a US layout.
+  'new-terminal': { name: 'New terminal', keys: ['ctrl+shift+~'] },
   'new-browser-tab': { name: 'New browser tab' },
   // The keys of the tabs of Windows Terminal and GNOME Terminal, and on
   // macOS also of Terminal.app. With Command, WKWebView gives the key of
@@ -96,25 +122,25 @@ export const assignable = {
     keys: ['ctrl+shift+Tab', 'ctrl+PageUp', 'cmd+shift+['],
   },
   // A preview tab that the next preview does not replace.
-  'keep-tab-open': { name: 'Keep tab open' },
+  'keep-tab-open': { name: 'Keep tab open', keys: ['mod+k Enter'] },
   'toggle-pin-tab': { name: 'Toggle pin tab' },
   // No default key: Ctrl+Shift+K and Command+Shift+K delete a line in the
   // editor.
   'close-other-tabs': { name: 'Close other tabs' },
   'close-tabs-to-right': { name: 'Close tabs to the right' },
   'close-saved-tabs': { name: 'Close saved tabs' },
-  'close-all-tabs': { name: 'Close all tabs' },
-  // Ctrl+Shift+T stays New terminal, the key of the terminals.
-  'reopen-closed-tab': { name: 'Reopen closed tab', keys: ['mod+shift+y'] },
-  'copy-path': { name: 'Copy path' },
+  'close-all-tabs': { name: 'Close all tabs', keys: ['mod+k mod+w'] },
+  'reopen-closed-tab': { name: 'Reopen closed tab', keys: ['mod+shift+t'] },
+  'copy-path': { name: 'Copy path', keys: ['mod+k p'] },
   'copy-relative-path': { name: 'Copy relative path' },
   'reveal-in-explorer': { name: 'Reveal in Explorer' },
-  'reveal-in-os': { name: 'Reveal in file manager' },
+  'reveal-in-os': { name: 'Reveal in file manager', keys: ['mod+k r'] },
   // The keys of VS Code and the browsers.
   'move-tab-left': { name: 'Move tab left', keys: ['ctrl+shift+PageUp'] },
   'move-tab-right': { name: 'Move tab right', keys: ['ctrl+shift+PageDown'] },
-  // Not Ctrl+\, which a terminal program reads as SIGQUIT.
-  'split-editor-right': { name: 'Split editor right', keys: ['mod+shift+d'] },
+  // The key of VS Code. A terminal on Windows and Linux gives Ctrl+\ to its
+  // program, which reads it as SIGQUIT.
+  'split-editor-right': { name: 'Split editor right', keys: ['mod+\\'] },
   'split-editor-down': { name: 'Split editor down' },
   'split-editor-left': { name: 'Split editor left' },
   'split-editor-up': { name: 'Split editor up' },
@@ -256,7 +282,7 @@ export const shortcutOf = (
 
 /** Whether a key of the table is a key of a platform. */
 const onPlatform = (key: string, platform: Platform) =>
-  platform === 'macos' || !key.split('+').includes('cmd')
+  platform === 'macos' || !key.split(/[+ ]/).includes('cmd')
 
 /** The keys of the table for a command on a platform. */
 const tableKeys = (spec: CommandSpec | undefined, platform: Platform) =>
@@ -268,7 +294,11 @@ const tableKeys = (spec: CommandSpec | undefined, platform: Platform) =>
 
 /**
  * The keys of a command on a platform: the key that the user set, which
- * takes the place of each key of the table, or the keys of the table.
+ * takes the place of each key of the table, or the keys of the table. A key
+ * that the user set for another command wins over a key of the table, also
+ * over a chord that starts with it: Hotkeys reserves each key of the table,
+ * but a key that the user set before the table took it stays the key of the
+ * user.
  */
 export function keysOf(
   id: string,
@@ -277,7 +307,15 @@ export function keysOf(
 ): readonly string[] {
   const set = changes?.[id]
   if (set !== undefined) return [set]
-  return tableKeys(bindings[id], platform)
+  const keys = tableKeys(bindings[id], platform)
+  const taken = Object.entries(changes ?? {}).flatMap(([other, key]) =>
+    other !== id && key ? [normalize(key, platform)] : [],
+  )
+  if (!taken.length) return keys
+  return keys.filter((key) => {
+    const shown = normalize(key, platform)
+    return !taken.some((user) => shown === user || shown.startsWith(user + ' '))
+  })
 }
 
 /** The keys that the system keeps on a platform. */
@@ -285,8 +323,9 @@ export const systemKeysOf = (platform: Platform) =>
   systemKeys.filter((key) => onPlatform(key, platform))
 
 /**
- * The command of the table that a key, as `chord` gives it, runs. A key of
- * Alt alone runs only a command of the editor (`altOnly`).
+ * The command of the table that a key, as `chord` gives it, runs, or that a
+ * chord runs, as its two presses with a space between them. A key of Alt
+ * alone with a character runs only a command of the editor (`altOnly`).
  */
 export function commandOf(key: string, platform: Platform, changes?: Bindings) {
   return Object.keys(bindings).find(
@@ -295,6 +334,22 @@ export function commandOf(key: string, platform: Platform, changes?: Bindings) {
       keysOf(id, platform, changes).some(
         (other) => normalize(other, platform) === key,
       ),
+  )
+}
+
+/**
+ * Whether a key, as `chord` gives it, is the first press of a chord of a
+ * command on a platform, such as `mod+k` of `mod+k mod+o`.
+ */
+export function startsChord(
+  key: string,
+  platform: Platform,
+  changes?: Bindings,
+) {
+  return Object.keys(bindings).some((id) =>
+    keysOf(id, platform, changes).some((other) =>
+      normalize(other, platform).startsWith(key + ' '),
+    ),
   )
 }
 
@@ -366,6 +421,7 @@ const namedKeys = new Set(
       ...(platformKeys?.other ?? []),
       ...(platformKeys?.linux ?? []),
     ]
+      .flatMap((key) => key.split(' '))
       .map((key) => key.slice(key.lastIndexOf('+') + 1))
       .filter((key) => key.length > 1),
   ),
@@ -381,23 +437,29 @@ const writingKey = /^[a-z0-9,]$/
  * `Dead` or `Unidentified`; or another ASCII character of `key` without Alt,
  * because Alt with a character makes text: Windows can give AltGr as
  * Ctrl+Alt, and Option makes text on macOS. Thus the US character of the
- * position of a dead key is no key here.
+ * position of a dead key is no key here. On Linux, where AltGr has its own
+ * modifier, Ctrl and Alt with a character is a key, such as `ctrl+alt+-`.
  *
- * Alt with no Ctrl and no Command makes a key, such as `alt+z`, only with a
- * letter, a digit or the comma, and only a command of the editor takes it
- * (`commandOf`, `recordable`).
+ * Alt with no Ctrl and no Command makes a key with a letter, a digit or the
+ * comma, such as `alt+z`, which only a command of the editor takes
+ * (`commandOf`, `recordable`), and with the name of a key of the table, such
+ * as `alt+ArrowLeft`.
+ *
+ * With `plain`, for the second press of a chord, a key needs no modifier,
+ * such as `p` or `Enter`.
  */
-export function chord(event: KeyPress, platform: Platform) {
+export function chord(event: KeyPress, platform: Platform, plain = false) {
   const key = shortcutKey(event, platform)
+  if (!key) return
+  const named = writingKey.test(key) || namedKeys.has(key)
+  const character =
+    /^[\x21-\x7e]$/.test(key) &&
+    key === event.key &&
+    (!event.altKey || (platform === 'linux' && event.ctrlKey))
   const altOnly = event.altKey && !event.ctrlKey && !event.metaKey
   if (
-    !key ||
-    !(
-      writingKey.test(key) ||
-      namedKeys.has(key) ||
-      (/^[\x21-\x7e]$/.test(key) && key === event.key && !event.altKey)
-    ) ||
-    (!event.ctrlKey && !event.metaKey && !(altOnly && writingKey.test(key))) ||
+    !(named || character) ||
+    (!plain && !event.ctrlKey && !event.metaKey && !(altOnly && named)) ||
     (event.metaKey && platform !== 'macos')
   )
     return
@@ -418,7 +480,8 @@ export function chord(event: KeyPress, platform: Platform) {
  * bar of Windows and Linux, goes to a program in a terminal, and makes text
  * with Option on macOS.
  */
-export const altOnly = (key: string) => key.startsWith('alt+')
+export const altOnly = (key: string) =>
+  key.startsWith('alt+') && !namedKeys.has(key.slice(4))
 
 /**
  * Whether Hotkeys takes a key of `chord` from the user for a command: Ctrl
@@ -430,9 +493,14 @@ export const recordable = (key: string, editor = false) =>
 
 /** A key of the table as `chord` gives it on a platform. */
 export const normalize = (key: string, platform: Platform) =>
-  platform === 'macos'
-    ? key.replace(/^cmd\+/, 'mod+')
-    : key.replace(/^ctrl\+/, 'mod+')
+  key
+    .split(' ')
+    .map((stroke) =>
+      platform === 'macos'
+        ? stroke.replace(/^cmd\+/, 'mod+')
+        : stroke.replace(/^ctrl\+/, 'mod+'),
+    )
+    .join(' ')
 
 /** The key of a command of the table as a key of CodeMirror, such as `Ctrl-Alt-u`. */
 export function editorKey(id: string, platform: Platform): string | undefined {
@@ -454,8 +522,13 @@ export function conflict(
   changes: Bindings,
   platform: Platform,
 ) {
-  const matches = (other?: string) =>
-    other && normalize(other, platform) === normalize(key, platform)
+  const own = normalize(key, platform)
+  // A key that is the first press of a chord takes each chord that starts
+  // with it.
+  const matches = (other?: string) => {
+    const shown = other && normalize(other, platform)
+    return !!shown && (shown === own || shown.startsWith(own + ' '))
+  }
   // Reserve each default so resetting another action always works.
   for (const [name, item] of Object.entries(bindings))
     if (
