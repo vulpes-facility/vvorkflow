@@ -559,12 +559,11 @@ Project files and workspace settings cannot supply that line or select the shell
 
 Codex uses the same **Start** action as the other agents.\
 Until Codex detects vvorkflow directly, **Start** supplies `KITTY_WINDOW_ID=0` to the Codex process and its children for [inline images](terminals.md#inline-images).\
-The shell MUST keep its previous environment after Codex exits.
+The shell MUST keep its previous environment after Codex exits.\
 On Windows, **Start** sets the hint in a child `cmd.exe` when the terminal runs `cmd.exe`.\
-The quotes around a path or an argument end the outer quotes of `/c`.
-To keep the terminal from reading operators there,
-**Save** and **Start** MUST refuse a Codex path or a word of old settings that contains `&`, `|`, `<`, `>`, `^`, `(` or `)`.\
-An argument line that the user edits stays shell text.
+**Start** writes `^&^&` after `set KITTY_WINDOW_ID=0` so that only the child reads `&&`.\
+The command after `/c` MUST start with `set`, without outer quotes.
+Both shells then read the same quotes around the path, saved words and text such as `--profile "R&D"` in an edited argument line.\
 Commands that the user types and plugin management commands do not get this hint.\
 The app MUST NOT override the Codex daemon settings.\
 [Pager](mail.md) can register after the first prompt.\

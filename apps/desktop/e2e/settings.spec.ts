@@ -760,7 +760,7 @@ test('a change of the path alone keeps the words of old arguments and their chec
   await expect(form.getByRole('alert')).toHaveCount(0)
 })
 
-test('Save checks the Codex path for the outer cmd.exe that runs Start', async ({
+test('Save and Start keep the quotes of the Codex command on cmd.exe', async ({
   page,
 }) => {
   await page.goto(story('agents-old-words'))
@@ -768,16 +768,16 @@ test('Save checks the Codex path for the outer cmd.exe that runs Start', async (
   const form = page.getByRole('group', { name: 'Codex', exact: true })
   const path = form.getByLabel('Path', { exact: true })
   const save = form.getByRole('button', { name: 'Save', exact: true })
-  await form.getByLabel('Arguments', { exact: true }).fill('--help')
-  await path.fill(String.raw`C:\A & B\codex.cmd`)
+  await form.getByLabel('Arguments', { exact: true }).fill('--profile "R&D"')
+  await path.fill(String.raw`%TEMP%\codex.cmd`)
   await expect(save).toBeDisabled()
   await expect(form.getByRole('alert')).toBeVisible()
-  const program = String.raw`C:\Agent Tools\codex.cmd`
+  const program = String.raw`C:\Program Files (x86)\A & B\codex.cmd`
   await path.fill(program)
   await save.click()
   await form.getByRole('button', { name: 'Start Codex' }).click()
   expect(await page.evaluate(() => window.terminalInput)).toEqual([
-    `cmd.exe /d /s /c "set KITTY_WINDOW_ID=0&&"${program}" --help"`,
+    `cmd.exe /d /s /c set KITTY_WINDOW_ID=0^&^&"${program}" --profile "R&D"`,
   ])
 })
 

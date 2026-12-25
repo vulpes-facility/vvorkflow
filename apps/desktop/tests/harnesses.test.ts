@@ -37,6 +37,8 @@ it('never sends extra terminal keystrokes from settings', () => {
 it('gives cmd.exe no quoted word that its quotes do not keep', () => {
   for (const word of ['a" & calc & "', '%USERPROFILE%', '!PATH!']) {
     expect(harnessCommand('codex', ['--profile', word], 'cmd')).toBeUndefined()
+    expect(harnessCommand('codex', [word], 'cmd', 'codex')).toBeUndefined()
+    expect(harnessCommand(word, '', 'cmd', 'codex')).toBeUndefined()
     expect(harnessCommand('codex', ['--profile', word], 'pwsh')).toBeDefined()
   }
   // A line of the owner is cmd text as the owner wrote it.
@@ -45,38 +47,45 @@ it('gives cmd.exe no quoted word that its quotes do not keep', () => {
   )
 })
 
-it('refuses a command separator in a Codex argument on cmd.exe', () => {
-  expect(
-    harnessCommand('codex', ['--a & echo INJECTED'], 'cmd', 'codex'),
-  ).toBeUndefined()
+const codexCmd = 'cmd.exe /d /s /c set KITTY_WINDOW_ID=0^&^&'
+
+it('keeps a separator in a saved Codex word inside quotes in both shells', () => {
+  expect(harnessCommand('codex', ['--a & echo INJECTED'], 'cmd', 'codex')).toBe(
+    codexCmd + 'codex "--a & echo INJECTED"',
+  )
 })
 
-it('refuses a command separator in the path of Codex on cmd.exe', () => {
+it('keeps a separator in the Codex path inside quotes in both shells', () => {
   const program = String.raw`C:\a & echo INJECTED\codex.cmd`
-  expect(harnessCommand(program, [], 'cmd', 'codex')).toBeUndefined()
+  expect(harnessCommand(program, [], 'cmd', 'codex')).toBe(
+    codexCmd + '"' + program + '"',
+  )
 })
 
-it('checks the words exposed to the outer cmd.exe only for Codex', () => {
+it('quotes each cmd.exe operator in the program and saved words', () => {
   for (const operator of '&|<>^()') {
     const word = 'a' + operator + 'b'
-    expect(harnessCommand(word, '', 'CMD.EXE', 'codex')).toBeUndefined()
-    expect(harnessCommand('codex', [word], 'cmd', 'codex')).toBeUndefined()
+    expect(harnessCommand(word, [word], 'CMD.EXE', 'codex')).toBe(
+      codexCmd + `"${word}" "${word}"`,
+    )
     expect(harnessCommand('claude', [word], 'cmd', 'claude')).toBe(
       'claude "' + word + '"',
     )
-    expect(harnessCommand('codex', [word], 'pwsh', 'codex')).toBeDefined()
   }
 })
 
-it('keeps spaces in a Codex path and passes the argument line as shell text', () => {
-  const program = String.raw`C:\Agent Tools\codex.cmd`
-  const prefix = `cmd.exe /d /s /c "set KITTY_WINDOW_ID=0&&"${program}" `
+it('keeps spaces and parentheses in the path and quotes in an edited line', () => {
+  const program = String.raw`C:\Program Files (x86)\Agent Tools\codex.cmd`
+  const prefix = codexCmd + `"${program}" `
   expect(harnessCommand(program, ['--name', 'a b'], 'cmd', 'codex')).toBe(
-    prefix + '--name "a b""',
+    prefix + '--name "a b"',
   )
-  expect(harnessCommand(program, '--help > help.txt', 'cmd', 'codex')).toBe(
-    prefix + '--help > help.txt"',
-  )
+  for (const line of [
+    '--profile "R&D"',
+    '-e "console.log(1)" "a & echo LEAKED"',
+  ]) {
+    expect(harnessCommand(program, line, 'cmd', 'codex')).toBe(prefix + line)
+  }
 })
 
 // Old settings keep their arguments in words. A change of the path alone
