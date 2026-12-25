@@ -197,6 +197,31 @@ test(
   },
 )
 
+/**
+ * The modes of the xterm.js terminal of the active tab, which the app keeps
+ * in a ref of its terminal surface: whether a mode that a program in ConPTY
+ * writes reaches the terminal.
+ */
+const terminalModes = (session: Session) =>
+  session.run<{
+    bracketedPaste: boolean
+    kitty: boolean
+    win32: boolean
+  } | null>(
+    `for (let element = document.querySelector('.dv-active-group .xterm'); element; element = element.parentElement) {
+       const key = Object.keys(element).find((name) => name.startsWith('__reactFiber$'))
+       for (let fiber = key && element[key]; fiber; fiber = fiber.return)
+         for (let hook = fiber.memoizedState; hook && typeof hook === 'object' && 'next' in hook; hook = hook.next) {
+           const terminal = hook.memoizedState && hook.memoizedState.current
+           if (terminal && terminal.modes && typeof terminal.paste === 'function') {
+             const keys = terminal._core && terminal._core._keyboardService
+             return { bracketedPaste: terminal.modes.bracketedPasteMode, kitty: !!keys && keys.useKitty, win32: !!keys && keys.useWin32InputMode }
+           }
+         }
+     }
+     return null`,
+  )
+
 /** Puts an image with no text on the clipboard of the runner. */
 function copyImage() {
   const copied = spawnSync(
@@ -234,6 +259,13 @@ test(
     ])
       copyFileSync(join(here, name), join(folder, name))
     copyImage()
+    const readers = [
+      ['node', 'plain'],
+      ['node', 'kitty'],
+      ['bun', 'plain'],
+      ['bun', 'kitty'],
+      ['bun', 'claude'],
+    ] as const
     const session = await Session.start(driver, app!, [folder], environment)
     const shows = (text: string | RegExp) =>
       until(
@@ -245,12 +277,16 @@ test(
         },
         `${String(text)} shows`,
       )
+    const seen: Record<string, unknown> = {}
     // Each reader runs in the terminal, and real keys of the system go to it:
     // Alt+V, Ctrl+V and q, which ends the reader.
     const read = async (name: string, line: string) => {
       const log = join(folder, `${name}.json`)
       await typeInTerminal(session, line)
       await shows(`${name}-ready`)
+      // Whether the modes that the reader wrote through ConPTY reached the
+      // terminal: bracketed paste, and the Kitty keys.
+      seen[`${name}-modes`] = await terminalModes(session)
       const box = await session.run<{ x: number; y: number }>(
         `const box = document.querySelector('.dv-active-group .xterm-screen').getBoundingClientRect()
          return { x: box.left + box.width / 2, y: box.top + box.height / 2 }`,
@@ -271,7 +307,6 @@ test(
         ),
       ) as unknown
     }
-    const seen: Record<string, unknown> = {}
     try {
       await until(
         () => session.findText('[role="treeitem"]', 'notes.md'),
@@ -286,12 +321,13 @@ test(
         'records',
         'pwsh -NoProfile -File console-records.ps1 -Name records -Log records.json',
       )
-      for (const runtime of ['node', 'bun'])
-        for (const keys of ['plain', 'kitty'])
-          seen[`${runtime}-${keys}`] = await read(
-            `${runtime}-${keys}`,
-            `${runtime} paste-probe.cjs ${runtime}-${keys} ${runtime}-${keys}.json ${keys}`,
-          )
+      // The reader that turns the win32 input mode off goes last: the mode
+      // stays off in the terminal.
+      for (const [runtime, keys] of readers)
+        seen[`${runtime}-${keys}`] = await read(
+          `${runtime}-${keys}`,
+          `${runtime} paste-probe.cjs ${runtime}-${keys} ${runtime}-${keys}.json ${keys}`,
+        )
       await typeInTerminal(
         session,
         'powershell -NoProfile -Sta -File clipboard-image.ps1',
@@ -321,18 +357,17 @@ test(
     )
     // A reader of VT input gets ESC v for Alt+V, or with the Kitty keys
     // CSI 118;3u, and the empty bracketed paste for Ctrl+V.
-    for (const runtime of ['node', 'bun'])
-      for (const keys of ['plain', 'kitty']) {
-        const text = seen[`${runtime}-${keys}`] as string
-        assert.ok(
-          text.includes(keys === 'kitty' ? '\x1b[118;3u' : '\x1bv'),
-          `${runtime}-${keys}: ${report}`,
-        )
-        assert.ok(
-          text.includes('\x1b[200~\x1b[201~'),
-          `${runtime}-${keys}: ${report}`,
-        )
-      }
+    for (const [runtime, keys] of readers) {
+      const text = seen[`${runtime}-${keys}`] as string
+      assert.ok(
+        text.includes(keys === 'plain' ? '\x1bv' : '\x1b[118;3u'),
+        `${runtime}-${keys}: ${report}`,
+      )
+      assert.ok(
+        text.includes('\x1b[200~\x1b[201~'),
+        `${runtime}-${keys}: ${report}`,
+      )
+    }
     // A program in the terminal reads the image of the clipboard.
     assert.equal(seen.clipboard, 'clipboard-image 7x5', report)
   },
