@@ -1,6 +1,7 @@
 //! Agent launches from the local IDE endpoint. The chosen shell starts a
 //! native forwarding helper. Only that helper sees the program arguments.
 mod arguments;
+mod batch;
 mod native;
 
 use serde::Deserialize;
@@ -155,19 +156,13 @@ pub(crate) fn program(
         MailAgent::Claude | MailAgent::Codex => "--",
         MailAgent::Agy => "--prompt-interactive",
     };
-    // The standard library rejects CR and LF in arguments of batch
-    // files. Report this before a session or a ledger record exists.
-    if cfg!(windows) && batch(&path) && prompt.contains('\n') {
-        return Err("Windows batch files cannot receive a line feed in a prompt. Use a single line or select a native program in Settings > Agents.".into());
-    }
     args.extend([flag.into(), prompt]);
+    // A batch file has limits that a native program has not. Report them
+    // before a session or a ledger record exists.
+    if cfg!(windows) && batch::is_batch(&path) {
+        batch::check(&path, &args)?;
+    }
     Ok(Program { path, args })
-}
-
-fn batch(path: &str) -> bool {
-    Path::new(path).extension().is_some_and(|extension| {
-        extension.eq_ignore_ascii_case("cmd") || extension.eq_ignore_ascii_case("bat")
-    })
 }
 
 /// The profile still runs a single command and ends with it. Only the
@@ -192,10 +187,12 @@ pub(crate) fn launch_profile(
                 .map(Into::into)
                 .into()
         }
+        // A Ctrl+C stops the script of PowerShell after the agent exits, so
+        // a plain `; exit` would not run. The `finally` block runs anyway.
         Shell::Pwsh => vec![
             "-NoLogo".into(),
             "-Command".into(),
-            "& $env:VVORKFLOW_LAUNCH --run-agent; exit $LASTEXITCODE".into(),
+            "try { & $env:VVORKFLOW_LAUNCH --run-agent } finally { exit $LASTEXITCODE }".into(),
         ],
         Shell::Posix => {
             let mut args = Vec::new();
@@ -215,7 +212,11 @@ pub(crate) fn launch_profile(
     let value = serde_json::to_string(&program).map_err(|error| error.to_string())?;
     Ok((
         profile,
-        vec![(HELPER.into(), command), (PROGRAM.into(), value), (PROMPT.into(), prompt)],
+        vec![
+            (HELPER.into(), command),
+            (PROGRAM.into(), value),
+            (PROMPT.into(), prompt),
+        ],
     ))
 }
 
@@ -391,7 +392,7 @@ mod tests {
                         .arguments
                         .last()
                         .unwrap()
-                        .starts_with("& $env:VVORKFLOW_LAUNCH ")
+                        .contains("& $env:VVORKFLOW_LAUNCH --run-agent")
                 ),
                 Shell::Posix => {
                     assert_eq!(
@@ -405,6 +406,26 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A native program takes each first prompt that the CLI allows. A
+    /// batch file takes only the prompts whose line `cmd.exe` can run.
+    #[test]
+    fn a_native_program_takes_the_longest_prompt_and_a_batch_file_its_line() {
+        let prompt = "%".repeat(crate::agent_tools::launch::MAX_PROMPT_BYTES);
+        let start = |path: &str| {
+            program(
+                MailAgent::Codex,
+                path.into(),
+                Args::default(),
+                None,
+                None,
+                prompt.clone(),
+            )
+        };
+        assert_eq!(start("codex.exe").unwrap().args.last(), Some(&prompt));
+        assert_eq!(start("codex.cmd").is_err(), cfg!(windows));
+        assert!(start("codex.cmd").map_or_else(|e| !e.contains('%'), |_| true));
     }
 
     #[test]

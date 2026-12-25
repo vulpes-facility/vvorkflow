@@ -486,8 +486,10 @@ vv ide terminals
 The first prompt starts an interactive session.\
 Use 1 to 4096 UTF-8 bytes.
 The only allowed control characters are a tab and a line feed.
-A Windows batch file cannot receive a line feed.
-Use a single line or select a native executable in **Settings > Agents**.
+A Windows batch file, such as the `.cmd` file that npm installs, cannot receive a line feed.\
+It also cannot receive a prompt that makes its command line longer than the 8191 characters of `cmd.exe`.\
+Each `%` counts as eight characters there.\
+For these prompts, select a native executable, such as an `.exe` file, in **Settings > Agents**.
 
 Use `--worktree <path>` to choose an open worktree and `--profile <name>` to choose a shell profile.\
 The owner can read the first prompt in the launch record in **Pager**.

@@ -18,6 +18,8 @@ pub use paths::RealPath;
 pub mod process;
 mod profiles;
 pub use profiles::agents as agent_programs;
+#[cfg(windows)]
+pub use profiles::program_file;
 mod quick_open;
 mod search;
 mod search_trace;

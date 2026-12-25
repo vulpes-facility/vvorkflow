@@ -431,8 +431,16 @@ async fn check_arguments(
     client: &EngineClient,
     write: impl Fn(String),
 ) {
-    use vvorkflow_engine::session::Delivery;
+    use vvorkflow_engine::session::{Delivery, Exit};
 
+    // A terminal of the system starts its shell with normal Ctrl+C. Clear
+    // the ignore flag that this process can inherit from its starter, so
+    // that the shell, the helper and the agent each get the event.
+    #[cfg(windows)]
+    // SAFETY: with no handler, the call only changes the flag of this process.
+    unsafe {
+        windows_sys::Win32::System::Console::SetConsoleCtrlHandler(None, 0);
+    }
     let bin = root.join("agent tools");
     std::fs::create_dir(&bin).unwrap();
     let native = bin.join(if cfg!(windows) { "argv.exe" } else { "argv" });
@@ -497,6 +505,8 @@ async fn check_arguments(
         for shell in &shells {
             cases.push((&shell.name, "codex", shim.clone(), one_line));
         }
+        // A path without an extension starts the shim, as in a shell.
+        cases.push((&shells[0].name, "codex", bin.join("codex"), one_line));
     }
 
     for (n, (shell, agent, path, prompt)) in cases.into_iter().enumerate() {
@@ -526,18 +536,72 @@ async fn check_arguments(
             ["--verbose", flag, prompt].join("\0"),
             "{launch}"
         );
+        // A Ctrl+C reaches the agent, which handles it. The helper and the
+        // shell keep the terminal until the agent exits, with its status.
+        // A batch file is left out: after a Ctrl+C, cmd.exe asks whether to
+        // end the batch job when its program exits, as in any terminal.
+        let mut screen = Vec::new();
+        let mut ended = None;
+        let collect = |items: Vec<Delivery>, screen: &mut Vec<u8>, ended: &mut Option<Exit>| {
+            for item in items {
+                match item {
+                    Delivery::Output { bytes, .. } => screen.extend(bytes),
+                    Delivery::Ended(exit) => *ended = Some(exit),
+                    _ => {}
+                }
+            }
+        };
+        #[cfg(windows)]
+        if path == native {
+            let mark = bin.join("argv.ctrlc");
+            session.write(b"\x03").unwrap();
+            until(root, &format!("Ctrl+C in {launch}"), || {
+                mark.exists().then_some(())
+            })
+            .await;
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            collect(session.take(u64::MAX), &mut screen, &mut ended);
+            assert!(
+                ended.is_none(),
+                "{launch} ended after Ctrl+C: {ended:?}\n{}",
+                String::from_utf8_lossy(&screen)
+            );
+            std::fs::remove_file(mark).unwrap();
+        }
         std::fs::remove_file(result).unwrap();
-        let exit = until(root, &launch, || {
-            session
-                .take(u64::MAX)
-                .into_iter()
-                .find_map(|item| match item {
-                    Delivery::Ended(exit) => Some(exit),
-                    _ => None,
-                })
-        })
-        .await;
+        for _ in 0..100 {
+            collect(session.take(u64::MAX), &mut screen, &mut ended);
+            if ended.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let exit = ended.unwrap_or_else(|| {
+            panic!(
+                "{launch} did not end:\n{}",
+                String::from_utf8_lossy(&screen)
+            )
+        });
         assert_eq!(exit.code, Some(23), "{launch}");
         eprintln!("Checked {agent} argv and exit through {shell} ({path:?})");
+    }
+
+    // A prompt whose escaped line is longer than cmd.exe runs starts no
+    // terminal, and the refusal does not show the prompt.
+    #[cfg(windows)]
+    {
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let shim = bin.join("codex.cmd");
+        let settings = json!({"agentCommands": {"local:codex": {"program": shim}}});
+        std::fs::write(root.join("config/settings.json"), settings.to_string()).unwrap();
+        std::fs::write(root.join("prompt.txt"), "%".repeat(1100)).unwrap();
+        let launch = "ide launch codex --prompt -";
+        write(cli(root, launch, Some("prompt.txt"), "long.json"));
+        let refused = until(root, launch, || text(&root.join("long.json.err"))).await;
+        assert!(
+            refused.contains("codex.cmd is a Windows batch file") && !refused.contains("%%"),
+            "{refused}"
+        );
+        assert_eq!(engine.sessions().count_launched(), 0);
     }
 }

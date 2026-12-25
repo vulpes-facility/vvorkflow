@@ -29,7 +29,10 @@ pub fn profiles() -> Vec<TerminalProfile> {
 
 const AGENT_NAMES: [&str; 3] = ["claude", "codex", "agy"];
 
-pub fn agents() -> Vec<vvorkflow_protocol::AgentProgram> {
+/// The folders that hold the agent programs, in the order of a search: the
+/// `PATH` of the engine, then the folders where the agents install
+/// themselves.
+fn program_dirs() -> Vec<PathBuf> {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let mut directories: Vec<_> = std::env::split_paths(&path)
         .filter(|p| p.is_absolute())
@@ -48,6 +51,11 @@ pub fn agents() -> Vec<vvorkflow_protocol::AgentProgram> {
         PathBuf::from("/opt/homebrew/bin"),
         PathBuf::from("/usr/local/bin"),
     ]);
+    directories
+}
+
+pub fn agents() -> Vec<vvorkflow_protocol::AgentProgram> {
+    let directories = program_dirs();
     AGENT_NAMES
         .into_iter()
         .map(|command| {
@@ -72,6 +80,30 @@ fn find_agent(dir: &Path, name: &str) -> Option<PathBuf> {
         .iter()
         .map(|ext| dir.join(name).with_extension(ext))
         .find(|p| p.is_file())
+}
+
+/// The file that runs the agent program `program` on Windows, as a shell
+/// finds it: a name, such as `codex`, in the folders of the agents, and a
+/// name or a path without an extension with the first of `.exe`, `.cmd` and
+/// `.bat` that exists. None leaves `program` as it is. The standard library,
+/// which starts the program, adds only `.exe`, and the `.cmd` file of npm
+/// would not start.
+#[cfg(windows)]
+pub fn program_file(program: &str) -> Option<PathBuf> {
+    let path = Path::new(program);
+    let name = path.file_name()?.to_str()?;
+    match path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        Some(_) if path.extension().is_some() => None,
+        Some(parent) => find_agent(parent, name),
+        None if path.extension().is_some() => program_dirs()
+            .into_iter()
+            .map(|dir| dir.join(name))
+            .find(|file| file.is_file()),
+        None => program_dirs().iter().find_map(|dir| find_agent(dir, name)),
+    }
 }
 
 #[cfg(test)]

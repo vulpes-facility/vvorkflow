@@ -379,11 +379,26 @@ pub(crate) fn owner_command(settings: Option<&Path>, agent: &str) -> (String, sp
     };
     match set {
         Some(command) if !command.program.trim().is_empty() => {
-            (command.program.trim().to_owned(), command.args)
+            (program_file(command.program.trim()), command.args)
         }
         Some(command) => (found(), command.args),
         None => (found(), spawn::Args::default()),
     }
+}
+
+/// The program of the settings as a file that the standard library starts.
+/// On Windows, a name such as `codex`, or a path without an extension, gets
+/// its `.exe`, `.cmd` or `.bat` file, as a shell finds it, because the
+/// standard library adds only `.exe` and would not start the `.cmd` file of
+/// npm.
+fn program_file(program: &str) -> String {
+    #[cfg(windows)]
+    if let Some(file) = vvorkflow_engine::program_file(program)
+        .and_then(|file| file.into_os_string().into_string().ok())
+    {
+        return file;
+    }
+    program.to_owned()
 }
 
 /// The shell profile `name`, or the default one.
@@ -650,6 +665,29 @@ mod tests {
         assert!(program.contains("codex"));
         assert_eq!(args, spawn::Args::Line("--c".into()));
         assert_eq!(owner_command(None, "agy").1, spawn::Args::default());
+    }
+
+    /// A path without an extension starts its `.cmd` file on Windows, as in
+    /// a shell; a path with an extension stays as it is.
+    #[cfg(windows)]
+    #[test]
+    fn a_program_without_an_extension_gets_its_batch_file_on_windows() {
+        let root = tempfile::tempdir().unwrap();
+        let tool = root.path().join("tool.cmd");
+        std::fs::write(&tool, "@exit /b 0\r\n").unwrap();
+        let file = root.path().join("settings.json");
+        let settings = |program: &Path| {
+            let program = program.to_str().unwrap();
+            let json = serde_json::json!({"agentCommands": {"local:codex": {"program": program}}});
+            std::fs::write(&file, json.to_string()).unwrap();
+            owner_command(Some(&file), "codex").0
+        };
+        assert_eq!(settings(&root.path().join("tool")), tool.to_str().unwrap());
+        assert_eq!(settings(&tool), tool.to_str().unwrap());
+        let other = root.path().join("tool.exe");
+        assert_eq!(settings(&other), other.to_str().unwrap());
+        let missing = root.path().join("missing");
+        assert_eq!(settings(&missing), missing.to_str().unwrap());
     }
 
     #[test]
