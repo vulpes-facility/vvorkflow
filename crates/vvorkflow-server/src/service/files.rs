@@ -1,4 +1,6 @@
 //! Files shared by installs and the handover between releases.
+mod command;
+
 use super::{ENGINE_VERSION, Unit, error, instance};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -10,6 +12,7 @@ use tempfile::NamedTempFile;
 
 const TEMPLATE: &str = include_str!("../../vvorkflow-engine@.service");
 const NAME: &str = "vvorkflow-engine@.service";
+const SERVER: &str = "vvorkflow-server";
 const OVERRIDE: &str = "[Service]\nExecStart=\nExecStart=/usr/lib/vvorkflow/%i/vvorkflow-server --service --app-settings \"%E/io.github.vulpes-facility.vvorkflow/settings.json\"\n";
 
 pub(super) struct Layout {
@@ -134,9 +137,7 @@ impl Layout {
         } else {
             self.home.join(".local/lib")
         };
-        base.join("vvorkflow")
-            .join(version)
-            .join("vvorkflow-server")
+        base.join("vvorkflow").join(version).join(SERVER)
     }
 
     pub fn candidate(&self) -> Result<bool, String> {
