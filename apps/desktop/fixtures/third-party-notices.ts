@@ -42,8 +42,9 @@ const packages = [
 const sample = (product: string, more: string[] = []) => [
   `Third-party software in vvorkflow ${product}`,
   '',
-  'vvorkflow is under the MIT License. This file lists the third-party',
-  'software that this product includes, with the license of each.',
+  'vvorkflow is under the GNU Affero General Public License, version 3 only.',
+  'This file lists the third-party software that this product includes,',
+  'with the license of each.',
   '',
   '='.repeat(80),
   'Web interface',

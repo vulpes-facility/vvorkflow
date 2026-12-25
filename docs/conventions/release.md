@@ -3,15 +3,20 @@
 The project releases the desktop app by the procedure of `desktop-release.md` of the `vulpes-conventions` plugin.\
 This file gives the decisions of the owner, which the owner made on 2026-12-09 and 2026-12-10, and the rules that come from them.
 
-| Item                     | Decision                                                                                 |
-| ------------------------ | ---------------------------------------------------------------------------------------- |
-| Target operating systems | macOS on Apple silicon, Windows on x64, and Linux on x64                                 |
-| Distribution             | Only to the owner                                                                        |
-| App identifier           | `io.github.vulpes-facility.vvorkflow`, which MUST NOT change                             |
-| Packaging formats        | `.dmg` for macOS, NSIS for Windows, and `.deb` for Linux                                 |
-| Signing on macOS         | An ad-hoc signature of the whole app, with no certificate and no Apple Developer account |
-| Signing on Windows       | None, because the distribution does not go past the owner                                |
-| Update channel           | GitHub Releases, with the updater of Tauri, which verifies the signature of the update   |
+| Item                     | Decision                                                                                                                        |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
+| Target operating systems | macOS on Apple silicon, Windows on x64, and Linux on x64                                                                        |
+| Distribution             | Only to the owner                                                                                                               |
+| App identifier           | `io.github.vulpes-facility.vvorkflow`, which MUST NOT change                                                                    |
+| Packaging formats        | `.dmg` for macOS, NSIS for Windows, and `.deb` for Linux                                                                        |
+| Signing on macOS         | An ad-hoc signature of the whole app, with no certificate and no Apple Developer account                                        |
+| Signing on Windows       | None, because the distribution does not go past the owner                                                                       |
+| Update channel           | GitHub Releases, with the updater of Tauri, which verifies the signature of the update                                          |
+| License                  | `AGPL-3.0-only` from version 0.19, which the owner decided on 2026-12-25. The releases up to 0.18.0 stay under the MIT License. |
+
+`LICENSE` has the text of the GNU Affero General Public License, version 3, and `README.md` has the copyright line and the notice of the license.\
+The `license` field of each package manifest of the repository is `AGPL-3.0-only`.\
+**About vvorkflow** shows the license and a link to the source of the build ([Menus](../architecture/workbench.md#menus), rule 6).
 
 Follow [Git Flow](git.md) to integrate changes in `develop`.
 Only a push to `main` starts the release workflow.

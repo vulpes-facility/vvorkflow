@@ -246,8 +246,9 @@ function notices(name, target, android) {
   return [
     `Third-party software in vvorkflow ${version}, ${product.label}`,
     "",
-    "vvorkflow is under the MIT License. This file lists the third-party",
-    "software that this product includes, with the license of each.",
+    "vvorkflow is under the GNU Affero General Public License, version 3 only.",
+    "This file lists the third-party software that this product includes,",
+    "with the license of each.",
     "",
     section("Web interface", web),
     section("Rust crates", rustNotices(product.manifest, target)),
