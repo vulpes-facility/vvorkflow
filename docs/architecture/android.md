@@ -205,6 +205,8 @@ Tables and code blocks scroll horizontally inside the preview.
 - A tap on a web address in the output opens the confirmation sheet of the web links of a Markdown preview ([Links](terminals.md#links), rule 14).\
   The tap does not give the focus to the terminal, so the soft keyboard does not open behind the sheet.\
   A tap elsewhere on the terminal MUST focus its input in the same gesture to open the soft keyboard.\
+  Back can hide the keyboard while the input keeps the focus.\
+  On a WebView with the VirtualKeyboard API, the terminal sets its input to manual mode and requests the keyboard only for a tap outside a link.\
   For the tap limit, `MainActivity` gives the page the touch slop of Android in CSS pixels.\
   On a WebView without document start scripts, the page uses 8 CSS pixels.\
   A mouse or a hardware keyboard keeps the modifier of rule 1.

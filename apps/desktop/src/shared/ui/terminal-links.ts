@@ -423,6 +423,14 @@ export function tapWebLinks(
   opener: () => ((url: string) => void) | undefined,
   signal: AbortSignal,
 ) {
+  // Back hides the keyboard but leaves the textarea focused. WebView can
+  // show it again at the end of any touch, even without a call to focus().
+  // Where the browser supports manual control, let only a tap request it.
+  const browser = element.ownerDocument.defaultView?.navigator as
+    { virtualKeyboard?: { show(): void } } | undefined
+  const keyboard = browser?.virtualKeyboard
+  if (keyboard)
+    terminal.textarea?.setAttribute('virtualkeyboardpolicy', 'manual')
   let tap:
     { id: number; x: number; y: number; time: number; url?: string } | undefined
   const linkAt = (x: number, y: number) => {
@@ -477,7 +485,9 @@ export function tapWebLinks(
     if (start.url) return open(start.url)
     // xterm.js consumes touchstart, so there is no mousedown to focus the
     // input. Android needs the focus in this gesture to open the keyboard.
-    if (!terminal.options.disableStdin) terminal.focus()
+    if (terminal.options.disableStdin) return
+    terminal.focus()
+    keyboard?.show()
   })
 }
 

@@ -3,6 +3,10 @@
 See the [architecture](architecture.md) for the design and [core values](core-values.md) for owner decisions.\
 A feature stays in testing until the checks for its target platforms finish.
 
+## Version 0.19
+
+- Scrolling an [Android terminal](architecture/android.md#terminals-and-recovery) keeps the soft keyboard open or closed, as it was before the scroll.
+
 ## Version 0.18
 
 Version 0.18 adds these changes to [version 0.17](https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.17.0):
