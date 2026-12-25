@@ -98,6 +98,7 @@ export function TerminalPanel({
     }
   }, [api])
   if (!props) throw new Error('TerminalPanel renders only inside WorkbenchPage')
+  const { terminalFiles } = props
   const session = props.terminals?.find(
     (candidate) => candidate.id === params.sessionId,
   )
@@ -119,7 +120,10 @@ export function TerminalPanel({
       cursorStyle={props.appearance?.terminalCursorStyle}
       screenReaderMode={props.terminalScreenReader}
       onOpenLink={props.onOpenLink}
-      fileLinks={props.terminalFiles && terminalFileLinks(props.terminalFiles)}
+      fileLinks={
+        terminalFiles &&
+        ((tracksMouse) => terminalFileLinks({ ...terminalFiles, tracksMouse }))
+      }
     />
   ) : null
 }
