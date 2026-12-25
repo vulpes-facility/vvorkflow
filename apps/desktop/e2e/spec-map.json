@@ -196,8 +196,17 @@
         "e2e/editor-groups.spec.ts",
         "e2e/editor-lifecycle.spec.ts",
         "e2e/preview-tabs.spec.ts",
+        "e2e/untitled.spec.ts",
         "e2e/workbench.spec.ts"
       ]
+    },
+    {
+      "sources": [
+        "src/pages/workbench/model/untitled.ts",
+        "src/pages/workbench/ui/editor-area/use-untitled-saves.tsx",
+        "src/pages/workbench/api/save-dialog.ts"
+      ],
+      "specs": ["e2e/untitled.spec.ts"]
     },
     {
       "sources": [
@@ -211,7 +220,8 @@
         "e2e/editor*.spec.ts",
         "e2e/markdown-preview.spec.ts",
         "e2e/media-viewer.spec.ts",
-        "e2e/preview-tabs.spec.ts"
+        "e2e/preview-tabs.spec.ts",
+        "e2e/untitled.spec.ts"
       ]
     },
     {
@@ -418,6 +428,7 @@
         "e2e/new-project.spec.ts",
         "e2e/preview-tabs.spec.ts",
         "e2e/tab-move.spec.ts",
+        "e2e/untitled.spec.ts",
         "e2e/workbench.spec.ts"
       ]
     },

@@ -27,6 +27,7 @@ import { browserPages } from '../api/browser-pages'
 import { engineConnections } from '../api/engine-connections'
 import { projectQuery, useEngineExplorer } from '../api/engine-explorer'
 import { engineFiles, engineLooseFiles } from '../api/engine-files'
+import { chooseSavePath } from '../api/save-dialog'
 import { fileDrops } from '../api/file-drops'
 import { useEngineProjects } from '../api/engine-projects'
 import {
@@ -228,6 +229,7 @@ export function Workbench({ platform, windowControls }: WorkbenchProps) {
       explorer={explorer}
       files={isTauri() ? engineFiles : undefined}
       looseFiles={isTauri() ? engineLooseFiles : undefined}
+      chooseSavePath={isTauri() ? chooseSavePath : undefined}
       changes={isTauri() ? worktreeWatch : undefined}
       agentActions={isTauri() ? ideWatch : undefined}
       engines={isTauri() ? engineConnections : undefined}

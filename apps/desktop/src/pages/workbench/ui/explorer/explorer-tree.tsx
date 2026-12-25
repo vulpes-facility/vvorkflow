@@ -46,8 +46,8 @@ interface ExplorerTreeProps {
    * a double-click (docs/architecture/workbench.md, "Tabs").
    */
   onOpenFile?: (id: string, preview: boolean) => void
-  /** Tells the id of each row that the user selects. */
-  onSelect?: (id: string) => void
+  /** Tells the id and the kind of each row that the user selects. */
+  onSelect?: (id: string, kind: TreeNode['kind']) => void
   /**
    * The actions of the menu of a row, which shows each one that is there:
    * on a right click, Shift+F10, or the Menu key.
@@ -106,17 +106,18 @@ export function ExplorerTree({
   // The row of the menu, with its place; a repository row has no place.
   const [menu, setMenu] = useState<{ id: string; place?: RowPlace }>()
   const [selectedId, setSelectedId] = useState<string | undefined>()
-  /** Selects the row that the user chose. */
-  function select(id: string) {
-    setSelectedId(id)
-    onSelect?.(id)
-  }
   const [focusedId, setFocusedId] = useState<string | undefined>()
   const items = useRef(new Map<string, HTMLLIElement>())
   // The item that has the focus, until the focus leaves the tree.
   const focusedItem = useRef<HTMLElement | null>(null)
 
   const rows = useMemo(() => visibleRows(nodes, expanded), [nodes, expanded])
+  /** Selects the row that the user chose. */
+  function select(id: string) {
+    setSelectedId(id)
+    const node = rows.find((row) => row.node.id === id)?.node
+    if (node) onSelect?.(id, node.kind)
+  }
 
   // When an update takes away the focused row, the focus and the selection
   // move to the nearest row that is left.

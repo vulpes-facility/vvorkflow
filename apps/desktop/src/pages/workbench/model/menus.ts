@@ -47,6 +47,7 @@ const editItems: ItemSource[] = [
 
 const fileItems: ItemSource[] = [
   { command: 'new-window' },
+  { command: 'new-text-file' },
   { command: 'new-project' },
   { command: 'quick-open' },
   { command: 'open-folder' },

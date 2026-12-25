@@ -52,8 +52,12 @@ test('F10 gives the focus to the menu bar, whose menus show their shortcuts and 
   const menu = page.getByRole('menu')
   await expect(menu).toBeVisible()
   await expect(
-    menu.getByRole('menuitem', { name: /^New project…/ }),
+    menu.getByRole('menuitem', { name: /^New text file/ }),
   ).toContainText('Ctrl+N')
+  // New project has no key, as in VS Code.
+  await expect(
+    menu.getByRole('menuitem', { name: /^New project…/ }),
+  ).not.toContainText('Ctrl+')
   // No tab has unsaved edits, so Save cannot run.
   await expect(menu.getByRole('menuitem', { name: /^Save/ })).toHaveAttribute(
     'aria-disabled',
@@ -181,7 +185,10 @@ test('New window runs once from File, the palette and its shortcut and respects 
   await page.keyboard.press('Control+Shift+n')
   await expect.poll(count).toBe(3)
 
-  await page.keyboard.press('Control+n')
+  // A dialog keeps the keys: New window does not run under it.
+  await page.keyboard.press('F1')
+  await command.fill('new project')
+  await command.press('Enter')
   const dialog = page.getByRole('dialog', { name: 'New project' })
   await expect(dialog).toBeVisible()
   await page.keyboard.press('Control+Shift+n')
@@ -457,7 +464,9 @@ async function recentWorkspaceMenu(page: Page, platform: string) {
     await expect(
       page.getByRole('menuitem', { name: /^New window/ }),
     ).toBeFocused()
-    for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowDown')
+    // New text file, New project, Quick Open, Open folder, Open workspace
+    // and Open Recent follow New window.
+    for (let i = 0; i < 6; i++) await page.keyboard.press('ArrowDown')
     await expect(recent).toBeFocused()
     await page.keyboard.press('ArrowRight')
     await expect(item('atlas-api')).toBeFocused()

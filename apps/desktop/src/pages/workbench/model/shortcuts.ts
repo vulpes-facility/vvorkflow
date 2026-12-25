@@ -96,7 +96,10 @@ export const assignable = {
   'language-mode': { name: 'Change language mode' },
   'markdown-split': { name: 'Open Markdown preview to the side' },
   'new-window': { name: 'New window', keys: ['mod+shift+n'] },
-  'new-project': { name: 'New project…', keys: ['mod+n'] },
+  // The key of VS Code. A terminal on Windows and Linux gives Ctrl+N to its
+  // program, which reads it as the next line of its history.
+  'new-text-file': { name: 'New text file', keys: ['mod+n'] },
+  'new-project': { name: 'New project…' },
   // The keys of VS Code: Command+O opens a file or a folder on macOS.
   'open-folder': {
     name: 'Open folder…',

@@ -373,7 +373,7 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
     - the user edits its file in the IDE: the first unsaved edit makes it a normal tab, and a change of the file on the disk does not,
     - the user double-clicks the tab, the row of the file in the Explorer, or a match of the Search,
     - the user drags the tab or moves it, with the keys or with the menu of the tab,
-    - the user selects **Keep open** in the menu of the tab, or **Keep tab open** in the command palette,
+    - the user selects **Keep open** in the menu of the tab, or **Keep tab open** (`mod+K Enter`) in the command palette,
     - an open that is not a preview, such as a file link of a terminal, opens the same file.
 11. The state of the workspace keeps the preview tab of each group for a file with no draft, including the Markdown view of that file ([Workspaces](workspaces.md#workspaces)).\
     A state with more than one preview tab in a group keeps the first one as a preview tab, and the other ones as normal tabs.
@@ -389,9 +389,9 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
     None of them closes a pinned tab.\
     **Close saved** closes only the tabs with no unsaved edits, and no terminal tab.\
     The menu shows a batch close only when it closes another tab than the tab of the menu.\
-    These commands have no default key, because Ctrl+Shift+K and Command+Shift+K delete a line in the editor; the user can give them keys in Hotkeys.
+    **Close all tabs** has the chord of VS Code, `mod+K mod+W`; the other commands have no default key, because Ctrl+Shift+K and Command+Shift+K delete a line in the editor, and the user can give them keys in Hotkeys.
 15. **Reopen closed tab** (`mod+Shift+T`, in the File menu) opens again the last tab that the user closed in the workspace of the window, in its group and at its place on its side of the pinned tabs, or in the active group when its group is gone.\
-    The window keeps the last 20 closed tabs of a file, a diff, a preview, a review and a browser page; a terminal tab, Welcome and Settings do not come back.\
+    The window keeps the last 20 closed tabs of a file, a diff, a preview, a review and a browser page; a terminal tab, an [untitled tab](#untitled-files), Welcome and Settings do not come back.\
     A closed tab keeps its place in the file, its scroll, its language, its viewer and its pin; it does not keep unsaved text, which the user saved or dropped at the close, and a preview tab comes back as a normal tab.\
     A browser tab comes back with its address in a new page.\
     A tab of a worktree that the window no longer shows does not come back, and a tab that is open shows.\
@@ -399,9 +399,9 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
     A rename in the Explorer gives the closed tabs of the file their new path, and a switch to another workspace starts a new list.\
     Only a close by the user adds a tab: a replace of a preview tab, a rename, a removed project and a workspace switch do not.
 16. The menu of a tab of a file, a diff, a preview or a review has **Copy path**, **Copy relative path**, **Reveal in Explorer** and the action of the file manager of the system (**Reveal in Finder**, **Show in File Explorer** or **Show in File Manager**), and the command palette has them for the active tab.\
-    **Copy path** copies the path of the file as the tooltip shows it, and **Copy relative path** its path in its worktree.\
+    **Copy path** (`mod+K P`) copies the path of the file as the tooltip shows it, and **Copy relative path** its path in its worktree.\
     **Reveal in Explorer** shows the Explorer, opens each folder above the file, and gives its row the focus.\
-    The file manager shows only a file of a local engine.\
+    The file manager shows only a file of a local engine, and its command **Reveal in file manager** has the chord `mod+K R`.\
     A user instruction and a [file outside the worktrees](files.md#files-outside-the-worktrees), which have no worktree, have only **Copy path**, because the engine resolves an entry only in an open worktree.\
     A copy that the clipboard refuses shows its error in the status bar.
 17. **Split editor right** (`mod+\`), **Split editor down**, **Split editor left** and **Split editor up**, in the View menu, the command palette and Hotkeys, and **Split right** in the menu of a tab, open the file, the diff, the preview or the review of the tab in a new pane, in a new group on that side of its group, also for the only tab of a group.\
@@ -434,6 +434,41 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
 `apps/desktop/e2e/editor-groups.spec.ts` checks the split, the text of the panes, their close and the group keys.\
 `apps/desktop/e2e/tab-switch.spec.ts` and `apps/desktop/e2e/tab-move.spec.ts` check the keys from a terminal tab and from an editor tab, the drags, and the state of the workspace.\
 `apps/desktop/e2e-app/system-input.test.ts` checks a real drag of the mouse and real keys of the keyboard in the app on Windows, only on a runner of CI.
+
+### Untitled files
+
+1. **New text file**, in the File menu and the command palette, opens an untitled tab in the active group.\
+   A double-click on the empty part of the tab strip of a group, after its last tab, opens one in that group.\
+   A double-click on a tab opens none: it keeps a preview tab open ([Tabs](#tabs), rule 10).\
+   **New text file** has the key of VS Code, `mod+N`, and **New project** has no default key; the user can give each of them another key in Hotkeys, and Keyboard shortcuts lists the double-click with the other pointer gestures.\
+   In a terminal on Windows and Linux, `Ctrl+N` goes to the program, which reads it as the next line of its history, as in VS Code ([Terminal](../conventions/design.md#terminal)); on macOS, `Cmd+N` goes to the workbench, as each other Command key.
+2. The name of the tab is `Untitled-1`, or the lowest `Untitled-N` that no untitled tab of the window has, as in VS Code.\
+   Its editor gets the keyboard focus, and shows plain text until the save.
+3. Each text but the empty text is an unsaved edit.\
+   The state of the workspace keeps the tab, with its text as a draft, in the state of the local engine and in the backup of a remote workspace ([Workspace backups](workspaces.md#workspace-backups)).\
+   So a close of the window, a switch of the workspace and a restart bring the tab and its text back, and the counts of the drafts include it.
+4. A close of an untitled tab with text asks the question before a close, with **Save**, **Do not save** and **Cancel**; an empty untitled tab closes with no question.\
+   **Reopen closed tab** does not open an untitled tab again ([Tabs](#tabs), rule 15).
+5. `mod+S` and **Save** on an untitled tab ask where to save the text:
+   - A window of the local engine shows the save dialog of the system at `Untitled-N.txt` in the suggested folder.\
+     The dialog asks before it replaces a file that is there.
+   - A window of a remote engine cannot browse the folders of that engine with a dialog of the system.\
+     It shows the name dialog of the app, with the path of the new file in the worktree of the suggested folder, and refuses the path of a file that is there.
+
+   The suggested folder is the folder of the Explorer row that the user selected last: the folder of the row, the folder of a file, or the root of a worktree.\
+   With no selected row, it is the root of the worktree where a new terminal starts.\
+   A window of a remote engine with no open folder cannot save an untitled tab, and tells it in the status bar.
+
+6. The save writes the file by the rules of the engine:
+   - A path in an open worktree is a new file of `file.write` with no `expected` version, or, after the question of the save dialog, the file that is there, with the version of a new read.
+   - A path outside the worktrees, only in a window of the local engine, takes `entry.locate`, `entry.openLoose` and `file.writeLoose` for a file that is there, and `file.createLoose` for a new file ([Files outside the worktrees](files.md#files-outside-the-worktrees), rule 9).
+7. After the save, a file tab of the saved file takes the place of the untitled tab, with its cursor and its scroll, and a tab of that file that is open shows instead.\
+   After **Save** in the question before a close, the tab closes.\
+   A save that does not go through keeps the tab and its text, and shows its error in the status bar, or in the name dialog.
+
+`untitledName`, `folderOfRow` and `saveUntitled` in `apps/desktop/src/pages/workbench/model/untitled.ts` have the names, the suggested folder and the writes, and `useUntitledSaves` in `apps/desktop/src/pages/workbench/ui/editor-area/use-untitled-saves.tsx` asks for the path.\
+`openUntitled` and `replaceUntitled` in `apps/desktop/src/pages/workbench/ui/editor-area/tabs.ts` apply the tabs to dockview, and `chooseSavePath` in `apps/desktop/src/pages/workbench/api/save-dialog.ts` shows the save dialog of the system.\
+`apps/desktop/tests/untitled.test.ts` checks the names and the writes, and `apps/desktop/e2e/untitled.spec.ts` checks the double-click, the close question and the name dialog.
 
 ## Zoom
 
@@ -528,7 +563,7 @@ Known limit: CI does not check a real drag of the system on macOS and Linux.
    | Menu      | Items                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
    | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
    | vvorkflow | macOS only: About vvorkflow, Settings (`mod+,`), Check for updates, Services, Hide vvorkflow, Hide others, Show all, Quit vvorkflow                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-   | File      | New window (`mod+Shift+N`), New project… (`mod+N`), Quick Open (`mod+P`), Open folder… (`Ctrl+K Ctrl+O`; `Cmd+O` on macOS), Open workspace…, Open Recent, Add project to workspace…, New terminal (`Ctrl+Shift+~`), New browser tab, Open in external terminal, Save (`mod+S`), Close tab (`mod+W`), Reopen closed tab (`mod+Shift+T`), and Close window (`Cmd+Shift+W`) on macOS; on Windows and Linux, also Settings (`mod+,`) and Exit                                                                                                                                                                                                                                                                                                            |
+   | File      | New window (`mod+Shift+N`), New text file (`mod+N`), New project…, Quick Open (`mod+P`), Open folder… (`Ctrl+K Ctrl+O`; `Cmd+O` on macOS), Open workspace…, Open Recent, Add project to workspace…, New terminal (`Ctrl+Shift+~`), New browser tab, Open in external terminal, Save (`mod+S`), Close tab (`mod+W`), Reopen closed tab (`mod+Shift+T`), and Close window (`Cmd+Shift+W`) on macOS; on Windows and Linux, also Settings (`mod+,`) and Exit                                                                                                                                                                                                                                                                                             |
    | Edit      | Undo, Redo, Cut, Copy, Paste, Select all, Clear terminal, Find (`mod+F`; in a terminal tab, the [find of the terminal](terminals.md#find)), Replace (`Ctrl+H`; `Option+Cmd+F` on macOS), Replace in files (`mod+Shift+H`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
    | View      | Command palette (`mod+Shift+P`), Show Explorer (`mod+Shift+E`), Show Workspaces, Show Search (`mod+Shift+F`), Show Source Control (`Ctrl+Shift+G`), Show Agents, Show Pager, Toggle side bar (`mod+B`), [Toggle Markdown preview](#tabs) (`Ctrl+Shift+V`), Open Markdown preview to the side, Change language mode, Toggle word wrap (`Alt+Z`), Go back (`Alt+Left` on Windows, `Ctrl+Alt+-` on Linux, `Ctrl+-` on macOS), Go forward (`Alt+Right` on Windows, `Ctrl+Shift+_` on Linux and macOS), Split editor right (`mod+\`), Split editor down, Split editor left, Split editor up, Focus next editor group, Focus previous editor group, Zoom in (`mod+=`), Zoom out (`mod+-`), Reset zoom (`mod+0`), Engine settings, and Full screen on macOS |
    | Window    | macOS only: Minimize, Zoom, Close window                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |

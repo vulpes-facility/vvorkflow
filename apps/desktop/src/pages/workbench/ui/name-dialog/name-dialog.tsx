@@ -21,7 +21,7 @@ interface NameDialogProps {
   action: string
   /**
    * The name when the dialog opens, such as the name to change. The part
-   * before its last dot is selected.
+   * of its last name, after its last `/`, before its last dot is selected.
    */
   initialName?: string
   /**
@@ -123,14 +123,16 @@ function NameForm({
   const field = useId()
   const alert = useId()
 
-  // Each opening mounts a new form. Select the stem before the first
-  // paint and key, without resetting the selection on a return from a menu.
+  // Each opening mounts a new form. Select the stem of the last name before
+  // the first paint and key, without resetting the selection on a return
+  // from a menu.
   useLayoutEffect(() => {
     const element = input.current
     if (!element?.value || signal.aborted) return
     element.focus({ preventScroll: true })
+    const start = element.value.lastIndexOf('/') + 1
     const dot = element.value.lastIndexOf('.')
-    element.setSelectionRange(0, dot > 0 ? dot : element.value.length)
+    element.setSelectionRange(start, dot > start ? dot : element.value.length)
   }, [signal])
 
   // An answer that comes after the close is not about the dialog that is
