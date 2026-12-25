@@ -313,7 +313,9 @@ test('a change of the workspace during a slow start leaves no terminal in the pr
   await expect(terminalTab(page, 'T1')).toHaveCount(0)
 })
 // The Welcome tab still asks for its own recent workspaces. Saved
-// connections are only needed while the Workspaces view is visible.
+// connections, and the question whether a local engine with no window runs,
+// are only needed while the Workspaces view is shown: each opening asks once,
+// and focus, the visibility of the window and a terminal ask nothing more.
 test('only a visible Workspaces view asks saved engines and switches to a remote row', async ({
   context,
 }) => {
@@ -322,11 +324,13 @@ test('only a visible Workspaces view asks saved engines and switches to a remote
   const page = await openWindow(context, engine, 'main')
   await expect(project(page, 'atlas-api')).toBeVisible()
   expect(engine.savedReads).toBe(0)
+  expect(engine.probes).toBe(0)
   const view = page.getByRole('tab', { name: 'Workspaces' })
   const remote = page.getByRole('listbox', { name: 'Build box' })
   await view.click()
   await expect(remote).toBeVisible()
   expect(engine.savedReads).toBe(1)
+  await expect.poll(() => engine.probes).toBe(1)
   // Storybook's Query client listens for visibilitychange on the window.
   // Signal focus without hiding the document or reopening the view.
   await page.evaluate(() => {
@@ -338,9 +342,11 @@ test('only a visible Workspaces view asks saved engines and switches to a remote
     window.dispatchEvent(new Event('blur'))
     window.dispatchEvent(new Event('focus'))
   })
+  expect(engine.probes).toBe(1)
   await view.click()
   await expect(remote).toBeVisible()
   expect(engine.savedReads).toBe(2)
+  await expect.poll(() => engine.probes).toBe(2)
   // A hidden webview can still receive focus notifications.
   const hide = (hidden: boolean) =>
     page.evaluate((hidden) => {
@@ -357,6 +363,10 @@ test('only a visible Workspaces view asks saved engines and switches to a remote
   })
   await hide(false)
   await expect.poll(() => engine.savedReads).toBe(3)
+  // A terminal reads the list of the windows again, and asks no more.
+  await runCommand(page, 'New terminal')
+  await expect.poll(() => engine.savedReads).toBeGreaterThan(3)
+  expect(engine.probes).toBe(2)
   await remote.getByRole('option', { name: /^runner/ }).click()
   await expect
     .poll(() => engine.switched)

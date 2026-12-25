@@ -5,6 +5,8 @@ declare global {
     /** Each action of the Workspaces view (`fixtures/workspaces.ts`). */
     workspaceActions?: [string, string | null, string][]
     reorderWorkspaces?: (keys: string[]) => void
+    refuseEngineStart?: string
+    noEngineFolders?: boolean
   }
 }
 
@@ -258,6 +260,172 @@ test('the Workspaces view switches with Enter and keeps a workspace with a termi
     .toEqual([
       ['forget', null, '~/code/notes'],
       ['window', 'build', '/srv/ci/runner'],
+    ])
+})
+
+// A window on a remote engine: the local engine has its section first,
+// and does not run until Start, which keeps the window on its engine
+// (docs/architecture/workbench.md, "Workspaces view").
+const remoteSwitch =
+  '/iframe.html?id=screens-workbench--workspace-switch-remote&viewMode=story&globals=a11y.manual:!true'
+
+test('a local engine that does not run starts only with Start, and the focus goes to its first row', async ({
+  page,
+}) => {
+  await page.goto(remoteSwitch)
+  await page.getByRole('tab', { name: 'Workspaces' }).click()
+  const local = page.getByRole('region', { name: 'Local engine' })
+  const start = local.getByRole('button', { name: 'Start' })
+  await expect(local).toContainText('Not running')
+  // A stopped engine has no count and no actions in its header.
+  await expect(local.locator('h3')).toHaveText('Local engine')
+  await expect(local.locator('h3').getByRole('button')).toHaveCount(1)
+  const build = page.getByRole('region', { name: 'Build box' })
+  for (const name of [
+    'New workspace on Build box',
+    'Open folder on Build box',
+  ]) {
+    const box = (await build.getByRole('button', { name }).boundingBox())!
+    expect(box.width).toBeGreaterThanOrEqual(24)
+    expect(box.height).toBeGreaterThanOrEqual(24)
+  }
+  // An error tells how to go on: Retry, or Engine settings for an access.
+  await expect(
+    page.getByRole('region', { name: 'Lab server' }).getByRole('button'),
+  ).toHaveText(['Lab server', 'Retry'])
+  await expect(
+    page.getByRole('region', { name: 'Archive' }).getByRole('button'),
+  ).toHaveText(['Archive', 'Engine settings'])
+  await expect(
+    page.getByRole('button', { name: 'Retry Lab server' }),
+  ).toBeVisible()
+
+  // A Start that fails keeps the section and tells why in the status bar.
+  await page.evaluate(
+    () => (window.refuseEngineStart = 'The engine did not start.'),
+  )
+  await start.click()
+  await expect(page.locator('footer[aria-label="Status"]')).toContainText(
+    'The engine did not start.',
+  )
+  await expect(start).toBeVisible()
+  await page.evaluate(() => (window.refuseEngineStart = undefined))
+
+  await start.focus()
+  await page.keyboard.press('Enter')
+  const rows = page
+    .getByRole('listbox', { name: 'Local engine' })
+    .getByRole('option')
+  await expect(rows).toHaveCount(4)
+  await expect(rows.first()).toBeFocused()
+  await expect(
+    local.getByRole('button', { name: 'New workspace on Local engine' }),
+  ).toBeVisible()
+  await expect(local.locator('h3')).toContainText('4')
+  expect(await page.evaluate(() => window.workspaceActions)).toEqual([
+    ['start', null, ''],
+    ['start', null, ''],
+  ])
+})
+
+test('New workspace and Open folder act on the engine of their section, and Open folder of a remote window lists its engine', async ({
+  page,
+}) => {
+  await page.goto(remoteSwitch)
+  await page.getByRole('tab', { name: 'Workspaces' }).click()
+  const actions = () => page.evaluate(() => window.workspaceActions ?? [])
+  const newWorkspace = page.getByRole('button', {
+    name: 'New workspace on Build box',
+  })
+  // From the keyboard: a click in WebKit gives a button no focus.
+  await newWorkspace.focus()
+  await page.keyboard.press('Enter')
+  const dialog = page.getByRole('dialog', {
+    name: 'New workspace on Build box',
+  })
+  const name = dialog.getByRole('textbox')
+  // The refusal of the engine stays in the dialog with the name.
+  await name.fill('runner')
+  await dialog.getByRole('button', { name: 'Create' }).click()
+  await expect(dialog).toContainText('runner is in the projects root already.')
+  await expect(name).toHaveValue('runner')
+  await name.fill('api')
+  await dialog.getByRole('button', { name: 'Create' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(newWorkspace).toBeFocused()
+  await expect.poll(actions).toEqual([
+    ['create', 'build', 'runner'],
+    ['create', 'build', 'api'],
+    ['folder', 'build', '/srv/ci/api'],
+  ])
+
+  // Open folder of a remote engine lists the folders of its projects root.
+  const openFolder = page.getByRole('button', {
+    name: 'Open folder on Build box',
+  })
+  await openFolder.focus()
+  await page.keyboard.press('Enter')
+  const picker = page.getByRole('combobox', {
+    name: 'Open folder on Build box',
+  })
+  await expect(picker).toBeFocused()
+  await expect(page.getByRole('option')).toHaveText([/^deploy/, /^runner/])
+  await page.keyboard.press('Escape')
+  await expect(openFolder).toBeFocused()
+  // Open folder of the window, on Build box, lists the same folders, and
+  // the window has no Open workspace, whose file is of this computer.
+  await page.keyboard.press('Meta+O')
+  await expect(picker).toBeFocused()
+  await page.getByRole('option', { name: /^deploy/ }).click()
+  await expect
+    .poll(async () => (await actions()).slice(-2))
+    .toEqual([
+      ['focus', 'build', '/srv/ci/deploy'],
+      ['folder', 'build', '/srv/ci/deploy'],
+    ])
+  // A folder that another window shows gives it the focus, and this window
+  // stays, with no backup.
+  await page.keyboard.press('Meta+O')
+  await page.getByRole('option', { name: /^runner/ }).click()
+  await expect
+    .poll(async () => (await actions()).at(-1))
+    .toEqual(['focus', 'build', '/srv/ci/runner'])
+  expect(
+    (await actions()).filter(([, , key]) => key === '/srv/ci/runner'),
+  ).toEqual([['focus', 'build', '/srv/ci/runner']])
+  await page.keyboard.press('Meta+Shift+P')
+  await page.keyboard.insertText('Open workspace')
+  await expect(
+    page.getByRole('option', { name: /^Open workspace/ }),
+  ).toHaveCount(0)
+  await page.keyboard.press('Escape')
+
+  // A projects root with no folders offers a new workspace.
+  await page.evaluate(() => (window.noEngineFolders = true))
+  await openFolder.click()
+  await page
+    .getByRole('option', { name: 'New workspace on Build box…' })
+    .click()
+  await expect(
+    page.getByRole('dialog', { name: 'New workspace on Build box' }),
+  ).toBeVisible()
+})
+
+test('Open folder of the local engine picks a folder of this computer', async ({
+  page,
+}) => {
+  await page.goto(
+    '/iframe.html?id=screens-workbench--workspace-switch&viewMode=story&globals=a11y.manual:!true',
+  )
+  await page.getByRole('tab', { name: 'Workspaces' }).click()
+  await page
+    .getByRole('button', { name: 'Open folder on Local engine' })
+    .click()
+  await expect
+    .poll(() => page.evaluate(() => window.workspaceActions))
+    .toEqual([
+      ['focus', null, '~/code/picked'],
+      ['folder', null, '~/code/picked'],
     ])
 })
 

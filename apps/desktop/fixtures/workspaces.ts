@@ -24,8 +24,15 @@ declare global {
     endedTerminals?: string[]
     /** The terminal profile of each sample layer, for the tests. */
     layerProfiles?: Record<string, string | null>
-    /** Each action of the Workspaces view: its name, engine and key. */
+    /**
+     * Each action of the Workspaces view: its name, engine and key, or the
+     * name or the path of a new workspace or a folder.
+     */
     workspaceActions?: [string, string | null, string][]
+    /** A test makes the next Start of the local engine fail with this reason. */
+    refuseEngineStart?: string
+    /** A test gives the projects root of Build box no folders. */
+    noEngineFolders?: boolean
     /** The number of requests to read the workspace list again. */
     workspaceRefreshes?: number
     refuseWorkspaceSwitch?: string
@@ -51,11 +58,31 @@ export const workspaceEngines: EngineList = {
  * The sample workspace list in a store. After `reset`,
  * `window.reorderWorkspaces` changes it as a new read of the list would: the
  * local workspaces of its keys, in their order, and the others leave the
- * list.
+ * list. With `remote`, the window is on Build box and the local engine does
+ * not run, until Start, after which the list reads its workspaces.
  */
-export function workspaceListStore() {
-  let list = sampleWorkspaceList()
+export function workspaceListStore(remote = false) {
+  let list = sampleWorkspaceList(remote)
   const listeners = new Set<() => void>()
+  const changed = () => {
+    for (const listener of listeners) listener()
+  }
+  const start = async () => {
+    window.workspaceActions = [
+      ...(window.workspaceActions ?? []),
+      ['start', null, ''],
+    ]
+    const refused = window.refuseEngineStart
+    if (refused) throw new Error(refused)
+    const running = sampleWorkspaceList(false).groups[0]!
+    list = {
+      ...list,
+      groups: list.groups.map((group) =>
+        group.engine === null ? { ...running, current: false } : group,
+      ),
+    }
+    changed()
+  }
   return {
     get: () => list,
     subscribe: (listener: () => void) => {
@@ -63,7 +90,7 @@ export function workspaceListStore() {
       return () => void listeners.delete(listener)
     },
     reset: () => {
-      list = sampleWorkspaceList()
+      list = { ...sampleWorkspaceList(remote), start }
       window.reorderWorkspaces = (keys) => {
         list = {
           ...list,
@@ -78,65 +105,75 @@ export function workspaceListStore() {
               : group,
           ),
         }
-        for (const listener of listeners) listener()
+        changed()
       }
     },
   }
 }
 
+/** The folders in the projects root of Build box. */
+export const buildFolders = [
+  { name: 'deploy', path: '/srv/ci/deploy' },
+  { name: 'runner', path: '/srv/ci/runner' },
+]
+
 /**
  * The local engine and three saved remote engines without windows.
  * One lists a workspace, one is offline and one refuses access. Each action goes to
- * `window.workspaceActions`.
+ * `window.workspaceActions`. With `remote`, the window is on Build box, and
+ * the local engine does not run.
  */
-export function sampleWorkspaceList(): WorkspaceList {
+export function sampleWorkspaceList(remote = false): WorkspaceList {
+  const local: WorkspaceGroup = {
+    engine: null,
+    current: true,
+    entries: [
+      {
+        key: '~/code/vvorkflow.vvorkflow-workspace',
+        name: 'vvorkflow',
+        path: '~/code/vvorkflow.vvorkflow-workspace',
+        file: true,
+        terminals: 2,
+        drafts: 0,
+        window: 'this',
+        sharing: 'shared',
+      },
+      {
+        key: '~/code/atlas-api',
+        name: 'atlas-api',
+        path: '~/code/atlas-api',
+        file: false,
+        terminals: 1,
+        drafts: 1,
+        sharing: 'shared',
+      },
+      {
+        key: '~/code/atlas-web',
+        name: 'atlas-web',
+        path: '~/code/atlas-web',
+        file: false,
+        terminals: 0,
+        window: 'other',
+        sharing: 'notShared',
+      },
+      {
+        key: '~/code/notes',
+        name: 'notes',
+        path: '~/code/notes',
+        file: false,
+        terminals: 0,
+        drafts: 0,
+        sharing: 'hidden',
+      },
+    ],
+  }
   const groups: WorkspaceGroup[] = [
-    {
-      engine: null,
-      current: true,
-      entries: [
-        {
-          key: '~/code/vvorkflow.vvorkflow-workspace',
-          name: 'vvorkflow',
-          path: '~/code/vvorkflow.vvorkflow-workspace',
-          file: true,
-          terminals: 2,
-          drafts: 0,
-          window: 'this',
-          sharing: 'shared',
-        },
-        {
-          key: '~/code/atlas-api',
-          name: 'atlas-api',
-          path: '~/code/atlas-api',
-          file: false,
-          terminals: 1,
-          drafts: 1,
-          sharing: 'shared',
-        },
-        {
-          key: '~/code/atlas-web',
-          name: 'atlas-web',
-          path: '~/code/atlas-web',
-          file: false,
-          terminals: 0,
-          window: 'other',
-          sharing: 'notShared',
-        },
-        {
-          key: '~/code/notes',
-          name: 'notes',
-          path: '~/code/notes',
-          file: false,
-          terminals: 0,
-          drafts: 0,
-          sharing: 'hidden',
-        },
-      ],
-    },
+    remote
+      ? { engine: null, current: false, stopped: true, entries: [] }
+      : local,
     {
       engine: 'build',
-      current: false,
+      current: remote,
       entries: [
         {
           key: '/srv/ci/runner',
@@ -144,6 +181,7 @@ export function sampleWorkspaceList(): WorkspaceList {
           path: '/srv/ci/runner',
           file: false,
           terminals: 3,
+          window: remote ? 'this' : undefined,
         },
       ],
     },
@@ -158,6 +196,7 @@ export function sampleWorkspaceList(): WorkspaceList {
       current: false,
       entries: [],
       error: 'Workspace access is off for this device.',
+      settings: true,
     },
   ]
   const record =
@@ -182,6 +221,29 @@ export function sampleWorkspaceList(): WorkspaceList {
     hide: record('hide'),
     show: record('show'),
     share: record('share'),
+    create: (group, name) => {
+      window.workspaceActions = [
+        ...(window.workspaceActions ?? []),
+        ['create', group.engine, name],
+      ]
+      if (name === 'runner')
+        return Promise.reject(
+          new Error('runner is in the projects root already.'),
+        )
+      return Promise.resolve(
+        group.engine === null ? `~/code/${name}` : `/srv/ci/${name}`,
+      )
+    },
+    chooseFolder: () => Promise.resolve('~/code/picked'),
+    folders: (group) =>
+      Promise.resolve(
+        group.engine === 'build' && !window.noEngineFolders ? buildFolders : [],
+      ),
+    focusFolder: (group, path) =>
+      record('focus')(group, { key: path }).then(
+        () => path === '/srv/ci/runner',
+      ),
+    openFolder: (group, path) => record('folder')(group, { key: path }),
   }
 }
 

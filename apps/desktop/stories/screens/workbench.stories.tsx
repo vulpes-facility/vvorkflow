@@ -1380,6 +1380,52 @@ export const WorkspaceSwitchPalette: Story = {
   render: WorkspaceSwitch.render,
 }
 
+/** The list of the Workspaces stories of a window on Build box. */
+const remoteSwitch = workspaceListStore(true)
+
+/**
+ * The Workspaces view of a window on Build box: the local engine does not
+ * run, and shows Start, which starts it with no move of the window.
+ */
+export const WorkspaceSwitchRemote: Story = {
+  beforeEach: () => remoteSwitch.reset(),
+  render: function Render(args) {
+    const [engines] = useState(() =>
+      sampleEngines({ ...workspaceEngines, current: 'build' }),
+    )
+    const [settings] = useState(() => sampleSettings())
+    const list = useSyncExternalStore(remoteSwitch.subscribe, remoteSwitch.get)
+    return (
+      <SampleWorkbench
+        {...args}
+        engines={engines}
+        settings={settings}
+        onOpenSettings={undefined}
+        workspaceList={list}
+      />
+    )
+  },
+}
+
+/** The same view in the light theme. */
+export const WorkspaceSwitchRemoteLight: Story = {
+  beforeEach: WorkspaceSwitchRemote.beforeEach,
+  render: WorkspaceSwitchRemote.render,
+  globals: { colorScheme: 'light' },
+}
+
+/** The view of a window on Build box in the drawer of a window 320 pixels wide. */
+export const WorkspaceSwitchRemoteReflow320: Story = {
+  beforeEach: WorkspaceSwitchRemote.beforeEach,
+  render: WorkspaceSwitchRemote.render,
+}
+
+/** Open folder of a window on Build box: the folders of its projects root. */
+export const WorkspaceSwitchRemoteFolders: Story = {
+  beforeEach: WorkspaceSwitchRemote.beforeEach,
+  render: WorkspaceSwitchRemote.render,
+}
+
 /**
  * Two workspaces with their tabs: Recent on the Welcome tab opens the other
  * one, whose tabs take the place of the tabs of the first. The kept states

@@ -35,9 +35,21 @@ export interface WorkspaceGroup {
   engine: string | null
   /** Whether this window uses the engine. */
   current: boolean
+  /** Whether the local engine does not run: the list never starts it. */
+  stopped?: boolean
+  /** Whether the shown view still asks the local engine whether it runs. */
+  checking?: boolean
   entries: WorkspaceEntry[]
   /** Why the engine gave no list. */
   error?: string
+  /** Whether the fix of the error is in Settings > Engine. */
+  settings?: boolean
+}
+
+/** A folder in the projects root of an engine, which Open folder can pick. */
+export interface EngineFolder {
+  name: string
+  path: string
 }
 
 /** A workspace and its engine, for each action on it. */
@@ -50,7 +62,11 @@ export type WorkspaceAction = (
 export interface WorkspaceList {
   /** The local engine first. */
   groups: WorkspaceGroup[]
-  /** Reads the list again, as the view and the list do when they open. */
+  /**
+   * Reads the list again, as the view and the list do when they open, and
+   * Retry. In the shown view, it also asks the local engine that no window
+   * uses whether it runs.
+   */
   refresh: () => void
   /**
    * Shows the workspace in this window, with no question: the workspace
@@ -70,6 +86,65 @@ export interface WorkspaceList {
   show?: WorkspaceAction
   /** Shares a workspace of the local engine with the other devices. */
   share?: WorkspaceAction
+  /**
+   * Starts the local engine, which does not run; this window stays on its
+   * engine, and the list reads again.
+   */
+  start?: () => Promise<void>
+  /**
+   * Makes a workspace with this name in the projects root of the engine of
+   * the group, and gives its path, which `openFolder` shows. It rejects
+   * with the refusal of the engine.
+   */
+  create?: (group: WorkspaceGroup, name: string) => Promise<string>
+  /** Picks a folder of this computer, or none when the user cancels. */
+  chooseFolder?: () => Promise<string | undefined>
+  /** The folders in the projects root of the engine of the group. */
+  folders?: (group: WorkspaceGroup) => Promise<EngineFolder[]>
+  /**
+   * Gives the focus to the other window whose workspace is the folder
+   * `path` of the engine of the group, with no backup or question before.
+   * Resolves whether a window got the focus.
+   */
+  focusFolder?: (group: WorkspaceGroup, path: string) => Promise<boolean>
+  /** Shows the folder `path` of the engine of the group, as `switchTo` does. */
+  openFolder?: (group: WorkspaceGroup, path: string) => Promise<void>
+}
+
+/**
+ * The groups of the list with the local engine first. A window on the local
+ * engine gives its group in `groups`; else the shown Workspaces view gives
+ * the answer of its probe, `checking` while it waits, and the other places
+ * have no local group.
+ */
+export function withLocal(
+  groups: WorkspaceGroup[],
+  local: WorkspaceGroup | 'checking' | undefined,
+): WorkspaceGroup[] {
+  if (!local || groups.some((group) => group.engine === null)) return groups
+  const first: WorkspaceGroup =
+    local === 'checking'
+      ? { engine: null, current: false, checking: true, entries: [] }
+      : local
+  return [first, ...groups]
+}
+
+/**
+ * Whether the shown Workspaces view reads what the other devices see of the
+ * workspaces of the local engine: only while that engine answers, so that
+ * the read never starts it and no closed view opens a connection to it.
+ */
+export function readsSharing(shown: boolean, groups: WorkspaceGroup[]) {
+  return (
+    shown &&
+    groups.some(
+      (group) =>
+        group.engine === null &&
+        !group.error &&
+        !group.stopped &&
+        !group.checking,
+    )
+  )
 }
 
 /** The facts of a workspace in words, in the order of its row. */
