@@ -1,9 +1,10 @@
-//! Workspaces of the local engine, open windows and saved remote engines for
-//! the Workspaces view and the Switch workspace list
-//! (`docs/architecture/workbench.md`, "Workspaces view"): the recent
-//! workspaces of the engine, the count of their running terminals and of
-//! their unsaved drafts, and the window of this app that shows each one. The
-//! list never starts the local engine.
+//! Workspaces of open windows and saved remote engines for the Workspaces view
+//! and the Switch workspace list (`docs/architecture/workbench.md`,
+//! "Workspaces view"): the recent workspaces of the engine, the count of
+//! their running terminals and of their unsaved drafts, and the window of
+//! this app that shows each one. The shown Workspaces view also reads the
+//! local engine that no window uses, only when it runs: nothing here starts
+//! it.
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
@@ -75,12 +76,11 @@ pub struct WorkspaceRow {
     window: Option<&'static str>,
 }
 
-/// Use a window's connection in preference to a temporary one. With no
-/// window on it, the local engine answers only when it runs.
+/// Use a window's connection in preference to a temporary one. Only a
+/// window can supply a local engine.
 enum Source {
     Window(EngineState),
     Saved(RemoteEngine),
-    Local,
 }
 
 /// Why an engine gave no list, and whether its fix is in Settings > Engine.
@@ -142,30 +142,73 @@ pub async fn list_workspaces(
     };
     sections(&views, window.label(), saved, |source, drafts| {
         let app = app.clone();
-        async move {
-            let router = match source {
-                Source::Window(router) => router?,
-                Source::Saved(engine) => {
-                    saved_router(app, engine).await.map_err(|error| Unlisted {
-                        message: error.message,
-                        settings: true,
-                    })?
-                }
-                Source::Local => return local_listing().await,
-            };
-            read(drafts, |request| {
-                let router = Arc::clone(&router);
-                async move { router.request(request).await }
-            })
-            .await
-        }
+        listing(source, drafts, move |engine| saved_router(app, engine))
     })
     .await
+}
+
+/// The list of one engine, through the connection of a window or a
+/// temporary connection to a saved engine, which `connect` makes.
+async fn listing<C: Future<Output = EngineState>>(
+    source: Source,
+    drafts: Option<Drafts>,
+    connect: impl FnOnce(RemoteEngine) -> C,
+) -> Listing {
+    let router = match source {
+        Source::Window(router) => router.map_err(unusable)?,
+        Source::Saved(engine) => connect(engine).await.map_err(unusable)?,
+    };
+    read(drafts, |request| {
+        let router = Arc::clone(&router);
+        async move { router.request(request).await }
+    })
+    .await
+}
+
+/// A window or a saved engine with no connection lacks a credential, an
+/// address or remote connections: Settings > Engine has the fix.
+fn unusable(error: EngineError) -> Unlisted {
+    Unlisted {
+        message: error.message,
+        settings: true,
+    }
 }
 
 /// The recent workspaces and the terminals of an engine, or none for a local
 /// engine that does not run.
 type Listing = Result<Option<(Vec<RecentWorkspace>, Vec<SessionInfo>)>, Unlisted>;
+
+/// The section of the local engine for the shown Workspaces view, when no
+/// window uses that engine; none when a window uses it, as the list then has
+/// its section. Only the opening of the view, Retry and Start ask for it, so
+/// that a change of focus or a terminal opens no connection to the engine
+/// and it keeps its idle stop.
+#[tauri::command]
+pub async fn probe_local_workspaces(
+    window: Window,
+    views: State<'_, Workbenches>,
+) -> Result<Option<WorkspaceSection>, EngineError> {
+    if views.engines().iter().any(|(engine, _)| engine.is_none()) {
+        return Ok(None);
+    }
+    let answer = tokio::time::timeout(ANSWER_TIME, local_listing())
+        .await
+        .unwrap_or_else(|_| Err(browser_error("The engine does not answer.".into()).into()));
+    Ok(Some(section(
+        None,
+        false,
+        answer,
+        &views.owners(None),
+        window.label(),
+    )))
+}
+
+/// A client of the local engine that never starts it.
+fn local_client() -> Result<EngineClient, EngineError> {
+    Endpoint::of_user()
+        .map(EngineClient::of_user)
+        .map_err(browser_error)
+}
 
 /// The list of the local engine when no window uses it: none when it does
 /// not run. It reads the lock of the engine first, and then asks it through
@@ -221,8 +264,6 @@ async fn sections<F: Future<Output = Listing> + Send + 'static>(
         .into_iter()
         .map(|(id, router)| (id, Source::Window(router)))
         .collect();
-    // The local engine always has a section, first.
-    engines.entry(None).or_insert(Source::Local);
     for engine in saved {
         engines
             .entry(Some(engine.id.clone()))
@@ -241,25 +282,7 @@ async fn sections<F: Future<Output = Listing> + Send + 'static>(
                 .unwrap_or_else(
                     |_| Err(browser_error("The engine does not answer.".into()).into()),
                 );
-            let mut section = WorkspaceSection {
-                engine,
-                current,
-                stopped: false,
-                error: None,
-                settings: false,
-                workspaces: Vec::new(),
-            };
-            match answer {
-                Ok(Some((recent, sessions))) => {
-                    section.workspaces = rows(recent, &sessions, &owners, &asking);
-                }
-                Ok(None) => section.stopped = true,
-                Err(unlisted) => {
-                    section.error = Some(unlisted.message);
-                    section.settings = unlisted.settings;
-                }
-            }
-            (index, section)
+            (index, section(engine, current, answer, &owners, &asking))
         });
     }
     let mut sections: Vec<(usize, WorkspaceSection)> = Vec::new();
@@ -268,6 +291,35 @@ async fn sections<F: Future<Output = Listing> + Send + 'static>(
     }
     sections.sort_by_key(|(index, _)| *index);
     Ok(sections.into_iter().map(|(_, section)| section).collect())
+}
+
+/// The section of an engine from its answer.
+fn section(
+    engine: Option<String>,
+    current: bool,
+    answer: Listing,
+    owners: &HashMap<String, Owner>,
+    asking: &str,
+) -> WorkspaceSection {
+    let mut section = WorkspaceSection {
+        engine,
+        current,
+        stopped: false,
+        error: None,
+        settings: false,
+        workspaces: Vec::new(),
+    };
+    match answer {
+        Ok(Some((recent, sessions))) => {
+            section.workspaces = rows(recent, &sessions, owners, asking);
+        }
+        Ok(None) => section.stopped = true,
+        Err(unlisted) => {
+            section.error = Some(unlisted.message);
+            section.settings = unlisted.settings;
+        }
+    }
+    section
 }
 
 /// The remote engine checks the grant it gave us on ListRecentWorkspaces.
@@ -303,23 +355,26 @@ pub async fn forget_workspace(
     engine: Option<String>,
     key: String,
 ) -> Result<(), EngineError> {
-    let window = views.engines().into_iter().find(|(id, _)| id == &engine);
-    let temporary = window.is_none();
+    let via = forget_via(
+        views.engines(),
+        engine.as_deref(),
+        vvorkflow_server::access::configured(&views.settings),
+    )?;
+    let temporary = !matches!(via, Via::Window(_));
     let operation = async {
-        let router = match window {
-            Some((_, router)) => router?,
-            None => {
-                let id = engine
-                    .as_deref()
-                    .filter(|_| vvorkflow_server::access::configured(&views.settings))
-                    .ok_or_else(|| browser_error("No window uses this engine.".into()))?;
-                let saved = app.state::<Engines>().find(id)?;
-                saved_router(app, saved).await?
+        let asker = match via {
+            Via::Window(router) => Asker::Router(router?),
+            Via::Saved(id) => {
+                let saved = app.state::<Engines>().find(&id)?;
+                Asker::Router(saved_router(app, saved).await?)
             }
+            // A running local engine that no window uses: a client that
+            // never starts it.
+            Via::Local => Asker::Client(Arc::new(local_client()?)),
         };
         let ask = |request: Request| {
-            let router = Arc::clone(&router);
-            async move { router.request(request).await }
+            let asker = asker.clone();
+            async move { asker.request(request).await }
         };
         let forget = Request::ForgetWorkspace(ForgetWorkspace { key });
         match engine {
@@ -332,6 +387,47 @@ pub async fn forget_workspace(
         within_deadline(operation).await
     } else {
         operation.await
+    }
+}
+
+/// How Remove from recent reaches the engine of a workspace.
+enum Via {
+    Window(EngineState),
+    Saved(String),
+    Local,
+}
+
+/// The connection of a window to the engine `engine`, the local engine for
+/// none; else a saved remote engine while remote connections are on, or a
+/// client of the local engine that never starts it.
+fn forget_via(
+    windows: Vec<(Option<String>, EngineState)>,
+    engine: Option<&str>,
+    remote: bool,
+) -> Result<Via, EngineError> {
+    if let Some((_, router)) = windows.into_iter().find(|(id, _)| id.as_deref() == engine) {
+        return Ok(Via::Window(router));
+    }
+    match engine {
+        None => Ok(Via::Local),
+        Some(id) if remote => Ok(Via::Saved(id.to_owned())),
+        Some(_) => Err(browser_error("No window uses this engine.".into())),
+    }
+}
+
+/// A router of a window or a saved engine, or a client of the local engine.
+#[derive(Clone)]
+enum Asker {
+    Router(Arc<vvorkflow_server::EngineRouter>),
+    Client(Arc<EngineClient>),
+}
+
+impl Asker {
+    async fn request(&self, request: Request) -> Result<serde_json::Value, EngineError> {
+        match self {
+            Asker::Router(router) => router.request(request).await,
+            Asker::Client(client) => client.request(request).await,
+        }
     }
 }
 
@@ -460,11 +556,8 @@ mod tests {
         let sections = sections(&views, "main", saved.into(), |source, drafts| {
             let ready = ready.clone();
             async move {
-                let engine = match source {
-                    Source::Saved(engine) => engine,
-                    // No window uses the local engine, which does not run.
-                    Source::Local => return Ok(None),
-                    Source::Window(_) => panic!("No window is open"),
+                let Source::Saved(engine) = source else {
+                    panic!("No window is open");
                 };
                 assert!(drafts.is_some());
                 ready.wait().await;
@@ -499,9 +592,7 @@ mod tests {
         let facts: Vec<_> = sections
             .iter()
             .map(|s| {
-                // No window has the label that asks, as a window of the
-                // local engine has none: only the local section is current.
-                assert_eq!(s.current, s.engine.is_none());
+                assert!(!s.current);
                 (
                     s.engine.as_deref(),
                     s.stopped,
@@ -514,7 +605,6 @@ mod tests {
         assert_eq!(
             facts,
             [
-                (None, true, 0, None, false),
                 (
                     Some("denied"),
                     false,
@@ -540,10 +630,60 @@ mod tests {
                 ),
             ]
         );
-        let row = &sections[4].workspaces[0];
+        let row = &sections[3].workspaces[0];
         assert_eq!(row.key, "/runner");
         assert_eq!(row.terminals, 0);
         assert_eq!(row.window, None);
+    }
+
+    // A window that has no connection, as for a credential that the app
+    // could not read at start, or a saved engine with no credential, gets
+    // Engine settings, not Retry; the engine itself gets no request.
+    #[tokio::test]
+    async fn an_engine_with_no_connection_points_to_engine_settings() {
+        let failed = || browser_error("Cannot read the credential for Build box.".into());
+        let window = listing(Source::Window(Err(failed())), None, |_| async {
+            panic!("A window has its connection")
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(window.message, failed().message);
+        assert!(window.settings);
+        let engine = RemoteEngine {
+            id: "build".into(),
+            name: "Build box".into(),
+            address: "127.0.0.1:7878".into(),
+        };
+        let saved = listing(Source::Saved(engine), None, |_| async { Err(failed()) })
+            .await
+            .unwrap_err();
+        assert!(saved.settings);
+    }
+
+    // Remove from recent reaches a running local engine that no window uses
+    // through a client that never starts it, and a saved engine only while
+    // remote connections are on.
+    #[test]
+    fn remove_from_recent_reaches_the_engine_of_the_workspace() {
+        let window = || {
+            vec![(
+                Some("build".to_owned()),
+                Err(browser_error("closed".into())),
+            )]
+        };
+        assert!(matches!(
+            forget_via(Vec::new(), None, false),
+            Ok(Via::Local)
+        ));
+        assert!(matches!(forget_via(window(), None, true), Ok(Via::Local)));
+        assert!(matches!(
+            forget_via(window(), Some("build"), false),
+            Ok(Via::Window(_))
+        ));
+        assert!(
+            matches!(forget_via(window(), Some("lab"), true), Ok(Via::Saved(id)) if id == "lab")
+        );
+        assert!(forget_via(window(), Some("lab"), false).is_err());
     }
 
     /// The answers of a local engine: its recent workspaces and no terminals.
