@@ -305,6 +305,11 @@ jobs:
       - name: Install the Codex CLI
         run: npm install --global @openai/codex@0.179.0
 
+      # Bun, which Claude Code runs on, for the check of Alt+V and of a paste
+      # of an image in a terminal (apps/desktop/e2e-app/system-input.test.ts).
+      - name: Install Bun
+        run: npm install --global bun@1.5.0
+
       - name: Run the tests of the real app
         env:
           VVORKFLOW_APP: ${{ github.workspace }}\target\debug\vvorkflow-desktop.exe
