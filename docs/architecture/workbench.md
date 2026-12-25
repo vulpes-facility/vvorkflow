@@ -156,7 +156,8 @@ On Linux with no tray host, it checks that the app exits after its last window a
     The buttons are 24 by 24 pixels, and keep their names when the drawer of a window 320 pixels wide truncates the name of the engine.
 
 Status: done.\
-The list of the app core is in `apps/desktop/src-tauri/src/workspace_list.rs`, the switch, the new window, **Start**, **New workspace**, and **Open folder** of an engine in `apps/desktop/src-tauri/src/desktop.rs`, and the owners of the workspaces in `apps/desktop/src-tauri/src/workbenches.rs`.\
+The list of the app core is in `apps/desktop/src-tauri/src/workspace_list.rs`, the switch to a workspace, the new window, **Start**, **New workspace**, and **Open folder** of an engine in `apps/desktop/src-tauri/src/desktop.rs`, and the owners of the workspaces in `apps/desktop/src-tauri/src/workbenches.rs`.\
+Only a workspace or a folder of another engine moves a window there, from the Workspaces view, **Switch workspace…**, or **Open Recent**: Settings > Engine and the engine item of the status bar, which opens it, have no such action ([Connection manager](peers.md#connection-manager), rule 4).\
 The web UI part is in `apps/desktop/src/pages/workbench/api/engine-workspaces.ts`, `apps/desktop/src/pages/workbench/model/workspace-list.ts`, and `apps/desktop/src/pages/workbench/ui/workspaces/workspaces-view.tsx`.\
 `apps/desktop/e2e/workbench.spec.ts` checks the keys, the switch, the menu, **Start**, and **New workspace** and **Open folder** of an engine.
 

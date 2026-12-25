@@ -168,10 +168,14 @@ The update preserves the device identity, permissions and routes.
    So the app core MUST NOT hold the list of engines or the credentials in memory while it reads, writes or deletes a credential, and the list of the manager MUST NOT be read on the UI thread.\
    At start, the app core reads the credential of the first window on a thread of its own and opens that window after the read, so the thread that starts the app and runs its windows never waits for the store.\
    If a read fails, Settings shows **Retry access** for that connection.\
-   A retry for mail MUST keep the current workspace on its engine.
-4. The workbench shows one engine at a time.\
-   Pairing a device MUST keep the current workbench active.\
-   When the user confirms a switch, the app saves the workspace, checks the selected engine and reloads only that window.
+   A retry for an engine that this window does not use MUST keep the window on its engine.\
+   A retry for the engine of this window writes its backup, reads the credential, and connects the window to that engine again, which loads it again.
+4. The workbench shows one engine at a time, and the manager has no action that moves a window to another engine.\
+   A window moves to another engine only when it opens a workspace or a folder of that engine ([Workspaces view](workbench.md#workspaces-view), rules 3 and 10), and the first window of a later start opens on that engine ([Workspace](workspaces.md#workspace), rule 7).\
+   The engine in use shows **In use**.\
+   **Remove** of an engine and **Forget** of a device refuse while a window uses that engine, and tell the user to close those windows or open a workspace on another engine in them first.\
+   A removed or forgotten engine is no longer the engine of the first window of a later start, and neither is a remote engine when the user turns off remote connections.\
+   Pairing a device MUST keep the current workbench active.
 5. The app does not start, stop, or replace a remote engine.\
    When the protocol version of a remote engine differs, the app shows the error, and the user updates the engine on that machine.
 6. The manager reads the local engine version and outgoing mail connections from the private local access endpoint when it opens or the user requests a refresh.\
@@ -182,7 +186,7 @@ The update preserves the device identity, permissions and routes.
 
 Status: done (M6): the remote engine in `crates/vvorkflow-server/src/remote.rs`, the remote client in `crates/vvorkflow-server/src/client.rs`, the engines and their tokens in `apps/desktop/src-tauri/src/engines.rs`, and the connection manager, which the engine in the status bar opens, in `apps/desktop/src/pages/workbench/ui/engines/`.\
 CI checks the credential store of macOS, Windows, and Linux with gnome-keyring (`apps/desktop/src-tauri/src/engines.rs`), and a remote engine through a real SSH tunnel to the `sshd` of a Linux runner (`crates/vvorkflow-server/tests/ssh_tunnel.rs`).\
-The `app` and `app-windows` jobs of CI check the connection manager in the real app on Linux and Windows: they add a remote engine with its token, pick it, and open its project and a terminal in the same window.
+The `app` and `app-windows` jobs of CI check the connection manager in the real app on Linux and Windows: they add a remote engine with its token, open a folder of its projects root from the Workspaces view, which moves the window, and after a new start open its file and a terminal in the same window.
 
 ### Direct remote access (M31)
 

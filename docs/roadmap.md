@@ -9,6 +9,7 @@ Version 0.19 adds these changes to [version 0.18](https://github.com/vulpes-faci
 
 - Scrolling an [Android terminal](architecture/android.md#terminals-and-recovery) keeps the soft keyboard open or closed, as it was before the scroll.
 - The [Workspaces view](architecture/workbench.md#workspaces-view) always shows the local engine first, with **Start** when it does not run, and each engine that answers has **New workspace** and **Open folder**; **Open folder** of a window on a remote engine lists the folders of that engine, and the folders of the command line always open on the local engine.
+- Settings > Engine has no **Switch**: only a workspace or a folder of another engine moves a window there, and **Retry access** for the engine of the window connects it again ([Connection manager](architecture/peers.md#connection-manager), rule 4).
 
 ## Version 0.18
 
