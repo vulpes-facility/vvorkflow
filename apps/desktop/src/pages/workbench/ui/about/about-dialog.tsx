@@ -91,7 +91,7 @@ export function AboutDialog({
                 href={app.data.source}
                 target="_blank"
                 rel="noreferrer"
-                className="rounded-sm text-link underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+                className="inline-flex min-h-6 items-center rounded-sm text-link underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
                 onClick={(event) => {
                   if (!onOpenLink) return
                   event.preventDefault()
