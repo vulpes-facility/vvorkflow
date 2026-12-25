@@ -414,11 +414,12 @@ function cellAt(terminal: Terminal, clientX: number, clientY: number) {
 /**
  * On a touch screen, give the tapped web address to the opener or focus
  * the terminal for typing. Without an opener, leave touch handling to
- * xterm.js. Use its tap limits to exclude scrolling and long presses.
+ * xterm.js. Keep its long press delay, but use the touch slop of the device.
  */
 export function tapWebLinks(
   terminal: Terminal,
   element: HTMLElement,
+  slop: number,
   opener: () => ((url: string) => void) | undefined,
   signal: AbortSignal,
 ) {
@@ -432,8 +433,20 @@ export function tapWebLinks(
     type: K,
     listener: (event: HTMLElementEventMap[K]) => void,
   ) => element.addEventListener(type, listener, { capture: true, signal })
-  listen('pointerdown', (event) => {
+  const cancel = () => {
     tap = undefined
+  }
+  // A scroll can move the buffer and return to the same row before release.
+  const scroll = terminal.onScroll(cancel)
+  signal.addEventListener('abort', () => scroll.dispose(), { once: true })
+  // Cancel before the terminal starts a new tap. A second finger can land
+  // outside the terminal and lift after the first one.
+  element.ownerDocument.addEventListener('pointerdown', cancel, {
+    capture: true,
+    signal,
+  })
+  listen('pointercancel', cancel)
+  listen('pointerdown', (event) => {
     if (event.pointerType !== 'touch' || !event.isPrimary || !opener()) return
     const url = linkAt(event.clientX, event.clientY)
     // Suppress mouse events that could focus the terminal behind the link sheet.
@@ -446,18 +459,17 @@ export function tapWebLinks(
       url,
     }
   })
+  const moved = (event: PointerEvent) =>
+    tap && Math.hypot(event.clientX - tap.x, event.clientY - tap.y) >= slop
   listen('pointermove', (event) => {
-    if (
-      tap?.id === event.pointerId &&
-      (Math.abs(event.clientX - tap.x) >= 30 ||
-        Math.abs(event.clientY - tap.y) >= 30)
-    )
-      tap = undefined
+    if (tap?.id !== event.pointerId) return
+    if (moved(event) || event.getCoalescedEvents?.().some(moved)) cancel()
   })
-  listen('pointercancel', () => (tap = undefined))
   listen('pointerup', (event) => {
+    // A fast swipe can end without a pointermove.
+    if (moved(event)) cancel()
     const start = tap
-    tap = undefined
+    cancel()
     if (start?.id !== event.pointerId || event.timeStamp - start.time >= 700)
       return
     const open = opener()

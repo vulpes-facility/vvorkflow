@@ -676,8 +676,19 @@ test.describe('a terminal on a touch screen', () => {
       })
     for (const { x, y } of [word, link]) {
       await touch('pointerdown', x, y)
-      await touch('pointermove', x, y + 40)
-      await touch('pointerup', x, y + 40)
+      await touch('pointermove', x, y + 20)
+      await touch('pointerup', x, y + 20)
+      // A fling can deliver only the start and end points.
+      await touch('pointerdown', x, y)
+      await touch('pointerup', x, y + 80)
+      // A second finger can land outside the terminal during a pinch.
+      await touch('pointerdown', x, y)
+      await page.locator('body').dispatchEvent('pointerdown', {
+        pointerType: 'touch',
+        pointerId: 8,
+        isPrimary: false,
+      })
+      await touch('pointerup', x, y)
       await touch('pointerdown', x, y)
       await page.waitForTimeout(800)
       await touch('pointerup', x, y)

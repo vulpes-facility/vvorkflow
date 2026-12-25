@@ -1,10 +1,13 @@
 package io.github.vulpesfacility.vvorkflow
 
 import android.os.Bundle
+import android.view.ViewConfiguration
 import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 
 class MainActivity : TauriActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -14,6 +17,17 @@ class MainActivity : TauriActivity() {
 
     override fun onWebViewCreate(webView: WebView) {
         super.onWebViewCreate(webView)
+        // Pointer coordinates in the terminal are in CSS pixels. Give the
+        // app the device's touch slop in the same units before it starts.
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            val slop = ViewConfiguration.get(webView.context).scaledTouchSlop
+            WebViewCompat.addDocumentStartJavaScript(
+                webView,
+                "window.__VV_TOUCH_SLOP__ = $slop / window.devicePixelRatio;",
+                setOf("http://tauri.localhost", "https://tauri.localhost"),
+            )
+        }
+
         // Keep the command row above the IME on edge-to-edge displays.
         ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { view, insets ->
             val safe = insets.getInsets(

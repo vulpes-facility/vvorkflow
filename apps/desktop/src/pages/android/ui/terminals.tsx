@@ -25,6 +25,13 @@ import { Button, TerminalSurface, type TerminalInput } from '@/shared/ui'
 import type { Checkout } from '../api/workspace'
 import { Failure, IconAction, Note, Row, TopBar } from './controls'
 
+declare global {
+  interface Window {
+    /** Touch slop in CSS pixels, from MainActivity on WebViews with document start scripts. */
+    __VV_TOUCH_SLOP__?: number
+  }
+}
+
 export function Terminals({
   workspace,
   trees,
@@ -249,7 +256,7 @@ export function Shell({
           onTitleChange={setTitle}
           onInput={setInput}
           onOpenLink={confirmLink}
-          tapLinks
+          tapSlop={window.__VV_TOUCH_SLOP__ ?? 8}
         />
       </div>
       <div
