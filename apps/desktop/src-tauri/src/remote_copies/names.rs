@@ -52,7 +52,7 @@ pub(crate) fn copy_name(name: &str) -> Result<String, &'static str> {
     if clean.is_empty() {
         clean.push_str("file");
     }
-    if clean.starts_with('.') || vvorkflow_engine::paths::is_windows_device_name(&clean) {
+    if clean.starts_with('.') || vvorkflow_protocol::windows_names::is_device_name(&clean) {
         clean.insert(0, '_');
     }
     Ok(match extension {

@@ -243,36 +243,7 @@ fn plain_name(name: &str) -> bool {
     if name.is_empty() || name.ends_with(['.', ' ']) || name.chars().any(refused) {
         return false;
     }
-    !device_stem(stem(name).trim_end_matches(' '))
-}
-
-/// Whether a file, project or copy has the name of a Windows device.
-/// For these names we also refuse other whitespace before an extension.
-/// The conversion of a verbatim path above checks only ASCII spaces.
-pub fn is_windows_device_name(name: &str) -> bool {
-    device_stem(stem(name).trim_end())
-}
-
-/// A device keeps its meaning with one or more extensions: `NUL.tar.gz`
-/// is `NUL`.
-fn stem(name: &str) -> &str {
-    name.split('.').next().unwrap_or(name)
-}
-
-fn device_stem(stem: &str) -> bool {
-    let upper = stem.to_uppercase();
-    let mut chars = upper.chars();
-    let head: String = chars.by_ref().take(3).collect();
-    let numbered = matches!(head.as_str(), "COM" | "LPT")
-        && matches!(
-            (chars.next(), chars.next()),
-            (Some('0'..='9' | '¹' | '²' | '³'), None)
-        );
-    numbered
-        || matches!(
-            upper.as_str(),
-            "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-        )
+    !vvorkflow_protocol::windows_names::is_device_in_plain_path(name)
 }
 
 impl Serialize for RealPath {

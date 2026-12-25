@@ -10,9 +10,9 @@ use std::path::{Component, Path, PathBuf};
 use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, File, OpenOptions};
 use sha2::{Digest, Sha256};
-use vvorkflow_protocol::{EngineError, ErrorCode};
+use vvorkflow_protocol::{EngineError, ErrorCode, windows_names};
 
-use crate::{error, io_error, paths};
+use crate::{error, io_error};
 
 /// The largest text that the engine reads or writes: 4 MiB.
 pub const TEXT_LIMIT: usize = 4 * 1024 * 1024;
@@ -33,7 +33,7 @@ pub(crate) fn file_path(relative: &str) -> Result<&Path, EngineError> {
     }
     if cfg!(windows) {
         for name in relative.split(['/', '\\']) {
-            if name.contains(':') || paths::is_windows_device_name(name) {
+            if name.contains(':') || windows_names::is_device_name(name) {
                 return Err(error(
                     ErrorCode::InvalidArgument,
                     format!("{name} is not a name that the engine takes on Windows."),

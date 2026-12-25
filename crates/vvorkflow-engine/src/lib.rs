@@ -1980,7 +1980,7 @@ fn project_name(name: &str) -> Result<&str, EngineError> {
     if name.chars().any(char::is_control) {
         return refused("A project name cannot contain a control character.");
     }
-    if paths::is_windows_device_name(name) {
+    if vvorkflow_protocol::windows_names::is_device_name(name) {
         return Err(error(
             ErrorCode::InvalidArgument,
             format!("{name} is the name of a device on Windows."),
