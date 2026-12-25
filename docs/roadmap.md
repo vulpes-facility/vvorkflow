@@ -3,6 +3,12 @@
 See the [architecture](architecture.md) for the design and [core values](core-values.md) for owner decisions.\
 A feature stays in testing until the checks for its target platforms finish.
 
+## Version 0.19
+
+Version 0.19 adds these changes to [version 0.18](https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.18.0):
+
+- A pinch of two fingers or **Text size** zooms the Android terminal, and the device keeps its font size ([Terminals and recovery](architecture/android.md#terminals-and-recovery)).
+
 ## Version 0.18
 
 Version 0.18 adds these changes to [version 0.17](https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.17.0):
@@ -196,12 +202,6 @@ The live check between two computers is still open ([M35](#m35-peer-connections)
   An older engine shows only its release, and with no engine, About shows **Not connected**.\
   **Settings > Engine** and `vvorkflow-server --version` show the label of the engine.
 - The label MUST NOT change the version files, the protocol checks, the handover or the updates.
-
-## Version 0.19
-
-Version 0.19 adds these changes to [version 0.18](https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.18.0):
-
-- A pinch of two fingers or **Text size** zooms the Android terminal, and the device keeps its font size ([Terminals and recovery](architecture/android.md#terminals-and-recovery)).
 
 ## Existing milestones
 
