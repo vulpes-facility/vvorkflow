@@ -244,7 +244,7 @@ function copyImage() {
 test(
   'Alt+V and Ctrl+V with an image on the clipboard reach a program in a terminal as in Windows Terminal, and the program reads the image',
   { skip: !runs, timeout: 300_000 },
-  async () => {
+  async (t) => {
     // Claude Code pastes an image of the clipboard with Alt+V on Windows, or
     // learns of a paste from the empty bracketed paste of Ctrl+V, and then
     // reads the image itself (docs/architecture/terminals.md, "Paste
@@ -345,6 +345,8 @@ test(
       await session.close()
     }
     const report = JSON.stringify(seen)
+    // The log of the job keeps what each reader got, also when it passes.
+    t.diagnostic(report)
     // A reader of records gets the record of Windows Terminal for Alt+V:
     // the key V with its character and Alt.
     const records = seen.records as number[][]
