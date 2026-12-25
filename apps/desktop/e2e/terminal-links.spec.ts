@@ -7,13 +7,14 @@ declare global {
     externalEntries?: string[][]
     terminalInput?: string[]
     terminalOutput?: (data: string, passive?: boolean) => Promise<void>
+    looseCalls?: string[]
   }
 }
 
 // The files and the web addresses that a program names in a terminal: a
 // click with the modifier of the system opens a file at its line, shows a
-// folder in the Explorer, tells why a file outside the open folders does not
-// open, and opens a web address outside the app
+// folder in the Explorer, opens a file outside the open folders in a tab
+// after a question, and opens a web address outside the app
 // (docs/architecture/terminals.md, "Links").
 const story = (platform: 'macos' | 'linux' | 'windows') =>
   `/iframe.html?id=screens-workbench--terminal-links&viewMode=story&globals=a11y.manual:!true&args=platform:${platform}`
@@ -177,7 +178,7 @@ for (const [platform, modifier] of [
     expect((await items())[0]).toBe('Copy')
   })
 
-  test(`on ${platform}, a file outside the open folders tells why it does not open, and a missing file is no link`, async ({
+  test(`on ${platform}, a file outside the open folders opens in a tab after its question, and a missing file is no link`, async ({
     page,
   }) => {
     await openTerminal(page, platform)
@@ -190,36 +191,82 @@ for (const [platform, modifier] of [
 
     const hosts = line(page, 'hosts')
     const point = { force: true, position: { x: 12, y: 6 } }
-    const file = windows ? 'C:/Windows/win.ini' : '/etc/hosts'
-    for (const tracking of [false, true]) {
-      if (tracking) {
-        await hover(page, 'pnpm test')
-        await page.evaluate(() =>
-          window.terminalOutput!('\x1b[?1000h\x1b[?1006h'),
-        )
-      }
-      await hover(page, 'hosts')
-      await expect(pointer(page)).toHaveCount(1)
-      await hosts.click({ ...point, modifiers: [modifier] })
-      const gesture = tracking ? 'Shift+right-click' : 'Right-click'
-      await expect(page.getByRole('contentinfo')).toContainText(
-        `${file} is not in an open folder of the workspace. ${gesture} the link to open it in another app.`,
-      )
-      if (tracking) {
-        await hosts.click({ ...point, button: 'right' })
-        await expect(page.getByRole('menu')).toBeHidden()
-      }
-      await hosts.click({
-        ...point,
-        button: 'right',
-        modifiers: tracking ? ['Shift'] : [],
-      })
-      await expect(
-        page.getByRole('menuitem', { name: 'Open in default app' }),
-      ).toBeVisible()
-      await page.keyboard.press('Escape')
-      await expect(page.getByRole('menu')).toBeHidden()
-    }
+    // The engine gives the path of Windows in its verbatim form, and the
+    // question shows its plain form.
+    const file = windows ? 'C:\\Windows\\win.ini' : '/etc/hosts'
+    const token = windows ? 'win' : 'hosts'
+    const question = page.getByRole('dialog', {
+      name: 'Open a file outside the workspace?',
+    })
+    const tab = page.getByRole('tab', {
+      name: windows ? /^win\.ini/ : /^hosts/,
+    })
+    const calls = () => page.evaluate(() => window.looseCalls)
+    await hover(page, 'hosts')
+    await expect(pointer(page)).toHaveCount(1)
+    await hosts.click({ ...point, modifiers: [modifier] })
+    await expect(question).toBeVisible()
+    await expect(question).toContainText(file)
+    // Cancel has the focus first, so Enter opens nothing.
+    await expect(question.getByRole('button', { name: 'Cancel' })).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(question).toBeHidden()
+    await expect(page.locator('.xterm-helper-textarea:visible')).toBeFocused()
+    await expect(tab).toHaveCount(0)
+    expect(await calls()).toBeUndefined()
+
+    // The dialog covered the screen, and xterm.js looks for a link again only
+    // when the pointer reaches another cell of the screen, as a user moves
+    // it: a move out of the screen and back to the same cell is not enough.
+    await hover(page, 'scratch.md')
+    await hover(page, 'hosts')
+    await expect(pointer(page)).toHaveCount(1)
+    await hosts.click({ ...point, modifiers: [modifier] })
+    await question.getByRole('button', { name: 'Open' }).click()
+    await expect(tab).toBeVisible()
+    const editor = page.locator('.cm-content:visible')
+    await expect(editor).toContainText(windows ? '16-bit' : 'localhost')
+    expect(await calls()).toEqual([`open ${token}`])
+
+    // The tab of an open file shows with no question.
+    await page.getByRole('tab', { name: windows ? /^pwsh/ : /^zsh/ }).click()
+    await hover(page, 'scratch.md')
+    await hover(page, 'hosts')
+    await hosts.click({ ...point, modifiers: [modifier] })
+    await expect(tab).toHaveAttribute('aria-selected', 'true')
+    await expect(question).toBeHidden()
+    await expect(tab).toHaveCount(1)
+
+    // A save writes through the token, and the close of the tab ends it.
+    await editor.click()
+    await page.keyboard.press('End')
+    await page.keyboard.type(' # edited')
+    await expect(tab).toHaveAccessibleDescription('Unsaved changes')
+    await page.keyboard.press(`${modifier}+s`)
+    await expect(tab).toHaveAccessibleDescription('')
+    expect(await calls()).toEqual([`open ${token}`, `write ${token}`])
+    await page.keyboard.press(`${modifier}+w`)
+    await expect(tab).toHaveCount(0)
+    await expect
+      .poll(calls)
+      .toEqual([`open ${token}`, `write ${token}`, `close ${token}`])
+
+    // While the program requests mouse reports, Shift+right-click opens the
+    // menu, whose first item opens the file in a tab.
+    await page.getByRole('tab', { name: windows ? /^pwsh/ : /^zsh/ }).click()
+    await hover(page, 'pnpm test')
+    await page.evaluate(() => window.terminalOutput!('\x1b[?1000h\x1b[?1006h'))
+    await hover(page, 'hosts')
+    await expect(pointer(page)).toHaveCount(1)
+    await hosts.click({ ...point, button: 'right' })
+    await expect(page.getByRole('menu')).toBeHidden()
+    await hosts.click({ ...point, button: 'right', modifiers: ['Shift'] })
+    const first = page.getByRole('menu').getByRole('menuitem').first()
+    await expect(first).toHaveText('Open in tab')
+    await first.click()
+    await expect(question).toBeVisible()
+    await question.getByRole('button', { name: 'Cancel' }).click()
+    await expect(question).toBeHidden()
   })
 
   test(`on ${platform}, refused web addresses and hyperlinks have no pointer and do not open`, async ({

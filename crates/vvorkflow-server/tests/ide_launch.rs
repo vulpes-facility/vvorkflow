@@ -10,8 +10,8 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use vvorkflow_engine::Engine;
 use vvorkflow_protocol::{
-    AgentLaunchPolicy, AgentLaunchProfile, LaunchProfiles, OpenFolder, OpenWorkspace, ReadMail,
-    Request, ShellLaunchProfile,
+    AgentLaunchPolicy, AgentLaunchProfile, LaunchProfiles, MailHistoryKind, MailHistoryTarget,
+    OpenFolder, OpenWorkspace, ReadMail, ReadMailHistory, Request, ShellLaunchProfile,
 };
 use vvorkflow_server::{Endpoint, EngineClient, Limits, serve_configured};
 
@@ -157,6 +157,15 @@ async fn a_launched_agent_registers_wakes_by_pager_and_frees_its_place() {
 
     let endpoint = Endpoint::in_folder(root.join("vvorkflow"));
     let engine = Arc::new(Engine::new(&root).unwrap());
+    // This process embeds the engine. Give it the actual private CLI
+    // instead of this test executable.
+    let bin = root.join("private cli");
+    std::fs::create_dir(&bin).unwrap();
+    let cli_path = bin.join(if cfg!(windows) { "vv.exe" } else { "vv" });
+    if std::fs::hard_link(CLI, &cli_path).is_err() {
+        std::fs::copy(CLI, &cli_path).unwrap();
+    }
+    engine.sessions().set_cli_dir(&bin);
     let server = {
         let (endpoint, engine) = (endpoint.clone(), Arc::clone(&engine));
         tokio::spawn(async move {
@@ -242,10 +251,12 @@ async fn a_launched_agent_registers_wakes_by_pager_and_frees_its_place() {
     } else {
         "'sonnet[1m]'"
     };
+    let prompt = "Review the first file";
+    std::fs::write(root.join("prompt.txt"), prompt).unwrap();
     lines.push(cli(
         &root,
-        &format!("ide launch claude --model {model} --effort high"),
-        None,
+        &format!("ide launch claude --model {model} --effort high --prompt -"),
+        Some("prompt.txt"),
         "launch-1.json",
     ));
     let parent_script = script(&root, "parent", &lines);
@@ -281,6 +292,11 @@ async fn a_launched_agent_registers_wakes_by_pager_and_frees_its_place() {
     // The session names the program of the agent that launched it, for the
     // notice of the workbench.
     let origin = engine.sessions().get(&child_session).unwrap();
+    assert_eq!(origin.info().title, "claude");
+    assert_eq!(
+        origin.launched().and_then(|l| l.prompt_bytes),
+        Some(prompt.len())
+    );
     assert_eq!(
         origin.launched().and_then(|launch| launch.parent_program),
         Some(vvorkflow_protocol::MailAgent::Claude)
@@ -315,15 +331,34 @@ async fn a_launched_agent_registers_wakes_by_pager_and_frees_its_place() {
     })
     .await;
     let (parent_id, child_id) = parent_id;
+    let history = client
+        .request(Request::ReadMailHistory(ReadMailHistory {
+            target: Some(MailHistoryTarget {
+                kind: MailHistoryKind::Agent,
+                id: parent_id.clone(),
+            }),
+            ..Default::default()
+        }))
+        .await
+        .unwrap();
+    let record = history["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["launch"]["session"] == child_session)
+        .unwrap();
+    assert_eq!(record["launch"]["profile"], "claude");
+    assert_eq!(record["launch"]["prompt"], prompt);
     let env = text(&root.join("child-env.txt")).unwrap();
     assert!(
         env.contains(&format!("VVORKFLOW_SESSION={child_session}")),
         "{env}"
     );
     assert!(!env.contains("KITTY_WINDOW_ID=") && !env.contains("CLAUDE_CODE_EFFORT_LEVEL="));
+    assert!(!env.contains("VVORKFLOW_LAUNCH") && !env.contains(prompt));
     let args = text(&root.join("child-args.txt")).unwrap();
     assert!(
-        args.contains("sonnet[1m]") && args.contains("high"),
+        args.contains("sonnet[1m]") && args.contains("high") && args.contains(prompt),
         "{args}"
     );
 
@@ -332,6 +367,20 @@ async fn a_launched_agent_registers_wakes_by_pager_and_frees_its_place() {
         let end = if cfg!(windows) { "\r" } else { "\n" };
         shell.write(format!("{line}{end}").as_bytes()).unwrap();
     };
+    write(cli(&root, "ide terminals", None, "terminals.json"));
+    let list = until(&root, "the list of terminals", || {
+        json_file(&root.join("terminals.json"))
+    })
+    .await;
+    assert!(!list.to_string().contains(prompt));
+    let launched = list["terminals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["id"] == child_session)
+        .unwrap();
+    assert_eq!(launched["profile"], "claude");
+    assert_eq!(launched["promptBytes"], prompt.len());
     write(cli(&root, "ide launch shell", None, "launch-2.json"));
     let refused = until(&root, "the refused launch", || {
         text(&root.join("launch-2.json.err"))
@@ -363,6 +412,196 @@ async fn a_launched_agent_registers_wakes_by_pager_and_frees_its_place() {
     assert_eq!(again["launched"], true, "{again}");
     assert!(!parent_id.is_empty());
 
+    let open = again["session"].as_str().unwrap();
+    engine.sessions().get(open).unwrap().kill();
+    until(&root, "the end of the shell", || {
+        (engine.sessions().count_launched() == 0).then_some(())
+    })
+    .await;
+    check_arguments(&root, &engine, &client, write).await;
     engine.sessions().end_all();
     server.abort();
+}
+
+/// Build a native receiver for the platform's real argument parser. Run
+/// each agent form through the actual CLI, policy, chosen shell and helper.
+async fn check_arguments(
+    root: &Path,
+    engine: &Engine,
+    client: &EngineClient,
+    write: impl Fn(String),
+) {
+    use vvorkflow_engine::session::{Delivery, Exit};
+
+    // A terminal of the system starts its shell with normal Ctrl+C. Clear
+    // the ignore flag that this process can inherit from its starter, so
+    // that the shell, the helper and the agent each get the event.
+    #[cfg(windows)]
+    // SAFETY: with no handler, the call only changes the flag of this process.
+    unsafe {
+        windows_sys::Win32::System::Console::SetConsoleCtrlHandler(None, 0);
+    }
+    let bin = root.join("agent tools");
+    std::fs::create_dir(&bin).unwrap();
+    let native = bin.join(if cfg!(windows) { "argv.exe" } else { "argv" });
+    let built = std::process::Command::new("rustc")
+        .args(["--edition=2024", "tests/support/launch_argv.rs", "-o"])
+        .arg(&native)
+        .status()
+        .unwrap();
+    assert!(built.success());
+    let allowed = AgentLaunchProfile {
+        enabled: true,
+        ..Default::default()
+    };
+    let saved = client
+        .request(Request::SetLaunchPolicy(AgentLaunchPolicy {
+            enabled: true,
+            max_concurrent: 1,
+            profiles: LaunchProfiles {
+                claude: allowed.clone(),
+                codex: allowed.clone(),
+                agy: allowed,
+                ..Default::default()
+            },
+        }))
+        .await
+        .unwrap();
+    assert_eq!(saved["problems"], json!([]), "{saved}");
+    let profiles = engine.list_profiles(vvorkflow_protocol::ListProfiles {});
+    let shells: Vec<_> = profiles
+        .iter()
+        .filter(|p| {
+            #[cfg(unix)]
+            {
+                p.default
+            }
+            #[cfg(windows)]
+            {
+                matches!(p.name.as_str(), "cmd" | "Windows PowerShell" | "PowerShell")
+            }
+        })
+        .collect();
+    assert!(!shells.is_empty(), "{profiles:?}");
+    #[cfg(windows)]
+    if std::env::var_os("CI").is_some() {
+        assert_eq!(shells.len(), 3, "{profiles:?}");
+    }
+
+    // The command line sees none of these characters. Include a literal
+    // environment reference, a backslash before a quote and a final one.
+    let one_line = "--help\t' 한글 %PATH% !TEMP! & | < > ^ ( ) \\\"a b\" $HOME `x` \\";
+    let lines = format!("first line\n{one_line}");
+    let mut cases = Vec::new();
+    for shell in &shells {
+        for agent in ["claude", "codex", "agy"] {
+            cases.push((&shell.name, agent, native.clone(), lines.as_str()));
+        }
+    }
+    #[cfg(windows)]
+    {
+        // A typical installed shim forwards its words to a native program.
+        let shim = script(&bin, "codex", &[r#""%~dp0argv.exe" %*"#.into()]);
+        for shell in &shells {
+            cases.push((&shell.name, "codex", shim.clone(), one_line));
+        }
+        // A path without an extension starts the shim, as in a shell.
+        cases.push((&shells[0].name, "codex", bin.join("codex"), one_line));
+    }
+
+    for (n, (shell, agent, path, prompt)) in cases.into_iter().enumerate() {
+        // The real admission rule waits at least three seconds between launches.
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let settings = json!({"agentCommands": {
+            format!("local:{agent}"): {"program": path, "args": "--verbose"}
+        }});
+        std::fs::write(root.join("config/settings.json"), settings.to_string()).unwrap();
+        std::fs::write(root.join("prompt.txt"), prompt).unwrap();
+        let out = format!("args-{n}.json");
+        let launch = format!(r#"ide launch {agent} --profile "{shell}" --prompt -"#);
+        write(cli(root, &launch, Some("prompt.txt"), &out));
+        let response = until(root, &launch, || json_file(&root.join(&out))).await;
+        let id = response["session"].as_str().unwrap();
+        let session = engine.sessions().get(id).unwrap();
+        assert!(session.watch_end(u64::MAX, Arc::new(|| {})), "{launch}");
+        let result = bin.join("argv.bin");
+        let bytes = until(root, &launch, || std::fs::read(&result).ok()).await;
+        let flag = if agent == "agy" {
+            "--prompt-interactive"
+        } else {
+            "--"
+        };
+        assert_eq!(
+            String::from_utf8(bytes).unwrap(),
+            ["--verbose", flag, prompt].join("\0"),
+            "{launch}"
+        );
+        // A Ctrl+C reaches the agent, which handles it. The helper and the
+        // shell keep the terminal until the agent exits, with its status.
+        // A batch file is left out: after a Ctrl+C, cmd.exe asks whether to
+        // end the batch job when its program exits, as in any terminal.
+        let mut screen = Vec::new();
+        let mut ended = None;
+        let collect = |items: Vec<Delivery>, screen: &mut Vec<u8>, ended: &mut Option<Exit>| {
+            for item in items {
+                match item {
+                    Delivery::Output { bytes, .. } => screen.extend(bytes),
+                    Delivery::Ended(exit) => *ended = Some(exit),
+                    _ => {}
+                }
+            }
+        };
+        #[cfg(windows)]
+        if path == native {
+            let mark = bin.join("argv.ctrlc");
+            session.write(b"\x03").unwrap();
+            until(root, &format!("Ctrl+C in {launch}"), || {
+                mark.exists().then_some(())
+            })
+            .await;
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            collect(session.take(u64::MAX), &mut screen, &mut ended);
+            assert!(
+                ended.is_none(),
+                "{launch} ended after Ctrl+C: {ended:?}\n{}",
+                String::from_utf8_lossy(&screen)
+            );
+            std::fs::remove_file(mark).unwrap();
+        }
+        std::fs::remove_file(result).unwrap();
+        for _ in 0..100 {
+            collect(session.take(u64::MAX), &mut screen, &mut ended);
+            if ended.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let exit = ended.unwrap_or_else(|| {
+            panic!(
+                "{launch} did not end:\n{}",
+                String::from_utf8_lossy(&screen)
+            )
+        });
+        assert_eq!(exit.code, Some(23), "{launch}");
+        eprintln!("Checked {agent} argv and exit through {shell} ({path:?})");
+    }
+
+    // A prompt whose escaped line is longer than cmd.exe runs starts no
+    // terminal, and the refusal does not show the prompt.
+    #[cfg(windows)]
+    {
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let shim = bin.join("codex.cmd");
+        let settings = json!({"agentCommands": {"local:codex": {"program": shim}}});
+        std::fs::write(root.join("config/settings.json"), settings.to_string()).unwrap();
+        std::fs::write(root.join("prompt.txt"), "%".repeat(1100)).unwrap();
+        let launch = "ide launch codex --prompt -";
+        write(cli(root, launch, Some("prompt.txt"), "long.json"));
+        let refused = until(root, launch, || text(&root.join("long.json.err"))).await;
+        assert!(
+            refused.contains("codex.cmd is a Windows batch file") && !refused.contains("%%"),
+            "{refused}"
+        );
+        assert_eq!(engine.sessions().count_launched(), 0);
+    }
 }

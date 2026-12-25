@@ -237,7 +237,8 @@ It has no rule for one program, such as Claude Code or Codex.
     A path on a share of another computer, such as `\\server\share\notes.md`, is not a link either, because a lookup of a share can make the engine wait.\
     A path in a web link is a part of the web link, such as `src/app.ts` in `https://example.com/?p=src/app.ts`.
 11. A click on a file link of an open worktree opens the file in an editor tab, at its line and column, and a click on a folder shows it in the Explorer, selected and with the focus.\
-    A click on a file outside the open worktrees tells in the status bar that it is not in an open folder of the workspace.\
+    In a window of the local engine, a click on a file outside the open worktrees asks first, and then opens that one file in a tab, at its line and column ([Files outside the worktrees](files.md#files-outside-the-worktrees)).\
+    A PDF or an Office document outside them, and each file outside them in a window of a remote engine, does not open in a tab: the click tells in the status bar that it is not in an open folder of the workspace ([Shared workspaces](peers.md#shared-workspaces), rule 5).\
     When the menu can open the file in another app (rule 16), the notice MUST say **Shift+right-click** if the program requests mouse reports when the notice appears, or **Right-click** otherwise.\
     A click on a `file:` hyperlink that the workbench cannot open tells the reason in the status bar: a file that is not there, or a relative path without a known folder.
 12. Links do not change the mouse reports that a program asks for.\
@@ -271,12 +272,13 @@ It has no rule for one program, such as Claude Code or Codex.
     The connection keeps each token of a `loose` answer, under the admission of the connection.\
     A token ends after 10 minutes, after a contraction of what the engine shares, when the connection ends, which a change of the grants of the device also does, and when the file changes, by its revision; a token that no longer holds goes at its next use.\
     A connection keeps at most 64 tokens, and a new one ends the oldest.\
-    The terminal also asks for an absolute path outside the open worktrees, and a `loose` answer is a link (rule 10), whose menu opens the file in another app (rule 16).\
+    The terminal also asks for an absolute path outside the open worktrees, and a `loose` answer is a link (rule 10), which opens in a tab of a window of the local engine (rule 11), and whose menu opens the file in another app (rule 16).\
     The answer is one of these:
     - `worktree`: an entry of a worktree of the request that the rules of an entry allow, also the worktree itself, with the worktree as the client opened it and the path in it; the link then opens as rule 11 says;
     - `loose`: a regular file outside the worktrees of the request, by an opaque token and the name of the file; the token reaches that one file, never its folder, its other files, git, a search or a watch;
     - `none`: one answer for a path that does not exist, that the client does not reach, that has a `.git` name, that is in the private folder, or that is not a file or a folder.
 16. The menu of a link to a file has **Open in default app**, **Open with…** where the system has its chooser, and the action of the file manager of the system: **Reveal in Finder**, **Show in File Explorer** or **Show in File Manager**.\
+    In a window of the local engine, the menu of a file outside the open worktrees that a click opens in a tab (rule 11) starts with **Open in tab**, which asks as the click does.\
     The menu of a link to a folder has only the action of the file manager, because the default app of a folder is the file manager.\
     They are the actions of the Explorer menu, through the same command of the app core ([External apps and file managers](files.md#external-apps-and-file-managers)), and they open each type of file, as the system does.\
     A file outside the open worktrees opens by the token of its `loose` answer.\
@@ -371,6 +373,10 @@ It has no rule for one program, such as Claude Code or Codex.
    If a later version does not have one of them, the terminal takes the Kitty keyboard protocol only and sends no records, the app writes one warning to the log, and `apps/desktop/tests/terminal-keyboard.test.ts` fails for the installed xterm.js package.
 7. `apps/desktop/e2e/terminal-keyboard-modes.spec.ts` checks the records and the Kitty keys of Enter, Shift+Enter, Ctrl+Enter, and Alt+Enter in Chromium, with one layout for each class: English (US), German (AltGr text), French (AZERTY), and Korean (2-set) with a composition.\
    The `app-windows` job of CI runs a reader of key records and a Kitty program in the real app.
+8. Ctrl+C in a terminal on Windows does what it does in Windows Terminal.\
+   A program that reads its input in raw mode, such as Claude Code or Codex, reads Ctrl+C as a key.\
+   For a program that does not, such as `ping -t`, ConPTY sends the Ctrl+C event to the processes of the terminal, which the engine lets them take ([Child processes](engine.md#child-processes), rule 3).\
+   The `crates (windows-2025)` job of CI starts the engine as the app starts it and checks that a program in a terminal gets the event (`crates/vvorkflow-server/tests/client.rs`).
 
 ### Zoom
 

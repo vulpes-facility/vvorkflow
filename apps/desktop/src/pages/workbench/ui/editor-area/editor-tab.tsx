@@ -78,10 +78,22 @@ export interface EditorTabParams {
   url?: string
   /** The terminal session of a terminal panel. */
   sessionId?: string
-  /** The worktree of a project file. A local user instruction has none. */
+  /**
+   * The worktree of a project file. A local user instruction and a file
+   * outside the worktrees have none.
+   */
   worktree?: string
-  /** The relative project path or a label from the user instruction inventory. */
+  /**
+   * The relative project path, a label from the user instruction inventory,
+   * or the full path of a file outside the worktrees.
+   */
   path?: string
+  /**
+   * The token of a file outside the worktrees, which the tab keeps
+   * (`docs/architecture/files.md`, "Files outside the worktrees"). The
+   * workspace does not keep such a tab.
+   */
+  loose?: string
   comparison?: string
   language?: string
   viewer?: ViewerSnapshot

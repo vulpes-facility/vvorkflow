@@ -350,13 +350,14 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
     A closed tab keeps its place in the file, its scroll, its language, its viewer and its pin; it does not keep unsaved text, which the user saved or dropped at the close, and a preview tab comes back as a normal tab.\
     A browser tab comes back with its address in a new page.\
     A tab of a worktree that the window no longer shows does not come back, and a tab that is open shows.\
+    A tab of a [file outside the worktrees](files.md#files-outside-the-worktrees) does not come back either.\
     A rename in the Explorer gives the closed tabs of the file their new path, and a switch to another workspace starts a new list.\
     Only a close by the user adds a tab: a replace of a preview tab, a rename, a removed project and a workspace switch do not.
 16. The menu of a tab of a file, a diff, a preview or a review has **Copy path**, **Copy relative path**, **Reveal in Explorer** and the action of the file manager of the system (**Reveal in Finder**, **Show in File Explorer** or **Show in File Manager**), and the command palette has them for the active tab.\
     **Copy path** copies the path of the file as the tooltip shows it, and **Copy relative path** its path in its worktree.\
     **Reveal in Explorer** shows the Explorer, opens each folder above the file, and gives its row the focus.\
     The file manager shows only a file of a local engine.\
-    A user instruction, which has no worktree, has only **Copy path**, because the engine resolves an entry only in an open worktree.\
+    A user instruction and a [file outside the worktrees](files.md#files-outside-the-worktrees), which have no worktree, have only **Copy path**, because the engine resolves an entry only in an open worktree.\
     A copy that the clipboard refuses shows its error in the status bar.
 17. **Split editor right** (`mod+Shift+D`), **Split editor down**, **Split editor left** and **Split editor up**, in the View menu, the command palette and Hotkeys, and **Split right** in the menu of a tab, open the file, the diff, the preview or the review of the tab in a new pane, in a new group on that side of its group, also for the only tab of a group.\
     The new pane starts at the cursor, the scroll and the word wrap of the tab, is not pinned and no preview tab, and gets the keyboard focus.\
@@ -686,18 +687,27 @@ A peer engine and a remote client never reach them.
 
 1. The caller MUST be one verified terminal: the terminal that its registration captured, which the processes of the command also name.
 2. A command reaches only the workspace of the caller and its open worktrees: the open folders that are its projects or in them, and the open worktrees of the repository of an open project.
-3. `vv ide terminals` lists the terminals of the workspace, also those of an earlier engine during a handover, with `launchedBy`, `profile`, `model`, `effort` and `depth`.
+3. `vv ide terminals` lists the terminals of the workspace, also those of an earlier engine during a handover, with `launchedBy`, `profile`, `model`, `effort`, `promptBytes` and `depth`.\
+   A first prompt contributes only its size in UTF-8 bytes.
 4. `vv ide agents` lists the agents of the workspace, and the profiles, models, efforts and defaults that the launch policy allows the caller.
 5. `vv ide open <path> [--line N] [--col N] [--diff]` reads the path forms of terminal links ([Links](terminals.md)): absolute and relative paths, file URLs, and a line and a column after the path.\
    It refuses a path outside the open worktrees, Git data, the private folder `.vvorkflow`, a link out of a worktree, a folder, a file that is not UTF-8 text, and `--diff` outside Git.\
    It sends `ide.open` to the workbenches that watch the workspace, which open the file or its diff in a background tab (rule 9), and returns `opened`, `worktree`, `path`, `diff`, `line`, `column` and `reason`.
-6. `vv ide launch <claude|codex|agy|shell> [--worktree <path>] [--profile <shell>] [--model <id>] [--effort <level>]` starts a terminal as the launch policy allows ([Limits](limits.md#agent-launches)).\
-   `shell` starts the shell profile, the named one or the default one.\
-   An agent runs as one command of that shell, and the shell ends with it: a login shell with `-l -c 'exec …'` on macOS, `-c 'exec …'` on Linux, and on Windows `cmd /d /s /c` with the command in a variable that `cmd.exe` expands once, or `pwsh -NoLogo -Command`.\
-   The command is the program and the arguments that the owner set for the local engine in **Settings > Agents**, or the program that the engine finds, and then the model and the effort, always in quotes: Claude Code and Antigravity `--model` and `--effort`, and Codex `-m` and `-c model_reasoning_effort=<level>`.\
-   The quotes are those of the harness command of the web UI; a control character refuses the launch.\
-   For `cmd.exe`, a `"`, `%` or `!` in the program path or in a word that the command puts in quotes MUST refuse the launch, because a `"` ends the quotes and `%` and `!` expand inside them: the arguments of old settings in words, the model and the effort.\
-   A line of arguments of the owner is `cmd.exe` text as the owner wrote it, and has no such check.\
+6. `vv ide launch <claude|codex|agy|shell> [--prompt <text>|-] [--worktree <path>] [--profile <shell>] [--model <id>] [--effort <level>]` starts a terminal as the launch policy allows ([Limits](limits.md#agent-launches)).\
+   An agent launch MUST include `--prompt <text>` or `--prompt -` to read the first prompt from standard input.\
+   A shell launch takes no prompt and starts the named shell profile or the default one.\
+   **Start** in the Agents view is a separate user action.\
+   For an agent the selected shell runs the private CLI as its only command.\
+   On macOS the login shell uses `-l -c` and on Linux the shell uses `-c`.\
+   On Windows `cmd /d /v:off /s /c` expands one variable for the helper command without outer quotes, and PowerShell uses `-NoLogo -Command`.\
+   The engine takes the program and arguments of the local engine in **Settings > Agents**, or the program it finds.\
+   It splits an argument line into words with quotes for a value with spaces and keeps a list of words from old settings.\
+   It MUST NOT evaluate shell commands in the line.\
+   The launch MUST fail if the arguments already give a positional prompt or an option that sets a prompt or selects print mode.\
+   The model and the effort follow the arguments of the owner, as `--model` and `--effort` for Claude Code and Antigravity or `-m` and `-c model_reasoning_effort=<level>` for Codex.\
+   The helper reads the program and its arguments from the launch environment.\
+   It passes the first prompt as one argument after `--` for Claude Code and Codex, or after `--prompt-interactive` for Antigravity.\
+   It replaces itself with the program on Unix and waits for it and returns its exit code on Windows.\
    A program can refuse a flag twice, as Codex refuses a second `-m`, so the launch never sets a model or an effort that the arguments of the owner set: `--model`, `-m`, `--effort`, their `--flag=value` forms, and the Codex settings `model` and `model_reasoning_effort` after `-c` or `--config`.\
    Such a launch fails before any start, with a reason that names the flag and **Settings > Agents**.\
    For the same reason, the engine refuses a policy that is on and approves such a profile with models or efforts ([Protocol](protocol.md#ide-actions-of-agents), rule 1).\
@@ -737,6 +747,7 @@ A peer engine and a remote client never reach them.
    Selecting a room or an agent again clears the selection. Without a selection, **Messages** shows a hint.\
    The row of an agent in a terminal that an agent launched names that agent, and the profile, the model and the effort of the launch (`MailRun.launch`).\
    In the ledger of the agent that launched it, the `launch` record opens the profile, the model, the effort, the folder, the terminal and the new agent in a popover.\
+   If the record has a first prompt, **First prompt** shows it as selectable, read-only text with line breaks, wrapping and vertical scrolling.\
    **Show older** reads the next page, only on an action of the user.\
    A message opens a modal dialog with its full body and the delivery and the acknowledgment of each recipient.\
    **Clear history** asks for a confirmation in a modal dialog, which names the scope and the engine, and then calls `mail.clear` for the room, the agent or the whole history that it named.\

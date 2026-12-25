@@ -1,3 +1,4 @@
+import { isDocument } from './documents'
 import { openWithItem, revealName, type DirectoryItem } from './explorer'
 import { pointerGestures } from './pointer-gestures'
 import type {
@@ -121,6 +122,12 @@ export interface TerminalFileHost {
   /** Whether the engine runs on another computer. */
   remote?: boolean
   /**
+   * Opens a file outside the open worktrees in a tab, after the question of
+   * the workbench, at a line and a column from 1. Only a window of the local
+   * engine has it; each other host tells why such a file does not open.
+   */
+  openLoose?: (token: string, line?: number, column?: number) => void
+  /**
    * The class of a file of another computer, by its name, its first bytes
    * and its execute bit. A host with none, and a class that the host cannot
    * tell, count as a program, which does not open here.
@@ -233,8 +240,16 @@ export function linkMenu(
 /** What a path that a terminal names leads to. */
 type Resolved =
   | { kind: 'entry'; worktree: string; path: string; entry: 'file' | 'folder' }
-  | { kind: 'loose'; token: string }
+  | { kind: 'loose'; token: string; name: string }
   | { kind: 'none'; reason: string }
+
+/**
+ * Whether a file outside the open worktrees opens in a tab of the host: a
+ * text file, a Markdown file or a media file, never a PDF or an Office
+ * document, which opens in another app.
+ */
+const opensInTab = (host: TerminalFileHost, name: string) =>
+  host.openLoose !== undefined && !isDocument(name)
 
 /** Whether a path names a share of another computer, which a lookup can wait for. */
 const isShare = (path: string) => /^[\\/]{2}/.test(path)
@@ -258,7 +273,7 @@ async function resolve(
         entry: location.entry,
       }
     if (location?.kind === 'loose')
-      return { kind: 'loose', token: location.token }
+      return { kind: 'loose', token: location.token, name: location.name }
     return {
       kind: 'none',
       reason: `${shown} does not exist on the engine computer, or the engine does not share it.`,
@@ -300,8 +315,10 @@ async function resolve(
  * "Links"). A path in the output is a link when it names an entry of an open
  * worktree, or a file outside them that the engine finds, as it finds a path
  * in its home folder. A click opens a file of a worktree at its line and
- * column, shows a folder in the Explorer, and tells why it opens nothing
- * else. The menu of a link opens it in another app.
+ * column, shows a folder in the Explorer, opens a file outside them in a tab
+ * after a question in a window of the local engine, and tells why it opens
+ * nothing else. The menu of a link opens it in another app, and a file
+ * outside the worktrees also in a tab.
  */
 export function terminalFileLinks(host: TerminalFileHost): FileLinkActions {
   return {
@@ -320,20 +337,27 @@ export function terminalFileLinks(host: TerminalFileHost): FileLinkActions {
               })),
           ),
         }
-      if (found.kind === 'loose')
-        return {
-          menu: linkMenu(
-            'file',
-            { token: found.token },
-            host,
-            await isRemoteProgram(host, { token: found.token }),
-          ),
+      if (found.kind === 'loose') {
+        const menu = linkMenu(
+          'file',
+          { token: found.token },
+          host,
+          await isRemoteProgram(host, { token: found.token }),
+        )
+        if (!opensInTab(host, found.name)) return { menu }
+        const inTab = {
+          label: 'Open in tab',
+          run: () => host.openLoose?.(found.token, target.line, target.column),
         }
+        return { menu: [inTab, ...menu] }
+      }
       return undefined
     },
     open(target: FileTarget, folder: string) {
       void resolve(host, target, folder).then((found) => {
         if (found.kind === 'none') host.refuse(found.reason)
+        else if (found.kind === 'loose' && opensInTab(host, found.name))
+          host.openLoose?.(found.token, target.line, target.column)
         else if (found.kind === 'loose') {
           const gesture = host.tracksMouse?.()
             ? pointerGestures.trackedLinkMenu.shortcut

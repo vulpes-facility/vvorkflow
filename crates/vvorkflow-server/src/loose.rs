@@ -7,6 +7,12 @@
 //! connection ends, which a change of the grants of the device and a
 //! contraction of what the engine shares also do. A token that no longer
 //! holds goes at its next use.
+//!
+//! A token that a tab of the local app opens (`entry.openLoose`;
+//! `docs/architecture/files.md`, "Files outside the worktrees") has no time,
+//! and holds while the path of its file leads to the same entry of the file
+//! system, so the tab follows a change of the bytes; it ends at
+//! `entry.closeLoose`, with a new file at the path, and with the connection.
 
 use std::collections::VecDeque;
 use std::sync::Mutex;
@@ -22,6 +28,10 @@ pub(crate) const LOOSE_TIME: Duration = Duration::from_secs(10 * 60);
 /// The tokens of one connection at most: a new one ends the oldest.
 pub(crate) const LOOSE_LIMIT: usize = 64;
 
+/// The opened tokens of one connection at most, besides the others: a new
+/// one ends the oldest opened one.
+pub(crate) const OPEN_LIMIT: usize = 64;
+
 /// What a token is bound to: the admission of its connection, and the
 /// worktrees that the client knew, which its file stays outside of.
 #[derive(Clone)]
@@ -31,6 +41,19 @@ struct Kept {
     file: LooseFile,
     admission: Option<Admission>,
     worktrees: Vec<String>,
+    /// A tab keeps the token ([`LooseFiles::open`]).
+    opened: bool,
+}
+
+/// Ends the oldest tokens of one kind, opened or not, until the kind has
+/// room for one more under `limit`.
+fn make_room(kept: &mut VecDeque<Kept>, opened: bool, limit: usize) {
+    while kept.iter().filter(|kept| kept.opened == opened).count() >= limit {
+        let Some(oldest) = kept.iter().position(|kept| kept.opened == opened) else {
+            return;
+        };
+        kept.remove(oldest);
+    }
 }
 
 #[derive(Default)]
@@ -61,7 +84,7 @@ impl LooseFiles {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         state
             .kept
-            .retain(|kept| now.duration_since(kept.at) < LOOSE_TIME);
+            .retain(|kept| kept.opened || now.duration_since(kept.at) < LOOSE_TIME);
         state
     }
 
@@ -90,15 +113,14 @@ impl LooseFiles {
                 }
                 let name = file.name.clone();
                 let token = uuid::Uuid::new_v4().simple().to_string();
-                while state.kept.len() >= LOOSE_LIMIT {
-                    state.kept.pop_front();
-                }
+                make_room(&mut state.kept, false, LOOSE_LIMIT);
                 state.kept.push_back(Kept {
                     token: token.clone(),
                     at: issue.now,
                     file,
                     admission: issue.admission,
                     worktrees: issue.worktrees,
+                    opened: false,
                 });
                 Place::Loose { token, name }
             }
@@ -109,8 +131,9 @@ impl LooseFiles {
 
     /// The loose file of `token`, while it holds: the connection is open,
     /// its admission holds, the token is in its time, and the file is the
-    /// same, in the reach of the client and outside its worktrees. A token
-    /// that does not hold goes.
+    /// same, in the reach of the client and outside its worktrees. For an
+    /// opened token, the file is the same entry of the file system, and the
+    /// token takes the file as it is now. A token that does not hold goes.
     ///
     /// The check of the file runs with no lock held, so the state is read
     /// again after it, at a time no earlier than `now`: a close, an expiry,
@@ -136,17 +159,77 @@ impl LooseFiles {
                 .find(|kept| kept.token == token)
                 .cloned()?
         };
-        let holds = admitted(&kept)
-            && crate::connection::admitted(engine, kept.admission, || {
-                engine.loose_file_holds(&kept.file, &kept.worktrees)
-            });
+        let found = if admitted(&kept) {
+            crate::connection::admitted(engine, kept.admission, || {
+                if kept.opened {
+                    engine.loose_file_now(&kept.file, &kept.worktrees)
+                } else {
+                    engine
+                        .loose_file_holds(&kept.file, &kept.worktrees)
+                        .then(|| kept.file.clone())
+                }
+            })
+        } else {
+            None
+        };
         let mut state = self.state(now.max(Instant::now()));
-        if !holds {
+        let Some(file) = found else {
             state.kept.retain(|other| other.token != token);
             return None;
+        };
+        if state.closed || !admitted(&kept) {
+            return None;
         }
-        let present = state.kept.iter().any(|other| other.token == token);
-        (!state.closed && present && admitted(&kept)).then_some(kept.file)
+        let current = state.kept.iter_mut().find(|other| other.token == token)?;
+        if current.opened {
+            current.file = file.clone();
+        }
+        Some(file)
+    }
+
+    /// Keeps the token of a loose file that holds for a tab: it then has no
+    /// time, and ends only at [`LooseFiles::end`], with a new file at its
+    /// path, and with the connection. A new opened token past
+    /// [`OPEN_LIMIT`] ends the oldest opened one.
+    ///
+    /// The open of a token checks its file as [`LooseFiles::file`] does, so
+    /// a token whose file changed since the link opens nothing.
+    pub(crate) fn open(&self, token: &str, engine: &Engine, now: Instant) -> Option<LooseFile> {
+        let file = self.file(token, engine, now)?;
+        let mut state = self.state(now.max(Instant::now()));
+        let index = state.kept.iter().position(|kept| kept.token == token)?;
+        if !state.kept[index].opened {
+            let mut kept = state.kept.remove(index)?;
+            kept.opened = true;
+            make_room(&mut state.kept, true, OPEN_LIMIT);
+            state.kept.push_back(kept);
+        }
+        Some(file)
+    }
+
+    /// The loose file of a token that a tab keeps ([`LooseFiles::open`]),
+    /// while it holds, as [`LooseFiles::file`] gives it; none for each other
+    /// token.
+    pub(crate) fn opened(&self, token: &str, engine: &Engine, now: Instant) -> Option<LooseFile> {
+        let opened = self
+            .state(now)
+            .kept
+            .iter()
+            .any(|kept| kept.token == token && kept.opened);
+        if opened {
+            self.file(token, engine, now)
+        } else {
+            None
+        }
+    }
+
+    /// Ends a token, opened or not. An unknown token changes nothing.
+    pub(crate) fn end(&self, token: &str) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.kept.retain(|kept| kept.token != token);
     }
 
     /// Ends each token, and each later one, at the end of the connection.
@@ -218,6 +301,84 @@ mod tests {
                 .iter()
                 .all(|kept| kept.token != second)
         );
+    }
+
+    /// A token that a tab opens has no time and is not one of the located
+    /// tokens; it follows a change of the bytes of its file, reads and
+    /// writes its text, and ends with a new file at its path.
+    #[test]
+    fn an_opened_token_follows_its_file_until_another_file_takes_its_path() {
+        let (_base, engine, path) = place();
+        let files = LooseFiles::default();
+        let now = Instant::now();
+        let first = token(&local(&files, &engine, &path, now));
+        // Only an opened token reads and writes text.
+        assert!(files.opened(&first, &engine, now).is_none());
+        assert!(files.open(&first, &engine, now).is_some());
+        for _ in 0..LOOSE_LIMIT {
+            local(&files, &engine, &path, now);
+        }
+        let later = now + LOOSE_TIME * 3;
+        let file = files.opened(&first, &engine, later).unwrap();
+        let read = engine.read_loose(&file).unwrap();
+        assert_eq!(read.text, "# notes\n");
+
+        let written = engine
+            .write_loose(&file, "# notes, saved\n", &read.version)
+            .unwrap();
+        // The write changed the bytes: the token takes the file as it is now.
+        let file = files.opened(&first, &engine, later).unwrap();
+        let read = engine.read_loose(&file).unwrap();
+        assert_eq!(
+            (read.text.as_str(), read.version.as_str()),
+            ("# notes, saved\n", written.version.as_str())
+        );
+        let stale = engine.write_loose(&file, "lost\n", "0".repeat(64).as_str());
+        assert_eq!(
+            stale.unwrap_err().code,
+            vvorkflow_protocol::ErrorCode::Conflict
+        );
+
+        // Another program changes the bytes, and the token stays.
+        std::thread::sleep(Duration::from_millis(20));
+        std::fs::write(&path, "# notes, outside\n").unwrap();
+        let file = files.opened(&first, &engine, later).unwrap();
+        assert_eq!(engine.read_loose(&file).unwrap().text, "# notes, outside\n");
+
+        // A new file at the path ends the token, also when it comes back.
+        let moved = format!("{path}.old");
+        std::fs::rename(&path, &moved).unwrap();
+        std::fs::write(&path, "# another file\n").unwrap();
+        assert!(files.opened(&first, &engine, later).is_none());
+        std::fs::remove_file(&path).unwrap();
+        std::fs::rename(&moved, &path).unwrap();
+        assert!(files.opened(&first, &engine, later).is_none());
+    }
+
+    #[test]
+    fn a_closed_token_and_the_oldest_opened_token_past_the_limit_end() {
+        let (_base, engine, path) = place();
+        let files = LooseFiles::default();
+        let now = Instant::now();
+        let tokens: Vec<String> = (0..=OPEN_LIMIT)
+            .map(|_| {
+                let opened = token(&local(&files, &engine, &path, now));
+                assert!(files.open(&opened, &engine, now).is_some());
+                opened
+            })
+            .collect();
+        assert!(files.opened(&tokens[0], &engine, now).is_none());
+        assert!(files.opened(&tokens[1], &engine, now).is_some());
+        files.end(&tokens[1]);
+        assert!(files.opened(&tokens[1], &engine, now).is_none());
+        assert!(files.file(&tokens[1], &engine, now).is_none());
+        // A token whose file changed since the link opens nothing.
+        let late = token(&local(&files, &engine, &path, now));
+        std::thread::sleep(Duration::from_millis(20));
+        std::fs::write(&path, "# notes, changed\n").unwrap();
+        assert!(files.open(&late, &engine, now).is_none());
+        files.close();
+        assert!(files.opened(&tokens[OPEN_LIMIT], &engine, now).is_none());
     }
 
     #[test]

@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useContext, useRef, useState } from 'react'
-import { ChangesContext } from './changes'
+import { useRef, useState } from 'react'
+import type { ChangeSource } from './changes'
+import { documentKey } from './editor-documents'
 import { errorText } from '@/shared/lib'
 
 /** The text of a file, byte for byte, and its version. */
@@ -54,6 +55,87 @@ export interface FileSource {
   mediaUrl?: (worktree: string, path: string) => Promise<string>
 }
 
+/**
+ * The files outside the open worktrees of the local engine, each by the
+ * token of its terminal link (`docs/architecture/files.md`, "Files outside
+ * the worktrees"). A token reaches its one file, never its folder.
+ */
+export interface LooseFileSource {
+  /** The full path of the file of a token, for the question before the open. */
+  resolve: (token: string) => Promise<string>
+  /** Keeps a token for a tab, until {@link LooseFileSource.close}. */
+  open: (token: string) => Promise<void>
+  close: (token: string) => Promise<void>
+  /** Reads the file of a token that a tab keeps. */
+  read: (token: string) => Promise<FileText>
+  /** Writes the file of a token that a tab keeps, as {@link FileSource.write}. */
+  write: (token: string, text: string, expected: string) => Promise<WriteAnswer>
+  /** Makes the URL of an image, a video, or a sound, for its state now. */
+  mediaUrl: (token: string, name: string) => Promise<string>
+}
+
+/**
+ * The one file of a tab, as its viewers read and write it: a file of an open
+ * worktree, or a file outside them by the token of its tab.
+ */
+export interface TabFile {
+  /** Names the file in the query cache, after `file`, `head` or `media`. */
+  key: readonly string[]
+  /** The key of its document: the panes of one key show one text. */
+  document: string
+  read: () => Promise<FileText>
+  write: (text: string, expected: string) => Promise<WriteAnswer>
+  /**
+   * Watches the changes of the file before each read; none for a file that
+   * no watch reaches, which reads again when its tab shows.
+   */
+  watch?: () => Promise<void>
+  /** Reads the text in `HEAD`, for the diff, as {@link FileSource.head}. */
+  head?: () => Promise<FileText | null>
+  /** Makes the URL of an image, a video, or a sound, for its state now. */
+  mediaUrl?: () => Promise<string>
+}
+
+/**
+ * A file of an open worktree. Its query keys are those that a change of the
+ * worktree reads again (`changes.ts`).
+ */
+export function worktreeFile(
+  source: FileSource,
+  worktree: string,
+  path: string,
+  changes?: ChangeSource,
+): TabFile {
+  const { head, mediaUrl } = source
+  return {
+    key: [source.id, worktree, path],
+    document: documentKey(worktree, path),
+    read: () => source.read(worktree, path),
+    write: (text, expected) => source.write(worktree, path, text, expected),
+    watch: changes && (() => changes.watch(worktree)),
+    head: head && (() => head(worktree, path)),
+    mediaUrl: mediaUrl && (() => mediaUrl(worktree, path)),
+  }
+}
+
+/**
+ * A file outside the open worktrees by the token that its tab keeps: no
+ * watch reaches it, and it has no text in `HEAD`.
+ */
+export function looseFile(
+  source: LooseFileSource,
+  token: string,
+  name: string,
+): TabFile {
+  return {
+    key: ['loose', token],
+    document: `loose\0${token}`,
+    read: () => source.read(token),
+    write: (text, expected) => source.write(token, text, expected),
+    mediaUrl: () => source.mediaUrl(token, name),
+  }
+}
+
 /** The answer of one save in the order of the saves. */
 type Saved = { ok: true; version: string } | { ok: false }
 
@@ -71,29 +153,26 @@ type Saved = { ok: true; version: string } | { ok: false }
  *   that text; after a save that did not write, it keeps its own.
  */
 export function useOpenFile(
-  source: FileSource,
-  worktree: string,
-  path: string,
+  file: TabFile,
   /** Whether the file shows as a diff with its text in `HEAD`. */
   diff = false,
 ) {
   const queryClient = useQueryClient()
   // Each read watches its worktree first, so that no change is lost.
-  const changes = useContext(ChangesContext)
-  const queryKey = ['file', source.id, worktree, path]
+  const queryKey = ['file', ...file.key]
   const query = useQuery({
     queryKey,
     queryFn: async () => {
-      await changes?.watch(worktree)
-      return source.read(worktree, path)
+      await file.watch?.()
+      return file.read()
     },
   })
-  const { head } = source
+  const { head } = file
   const committed = useQuery({
-    queryKey: ['head', source.id, worktree, path],
+    queryKey: ['head', ...file.key],
     queryFn: async () => {
-      await changes?.watch(worktree)
-      return head!(worktree, path)
+      await file.watch?.()
+      return head!()
     },
     enabled: diff && head !== undefined,
   })
@@ -106,7 +185,7 @@ export function useOpenFile(
   async function write(text: string, expected: string): Promise<Saved> {
     setProblem(undefined)
     try {
-      const answer = await source.write(worktree, path, text, expected)
+      const answer = await file.write(text, expected)
       if ('conflict' in answer) {
         setConflict(text)
         return { ok: false }

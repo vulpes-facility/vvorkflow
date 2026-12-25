@@ -628,6 +628,100 @@ async fn the_stream_gets_the_frames_and_the_events_in_order() {
     engine.await.unwrap().unwrap();
 }
 
+/// Answers the frames of the session `id` until `file` exists.
+#[cfg(windows)]
+async fn until_file(
+    client: &EngineClient,
+    id: &str,
+    terminal: &mut Terminal,
+    stream: &mut mpsc::UnboundedReceiver<Vec<u8>>,
+    file: &Path,
+) {
+    for _ in 0..600 {
+        if file.exists() {
+            return;
+        }
+        if let Ok(Some(message)) =
+            tokio::time::timeout(Duration::from_millis(100), stream.recv()).await
+            && message[0] != b'{'
+        {
+            answer(client, id, terminal, &message).await;
+        }
+    }
+    panic!("Timed out: {}", file.display());
+}
+
+/// A program that does not read its input, such as `ping -t`, gets Ctrl+C
+/// in a terminal, as in a terminal of the system, also when the engine
+/// starts as the app starts it: in a group of its own, which ignores Ctrl+C
+/// and gives that to each process that it starts.
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_in_a_terminal_of_a_detached_engine_gets_ctrl_c() {
+    let place = place();
+    let tools = place.runtime.with_file_name("tools");
+    std::fs::create_dir(&tools).unwrap();
+    let program = tools.join("ctrl_c.exe");
+    let built = Command::new("rustc")
+        .args(["--edition=2024", "tests/support/ctrl_c.rs", "-o"])
+        .arg(&program)
+        .status()
+        .unwrap();
+    assert!(built.success());
+    // The client starts the engine of this crate as the app does.
+    let client = client(&place, &place.root);
+    let mut stream = stream_of(&client);
+    client.request(hello()).await.unwrap();
+    let created = client
+        .request(Request::CreateSession(vvorkflow_protocol::CreateSession {
+            columns: 80,
+            rows: 24,
+            worktree: None,
+            profile: Some("cmd".into()),
+            workspace: None,
+        }))
+        .await
+        .unwrap();
+    let id = created["id"].as_str().unwrap().to_owned();
+    client
+        .request(Request::AttachSession(session(&id).into()))
+        .await
+        .unwrap();
+    let write = async |text: &str| {
+        use base64::Engine as _;
+        let data = base64::engine::general_purpose::STANDARD.encode(text);
+        let request = vvorkflow_protocol::WriteSession {
+            session: id.clone(),
+            data,
+        };
+        client
+            .request(Request::WriteSession(request))
+            .await
+            .unwrap();
+    };
+    let mut terminal = Terminal::new(80, 24);
+    write(&format!("\"{}\"\r", program.display())).await;
+    let ready = tools.join("ctrl_c.ready");
+    until_file(&client, &id, &mut terminal, &mut stream, &ready).await;
+    write("\x03").await;
+    let mark = tools.join("ctrl_c.mark");
+    until_file(&client, &id, &mut terminal, &mut stream, &mark).await;
+    // The engine stops only after its last session ended.
+    client
+        .request(Request::KillSession(session(&id)))
+        .await
+        .unwrap();
+    loop {
+        let message = next(&mut stream).await;
+        if message[0] == b'{'
+            && serde_json::from_slice::<Value>(&message).unwrap()["event"] == "session.ended"
+        {
+            break;
+        }
+    }
+    shutdown(&client).await;
+}
+
 /// While the web UI did not take 1 MiB of the stream, the client stops to
 /// read the connection; it reads on when the web UI tells what it took.
 #[cfg(unix)]

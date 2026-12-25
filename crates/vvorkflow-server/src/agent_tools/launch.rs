@@ -180,6 +180,29 @@ pub(crate) fn conflicts(policy: &AgentLaunchPolicy, owner: OwnerFlags) -> Vec<La
     problems
 }
 
+pub(crate) const MAX_PROMPT_BYTES: usize = 4096;
+
+/// The CLI checks this before it connects. The engine checks the request
+/// again because a caller can also use the local endpoint directly.
+pub(crate) fn check_prompt(profile: &str, prompt: Option<&str>) -> Result<(), &'static str> {
+    match (profile, prompt) {
+        ("shell", None) => Ok(()),
+        ("shell", Some(_)) => Err("A shell launch does not take --prompt."),
+        (_, None) => Err("An agent launch needs --prompt <text> or --prompt - to read stdin."),
+        (_, Some(text)) if !(1..=MAX_PROMPT_BYTES).contains(&text.len()) => {
+            Err("The first prompt must have 1 to 4096 UTF-8 bytes.")
+        }
+        (_, Some(text))
+            if text
+                .chars()
+                .any(|c| c.is_control() && !matches!(c, '\t' | '\n')) =>
+        {
+            Err("Only a tab or a line feed is allowed as a control character in the first prompt.")
+        }
+        _ => Ok(()),
+    }
+}
+
 /// One launch that an agent asks for.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct LaunchRequest {
@@ -187,6 +210,7 @@ pub(crate) struct LaunchRequest {
     pub profile: String,
     pub model: Option<String>,
     pub effort: Option<String>,
+    pub prompt: Option<String>,
 }
 
 /// The terminal of the agent that asks: one terminal that the processes of
@@ -228,6 +252,7 @@ pub(crate) fn admit(
             caller.session
         )));
     }
+    check_prompt(&request.profile, request.prompt.as_deref()).map_err(invalid)?;
     let profiles = &policy.profiles;
     let profile = match request.profile.as_str() {
         "claude" => &profiles.claude,
@@ -489,6 +514,32 @@ mod tests {
     }
 
     #[test]
+    fn the_engine_checks_the_prompt_even_without_the_cli() {
+        let policy = approved();
+        let caller = Some(Caller {
+            session: "s0",
+            depth: 0,
+        });
+        let ask = |profile: &str, prompt: Option<&str>| LaunchRequest {
+            profile: profile.into(),
+            prompt: prompt.map(Into::into),
+            ..Default::default()
+        };
+        for prompt in [
+            None,
+            Some(""),
+            Some("\0"),
+            Some("\u{85}"),
+            Some(&"é".repeat(2049)),
+        ] {
+            let error = admit(&policy, &ask("claude", prompt), caller).unwrap_err();
+            assert!(error.message.contains("prompt"));
+        }
+        assert!(admit(&policy, &ask("shell", Some("x")), caller).is_err());
+        assert!(admit(&policy, &ask("claude", Some("one\ntwo\tthree")), caller).is_ok());
+    }
+
+    #[test]
     fn a_launch_needs_the_policy_an_approved_value_and_a_terminal_of_the_user() {
         let policy = approved();
         let caller = Some(Caller {
@@ -499,6 +550,7 @@ mod tests {
             profile: profile.into(),
             model: model.map(Into::into),
             effort: effort.map(Into::into),
+            prompt: (profile != "shell").then(|| "Read the guide".into()),
         };
         assert_eq!(
             admit(&policy, &ask("claude", None, None), caller).unwrap(),

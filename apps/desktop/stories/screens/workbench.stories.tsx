@@ -70,6 +70,7 @@ import {
   SampleWorkbench,
   type SampleWorkbenchProps,
 } from '../../fixtures/sample-workbench'
+import { sampleLooseFiles } from '../../fixtures/loose-files'
 import {
   endTerminal,
   longTabs,
@@ -1013,6 +1014,21 @@ export const PagerLight: Story = {
 export const PagerRoom: Story = { ...Pager }
 /** The screen test opens a message. */
 export const PagerMessage: Story = { ...PagerLight }
+/** A launch with a first prompt, which older entries do not have. */
+export const PagerLaunch: Story = {
+  ...Pager,
+  args: {
+    ...Pager.args,
+    mail: sampleMail('Read the test report.\nList the failures.'),
+  },
+}
+export const PagerLaunchReflow320: Story = {
+  ...PagerLight,
+  args: {
+    ...Pager.args,
+    mail: sampleMail('Review this identifier.\n'.padEnd(4096, 'a')),
+  },
+}
 /** The screen test opens the details of a room at 320 by 640 CSS pixels. */
 export const PagerReflow320: Story = { ...Pager }
 /** The Pager before the engine answers the first snapshot. */
@@ -1191,6 +1207,7 @@ export const TerminalLinks: Story = {
   render: function Render(args) {
     const windows = args.platform === 'windows'
     const [files] = useState(() => sampleFiles())
+    const [loose] = useState(() => sampleLooseFiles())
     const [terminal] = useState(() => linkTerminal(windows))
     const absolute = useMemo(
       () =>
@@ -1211,6 +1228,7 @@ export const TerminalLinks: Story = {
         repositories={absolute}
         terminals={[terminal]}
         files={files}
+        looseFiles={loose}
         changes={files.changes}
       />
     )
@@ -1224,6 +1242,16 @@ export const TerminalLinkMenu: Story = {
 
 /** A program gives a web hyperlink the address of another host as its label. */
 export const TerminalLinkTarget: Story = { ...TerminalLinkMenu }
+
+/**
+ * The question before a file outside the open folders opens in a tab, which
+ * the screen capture opens with Ctrl+click on the link of `/etc/hosts`.
+ */
+export const TerminalOutsideFile: Story = { ...TerminalLinkMenu }
+export const TerminalOutsideFileLight: Story = {
+  ...TerminalLinkMenu,
+  globals: { colorScheme: 'light' },
+}
 
 /**
  * A terminal after a long test run, whose find bar opens on Command+F on

@@ -3,7 +3,9 @@
 //! paths, file URLs, and a line and a column after the path), and sends each
 //! command with the processes of its terminal to the local endpoint.
 use super::*;
+use crate::agent_tools::launch::{MAX_PROMPT_BYTES, check_prompt};
 use crate::ide::commands::IdeCommand;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 pub(super) const HELP: &str = "ide      IDE actions in this workspace
@@ -15,8 +17,10 @@ pub(super) const HELP: &str = "ide      IDE actions in this workspace
 pub(super) const NOTES: &str = "Only an agent in its own workspace terminal can use vv ide, and only in the open worktrees of its workspace.
 open takes an absolute or relative path, a file URL, or path:line[:col]. --diff needs a worktree in Git.
 launch options: --worktree <path> --profile <shell profile> --model <id> --effort <level>.
+claude, codex and agy require --prompt <text> or --prompt - to read stdin. A shell takes no prompt.
+Use 1 to 4096 UTF-8 bytes. Only tab and line feed are allowed controls. Windows batch files cannot take a line feed.
 The owner sets what agents may launch in Settings. A launched terminal launches nothing.
-Instructions to a launched agent go only by vv dm or rooms: vv ide never types into a terminal.";
+The first prompt is a program argument. Use vv dm or rooms for later instructions. vv ide never types into a terminal.";
 
 /// A positive number of a line or a column.
 fn number(text: &str) -> Result<u32, String> {
@@ -125,6 +129,10 @@ fn target(text: &str, folder: &Path) -> Result<(PathBuf, Option<u32>, Option<u32
 }
 
 pub(super) fn parse(args: &[&str], folder: &Path) -> Result<IdeCommand, String> {
+    parse_with_input(args, folder, std::io::stdin())
+}
+
+fn parse_with_input(args: &[&str], folder: &Path, stdin: impl Read) -> Result<IdeCommand, String> {
     let usage = || format!("vv {HELP}");
     match args {
         ["terminals"] => Ok(IdeCommand::Terminals),
@@ -154,18 +162,37 @@ pub(super) fn parse(args: &[&str], folder: &Path) -> Result<IdeCommand, String> 
                 return Err(usage());
             }
             let (mut worktree, mut shell, mut model, mut effort) = (None, None, None, None);
+            let mut prompt = None;
             for pair in flags.chunks(2) {
                 let slot = match pair {
                     ["--worktree", _] => &mut worktree,
                     ["--profile", _] => &mut shell,
                     ["--model", _] => &mut model,
                     ["--effort", _] => &mut effort,
+                    ["--prompt", _] => &mut prompt,
+                    ["--prompt"] => {
+                        return Err("Use --prompt <text> or --prompt - to read stdin.".into());
+                    }
                     _ => return Err(usage()),
                 };
                 if slot.replace(pair[1].to_owned()).is_some() {
                     return Err(usage());
                 }
             }
+            // Reject shell prompts and duplicate flags before waiting for input.
+            if *profile != "shell" && prompt.as_deref() == Some("-") {
+                let mut bytes = Vec::new();
+                stdin
+                    .take((MAX_PROMPT_BYTES + 1) as u64)
+                    .read_to_end(&mut bytes)
+                    .map_err(|error| format!("Could not read the first prompt: {error}"))?;
+                if bytes.len() > MAX_PROMPT_BYTES {
+                    return Err("The first prompt exceeds 4096 UTF-8 bytes.".into());
+                }
+                prompt =
+                    Some(String::from_utf8(bytes).map_err(|_| "The first prompt is not UTF-8.")?);
+            }
+            check_prompt(profile, prompt.as_deref())?;
             let worktree = worktree
                 .map(|path| folder.join(path).to_str().map(str::to_owned))
                 .map(|path| path.ok_or("The worktree path is not UTF-8."))
@@ -176,6 +203,7 @@ pub(super) fn parse(args: &[&str], folder: &Path) -> Result<IdeCommand, String> 
                 shell,
                 model,
                 effort,
+                prompt,
             })
         }
         _ => Err(usage()),
@@ -261,11 +289,65 @@ mod tests {
     }
 
     #[test]
+    fn a_first_prompt_is_one_utf8_argument_or_a_bounded_read_of_stdin() {
+        let folder = Path::new(".");
+        let flags = ["launch", "claude", "--prompt", "-"];
+        let prompt = "한글\t\"100%\" ! & | < > ^ ( )\nline two\n";
+        let input = parse_with_input(&flags, folder, prompt.as_bytes()).unwrap();
+        assert_eq!(
+            input,
+            parse(&["launch", "claude", "--prompt", prompt], folder).unwrap()
+        );
+        let IdeCommand::Launch { prompt: actual, .. } = input else {
+            panic!()
+        };
+        assert_eq!(actual.as_deref(), Some(prompt));
+        let limit = "é".repeat(MAX_PROMPT_BYTES / 2);
+        assert!(parse_with_input(&flags, folder, limit.as_bytes()).is_ok());
+        let mut long = std::io::Cursor::new(vec![b'a'; MAX_PROMPT_BYTES * 2]);
+        assert!(
+            parse_with_input(&flags, folder, &mut long)
+                .unwrap_err()
+                .contains("4096")
+        );
+        assert_eq!(long.position(), (MAX_PROMPT_BYTES + 1) as u64);
+        for bytes in [b"".as_slice(), b"\xff", b"one\0two", b"\x1b", b"\r\n"] {
+            assert!(parse_with_input(&flags, folder, bytes).is_err());
+        }
+    }
+
+    #[test]
+    fn a_bad_launch_does_not_wait_for_stdin() {
+        let folder = Path::new(".");
+        let mut data = std::io::Cursor::new(b"input");
+        for command in [
+            &["launch", "claude"][..],
+            &["launch", "codex"],
+            &["launch", "agy", "--prompt"],
+            &["launch", "agy", "--prompt", "-", "--prompt", "again"],
+            &["launch", "shell", "--prompt", "-"],
+        ] {
+            assert!(parse_with_input(command, folder, &mut data).is_err());
+            assert_eq!(data.position(), 0);
+        }
+        assert!(parse(&["launch", "shell"], folder).is_ok());
+    }
+
+    #[test]
     fn a_launch_names_one_profile_and_each_option_once() {
         let folder = Path::new(if cfg!(windows) { r"C:\code" } else { "/code" });
         assert_eq!(
             parse(
-                &["launch", "codex", "--model", "gpt-5.5", "--effort", "high"],
+                &[
+                    "launch",
+                    "codex",
+                    "--model",
+                    "gpt-5.5",
+                    "--effort",
+                    "high",
+                    "--prompt",
+                    "Read the guide"
+                ],
                 folder
             )
             .unwrap(),
@@ -275,6 +357,7 @@ mod tests {
                 shell: None,
                 model: Some("gpt-5.5".into()),
                 effort: Some("high".into()),
+                prompt: Some("Read the guide".into()),
             }
         );
         assert!(parse(&["launch", "vim"], folder).is_err());

@@ -7,7 +7,7 @@
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
-use vvorkflow_protocol::EntryKind;
+use vvorkflow_protocol::{EngineError, EntryKind, ErrorCode, FileText, FileVersion};
 
 use crate::{Engine, RealPath, Root, files, is_private_folder, sharing};
 
@@ -26,13 +26,44 @@ pub enum Location {
     Nothing,
 }
 
-/// A file outside the worktrees of the client: its path, and its revision
-/// when the engine found it, so that a file that changed is another file.
+/// A file outside the worktrees of the client: its path, its entry of the
+/// file system, and its revision when the engine found it, so that a file
+/// that changed is another file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LooseFile {
     pub path: RealPath,
     pub revision: String,
     pub name: String,
+    /// The entry of the file system, which a change of the bytes keeps and a
+    /// new file at the path does not.
+    pub(crate) entry: files::Entry,
+}
+
+impl LooseFile {
+    /// Opens the file through its folder, as the engine found it: another
+    /// file at its path, or a change since, gives `conflict`, so a read or a
+    /// write never reaches another file than the one of its check. A message
+    /// names the file only by its name.
+    pub(crate) fn open(&self, write: bool) -> Result<cap_std::fs::File, EngineError> {
+        let shown = self.name.as_str();
+        let gone = |detail: String| EngineError {
+            code: ErrorCode::NotFound,
+            message: format!("{shown} is no longer there.{detail}"),
+        };
+        let parent = self.path.parent().ok_or_else(|| gone(String::new()))?;
+        let dir =
+            cap_std::fs::Dir::open_ambient_dir(parent.as_path(), cap_std::ambient_authority())
+                .map_err(|error| gone(format!(" {error}")))?;
+        let file = files::open_file(&dir, Path::new(shown), shown, write)?;
+        let (revision, _) = files::revision(&file).map_err(|error| gone(format!(" {error}")))?;
+        if revision != self.revision {
+            return Err(EngineError {
+                code: ErrorCode::Conflict,
+                message: format!("{shown} changed after the app read it."),
+            });
+        }
+        Ok(file)
+    }
 }
 
 /// The home folder of the user of the engine, by the rules of its system:
@@ -135,6 +166,57 @@ impl Engine {
         )
     }
 
+    /// `file` as it is now, while its path still leads to the same entry of
+    /// the file system, in the reach of the request and outside the
+    /// worktrees of the client: a token that a tab keeps follows a change of
+    /// the bytes of its file, and ends with a new file at its path.
+    pub fn loose_file_now(&self, file: &LooseFile, worktrees: &[String]) -> Option<LooseFile> {
+        match self.locate_entry(file.path.as_str(), worktrees) {
+            Location::Loose(now) if now.path == file.path && now.entry == file.entry => Some(now),
+            _ => None,
+        }
+    }
+
+    /// Reads the text of a loose file whose token holds, and its version, as
+    /// [`Engine::read_file`] reads a file of a worktree, with its limits and
+    /// its errors. A file that is not the one of the token gives `conflict`.
+    pub fn read_loose(&self, file: &LooseFile) -> Result<FileText, EngineError> {
+        let shown = file.name.as_str();
+        let mut opened = {
+            let _changes = self.changes()?;
+            file.open(false)?
+        };
+        let bytes = files::read_limited(&mut opened, shown)?;
+        let version = files::version(&bytes);
+        Ok(FileText {
+            text: files::text(bytes, shown)?,
+            version,
+        })
+    }
+
+    /// Writes the text of a loose file whose token holds, as
+    /// [`Engine::write_file`] writes over a file of a worktree: only when the
+    /// file has the version `expected`, into the file that is there, and
+    /// never over a file with more than one name. A file that is not the one
+    /// of the token gives `conflict`. A refused write changes nothing.
+    pub fn write_loose(
+        &self,
+        file: &LooseFile,
+        text: &str,
+        expected: &str,
+    ) -> Result<FileVersion, EngineError> {
+        let text = text.as_bytes();
+        if text.len() > files::TEXT_LIMIT {
+            return Err(files::too_large("The text"));
+        }
+        let _changes = self.changes()?;
+        let mut opened = file.open(true)?;
+        files::write_over(&mut opened, text, expected, &file.name)?;
+        Ok(FileVersion {
+            version: files::version(text),
+        })
+    }
+
     /// The deepest open root of `worktrees` that holds `real`.
     fn known_root(&self, real: &RealPath, worktrees: &[String]) -> Option<Arc<Root>> {
         let roots = self.roots.lock().expect("the roots lock is never poisoned");
@@ -184,10 +266,12 @@ fn loose_file(path: &RealPath) -> Option<LooseFile> {
         cap_std::fs::Dir::open_ambient_dir(parent.as_path(), cap_std::ambient_authority()).ok()?;
     let file = files::open_file(&dir, Path::new(&name), &name, false).ok()?;
     let (revision, _) = files::revision(&file).ok()?;
+    let entry = files::file_entry(&file).ok()?;
     Some(LooseFile {
         path: path.clone(),
         revision,
         name,
+        entry,
     })
 }
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   captureTabs,
+  looseTabOf,
   parseTabs,
   terminalsOf,
   type TabGroup,
@@ -91,15 +92,37 @@ describe('the tabs of a workspace', () => {
 
   it('leaves out the tabs and the groups of no workspace', () => {
     const instruction = { params: { kind: 'file', path: '~/.codex/AGENTS.md' } }
+    // A file outside the worktrees, whose token ends with the app.
+    const outside = {
+      params: {
+        kind: 'file',
+        path: '/etc/hosts',
+        loose: 't1',
+        editor: {
+          anchor: 0,
+          head: 0,
+          top: 0,
+          left: 0,
+          draft: { text: 'secret', expected: 'v1' },
+        },
+      },
+    }
     const groups: TabGroup[] = [
       { panels: [welcome, settings, instruction], activePanel: instruction },
-      { panels: [readme, instruction], activePanel: instruction },
+      { panels: [readme, instruction, outside], activePanel: outside },
     ]
     expect(captureTabs(groups)).toEqual({
       groups: [
         { tabs: [{ kind: 'file', worktree: '/code/app', path: 'README.md' }] },
       ],
     })
+    expect(looseTabOf(outside.params)).toEqual({
+      kind: 'file',
+      path: '/etc/hosts',
+      loose: 't1',
+    })
+    expect(looseTabOf(instruction.params)).toBeUndefined()
+    expect(looseTabOf(readme.params)).toBeUndefined()
   })
 
   it('reads back a state that it wrote, and no other value', () => {

@@ -264,6 +264,51 @@ describe('the home folder paths of a terminal', () => {
     expect(openFile).not.toHaveBeenCalled()
   })
 
+  // A window of the local engine opens a file outside the worktrees in a
+  // tab after its question (docs/architecture/files.md, "Files outside the
+  // worktrees"); a PDF or an Office document keeps the notice.
+  it('opens a file outside the worktrees in a tab of a local window, by Ctrl+click and by its menu', async () => {
+    const answers: Record<string, Location> = {
+      '~/notes.md': { kind: 'loose', token: 't', name: 'notes.md' },
+      '~/report.pdf': { kind: 'loose', token: 'p', name: 'report.pdf' },
+    }
+    const openLoose = vi.fn()
+    const refuse = vi.fn()
+    const actions = terminalFileLinks({
+      worktrees,
+      listDirectory: () => Promise.reject(new Error('not listed')),
+      locate: (path) =>
+        Promise.resolve(answers[path] ?? ({ kind: 'none' } as Location)),
+      openFile: vi.fn(),
+      showFolder: vi.fn(),
+      refuse,
+      openLoose,
+      external: vi.fn(),
+      platform: 'linux',
+    })
+    actions.open({ path: '~/notes.md', line: 3, column: 2 }, '/tmp')
+    actions.open({ path: '~/report.pdf' }, '/tmp')
+    await vi.waitFor(() => {
+      expect(openLoose.mock.calls).toEqual([['t', 3, 2]])
+      expect(refuse.mock.calls).toEqual([
+        [
+          '~/report.pdf is not in an open folder of the workspace. Right-click the link to open it in another app.',
+        ],
+      ])
+    })
+    const menu = await actions.check({ path: '~/notes.md', line: 7 }, '/tmp')
+    expect(menu?.menu.map(({ label }) => label)).toEqual([
+      'Open in tab',
+      'Open in default app',
+      'Open with…',
+      'Show in File Manager',
+    ])
+    menu?.menu[0]?.run?.()
+    expect(openLoose).toHaveBeenLastCalledWith('t', 7, undefined)
+    const pdf = await actions.check({ path: '~/report.pdf' }, '/tmp')
+    expect(pdf?.menu.map(({ label }) => label)).not.toContain('Open in tab')
+  })
+
   it('makes no link with no locate or with an error', async () => {
     expect(
       await host().actions.check({ path: '~/repo/src/a.rs' }, '/tmp'),

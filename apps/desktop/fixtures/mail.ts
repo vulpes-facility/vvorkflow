@@ -162,7 +162,7 @@ const notes = message(
 )
 
 /** The ledgers of the local agents and the room logs, newest first. */
-function sampleRecords(): Record<string, MailRecord[]> {
+function sampleRecords(prompt?: string): Record<string, MailRecord[]> {
   return {
     [`agent:${codex.id}`]: [
       reply,
@@ -195,6 +195,7 @@ function sampleRecords(): Record<string, MailRecord[]> {
           folder: '\\\\?\\C:\\Users\\dev\\code\\vvorkflow',
           model: 'opus',
           effort: 'high',
+          prompt,
           child: claude.id,
         },
       },
@@ -272,7 +273,7 @@ const unacknowledged = (record: MailRecord) =>
  * ends the run of the Windows PC, and the event `sample-room` opens or ends
  * the live room `standup`, which has no history.
  */
-export function sampleMail(): MailSource {
+export function sampleMail(prompt?: string): MailSource {
   let snapshot: MailSnapshot = {
     machine: 'MacBook-Pro',
     runs: [codex, claude, windows],
@@ -286,7 +287,7 @@ export function sampleMail(): MailSource {
       { id: 'release', description: '', members: [codex.id, claude.id] },
     ],
   }
-  const records = sampleRecords()
+  const records = sampleRecords(prompt)
   // The engine could not save two changes of the ended agent.
   const unsaved: Record<string, number> = { [ended]: 2 }
   const listeners = new Set<() => void>()

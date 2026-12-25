@@ -18,6 +18,8 @@ pub use paths::RealPath;
 pub mod process;
 mod profiles;
 pub use profiles::agents as agent_programs;
+#[cfg(windows)]
+pub use profiles::program_file;
 mod quick_open;
 mod search;
 mod search_trace;
@@ -366,6 +368,17 @@ impl Engine {
                 return Err(error(
                     ErrorCode::PermissionDenied,
                     "Only the local app can ask for a system path.".to_owned(),
+                ));
+            }
+            // A tab of a file outside the worktrees is only of the local app
+            // (`docs/architecture/files.md`, "Files outside the worktrees").
+            Request::OpenLoose(_)
+            | Request::CloseLoose(_)
+            | Request::ReadLoose(_)
+            | Request::WriteLoose(_) => {
+                return Err(error(
+                    ErrorCode::PermissionDenied,
+                    "Only the local app can open a file outside the open folders.".to_owned(),
                 ));
             }
             Request::OpenFolder(open) => {
@@ -747,6 +760,10 @@ impl Engine {
             // The connection keeps the tokens of the loose files.
             | Request::LocateEntry(_)
             | Request::ResolveLoose(_)
+            | Request::OpenLoose(_)
+            | Request::CloseLoose(_)
+            | Request::ReadLoose(_)
+            | Request::WriteLoose(_)
             | Request::ReadCopyRange(_) => {
                 return Err(error(
                     ErrorCode::FailedPrecondition,
@@ -1891,6 +1908,7 @@ pub fn session_info(info: session::Info) -> SessionInfo {
                 profile: origin.profile,
                 model: origin.model,
                 effort: origin.effort,
+                prompt_bytes: origin.prompt_bytes,
                 depth: session::LaunchOrigin::DEPTH,
                 launched_ms: origin.launched_ms,
             }),

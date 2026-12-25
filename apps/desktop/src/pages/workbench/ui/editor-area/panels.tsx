@@ -3,6 +3,8 @@ import type { IDockviewPanelProps } from 'dockview-react'
 import { useContext, useEffect, useState } from 'react'
 import { JournalContext } from '../../model/workspace-journal'
 import { CloseGuardContext } from '../../model/close-guard'
+import { ChangesContext } from '../../model/changes'
+import { looseFile, worktreeFile } from '../../model/files'
 import { shortcutOf } from '../../model/shortcuts'
 import { terminalFileLinks } from '../../model/terminal-files'
 import { languageOf } from '../../model/languages'
@@ -144,47 +146,65 @@ function FileContent({
 }: IDockviewPanelProps<EditorTabParams>) {
   const props = useContext(PageProps)
   const guard = useContext(CloseGuardContext)
+  const changes = useContext(ChangesContext)
   if (!props) throw new Error('FilePanel renders only inside WorkbenchPage')
   if (!params.path) return null
-  if (params.worktree === undefined)
+  const { path, loose } = params
+  // A file outside the worktrees reads and saves only through the token of
+  // its tab (docs/architecture/files.md, "Files outside the worktrees").
+  if (loose !== undefined && !props.looseFiles) return null
+  if (params.worktree === undefined && loose === undefined)
     return props.agentHome && params.kind === 'file' ? (
       <InstructionFile
-        path={params.path}
+        path={path}
         read={props.agentHome.read}
         platform={props.platform}
       />
     ) : null
-  if (!props.files) return null
+  if (loose === undefined && !props.files) return null
   const { worktree } = params
-  if (params.kind === 'review' && params.comparison)
+  if (params.kind === 'review' && params.comparison && worktree !== undefined)
     return props.git ? (
       <Review
         dirty={() =>
           containerApi.panels.some(
             (p) =>
               p.params?.worktree === worktree &&
-              p.params.path === params.path &&
+              p.params.path === path &&
               guard.has(p.id),
           )
         }
         source={props.git}
         tree={worktree}
-        path={params.path}
+        path={path}
         comparison={params.comparison}
         platform={props.platform}
-        language={languageOf(params.path, props.associations)}
+        language={languageOf(path, props.associations)}
         panel={api}
       />
     ) : null
+  const files = props.files
+  const file =
+    loose !== undefined
+      ? looseFile(props.looseFiles!, loose, path.split(/[/\\]/).at(-1) ?? path)
+      : worktreeFile(files!, worktree!, path, changes)
   const preview = params.kind === 'preview' && (
     <MarkdownFile
       inPlace={params.inPlace}
       panel={api}
       initial={params.viewer}
-      source={props.files}
-      worktree={worktree}
-      path={params.path}
-      onOpenFile={(path) => openFile(containerApi, worktree, path)}
+      file={file}
+      path={path}
+      near={
+        worktree === undefined || !files
+          ? undefined
+          : (other) => worktreeFile(files, worktree, other, changes)
+      }
+      onOpenFile={
+        worktree === undefined
+          ? undefined
+          : (other) => openFile(containerApi, worktree, other)
+      }
       onOpenLink={props.onOpenLink}
     />
   )
@@ -192,7 +212,9 @@ function FileContent({
   if (
     params.kind === 'file' &&
     !params.editor?.draft &&
-    isDocument(params.path)
+    isDocument(path) &&
+    worktree !== undefined &&
+    files
   )
     return (
       <DocumentFile
@@ -200,21 +222,20 @@ function FileContent({
           const panel = containerApi.getPanel(api.id)
           if (panel) focusContent(panel, trigger)
         }}
-        source={props.files}
+        source={files}
         worktree={worktree}
-        path={params.path}
+        path={path}
         panel={api}
         initial={params.viewer}
       />
     )
-  const kind = mediaKind(params.path)
-  if (kind && props.files.mediaUrl && params.kind === 'file')
+  const kind = mediaKind(path)
+  const { mediaUrl } = file
+  if (kind && mediaUrl && params.kind === 'file')
     return (
       <MediaFile
-        mediaUrl={props.files.mediaUrl}
-        sourceId={props.files.id}
-        worktree={params.worktree}
-        path={params.path}
+        file={{ ...file, mediaUrl }}
+        path={path}
         kind={kind}
         panel={api}
         mac={props.platform === 'macos'}
@@ -223,6 +244,7 @@ function FileContent({
   const editor = (
     <FileView
       git={
+        worktree !== undefined &&
         props.repositories?.some(
           (repo) =>
             repo.git && repo.worktrees.some((tree) => tree.path === worktree),
@@ -230,10 +252,11 @@ function FileContent({
           ? props.git
           : undefined
       }
-      language={languageOf(params.path, props.associations, params.language)}
-      source={props.files}
-      worktree={params.worktree}
-      path={params.path}
+      language={languageOf(path, props.associations, params.language)}
+      file={file}
+      worktree={worktree}
+      path={path}
+      unkept={loose !== undefined}
       platform={props.platform}
       panel={api}
       guard={guard}
@@ -243,7 +266,7 @@ function FileContent({
     />
   )
   // Keep the same CodeMirror view, including its selection and undo history.
-  if (!isMarkdown(params.path) || params.kind === 'diff') return editor
+  if (!isMarkdown(path) || params.kind === 'diff') return editor
   return (
     <>
       <div hidden={!!preview} className="h-full">

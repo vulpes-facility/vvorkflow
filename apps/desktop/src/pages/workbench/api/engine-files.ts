@@ -1,6 +1,7 @@
-import type { FileSource } from '../model/files'
+import type { FileSource, LooseFileSource } from '../model/files'
 import {
   EngineRequestError,
+  looseFiles,
   mediaUrl,
   readDocument,
   readFile,
@@ -34,6 +35,28 @@ export const engineFiles: FileSource = {
     } catch (thrown) {
       if (thrown instanceof EngineRequestError && thrown.code === 'notFound')
         return null
+      throw thrown
+    }
+  },
+}
+
+/**
+ * The files outside the open worktrees of the local engine, by the tokens
+ * of the terminal links. A refusal of a write for a changed file is the
+ * conflict of the save, as for a file of a worktree.
+ */
+export const engineLooseFiles: LooseFileSource = {
+  resolve: looseFiles.resolve,
+  open: looseFiles.open,
+  close: looseFiles.close,
+  read: looseFiles.read,
+  mediaUrl: looseFiles.mediaUrl,
+  async write(token, text, expected) {
+    try {
+      return { version: await looseFiles.write(token, text, expected) }
+    } catch (thrown) {
+      if (thrown instanceof EngineRequestError && thrown.code === 'conflict')
+        return { conflict: true }
       throw thrown
     }
   },

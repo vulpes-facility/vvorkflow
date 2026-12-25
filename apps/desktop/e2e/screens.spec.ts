@@ -86,6 +86,8 @@ const screens = [
   'screens-workbench--terminal',
   'screens-workbench--terminal-link-menu',
   'screens-workbench--terminal-link-target',
+  'screens-workbench--terminal-outside-file',
+  'screens-workbench--terminal-outside-file-light',
   'screens-workbench--agent-actions',
   'screens-workbench--agent-actions-light',
   'screens-workbench--agent-actions-reflow-320',
@@ -187,6 +189,8 @@ const screens = [
   'screens-workbench--pager-light',
   'screens-workbench--pager-room',
   'screens-workbench--pager-message',
+  'screens-workbench--pager-launch',
+  'screens-workbench--pager-launch-reflow-320',
   'screens-workbench--pager-reflow-320',
   'screens-workbench--source-control',
   'screens-workbench--source-control-commit',
@@ -369,6 +373,7 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-details--reflow-320': { width: 320, height: 640 },
   'screens-workbench--agents-reflow-320': { width: 320, height: 640 },
   'screens-workbench--pager-reflow-320': { width: 320, height: 640 },
+  'screens-workbench--pager-launch-reflow-320': { width: 320, height: 640 },
   'screens-workbench--source-control-partial-reflow-320': {
     width: 320,
     height: 640,
@@ -538,6 +543,23 @@ for (const id of screens) {
       await expect(
         page.getByRole('menuitem', { name: 'Open with…' }),
       ).toBeEnabled()
+      await page.evaluate(() =>
+        Promise.allSettled(
+          document.getAnimations().map((animation) => animation.finished),
+        ),
+      )
+    }
+    if (id.startsWith('screens-workbench--terminal-outside-file')) {
+      const hosts = page
+        .locator('.xterm-rows > div')
+        .filter({ visible: true, hasText: 'hosts' })
+      const position = { x: 12, y: 6 }
+      await hosts.hover({ force: true, position })
+      await page.locator('.xterm-screen.xterm-cursor-pointer').waitFor()
+      await hosts.click({ force: true, position, modifiers: ['Control'] })
+      await page
+        .getByRole('dialog', { name: 'Open a file outside the workspace?' })
+        .waitFor()
       await page.evaluate(() =>
         Promise.allSettled(
           document.getAnimations().map((animation) => animation.finished),
@@ -885,7 +907,14 @@ for (const id of screens) {
       await page
         .getByText('Select a room or an agent to see its messages')
         .waitFor()
-      if (id.endsWith('-room') || id.endsWith('-reflow-320')) {
+      if (id.startsWith('screens-workbench--pager-launch')) {
+        await page
+          .getByRole('region', { name: 'Agents' })
+          .getByRole('button', { name: /Ended/ })
+          .click()
+        await page.getByRole('button', { name: /launched claude,/ }).click()
+        await page.getByRole('textbox', { name: 'First prompt' }).waitFor()
+      } else if (id.endsWith('-room') || id.endsWith('-reflow-320')) {
         await page.getByRole('button', { name: 'win-tests details' }).click()
         await page.getByRole('dialog', { name: 'win-tests' }).waitFor()
       }

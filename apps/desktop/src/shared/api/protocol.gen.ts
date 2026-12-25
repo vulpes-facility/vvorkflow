@@ -685,6 +685,25 @@ export const protocol = z.object({
                           .describe(
                             'The launch profile: `claude`, `codex`, `agy` or `shell`.',
                           ),
+                        promptBytes: z
+                          .union([
+                            z
+                              .number()
+                              .int()
+                              .gte(0)
+                              .describe(
+                                'The size of the first prompt in UTF-8 bytes. Only the ledger keeps the text.',
+                              ),
+                            z
+                              .null()
+                              .describe(
+                                'The size of the first prompt in UTF-8 bytes. Only the ledger keeps the text.',
+                              ),
+                          ])
+                          .describe(
+                            'The size of the first prompt in UTF-8 bytes. Only the ledger keeps the text.',
+                          )
+                          .optional(),
                       })
                       .describe(
                         'The launch of an agent that started the session, or none for a\nterminal of the user. Since protocol 15.',
@@ -1192,6 +1211,11 @@ export const protocol = z.object({
     .describe(
       'Where a path of [`LocateEntry`] is. The answer never holds the absolute\npath that the engine found, so it never tells the home folder or a folder\nout of the reach of the client.',
     ),
+  loose_ref: z
+    .object({ token: z.string() })
+    .describe(
+      'The loose file of a token that `entry.locate` gave this connection, for\na tab of a local desktop: only a client on the computer of the engine\nopens, reads, writes or closes it, and the token reaches that one file.',
+    ),
   mail_history: z
     .object({
       agents: z.array(
@@ -1323,6 +1347,23 @@ export const protocol = z.object({
                       ),
                     model: z.union([z.string(), z.null()]).optional(),
                     profile: z.string(),
+                    prompt: z
+                      .union([
+                        z
+                          .string()
+                          .describe(
+                            'The first prompt, absent for a shell or a record from an earlier engine.',
+                          ),
+                        z
+                          .null()
+                          .describe(
+                            'The first prompt, absent for a shell or a record from an earlier engine.',
+                          ),
+                      ])
+                      .describe(
+                        'The first prompt, absent for a shell or a record from an earlier engine.',
+                      )
+                      .optional(),
                     session: z
                       .string()
                       .describe(
@@ -2133,6 +2174,30 @@ export const protocol = z.object({
           ),
         z
           .object({
+            method: z.literal('entry.openLoose'),
+            params: z
+              .object({ token: z.string() })
+              .describe(
+                'The loose file of a token that `entry.locate` gave this connection, for\na tab of a local desktop: only a client on the computer of the engine\nopens, reads, writes or closes it, and the token reaches that one file.',
+              ),
+          })
+          .describe(
+            'Keeps the loose file of a token of [`Location::Loose`] for a tab of a\nlocal desktop, until [`Request::CloseLoose`]. Answers [`Done`]. Since\nprotocol 20.',
+          ),
+        z
+          .object({
+            method: z.literal('entry.closeLoose'),
+            params: z
+              .object({ token: z.string() })
+              .describe(
+                'The loose file of a token that `entry.locate` gave this connection, for\na tab of a local desktop: only a client on the computer of the engine\nopens, reads, writes or closes it, and the token reaches that one file.',
+              ),
+          })
+          .describe(
+            'Ends a token of a loose file. Answers [`Done`]. Since protocol 20.',
+          ),
+        z
+          .object({
             method: z.literal('git.status'),
             params: z
               .object({
@@ -2679,6 +2744,36 @@ export const protocol = z.object({
               .describe('Writes the text of a file of a worktree.'),
           })
           .describe('Writes a file. Answers its new [`FileVersion`].'),
+        z
+          .object({
+            method: z.literal('file.readLoose'),
+            params: z
+              .object({ token: z.string() })
+              .describe(
+                'The loose file of a token that `entry.locate` gave this connection, for\na tab of a local desktop: only a client on the computer of the engine\nopens, reads, writes or closes it, and the token reaches that one file.',
+              ),
+          })
+          .describe(
+            'Answers the [`FileText`] of the loose file of a token that\n[`Request::OpenLoose`] keeps. Since protocol 20.',
+          ),
+        z
+          .object({
+            method: z.literal('file.writeLoose'),
+            params: z
+              .object({
+                expected: z
+                  .string()
+                  .describe('The version of the file that the text replaces.'),
+                text: z.string(),
+                token: z.string(),
+              })
+              .describe(
+                'Writes the text of the loose file of a token that `entry.openLoose`\nkeeps, as [`WriteFile`] writes a file of a worktree, only over the file\nthat is there.',
+              ),
+          })
+          .describe(
+            'Writes the loose file of a token that [`Request::OpenLoose`] keeps.\nAnswers its new [`FileVersion`]. Since protocol 20.',
+          ),
         z
           .object({
             method: z.literal('git.show'),
@@ -3737,6 +3832,25 @@ export const protocol = z.object({
                 .describe(
                   'The launch profile: `claude`, `codex`, `agy` or `shell`.',
                 ),
+              promptBytes: z
+                .union([
+                  z
+                    .number()
+                    .int()
+                    .gte(0)
+                    .describe(
+                      'The size of the first prompt in UTF-8 bytes. Only the ledger keeps the text.',
+                    ),
+                  z
+                    .null()
+                    .describe(
+                      'The size of the first prompt in UTF-8 bytes. Only the ledger keeps the text.',
+                    ),
+                ])
+                .describe(
+                  'The size of the first prompt in UTF-8 bytes. Only the ledger keeps the text.',
+                )
+                .optional(),
             })
             .describe(
               'The launch of an agent that started the session, or none for a\nterminal of the user. Since protocol 15.',
@@ -4138,6 +4252,17 @@ export const protocol = z.object({
         ),
     })
     .describe('Writes the text of a file of a worktree.'),
+  write_loose: z
+    .object({
+      expected: z
+        .string()
+        .describe('The version of the file that the text replaces.'),
+      text: z.string(),
+      token: z.string(),
+    })
+    .describe(
+      'Writes the text of the loose file of a token that `entry.openLoose`\nkeeps, as [`WriteFile`] writes a file of a worktree, only over the file\nthat is there.',
+    ),
   write_session: z
     .object({
       data: z
