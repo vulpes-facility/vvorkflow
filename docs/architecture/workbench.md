@@ -800,7 +800,8 @@ The project layer of a project is its file in the worktree that the window works
    With no setting, or with an app that the computer does not have, the action uses the default app.\
    With no default app, the action fails, and tells the user to pick an app (`failedPrecondition`).
 5. The app core starts the app with the folder as one argument, never through a shell.\
-   It refuses a path that is not a folder (`invalidArgument`).
+   It refuses a path that is not a folder (`invalidArgument`).\
+   On Windows the app gets the plain form of the folder by the path rule of the engine ([Normalize paths at each boundary](../conventions/engineering.md#normalize-paths-at-each-boundary), rule 4), and the app core refuses a folder with no plain form, because `cmd.exe` would start in another folder (`invalidArgument`).
 
 ## Browser panel
 

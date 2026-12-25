@@ -41,8 +41,10 @@ The type of a local path in the Rust code is `RealPath` (`crates/vvorkflow-engin
 2. `RealPath::resolve` converts a path from a shell, an agent, another program, or a client, once, where the path comes in.
 3. A text that this code wrote from a value, such as the base of the linked worktrees or an approved worktree, becomes a value again with no call to the file system, so a link at that path cannot widen an access.\
    A text in another form matches nothing.
-4. `RealPath::for_external` gives the form for a shell, another program, or a person, on Windows without `\\?\` where a plain path names the same entry.\
-   `paths::external` gives the same form for a path that is not a value, such as the text of a request in a message, with no call to the file system.\
+4. On Windows, one rule in `paths.rs` gives the plain form of a `\\?\` path, of a drive or of a share (`\\?\UNC\server\share` is `\\server\share`), with no call to the file system.\
+   The plain form MUST name the same entry and fit `MAX_PATH` with its NUL: at most 259 UTF-16 units, and no name that is empty, has a character that Windows refuses, ends with a dot or a space, or is a device, also with one or more extensions, such as `NUL.tar.gz`.\
+   `paths::for_shell` gives that form to a shell or another program, such as the apps of the menu of an entry or an external terminal, and refuses a path with no plain form, which such a program could read as another entry.\
+   `RealPath::for_external` and `paths::external` give the same form to a person, and the text as it is for a path with no plain form; `paths::external` also takes a path that is not a value, such as the text of a request.\
    Each message for a person MUST show a path in that form.\
    The code MUST NOT store or compare that form.
 5. A key of another engine, such as the key of a workspace of a remote PC, stays opaque text: this computer never resolves it.
