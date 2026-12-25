@@ -10,6 +10,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync, type ChildProcess } from 'node:child_process'
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -21,7 +22,7 @@ import { dirname, join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { runEnvironment, stopRun } from './profile.ts'
-import { activeTitle, screen } from './terminal.ts'
+import { activeTitle, screen, typeInTerminal } from './terminal.ts'
 import { Key, Session, startDriver, stopDriver, until } from './webdriver.ts'
 
 const app = process.env.VVORKFLOW_APP
@@ -193,6 +194,147 @@ test(
     } finally {
       await session.close()
     }
+  },
+)
+
+/** Puts an image with no text on the clipboard of the runner. */
+function copyImage() {
+  const copied = spawnSync(
+    'pwsh',
+    [
+      '-NoProfile',
+      '-STA',
+      '-Command',
+      [
+        'Add-Type -AssemblyName System.Windows.Forms, System.Drawing',
+        '[System.Windows.Forms.Clipboard]::Clear()',
+        '[System.Windows.Forms.Clipboard]::SetImage((New-Object System.Drawing.Bitmap 7, 5))',
+      ].join('; '),
+    ],
+    { encoding: 'utf8' },
+  )
+  assert.equal(copied.status, 0, copied.stderr || copied.stdout)
+}
+
+test(
+  'Alt+V and Ctrl+V with an image on the clipboard reach a program in a terminal as in Windows Terminal, and the program reads the image',
+  { skip: !runs, timeout: 300_000 },
+  async () => {
+    // Claude Code pastes an image of the clipboard with Alt+V on Windows, or
+    // learns of a paste from the empty bracketed paste of Ctrl+V, and then
+    // reads the image itself (docs/architecture/terminals.md, "Paste
+    // warnings", rule 3).
+    const folder = join(environment.VVORKFLOW_ROOT!, 'paste-input')
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(join(folder, 'notes.md'), '# paste-input\n')
+    for (const name of [
+      'paste-probe.cjs',
+      'console-records.ps1',
+      'clipboard-image.ps1',
+    ])
+      copyFileSync(join(here, name), join(folder, name))
+    copyImage()
+    const session = await Session.start(driver, app!, [folder], environment)
+    const shows = (text: string | RegExp) =>
+      until(
+        async () => {
+          const seen = await screen(session)
+          return typeof text === 'string'
+            ? seen.includes(text)
+            : text.test(seen)
+        },
+        `${String(text)} shows`,
+      )
+    // Each reader runs in the terminal, and real keys of the system go to it:
+    // Alt+V, Ctrl+V and q, which ends the reader.
+    const read = async (name: string, line: string) => {
+      const log = join(folder, `${name}.json`)
+      await typeInTerminal(session, line)
+      await shows(`${name}-ready`)
+      const box = await session.run<{ x: number; y: number }>(
+        `const box = document.querySelector('.dv-active-group .xterm-screen').getBoundingClientRect()
+         return { x: box.left + box.width / 2, y: box.top + box.height / 2 }`,
+      )
+      await input(session, [
+        { click: [box.x, box.y] },
+        { keys: ['Alt', 'V'] },
+        { keys: ['Control', 'V'] },
+        { keys: ['Q'] },
+      ])
+      return JSON.parse(
+        await until(
+          async () =>
+            existsSync(log)
+              ? readFileSync(log, 'utf8') || undefined
+              : undefined,
+          `${name} writes its input`,
+        ),
+      ) as unknown
+    }
+    const seen: Record<string, unknown> = {}
+    try {
+      await until(
+        () => session.findText('[role="treeitem"]', 'notes.md'),
+        'notes.md shows in the Explorer',
+      )
+      await session.keys([Key.control, Key.shift, 't'])
+      await until(
+        async () => (await screen(session)).trim().length > 0,
+        'the prompt shows',
+      )
+      seen.records = await read(
+        'records',
+        'pwsh -NoProfile -File console-records.ps1 -Name records -Log records.json',
+      )
+      for (const runtime of ['node', 'bun'])
+        for (const keys of ['plain', 'kitty'])
+          seen[`${runtime}-${keys}`] = await read(
+            `${runtime}-${keys}`,
+            `${runtime} paste-probe.cjs ${runtime}-${keys} ${runtime}-${keys}.json ${keys}`,
+          )
+      await typeInTerminal(
+        session,
+        'powershell -NoProfile -Sta -File clipboard-image.ps1',
+      )
+      await shows(/clipboard-(image \d+x\d+|empty)/)
+      seen.clipboard = /clipboard-(image \d+x\d+|empty)/.exec(
+        await screen(session),
+      )?.[0]
+    } catch (thrown) {
+      throw new Error(
+        `${String(thrown)}\nSeen: ${JSON.stringify(seen)}\nThe screen: ${await screen(session)}`,
+        { cause: thrown },
+      )
+    } finally {
+      await session.close()
+    }
+    const report = JSON.stringify(seen)
+    // A reader of records gets the record of Windows Terminal for Alt+V:
+    // the key V with its character and Alt.
+    const records = seen.records as number[][]
+    assert.ok(
+      records.some(
+        ([key, , character, down, state]) =>
+          key === 0x56 && character === 0x76 && down === 1 && (state! & 3) > 0,
+      ),
+      report,
+    )
+    // A reader of VT input gets ESC v for Alt+V, or with the Kitty keys
+    // CSI 118;3u, and the empty bracketed paste for Ctrl+V.
+    for (const runtime of ['node', 'bun'])
+      for (const keys of ['plain', 'kitty']) {
+        const text = seen[`${runtime}-${keys}`] as string
+        assert.ok(
+          text.includes(keys === 'kitty' ? '\x1b[118;3u' : '\x1bv'),
+          `${runtime}-${keys}: ${report}`,
+        )
+        assert.ok(
+          text.includes('\x1b[200~\x1b[201~'),
+          `${runtime}-${keys}: ${report}`,
+        )
+      }
+    // A program in the terminal reads the image of the clipboard.
+    assert.equal(seen.clipboard, 'clipboard-image 7x5', report)
   },
 )
 

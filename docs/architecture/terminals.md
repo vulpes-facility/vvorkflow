@@ -146,7 +146,9 @@ The next output can move the cursor to that row, but the engine does not restore
 6. The rules apply to each paste of the clipboard: Ctrl+V, Ctrl+Shift+V and Shift+Insert, which go through the paste event of the WebView, **Paste** in the terminal menu, and **Paste** in the Edit menu, which gives the text to the terminal as a paste event.\
    A drop of files sends their paths with no question, as a drop in Windows Terminal does.\
    The middle button does not paste on Windows.
-7. `tests/terminal-paste.test.ts` checks the rule, and `e2e/terminal-paste-rules.spec.ts` checks the dialog on the stories of each system.
+7. `tests/terminal-paste.test.ts` checks the rule, and `e2e/terminal-paste-rules.spec.ts` checks the dialog on the stories of each system.\
+   On a runner of CI, `e2e-app/system-input.test.ts` puts an image with no text on the clipboard and presses Alt+V and Ctrl+V with real keys of the system in a terminal of the app on Windows.\
+   It checks that a reader of the console input records, and programs of Node.js and Bun with and without the Kitty keys, as Claude Code, get Alt+V as Windows Terminal sends it and the empty bracketed paste, and that a program in the terminal reads the image as Claude Code does.
 
 ### Paste filter
 
