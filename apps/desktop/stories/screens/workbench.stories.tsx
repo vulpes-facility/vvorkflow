@@ -1645,6 +1645,22 @@ export const NoticeLight: Story = {
 }
 export const NoticeReflow320: Story = { ...Notice }
 
+/** The current notice and two errors that it covers, newest first. */
+export const Notifications: Story = {
+  ...Notice,
+  args: {
+    ...Notice.args,
+    reconnecting: true,
+    terminalProblem:
+      'Cannot restore the terminal session.\nThe engine did not answer.',
+  },
+}
+export const NotificationsLight: Story = {
+  ...Notifications,
+  globals: { colorScheme: 'light' },
+}
+export const NotificationsReflow320: Story = { ...Notifications }
+
 /**
  * The notice while the window restores its connection to the engine, after
  * a probe that did not reach it. It has no action: it goes when the engine

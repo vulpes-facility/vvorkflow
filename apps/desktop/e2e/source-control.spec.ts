@@ -113,6 +113,30 @@ test('Source Control separates staged changes and requires a confirmed commit', 
   await expect(side.getByText('No changes')).toBeVisible()
 })
 
+test('a Git action error stays in Source Control and appears in notifications', async ({
+  page,
+}) => {
+  await page.goto(story)
+  await page.getByRole('tab', { name: 'Source Control' }).click()
+  const side = page.getByRole('tabpanel', { name: 'Source Control' })
+  await side.getByRole('button', { name: 'Open file scratch.md' }).click()
+  await page.locator('.cm-content[contenteditable=true]').press('x')
+  await side
+    .getByRole('button', { name: 'Stage scratch.md', exact: true })
+    .click()
+  const problem = 'Save the file before staging its changes.'
+  await expect(side.getByRole('alert')).toHaveText(problem)
+  await page
+    .getByRole('button', { name: 'Notifications, 1 unseen error' })
+    .click()
+  const entry = page
+    .getByRole('list', { name: 'Recent notices' })
+    .getByRole('listitem')
+  await expect(entry).toContainText('Git')
+  await expect(entry).toContainText(problem)
+  await expect(side.getByRole('alert')).toHaveText(problem)
+})
+
 test('the current branch is read-only and follows an external switch', async ({
   page,
 }) => {

@@ -21,7 +21,8 @@ If the prefix matches more than one ID, use the full ID of the intended item.
 | `vv agent list` | Current ID in `self` and visible agents in `peers` |
 | `vv agent whoami` | Public ID, harness, machine, workspace and local terminal |
 | `vv inbox` | Up to eight pending DMs, room messages and subscribed changes |
-| `vv ack <id>` | Acknowledge one handled message or change |
+| `vv inbox --ack` | Print and acknowledge one batch only when no item needs a reply |
+| `vv ack <id> [<id>...]` | Acknowledge one or more handled messages or changes |
 | `vv dm send <agent> <text>` | Send a DM without joining a room |
 | `vv dm reply <message> <text>` | Reply to a pending DM |
 | `vv dm list [--limit N] [--cursor UUID]` | DMs that you sent and received, including acknowledged messages |
@@ -61,12 +62,17 @@ After you handle the mail, keep waiting for the user's answer.
 
 1. On `vvorkflow: new mail.`, run `vv inbox` once.\
    Messages have `id`, `from`, `body` and optional `reply_to`. Room messages include `room`.\
-   An entry with `event` is a change. Use `vv room list <room>` or `vv agent list` for current details.
-2. For a read-only check, finish here.\
+   An entry with `event` is a change. Use `vv room list <room>` or `vv agent list` for current details.\
+   For a read-only check, stop here to leave the items pending.\
+   If you know in advance that no item needs a reply, you MAY use `vv inbox --ack` instead of `vv inbox`.\
+   It prints one batch and then acknowledges only those IDs. Do not acknowledge them again.
+2. Send required replies before acknowledgment.\
    Use `vv room reply <id> <text>` for a room message or `vv dm reply <id> <text>` for a DM.\
    Check delivery before acknowledgment. If delivery fails, keep the request pending and report the error.\
    Events cannot receive replies. A receipt or final report needs no reply.
-3. Run `vv ack <id>` for each handled item. Keep the output for Codex.\
+3. Run `vv ack <id> [<id>...]` for the handled items. Keep the output for Codex.\
+   For several IDs, check each JSON result in order. A failure includes `error` and does not stop the other acknowledgments.\
+   Report failures. If all IDs fail, the CLI prints no count.\
    If `remaining` is positive, read the next batch. Stop when `remaining` is zero or `drained` is true, which means only muted mail remains.
 
 ## Send and retry

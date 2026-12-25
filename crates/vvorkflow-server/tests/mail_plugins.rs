@@ -39,8 +39,8 @@ fn help_shows_groups_and_commands_without_a_registration() {
     }
     assert!(all.starts_with("vv <command>"));
     assert!(show(&["help", "room", "join"]).contains("vvorkflow-frontend"));
-    assert!(show(&["help", "inbox"]).contains("vv inbox"));
-    assert!(show(&["ack", "--help"]).contains("vv ack"));
+    assert!(show(&["help", "inbox"]).contains("vv inbox [--ack]"));
+    assert!(show(&["ack", "--help"]).contains("vv ack <id> [<id>...]"));
     assert!(!all.contains("--session"));
     assert!(!all.contains("msg"));
     assert!(!all.contains("run <"));
@@ -593,7 +593,7 @@ async fn codex_plugin_uses_the_host_hook_command_and_only_joins_workspace_termin
     let manifest: Value = serde_json::from_str(include_str!("../mail/codex.json")).unwrap();
     let id = Uuid::new_v4().to_string();
     let turn = Uuid::new_v4();
-    let start = |event: &str, workspace: bool, drained: bool| {
+    let start = |event: &str, workspace: bool, response: &str| {
         eprintln!("Checking Codex {event} with workspace={workspace}");
         let handler = &manifest["hooks"]["hooks"][event][0]["hooks"][0];
         #[cfg(windows)]
@@ -637,11 +637,11 @@ async fn codex_plugin_uses_the_host_hook_command_and_only_joins_workspace_termin
             Some(json!({
                 "hook_event_name":event, "session_id":id, "turn_id":turn, "cwd":cwd,
                 "prompt": if event == "UserPromptSubmit" { "vvorkflow: new mail." } else { "" },
-                "tool_name":"Bash", "tool_response":if drained { "{\"remaining\":0}\n" } else { "" }
+                "tool_name":"Bash", "tool_response":response
             })),
         )
     };
-    let hook = async |event: &str, workspace: bool| start(event, workspace, true).await.value();
+    let hook = async |event: &str, workspace: bool| start(event, workspace, "").await.value();
     assert!(hook("SessionStart", false).await.is_null());
     let registered = hook("SessionStart", true).await;
     assert_eq!(
@@ -658,13 +658,14 @@ async fn codex_plugin_uses_the_host_hook_command_and_only_joins_workspace_termin
     terminal.hook(&sender, "SessionStart");
     let list = terminal.list("CLAUDE_CODE_SESSION_ID", &sender);
     let recipient = list["peers"][0]["id"].as_str().unwrap();
-    let command = |args: &[&str]| {
+    let command = || {
         let mut cli = terminal.cli();
         cli.env("CODEX_THREAD_ID", &id)
             .env("VVORKFLOW_SESSION", "stale")
             .env("VVORKFLOW_MAILBOX_KEY", Uuid::new_v4().to_string());
-        execute(cli, args, None)
+        cli
     };
+    let mut receipt = String::new();
     for event in ["UserPromptSubmit", "PostToolUse"] {
         assert_eq!(
             manifest["hooks"]["hooks"][event][0]["hooks"][0]["async"],
@@ -678,8 +679,8 @@ async fn codex_plugin_uses_the_host_hook_command_and_only_joins_workspace_termin
         // One of two identical subscriptions must return immediately. This
         // gives us a readiness barrier without sleeps or a real Codex client.
         let (returned, mut waiting) = match futures_util::future::select(
-            Box::pin(start(event, true, true)),
-            Box::pin(start(event, true, true)),
+            Box::pin(start(event, true, &receipt)),
+            Box::pin(start(event, true, &receipt)),
         )
         .await
         {
@@ -707,22 +708,46 @@ async fn codex_plugin_uses_the_host_hook_command_and_only_joins_workspace_termin
                 .await
                 .is_err()
         );
-        assert!(start("PostToolUse", true, false).await.value().is_null());
+        assert!(start("PostToolUse", true, "").await.value().is_null());
         assert_eq!(
             waiting.await.value(),
             json!({"hookSpecificOutput":{
                 "hookEventName":event,"additionalContext":"vvorkflow: new mail."
             }})
         );
-        assert_eq!(command(&["inbox"])[0]["id"], sent["id"]);
+        // Rearm the hook with the actual multi-line output of the CLI.
+        if event == "UserPromptSubmit" {
+            execute(
+                terminal.agent(&sender),
+                &["dm", "send", recipient, "second"],
+                None,
+            );
+        }
+        let items = execute(command(), &["inbox"], None);
+        assert_eq!(items[0]["id"], sent["id"]);
+        let mut args = vec!["ack"];
+        args.extend(
+            items
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|item| item["id"].as_str().unwrap()),
+        );
+        let ack = finish(command(), &args, None);
+        assert!(
+            ack.closed && ack.status.is_some_and(|s| s.success()),
+            "{ack}"
+        );
+        receipt = String::from_utf8(ack.stdout).unwrap();
+        assert_eq!(receipt.lines().last(), Some(r#"{"remaining":0}"#));
         assert_eq!(
-            command(&["ack", sent["id"].as_str().unwrap()]),
-            json!({"remaining":0})
+            receipt.lines().count(),
+            if event == "UserPromptSubmit" { 3 } else { 1 }
         );
     }
     assert!(hook("Stop", true).await.is_null());
     assert!(hook("Interrupt", true).await.is_null());
-    assert!(hook("PostToolUse", true).await.is_null());
+    assert!(start("PostToolUse", true, &receipt).await.value().is_null());
     terminal.hook(&sender, "SessionEnd");
     assert!(hook("SessionEnd", true).await.is_null());
     assert!(
@@ -1845,6 +1870,122 @@ async fn short_commands_share_one_inbox_and_return_reusable_keys() {
     let history = read(&["dm", "list"]);
     assert_eq!(ids(&history), [reply["id"].clone(), dm["id"].clone()]);
     assert!(history["messages"][1]["to"][0]["acked_ms"].is_u64());
+}
+
+/// Read a batch command's JSON lines, including partial results on failure.
+fn batch(command: Command, args: &[&str], success: bool) -> Vec<Value> {
+    let run = finish(command, args, None);
+    assert!(
+        run.closed && run.status.is_some_and(|s| s.success() == success),
+        "{run}"
+    );
+    std::str::from_utf8(&run.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap_or_else(|_| panic!("{run}")))
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn acknowledgments_report_each_id_in_order_and_continue_after_errors() {
+    let terminal = Terminal::new("ack", None).await;
+    let a = Uuid::new_v4().to_string();
+    let b = Uuid::new_v4().to_string();
+    terminal.hook(&a, "SessionStart");
+    terminal.hook(&b, "SessionStart");
+    let read = |args: &[&str]| execute(terminal.agent(&b), args, None);
+    let id = read(&["agent", "whoami"]);
+    let send = |body: &str| {
+        execute(
+            terminal.agent(&a),
+            &["dm", "send", id["id"].as_str().unwrap(), body],
+            None,
+        )
+    };
+    let messages = ["one", "two", "three", "four"].map(send);
+    let [first, second, third, fourth] = messages.each_ref().map(|m| m["id"].as_str().unwrap());
+    let short = &first[..12];
+    let lines = batch(
+        terminal.agent(&b),
+        &["ack", short, "bad", second, first],
+        false,
+    );
+    assert_eq!(lines.len(), 5);
+    assert_eq!(lines[0], json!({"id":short,"ok":true}));
+    assert_eq!(lines[2], json!({"id":second,"ok":true}));
+    for (index, input) in [(1, "bad"), (3, first)] {
+        assert_eq!(lines[index]["id"], input);
+        assert_eq!(lines[index]["ok"], false);
+        assert!(lines[index]["error"].is_string());
+    }
+    assert_eq!(lines[4], json!({"remaining":2}));
+    let failed = batch(terminal.agent(&b), &["ack", first, second], false);
+    assert_eq!(failed.len(), 2);
+    assert!(failed.iter().all(|result| result["ok"] == false));
+    let lines = batch(terminal.agent(&b), &["ack", fourth, third], true);
+    assert_eq!(
+        lines,
+        [
+            json!({"id":fourth,"ok":true}),
+            json!({"id":third,"ok":true}),
+            json!({"remaining":0}),
+        ]
+    );
+    assert_eq!(read(&["inbox"]), json!([]));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn inbox_ack_prints_one_batch_and_leaves_the_rest_pending() {
+    let terminal = Terminal::new("inbox", None).await;
+    let a = Uuid::new_v4().to_string();
+    let b = Uuid::new_v4().to_string();
+    terminal.hook(&a, "SessionStart");
+    terminal.hook(&b, "SessionStart");
+    let read = |args: &[&str]| execute(terminal.agent(&b), args, None);
+    let send = |args: &[&str]| execute(terminal.agent(&a), args, None);
+    let id = read(&["agent", "whoami"]);
+    read(&["event", "unsub", "dm.received"]);
+    for n in 0..8 {
+        send(&[
+            "dm",
+            "send",
+            id["id"].as_str().unwrap(),
+            &format!("muted {n}"),
+        ]);
+    }
+    read(&["event", "sub", "room.join"]);
+    read(&["room", "join", "project-build"]);
+    send(&["room", "join", "project-build"]);
+    let before = read(&["inbox"]);
+    assert_eq!(before[0]["event"], "room.join");
+    assert_eq!(before.as_array().unwrap().len(), 8);
+    // A failed write of the array must not consume even its first item.
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let mut command = terminal.agent(&b);
+    only_standard_streams(&mut command);
+    let output = command
+        .args(["inbox", "--ack"])
+        .stdout(writer)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert_eq!(read(&["inbox"]), before);
+
+    let lines = batch(terminal.agent(&b), &["inbox", "--ack"], true);
+    assert_eq!(lines.len(), 10);
+    assert_eq!(lines[0], before);
+    for (index, item) in before.as_array().unwrap().iter().enumerate() {
+        assert_eq!(lines[index + 1], json!({"id":item["id"], "ok":true}));
+    }
+    assert_eq!(lines[9], json!({"remaining":1,"drained":true}));
+    let pending = read(&["inbox"]);
+    assert_eq!(pending[0]["body"], "muted 7");
+    assert_eq!(
+        read(&["ack", pending[0]["id"].as_str().unwrap()]),
+        json!({"remaining":0})
+    );
+    assert_eq!(read(&["inbox", "--ack"]), json!([]));
 }
 
 /// The message IDs of a history page, newest first.

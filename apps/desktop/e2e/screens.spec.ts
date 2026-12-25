@@ -141,6 +141,9 @@ const screens = [
   'screens-workbench--notice',
   'screens-workbench--notice-light',
   'screens-workbench--notice-reflow-320',
+  'screens-workbench--notifications',
+  'screens-workbench--notifications-light',
+  'screens-workbench--notifications-reflow-320',
   'screens-workbench--reconnecting',
   'screens-workbench--file-notice',
   'screens-workbench--file-notice-light',
@@ -302,6 +305,7 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-workbench--long-tab-names-reflow-320': { width: 320, height: 640 },
   'screens-workbench--many-tabs-reflow-320': { width: 320, height: 640 },
   'screens-workbench--notice-reflow-320': { width: 320, height: 256 },
+  'screens-workbench--notifications-reflow-320': { width: 320, height: 256 },
   'screens-workbench--agent-actions-reflow-320': { width: 320, height: 256 },
   'screens-workbench--file-notice-reflow-320': { width: 320, height: 256 },
   'screens-editor--reflow-320': { width: 320, height: 256 },
@@ -612,6 +616,14 @@ for (const id of screens) {
         .getByRole('button', { name: 'Retry' })
         .waitFor()
       await page.getByRole('tab', { name: 'README.md', exact: true }).waitFor()
+    }
+
+    if (id.startsWith('screens-workbench--notifications')) {
+      await page.getByRole('tab', { name: 'README.md', exact: true }).waitFor()
+      await page
+        .getByRole('button', { name: 'Notifications, 2 unseen errors' })
+        .click()
+      await page.getByRole('list', { name: 'Recent notices' }).waitFor()
     }
 
     if (id === 'screens-workbench--reconnecting') {

@@ -138,9 +138,11 @@ import { CloseDialog } from './editor-area/close-dialog'
 import { StatusBar, type StatusItem } from './status-bar/status-bar'
 import {
   firstNotice,
+  NoticeHistory,
   PanelNotices,
   PanelNoticesContext,
   type Notice,
+  type NoticeSource,
 } from '../model/notices'
 import { MenuBar } from './title-bar/menu-bar'
 import { TitleBar } from './title-bar/title-bar'
@@ -225,23 +227,51 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   const [guard] = useState(() => new CloseGuard(setCloseRequest))
   const [ownJournal] = useState(() => new WorkspaceJournal())
   const journal = props.journal ?? ownJournal
-  const [backupError, setBackupError] = useState<string>()
-  const [actionError, setActionError] = useState<string>()
+  const [history] = useState(() => new NoticeHistory())
+  const [backupError, setBackupError] = useState<Notice>()
+  const [actionError, setActionError] = useState<Notice>()
+  const reportError = useCallback(
+    (source: NoticeSource, reason: unknown) => {
+      setActionError(
+        history.add({
+          source,
+          message: errorText(reason),
+          level: 'action',
+          dismiss: () => setActionError(undefined),
+        }),
+      )
+    },
+    [history],
+  )
   // The result of the last drop of files from the system.
   const [dropNotice, setDropNotice] = useState<Notice>()
+  const reportDrop = useCallback(
+    (notice?: Notice) => {
+      setDropNotice(notice && history.add(notice))
+    },
+    [history],
+  )
   // The last action of an agent, until the user shows or dismisses its tab.
-  const [agentNotice, setAgentNotice] = useState<{
-    message: string
-    panel: string
-  }>()
+  const [agentNotice, setAgentNotice] = useState<Notice & { panel: string }>()
   const [tabAsked, setTabAsked] = useState<{ panel: string }>()
-  const [panelNotices] = useState(() => new PanelNotices())
+  const [panelNotices] = useState(() => new PanelNotices(history))
   useLayoutEffect(() => {
-    journal.onFailure(setBackupError)
+    journal.onFailure((problem) => {
+      if (problem === undefined) return setBackupError(undefined)
+      setBackupError(
+        history.add({
+          source: 'Workspace',
+          message: `Workspace backup failed. ${problem}`,
+          level: 'edits',
+          retry: () => void journal.flush(),
+          dismiss: () => setBackupError(undefined),
+        }),
+      )
+    })
     guard.configure(props.workspace ? journal.flush : undefined, (error) =>
-      setActionError(errorText(error)),
+      reportError('Workspace', error),
     )
-  }, [journal, guard, props.workspace])
+  }, [journal, guard, props.workspace, history, reportError])
   // The ids of the panels of the editor area.
   const [tabIds, setTabIds] = useState<ReadonlySet<string>>(new Set())
   const onOpenFolder =
@@ -503,9 +533,9 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   const pickFolderOf = useCallback(
     (group: WorkspaceGroup) =>
       void openFolderOf(group).catch((error: unknown) =>
-        setActionError(errorText(error)),
+        reportError('Workspace', error),
       ),
-    [openFolderOf],
+    [openFolderOf, reportError],
   )
   // The engine of a window on a remote engine, whose Open folder lists the
   // folders of that engine.
@@ -654,41 +684,34 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   const activeNotices = useSyncExternalStore(panelNotices.subscribe, () =>
     panelNotices.get(activeId),
   )
-  const notice = firstNotice([
-    backupError === undefined
-      ? undefined
-      : {
-          message: `Workspace backup failed. ${backupError}`,
-          level: 'edits',
-          retry: () => void journal.flush(),
-          dismiss: () => setBackupError(undefined),
-        },
-    ...activeNotices,
-    actionError === undefined
-      ? undefined
-      : {
-          message: actionError,
-          level: 'action',
-          dismiss: () => setActionError(undefined),
-        },
-    dropNotice,
-    agentNotice && {
-      message: agentNotice.message,
+  const states: Notice[] = []
+  if (props.reconnecting)
+    states.push({
+      source: 'Engine',
+      message: 'Reconnecting…',
       tone: 'info',
-      level: 'action',
-      action: {
-        label: 'Show',
-        run: () => setTabAsked({ panel: agentNotice.panel }),
-      },
-      dismiss: () => setAgentNotice(undefined),
-    },
-    props.reconnecting
-      ? { message: 'Reconnecting…', tone: 'info', level: 'state' }
-      : undefined,
-    props.syncProblem && { ...props.syncProblem, level: 'state' },
-    props.terminalProblem
-      ? { message: props.terminalProblem, level: 'state' }
-      : undefined,
+      level: 'state',
+    })
+  if (props.syncProblem)
+    states.push({ source: 'Workspace', ...props.syncProblem, level: 'state' })
+  if (props.terminalProblem)
+    states.push({
+      source: 'Terminal',
+      message: props.terminalProblem,
+      level: 'state',
+    })
+  const previousStates = useRef<Notice[]>([])
+  useLayoutEffect(() => {
+    history.changes(previousStates.current, states)
+    previousStates.current = states
+  })
+  const notice = firstNotice([
+    backupError,
+    ...activeNotices,
+    actionError,
+    dropNotice,
+    agentNotice,
+    ...states,
   ])
   const closeWindow = windowControls?.close
   const file = tabOf(active?.params)
@@ -752,7 +775,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       const text = relative
         ? path
         : displayPath(worktree === undefined ? path : childPath(worktree, path))
-      const refuse = (error: unknown) => setActionError(errorText(error))
+      const refuse = (error: unknown) => reportError('Files', error)
       // The write starts in the event of the press, which WebKit asks for.
       // A webview without a clipboard can throw before it gives a promise.
       try {
@@ -761,7 +784,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         refuse(error)
       }
     },
-    [],
+    [reportError],
   )
   const revealInExplorer = useCallback(
     (worktree: string, path: string) => {
@@ -776,9 +799,9 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       openExternalEntry &&
       ((worktree: string, path: string) =>
         void openExternalEntry({ worktree, path }, 'reveal').catch(
-          (error: unknown) => setActionError(errorText(error)),
+          (error: unknown) => reportError('Files', error),
         )),
-    [openExternalEntry],
+    [openExternalEntry, reportError],
   )
   const tabActions = useMemo(
     () => ({
@@ -835,7 +858,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
           : () => {
               void workspaceList
                 ?.switchTo(group, entry)
-                .catch((error: unknown) => setActionError(errorText(error)))
+                .catch((error: unknown) => reportError('Workspace', error))
             },
     })),
     ...command('go-to-line', textFile ? inEditor(gotoLine) : undefined),
@@ -886,7 +909,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         ? () => {
             void windowControls
               .newWindow()
-              .catch((error: unknown) => setActionError(errorText(error)))
+              .catch((error: unknown) => reportError('Window', error))
           }
         : undefined,
     ),
@@ -1197,9 +1220,19 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
           event.event === 'ide.open'
             ? openForAgent(api, event.params).id
             : terminalPanelId(event.params.id)
-        setAgentNotice({ message, panel })
+        setAgentNotice(
+          history.add({
+            source: 'Agent',
+            message,
+            panel,
+            tone: 'info',
+            level: 'action',
+            action: { label: 'Show', run: () => setTabAsked({ panel }) },
+            dismiss: () => setAgentNotice(undefined),
+          }),
+        )
       }),
-    [agentActions],
+    [agentActions, history],
   )
   useEffect(() => {
     if (!props.requestedTerminal) return
@@ -1455,7 +1488,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     }
     setRemoving(true)
     await detach()
-      .catch((error: unknown) => setActionError(errorText(error)))
+      .catch((error: unknown) => reportError('Workspace', error))
       .finally(() => setRemoving(false))
   }
   const activeView =
@@ -1515,7 +1548,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
           )
         else setOutside({ token, path, reveal })
       })
-      .catch((error: unknown) => setActionError(errorText(error)))
+      .catch((error: unknown) => reportError('Files', error))
   }
   const openAsked = () => {
     const asked = outside
@@ -1531,7 +1564,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
           }),
         ),
       )
-      .catch((error: unknown) => setActionError(errorText(error)))
+      .catch((error: unknown) => reportError('Files', error))
   }
   // The last closed tab of an open worktree, or of a page, opens again.
   const reopenClosedTab = useEffectEvent(() => {
@@ -1603,7 +1636,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
             showView('explorer')
             setRevealed({ worktree, path, at: Date.now() })
           },
-          refuse: setActionError,
+          refuse: (message) => reportError('Terminal', message),
           apps: props.externalEntryApps,
           // A link of another computer opens a checked copy of its file.
           external:
@@ -1611,7 +1644,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
             ((target, action) =>
               void props
                 .onOpenExternalEntry?.(target, action)
-                .catch((error: unknown) => setActionError(errorText(error)))),
+                .catch((error: unknown) => reportError('Files', error))),
           remote: !local,
           classify: props.onRemoteFileClass,
           openLoose: looseFiles && openOutside,
@@ -1714,7 +1747,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
           <WorkspacesView
             list={workspaceList}
             engineName={nameOfEngine}
-            onError={setActionError}
+            onError={(message) => reportError('Workspace', message)}
             onNewWorkspace={(group) => setNewWorkspace({ group, open: true })}
             onOpenFolder={pickFolderOf}
             onEngineSettings={
@@ -1867,7 +1900,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
           if (chosen)
             void workspaceList
               .switchTo(chosen.group, chosen.entry)
-              .catch((error: unknown) => setActionError(errorText(error)))
+              .catch((error: unknown) => reportError('Workspace', error))
         },
       },
     }
@@ -1889,7 +1922,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         choose: (path) => {
           if (!path) return setNewWorkspace({ group, open: true })
           void showFolder(group, path).catch((error: unknown) =>
-            setActionError(errorText(error)),
+            reportError('Workspace', error),
           )
         },
       },
@@ -2207,6 +2240,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                                 </PageActions.Provider>
                               </div>
                               <StatusBar
+                                history={history}
                                 notice={notice}
                                 start={[
                                   ...engineItem,
@@ -2372,7 +2406,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                             queryKey[3] === worktree,
                         })
                       }
-                      onNotice={setDropNotice}
+                      onNotice={reportDrop}
                     />
                   )}
                 </EditorDocuments.Provider>

@@ -1,5 +1,6 @@
 import { Channel, invoke } from '@tauri-apps/api/core'
 import { z } from 'zod'
+import presets from '../../../../../crates/vvorkflow-protocol/pairing-presets.json'
 import { onWindowEvent } from './window'
 
 const permission = z.enum([
@@ -9,6 +10,17 @@ const permission = z.enum([
   'terminal',
   'admin',
 ])
+/** Local choices shared with the CLI. The pairing protocol only receives the edited list. */
+export const pairingPresets = z
+  .array(
+    z.object({
+      label: z.string(),
+      peer: z.array(permission),
+      client: z.array(permission).optional(),
+    }),
+  )
+  .parse(Object.values(presets))
+
 const state = z.object({
   managed: z.boolean(),
   enabled: z.boolean().nullish(),

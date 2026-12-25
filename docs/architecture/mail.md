@@ -170,7 +170,11 @@ See the [README](../../README.md#install-the-pager-plugin) for installation and 
    If the experimental queue API is unavailable, the helper uses `codex queue`.\
    This fallback cannot withdraw pending notices.\
    The app server for usage and queue requests and the `codex queue` fallback MUST use `--disable plugins` to keep the installed plugins and their caches unchanged.\
-   The recipient reads at most eight messages at a time and explicitly acknowledges each handled ID.\
+   The recipient reads at most eight items at a time and acknowledges each handled ID.\
+   For several IDs, the CLI MUST call the same acknowledgment command for each ID in order, even if an earlier ID failed.\
+   It prints a result for each ID and, after any success, the last count on its own line for the Codex hook.\
+   `vv inbox --ack` MUST print and flush one batch before it acknowledges the IDs in that batch.\
+   Use it only when no item needs a reply.\
    The plugin MUST NOT type into the PTY or forward a message body as a user prompt.
 6. Antigravity uses one background `event wait` and starts another after it drains a batch.
 7. The `SessionStart` hook and `agent register` use the same registration request.\

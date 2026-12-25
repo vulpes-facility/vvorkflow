@@ -72,12 +72,14 @@ export function SharingSettings({
     const found: Notice[] = []
     if (problem)
       found.push({
+        source: 'Workspace',
         message: problem,
         level: 'action',
         dismiss: () => setProblem(undefined),
       })
     if (listProblem)
       found.push({
+        source: 'Workspace',
         message: listProblem,
         level: 'state',
         action: {
@@ -91,6 +93,7 @@ export function SharingSettings({
       })
     if (readProblem)
       found.push({
+        source: 'Workspace',
         message: readProblem,
         level: 'state',
         retry: () => void refetch(),

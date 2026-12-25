@@ -385,6 +385,108 @@ test('an automatic backup during a composition keeps the composed text and shows
   await expect(page.getByText(/backup failed/i)).toHaveCount(0)
 })
 
+const bell = (page: Page) =>
+  page.getByRole('button', { name: /^Notifications/ })
+const recent = (page: Page) =>
+  page.getByRole('list', { name: 'Recent notices' })
+
+test('notifications keep the full text in order and copy one message at a time', async ({
+  page,
+}) => {
+  await page.goto(story('notifications'))
+  await expect(readme(page)).toBeVisible()
+  await expect(bell(page)).toHaveAccessibleName(
+    'Notifications, 2 unseen errors',
+  )
+  const before = await layout(page)
+  const button = await bell(page).boundingBox()
+  await bell(page).click()
+  await expect(bell(page)).toHaveAccessibleName('Notifications')
+  expect(await bell(page).boundingBox()).toEqual(button)
+  expect(await layout(page)).toEqual(before)
+  const entries = recent(page).getByRole('listitem')
+  await expect(entries).toHaveCount(3)
+  await expect(entries).toContainText(['Terminal', 'Workspace', 'Engine'])
+  await expect(entries.locator('time[datetime]')).toHaveCount(3)
+  await expect(entries.nth(1)).toContainText(
+    /Cannot read .* until the file is valid again\./,
+  )
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: async (text: string) => {
+          if (window.copied) throw new Error('Clipboard unavailable')
+          window.copied = [text]
+        },
+      },
+    })
+  })
+  const copy = entries.getByRole('button', { name: 'Copy' })
+  await copy.first().click()
+  await expect(entries.first().getByRole('status')).toHaveText('Copied')
+  expect(await page.evaluate(() => window.copied)).toEqual([
+    'Cannot restore the terminal session.\nThe engine did not answer.',
+  ])
+  await copy.nth(1).click()
+  await expect(entries.nth(1).getByRole('alert')).toHaveText(
+    'Clipboard unavailable',
+  )
+  await expect(entries.first().getByRole('status')).toBeEmpty()
+  await page.getByRole('button', { name: 'Close notifications' }).click()
+  await expect(recent(page)).toBeHidden()
+  await expect(bell(page)).toHaveAccessibleName('Notifications')
+  await expect(notice(page).getByRole('status')).toHaveText('Reconnecting…')
+  expect(await layout(page)).toEqual(before)
+})
+
+test('the current notice opens its entry in a narrow window and Escape returns to the notice', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 256 })
+  await page.goto(story('notifications'))
+  await expect(readme(page)).toBeVisible()
+  const before = await layout(page)
+  const current = notice(page).getByRole('button', { name: 'Reconnecting…' })
+  await current.press('Enter')
+  const entry = recent(page).getByRole('listitem').last()
+  await expect(entry).toHaveText(/Reconnecting…/)
+  await expect(entry).toBeFocused()
+  await expect(entry).toBeInViewport({ ratio: 0.98 })
+  await expect(bell(page)).toHaveAccessibleName('Notifications')
+  expect(await layout(page)).toEqual(before)
+  await page.keyboard.press('Escape')
+  await expect(current).toBeFocused()
+  await expect(recent(page)).toBeHidden()
+  expect(await layout(page)).toEqual(before)
+})
+
+test('notifications start empty and keep dismissed failures only in this window', async ({
+  page,
+}) => {
+  await openReadme(page)
+  const before = await layout(page)
+  await expect(bell(page)).toHaveAccessibleName('Notifications')
+  await bell(page).click()
+  await expect(page.getByText('No notifications yet.')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.getByRole('textbox', { name: 'README.md' }).focus()
+  await failBackup(page, 'One more edit.')
+  await expect(bell(page)).toHaveAccessibleName('Notifications, 1 unseen error')
+  await notice(page).getByRole('button', { name: refused }).click()
+  await expect(recent(page).getByRole('listitem')).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(
+    notice(page).getByRole('button', { name: 'Retry' }),
+  ).toBeVisible()
+  await notice(page).getByRole('button', { name: 'Dismiss' }).click()
+  await bell(page).click()
+  await expect(recent(page)).toContainText(refused)
+  expect(await layout(page)).toEqual(before)
+  await page.reload()
+  await bell(page).click()
+  await expect(page.getByText('No notifications yet.')).toBeVisible()
+})
+
 test('a refused backup shows its notice in the status bar without moving the editor area, and Retry keeps the edit', async ({
   page,
 }) => {

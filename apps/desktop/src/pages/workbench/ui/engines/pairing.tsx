@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import type {
-  DeviceAccess,
-  PairPrompt,
-  PairTarget,
-  Permission,
+import {
+  pairingPresets,
+  type DeviceAccess,
+  type PairPrompt,
+  type PairTarget,
+  type Permission,
 } from '@/shared/api'
 import { Button, Checkbox } from '@/shared/ui'
 import { errorText } from '@/shared/lib'
@@ -40,6 +41,27 @@ export function Grants({
       <legend className="mb-1 text-xs font-medium">
         Share from this device
       </legend>
+      <div
+        role="group"
+        aria-label="Permission presets"
+        className="flex flex-wrap gap-1"
+      >
+        {pairingPresets.map(({ label, peer, client }) => {
+          const permissions = clientOnly ? client : peer
+          return permissions ? (
+            <Button
+              key={label}
+              type="button"
+              variant="outline"
+              size="xs"
+              disabled={disabled}
+              onClick={() => change([...permissions])}
+            >
+              {label}
+            </Button>
+          ) : null
+        })}
+      </div>
       <div className="flex flex-wrap gap-x-4 gap-y-1">
         {choices
           .filter(([key]) => !clientOnly || (key !== 'admin' && key !== 'mail'))
