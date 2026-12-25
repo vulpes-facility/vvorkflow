@@ -6,7 +6,8 @@ import { Terminal, type ITheme } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import type { TerminalSession, TerminalSink } from '@/shared/api'
-import { readColorToken, readPixelToken, readToken } from '@/shared/lib'
+import { readColorToken, readToken } from '@/shared/lib'
+import { defaultTerminalFontSize } from '@/shared/terminal-font'
 import { Button } from './button'
 import { bridgeHangulComposition } from './hangul-composition'
 import { terminalFind, type TerminalFind } from './terminal-find'
@@ -234,8 +235,7 @@ export function TerminalSurface({
         fontFamily: next.fontFamily
           ? next.fontFamily + ', ' + mono
           : readToken('--vv-terminal-font-family', mono),
-        fontSize:
-          next.fontSize ?? readPixelToken('--vv-terminal-font-size', 13),
+        fontSize: next.fontSize ?? defaultTerminalFontSize(),
         lineHeight:
           next.lineHeight ??
           Number(readToken('--vv-terminal-line-height', '1.2')),

@@ -3,13 +3,9 @@
  * docs/architecture/terminals.md, "Zoom"): a zoom command changes the font
  * size of the terminal with the focus, as the standard terminal of each
  * system does, and in another place the zoom of the windows, as VS Code does.
+ * The font size of a terminal has its own model in `@/shared/terminal-font`.
  */
-
-/** A step of a zoom command: in, out, or back to the default. */
-export type ZoomStep = 1 | -1 | 0
-
-/** The font sizes of a zoomed terminal, in CSS pixels. */
-export const TERMINAL_FONT_SIZES = { min: 8, max: 48 } as const
+import type { ZoomStep } from '@/shared/terminal-font'
 
 /** The zoom levels of the windows; each level is 1.2 times the level below. */
 export const WINDOW_ZOOM_LEVELS = { min: -4, max: 5 } as const
@@ -19,25 +15,6 @@ export const zoomEvent = 'vvorkflow:zoom'
 
 const clamp = (value: number, min: number, max: number) =>
   Math.min(max, Math.max(min, value))
-
-/**
- * The font size of a terminal with a zoom of `delta` steps of one pixel
- * from `base`, the font size of the settings.
- */
-export function zoomedFontSize(base: number, delta: number): number {
-  if (delta === 0) return base
-  const { min, max } = TERMINAL_FONT_SIZES
-  return clamp(base + delta, min, max)
-}
-
-/**
- * The zoom of a terminal after `step` from `delta`: one pixel in or out,
- * within the sizes of a zoomed terminal, or back to the setting.
- */
-export function zoomTerminal(base: number, delta: number, step: ZoomStep) {
-  if (step === 0) return 0
-  return zoomedFontSize(base, delta + step) - base
-}
 
 /** The zoom level of the windows after `step` from `level`. */
 export function zoomWindow(level: number, step: ZoomStep): number {

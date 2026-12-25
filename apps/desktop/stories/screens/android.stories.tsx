@@ -215,6 +215,16 @@ export const ReadOnly: Story = {
 export const Terminal: Story = {
   render: () => <PhoneTerminal session={phoneSession} info={phoneTerminal} />,
 }
+/** Text size puts the zoom controls in the place of the terminal keys. */
+export const TerminalTextSize: Story = {
+  ...Terminal,
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(
+      await canvas.findByRole('button', { name: 'Text size' }),
+    )
+    await canvas.findByRole('group', { name: 'Text size' })
+  },
+}
 /** A terminal of a PC on Windows, whose shell asks for win32 input records. */
 export const TerminalWindows: Story = {
   render: () => (
@@ -243,3 +253,4 @@ export const MarkdownLandscape: Story = { ...Markdown }
 export const EditorLandscape: Story = { ...Editor }
 export const ReadOnlyLandscape: Story = { ...ReadOnly }
 export const TerminalLandscape: Story = { ...Terminal }
+export const TerminalTextSizeLandscape: Story = { ...TerminalTextSize }

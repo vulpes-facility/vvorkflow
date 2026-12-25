@@ -7,7 +7,13 @@ import {
   useRef,
   useState,
 } from 'react'
-import { formatShortcut, readPixelToken, type Platform } from '@/shared/lib'
+import { formatShortcut, type Platform } from '@/shared/lib'
+import {
+  defaultTerminalFontSize,
+  zoomTerminal,
+  zoomedFontSize,
+  type ZoomStep,
+} from '@/shared/terminal-font'
 import {
   ContextMenu,
   ContextMenuContent,
@@ -28,11 +34,10 @@ import {
 } from './terminal-bindings'
 import { PasteWarningDialog } from './paste-warning-dialog'
 import { TerminalFindBar } from './terminal-find-bar'
-import { zoomedFontSize, zoomTerminal, type ZoomStep } from '../../model/zoom'
 
 /** The font size of the settings, or of the token when it has none. */
 const fontSizeOf = (setting: number | undefined) =>
-  setting ?? readPixelToken('--vv-terminal-font-size', 13)
+  setting ?? defaultTerminalFontSize()
 
 /** The zoom of a terminal that is not at the font size of the settings. */
 export interface TerminalZoom {

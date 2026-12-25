@@ -389,6 +389,77 @@ test('reattaching keeps the terminal grid, drops offline input and allows a real
     .toBeLessThan(initial.rows)
 })
 
+// The text size of the terminals (docs/architecture/android.md, "Terminals
+// and recovery"): the controls take the place of the keys in a bar of the same
+// height, a step sends the new grid once, and the device keeps the size.
+test('Text size zooms each terminal by one pixel with 48 px controls and no layout shift, sends the new grid once and keeps the size', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 })
+  await page.goto(files)
+  const nav = page.getByRole('navigation', { name: 'Workspace' })
+  const sizes = () => page.evaluate(() => window.phoneLink!.resizes)
+  const saved = () =>
+    page.evaluate(() => localStorage.getItem('vvorkflow.terminal.zoom'))
+  const fontSize = () =>
+    page
+      .locator('.xterm-rows')
+      .evaluate((rows) => getComputedStyle(rows).fontSize)
+  const open = async () => {
+    await nav.getByRole('button', { name: 'Terminal', exact: true }).click()
+    await page.getByRole('button', { name: 'New terminal' }).click()
+    await expect(page.locator('.xterm-rows')).toBeVisible()
+    await expect.poll(async () => (await sizes()).length).toBeGreaterThan(0)
+  }
+  await open()
+  expect(await fontSize()).toBe('13px')
+  const toggle = page.getByRole('button', { name: 'Text size' })
+  const bar = page.getByRole('group', { name: /^(Terminal keys|Text size)$/ })
+  const places = () =>
+    Promise.all(
+      [toggle, page.locator('[data-terminal]'), bar].map((part) =>
+        part.boundingBox(),
+      ),
+    )
+  const before = await places()
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  const controls = page.getByRole('group', { name: 'Text size' })
+  await expect(controls.getByRole('button')).toHaveCount(3)
+  expect(await places()).toEqual(before)
+  for (const control of await controls.getByRole('button').all()) {
+    const box = (await control.boundingBox())!
+    expect(box.width).toBeGreaterThanOrEqual(48)
+    expect(box.height).toBeGreaterThanOrEqual(48)
+  }
+
+  // A step changes the font size by one pixel and sends one new grid.
+  const grids = (await sizes()).length
+  const first = (await sizes()).at(-1)!
+  await controls.getByRole('button', { name: 'Zoom in' }).click()
+  await expect.poll(fontSize).toBe('14px')
+  await expect.poll(async () => (await sizes()).length).toBe(grids + 1)
+  await page.waitForTimeout(500)
+  expect(await sizes()).toHaveLength(grids + 1)
+  expect((await sizes()).at(-1)!.columns).toBeLessThan(first.columns)
+  await expect(
+    controls.getByRole('button', { name: 'Reset zoom, 14px' }),
+  ).toHaveText('14px')
+  expect(await saved()).toBe('1')
+  expect(await places()).toEqual(before)
+
+  // A terminal that opens after a restart takes the saved size, and Reset
+  // goes back to the default.
+  await page.reload()
+  await open()
+  expect(await fontSize()).toBe('14px')
+  await page.getByRole('button', { name: 'Text size' }).click()
+  await page.getByRole('button', { name: 'Reset zoom, 14px' }).click()
+  await expect.poll(fontSize).toBe('13px')
+  expect(await saved()).toBeNull()
+})
+
 test('a workspace failure scrolls above navigation and Retry keeps the first row in place', async ({
   page,
 }) => {
@@ -696,6 +767,86 @@ test.describe('a terminal on a touch screen', () => {
     expect(await page.evaluate(() => window.phoneLink!.openedLinks)).toEqual([
       coverage,
     ])
+  })
+
+  test('a pinch of two fingers zooms the terminal, and neither scrolls it nor reaches the program', async ({
+    page,
+    browserName,
+  }) => {
+    test.skip(
+      browserName !== 'chromium',
+      'The touch points of the DevTools protocol are only in Chromium.',
+    )
+    await page.goto(files)
+    const nav = page.getByRole('navigation', { name: 'Workspace' })
+    await nav.getByRole('button', { name: 'Terminal', exact: true }).click()
+    await page.getByRole('button', { name: 'New terminal' }).click()
+    const rows = page.locator('.xterm-rows')
+    await expect(rows).toBeVisible()
+    const fontSize = () =>
+      rows.evaluate((rows) => parseFloat(getComputedStyle(rows).fontSize))
+    const inputs = () => page.evaluate(() => window.phoneLink!.inputs.join(''))
+    const cdp = await page.context().newCDPSession(page)
+    const touch = (type: string, points: { x: number; y: number }[]) =>
+      cdp.send('Input.dispatchTouchEvent', {
+        type,
+        touchPoints: points.map((point, id) => ({ ...point, id })),
+      })
+    const box = (await page.locator('[data-terminal]').boundingBox())!
+    const x = box.x + box.width / 2
+    const y = box.y + box.height / 2
+
+    // xterm.js scrolls by the touch events that reach the document: count
+    // them there, after the listeners of the page.
+    await page.evaluate(() => {
+      const seen = window as unknown as { moves: number; ends: number }
+      seen.moves = 0
+      seen.ends = 0
+      document.addEventListener('touchmove', () => seen.moves++)
+      document.addEventListener('touchend', () => seen.ends++)
+    })
+    const seen = () =>
+      page.evaluate(() => {
+        const { moves, ends } = window as unknown as {
+          moves: number
+          ends: number
+        }
+        return { moves, ends }
+      })
+    // One finger scrolls.
+    await touch('touchStart', [{ x, y }])
+    for (let d = 10; d <= 50; d += 10)
+      await touch('touchMove', [{ x, y: y - d }])
+    await touch('touchEnd', [])
+    expect(await seen()).toEqual({ moves: 5, ends: 1 })
+    const sent = await inputs()
+
+    // Two fingers that move apart, and also up, only zoom.
+    await touch('touchStart', [
+      { x: x - 20, y },
+      { x: x + 20, y },
+    ])
+    for (let d = 25; d <= 120; d += 5)
+      await touch('touchMove', [
+        { x: x - d, y: y - d },
+        { x: x + d, y: y - d },
+      ])
+    await touch('touchEnd', [])
+    // No move of the pinch reaches xterm.js, and the lift of its fingers does.
+    const pinched = await seen()
+    expect(pinched.moves).toBe(5)
+    expect(pinched.ends).toBeGreaterThan(1)
+    await expect.poll(fontSize).toBeGreaterThan(13)
+    expect(
+      Number(
+        await page.evaluate(() =>
+          localStorage.getItem('vvorkflow.terminal.zoom'),
+        ),
+      ),
+    ).toBe((await fontSize()) - 13)
+    await page.waitForTimeout(300)
+    expect(await inputs()).toBe(sent)
+    await expect(page.getByRole('dialog')).toHaveCount(0)
   })
 })
 
