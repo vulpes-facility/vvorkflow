@@ -4,12 +4,21 @@ import {
   useLayoutEffect,
   useRef,
   useCallback,
+  useState,
 } from 'react'
 import type { Platform } from '@/shared/lib'
 import type { CommandEntry } from './menus'
+import { chordStep, type ChordStep } from './chords'
 import { dispatchCommand, type Command } from './commands'
 import { hasModal, windowKey } from './command-input'
-import { bindings, chord, commandOf, type Bindings } from './shortcuts'
+import {
+  bindings,
+  commandOf,
+  normalize,
+  shortcutOf,
+  startsChord,
+  type Bindings,
+} from './shortcuts'
 
 /**
  * Whether a key of the command `id` runs it from `target`, the element with
@@ -43,7 +52,16 @@ export function keyRuns(id: string, target: Element | null): boolean {
 /** All window inputs resolve the id against the last committed command table.
  * Discard delayed requests when their workspace or active panel changes. A
  * key runs the command whose key it is in the one table of the keys, or
- * whose key the user set in `hotkeys`. */
+ * whose key the user set in `hotkeys`.
+ *
+ * A key that is the first press of a chord, such as `mod+k` of
+ * `mod+k mod+o`, waits for the second press (`waiting`), as in VS Code. The
+ * next key ends the wait: a key of a chord runs its command, and Escape or
+ * another key runs nothing; either way, the window takes the key. A press
+ * of the pointer and a blur of the window end the wait too. While a chord
+ * waits on macOS, a command of the native menu, whose key macOS takes
+ * before the web view, is the second press with that key.
+ */
 export function useWorkbenchCommands(
   platform: Platform,
   table: CommandEntry[],
@@ -57,9 +75,10 @@ export function useWorkbenchCommands(
     blocked: boolean
     panel: unknown
     workspace: unknown
+    hotkeys?: Bindings
   } | null>(null)
   useLayoutEffect(() => {
-    current.current = { table, blocked, panel, workspace }
+    current.current = { table, blocked, panel, workspace, hotkeys }
     return () => {
       current.current = null
     }
@@ -82,32 +101,113 @@ export function useWorkbenchCommands(
     entry.run && !entry.menuOnly ? [{ ...entry, run: action(entry.id) }] : [],
   )
 
+  // The first press of a chord that waits for its second press.
+  const [waiting, setWaiting] = useState<string>()
+  const pending = useRef<string | undefined>(undefined)
+  const wait = useCallback((key: string | undefined) => {
+    pending.current = key
+    setWaiting(key)
+  }, [])
+
+  /**
+   * The command of a key of the last committed table that runs from
+   * `target`, or none; with `byId`, the command `key` itself. On Windows and
+   * Linux, Ctrl+Shift+W closes the tab, as Ctrl+W does.
+   */
+  const commandFor = useCallback(
+    (key: string, target: Element | null, byId = false) => {
+      const state = current.current
+      if (!state) return
+      const id = byId
+        ? key
+        : platform !== 'macos' && key === 'mod+shift+w'
+          ? 'close-tab'
+          : commandOf(key, platform, state.hotkeys)
+      const entry = id ? state.table.find((item) => item.id === id) : undefined
+      return entry?.run && keyRuns(entry.id, target) ? entry.id : undefined
+    },
+    [platform],
+  )
+
   const press = useEffectEvent((event: KeyboardEvent) => {
-    if (blocked || !windowKey(event, platform, true)) return
+    const first = pending.current
     const target = event.target instanceof Element ? event.target : null
-    const mac = platform === 'macos'
-    const key = chord(event, platform)
+    if (first === undefined && (blocked || !windowKey(event, platform, true)))
+      return
     const palette =
+      first === undefined &&
       event.key === 'F1' &&
       !event.metaKey &&
       !event.ctrlKey &&
       !event.shiftKey &&
       !event.altKey
-    const id = palette
-      ? 'command-palette'
-      : !mac && key === 'mod+shift+w'
-        ? 'close-tab'
-        : key && commandOf(key, platform, hotkeys)
-    const entry = id ? table.find((item) => item.id === id) : undefined
-    if (!entry?.run || !keyRuns(entry.id, target)) return
-    event.preventDefault()
-    event.stopPropagation()
-    if (!event.repeat || bindings[entry.id]?.repeats) runCommand(entry.id)
+    const step: ChordStep = palette
+      ? { kind: 'key', key: 'F1' }
+      : chordStep(
+          event,
+          platform,
+          first,
+          (key) => !!commandFor(key, target),
+          (key) => startsChord(key, platform, hotkeys),
+        )
+    const id =
+      step.kind !== 'key'
+        ? undefined
+        : palette
+          ? commandFor('command-palette', target, true)
+          : commandFor(step.key, target)
+    // A key of no command goes on to its target, but the second press of a
+    // chord, which the window takes.
+    if (step.kind === 'pass') return
+    if (step.kind === 'key' && !id && first === undefined) return
+    if (!('take' in step) || step.take) {
+      event.preventDefault()
+      event.stopPropagation()
+    }
+    if (step.kind === 'hold') return
+    if (step.kind === 'wait') return wait(step.first)
+    if (first !== undefined) wait(undefined)
+    if (!id || blocked || hasModal()) return
+    if (!event.repeat || bindings[id]?.repeats) runCommand(id)
   })
   useEffect(() => {
     const run = (event: KeyboardEvent) => press(event)
+    const cancel = () => {
+      if (pending.current !== undefined) wait(undefined)
+    }
     window.addEventListener('keydown', run, true)
-    return () => window.removeEventListener('keydown', run, true)
-  }, [])
-  return { commands, runCommand, action }
+    window.addEventListener('pointerdown', cancel, true)
+    window.addEventListener('blur', cancel)
+    return () => {
+      window.removeEventListener('keydown', run, true)
+      window.removeEventListener('pointerdown', cancel, true)
+      window.removeEventListener('blur', cancel)
+    }
+  }, [wait])
+
+  /**
+   * Runs a command of a menu. While a chord waits on macOS, a command of the
+   * native menu whose key is the second press of a chord runs the chord, as
+   * the key would; another command ends the wait and runs, also after a
+   * click, which the menu does not tell from a key.
+   */
+  const runMenuCommand = useCallback(
+    (id: string) => {
+      const first = pending.current
+      if (first !== undefined) {
+        wait(undefined)
+        const key = shortcutOf(id, platform, current.current?.hotkeys)
+        const target =
+          document.activeElement instanceof Element
+            ? document.activeElement
+            : null
+        const chorded =
+          key && commandFor(`${first} ${normalize(key, platform)}`, target)
+        if (chorded) return runCommand(chorded)
+      }
+      runCommand(id)
+    },
+    [runCommand, commandFor, wait, platform],
+  )
+  return { commands, runCommand, runMenuCommand, action, waiting }
 }

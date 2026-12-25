@@ -93,7 +93,7 @@ test('the batch closes keep the pinned tabs, and Reopen closed tab brings the la
     'zsh feat/terminal-tabs, pinned',
   ])
   // The story is the window of macOS, where the key has Command.
-  const reopen = 'Meta+Shift+Y'
+  const reopen = 'Meta+Shift+T'
   await tab(page, 'README.md, pinned').click()
   await page.keyboard.press(reopen)
   await expect(tab(page, 'package.json')).toBeVisible()

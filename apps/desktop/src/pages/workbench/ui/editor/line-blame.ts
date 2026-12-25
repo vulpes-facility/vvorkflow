@@ -150,7 +150,8 @@ class LineNote implements LayerMarker {
               (contains.join(', ') || 'none'),
           ]
         : ['Uncommitted', 'Current branch: ' + branch]),
-      commandName('line-history') + ': ' + this.shortcut,
+      // The command has no default key: Ctrl+Shift+B runs a build in VS Code.
+      commandName('line-history') + (this.shortcut ? ': ' + this.shortcut : ''),
     ].join('\n')
     this.place(node)
     return node

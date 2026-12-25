@@ -85,6 +85,11 @@ export function terminalKeyTarget(event: KeyPress, platform: Platform) {
   // the digit, which the position gives.
   if (ctrlKey && shiftKey && /^[a-z1-9]$/.test(key))
     return key === 'c' ? 'copy' : 'workbench'
+  // Ctrl+Shift with the key of the backquote is New terminal, as in VS Code:
+  // it prints ~ on a US layout, and the rule gives the ` of the position for
+  // a character of another layout there, which runs no command and goes on
+  // to the program.
+  if (ctrlKey && shiftKey && (key === '~' || key === '`')) return 'workbench'
   return 'terminal'
 }
 

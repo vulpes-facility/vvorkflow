@@ -41,7 +41,8 @@ On Windows, the app then stays in the notification area while a local engine run
 An engine that accepts remote connections stays available even with no clients.\
 The engine keeps the projects in `~/vvorkflow`.\
 To use a different folder, set `VVORKFLOW_ROOT` to its absolute path, as `.env.example` shows.\
-To open only the web UI in a browser, run `pnpm --filter @vvorkflow/desktop dev:web`.
+To open only the web UI in a browser, run `pnpm --filter @vvorkflow/desktop dev:web`.\
+On Windows, a workbench window has no browser keys of WebView2, such as F5 or F12; to open DevTools in a debug build, set `VVORKFLOW_DEVTOOLS=1` before `pnpm dev`, and each window opens with DevTools.
 
 ## View images in a terminal
 
@@ -123,7 +124,7 @@ CI builds the debug APK for ARM64 devices and runs this check on an x86_64 emula
 
 - Press `Cmd+P` on macOS or `Ctrl+P` on Windows and Linux to open a file by name or path.
   Add Shift to open the command palette.
-- In a text editor, press `Ctrl+G` to go to a line and `Ctrl+Alt+B` to return to a previous location.\
+- In a text editor, press `Ctrl+G` to go to a line, and `Alt+Left` on Windows, `Ctrl+Alt+-` on Linux or `Ctrl+-` on macOS to return to a previous location.\
   To change a shortcut, open **Settings** and select **Hotkeys**.\
   Search by command or key combination, then focus the hotkey field in that row and press the new keys.
 - In Explorer, select **Copy** and then **Paste…** within the same worktree.

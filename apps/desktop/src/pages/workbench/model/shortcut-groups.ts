@@ -1,5 +1,10 @@
 import type { MenuItem } from '@/shared/api'
-import { formatShortcut, shortcutKeys, type Platform } from '@/shared/lib'
+import {
+  formatShortcut,
+  shortcutKeys,
+  strokesOf,
+  type Platform,
+} from '@/shared/lib'
 import { matchCommands } from './commands'
 import { editShortcut, menusFor, type CommandEntry } from './menus'
 import { pointerGestures } from './pointer-gestures'
@@ -85,15 +90,25 @@ export function shortcutGroups(
   const query = filter.replace(/[⌘⌃⌥⇧]/g, (key) => ' ' + keyNames[key] + ' ')
   return groups.flatMap(({ label, items }) => {
     const options = items.map(({ name, shortcut }) => {
-      const parts = shortcutKeys(shortcut, platform)
-      const spoken = parts.map((key) => keyNames[key] ?? key).join(' + ')
+      // The presses of a chord one after the other: Control + K, then
+      // Control + O.
+      const spoken = strokesOf(shortcut)
+        .map((stroke) =>
+          shortcutKeys(stroke, platform)
+            .map((key) => keyNames[key] ?? key)
+            .join(' + '),
+        )
+        .join(', then ')
       const keys = formatShortcut(shortcut, platform)
       return {
         name: [label, name, keys, spoken].join(' '),
         keys: [
           keys,
           spoken.replaceAll(' + ', '+'),
-          shortcut.replace(/^mod/, platform === 'macos' ? 'cmd' : 'ctrl'),
+          shortcut.replace(
+            /(^| )mod(?=\+)/g,
+            '$1' + (platform === 'macos' ? 'cmd' : 'ctrl'),
+          ),
         ],
         row: { name, shortcut, spoken },
       }

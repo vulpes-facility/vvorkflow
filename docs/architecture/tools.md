@@ -139,7 +139,7 @@ The editor requests `git.blame` after a change to the current line, document, ta
 It waits 220 ms after the last event and drops stale responses.
 The engine uses the unsaved text when supplied.
 Otherwise it checks the saved file version before it runs Git.
-Select the line note, or press `mod+Shift+B` in the editor (the command **Show the line history**), to read its commit, the history of the original line at that commit or revisions of the current file path.
+Select the line note, or run the command **Show the line history**, which has no default key, to read its commit, the history of the original line at that commit or revisions of the current file path.
 The gutter marks additions, changes and deletions in the live text against HEAD.
 Click a mark to inspect the comparison.
 The line note belongs to the editor view and never enters the document.
@@ -147,10 +147,10 @@ The line note belongs to the editor view and never enters the document.
 ## Editor navigation
 
 **Go to line** opens the line input of the current text editor.
-**Go back** returns to a previous editor position in the same workspace.
+**Go back** (`Alt+Left` on Windows, `Ctrl+Alt+-` on Linux, `Ctrl+-` on macOS, as in VS Code) returns to a previous editor position in the same workspace.
 From a tab that does not show the editor of the current position, such as a media file, a diff or a terminal, it returns to the current position, which the user left.
 From the editor of the current position, it returns to the position before it.
-**Go forward** (`Ctrl+Alt+F`) returns to the position that the last Go back left.
+**Go forward** (`Alt+Right` on Windows, `Ctrl+Shift+_` on Linux and macOS) returns to the position that the last Go back left.
 Only a new position clears the positions to go forward to.
 The position that Go back or Go forward shows is not a new position, and neither is the cursor that the tab of its file shows before it.
 The app keeps up to 100 locations in each list in memory and skips worktrees that have closed.

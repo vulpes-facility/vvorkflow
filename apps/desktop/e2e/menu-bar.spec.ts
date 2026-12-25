@@ -507,7 +507,7 @@ for (const platform of ['windows', 'linux']) {
     await expect(item('vvorkflow')).toHaveAttribute('aria-disabled', 'true')
     await expect(item('Build box')).toHaveAttribute('aria-disabled', 'true')
     await expect(page.getByRole('menuitem', { name: /^More…/ })).toContainText(
-      'Ctrl+Shift+O',
+      'Ctrl+R',
     )
     await settled(page)
     // File has its own audit above. While the submenu is open its WebKit

@@ -37,7 +37,14 @@ import {
   runEnvironment,
   stopRun,
 } from './profile.ts'
-import { activePanel, activeTitle, screen, typeInTerminal } from './terminal.ts'
+import {
+  activePanel,
+  activeTitle,
+  newTerminal,
+  newTerminalByCommand,
+  screen,
+  typeInTerminal,
+} from './terminal.ts'
 import {
   closeApp,
   exited,
@@ -179,10 +186,11 @@ async function runInNewTerminal(
   session: Session,
   line: string,
   shows: string,
+  start: (session: Session) => Promise<void> = newTerminal,
 ): Promise<{ title: string; panel: string }> {
   await ready(session)
   const before = await activePanel(session)
-  await session.keys([Key.control, Key.shift, 't'])
+  await start(session)
   // The tab of the new terminal is active before the line runs.
   const panel = await until(async () => {
     const id = await activePanel(session)
@@ -227,7 +235,13 @@ test(
     try {
       // A new terminal starts in the first open folder, once it is open.
       await opened(session, 'update')
-      await runInNewTerminal(session, printLine('-old'), '42-old')
+      // The key of New terminal of the last release can differ.
+      await runInNewTerminal(
+        session,
+        printLine('-old'),
+        '42-old',
+        newTerminalByCommand,
+      )
     } finally {
       await session.close()
     }
@@ -1177,7 +1191,7 @@ test(
       // terminal has output that it did not take yet.
       for (let round = 1; round <= 2; round++) {
         await ready(session)
-        await session.keys([Key.control, Key.shift, 't'])
+        await newTerminal(session)
         await typeInTerminal(
           session,
           `node -e "const b=Buffer.alloc(1<<20,120);for(let i=0;i<16;i++)process.stdout.write(b)" && exit`,

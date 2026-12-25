@@ -1,8 +1,10 @@
 // Real input of the system in the app on Windows: a drag of a tab with the
 // mouse, the keys of the tabs from the keyboard of the system
 // (docs/architecture/workbench.md, "Tabs"), and a drag of a file from
-// another program ("Drops from the system"), and Alt+V and a paste of an
-// image in a terminal (docs/architecture/terminals.md, "Paste warnings").
+// another program ("Drops from the system"), the keys of the browser that
+// the workbench does not have ("Commands and input"), and Alt+V and a paste
+// of an image in a terminal (docs/architecture/terminals.md, "Paste
+// warnings").
 // The tests through WebDriver give their keys to WebView2 through its
 // automation input, not through the messages of the window. It runs with
 // `VVORKFLOW_APP` only in the Windows job of GitHub Actions, which also sets
@@ -24,7 +26,7 @@ import { dirname, join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { runEnvironment, stopRun } from './profile.ts'
-import { activeTitle, screen, typeInTerminal } from './terminal.ts'
+import { activeTitle, newTerminal, screen, typeInTerminal } from './terminal.ts'
 import { Key, Session, startDriver, stopDriver, until } from './webdriver.ts'
 
 const app = process.env.VVORKFLOW_APP
@@ -150,7 +152,7 @@ test(
         async () => (await activeTitle(session)) === 'notes.md',
         'the tab of notes.md is active',
       )
-      await session.keys([Key.control, Key.shift, 't'])
+      await newTerminal(session)
       await until(
         async () => (await screen(session)).trim().length > 0,
         'the prompt shows',
@@ -204,6 +206,43 @@ test(
         async () => (await titles(session)).join('\n') === dragged.join('\n'),
         `the drag of ${last.title} gives ${dragged.join(', ')}`,
       )
+
+      // The workbench has no browser keys of WebView2: F5 and Ctrl+R do not
+      // reload the page, and Ctrl+R opens Switch workspace, as in VS Code.
+      // The keys start in the Explorer, because a terminal, which can have
+      // the focus after the drag, gives Ctrl+R to its program.
+      await (await session.findText('[role="treeitem"]', 'notes.md'))!.click()
+      await session.run('window.vvKept = true')
+      const page = () =>
+        session.run<{ kept: boolean; focus: string; palette: string | null }>(
+          `const focus = document.activeElement
+           return {
+             kept: window.vvKept === true,
+             focus: focus ? focus.tagName + ' ' + (focus.getAttribute('aria-label') ?? focus.getAttribute('role') ?? '') : 'none',
+             palette: document.querySelector('[role="combobox"]')?.getAttribute('aria-label') ?? null,
+           }`,
+        )
+      await input(session, [{ keys: ['F5'] }])
+      // A reload takes a moment, and it drops the mark of the page.
+      await new Promise((done) => setTimeout(done, 1500))
+      const afterF5 = await page()
+      assert.ok(
+        afterF5.kept,
+        `F5 reloaded the page: ${JSON.stringify(afterF5)}`,
+      )
+      await input(session, [{ keys: ['Control', 'R'] }])
+      await until(
+        async () => (await page()).palette === 'Switch workspace' || undefined,
+        'Ctrl+R opens Switch workspace',
+      ).catch(async (thrown: unknown) => {
+        throw new Error(`${String(thrown)}: ${JSON.stringify(await page())}`)
+      })
+      const afterR = await page()
+      assert.ok(
+        afterR.kept,
+        `Ctrl+R reloaded the page: ${JSON.stringify(afterR)}`,
+      )
+      await session.keys([Key.escape])
     } finally {
       await session.close()
     }
@@ -327,7 +366,7 @@ test(
         () => session.findText('[role="treeitem"]', 'notes.md'),
         'notes.md shows in the Explorer',
       )
-      await session.keys([Key.control, Key.shift, 't'])
+      await newTerminal(session)
       await until(
         async () => (await screen(session)).trim().length > 0,
         'the prompt shows',
@@ -502,12 +541,16 @@ test(
       await session.run(
         `[...document.querySelectorAll('[role="dialog"] button')].find((button) => button.textContent === 'Copy').click()`,
       )
+      // The app makes the file of the copy and then writes it, so the test
+      // waits for its text, and not only for the file.
       const copy = join(folder, 'inbox', 'dropped.txt')
       await until(
-        async () => existsSync(copy) || undefined,
-        'the copy is in inbox',
+        async () =>
+          (existsSync(copy) &&
+            readFileSync(copy, 'utf8') === 'from another program\n') ||
+          undefined,
+        'the copy in inbox has the text of the dropped file',
       )
-      assert.equal(readFileSync(copy, 'utf8'), 'from another program\n')
       // The copy question has ended. Its paths cannot start a second copy.
       await until(
         async () => !(await session.find('[role="dialog"]')),
