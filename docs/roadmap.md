@@ -8,6 +8,7 @@ A feature stays in testing until the checks for its target platforms finish.
 Version 0.19 adds these changes to [version 0.18](https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.18.0).
 
 - Scrolling an [Android terminal](architecture/android.md#terminals-and-recovery) keeps the soft keyboard open or closed, as it was before the scroll.
+- The [Linux user service](architecture/engine.md#linux-user-service) keeps `~/.local/bin/vvorkflow-server` on the installed release for archives and Debian packages.
 - The notice for a [terminal link](architecture/terminals.md#links) outside the workspace tells you to use **Shift+right-click** when the program requests mouse reports.
 - The soft keyboard of an [Android terminal](architecture/android.md#terminals-and-recovery) stays open after a switch from the editor, a rotation or a change in window size.
 
