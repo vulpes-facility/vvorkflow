@@ -9,7 +9,6 @@ Version 0.19 adds these changes to [version 0.18](https://github.com/vulpes-faci
 
 - Scrolling an [Android terminal](architecture/android.md#terminals-and-recovery) keeps the soft keyboard open or closed, as it was before the scroll.
 - The soft keyboard of an [Android terminal](architecture/android.md#terminals-and-recovery) stays open after a switch from the editor, a rotation or a change in window size.
-- On Windows, **Open with…**, **Open in default app** and **Show in File Explorer** get the plain form of a path, so a terminal link to a file outside the open folders opens in the chooser ([External apps](architecture/files.md#external-apps-and-file-managers)).
 
 ## Version 0.18
 
