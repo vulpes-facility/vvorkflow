@@ -209,15 +209,23 @@ test(
     await page.keyboard.insertText(
       ' draft [PC](src/main.ts) [Web](https://example.org/)',
     )
-    await tap('Preview')
+    // Under 360 CSS px, Preview and Edit are the first action of More options.
+    const switchView = async (name: 'Preview' | 'Edit') => {
+      if (!(await button(name).isVisible())) await tap('More options')
+      await tap(name)
+    }
+    await switchView('Preview')
     const preview = page.getByRole('region', { name: 'Markdown preview' })
     await expect(preview.getByRole('heading')).toContainText('Workflow draft')
     await preview.getByRole('link', { name: 'Web' }).click()
     await expect(page.getByRole('dialog')).toContainText('example.org')
     await tap('Cancel')
-    await tap('Edit')
+    await switchView('Edit')
     await expect(readme).toContainText('Workflow draft')
-    await tap('Discard')
+    // The action of More options asks, and the button of the question
+    // discards.
+    await tap('More options')
+    await tap('Discard changes')
     await tap('Discard changes')
     await expect(readme).not.toContainText('Workflow draft')
     await back()
@@ -241,7 +249,9 @@ test(
     }
     await append('2')
     await tap('Save')
-    await expect(button('Discard')).toHaveCount(0)
+    await tap('More options')
+    await expect(button('Discard changes')).toHaveCount(0)
+    await tap('More options')
     assert.equal(readFileSync(disk, 'utf8'), 'const value = 12\r\n')
     await append('3')
     writeFileSync(disk, 'const value = 99\n')
@@ -417,9 +427,11 @@ test(
     await tap(/^src\/main\.ts /)
     await conflict().waitFor()
     await expect(editor()).toContainText('const value = 123')
-    await tap('Discard')
+    await tap('More options')
+    await tap('Discard changes')
     await tap('Cancel')
-    await tap('Discard')
+    await tap('More options')
+    await tap('Discard changes')
     await tap('Discard changes')
     await expect(editor()).toContainText('const value = 99')
     await back()
@@ -462,7 +474,8 @@ test(
     await expect(editor()).toHaveAttribute('aria-readonly', 'true')
     await expect(editor()).toContainText('const value = 994')
     await expect(button('Save')).toBeDisabled()
-    await tap('Discard')
+    await tap('More options')
+    await tap('Discard changes')
     await tap('Discard changes')
     await expect(editor()).toContainText('const value = 99')
     await back()

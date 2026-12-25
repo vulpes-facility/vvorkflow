@@ -38,6 +38,8 @@ const screens = [
   'screens-android--diff',
   'screens-android--markdown',
   'screens-android--editor',
+  'screens-android--editor-more-options',
+  'screens-android--editor-text-size',
   'screens-android--read-only',
   'screens-android--terminal',
   'screens-android--terminal-text-size',
@@ -55,6 +57,8 @@ const screens = [
   'screens-android--diff-landscape',
   'screens-android--markdown-landscape',
   'screens-android--editor-landscape',
+  'screens-android--editor-more-options-landscape',
+  'screens-android--editor-text-size-landscape',
   'screens-android--read-only-landscape',
   'screens-android--terminal-landscape',
   'screens-android--terminal-text-size-landscape',
@@ -266,6 +270,8 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-android--diff': { width: 390, height: 844 },
   'screens-android--markdown': { width: 390, height: 844 },
   'screens-android--editor': { width: 320, height: 640 },
+  'screens-android--editor-more-options': { width: 320, height: 640 },
+  'screens-android--editor-text-size': { width: 320, height: 640 },
   'screens-android--read-only': { width: 320, height: 640 },
   'screens-android--terminal': { width: 390, height: 844 },
   'screens-android--terminal-text-size': { width: 320, height: 640 },
@@ -283,6 +289,8 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-android--diff-landscape': { width: 844, height: 390 },
   'screens-android--markdown-landscape': { width: 640, height: 320 },
   'screens-android--editor-landscape': { width: 640, height: 320 },
+  'screens-android--editor-more-options-landscape': { width: 640, height: 320 },
+  'screens-android--editor-text-size-landscape': { width: 640, height: 320 },
   'screens-android--read-only-landscape': { width: 640, height: 320 },
   'screens-android--terminal-landscape': { width: 844, height: 390 },
   'screens-android--terminal-text-size-landscape': { width: 640, height: 320 },
@@ -397,6 +405,8 @@ for (const id of screens) {
         diff: 'const RETRY_DELAY_MS = 100',
         markdown: 'Atlas API',
         editor: 'job-queue.ts',
+        'editor-more-options': 'Discard changes',
+        'editor-text-size': '16px',
         'read-only': 'job-queue.ts',
         terminal: 'Ctrl+C',
         'terminal-text-size': '13px',
@@ -415,6 +425,8 @@ for (const id of screens) {
           page.getByRole('textbox', { name: 'job-queue.ts' }),
         ).toHaveAttribute('aria-readonly', String(screen === 'read-only'))
       }
+      if (screen === 'editor-text-size' || screen === 'editor-more-options')
+        await page.locator('.cm-line span[class]').first().waitFor()
       if (screen === 'terminal' || screen === 'terminal-text-size')
         await page.locator('.xterm-screen').first().waitFor()
       if (screen === 'computers-licenses') {

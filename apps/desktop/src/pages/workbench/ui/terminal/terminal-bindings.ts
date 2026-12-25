@@ -1,7 +1,7 @@
 import type { Terminal } from '@xterm/xterm'
 import { readTerminalSelection } from '@/shared/api'
 import type { Platform } from '@/shared/lib'
-import type { ZoomStep } from '@/shared/terminal-font'
+import type { ZoomStep } from '@/shared/text-size'
 import { legacyKeys, pointedFileLink, type FileLinkItem } from '@/shared/ui'
 import { localKey } from '../../model/command-input'
 import { controlKey, terminalKeyTarget } from '../../model/terminal-keys'

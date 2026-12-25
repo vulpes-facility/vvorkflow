@@ -1013,6 +1013,76 @@ test.describe('a terminal on a touch screen', () => {
   })
 })
 
+test.describe('a file on a touch screen', () => {
+  test.use({ hasTouch: true })
+
+  test('a pinch of two fingers zooms the text of a file and does not scroll it', async ({
+    page,
+    browserName,
+  }) => {
+    test.skip(
+      browserName !== 'chromium',
+      'The touch points of the DevTools protocol are only in Chromium.',
+    )
+    await page.setViewportSize({ width: 390, height: 400 })
+    await page.goto(files)
+    await page.getByText('src', { exact: true }).click()
+    await page.getByText('job-queue.ts', { exact: true }).click()
+    const text = page.locator('.cm-content')
+    await expect(text).toBeVisible()
+    const fontSize = () =>
+      text.evaluate((content) => parseFloat(getComputedStyle(content).fontSize))
+    const scrolled = () =>
+      page.locator('.cm-scroller').evaluate((scroller) => scroller.scrollTop)
+    const cdp = await page.context().newCDPSession(page)
+    const touch = (
+      type: 'touchStart' | 'touchMove' | 'touchEnd',
+      points: { x: number; y: number }[],
+    ) =>
+      cdp.send('Input.dispatchTouchEvent', {
+        type,
+        touchPoints: points.map((point, id) => ({ ...point, id })),
+      })
+    const box = (await page.locator('.cm-scroller').boundingBox())!
+    const x = box.x + box.width / 2
+    const y = box.y + box.height / 2
+    // The file is longer than the view, so a scroll would show.
+    expect(
+      await page
+        .locator('.cm-scroller')
+        .evaluate((scroller) => scroller.scrollHeight - scroller.clientHeight),
+    ).toBeGreaterThan(0)
+    const before = await scrolled()
+    // Two fingers that move apart, and also up, only zoom.
+    await touch('touchStart', [
+      { x: x - 20, y },
+      { x: x + 20, y },
+    ])
+    for (let d = 25; d <= 100; d += 5)
+      await touch('touchMove', [
+        { x: x - d, y: y - d / 2 },
+        { x: x + d, y: y - d / 2 },
+      ])
+    await touch('touchEnd', [])
+    await expect.poll(fontSize).toBeGreaterThan(16)
+    expect(await scrolled()).toBe(before)
+    expect(
+      Number(
+        await page.evaluate(() => localStorage.getItem('vvorkflow.text.zoom')),
+      ),
+    ).toBe((await fontSize()) - 16)
+    await expect(
+      page.getByRole('textbox', { name: 'job-queue.ts' }),
+    ).not.toBeFocused()
+    // One finger still scrolls the file.
+    await touch('touchStart', [{ x, y }])
+    for (let d = 10; d <= 120; d += 10)
+      await touch('touchMove', [{ x, y: y - d }])
+    await touch('touchEnd', [])
+    await expect.poll(scrolled).toBeGreaterThan(before)
+  })
+})
+
 test('Clear terminal clears the screen of the session, but not while End terminal asks', async ({
   page,
 }) => {
@@ -1658,6 +1728,326 @@ test('the first lists of Changes show together, so that no section moves when a 
 
 const markdown =
   '/iframe.html?id=screens-android--markdown&viewMode=story&globals=a11y.manual:!true'
+
+// The text size of the files (docs/architecture/android.md, "Text size"):
+// the editor, the preview and the diff show one size, which the device keeps.
+test('Text size in More options zooms the editor, the preview and the diff together, keeps the place and the focus, and keeps the size', async ({
+  page,
+}) => {
+  // The width of a common phone, where Preview stays in the top bar.
+  await page.setViewportSize({ width: 360, height: 640 })
+  await page.goto(markdown)
+  const region = page.getByRole('region', { name: 'Markdown preview' })
+  await expect(region.getByRole('heading', { name: 'Atlas API' })).toBeVisible()
+  const button = (name: string) =>
+    page.getByRole('button', { name, exact: true })
+  const saved = () =>
+    page.evaluate(() => localStorage.getItem('vvorkflow.text.zoom'))
+  const text = page.locator('.cm-content')
+  const font = (property: 'fontSize' | 'lineHeight') =>
+    text.evaluate(
+      (content, property) => getComputedStyle(content)[property],
+      property,
+    )
+  await button('Edit').click()
+  const editor = page.getByRole('textbox', { name: 'README.md' })
+  await editor.focus()
+  // The end of the text, which macOS reaches with Command and the down arrow.
+  const end = process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End'
+  await page.keyboard.press(end)
+  await page.keyboard.insertText(' draft')
+
+  // At most three actions after the title, so that the name stays readable.
+  const bar = page.locator('header')
+  await expect(bar.getByRole('button')).toHaveCount(4)
+  for (const name of ['Back', 'Preview', 'More options', 'Save']) {
+    const box = (await button(name).boundingBox())!
+    expect(box.x + box.width).toBeLessThanOrEqual(360)
+    expect(box.width).toBeGreaterThanOrEqual(48)
+  }
+  expect(await font('fontSize')).toBe('16px')
+  expect(await font('lineHeight')).toBe('24px')
+
+  // More options and Text size keep the focus in the editor.
+  const more = button('More options')
+  await more.click()
+  await expect(more).toHaveAttribute('aria-expanded', 'true')
+  await expect(button('Discard changes')).toBeVisible()
+  await expect(button('Text size')).toHaveAttribute('aria-pressed', 'false')
+  await expect(editor).toBeFocused()
+  await button('Text size').click()
+  await expect(more).toHaveAttribute('aria-expanded', 'false')
+  await expect(editor).toBeFocused()
+  const controls = page.getByRole('group', { name: 'Text size' })
+  await expect(controls.getByRole('button')).toHaveCount(3)
+  for (const control of await controls.getByRole('button').all()) {
+    const box = (await control.boundingBox())!
+    expect(box.width).toBeGreaterThanOrEqual(48)
+    expect(box.height).toBeGreaterThanOrEqual(48)
+  }
+  for (let step = 0; step < 4; step++)
+    await controls.getByRole('button', { name: 'Zoom in' }).click()
+  await expect.poll(() => font('fontSize')).toBe('20px')
+  // The line height grows with the text, and the caret stays in view.
+  expect(await font('lineHeight')).toBe('30px')
+  await expect(editor).toBeFocused()
+  // The editor draws the caret of the browser, at the selection.
+  const caret = () =>
+    page.evaluate(() => {
+      const range = getSelection()!.getRangeAt(0)
+      const box = range.getClientRects()[0] ?? range.getBoundingClientRect()
+      const view = document
+        .querySelector('.cm-scroller')!
+        .getBoundingClientRect()
+      return box.top >= view.top && box.bottom <= view.bottom
+    })
+  await expect.poll(caret).toBe(true)
+  expect(await saved()).toBe('4')
+  const scroller = page.locator('.cm-scroller')
+  const topLine = () =>
+    scroller.evaluate((element) => {
+      const box = element.getBoundingClientRect()
+      const at = document.elementFromPoint(
+        box.left + box.width / 2,
+        box.top + 4,
+      )
+      return at?.closest('.cm-line')?.textContent
+    })
+  // The editor applies a scroll at its next frames: read after they pass.
+  const settled = () =>
+    page.evaluate(
+      () =>
+        new Promise((done) =>
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() => requestAnimationFrame(done)),
+          ),
+        ),
+    )
+  // The editor draws the lines of a new place at its next frames.
+  const scrollThird = async () => {
+    await scroller.evaluate((element) =>
+      element.scrollTo(0, element.scrollHeight / 3),
+    )
+    expect(
+      await scroller.evaluate((element) => element.scrollTop),
+    ).toBeGreaterThan(0)
+    await settled()
+  }
+
+  // A caret out of view stays there: a new size keeps the line at the top.
+  await scrollThird()
+  await expect.poll(caret).toBe(false)
+  const focusedLine = await topLine()
+  expect(focusedLine).toBeTruthy()
+  await controls.getByRole('button', { name: 'Zoom in' }).click()
+  await expect.poll(() => font('fontSize')).toBe('21px')
+  await expect(editor).toBeFocused()
+  await settled()
+  expect(await topLine()).toBe(focusedLine)
+  await controls.getByRole('button', { name: 'Zoom out' }).click()
+  await expect.poll(() => font('fontSize')).toBe('20px')
+
+  // A scroll while the text settles after a new size counts when it
+  // settles: the next size keeps the line at the top and the caret out of
+  // view.
+  await settled()
+  await page.keyboard.press(end)
+  await expect.poll(caret).toBe(true)
+  await settled()
+  // Scroll once, in the first frame in which the new size has grown the text
+  // and placed the caret in view, while the text still settles.
+  await text.evaluate((content) => {
+    const scroller = content.closest('.cm-scroller')!
+    const size = getComputedStyle(content).fontSize
+    const height = scroller.scrollHeight
+    const watch = () => {
+      const range = getSelection()!.getRangeAt(0)
+      const box = range.getClientRects()[0] ?? range.getBoundingClientRect()
+      const view = scroller.getBoundingClientRect()
+      if (
+        getComputedStyle(content).fontSize === size ||
+        scroller.scrollHeight <= height ||
+        box.top < view.top ||
+        box.bottom > view.bottom
+      )
+        requestAnimationFrame(watch)
+      else scroller.scrollTo(0, scroller.scrollHeight / 3)
+    }
+    requestAnimationFrame(watch)
+  })
+  await controls.getByRole('button', { name: 'Zoom in' }).click()
+  await expect.poll(() => font('fontSize')).toBe('21px')
+  await expect
+    .poll(() =>
+      scroller.evaluate((element) =>
+        Math.abs(element.scrollTop - element.scrollHeight / 3),
+      ),
+    )
+    .toBeLessThan(2)
+  await settled()
+  expect(await caret()).toBe(false)
+  const scrolledLine = await topLine()
+  await controls.getByRole('button', { name: 'Zoom out' }).click()
+  await expect.poll(() => font('fontSize')).toBe('20px')
+  await settled()
+  expect(await topLine()).toBe(scrolledLine)
+  expect(await caret()).toBe(false)
+
+  // A caret in view stays in view through quick sizes.
+  await page.keyboard.press(end)
+  await expect.poll(caret).toBe(true)
+  for (const [name, size] of [
+    ['Zoom in', '21px'],
+    ['Zoom in', '22px'],
+    ['Zoom in', '23px'],
+    ['Zoom out', '22px'],
+    ['Zoom out', '21px'],
+    ['Zoom out', '20px'],
+  ]) {
+    await controls.getByRole('button', { name }).click()
+    await expect.poll(() => font('fontSize')).toBe(size)
+    await expect.poll(caret).toBe(true)
+  }
+  await settled()
+  expect(await caret()).toBe(true)
+
+  // A size that changes while the preview shows keeps the top line of the
+  // editor, which the preview hides.
+  await scrollThird()
+  const editorLine = await topLine()
+  expect(editorLine).toBeTruthy()
+
+  // The preview takes the same size in each font size, keeps its width,
+  // and keeps the block at the top.
+  await button('Preview').click()
+  await expect(
+    controls.getByRole('button', { name: 'Reset zoom, 20px' }),
+  ).toBeVisible()
+  const heading = region.getByRole('heading', { level: 1 })
+  expect(await heading.evaluate((h1) => getComputedStyle(h1).fontSize)).toBe(
+    '35px',
+  )
+  expect(
+    await region.evaluate(
+      (preview) => preview.scrollWidth - preview.clientWidth,
+    ),
+  ).toBeLessThanOrEqual(0)
+  const table = region.getByRole('table')
+  await table.evaluate((element) => element.scrollIntoView({ block: 'start' }))
+  const offset = () =>
+    table.evaluate(
+      (element) =>
+        element.getBoundingClientRect().top -
+        element.closest('[role=region]')!.getBoundingClientRect().top,
+    )
+  const before = await offset()
+  await controls.getByRole('button', { name: 'Zoom out' }).click()
+  await expect(
+    controls.getByRole('button', { name: 'Reset zoom, 19px' }),
+  ).toBeVisible()
+  expect(Math.abs((await offset()) - before)).toBeLessThanOrEqual(2)
+  await button('Edit').click()
+  await expect.poll(() => font('fontSize')).toBe('19px')
+  await settled()
+  expect(await topLine()).toBe(editorLine)
+
+  // More options closes on Back and on Escape, and Back then leaves the file.
+  await more.click()
+  await expect(more).toHaveAttribute('aria-expanded', 'true')
+  await page.evaluate(() => window.phoneLink!.back())
+  await expect(more).toHaveAttribute('aria-expanded', 'false')
+  await expect(page.getByRole('heading', { name: 'README.md' })).toBeVisible()
+  await more.focus()
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Tab')
+  await expect(button('Text size')).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(more).toHaveAttribute('aria-expanded', 'false')
+  await expect(more).toBeFocused()
+  // Tab out of the list closes it, and Text size shows its state.
+  await page.keyboard.press('Enter')
+  await expect(button('Text size')).toHaveAttribute('aria-pressed', 'true')
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Tab')
+  await expect(more).toHaveAttribute('aria-expanded', 'true')
+  await page.keyboard.press('Tab')
+  await expect(more).toHaveAttribute('aria-expanded', 'false')
+
+  // After a restart, the diff takes the saved size, and Reset removes it.
+  await page.goto(files)
+  await page.getByRole('button', { name: 'Changes' }).click()
+  await page
+    .getByRole('button', { name: 'job-queue.ts src , modified' })
+    .click()
+  await expect(
+    page.getByRole('textbox', { name: 'Changes of job-queue.ts' }),
+  ).toBeVisible()
+  expect(await font('fontSize')).toBe('19px')
+  // The line at the top stays at the top, also when the diff has the focus.
+  await page.getByRole('textbox', { name: 'Changes of job-queue.ts' }).focus()
+  await scrollThird()
+  const line = await topLine()
+  expect(line).toBeTruthy()
+  await button('Text size').click()
+  await button('Zoom in').click()
+  await expect.poll(() => font('fontSize')).toBe('20px')
+  await settled()
+  expect(await topLine()).toBe(line)
+  await expect(
+    page.getByRole('textbox', { name: 'Changes of job-queue.ts' }),
+  ).toBeFocused()
+  await button('Reset zoom, 20px').click()
+  await expect.poll(() => font('fontSize')).toBe('16px')
+  await settled()
+  expect(await topLine()).toBe(line)
+  expect(await saved()).toBeNull()
+})
+
+// Under the width of a common phone, Preview and Edit move into More options,
+// so that the name of the file and its state stay readable.
+test('under 360 px the editor keeps Preview in More options and shows the whole name', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 })
+  await page.goto(files)
+  await page.getByText('README.md', { exact: true }).click()
+  const button = (name: string) =>
+    page.getByRole('button', { name, exact: true })
+  const editor = page.getByRole('textbox', { name: 'README.md' })
+  await editor.focus()
+  await page.keyboard.insertText('draft ')
+  const bar = page.locator('header')
+  await expect(bar.getByRole('button')).toHaveCount(3)
+  await expect(button('Preview')).toHaveCount(0)
+  for (const text of [
+    bar.getByRole('heading', { level: 1 }),
+    bar.getByText('Unsaved changes'),
+  ]) {
+    await expect(text).toBeVisible()
+    expect(
+      await text.evaluate(
+        (element) => element.scrollWidth <= element.clientWidth,
+      ),
+    ).toBe(true)
+  }
+  const more = button('More options')
+  const list = page.getByRole('group', { name: 'More options' })
+  await more.click()
+  await expect(list.getByRole('button')).toHaveText([
+    'Preview',
+    'Text size',
+    'Discard changes',
+  ])
+  await button('Preview').click()
+  const region = page.getByRole('region', { name: 'Markdown preview' })
+  // The preview shows the draft.
+  await expect(region).toContainText('draft # Atlas API')
+  await more.click()
+  await expect(list.getByRole('button').first()).toHaveText('Edit')
+  // At the width of a common phone, Preview and Edit come back to the top bar.
+  await page.setViewportSize({ width: 360, height: 640 })
+  await expect(bar.getByRole('button', { name: 'Edit' })).toBeVisible()
+})
 
 test.describe('Android Markdown', () => {
   test.use({ viewport: { width: 390, height: 844 } })

@@ -15,7 +15,7 @@ import {
 import { createPortal } from 'react-dom'
 import type { TerminalSession, TerminalSink } from '@/shared/api'
 import { readColorToken, readToken } from '@/shared/lib'
-import { defaultTerminalFontSize } from '@/shared/terminal-font'
+import { defaultTerminalFontSize } from '@/shared/text-size'
 import { webUrl } from '../lib/paths/web-address'
 import { Button } from './button'
 import { bridgeHangulComposition } from './hangul-composition'

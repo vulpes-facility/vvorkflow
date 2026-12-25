@@ -38,7 +38,7 @@ import {
 } from 'react'
 import type { Menu, TerminalSession } from '@/shared/api'
 import { errorText, readPixelToken } from '@/shared/lib'
-import type { ZoomStep } from '@/shared/terminal-font'
+import type { ZoomStep } from '@/shared/text-size'
 import {
   Button,
   Dialog,

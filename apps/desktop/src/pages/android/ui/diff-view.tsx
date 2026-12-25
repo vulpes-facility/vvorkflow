@@ -4,7 +4,7 @@ import { LanguageDescription } from '@codemirror/language'
 import { languages } from '@codemirror/language-data'
 import { Compartment, EditorState } from '@codemirror/state'
 import { EditorView, lineNumbers } from '@codemirror/view'
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type { WorktreeWatch } from '@/shared/api'
 import { editorTheme, removedLines, unifiedDiffOptions } from '@/shared/editor'
 import { readDiff } from '../api/git'
@@ -15,7 +15,9 @@ import {
   oversizedDiff,
   type DiffSize,
 } from '../model/diff-size'
-import { Failure, Note, TopBar } from './controls'
+import { useFileTextZoom } from '../model/text-zoom'
+import { Failure, Note, TextSizeAction, TopBar, ZoomBar } from './controls'
+import { usePinchZoom } from './pinch-zoom'
 
 /**
  * The changes of a file since `HEAD`, read-only, in one column: the lines of
@@ -45,9 +47,20 @@ export function DiffView({
     () => diff.data && diffEditor(name, diff.data),
     [name, diff.data],
   )
+  // The diff shows the text size of the editor (docs/architecture/android.md,
+  // "Text size").
+  const textZoom = useFileTextZoom()
+  const [sizing, setSizing] = useState(false)
+  const sizer = useRef<HTMLButtonElement>(null)
   return (
     <>
-      <TopBar title={name} detail={file.path} back={back} />
+      <TopBar title={name} detail={file.path} back={back}>
+        <TextSizeAction
+          ref={sizer}
+          shown={sizing}
+          toggle={() => setSizing(!sizing)}
+        />
+      </TopBar>
       {diff.error ? (
         <Failure error={diff.error} retry={() => void diff.refetch()} />
       ) : !shown ? (
@@ -55,7 +68,19 @@ export function DiffView({
       ) : 'unit' in shown ? (
         <Note>{tooLarge(shown)}</Note>
       ) : (
-        <UnifiedDiff name={name} {...shown} />
+        <UnifiedDiff
+          name={name}
+          {...shown}
+          font={textZoom.editor}
+          zoom={textZoom.zoom}
+        />
+      )}
+      {sizing && (
+        <ZoomBar
+          fontSize={textZoom.fontSize}
+          zoom={textZoom.zoom}
+          opener={sizer}
+        />
       )}
     </>
   )
@@ -108,15 +133,22 @@ function UnifiedDiff({
   name,
   state,
   syntax,
+  font,
+  zoom,
 }: {
   name: string
   state: EditorState
   syntax: Compartment
+  font: CSSProperties
+  zoom: (step: 1 | -1) => void
 }) {
   const host = useRef<HTMLDivElement>(null)
+  const shown = useRef<EditorView | undefined>(undefined)
+  usePinchZoom(host, zoom)
   useEffect(() => {
     if (!host.current) return
     const view = new EditorView({ parent: host.current, state })
+    shown.current = view
     let live = true
     void LanguageDescription.matchFilename(languages, name)
       ?.load()
@@ -126,13 +158,18 @@ function UnifiedDiff({
       .catch(() => {})
     return () => {
       live = false
+      shown.current = undefined
       view.destroy()
     }
   }, [name, state, syntax])
+  // A new font size changes the height of each line. CodeMirror keeps the
+  // line at the top in its place.
+  useEffect(() => shown.current?.requestMeasure(), [font])
   return (
     <div
       ref={host}
-      className="min-h-0 flex-1 overflow-hidden select-text [--vv-editor-font-size:var(--vv-text-lg)] [--vv-editor-line-height:var(--vv-leading-lg)]"
+      style={font}
+      className="min-h-0 flex-1 touch-pan-x touch-pan-y overflow-hidden select-text"
     />
   )
 }

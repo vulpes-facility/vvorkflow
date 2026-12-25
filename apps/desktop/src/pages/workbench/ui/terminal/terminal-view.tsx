@@ -10,10 +10,10 @@ import {
 import { formatShortcut, type Platform } from '@/shared/lib'
 import {
   defaultTerminalFontSize,
-  zoomTerminal,
-  zoomedFontSize,
+  zoomText,
+  textSize,
   type ZoomStep,
-} from '@/shared/terminal-font'
+} from '@/shared/text-size'
 import {
   ContextMenu,
   ContextMenuContent,
@@ -78,10 +78,10 @@ export function TerminalView({
   const windows = windowsKeyboard(props.session.folder)
   const base = fontSizeOf(props.fontSize)
   const [delta, zoom] = useReducer(
-    (current: number, step: ZoomStep) => zoomTerminal(base, current, step),
+    (current: number, step: ZoomStep) => zoomText(base, current, step),
     0,
   )
-  const fontSize = delta ? zoomedFontSize(base, delta) : props.fontSize
+  const fontSize = delta ? textSize(base, delta) : props.fontSize
   const reset = useCallback(() => zoom(0), [])
   const zoomChange = useRef(onZoom)
   useEffect(() => {

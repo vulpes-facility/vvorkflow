@@ -143,6 +143,8 @@
   --vv-editor-min-w: 320px;
   /* At this window width and under, the side bar becomes a drawer. */
   --vv-narrow-max-w: 640px;
+  /* The narrowest common phone; a narrower Android window keeps fewer actions in a top bar. */
+  --vv-phone-min-w: 360px;
   --vv-hairline-w: 1px;
   /* The longest line of a document in the Markdown preview. */
   --vv-measure: 44rem;

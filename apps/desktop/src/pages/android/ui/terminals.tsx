@@ -1,6 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
 import {
-  ALargeSmall,
   ArrowDown,
   ArrowLeft,
   ArrowRight,
@@ -10,10 +9,9 @@ import {
   RefreshCw,
   SquareTerminal,
   Trash2,
-  ZoomIn,
-  ZoomOut,
 } from 'lucide-react'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useRef, useState } from 'react'
+import { defaultTerminalFontSize } from '@/shared/text-size'
 import {
   createSession,
   killSession,
@@ -32,9 +30,19 @@ import {
   type TerminalSurfaceProps,
 } from '@/shared/ui'
 import type { Checkout } from '../api/workspace'
-import { useTerminalZoom } from '../model/terminal-zoom'
-import { Failure, IconAction, Note, Row, TopBar } from './controls'
-import { pinchZoom } from './terminal-pinch'
+import { useTextZoom } from '../model/text-zoom'
+import {
+  BarButton,
+  Failure,
+  IconAction,
+  Note,
+  Row,
+  TextSizeAction,
+  TopBar,
+  ZoomBar,
+  bottomBar,
+} from './controls'
+import { usePinchZoom } from './pinch-zoom'
 
 declare global {
   interface Window {
@@ -195,34 +203,6 @@ const keys = [
   { label: 'Arrow right', value: '\x1b[C', icon: ArrowRight },
   { label: 'Enter', value: '\r' },
 ]
-/**
- * A button of the bar under the terminal. A press keeps the focus in the
- * terminal, so that the soft keyboard stays open.
- */
-function BarButton({
-  label,
-  disabled,
-  onPress,
-  children,
-}: {
-  label: string
-  disabled?: boolean
-  onPress: () => void
-  children: ReactNode
-}) {
-  return (
-    <Button
-      variant="ghost"
-      className="h-12 min-w-12 flex-1 rounded-none px-2 font-mono"
-      aria-label={label}
-      disabled={disabled}
-      onPointerDown={(e) => e.preventDefault()}
-      onClick={onPress}
-    >
-      {children}
-    </Button>
-  )
-}
 export function Shell({
   session,
   info,
@@ -248,16 +228,12 @@ export function Shell({
   const [error, setError] = useState<unknown>()
   // One font size for each terminal of this device; Text size puts its
   // controls in the place of the keys, in a bar of the same height.
-  const { fontSize, zoom } = useTerminalZoom()
+  const [base] = useState(defaultTerminalFontSize)
+  const { fontSize, zoom } = useTextZoom('vvorkflow.terminal.zoom', base)
   const [sizing, setSizing] = useState(false)
   const pinchArea = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    const element = pinchArea.current
-    if (!element) return
-    const pinch = new AbortController()
-    pinchZoom(element, zoom, pinch.signal)
-    return () => pinch.abort()
-  }, [zoom])
+  const sizer = useRef<HTMLButtonElement>(null)
+  usePinchZoom(pinchArea, zoom)
   async function end() {
     if (ending || offline || !confirm) return
     setEnding(true)
@@ -276,12 +252,10 @@ export function Shell({
         detail={displayPath(info.folder)}
         back={back}
       >
-        <IconAction
-          label="Text size"
-          icon={ALargeSmall}
-          action={() => setSizing(!sizing)}
-          pressed={sizing}
-          keepFocus
+        <TextSizeAction
+          ref={sizer}
+          shown={sizing}
+          toggle={() => setSizing(!sizing)}
         />
         {/* The hub keeps the rule of the desktop: only an engine that does
             not know the request clears the view alone. */}
@@ -345,28 +319,11 @@ export function Shell({
           tapSlop={window.__VV_TOUCH_SLOP__ ?? 8}
         />
       </div>
-      <div
-        role="group"
-        aria-label={sizing ? 'Text size' : 'Terminal keys'}
-        className="flex shrink-0 overflow-x-auto border-t border-hairline bg-chrome"
-      >
-        {sizing ? (
-          <>
-            <BarButton label="Zoom out" onPress={() => zoom(-1)}>
-              <ZoomOut className="size-5" />
-            </BarButton>
-            <BarButton
-              label={`Reset zoom, ${fontSize}px`}
-              onPress={() => zoom(0)}
-            >
-              <span aria-live="polite">{fontSize}px</span>
-            </BarButton>
-            <BarButton label="Zoom in" onPress={() => zoom(1)}>
-              <ZoomIn className="size-5" />
-            </BarButton>
-          </>
-        ) : (
-          keys.map(({ label, icon: Icon, value }) => (
+      {sizing ? (
+        <ZoomBar fontSize={fontSize} zoom={zoom} opener={sizer} />
+      ) : (
+        <div role="group" aria-label="Terminal keys" className={bottomBar}>
+          {keys.map(({ label, icon: Icon, value }) => (
             <BarButton
               key={label}
               label={label}
@@ -375,9 +332,9 @@ export function Shell({
             >
               {Icon ? <Icon className="size-5" /> : label}
             </BarButton>
-          ))
-        )}
-      </div>
+          ))}
+        </div>
+      )}
     </>
   )
 }

@@ -213,6 +213,36 @@ export const Editor: Story = {
     await context.canvas.findByRole('textbox', { name: 'job-queue.ts' })
   },
 }
+/**
+ * More options of a Markdown file with a draft, whose top bar is the widest
+ * of the editor.
+ */
+export const EditorMoreOptions: Story = {
+  play: async (context) => {
+    await Files.play!(context)
+    const { canvas, userEvent } = context
+    await userEvent.click(await canvas.findByText('README.md'))
+    await userEvent.click(
+      await canvas.findByRole('textbox', { name: 'README.md' }),
+    )
+    await userEvent.keyboard(' draft')
+    await userEvent.click(
+      await canvas.findByRole('button', { name: 'More options' }),
+    )
+    await canvas.findByRole('button', { name: 'Discard changes' })
+  },
+}
+/** Text size of the editor, with its zoom controls at the bottom. */
+export const EditorTextSize: Story = {
+  play: async (context) => {
+    await EditorMoreOptions.play!(context)
+    const { canvas, userEvent } = context
+    await userEvent.click(
+      await canvas.findByRole('button', { name: 'Text size' }),
+    )
+    await canvas.findByRole('group', { name: 'Text size' })
+  },
+}
 export const ReadOnly: Story = {
   ...Editor,
   parameters: { readOnly: true },
@@ -257,6 +287,8 @@ export const ChangesLandscape: Story = { ...Changes }
 export const DiffLandscape: Story = { ...Diff }
 export const MarkdownLandscape: Story = { ...Markdown }
 export const EditorLandscape: Story = { ...Editor }
+export const EditorMoreOptionsLandscape: Story = { ...EditorMoreOptions }
+export const EditorTextSizeLandscape: Story = { ...EditorTextSize }
 export const ReadOnlyLandscape: Story = { ...ReadOnly }
 export const TerminalLandscape: Story = { ...Terminal }
 export const TerminalTextSizeLandscape: Story = { ...TerminalTextSize }
