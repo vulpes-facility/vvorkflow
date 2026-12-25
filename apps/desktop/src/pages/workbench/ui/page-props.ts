@@ -17,7 +17,7 @@ import type {
 } from '../model/explorer'
 import type { HarnessSource, TerminalStart } from '../model/harnesses'
 import type { TerminalFileHost } from '../model/terminal-files'
-import type { FileSource } from '../model/files'
+import type { FileSource, LooseFileSource } from '../model/files'
 import type { FileDropSource } from '../model/os-drop'
 import type { MenuBarSource } from '../model/menus'
 import type {
@@ -137,6 +137,12 @@ export interface WorkbenchPageProps {
    */
   files?: FileSource
   /**
+   * The files outside the open worktrees of the local engine, by the tokens
+   * of the terminal links. With it, a window of the local engine opens such
+   * a file in a tab after a question.
+   */
+  looseFiles?: LooseFileSource
+  /**
    * The changes of the open worktrees. With it, the Explorer, the open files,
    * and the git status read again after each change.
    */
@@ -249,6 +255,7 @@ type PanelProps = Pick<
   | 'engines'
   | 'repositories'
   | 'files'
+  | 'looseFiles'
   | 'git'
   | 'browser'
   | 'settings'

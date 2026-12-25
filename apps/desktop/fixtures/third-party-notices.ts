@@ -42,8 +42,15 @@ const packages = [
 const sample = (product: string, more: string[] = []) => [
   `Third-party software in vvorkflow ${product}`,
   '',
-  'vvorkflow is under the MIT License. This file lists the third-party',
-  'software that this product includes, with the license of each.',
+  'Copyright (C) 2026 Chan-yeong Kang',
+  '',
+  'vvorkflow is free software: you can redistribute it and/or modify it',
+  'under the terms of the GNU Affero General Public License, version 3 only,',
+  'as published by the Free Software Foundation. It is distributed WITHOUT',
+  'ANY WARRANTY; see the license for more details.',
+  '',
+  'This file lists the third-party software that this product includes,',
+  'with the license of each, and ends with the license of vvorkflow.',
   '',
   '='.repeat(80),
   'Web interface',
@@ -57,15 +64,22 @@ const sample = (product: string, more: string[] = []) => [
     mit(holder),
   ]),
   ...more,
+  '='.repeat(80),
+  'The license of vvorkflow',
+  '='.repeat(80),
+  '',
+  '                    GNU AFFERO GENERAL PUBLIC LICENSE',
+  '                       Version 3, 19 November 2007',
+  '',
 ]
 
 /** The notices of a release of the desktop app. */
 export const sampleNoticesText = sample(
-  '0.18.0, desktop app, with its engine',
+  '0.19.0, desktop app, with its engine',
 ).join('\n')
 
 /** The notices of the Android app of the stories, with its libraries. */
-export const androidNoticesText = sample('0.16.0, Android app', [
+export const androidNoticesText = sample('0.19.0, Android app', [
   '='.repeat(80),
   'Android libraries',
   '='.repeat(80),

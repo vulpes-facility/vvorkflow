@@ -23,7 +23,7 @@
     "test": "turbo run test",
     "format": "turbo run format && prettier --write docs README.md AGENTS.md CLAUDE.md"
   },
-  "license": "MIT",
+  "license": "AGPL-3.0-only",
   "private": true,
   "devDependencies": {
     "@commitlint/cli": "21.2.4",

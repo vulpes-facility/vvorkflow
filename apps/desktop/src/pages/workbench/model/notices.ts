@@ -1,14 +1,22 @@
 import { createContext } from 'react'
 
+export type NoticeSource =
+  'Agent' | 'Engine' | 'Files' | 'Git' | 'Terminal' | 'Window' | 'Workspace'
+
+/** Only text and its origin survive the action or panel that produced it. */
+export interface NoticeText {
+  source: NoticeSource
+  message: string
+  /** An error is an alert. Information is a status (WCAG 2.2 SC 4.1.3). */
+  tone?: 'error' | 'info'
+}
+
 /**
  * A notice of the workbench, which the status bar shows
  * (`docs/conventions/design.md`, "Shell", item 8), with the actions that end
  * it.
  */
-export interface Notice {
-  message: string
-  /** An error is an alert; information is a status (WCAG 2.2 SC 4.1.3). */
-  tone?: 'error' | 'info'
+export interface Notice extends NoticeText {
   /**
    * The rule of the order: first a notice that can lose edits, then the
    * result of the last action, then the state of a file, the workspace or a
@@ -36,6 +44,62 @@ export function firstNotice(notices: readonly (Notice | undefined)[]) {
 
 const none: readonly Notice[] = []
 
+export interface NoticeEntry extends NoticeText {
+  id: number
+  time: number
+}
+
+function sameNotice(a: NoticeText, b: NoticeText) {
+  return a.source === b.source && a.message === b.message && a.tone === b.tone
+}
+
+/** One window's most recent notices. Never retain action closures or panel references. */
+export class NoticeHistory {
+  private id = 0
+  private entries: readonly NoticeEntry[] = []
+  // Two tabs can report the same text. Link each live notice to its own
+  // entry without keeping the notice or its tab alive.
+  private readonly ids = new WeakMap<NoticeText, number>()
+  private readonly listeners = new Set<() => void>()
+
+  read = () => this.entries
+
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+
+  private record(notice: NoticeText) {
+    const { source, message, tone } = notice
+    const entry = { source, message, tone, id: ++this.id, time: Date.now() }
+    this.ids.set(notice, entry.id)
+    this.entries = [entry, ...this.entries.slice(0, 99)]
+    for (const listener of this.listeners) listener()
+    return entry
+  }
+
+  add<const T extends NoticeText>(notice: T): T {
+    this.record(notice)
+    return notice
+  }
+
+  /** A new action can repeat an error. A rerender of a persistent state cannot. */
+  changes(previous: readonly NoticeText[], next: readonly NoticeText[]) {
+    for (const notice of next) {
+      const prior = previous.find((item) => sameNotice(item, notice))
+      const id = prior && this.ids.get(prior)
+      if (id !== undefined) this.ids.set(notice, id)
+      else this.record(notice)
+    }
+  }
+
+  /** A persistent notice may still be on the bar after 100 newer entries. */
+  current(notice: NoticeText) {
+    const id = this.ids.get(notice)
+    return this.entries.find((item) => item.id === id) ?? this.record(notice)
+  }
+}
+
 /**
  * The notices of the panels of the editor area, by the id of the panel. The
  * status bar shows those of the active panel, and the tab of a panel shows
@@ -45,8 +109,15 @@ export class PanelNotices {
   private readonly notices = new Map<string, readonly Notice[]>()
   private readonly listeners = new Set<() => void>()
 
+  readonly history?: NoticeHistory
+
+  constructor(history?: NoticeHistory) {
+    this.history = history
+  }
+
   /** Sets the notices of a panel; none removes them. */
   set(id: string, notices: readonly Notice[]) {
+    this.history?.changes(this.get(id), notices)
     if (notices.length) this.notices.set(id, notices)
     else if (!this.notices.delete(id)) return
     for (const listener of this.listeners) listener()

@@ -7,8 +7,7 @@ import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Platform } from '@/shared/lib'
 import { Button, EmptyState } from '@/shared/ui'
 import type { CloseGuard } from '../../model/close-guard'
-import { documentKey } from '../../model/editor-documents'
-import { useOpenFile, type FileSource } from '../../model/files'
+import { useOpenFile, type TabFile } from '../../model/files'
 import {
   CodeEditor,
   type CodeEditorProps,
@@ -23,11 +22,21 @@ interface FileViewProps {
   git?: import('../../model/source-control').GitSource
   language?: string
   initial?: EditorSnapshot
-  source: FileSource
-  /** The path of the worktree, as the engine opened it. */
-  worktree: string
-  /** The path of the file, relative to the worktree. */
+  /** The reads and the saves of the file. */
+  file: TabFile
+  /**
+   * The path of the worktree, as the engine opened it; none for a file
+   * outside the worktrees, which has no blame, no place in the navigation
+   * and no settings of a worktree.
+   */
+  worktree?: string
+  /** The path of the file, relative to the worktree, or the full path. */
   path: string
+  /**
+   * Edits that no workspace backup keeps, as of a file outside the
+   * worktrees: a switch of the workspace asks about them.
+   */
+  unkept?: boolean
   platform: Platform
   /** The panel of the file in the editor area. */
   panel: DockviewPanelApi
@@ -48,9 +57,10 @@ interface FileViewProps {
 export function FileView({
   git,
   language,
-  source,
+  file: tabFile,
   worktree,
   path,
+  unkept,
   platform,
   panel,
   guard,
@@ -59,12 +69,12 @@ export function FileView({
   reveal,
 }: FileViewProps) {
   const journal = useContext(JournalContext)
-  const file = useOpenFile(source, worktree, path, diff)
+  const file = useOpenFile(tabFile, diff)
   const { reread, save } = file
   const editor = useRef<EditorHandle>(null)
-  const name = path.split('/').at(-1) ?? path
+  const name = path.split(/[/\\]/).at(-1) ?? path
   // The panes of the file, and its diff, show one text.
-  const key = documentKey(worktree, path)
+  const key = tabFile.document
   const [changed, setChanged] = useState(false)
 
   const [visible, setVisible] = useState(() => panel.isVisible)
@@ -82,13 +92,14 @@ export function FileView({
       guard.mark(panel.id, {
         title: name,
         documentKey: key,
+        unkept,
         save: async () => {
           panel.setActive()
           return false
         },
       })
     return () => guard.mark(panel.id, undefined)
-  }, [guard, panel, name, key, initial?.draft])
+  }, [guard, panel, name, key, unkept, initial?.draft])
 
   // A match shows once the editor has the text and its tab shows, so that a
   // line that an agent opens in a background tab shows when the user opens
@@ -121,9 +132,11 @@ export function FileView({
   useEffect(() => {
     const list: Notice[] = []
     // A failed save or read keeps the edits only in the editor.
-    if (problem) list.push({ message: problem, level: 'edits' })
+    if (problem)
+      list.push({ source: 'Files', message: problem, level: 'edits' })
     if (changed)
       list.push({
+        source: 'Files',
         message: `${name} changed on the disk. A save asks before it overwrites it.`,
         tone: 'info',
         level: 'state',
@@ -151,10 +164,10 @@ export function FileView({
     return <div className="h-full bg-editor" />
   const editorProps: CodeEditorProps = {
     ref: editor,
-    blame: git && { git, worktree, panel },
+    blame: git && worktree !== undefined ? { git, worktree, panel } : undefined,
     path,
     documentKey: key,
-    location: { worktree, panel },
+    location: worktree === undefined ? undefined : { worktree, panel },
     language,
     memory: journal && { id: panel.id, journal, initial },
     text: file.disk?.text ?? '',
@@ -169,6 +182,7 @@ export function FileView({
           ? {
               title: name,
               documentKey: key,
+              unkept,
               save: () => {
                 const content = editor.current?.take()
                 return content

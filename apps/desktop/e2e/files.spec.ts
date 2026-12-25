@@ -1372,6 +1372,13 @@ test('a change on the disk shows in the status bar for its tab, waits on the tab
   await expect(tab(page)).toHaveAccessibleDescription(
     `Unsaved changes. ${changedOnDisk}`,
   )
+  // A hidden tab keeps its information in the list without an error count.
+  await page.getByRole('button', { name: 'Notifications', exact: true }).click()
+  const recent = page.getByRole('list', { name: 'Recent notices' })
+  await expect(recent.getByRole('listitem')).toContainText('Files')
+  await expect(recent).toContainText(changedOnDisk)
+  await page.keyboard.press('Escape')
+  await expect(recent).toBeHidden()
   await tab(page).click()
   await expect(notice(page).getByRole('status')).toHaveText(changedOnDisk)
   expect(await layout(page)).toEqual(before)
@@ -1411,6 +1418,14 @@ test('a failed save shows in the status bar before a change on the disk, and nev
   )
   await expect(notice(page).getByRole('alert')).toHaveText('Disk full')
   await expect(notice(page).getByRole('status')).toHaveText('')
+  await notice(page).getByRole('button', { name: 'Disk full' }).click()
+  const entries = page
+    .getByRole('list', { name: 'Recent notices' })
+    .getByRole('listitem')
+  await expect(entries).toContainText([changedOnDisk, 'Disk full'])
+  await expect(entries.last()).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(notice(page).getByRole('alert')).toHaveText('Disk full')
   expect(await layout(page)).toEqual(before)
 })
 

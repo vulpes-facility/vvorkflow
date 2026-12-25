@@ -39,6 +39,7 @@ export {
   killSession,
   listDirectory,
   locateEntry,
+  looseFiles,
   listEngines,
   listProjects,
   listExternalTerminals,

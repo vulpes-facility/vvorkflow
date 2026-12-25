@@ -23,9 +23,10 @@ import {
 
 /**
  * About vvorkflow (`docs/architecture/workbench.md`, "Menus"): the version
- * of the app, the engine of the window, the system, the web view and the
- * license, Copy, which copies them as plain text, and Third-party licenses,
- * which opens the notices of the build over the dialog.
+ * of the app, the engine of the window, the system, the web view, the
+ * license with a link to the source of the build, Copy, which copies them as
+ * plain text, and Third-party licenses, which opens the notices of the build
+ * over the dialog.
  */
 export function AboutDialog({
   open,
@@ -34,6 +35,7 @@ export function AboutDialog({
   read,
   notices,
   engine,
+  onOpenLink,
 }: {
   open: boolean
   /** The element that gets the focus back when the dialog closes. */
@@ -43,6 +45,8 @@ export function AboutDialog({
   /** The third-party notices of the build, or `null` for none. */
   notices?: () => Promise<string | null>
   engine?: EngineAbout
+  /** Opens the source of the build outside the app, such as in the browser. */
+  onOpenLink?: (url: string) => void
 }) {
   const app = useQuery({ ...aboutQuery(read), enabled: open })
   const { copied, failed, copy, reset } = useClipboardCopy()
@@ -82,6 +86,20 @@ export function AboutDialog({
               {app.data.license}
               <br />
               {app.data.copyright}
+              <br />
+              <a
+                href={app.data.source}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex min-h-6 items-center rounded-sm text-link underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+                onClick={(event) => {
+                  if (!onOpenLink) return
+                  event.preventDefault()
+                  onOpenLink(app.data.source)
+                }}
+              >
+                Source code of this version
+              </a>
             </p>
           </>
         ) : app.error ? (

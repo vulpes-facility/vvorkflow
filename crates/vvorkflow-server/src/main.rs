@@ -104,6 +104,9 @@ fn run(_failure: &mut ExitCode) -> Result<(), String> {
     } else {
         None
     };
+    // The terminals of this engine get Ctrl+C, also when the app started it
+    // in a group of its own (docs/architecture/engine.md, "Child processes").
+    vvorkflow_engine::process::restore_ctrl_c();
     let root = projects_root_from_env().map_err(|error| error.message)?;
     let engine = local_engine(&root)?;
     let endpoint = Endpoint::of_user()?;

@@ -132,7 +132,8 @@ open another one ──► its tabs take the place of the last tabs; the termina
 
 1. The Welcome tab and the Settings tab belong to no workspace: they stay when the current workspace changes.
 2. Each other tab belongs to the workspace that is current when the tab opens: a file tab with the text, the diff, the Markdown preview, or the media viewer, a terminal tab, and a browser tab.\
-   Only the tabs of the current workspace show.
+   Only the tabs of the current workspace show.\
+   A tab of a [file outside the worktrees](files.md#files-outside-the-worktrees) closes with its workspace, and the state of the workspace does not keep it.
 3. The local engine keeps the state of each local workspace: its tabs, their groups, their order, the active tab, the [preview tab](workbench.md#tabs) of each group, and the pin of each tab.\
    It writes each state to `.vvorkflow/state/` in the projects root, in a file whose name is the SHA-256 of the key.\
    The state is not in a project, so that a change of the tabs changes no file of a repository.\
@@ -145,7 +146,8 @@ open another one ──► its tabs take the place of the last tabs; the termina
    It waits for the list of live sessions before it restores terminal tabs.\
    A tab with no live session or a missing file without a draft does not come back.
 6. Closing a file tab with edits MUST ask whether to save, discard or cancel.\
-   Switching workspaces and closing the window MUST keep the edits in a [workspace backup](#workspace-backups).
+   Switching workspaces and closing the window MUST keep the edits in a [workspace backup](#workspace-backups).\
+   No backup keeps the edits of a file outside the worktrees, so a switch and a close MUST ask about them first.
 
 ### Workspace backups
 

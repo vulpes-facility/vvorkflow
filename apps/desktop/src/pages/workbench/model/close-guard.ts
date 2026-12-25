@@ -11,6 +11,12 @@ export interface UnsavedPanel {
    */
   documentKey?: string
   /**
+   * Whether no workspace backup keeps the edits, as for a file outside the
+   * worktrees: a switch of the workspace or a close of the window asks
+   * about them also when the backup keeps the others.
+   */
+  unkept?: boolean
+  /**
    * Saves the edits.
    *
    * @returns Whether the disk has them, so that the panel can close.
@@ -268,14 +274,21 @@ export class CloseGuard {
   }
 
   /**
-   * Asks about each panel with unsaved edits before the window closes.
+   * Asks about each panel with unsaved edits before the window closes. With
+   * a backup of the workspace, it asks only about the edits that no backup
+   * keeps, and then writes the backup.
    *
    * @returns Whether the window can close: true when no panel has unsaved
    *   edits, or when the user saved them all or dropped them; false when the
    *   user keeps the window, or a save did not go through.
    */
-  confirmAll(): Promise<boolean> {
-    return this.checkpoint?.() ?? this.confirmEdits()
+  async confirmAll(): Promise<boolean> {
+    if (!this.checkpoint) return this.confirmEdits()
+    const unkept = new Set(
+      [...this.unsaved].flatMap(([id, panel]) => (panel.unkept ? [id] : [])),
+    )
+    if (unkept.size > 0 && !(await this.confirmEdits(unkept))) return false
+    return this.checkpoint()
   }
 
   confirmEdits(ids?: ReadonlySet<string>): Promise<boolean> {

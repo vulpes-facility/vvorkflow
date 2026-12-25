@@ -133,6 +133,7 @@ function sources(platform: Platform): { label: string; items: ItemSource[] }[] {
           { command: 'close-window' },
         ],
       },
+      { label: 'Help', items: [{ command: 'keyboard-shortcuts' }] },
     ]
   return [
     {
@@ -150,6 +151,7 @@ function sources(platform: Platform): { label: string; items: ItemSource[] }[] {
     {
       label: 'Help',
       items: [
+        { command: 'keyboard-shortcuts' },
         { command: 'check-for-updates' },
         'separator',
         { command: 'about' },
@@ -166,6 +168,18 @@ export const editNames: Record<EditAction, string> = {
   paste: 'Paste',
   selectAll: 'Select all',
 }
+
+const editKeys: Record<EditAction, string> = {
+  undo: 'mod+z',
+  redo: 'mod+shift+z',
+  cut: 'mod+x',
+  copy: 'mod+c',
+  paste: 'mod+v',
+  selectAll: 'mod+a',
+}
+
+export const editShortcut = (action: EditAction, platform: Platform) =>
+  action === 'redo' && platform === 'windows' ? 'mod+y' : editKeys[action]
 
 /**
  * The menus of the window, with the state of each item from the commands

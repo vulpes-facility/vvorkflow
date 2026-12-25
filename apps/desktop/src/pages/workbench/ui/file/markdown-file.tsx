@@ -6,9 +6,7 @@ import {
 } from '@/shared/markdown'
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { FileX } from 'lucide-react'
-import { ChangesContext } from '../../model/changes'
 import { TabActions } from '../../model/tab-actions'
-import { documentKey } from '../../model/editor-documents'
 import {
   useCallback,
   useContext,
@@ -18,7 +16,7 @@ import {
 } from 'react'
 import { useSettledValue } from '@/shared/lib'
 import { EmptyState } from '@/shared/ui'
-import type { FileSource } from '../../model/files'
+import type { TabFile } from '../../model/files'
 import { mediaKind } from '../../model/media'
 import { useViewer } from './use-viewer'
 
@@ -31,12 +29,17 @@ interface MarkdownFileProps {
   panel: import('dockview-react').DockviewPanelApi
   inPlace?: boolean
   initial?: import('../../model/workspace-tabs').ViewerSnapshot
-  source: FileSource
-  worktree: string
-  /** The path of the document, relative to the worktree. */
+  /** The reads of the document. */
+  file: TabFile
+  /** The path of the document, relative to the worktree, or its full path. */
   path: string
+  /**
+   * Another file of the worktree of the document, for a local image; none
+   * for a file outside the worktrees, whose token reaches no other file.
+   */
+  near?: (path: string) => TabFile
   /** Opens a file of the worktree, for a link to a relative path. */
-  onOpenFile: (path: string) => void
+  onOpenFile?: (path: string) => void
   /** Opens a link with a scheme, such as `https` or `mailto`, outside the app. */
   onOpenLink?: (url: string) => void
 }
@@ -45,27 +48,27 @@ interface MarkdownFileProps {
  * The preview of a Markdown file of a worktree. It shows the live text of
  * the source editor or the disk text when that editor is closed, and a local image of the
  * worktree from the scheme `vvfile`. A link to a relative path opens that
- * file; the remote images wait for the user.
+ * file; the remote images wait for the user. A file outside the worktrees
+ * shows no local image and opens no relative link.
  */
 export function MarkdownFile({
   initial,
   inPlace,
   panel,
-  source,
-  worktree,
+  file: tabFile,
   path,
+  near,
   onOpenFile,
   onOpenLink,
 }: MarkdownFileProps) {
   const { remember } = useViewer(panel, initial)
-  const changes = useContext(ChangesContext)
   const file = useQuery({
-    queryKey: ['file', source.id, worktree, path],
+    queryKey: ['file', ...tabFile.key],
     // An editor in the same panel already watches and reads this query.
     enabled: !inPlace,
     queryFn: async () => {
-      await changes?.watch(worktree)
-      return source.read(worktree, path)
+      await tabFile.watch?.()
+      return tabFile.read()
     },
   })
   const [remoteImages, setRemoteImages] = useState(false)
@@ -74,7 +77,7 @@ export function MarkdownFile({
   // stayed the same for a pause, as the preview of VS Code does.
   const live = useSettledValue(
     useSyncExternalStore(documents?.subscribe ?? idle, () =>
-      documents?.read(documentKey(worktree, path)),
+      documents?.read(tabFile.document),
     ),
     previewPause,
   )
@@ -85,18 +88,21 @@ export function MarkdownFile({
   // One parse of each change of the text, for the images and the preview.
   const markdown = useMarkdown(text ?? '')
   const images = useMemo(() => {
+    if (!near) return []
     const paths = localImagePaths(markdown?.images ?? [])
       .map((written) => pathInWorktree(path, written))
       .filter((image): image is string => image !== undefined)
     return [...new Set(paths)].filter((image) => mediaKind(image) === 'image')
-  }, [markdown, path])
-  const { mediaUrl } = source
+  }, [markdown, path, near])
   const urls = useQueries({
-    queries: images.map((image) => ({
-      queryKey: ['media', source.id, worktree, image],
-      queryFn: () => mediaUrl!(worktree, image),
-      enabled: mediaUrl !== undefined,
-    })),
+    queries: images.map((image) => {
+      const other = near!(image)
+      return {
+        queryKey: ['media', ...other.key],
+        queryFn: () => other.mediaUrl!(),
+        enabled: other.mediaUrl !== undefined,
+      }
+    }),
   })
   const found = urls.map((url) => url.data ?? '').join('\n')
   const resolved = useMemo(() => {
@@ -138,7 +144,7 @@ export function MarkdownFile({
         if (/^[a-z][a-z0-9+.-]*:/i.test(url)) return onOpenLink?.(url)
         if (url.startsWith('//')) return onOpenLink?.(`https:${url}`)
         const target = pathInWorktree(path, url)
-        if (target) onOpenFile(target)
+        if (target) onOpenFile?.(target)
       }}
     />
   )

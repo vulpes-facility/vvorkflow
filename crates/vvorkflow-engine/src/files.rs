@@ -343,7 +343,7 @@ impl Entry {
 }
 
 /// The identity of an open file, as [`identity`] gives it for a path.
-fn file_entry(file: &File) -> io::Result<Entry> {
+pub(crate) fn file_entry(file: &File) -> io::Result<Entry> {
     Ok(Entry::of(&file.metadata()?))
 }
 

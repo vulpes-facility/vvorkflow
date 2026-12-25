@@ -80,14 +80,14 @@ test('the update notice takes its row below the PCs, opens its release and stays
   await expect(studio).toBeVisible()
   const before = await top()
   const notice = page.getByRole('button', {
-    name: 'Update available vvorkflow 0.17.0',
+    name: 'Update available vvorkflow 0.20.0',
   })
-  await page.evaluate(() => window.phoneLink!.publish('v0.17.0'))
+  await page.evaluate(() => window.phoneLink!.publish('v0.20.0'))
   await expect(notice).toBeVisible()
   expect(await top()).toBe(before)
   await notice.click()
   expect(await page.evaluate(() => window.phoneLink!.opened)).toEqual([
-    'v0.17.0',
+    'v0.20.0',
   ])
 
   await page.getByRole('button', { name: 'Dismiss notice' }).click()
@@ -97,13 +97,13 @@ test('the update notice takes its row below the PCs, opens its release and stays
     await page.evaluate(() =>
       localStorage.getItem('vvorkflow.update-notice.dismissed'),
     ),
-  ).toBe('release v0.17.0')
+  ).toBe('release v0.20.0')
   // The next release shows again after a start of the app.
   await page.reload()
   await expect(studio).toBeVisible()
-  await page.evaluate(() => window.phoneLink!.publish('v0.18.0'))
+  await page.evaluate(() => window.phoneLink!.publish('v0.21.0'))
   await expect(
-    page.getByRole('button', { name: 'Update available vvorkflow 0.18.0' }),
+    page.getByRole('button', { name: 'Update available vvorkflow 0.21.0' }),
   ).toBeVisible()
   expect(await top()).toBe(before)
 
@@ -113,9 +113,9 @@ test('the update notice takes its row below the PCs, opens its release and stays
   const heading = page.getByRole('heading', { name: 'Connect to a PC' })
   await expect(heading).toBeVisible()
   const form = (await heading.boundingBox())?.y
-  await page.evaluate(() => window.phoneLink!.publish('v0.19.0'))
+  await page.evaluate(() => window.phoneLink!.publish('v0.22.0'))
   await expect(
-    page.getByRole('button', { name: 'Update available vvorkflow 0.19.0' }),
+    page.getByRole('button', { name: 'Update available vvorkflow 0.22.0' }),
   ).toBeVisible()
   expect((await heading.boundingBox())?.y).toBe(form)
 })
@@ -129,7 +129,7 @@ test('the last row of the PCs shows the version of the app and opens its third-p
   await expect(studio).toBeVisible()
   const before = (await studio.boundingBox())?.y
   await expect(
-    page.getByText('vvorkflow 0.16.0', { exact: true }),
+    page.getByText('vvorkflow 0.19.0', { exact: true }),
   ).toBeVisible()
   const open = page.getByRole('button', { name: 'Third-party licenses' })
   const box = (await open.boundingBox())!
@@ -157,7 +157,7 @@ test('the version and licenses fit above the bottom inset with large text', asyn
   const height = 640 - bottomInset
   await page.setViewportSize({ width: 320, height })
   await page.goto(story)
-  const version = page.getByText('vvorkflow 0.16.0', { exact: true })
+  const version = page.getByText('vvorkflow 0.19.0', { exact: true })
   const open = page.getByRole('button', { name: 'Third-party licenses' })
   await expect(version).toBeVisible()
   await page.evaluate(() => {

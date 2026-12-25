@@ -7,6 +7,9 @@ A feature stays in testing until the checks for its target platforms finish.
 
 Version 0.19 adds these changes to [version 0.18](https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.18.0):
 
+- The repository is under the GNU Affero General Public License, version 3 only (`AGPL-3.0-only`), from this version ([Release](conventions/release.md)).\
+  The releases up to 0.18.0 stay under the MIT License.\
+  **About vvorkflow** shows the license and a link to the source of the build ([Menus](architecture/workbench.md#menus), rule 6).
 - Scrolling an [Android terminal](architecture/android.md#terminals-and-recovery) keeps the soft keyboard open or closed, as it was before the scroll.
 - The soft keyboard of an [Android terminal](architecture/android.md#terminals-and-recovery) stays open after a switch from the editor, a rotation or a change in window size.
 - On Android, a pinch or **Text size** changes the text size of the terminals and of the editor, the Markdown preview and the diff of a file ([Text size](architecture/android.md#text-size)).\

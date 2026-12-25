@@ -33,6 +33,27 @@ While the window restores its connection to the engine ([Protocol](protocol.md#p
 A first probe that reaches the engine shows no notice.\
 The notice follows the rule of the notices ([Design](../conventions/design.md), "Shell", item 8), so it never moves the layout.
 
+## Status bar notices
+
+1. The status bar MUST keep the order, actions and live regions of the [notice rules](../conventions/design.md#shell), item 8.\
+   Each window keeps its latest 100 notices in memory, newest first.\
+   A notice goes in the list even when another notice has priority or the tab of the notice is inactive.\
+   A new failed action can repeat a message.\
+   A redraw of the same state MUST NOT add it again.\
+   A failed Git action also goes in the list and keeps its message in Source Control.
+2. The **Notifications** button at the right end of the bar shows the count of unseen errors.\
+   Information goes in the list but does not add to the count.\
+   The button keeps the same width for each count.\
+   It opens the list over the content of the window.\
+   The current notice opens the same list with the focus on its entry.\
+   The list MUST NOT move or resize the editor or the status bar.
+3. Each entry shows its source, local time and full message.\
+   **Copy** writes the message to the clipboard with its line breaks.\
+   Opening the list marks its entries as seen, including entries that arrive while it is open.\
+   This MUST NOT dismiss a notice or run its actions.\
+   Dismissing a notice leaves its entry in the list.\
+   Closing the window discards the list.
+
 ## Tray
 
 1. The app shows a tray icon while at least one local engine in the runtime folder of the user runs ([Engine status](engine.md#engine-status)).
@@ -329,13 +350,14 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
     A closed tab keeps its place in the file, its scroll, its language, its viewer and its pin; it does not keep unsaved text, which the user saved or dropped at the close, and a preview tab comes back as a normal tab.\
     A browser tab comes back with its address in a new page.\
     A tab of a worktree that the window no longer shows does not come back, and a tab that is open shows.\
+    A tab of a [file outside the worktrees](files.md#files-outside-the-worktrees) does not come back either.\
     A rename in the Explorer gives the closed tabs of the file their new path, and a switch to another workspace starts a new list.\
     Only a close by the user adds a tab: a replace of a preview tab, a rename, a removed project and a workspace switch do not.
 16. The menu of a tab of a file, a diff, a preview or a review has **Copy path**, **Copy relative path**, **Reveal in Explorer** and the action of the file manager of the system (**Reveal in Finder**, **Show in File Explorer** or **Show in File Manager**), and the command palette has them for the active tab.\
     **Copy path** copies the path of the file as the tooltip shows it, and **Copy relative path** its path in its worktree.\
     **Reveal in Explorer** shows the Explorer, opens each folder above the file, and gives its row the focus.\
     The file manager shows only a file of a local engine.\
-    A user instruction, which has no worktree, has only **Copy path**, because the engine resolves an entry only in an open worktree.\
+    A user instruction and a [file outside the worktrees](files.md#files-outside-the-worktrees), which have no worktree, have only **Copy path**, because the engine resolves an entry only in an open worktree.\
     A copy that the clipboard refuses shows its error in the status bar.
 17. **Split editor right** (`mod+Shift+D`), **Split editor down**, **Split editor left** and **Split editor up**, in the View menu, the command palette and Hotkeys, and **Split right** in the menu of a tab, open the file, the diff, the preview or the review of the tab in a new pane, in a new group on that side of its group, also for the only tab of a group.\
     The new pane starts at the cursor, the scroll and the word wrap of the tab, is not pinned and no preview tab, and gets the keyboard focus.\
@@ -444,6 +466,14 @@ Known limit: CI does not check a real drag of the system on macOS and Linux.
    Selecting a language MUST preserve edits and return focus to the editor.
 7. **Quick Open** (`mod+P`) uses the same dialog for the files of the workspace ([Tools](tools.md), rule 9).\
    Each option shows the icon of the type of its file, its name, and its folder after it ([File icons](../conventions/design.md#file-icons)).
+8. **Keyboard shortcuts** in the palette and the Help menu opens the same dialog.\
+   The dialog MUST show the first shortcut of each bound command in menu order, even when the command is disabled.\
+   It MUST use the keys of the current system and the changes in Settings > Hotkeys.\
+   Other commands and pointer gestures follow the menus.\
+   The gestures for terminal links MUST agree with the notice for a link outside the workspace.\
+   The filter matches words of the group, command or key names and accepts key combinations such as `Ctrl+P` or `⌘,`.\
+   The filter takes the focus when the dialog opens.\
+   Tab stays in the dialog and Escape closes it and returns the focus.
 
 ## Menus
 
@@ -457,7 +487,7 @@ Known limit: CI does not check a real drag of the system on macOS and Linux.
    | Edit      | Undo, Redo, Cut, Copy, Paste, Select all, Clear terminal, Find (`mod+F`; in a terminal tab, the [find of the terminal](terminals.md#find)), Replace (`Ctrl+H`; `Option+Cmd+F` on macOS), Replace in files (`mod+Shift+H`)                                                                                                                                                                                                                                                                                                                                                                                                                                  |
    | View      | Command palette (`mod+Shift+P`), Show Explorer (`mod+Shift+E`), Show Workspaces, Show Search (`mod+Shift+F`), Show Source Control (`Ctrl+Shift+G`), Show Agents, Show Pager, Toggle side bar (`mod+B`), [Toggle Markdown preview](#tabs) (`Ctrl+Shift+V`), Open Markdown preview to the side, Change language mode, Toggle word wrap (`Alt+Z`), Go back (`Ctrl+Alt+B`), Go forward (`Ctrl+Alt+F`), Split editor right (`mod+Shift+D`), Split editor down, Split editor left, Split editor up, Focus next editor group, Focus previous editor group, Zoom in (`mod+=`), Zoom out (`mod+-`), Reset zoom (`mod+0`), Engine settings, and Full screen on macOS |
    | Window    | macOS only: Minimize, Zoom, Close window                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-   | Help      | Windows and Linux only: Check for updates, and after a separator, About vvorkflow                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+   | Help      | Keyboard shortcuts on all systems. On Windows and Linux, also Check for updates and then, after a separator, About vvorkflow                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 
 3. One list of the web UI defines the menus.\
    An item can be a command, an edit action, a system item, a separator, or a submenu.\
@@ -482,7 +512,8 @@ Known limit: CI does not check a real drag of the system on macOS and Linux.
    It shows the build label of the engine of the window and its protocol.\
    An older engine shows its release in the place of the label, and with no engine, the dialog shows **Not connected**.\
    It shows the name, the version and the architecture of the system, and the web view and its version (WebView2 on Windows, WebKitGTK on Linux).\
-   It shows the license with its copyright line.\
+   It shows the license, **GNU Affero General Public License v3.0**, with the copyright line of the repository.\
+   **Source code of this version** opens the source of the build on GitHub outside the app: the tag of a release, such as `v0.19.0`, the commit of a development build, or the repository for a build with neither.\
    The app core reads these facts on the computer, with no network.\
    **Third-party licenses** opens a second modal dialog over About, with the [third-party notices](../conventions/release.md#third-party-notices) of the build.\
    The app core reads them from the web bundle in its executable, with no network.\

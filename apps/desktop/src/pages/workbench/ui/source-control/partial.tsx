@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Checkbox } from '@/shared/ui'
-import type { GitSource } from '../../model/source-control'
+import { useGitProblem, type GitSource } from '../../model/source-control'
 import { errorText } from '@/shared/lib'
 
 interface Props {
@@ -48,7 +48,7 @@ function Rows({
   const [groups] = useState(() => hunks(patch))
   const [ids, set] = useState(new Set<number>())
   const [pending, wait] = useState(false)
-  const [error, report] = useState('')
+  const [error, report] = useGitProblem()
   const client = useQueryClient()
   const toggle = (rows: number[], checked: boolean) => {
     const next = new Set(ids)

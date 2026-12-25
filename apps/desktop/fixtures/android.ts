@@ -362,7 +362,7 @@ export function phoneIPC(
       return welcome
     }
     if (command === 'check_release') return check
-    if (command === 'plugin:app|version') return '0.16.0'
+    if (command === 'plugin:app|version') return '0.19.0'
     if (command === 'third_party_notices') return androidNoticesText
     if (command === 'open_release_page') {
       link.opened.push((args as { tag?: string }).tag ?? null)

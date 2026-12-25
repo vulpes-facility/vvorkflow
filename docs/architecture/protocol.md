@@ -155,5 +155,13 @@ The generation is an opaque text that stays the same for the whole connection; a
 A client MUST greet an engine of protocol 19 with protocol 19.\
 The primary engine does not send `entry.locate` to an earlier engine, because an earlier engine takes only the session requests ([Engine versions](engine.md#engine-versions)).
 
+### Files outside the worktrees
+
+Protocol 20 adds `entry.openLoose`, `entry.closeLoose`, `file.readLoose` and `file.writeLoose`, with which a tab of the local app opens, reads, writes and closes the loose file of a token of `entry.locate` ([Files outside the worktrees](files.md#files-outside-the-worktrees)).\
+The engine answers them only for a client on its computer, on the connection that got the token.\
+`file.readCopyRange` of the loose file of an opened token reads the file as it is now, for the media viewer of the tab.\
+A client MUST greet an engine of protocol 20 with protocol 20.\
+The primary engine does not send these methods to an earlier engine, because an earlier engine takes only the session requests ([Engine versions](engine.md#engine-versions)).
+
 Status: the methods, the version check, `shutdown`, and the envelope with the `id` are done (M3).\
 The events and the binary frames of the engine, the channel of the Tauri IPC with its limit of 1 MiB, and the event `connection.closed` of the app core are done (M4).

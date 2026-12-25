@@ -70,6 +70,7 @@ import {
   SampleWorkbench,
   type SampleWorkbenchProps,
 } from '../../fixtures/sample-workbench'
+import { sampleLooseFiles } from '../../fixtures/loose-files'
 import {
   endTerminal,
   longTabs,
@@ -182,6 +183,15 @@ export const WindowsDark: Story = {
 /** Linux has no native decorations: the title bar holds round GNOME buttons. */
 export const LinuxDark: Story = { args: { platform: 'linux', windowControls } }
 
+/** The reference uses the window's keycaps and the gestures of terminal links. */
+export const KeyboardShortcuts: Story = { ...WindowsDark }
+export const KeyboardShortcutsLight: Story = { ...MacosLight }
+export const KeyboardShortcutsGestures: Story = { ...MacosDark }
+export const KeyboardShortcutsReflow320: Story = {
+  ...LinuxDark,
+  globals: { colorScheme: 'light' },
+}
+
 /** About vvorkflow, which the Help menu and the palette open on Windows. */
 export const About: Story = {
   args: {
@@ -189,8 +199,8 @@ export const About: Story = {
     windowControls,
     about: sampleAbout,
     notices: sampleNotices,
-    engineVersion: '0.17.0-dev.10+123abcd',
-    engineProtocol: 15,
+    engineVersion: '0.19.0-dev.10+123abcd',
+    engineProtocol: 19,
   },
 }
 export const AboutLight: Story = {
@@ -1197,6 +1207,7 @@ export const TerminalLinks: Story = {
   render: function Render(args) {
     const windows = args.platform === 'windows'
     const [files] = useState(() => sampleFiles())
+    const [loose] = useState(() => sampleLooseFiles())
     const [terminal] = useState(() => linkTerminal(windows))
     const absolute = useMemo(
       () =>
@@ -1217,6 +1228,7 @@ export const TerminalLinks: Story = {
         repositories={absolute}
         terminals={[terminal]}
         files={files}
+        looseFiles={loose}
         changes={files.changes}
       />
     )
@@ -1230,6 +1242,16 @@ export const TerminalLinkMenu: Story = {
 
 /** A program gives a web hyperlink the address of another host as its label. */
 export const TerminalLinkTarget: Story = { ...TerminalLinkMenu }
+
+/**
+ * The question before a file outside the open folders opens in a tab, which
+ * the screen capture opens with Ctrl+click on the link of `/etc/hosts`.
+ */
+export const TerminalOutsideFile: Story = { ...TerminalLinkMenu }
+export const TerminalOutsideFileLight: Story = {
+  ...TerminalLinkMenu,
+  globals: { colorScheme: 'light' },
+}
 
 /**
  * A terminal after a long test run, whose find bar opens on Command+F on
@@ -1646,6 +1668,22 @@ export const NoticeLight: Story = {
   globals: { colorScheme: 'light' },
 }
 export const NoticeReflow320: Story = { ...Notice }
+
+/** The current notice and two errors that it covers, newest first. */
+export const Notifications: Story = {
+  ...Notice,
+  args: {
+    ...Notice.args,
+    reconnecting: true,
+    terminalProblem:
+      'Cannot restore the terminal session.\nThe engine did not answer.',
+  },
+}
+export const NotificationsLight: Story = {
+  ...Notifications,
+  globals: { colorScheme: 'light' },
+}
+export const NotificationsReflow320: Story = { ...Notifications }
 
 /**
  * The notice while the window restores its connection to the engine, after
