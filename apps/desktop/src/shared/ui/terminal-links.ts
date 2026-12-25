@@ -566,10 +566,11 @@ export function tapWebLinks(
  * xterm.js asks the providers again each time the rows of the link under
  * the pointer render, also when a program such as Claude Code draws the same
  * text again, and it has no link until the providers answer. A check waits
- * for the engine, so the links keep the answers of the paths of the last
- * line that xterm.js asked for, by the current folder: the next question for
- * the same paths answers at once, and the link stays with its underline and
- * its pointer. A line with other paths, or another folder, checks again, and
+ * for the engine, so the links of each terminal, and thus of its engine,
+ * keep the answers of the paths of the last line that xterm.js asked for, by
+ * the current folder and the path: the next question for the same paths
+ * answers at once, and the link stays with its underline and its pointer.
+ * Another line, another folder or a failed check asks the engine again, and
  * a click always looks for the file again.
  */
 export function linkFiles(
@@ -594,7 +595,13 @@ export function linkFiles(
       if (!act) return callback(undefined)
       const { text, cells } = lineAt(terminal, y)
       const found = findFileLinks(text).filter(onRow(cells, y))
-      if (found.length === 0) return callback(undefined)
+      if (found.length === 0) {
+        // The pointer is on another line: drop the answers, also of a
+        // question that has not ended.
+        answers = new Map()
+        asked++
+        return callback(undefined)
+      }
       const place = current
       const keys = found.map(({ target }) => JSON.stringify([place, target]))
       const answer = (checked: readonly (CheckedFileLink | undefined)[]) => {
@@ -616,18 +623,24 @@ export function linkFiles(
       if (keys.every((key) => answers.has(key)))
         return answer(keys.map((key) => answers.get(key)))
       // Only the answers of the last question stay, also when an earlier
-      // one comes later.
+      // one comes later, and a check that failed is asked again.
       const question = ++asked
       void Promise.all(
         found.map(({ target }, index) =>
           answers.has(keys[index]!)
             ? answers.get(keys[index]!)
-            : act.check(target, place).catch(() => undefined),
+            : // null is a check that failed, which the links do not keep.
+              act.check(target, place).catch(() => null),
         ),
-      ).then((checked) => {
+      ).then((results) => {
         if (question === asked)
-          answers = new Map(keys.map((key, index) => [key, checked[index]]))
-        answer(checked)
+          answers = new Map(
+            keys.flatMap((key, index) => {
+              const result = results[index]
+              return result === null ? [] : [[key, result] as const]
+            }),
+          )
+        answer(results.map((result) => result ?? undefined))
       })
     },
   })

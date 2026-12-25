@@ -586,11 +586,16 @@ describe('the file links of a line that a program draws again', () => {
         return { dispose: () => {} }
       },
     })
-    const answers: ((menu: boolean) => void)[] = []
+    // Each check waits for its answer: a link, no link, or a failure.
+    const answers: ((menu: boolean | 'fail') => void)[] = []
     const check = vi.fn(
       () =>
-        new Promise<{ menu: [] } | undefined>((resolve) =>
-          answers.push((menu) => resolve(menu ? { menu: [] } : undefined)),
+        new Promise<{ menu: [] } | undefined>((resolve, reject) =>
+          answers.push((menu) =>
+            menu === 'fail'
+              ? reject(new Error('The engine is gone.'))
+              : resolve(menu ? { menu: [] } : undefined),
+          ),
         ),
     )
     const links = linkFiles(
@@ -671,6 +676,28 @@ describe('the file links of a line that a program draws again', () => {
     answers[3]!(false)
     expect((await moved).links).toBeUndefined()
     expect((await ask(1)).now).toBe(true)
+  })
+
+  it('drops the answers when the pointer reaches a line with no path, and keeps no failed check', async () => {
+    const { check, ask, settle, answers } = await surface(
+      '~/notes/plan.md is the plan\r\nno path here\r\n',
+    )
+    const first = ask(1)
+    await settle()
+    await first
+    expect((await ask(1)).now).toBe(true)
+    expect((await ask(2)).links).toBeUndefined()
+    // Back on the line of the path, the engine checks it again.
+    const back = ask(1)
+    expect(check).toHaveBeenCalledTimes(2)
+    answers.splice(0)[0]!('fail')
+    expect((await back).links).toBeUndefined()
+    const retry = ask(1)
+    expect(check).toHaveBeenCalledTimes(3)
+    await settle()
+    expect((await retry).links?.map(({ text }) => text)).toEqual([
+      '~/notes/plan.md',
+    ])
   })
 })
 
