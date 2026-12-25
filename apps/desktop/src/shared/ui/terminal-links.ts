@@ -1,5 +1,5 @@
 import type { ILink, IMarker, Terminal } from '@xterm/xterm'
-import { webUrl } from '../lib/web-address'
+import { webUrl } from '../lib/paths/web-address'
 import { focusForTyping } from './terminal-input'
 
 /**

@@ -4,7 +4,7 @@ import {
   displayPath,
   worktreeName,
 } from '../src/pages/workbench/model/display-path'
-import { isWindowsPath } from '../src/shared/lib/display-path'
+import { isWindowsPath } from '../src/shared/lib/paths/display-path'
 
 describe('worktree paths', () => {
   it.each([

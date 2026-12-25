@@ -1,4 +1,4 @@
-import { classifyAddress, normalizeUrl } from '../lib/web-address'
+import { classifyAddress, normalizeUrl } from '../lib/paths/web-address'
 
 /** How the preview treats the source of an image. */
 export type ImageSource =
