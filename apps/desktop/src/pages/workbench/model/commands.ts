@@ -18,7 +18,10 @@ const wordsOf = (text: string) =>
  * The commands whose names have, for each word of `text`, a word that
  * starts with it, in their order. An empty text keeps each command.
  */
-export function matchCommands(commands: Command[], text: string): Command[] {
+export function matchCommands<T extends Pick<Command, 'name'>>(
+  commands: readonly T[],
+  text: string,
+): T[] {
   const wanted = wordsOf(text)
   return commands.filter((command) => {
     const words = wordsOf(command.name)

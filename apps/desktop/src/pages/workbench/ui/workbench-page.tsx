@@ -106,6 +106,7 @@ import { ExplorerView } from './explorer/explorer-view'
 import { SideBar } from './side-bar/side-bar'
 import { NameDialog } from './name-dialog/name-dialog'
 import { AboutDialog } from './about/about-dialog'
+import { KeyboardShortcuts } from './keyboard-shortcuts/keyboard-shortcuts'
 import { aboutQuery } from '../model/about'
 import {
   DEFAULT_SETTINGS,
@@ -351,6 +352,10 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     props.onOpenSettings ??
     (props.settings ? () => setSettingsAsked({}) : undefined)
   const [newProjectOpen, setNewProjectOpen] = useState(false)
+  const [shortcuts, setShortcuts] = useState<{
+    open: boolean
+    origin?: HTMLElement
+  }>({ open: false })
   // The About dialog, and the element that gets the focus back after it
   // closes, which it keeps until its next opening.
   const [aboutOpen, setAboutOpen] = useState<{
@@ -965,6 +970,9 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       openExternalTerminal && (() => openExternalTerminal(viewed)),
     ),
     ...command('settings', onOpenSettings),
+    ...command('keyboard-shortcuts', () =>
+      setShortcuts({ open: true, origin: focusBeforePopups() }),
+    ),
     ...command('check-for-updates', updates && (() => void update.refetch())),
     // On macOS the app menu keeps the About panel of the system; the
     // command adds the engine and Copy.
@@ -2191,6 +2199,15 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                         </ResizablePanelGroup>
                       </div>
                     </div>
+                    <KeyboardShortcuts
+                      open={shortcuts.open}
+                      origin={shortcuts.origin}
+                      onClose={() =>
+                        setShortcuts({ ...shortcuts, open: false })
+                      }
+                      commands={table}
+                      platform={platform}
+                    />
                     {about && (
                       <AboutDialog
                         open={aboutOpen.open}

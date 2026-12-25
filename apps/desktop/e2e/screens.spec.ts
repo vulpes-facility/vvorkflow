@@ -173,6 +173,10 @@ const screens = [
   'screens-workbench--settings-hotkeys-reflow-320',
   'screens-workbench--command-palette',
   'screens-workbench--command-palette-light',
+  'screens-workbench--keyboard-shortcuts',
+  'screens-workbench--keyboard-shortcuts-light',
+  'screens-workbench--keyboard-shortcuts-gestures',
+  'screens-workbench--keyboard-shortcuts-reflow-320',
   'screens-workbench--agents',
   'screens-workbench--agents-light',
   'screens-workbench--agents-usage',
@@ -327,6 +331,10 @@ const viewports: Record<string, { width: number; height: number }> = {
     height: 640,
   },
   'screens-workbench--about-reflow-320': { width: 320, height: 640 },
+  'screens-workbench--keyboard-shortcuts-reflow-320': {
+    width: 320,
+    height: 480,
+  },
   'screens-workbench--third-party-licenses-reflow-320': {
     width: 320,
     height: 640,
@@ -842,6 +850,21 @@ for (const id of screens) {
           .getByRole('dialog', { name: 'Third-party licenses' })
           .waitFor()
       }
+      await page.evaluate(() =>
+        Promise.allSettled(
+          document.getAnimations().map((animation) => animation.finished),
+        ),
+      )
+    }
+    if (id.startsWith('screens-workbench--keyboard-shortcuts')) {
+      await page.locator('body').press('F1')
+      await page
+        .getByRole('combobox', { name: 'Command' })
+        .fill('Keyboard shortcuts')
+      await page.keyboard.press('Enter')
+      const filter = page.getByRole('textbox', { name: 'Filter shortcuts' })
+      await expect(filter).toBeFocused()
+      if (id.endsWith('-gestures')) await filter.fill('pointer')
       await page.evaluate(() =>
         Promise.allSettled(
           document.getAnimations().map((animation) => animation.finished),

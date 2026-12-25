@@ -88,6 +88,13 @@ describe('the table of the keys', () => {
 
   it('keeps Command+H for the system on macOS only, so Ctrl+H is Replace elsewhere', () => {
     expect(conflict('go-back', 'cmd+h', {}, 'macos')).toBe('a built-in command')
+    expect(conflict('go-back', 'mod+alt+h', {}, 'macos')).toBe(
+      'a built-in command',
+    )
+    expect(conflict('go-back', 'mod+ctrl+f', {}, 'macos')).toBe(
+      'a built-in command',
+    )
+    expect(conflict('go-back', 'mod+alt+h', {}, 'windows')).toBeUndefined()
     expect(conflict('go-back', 'ctrl+h', {}, 'windows')).toBe('Replace')
     expect(conflict('go-back', 'ctrl+h', {}, 'macos')).toBeUndefined()
   })
