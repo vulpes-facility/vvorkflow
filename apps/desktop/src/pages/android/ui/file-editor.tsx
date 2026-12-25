@@ -34,6 +34,7 @@ import { isMarkdown } from '@/shared/markdown'
 import { MarkdownFile } from './markdown-file'
 import { Button } from '@/shared/ui'
 import { sameFile, type DraftBook, type FileRef } from '../model/drafts'
+import { useNarrowPhone } from '../model/narrow'
 import { useFileTextZoom } from '../model/text-zoom'
 import {
   Failure,
@@ -178,8 +179,11 @@ function Source({
   }, [text, version])
   // A new font size changes the height of each line, also while the preview
   // hides the editor.
+  const wasHidden = useRef(hidden)
   useEffect(() => {
-    if (!hidden && view.current) keep.refit(view.current)
+    const shownAgain = wasHidden.current && !hidden
+    wasHidden.current = hidden
+    if (!hidden && view.current) keep.refit(view.current, shownAgain)
   }, [font, hidden, keep])
   return (
     <div
@@ -245,9 +249,19 @@ export function FileEditor({
   const textZoom = useFileTextZoom()
   const [sizing, setSizing] = useState(false)
   const more = useRef<HTMLButtonElement>(null)
+  const narrow = useNarrowPhone()
   const conflict = draft && disk.data && draft.version !== disk.data.version
   const text = draft?.text ?? disk.data?.text
   const version = draft?.version ?? disk.data?.version
+  // Preview and Edit switch the views of a Markdown file.
+  const switchView = isMarkdown(path)
+    ? {
+        label: preview ? 'Edit' : 'Preview',
+        icon: preview ? Pencil : Eye,
+        action: () => setPreview(!preview),
+        disabled: text === undefined || discard,
+      }
+    : undefined
   function change(next: string, base: string) {
     if (readOnly) return
     book.update(
@@ -295,17 +309,18 @@ export function FileEditor({
         title={name}
         detail={draft ? 'Unsaved changes' : path}
       >
-        {isMarkdown(path) && (
+        {/* At most three actions after the title, and under the width of a
+            common phone two, so that the name of the file stays readable. */}
+        {switchView && !narrow && (
           <IconAction
-            label={preview ? 'Edit' : 'Preview'}
-            icon={preview ? Pencil : Eye}
-            action={() => setPreview(!preview)}
-            disabled={text === undefined || discard}
+            label={switchView.label}
+            icon={switchView.icon}
+            action={switchView.action}
+            disabled={switchView.disabled}
           />
         )}
-        {/* At most three actions after the title, so that the name of the
-            file stays readable at a width of 320 pixels. */}
         <MoreOptions ref={more}>
+          {switchView && narrow && <MoreAction {...switchView} />}
           <MoreAction
             label="Text size"
             icon={ALargeSmall}

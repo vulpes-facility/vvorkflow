@@ -205,11 +205,14 @@ The app has no image viewer: a copy of an image opens in another app, which zoom
   Each control has a target of 48 by 48 pixels or more.\
   A press of a pointer on **Text size** or on a control of the bar keeps the focus where it is, so the soft keyboard stays open, and Tab still reaches them.\
   When the bar closes with the focus in it, the focus goes to the control that showed the bar, not to the page.
-- The top bar of the editor has at most three actions after the title, so that the name of the file and **Unsaved changes** stay readable at a width of 320 pixels: **Preview** or **Edit** for a Markdown file, **More options** and **Save**.\
+- The top bar of the editor has at most three actions after the title: **Preview** or **Edit** for a Markdown file, **More options** and **Save**.\
+  In a window narrower than a common phone, 360 CSS pixels (the token `--vv-phone-min-w`), **Preview** or **Edit** is the first action of **More options** instead, so that the name of the file and **Unsaved changes** stay readable at a width of 320 pixels.\
+  The width alone decides the place, so the top bar does not change while the width stays the same.\
   **More options** lists **Text size** and, with a draft, **Discard changes**, which still asks before it discards.\
+  **Text size** in the list shows its state with the color of a selection and a check mark, not with a color alone.\
   The list shows under the button, over the view, so nothing moves.\
   A press of a pointer on the button or an action keeps the focus in the editor; Tab reaches the list after the button.\
-  An action closes the list, and so do a press outside, Escape and Back; Back then leaves the file only at the next press.\
+  An action closes the list, and so do a press outside, Escape, Back and a focus that leaves the list; Back then leaves the file only at the next press.\
   **Save** keeps its width while the file saves, so the title does not move for **Saving…**.
 - The device keeps two sizes, as the steps of one pixel from the default size of each view, in the storage of the WebView, as it keeps the dismissed update notice.\
   `vvorkflow.terminal.zoom` is the size of all the terminals, from the token `--vv-terminal-font-size`.\
@@ -219,8 +222,10 @@ The app has no image viewer: a copy of an image opens in another app, which zoom
 - A new font size of a terminal fits the grid again and sends `session.resize` once, as a rotation does, so it also changes the size of the shared session on the PC.\
   The zoom also works while the PC cannot be reached: the size request fails, and the next attachment sends the new grid, because the restored screen no longer fits.
 - The editor and the diff take the new size through the font variables of the editor theme, with the line height as a ratio, 1.5 as for the large text, so the lines never overlap (WCAG 2.2 SC 1.4.4), and then measure their lines again.\
-  CodeMirror keeps the line at the top in its place, also for the editor that the preview hides while the size changes.\
-  While the editor has the focus, the caret stays in view when the bar shows or the text grows (WCAG 2.2 SC 2.4.11).
+  CodeMirror keeps the line at the top in its place, also in a diff or a read-only file that has the focus.\
+  An editor that the preview hid goes back to the line at its top when it shows again, also after a new size.\
+  While an editor that the user can change has the focus, a caret that was in view stays in view when the bar shows or the text grows (WCAG 2.2 SC 2.4.11).\
+  A caret out of view stays out of view, so the text does not jump to it.
 - The headings of the Markdown preview have sizes of their own, so the preview multiplies each type size of the theme by the new size over the default size, and its line heights become ratios of the font sizes.\
   The spaces, the images and the targets keep their sizes, and the lines wrap again at the width of the preview.\
   The preview does not use CSS `zoom`, which would also scale the targets and the spaces, and which the WebViews before Chromium 128 place wrongly.\

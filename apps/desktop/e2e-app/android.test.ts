@@ -194,13 +194,18 @@ test(
     await page.keyboard.insertText(
       ' draft [PC](src/main.ts) [Web](https://example.org/)',
     )
-    await tap('Preview')
+    // Under 360 CSS px, Preview and Edit are the first action of More options.
+    const switchView = async (name: 'Preview' | 'Edit') => {
+      if (!(await button(name).isVisible())) await tap('More options')
+      await tap(name)
+    }
+    await switchView('Preview')
     const preview = page.getByRole('region', { name: 'Markdown preview' })
     await expect(preview.getByRole('heading')).toContainText('Workflow draft')
     await preview.getByRole('link', { name: 'Web' }).click()
     await expect(page.getByRole('dialog')).toContainText('example.org')
     await tap('Cancel')
-    await tap('Edit')
+    await switchView('Edit')
     await expect(readme).toContainText('Workflow draft')
     // The action of More options asks, and the button of the question
     // discards.

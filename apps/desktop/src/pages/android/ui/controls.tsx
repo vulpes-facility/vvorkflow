@@ -1,6 +1,7 @@
 import {
   ALargeSmall,
   ArrowLeft,
+  Check,
   ChevronRight,
   CircleAlert,
   EllipsisVertical,
@@ -109,7 +110,8 @@ export function TextSizeAction({
  * The actions of a view that do not fit its top bar, in a list under
  * **More options**, over the view. A press of a pointer keeps the focus in
  * the view, so that the soft keyboard stays open; Tab reaches the list after
- * the button. A press outside, Escape and Back close it.
+ * the button. A press outside, Escape, Back and a focus that leaves it close
+ * it.
  */
 export function MoreOptions({
   ref,
@@ -151,6 +153,10 @@ export function MoreOptions({
           event.stopPropagation()
           close()
         }
+      }}
+      onBlur={(event) => {
+        if (open && !box.current?.contains(event.relatedTarget as Node | null))
+          setOpen(false)
       }}
     >
       <Button
@@ -196,7 +202,10 @@ export function MoreAction({
 }: {
   label: string
   icon: LucideIcon
-  /** For a toggle, its state, as `aria-pressed`. */
+  /**
+   * For a toggle, its state: `aria-pressed`, and when on, the color of a
+   * selection and a check mark, so that the state is not only a color.
+   */
   pressed?: boolean
   disabled?: boolean
   action: () => void
@@ -205,7 +214,10 @@ export function MoreAction({
     <Button
       type="button"
       variant="ghost"
-      className="h-12 justify-start gap-3 rounded-none px-4 text-lg"
+      className={cn(
+        'h-12 justify-start gap-3 rounded-none px-4 text-lg',
+        pressed && 'bg-selection text-foreground',
+      )}
       aria-pressed={pressed}
       disabled={disabled}
       onPointerDown={(e) => e.preventDefault()}
@@ -213,6 +225,7 @@ export function MoreAction({
     >
       <Icon className="size-5" />
       {label}
+      {pressed && <Check className="ml-auto size-5" aria-hidden />}
     </Button>
   )
 }

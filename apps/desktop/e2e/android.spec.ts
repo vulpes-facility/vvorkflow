@@ -1612,7 +1612,8 @@ const markdown =
 test('Text size in More options zooms the editor, the preview and the diff together, keeps the place and the focus, and keeps the size', async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 320, height: 640 })
+  // The width of a common phone, where Preview stays in the top bar.
+  await page.setViewportSize({ width: 360, height: 640 })
   await page.goto(markdown)
   const region = page.getByRole('region', { name: 'Markdown preview' })
   await expect(region.getByRole('heading', { name: 'Atlas API' })).toBeVisible()
@@ -1629,7 +1630,10 @@ test('Text size in More options zooms the editor, the preview and the diff toget
   await button('Edit').click()
   const editor = page.getByRole('textbox', { name: 'README.md' })
   await editor.focus()
-  await page.keyboard.press('Control+End')
+  // The end of the text, which macOS reaches with Command and the down arrow.
+  await page.keyboard.press(
+    process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End',
+  )
   await page.keyboard.insertText(' draft')
 
   // At most three actions after the title, so that the name stays readable.
@@ -1637,11 +1641,9 @@ test('Text size in More options zooms the editor, the preview and the diff toget
   await expect(bar.getByRole('button')).toHaveCount(4)
   for (const name of ['Back', 'Preview', 'More options', 'Save']) {
     const box = (await button(name).boundingBox())!
-    expect(box.x + box.width).toBeLessThanOrEqual(320)
+    expect(box.x + box.width).toBeLessThanOrEqual(360)
     expect(box.width).toBeGreaterThanOrEqual(48)
   }
-  const title = bar.getByRole('heading', { level: 1 })
-  expect((await title.boundingBox())!.width).toBeGreaterThanOrEqual(48)
   expect(await font('fontSize')).toBe('16px')
   expect(await font('lineHeight')).toBe('24px')
 
@@ -1650,6 +1652,7 @@ test('Text size in More options zooms the editor, the preview and the diff toget
   await more.click()
   await expect(more).toHaveAttribute('aria-expanded', 'true')
   await expect(button('Discard changes')).toBeVisible()
+  await expect(button('Text size')).toHaveAttribute('aria-pressed', 'false')
   await expect(editor).toBeFocused()
   await button('Text size').click()
   await expect(more).toHaveAttribute('aria-expanded', 'false')
@@ -1679,9 +1682,6 @@ test('Text size in More options zooms the editor, the preview and the diff toget
     })
   await expect.poll(caret).toBe(true)
   expect(await saved()).toBe('4')
-
-  // A size that changes while the preview shows keeps the top line of the
-  // editor, which the preview hides.
   const scroller = page.locator('.cm-scroller')
   const topLine = () =>
     scroller.evaluate((element) => {
@@ -1692,6 +1692,16 @@ test('Text size in More options zooms the editor, the preview and the diff toget
       )
       return at?.closest('.cm-line')?.textContent
     })
+  // The editor applies a scroll at its next frames: read after they pass.
+  const settled = () =>
+    page.evaluate(
+      () =>
+        new Promise((done) =>
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() => requestAnimationFrame(done)),
+          ),
+        ),
+    )
   const scrollThird = async () => {
     await scroller.evaluate((element) =>
       element.scrollTo(0, element.scrollHeight / 3),
@@ -1700,6 +1710,21 @@ test('Text size in More options zooms the editor, the preview and the diff toget
       await scroller.evaluate((element) => element.scrollTop),
     ).toBeGreaterThan(0)
   }
+
+  // A caret out of view stays there: a new size keeps the line at the top.
+  await scrollThird()
+  await expect.poll(caret).toBe(false)
+  const focusedLine = await topLine()
+  await controls.getByRole('button', { name: 'Zoom in' }).click()
+  await expect.poll(() => font('fontSize')).toBe('21px')
+  await expect(editor).toBeFocused()
+  await settled()
+  expect(await topLine()).toBe(focusedLine)
+  await controls.getByRole('button', { name: 'Zoom out' }).click()
+  await expect.poll(() => font('fontSize')).toBe('20px')
+
+  // A size that changes while the preview shows keeps the top line of the
+  // editor, which the preview hides.
   await scrollThird()
   const editorLine = await topLine()
 
@@ -1734,7 +1759,8 @@ test('Text size in More options zooms the editor, the preview and the diff toget
   expect(Math.abs((await offset()) - before)).toBeLessThanOrEqual(2)
   await button('Edit').click()
   await expect.poll(() => font('fontSize')).toBe('19px')
-  await expect.poll(topLine).toBe(editorLine)
+  await settled()
+  expect(await topLine()).toBe(editorLine)
 
   // More options closes on Back and on Escape, and Back then leaves the file.
   await more.click()
@@ -1749,6 +1775,14 @@ test('Text size in More options zooms the editor, the preview and the diff toget
   await page.keyboard.press('Escape')
   await expect(more).toHaveAttribute('aria-expanded', 'false')
   await expect(more).toBeFocused()
+  // Tab out of the list closes it, and Text size shows its state.
+  await page.keyboard.press('Enter')
+  await expect(button('Text size')).toHaveAttribute('aria-pressed', 'true')
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Tab')
+  await expect(more).toHaveAttribute('aria-expanded', 'true')
+  await page.keyboard.press('Tab')
+  await expect(more).toHaveAttribute('aria-expanded', 'false')
 
   // After a restart, the diff takes the saved size, and Reset removes it.
   await page.goto(files)
@@ -1760,18 +1794,70 @@ test('Text size in More options zooms the editor, the preview and the diff toget
     page.getByRole('textbox', { name: 'Changes of job-queue.ts' }),
   ).toBeVisible()
   expect(await font('fontSize')).toBe('19px')
-  // The line at the top stays at the top.
+  // The line at the top stays at the top, also when the diff has the focus.
+  await page.getByRole('textbox', { name: 'Changes of job-queue.ts' }).focus()
   await scrollThird()
   const line = await topLine()
   expect(line).toBeTruthy()
   await button('Text size').click()
   await button('Zoom in').click()
   await expect.poll(() => font('fontSize')).toBe('20px')
-  await expect.poll(topLine).toBe(line)
+  await settled()
+  expect(await topLine()).toBe(line)
+  await expect(
+    page.getByRole('textbox', { name: 'Changes of job-queue.ts' }),
+  ).toBeFocused()
   await button('Reset zoom, 20px').click()
   await expect.poll(() => font('fontSize')).toBe('16px')
-  await expect.poll(topLine).toBe(line)
+  await settled()
+  expect(await topLine()).toBe(line)
   expect(await saved()).toBeNull()
+})
+
+// Under the width of a common phone, Preview and Edit move into More options,
+// so that the name of the file and its state stay readable.
+test('under 360 px the editor keeps Preview in More options and shows the whole name', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 })
+  await page.goto(files)
+  await page.getByText('README.md', { exact: true }).click()
+  const button = (name: string) =>
+    page.getByRole('button', { name, exact: true })
+  const editor = page.getByRole('textbox', { name: 'README.md' })
+  await editor.focus()
+  await page.keyboard.insertText('draft ')
+  const bar = page.locator('header')
+  await expect(bar.getByRole('button')).toHaveCount(3)
+  await expect(button('Preview')).toHaveCount(0)
+  for (const text of [
+    bar.getByRole('heading', { level: 1 }),
+    bar.getByText('Unsaved changes'),
+  ]) {
+    await expect(text).toBeVisible()
+    expect(
+      await text.evaluate(
+        (element) => element.scrollWidth <= element.clientWidth,
+      ),
+    ).toBe(true)
+  }
+  const more = button('More options')
+  const list = page.getByRole('group', { name: 'More options' })
+  await more.click()
+  await expect(list.getByRole('button')).toHaveText([
+    'Preview',
+    'Text size',
+    'Discard changes',
+  ])
+  await button('Preview').click()
+  const region = page.getByRole('region', { name: 'Markdown preview' })
+  // The preview shows the draft.
+  await expect(region).toContainText('draft # Atlas API')
+  await more.click()
+  await expect(list.getByRole('button').first()).toHaveText('Edit')
+  // At the width of a common phone, Preview and Edit come back to the top bar.
+  await page.setViewportSize({ width: 360, height: 640 })
+  await expect(bar.getByRole('button', { name: 'Edit' })).toBeVisible()
 })
 
 test.describe('Android Markdown', () => {
