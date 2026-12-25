@@ -786,12 +786,19 @@ The project layer of a project is its file in the worktree that the window works
 1. Open in external terminal opens a folder of the local engine in a terminal app of the computer, as in VS Code.\
    The command palette opens the folder of a new terminal: the current worktree of the first project of the current workspace, or the projects root.\
    The menu of a worktree or a folder of the Explorer opens that folder.
-2. Only the local engine has this action: a folder of a remote engine is on another computer.
+2. Only the local engine has this action.\
+   The app core MUST get the projects root from the engine or ask it to resolve an entry of an open worktree.\
+   The web UI supplies the worktree and the path in it.\
+   The app core MUST NOT accept a launch path directly from the web UI.\
+   If the window changes its engine or workspace during the check, the app core MUST refuse the launch.
 3. Each platform supplies the installed apps and a launch command to the app core.
    - macOS: the apps that Launch Services names to run a program (`public.unix-executable` in the shell role), and its default one, which the user picks, for example with the default terminal setting of iTerm2.
      The app gets the folder as `open -b <bundle id> <folder>` gives it.
    - Linux: the desktop files of the category `TerminalEmulator` in the data folders of the XDG Base Directory Specification.
      The default app is the one that `x-terminal-emulator` leads to, where the system has that alternative.
+     The app core MUST use an absolute executable path or search only the absolute folders of `PATH`.\
+     It reads the [string escapes](https://specifications.freedesktop.org/desktop-entry/latest/value-types.html) before the [quotes and field codes of `Exec`](https://specifications.freedesktop.org/desktop-entry/latest/exec-variables.html).\
+     It omits the file and URL arguments and skips an invalid command.
      The app starts with the folder as its working folder.
    - Windows: the default opens a new console of the command interpreter.\
      The user can also select Windows Terminal or a shell installed on the local computer.\

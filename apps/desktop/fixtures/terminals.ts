@@ -3,6 +3,7 @@ import {
   type TerminalSession,
   type TerminalSink,
 } from '../src/shared/api'
+import { childPath } from '../src/shared/lib'
 
 declare global {
   interface Window {
@@ -41,8 +42,8 @@ export const externalTerminals = [
  * Opens a folder in the external terminal: the stories only record it, with
  * an empty text for the folder of a new terminal.
  */
-export function openInTerminal(folder?: string) {
-  ;(window.openedFolders ??= []).push(folder ?? '')
+export function openInTerminal(worktree?: string, path = '') {
+  ;(window.openedFolders ??= []).push(worktree ? childPath(worktree, path) : '')
 }
 
 /** Starts a terminal with a profile: the stories only record it. */
