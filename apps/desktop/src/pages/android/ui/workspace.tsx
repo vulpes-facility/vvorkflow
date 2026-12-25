@@ -18,6 +18,7 @@ import {
   type SessionInfo,
 } from '@/shared/api'
 import { pathStatus } from '@/shared/git'
+import { displayPath } from '@/shared/lib'
 import { Button } from '@/shared/ui'
 import { FileCopySheet } from './file-copy-sheet'
 import type { Connection, CopyTarget } from '../api/computers'
@@ -401,7 +402,7 @@ export function Workspace({
                     key={JSON.stringify([draft.worktree, draft.path])}
                     icon={{ file: draft.path.split('/').at(-1)! }}
                     title={draft.path}
-                    detail={draft.worktree}
+                    detail={displayPath(draft.worktree)}
                     action={() => {
                       const tree = trees.find(
                         (t) => t.worktree === draft.worktree,
@@ -421,8 +422,8 @@ export function Workspace({
                     title={tree.name}
                     detail={
                       tree.branch
-                        ? tree.branch + '  ' + tree.worktree
-                        : tree.worktree
+                        ? tree.branch + '  ' + displayPath(tree.worktree)
+                        : displayPath(tree.worktree)
                     }
                     icon={FolderTree}
                     action={() => setFolder({ tree, path: '' })}

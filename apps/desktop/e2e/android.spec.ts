@@ -149,6 +149,43 @@ test('the last row of the PCs shows the version of the app and opens its third-p
   expect((await studio.boundingBox())?.y).toBe(before)
 })
 
+test('the version and licenses fit above the bottom inset with large text', async ({
+  page,
+}) => {
+  // Android gives the whole WebView, including portals, the space above the bar.
+  const bottomInset = 48
+  const height = 640 - bottomInset
+  await page.setViewportSize({ width: 320, height })
+  await page.goto(story)
+  const version = page.getByText('vvorkflow 0.16.0', { exact: true })
+  const open = page.getByRole('button', { name: 'Third-party licenses' })
+  await expect(version).toBeVisible()
+  await page.evaluate(() => {
+    const root = document.documentElement
+    for (const token of ['--vv-text-sm', '--vv-leading-sm']) {
+      const size = getComputedStyle(root).getPropertyValue(token)
+      root.style.setProperty(token, `calc(${size} * 1.3)`)
+    }
+  })
+  await open.scrollIntoViewIfNeeded()
+  for (const item of [version, open]) {
+    await expect(item).toBeInViewport({ ratio: 1 })
+    expect(await item.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+      true,
+    )
+  }
+  expect((await open.boundingBox())!.height).toBeGreaterThanOrEqual(48)
+  await open.click()
+  const sheet = page.getByRole('dialog', { name: 'Third-party licenses' })
+  await expect
+    .poll(() => sheet.boundingBox())
+    .toEqual({ x: 0, y: 0, width: 320, height })
+  const close = sheet.getByRole('button', { name: 'Close' })
+  await expect(close).toBeInViewport({ ratio: 1 })
+  await close.click()
+  await expect(sheet).toBeHidden()
+})
+
 test('one Back closes the licenses sheet over the pairing form or the question before Forget PC, and the next Back closes that', async ({
   page,
 }) => {
@@ -602,6 +639,84 @@ test('a new text of the PC during a composition keeps the content and shows the 
   )
   await expect(text).toHaveText(before!)
   await expect(page.getByRole('button', { name: 'Save' })).toBeDisabled()
+})
+
+// A PC on Windows gives each path in its verbatim form, which stays the key
+// of each request; the app shows the plain form (docs/conventions/engine.md).
+test('the paths of a PC on Windows show in their plain form in each row, top bar and option', async ({
+  page,
+}) => {
+  const api = '\\\\?\\C:\\Users\\alex\\projects\\atlas-api'
+  const web = '\\\\?\\C:\\Users\\alex\\projects\\atlas-web'
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(
+    '/iframe.html?id=screens-android--workspaces-windows&viewMode=story&globals=a11y.manual:!true',
+  )
+  // No text of the screen, also not in a list of options, has the verbatim
+  // prefix of Windows.
+  const plain = async () => {
+    const texts = await page.evaluate(() => [
+      document.body.innerText,
+      ...[...document.querySelectorAll('option')].map((o) => o.text),
+    ])
+    expect(texts.join('\n')).not.toContain('\\?\\')
+  }
+  await expect(
+    page.getByText('C:\\Users\\alex\\projects\\atlas-api').first(),
+  ).toBeVisible()
+  await expect(
+    page.getByText('\\\\nas\\projects\\client-android'),
+  ).toBeVisible()
+  await plain()
+
+  await page.evaluate((paths) => window.phoneLink!.projects(paths), [api, web])
+  await page
+    .getByRole('button', { name: /^atlas-api/ })
+    .first()
+    .click()
+  await expect(page.getByText('Projects and worktrees')).toBeVisible()
+  await expect(
+    page.getByText('develop  C:\\Users\\alex\\projects\\atlas-web'),
+  ).toBeVisible()
+  await plain()
+
+  // A draft lists its worktree in the plain form, and keeps the verbatim key.
+  await page
+    .getByRole('button', { name: /^atlas-api/ })
+    .first()
+    .click()
+  await page.getByText('README.md', { exact: true }).click()
+  const editor = page.getByRole('textbox', { name: 'README.md' })
+  await editor.focus()
+  await page.keyboard.insertText('draft ')
+  await page.getByRole('button', { name: 'Back' }).click()
+  await page.getByRole('button', { name: 'Back' }).click()
+  await expect(page.getByText('Unsaved changes')).toBeVisible()
+  await expect(
+    page.getByRole('button', {
+      name: /^README\.md C:\\Users\\alex\\projects\\atlas-api/,
+    }),
+  ).toBeVisible()
+  await plain()
+
+  // The terminals, the choice of their folder, and the top bar of a terminal.
+  await page.getByRole('button', { name: 'Terminal', exact: true }).click()
+  await expect(page.getByLabel('Terminal folder')).toBeVisible()
+  await expect(
+    page.getByLabel('Terminal folder').getByRole('option', {
+      name: 'C:\\Users\\alex\\projects\\atlas-web',
+    }),
+  ).toHaveCount(1)
+  await plain()
+  await page.getByLabel('Terminal folder').selectOption(web)
+  await page.getByRole('button', { name: 'New terminal' }).click()
+  await expect
+    .poll(() => page.evaluate(() => window.phoneLink!.started))
+    .toEqual([web])
+  await expect(
+    page.locator('header').getByText('C:\\Users\\alex\\projects\\atlas-api'),
+  ).toBeVisible()
+  await plain()
 })
 
 // The terminal folder is one of the worktrees of the workspace: when another

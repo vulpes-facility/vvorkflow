@@ -16,7 +16,7 @@ import {
   listProjects,
   listRecentWorkspaces,
 } from '@/shared/api'
-import { cn } from '@/shared/lib'
+import { cn, displayPath } from '@/shared/lib'
 import { disconnect, resume, type Connection } from '../api/computers'
 import { loadProjects, openProjects, type Opened } from '../api/workspace'
 import { useSystemBack } from '../model/back'
@@ -285,7 +285,7 @@ function Projects({
               <Row
                 key={w.key}
                 title={w.name}
-                detail={w.file ?? w.key}
+                detail={displayPath(w.file ?? w.key)}
                 icon={w.file ? PanelsTopLeft : Folder}
                 action={() => void select(w.file ?? w.key)}
                 disabled={busy}
@@ -299,7 +299,7 @@ function Projects({
               <Row
                 key={p.path}
                 title={p.name}
-                detail={p.path}
+                detail={displayPath(p.path)}
                 icon={p.git ? FolderGit2 : Folder}
                 action={() => void select(p.path)}
                 disabled={busy}

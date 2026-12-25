@@ -565,8 +565,9 @@ The metapackage depends on the exact versioned package.
 Keep each earlier package marked as manually installed until its last terminal ends and its unit exits.
 Only then can you remove that earlier package.\
 The packages leave the service stopped on first installation.
-Use the full path `/usr/lib/vvorkflow/<version>/vvorkflow-server` for the commands below.
-The desktop package keeps its own server.
+Follow the [service steps](#run-the-engine-as-a-user-service) to put the server on your path.
+For a foreground engine without a service, use the full path `/usr/lib/vvorkflow/<version>/vvorkflow-server`.
+The desktop package keeps its own server in `/usr/bin`.
 
 Run the engine as the user who owns the projects.\
 Use the desktop settings path to let the engine manage connections.\
@@ -630,18 +631,32 @@ A readable list stays intact.
 To keep the engine running without a desktop or a remote connection, use the [Linux service](docs/architecture/engine.md#linux-user-service).\
 Close the foreground engine of this release first.\
 Use your login account and the same `VVORKFLOW_ROOT`, home, configuration and runtime folders as the service.\
-For a local installation, put the server in the folder of its release.\
 Set `version` to the release number of your binary.
+
+For an archive, run these commands in the extracted folder.
 
 ```sh
 server="$HOME/.local/lib/vvorkflow/$version/vvorkflow-server"
 install -D -m 755 ./vvorkflow-server "$server"
 "$server" service install
-"$server" service status
 ```
 
-For a package installation, use `/usr/lib/vvorkflow/<version>/vvorkflow-server` as the server path.\
-Run the commands once for each new release.
+For Debian, run this command after installing both packages.
+
+```sh
+"/usr/lib/vvorkflow/$version/vvorkflow-server" service install
+```
+
+Both installations link `~/.local/bin/vvorkflow-server` to the server of the new service when it is ready.
+If an unrelated file or link already has that name, the installer keeps it and reports the conflict.
+Move it before you repeat the installation.\
+If the installer reports that `~/.local/bin` is missing from `PATH` or that another server comes first, run this line and add it to your shell profile.
+
+```sh
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+Run `vvorkflow-server service status` to check the service.
 Keep the earlier binary while its unit has sessions.\
 The service uses the saved listener settings.
 To allow the first connection, use `remote on` and pair the device as above.
@@ -652,16 +667,17 @@ If the system refuses, ask an administrator to enable it for your account.
 If the status is unknown, check your login session and user bus.\
 For logs, use `journalctl --user -u "vvorkflow-engine@$version.service"`.
 
-To remove automatic startup and stop this instance, close its terminals and run `"$server" service uninstall`.
+To remove automatic startup and stop this instance, close its terminals and run `vvorkflow-server service uninstall`.
+This removes the command link only if it still points to this release.
 The command keeps the binary, shared unit template, settings, projects and paired devices.
 
 #### Update the Linux user service
 
-Use the installed server path and the same login account and projects root as the service.
+Use the same login account and projects root as the service.
 
 ```sh
-"$server" update check
-"$server" update apply
+vvorkflow-server update check
+vvorkflow-server update apply
 ```
 
 The first command checks the signed release and compares its protocol range with each running engine.
@@ -672,11 +688,12 @@ Live terminals stay on the earlier engine until they end.
 Keep its files in place.
 
 For Debian, the second command first saves both verified packages and prints the installation commands.
-Review and run those commands, then repeat `"$server" update apply` as your login user.
+Review and run those commands, then repeat `vvorkflow-server update apply` as your login user.
 The updater never runs `sudo`.\
 If an update stops, check the service status and journal.
 Repeat `update apply` with the same account, projects root and installation format to resume the signed release.
-After the switch, set `server` to the new versioned path and use the matching desktop release.
+After the switch, `vvorkflow-server` points to the new release.
+Use the matching desktop release.
 
 ### Pair two computers
 

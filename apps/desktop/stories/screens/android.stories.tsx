@@ -48,6 +48,7 @@ const meta = {
       context.parameters.saved !== false,
       context.parameters.readOnly === true,
       context.parameters.release as string | null | undefined,
+      context.parameters.windows === true,
     ),
   decorators: [
     (Story) => (
@@ -105,6 +106,11 @@ export const Workspaces: Story = {
     )
     await canvas.findByText('atlas-api')
   },
+}
+/** The workspaces of a PC on Windows, whose engine gives verbatim paths. */
+export const WorkspacesWindows: Story = {
+  ...Workspaces,
+  parameters: { windows: true },
 }
 export const Files: Story = {
   globals: { colorScheme: 'light' },
