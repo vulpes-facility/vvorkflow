@@ -12,7 +12,9 @@ use std::time::Duration;
 use tauri::http::{Method, Request, Response, StatusCode, header};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use vvorkflow_protocol::{EngineError, FileRange, ReadRange};
+use vvorkflow_protocol::{EngineError, FileRange};
+
+use super::media::Read;
 
 /// The most bytes of the line and the headers of a request.
 const MAX_HEAD: usize = 16 * 1024;
@@ -33,12 +35,12 @@ impl Drop for MediaListener {
 }
 
 /// Starts the listener on a random port of `127.0.0.1`, with a new secret,
-/// and answers each request with `read`, a `file.readRange` of the engine.
+/// and answers each request with `read`, a read of the engine ([`Read`]).
 ///
 /// Fails when the system gives no port or no random bytes.
 pub fn start<F, Fut>(read: F) -> std::io::Result<MediaListener>
 where
-    F: Fn(ReadRange) -> Fut + Clone + Send + Sync + 'static,
+    F: Fn(Read) -> Fut + Clone + Send + Sync + 'static,
     Fut: Future<Output = Result<FileRange, EngineError>> + Send,
 {
     let mut bytes = [0_u8; 32];
@@ -66,7 +68,7 @@ where
 /// Answers one request of a connection, and closes it.
 async fn serve<F, Fut>(mut stream: TcpStream, secret: &str, read: F)
 where
-    F: Fn(ReadRange) -> Fut,
+    F: Fn(Read) -> Fut,
     Fut: Future<Output = Result<FileRange, EngineError>>,
 {
     let Ok(Some(head)) = tokio::time::timeout(HEAD_TIME, read_head(&mut stream)).await else {
