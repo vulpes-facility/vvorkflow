@@ -2,6 +2,14 @@ import { EditorView } from '@codemirror/view'
 import { caretGuard } from '../model/settle'
 
 /**
+ * The size of an editor for the place of its caret: only its line height and
+ * its height, not the heights that it measures as it scrolls.
+ */
+function sizeOf(view: EditorView) {
+  return `${view.defaultLineHeight}:${view.scrollDOM.clientHeight}`
+}
+
+/**
  * Keeps the place of the text of an editor when its text size or its height
  * changes (docs/architecture/android.md, "Text size"). CodeMirror keeps the
  * line at the top in its place when the heights of the lines change. In an
@@ -11,7 +19,6 @@ import { caretGuard } from '../model/settle'
  * takes back the place where the user left it.
  */
 export function textPlace() {
-  let size = ''
   const caret = caretGuard(requestAnimationFrame)
   let snapshot: ReturnType<EditorView['scrollSnapshot']> | undefined
   const caretRead = {}
@@ -21,9 +28,10 @@ export function textPlace() {
       read: (view) => {
         const at = view.coordsAtPos(view.state.selection.main.head)
         const frame = view.scrollDOM.getBoundingClientRect()
-        return !!at && at.bottom > frame.top && at.top < frame.bottom
+        const shown = !!at && at.bottom > frame.top && at.top < frame.bottom
+        return { shown, size: sizeOf(view) }
       },
-      write: (shown) => caret.checked(shown),
+      write: ({ shown, size }) => caret.checked(shown, size),
     })
   const extension = [
     EditorView.domEventObservers({
@@ -36,25 +44,21 @@ export function textPlace() {
     }),
     EditorView.updateListener.of((update) => {
       const { view, state } = update
-      if (update.geometryChanged) {
-        // Only a new line height or a new height of the editor, not the
-        // heights that the editor measures as it scrolls.
-        const now = `${view.defaultLineHeight}:${view.scrollDOM.clientHeight}`
-        if (now !== size) {
-          const first = size === ''
-          size = now
-          if (!first) caret.resized()
-          if (!first && !state.readOnly && view.hasFocus && caret.shown) {
-            const { head } = state.selection.main
-            queueMicrotask(() => {
-              if (view.dom.isConnected)
-                view.dispatch({
-                  effects: EditorView.scrollIntoView(head, { y: 'nearest' }),
-                })
+      if (
+        update.geometryChanged &&
+        caret.sized(sizeOf(view)) &&
+        !state.readOnly &&
+        view.hasFocus &&
+        caret.shown
+      ) {
+        const { head } = state.selection.main
+        queueMicrotask(() => {
+          if (view.dom.isConnected)
+            view.dispatch({
+              effects: EditorView.scrollIntoView(head, { y: 'nearest' }),
             })
-            return
-          }
-        }
+        })
+        return
       }
       if (!state.readOnly && (update.selectionSet || update.focusChanged))
         check(view)

@@ -1844,57 +1844,51 @@ test('Text size in More options zooms the editor, the preview and the diff toget
   await controls.getByRole('button', { name: 'Zoom out' }).click()
   await expect.poll(() => font('fontSize')).toBe('20px')
 
-  // A scroll of the user at once after a new size counts when the text
+  // A scroll while the text settles after a new size counts when it
   // settles: the next size keeps the line at the top and the caret out of
   // view.
+  await settled()
   await page.keyboard.press(end)
   await expect.poll(caret).toBe(true)
   await settled()
-  const box = (await scroller.boundingBox())!
-  await controls.getByRole('button', { name: 'Zoom out' }).click()
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-  await page.mouse.wheel(0, -580)
-  await expect.poll(() => font('fontSize')).toBe('19px')
-  // A wheel before the first frame of the new size scrolls back with the
-  // caret in view: then it scrolls again.
-  await expect
-    .poll(async () => {
-      if (await caret()) await page.mouse.wheel(0, -580)
-      return caret()
-    })
-    .toBe(false)
-  const scrollTop = () => scroller.evaluate((element) => element.scrollTop)
-  await expect
-    .poll(async () => {
-      const before = await scrollTop()
-      await settled()
-      return (await scrollTop()) === before
-    })
-    .toBe(true)
-  const scrolledLine = await topLine()
+  // Scroll once, in the first frame in which the new size has grown the text
+  // and placed the caret in view, while the text still settles.
+  await text.evaluate((content) => {
+    const scroller = content.closest('.cm-scroller')!
+    const size = getComputedStyle(content).fontSize
+    const height = scroller.scrollHeight
+    const watch = () => {
+      const range = getSelection()!.getRangeAt(0)
+      const box = range.getClientRects()[0] ?? range.getBoundingClientRect()
+      const view = scroller.getBoundingClientRect()
+      if (
+        getComputedStyle(content).fontSize === size ||
+        scroller.scrollHeight <= height ||
+        box.top < view.top ||
+        box.bottom > view.bottom
+      )
+        requestAnimationFrame(watch)
+      else scroller.scrollTo(0, scroller.scrollHeight / 3)
+    }
+    requestAnimationFrame(watch)
+  })
   await controls.getByRole('button', { name: 'Zoom in' }).click()
+  await expect.poll(() => font('fontSize')).toBe('21px')
+  await expect
+    .poll(() =>
+      scroller.evaluate((element) =>
+        Math.abs(element.scrollTop - element.scrollHeight / 3),
+      ),
+    )
+    .toBeLessThan(2)
+  await settled()
+  expect(await caret()).toBe(false)
+  const scrolledLine = await topLine()
+  await controls.getByRole('button', { name: 'Zoom out' }).click()
   await expect.poll(() => font('fontSize')).toBe('20px')
   await settled()
   expect(await topLine()).toBe(scrolledLine)
   expect(await caret()).toBe(false)
-
-  // A caret in view stays in view through quick sizes.
-  await page.keyboard.press(end)
-  await expect.poll(caret).toBe(true)
-  for (const [name, size] of [
-    ['Zoom in', '21px'],
-    ['Zoom in', '22px'],
-    ['Zoom in', '23px'],
-    ['Zoom out', '22px'],
-    ['Zoom out', '21px'],
-    ['Zoom out', '20px'],
-  ]) {
-    await controls.getByRole('button', { name }).click()
-    await expect.poll(() => font('fontSize')).toBe(size)
-    await expect.poll(caret).toBe(true)
-  }
-  await settled()
-  expect(await caret()).toBe(true)
 
   // A size that changes while the preview shows keeps the top line of the
   // editor, which the preview hides.

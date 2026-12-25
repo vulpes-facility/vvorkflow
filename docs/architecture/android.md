@@ -237,13 +237,14 @@ The app has no image viewer: a copy of an image opens in another app, which zoom
   A caret out of view stays out of view, so the text does not jump to it.\
   A new size scrolls the text for two frames, so a check of the caret in them waits:
   the last check counts when they end, and a new size before then drops it.
-  A scroll of the user in those frames is not lost, and quick sizes keep a caret in view.
+  A check that reads a size before the editor takes it does not count, because the text moved under the caret, not the user.
+  A scroll of the user in those frames is not lost, and quick sizes, as the steps of a pinch, keep a caret in view.
 - The headings of the Markdown preview have sizes of their own, so the preview multiplies each type size of the theme by the new size over the default size, and its line heights become ratios of the font sizes.\
   The spaces, the images and the targets keep their sizes, and the lines wrap again at the width of the preview.\
   The preview does not use CSS `zoom`, which would also scale the targets and the spaces, and which the WebViews before Chromium 128 place wrongly.\
   The block at the top of the preview stays at the top: the preview keeps it in its place itself, the same way in each browser.
-- `apps/desktop/tests/android-zoom.test.ts` checks the steps of a pinch, their range, the saved sizes, and the checks of the caret around a new size.\
-  `apps/desktop/e2e/android.spec.ts` checks the controls, their targets, the focus, the places of the bars, the one size request of a terminal, the same size in the three text views, the line heights, the top line, the caret after a wheel at once and through quick sizes, **More options**, and the saved sizes.
+- `apps/desktop/tests/android-zoom.test.ts` checks the steps of a pinch, their range, the saved sizes, and the checks of the caret around a new size, also through the steps of a pinch.\
+  `apps/desktop/e2e/android.spec.ts` checks the controls, their targets, the focus, the places of the bars, the one size request of a terminal, the same size in the three text views, the line heights, the top line, the caret after a scroll while the text settles, **More options**, and the saved sizes.
 
 ## Terminals and recovery
 

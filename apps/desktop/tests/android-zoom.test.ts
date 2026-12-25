@@ -177,50 +177,101 @@ function frames() {
   }
 }
 
+/**
+ * A measure of the editor, in the order of CodeMirror: the checks of the
+ * caret write their results before the update listener sees the new size.
+ */
+function measure(
+  caret: ReturnType<typeof caretGuard>,
+  size: string,
+  ...checks: [shown: boolean, at: string][]
+) {
+  for (const [shown, at] of checks) caret.checked(shown, at)
+  return caret.sized(size)
+}
+
 describe('the caret check around a new text size', () => {
-  it('counts the last check in the frames of a new size when they end', () => {
+  it('counts a scroll of the user in the frames of a new size when they end', () => {
     const time = frames()
     const caret = caretGuard(time.frame)
-    caret.resized()
-    // The user scrolls the caret away while the text settles.
-    caret.checked(false)
-    expect(caret.shown).toBe(true)
+    expect(measure(caret, '24:500')).toBe(false)
+    expect(measure(caret, '30:500')).toBe(true)
     time.next()
+    // The user scrolls the caret away while the text settles.
+    measure(caret, '30:500', [false, '30:500'])
     expect(caret.shown).toBe(true)
     time.next()
     // The next size does not bring the caret back.
     expect(caret.shown).toBe(false)
+    expect(measure(caret, '31.5:500')).toBe(true)
+    expect(caret.shown).toBe(false)
+  })
+
+  it('does not count a check that measured the next size before the editor took it', () => {
+    const time = frames()
+    const caret = caretGuard(time.frame)
+    measure(caret, '24:500')
+    measure(caret, '25.5:500')
+    time.next()
+    time.next()
+    // The next font grows the text past the caret, and a check reads it in
+    // the measure that finds the new size.
+    expect(measure(caret, '27:500', [false, '27:500'])).toBe(true)
+    expect(caret.shown).toBe(true)
   })
 
   it('drops a check of an earlier size when the size changes again', () => {
     const time = frames()
     const caret = caretGuard(time.frame)
-    caret.resized()
+    measure(caret, '24:500')
+    measure(caret, '25.5:500')
     // The text grows past the caret before the editor scrolls to it.
-    caret.checked(false)
+    measure(caret, '25.5:500', [false, '25.5:500'])
     time.next()
-    caret.resized()
+    measure(caret, '27:500')
     expect(caret.shown).toBe(true)
     time.next()
     time.next()
     time.next()
-    // The caret stays in view through quick sizes.
     expect(caret.shown).toBe(true)
   })
 
   it('counts a check of the last size only when the frames of that size end', () => {
     const time = frames()
     const caret = caretGuard(time.frame)
-    caret.resized()
+    measure(caret, '24:500')
+    measure(caret, '25.5:500')
     time.next()
-    caret.resized()
-    caret.checked(false)
-    // The frames of the first size end here, and do not count the check.
+    measure(caret, '27:500', [false, '27:500'])
+    measure(caret, '27:500', [false, '27:500'])
+    // The frames of the size before end here, and do not count the check.
     time.next()
     expect(caret.shown).toBe(true)
     time.next()
     expect(caret.shown).toBe(false)
-    caret.checked(true)
+    measure(caret, '27:500', [true, '27:500'])
+    expect(caret.shown).toBe(true)
+  })
+
+  it('keeps a caret in view through the steps of a pinch', () => {
+    const time = frames()
+    const caret = caretGuard(time.frame)
+    measure(caret, '24:500')
+    expect(measure(caret, '25.5:500', [false, '25.5:500'])).toBe(true)
+    time.next()
+    for (let font = 18; font <= 27; font++) {
+      const size = `${font * 1.5}:500`
+      const before = `${(font - 1) * 1.5}:500`
+      // The text grew past the caret before the editor scrolled to it, and
+      // the next font grows it again in the measure that finds it.
+      expect(measure(caret, size, [false, before], [false, size])).toBe(true)
+      expect(caret.shown).toBe(true)
+      time.next()
+    }
+    // The editor scrolls the caret into view after the last step.
+    measure(caret, '40.5:500', [true, '40.5:500'])
+    time.next()
+    time.next()
     expect(caret.shown).toBe(true)
   })
 })
