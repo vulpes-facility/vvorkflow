@@ -238,6 +238,43 @@ test('direct engines use a public certificate and never reuse the token', async 
   ).toContainText('wss://100.64.0.2:7879')
 })
 
+test('a pairing preset replaces the selection and lets the user edit it before confirmation', async ({
+  page,
+}) => {
+  const { connections } = await openEngines(page)
+  await connections.getByRole('button', { name: 'Allow pairing' }).click()
+  const grants = connections.getByRole('group', {
+    name: 'Share from this device',
+  })
+  const presets = grants.getByRole('group', { name: 'Permission presets' })
+  const checked = grants.getByRole('checkbox', { checked: true })
+  const mail = 'Pager'
+  const read = 'Read files'
+  const write = 'Change files'
+  const terminal = 'Run terminals'
+  const admin = 'View Pager and stop the engine'
+  await expect(checked).toHaveCount(0)
+  for (const [name, selected] of [
+    ['Full', [mail, read, write, terminal, admin]],
+    ['Work', [mail, read, write, terminal]],
+    ['Pager only', [mail]],
+    ['Read only', [mail, read]],
+  ] as const) {
+    await presets.getByRole('button', { name, exact: true }).press('Enter')
+    await expect(checked).toHaveCount(selected.length)
+    for (const label of selected)
+      await expect(grants.getByLabel(label, { exact: true })).toBeChecked()
+    await expect(connections.getByText('8501 1934')).toBeVisible()
+    await expect(
+      connections.getByRole('button', { name: 'Manage permissions' }),
+    ).toHaveCount(0)
+  }
+  await grants.getByLabel(mail, { exact: true }).uncheck()
+  await grants.getByLabel(write).check()
+  await connections.getByRole('button', { name: 'Codes match' }).click()
+  await expect(connections.getByText('Read files, Change files')).toBeVisible()
+})
+
 test('a pairing saves a direct engine only after explicit confirmation', async ({
   page,
 }) => {
@@ -259,6 +296,7 @@ test('a pairing saves a direct engine only after explicit confirmation', async (
   )
   const use = connections.getByRole('button', { name: 'Remove Evo' })
   await expect(use).toHaveCount(0)
+  await connections.getByRole('button', { name: 'Full', exact: true }).click()
   await connections.getByRole('button', { name: 'Reject' }).click()
   await expect(use).toHaveCount(0)
   await pair.click()
@@ -465,6 +503,22 @@ test('incoming devices need a grant and a phone needs Read files', async ({
     await expect(dialog).toHaveAccessibleName('Manage permissions for ' + name)
     const save = dialog.getByRole('button', { name: 'Save permissions' })
     await expect(save).toBeEnabled()
+    if (name === 'Phone') {
+      const presets = dialog.getByRole('group', { name: 'Permission presets' })
+      await expect(presets.getByRole('button')).toHaveText([
+        'Work',
+        'Read only',
+      ])
+      await presets.getByRole('button', { name: 'Work' }).click()
+      await expect(dialog.getByRole('checkbox', { checked: true })).toHaveCount(
+        3,
+      )
+      await presets.getByRole('button', { name: 'Read only' }).click()
+      await expect(dialog.getByLabel('Read files')).toBeChecked()
+      await expect(dialog.getByLabel('Change files')).not.toBeChecked()
+      await expect(dialog.getByLabel('Run terminals')).not.toBeChecked()
+      await dialog.getByLabel('Run terminals').check()
+    }
     await dialog.getByLabel('Read files').uncheck()
     if (name === 'Studio') {
       await expect(save).toBeEnabled()

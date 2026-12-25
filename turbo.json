@@ -16,7 +16,8 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/third-party/**",
-        "$TURBO_ROOT$/crates/*/Cargo.toml"
+        "$TURBO_ROOT$/crates/*/Cargo.toml",
+        "$TURBO_ROOT$/crates/vvorkflow-protocol/pairing-presets.json"
       ],
       "env": [
         "VITE_*",

@@ -68,6 +68,15 @@ fn a_server_command_never_runs_through_the_agent_name_or_confirms_from_a_pipe() 
     }
     for args in [
         &["pair", "allow", "--grant", "files.read"][..],
+        &["pair", "allow", "--preset", "full"],
+        &[
+            "pair",
+            "connect",
+            "pc",
+            "wss://127.0.0.1:7879",
+            "--preset",
+            "read",
+        ],
         &[
             "pair",
             "connect",
