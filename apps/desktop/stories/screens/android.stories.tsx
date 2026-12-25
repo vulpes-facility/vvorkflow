@@ -207,6 +207,26 @@ export const Editor: Story = {
     await context.canvas.findByRole('textbox', { name: 'job-queue.ts' })
   },
 }
+/**
+ * Text size in a Markdown file with a draft, whose top bar is the widest of
+ * the editor, and its zoom controls at the bottom.
+ */
+export const EditorTextSize: Story = {
+  play: async (context) => {
+    await Files.play!(context)
+    const { canvas, userEvent } = context
+    await userEvent.click(await canvas.findByText('README.md'))
+    await userEvent.click(
+      await canvas.findByRole('textbox', { name: 'README.md' }),
+    )
+    await userEvent.keyboard(' draft')
+    await canvas.findByRole('button', { name: 'Discard changes' })
+    await userEvent.click(
+      await canvas.findByRole('button', { name: 'Text size' }),
+    )
+    await canvas.findByRole('group', { name: 'Text size' })
+  },
+}
 export const ReadOnly: Story = {
   ...Editor,
   parameters: { readOnly: true },
@@ -251,6 +271,7 @@ export const ChangesLandscape: Story = { ...Changes }
 export const DiffLandscape: Story = { ...Diff }
 export const MarkdownLandscape: Story = { ...Markdown }
 export const EditorLandscape: Story = { ...Editor }
+export const EditorTextSizeLandscape: Story = { ...EditorTextSize }
 export const ReadOnlyLandscape: Story = { ...ReadOnly }
 export const TerminalLandscape: Story = { ...Terminal }
 export const TerminalTextSizeLandscape: Story = { ...TerminalTextSize }

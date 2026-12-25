@@ -1,7 +1,10 @@
 import {
+  ALargeSmall,
   ArrowLeft,
   ChevronRight,
   CircleAlert,
+  ZoomIn,
+  ZoomOut,
   type LucideIcon,
 } from 'lucide-react'
 import type { ReactNode } from 'react'
@@ -15,6 +18,7 @@ import { FileTypeIcon } from '@/shared/file-icon'
 import { Button } from '@/shared/ui'
 import { EngineRequestError } from '@/shared/api'
 import { cn, errorText } from '@/shared/lib'
+import type { ZoomStep } from '@/shared/text-size'
 import type { Checkout } from '../api/workspace'
 
 export function IconAction({
@@ -52,6 +56,84 @@ export function IconAction({
     >
       <Icon className="size-5" />
     </Button>
+  )
+}
+
+/** Shows or hides the zoom controls of a view in its bar at the bottom. */
+export function TextSizeAction({
+  shown,
+  toggle,
+}: {
+  shown: boolean
+  toggle: () => void
+}) {
+  return (
+    <IconAction
+      label="Text size"
+      icon={ALargeSmall}
+      action={toggle}
+      pressed={shown}
+    />
+  )
+}
+
+/** The bar at the bottom of a view, above the soft keyboard. */
+export const bottomBar =
+  'flex shrink-0 overflow-x-auto border-t border-hairline bg-chrome'
+
+/**
+ * A button of the bar at the bottom of a view. A press keeps the focus where
+ * it is, such as in a terminal or an editor, so that the soft keyboard stays
+ * open.
+ */
+export function BarButton({
+  label,
+  disabled,
+  onPress,
+  children,
+}: {
+  label: string
+  disabled?: boolean
+  onPress: () => void
+  children: ReactNode
+}) {
+  return (
+    <Button
+      variant="ghost"
+      className="h-12 min-w-12 flex-1 rounded-none px-2 font-mono"
+      aria-label={label}
+      disabled={disabled}
+      onPointerDown={(e) => e.preventDefault()}
+      onClick={onPress}
+    >
+      {children}
+    </Button>
+  )
+}
+
+/**
+ * The zoom controls of a view (docs/architecture/android.md, "Text size"):
+ * Zoom out, the font size, which resets the zoom, and Zoom in.
+ */
+export function ZoomBar({
+  fontSize,
+  zoom,
+}: {
+  fontSize: number
+  zoom: (step: ZoomStep) => void
+}) {
+  return (
+    <div role="group" aria-label="Text size" className={bottomBar}>
+      <BarButton label="Zoom out" onPress={() => zoom(-1)}>
+        <ZoomOut className="size-5" />
+      </BarButton>
+      <BarButton label={`Reset zoom, ${fontSize}px`} onPress={() => zoom(0)}>
+        <span aria-live="polite">{fontSize}px</span>
+      </BarButton>
+      <BarButton label="Zoom in" onPress={() => zoom(1)}>
+        <ZoomIn className="size-5" />
+      </BarButton>
+    </div>
   )
 }
 

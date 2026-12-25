@@ -7,7 +7,8 @@ A feature stays in testing until the checks for its target platforms finish.
 
 Version 0.19 adds these changes to [version 0.18](https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.18.0):
 
-- A pinch of two fingers or **Text size** zooms the Android terminal, and the device keeps its font size ([Terminals and recovery](architecture/android.md#terminals-and-recovery)).
+- A pinch of two fingers or **Text size** zooms the Android terminal, and the device keeps its font size ([Text size](architecture/android.md#text-size)).
+- The same pinch and **Text size** zoom the text of the Android editor, Markdown preview and diff, and the device keeps one text size for them ([Text size](architecture/android.md#text-size)).
 
 ## Version 0.18
 

@@ -3,9 +3,9 @@
  * docs/architecture/terminals.md, "Zoom"): a zoom command changes the font
  * size of the terminal with the focus, as the standard terminal of each
  * system does, and in another place the zoom of the windows, as VS Code does.
- * The font size of a terminal has its own model in `@/shared/terminal-font`.
+ * The font size of a terminal has its own model in `@/shared/text-size`.
  */
-import type { ZoomStep } from '@/shared/terminal-font'
+import type { ZoomStep } from '@/shared/text-size'
 
 /** The zoom levels of the windows; each level is 1.2 times the level below. */
 export const WINDOW_ZOOM_LEVELS = { min: -4, max: 5 } as const

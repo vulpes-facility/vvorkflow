@@ -1,6 +1,8 @@
+import { useEffect, type RefObject } from 'react'
+
 /**
- * The pinch of the Android terminal (docs/architecture/android.md,
- * "Terminals and recovery"), as Termux takes it: its terminal view
+ * The pinch of the Android terminals and text views
+ * (docs/architecture/android.md, "Text size"), as Termux takes it: its view
  * multiplies the scales of the gesture, and each time the product passes
  * 1.1 or goes under 0.9 it takes one step of the font size and starts again
  * from 1 (`TerminalView`, `TermuxTerminalViewClient.onScale`).
@@ -20,12 +22,13 @@ export function pinchStep(from: number, to: number): 1 | -1 | undefined {
 }
 
 /**
- * Zooms the terminal in `element` with a pinch of two fingers. From the
- * second finger until the last one lifts, no other listener gets a move of
- * the fingers, so the pinch does not scroll the output, and does not reach
- * the program as arrow keys or as wheel reports, as a scroll of xterm.js
- * can. The fingers that touch and lift still reach xterm.js, which tracks
- * each touch from its start to its end.
+ * Zooms the view in `element` with a pinch of two fingers. From the second
+ * finger until the last one lifts, no other listener gets a move of the
+ * fingers, and the browser does not scroll for them. So the pinch does not
+ * scroll the view, and in a terminal it does not reach the program as arrow
+ * keys or as wheel reports, as a scroll of xterm.js can. The fingers that
+ * touch and lift still reach the view, such as xterm.js, which tracks each
+ * touch from its start to its end.
  */
 export function pinchZoom(
   element: HTMLElement,
@@ -73,4 +76,18 @@ export function pinchZoom(
     from = to
     zoom(step)
   })
+}
+
+/** Zooms the view in `element` with a pinch while it shows. */
+export function usePinchZoom(
+  element: RefObject<HTMLElement | null>,
+  zoom: (step: 1 | -1) => void,
+) {
+  useEffect(() => {
+    const target = element.current
+    if (!target) return
+    const pinch = new AbortController()
+    pinchZoom(target, zoom, pinch.signal)
+    return () => pinch.abort()
+  }, [element, zoom])
 }

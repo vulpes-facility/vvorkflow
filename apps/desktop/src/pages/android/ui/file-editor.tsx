@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type CSSProperties,
 } from 'react'
 import {
   readFile,
@@ -28,12 +29,21 @@ import {
   separatorHistory,
   tabSize,
 } from '@/shared/editor'
-import { Eye, Pencil } from 'lucide-react'
+import { Eye, Pencil, Undo2 } from 'lucide-react'
 import { isMarkdown } from '@/shared/markdown'
 import { MarkdownFile } from './markdown-file'
 import { Button } from '@/shared/ui'
 import { sameFile, type DraftBook, type FileRef } from '../model/drafts'
-import { Failure, IconAction, Note, TopBar } from './controls'
+import { useFileTextZoom } from '../model/text-zoom'
+import {
+  Failure,
+  IconAction,
+  Note,
+  TextSizeAction,
+  TopBar,
+  ZoomBar,
+} from './controls'
+import { usePinchZoom } from './pinch-zoom'
 
 /**
  * A new text from the PC replaces a clean buffer only, by the rule of the
@@ -50,6 +60,7 @@ function Source({
   readOnly,
   change,
   reveal,
+  font,
 }: {
   name: string
   hidden: boolean
@@ -60,6 +71,8 @@ function Source({
   change: (text: string, base: string) => void
   /** The place that the editor opens at, such as a match of a search. */
   reveal?: Place
+  /** The font of the zoom of the text (docs/architecture/android.md, "Text size"). */
+  font: CSSProperties
 }) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | undefined>(undefined)
@@ -155,11 +168,14 @@ function Source({
       base.current = version
     }
   }, [text, version])
+  // A new font size changes the height of each line.
+  useEffect(() => view.current?.requestMeasure(), [font])
   return (
     <div
       ref={host}
       hidden={hidden}
-      className="min-h-0 flex-1 overflow-hidden select-text [--vv-editor-font-size:var(--vv-text-lg)] [--vv-editor-line-height:var(--vv-leading-lg)]"
+      style={font}
+      className="min-h-0 flex-1 overflow-hidden select-text"
     />
   )
 }
@@ -214,6 +230,11 @@ export function FileEditor({
   const [error, setError] = useState<unknown>()
   const [preview, setPreview] = useState(false)
   const [discard, setDiscard] = useState(false)
+  // One text size for the editor, the preview and the diff of this device.
+  const textZoom = useFileTextZoom()
+  const [sizing, setSizing] = useState(false)
+  const textArea = useRef<HTMLDivElement>(null)
+  usePinchZoom(textArea, textZoom.zoom)
   const conflict = draft && disk.data && draft.version !== disk.data.version
   const text = draft?.text ?? disk.data?.text
   const version = draft?.version ?? disk.data?.version
@@ -264,6 +285,7 @@ export function FileEditor({
         title={name}
         detail={draft ? 'Unsaved changes' : path}
       >
+        <TextSizeAction shown={sizing} toggle={() => setSizing(!sizing)} />
         {isMarkdown(path) && (
           <IconAction
             label={preview ? 'Edit' : 'Preview'}
@@ -273,14 +295,12 @@ export function FileEditor({
           />
         )}
         {draft && !discard && (
-          <Button
-            variant="ghost"
-            className="h-12"
+          <IconAction
+            label="Discard changes"
+            icon={Undo2}
+            action={() => setDiscard(true)}
             disabled={busy}
-            onClick={() => setDiscard(true)}
-          >
-            Discard
-          </Button>
+          />
         )}
         <Button
           className="h-12 min-w-16"
@@ -343,28 +363,37 @@ export function FileEditor({
       {!offline && disk.isPending && text === undefined && (
         <Note>Opening file…</Note>
       )}
-      {text !== undefined && version !== undefined && (
-        <Source
-          hidden={preview}
-          name={name}
-          text={text}
-          version={version}
-          readOnly={readOnly}
-          change={change}
-          reveal={reveal}
-        />
-      )}
-      {preview && text !== undefined && (
-        <MarkdownFile
-          path={path}
-          text={text}
-          openFile={(target) => {
-            if (target === path) setPreview(false)
-            else openFile(target)
-          }}
-          confirmLink={confirmLink}
-        />
-      )}
+      {/* A pinch zooms the text, and one finger scrolls it. */}
+      <div
+        ref={textArea}
+        className="flex min-h-0 flex-1 touch-pan-x touch-pan-y flex-col"
+      >
+        {text !== undefined && version !== undefined && (
+          <Source
+            hidden={preview}
+            name={name}
+            text={text}
+            version={version}
+            readOnly={readOnly}
+            change={change}
+            reveal={reveal}
+            font={textZoom.editor}
+          />
+        )}
+        {preview && text !== undefined && (
+          <MarkdownFile
+            path={path}
+            text={text}
+            openFile={(target) => {
+              if (target === path) setPreview(false)
+              else openFile(target)
+            }}
+            confirmLink={confirmLink}
+            zoom={textZoom.scale}
+          />
+        )}
+      </div>
+      {sizing && <ZoomBar fontSize={textZoom.fontSize} zoom={textZoom.zoom} />}
     </>
   )
 }

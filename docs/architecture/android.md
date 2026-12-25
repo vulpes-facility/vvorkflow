@@ -182,6 +182,39 @@ Tables and code blocks scroll horizontally inside the preview.
   It passes its serialization to Android, which MUST match the scheme and host before it sends a browsable intent.\
   **Cancel** and Back close the sheet without opening the link.
 
+## Text size
+
+The terminals and the text views zoom their text with a pinch and with **Text size**.\
+The text views are the editor, the Markdown preview and the read-only diff.\
+The app has no image viewer: a copy of an image opens in another app, which zooms it, and a preview shows no image ([Markdown preview](#markdown-preview)).
+
+- A pinch of two fingers changes the font size, as Termux does.\
+  Each time the distance of the fingers becomes more than 1.1 times or less than 0.9 times the distance at the last step, the font size changes by one pixel, in the range of the desktop zoom ([Zoom](terminals.md#zoom), rule 5).\
+  Termux multiplies the scales of the gesture and starts again from 1 after each step (`TerminalView` and `TermuxTerminalViewClient.onScale`), but its step comes from its own preferences.\
+  A pinch MUST NOT scroll the view or count as a tap.\
+  From the second finger until the last finger lifts, no other listener of the view gets the moves of the fingers, and the browser does not scroll for them.\
+  So xterm.js does not scroll a terminal, and does not send the arrow keys or the wheel reports of a scroll to the program.\
+  The fingers that touch and lift still go to the view, and xterm.js tracks each touch from its start to its end.\
+  The text views take `touch-action: pan-x pan-y`, so one finger scrolls them and the WebView never zooms the page.
+- **Text size** in the top bar of a view gives the pinch an alternative with one pointer (WCAG 2.2 SC 2.5.1).\
+  It shows **Zoom out**, the font size as **Reset zoom**, and **Zoom in** in the bar at the bottom of the view.\
+  In a terminal, these controls take the place of the keys, in a bar of the same height, so no control moves and the terminal keeps its size.\
+  The key bar needs 384 pixels for its eight keys, and three more buttons in the top bar would leave no room for the title at a width of 320 pixels.\
+  In a text view, the bar comes at the bottom only after that press, so the top line of the text stays in its place.\
+  Each control has a target of 48 by 48 pixels or more, and a press keeps the focus where it is, so the soft keyboard stays open.\
+  At a width of 320 pixels, the top bar of a Markdown file with a draft holds **Back**, **Text size**, **Preview**, **Discard changes** and **Save**, so **Discard changes** is an icon action with its name as a tooltip.
+- The device keeps two sizes, as the steps of one pixel from the default size of each view, in the storage of the WebView, as it keeps the dismissed update notice.\
+  `vvorkflow.terminal.zoom` is the size of all the terminals, from the token `--vv-terminal-font-size`.\
+  `vvorkflow.text.zoom` is the size of all the text views, from the large text of the theme, `--vv-text-lg`.\
+  A view that opens later or after a restart takes its size, and each view that shows the same size follows a change at once.\
+  **Reset zoom** goes back to the default size and removes the saved steps.
+- A new font size of a terminal fits the grid again and sends `session.resize` once, as a rotation does, so it also changes the size of the shared session on the PC.\
+  The zoom also works while the PC cannot be reached: the size request fails, and the next attachment sends the new grid, because the restored screen no longer fits.
+- The editor and the diff take the new size through the font variables of the editor theme, with the line height of the large text, 1.5 times the size, and then measure their lines again.\
+  The headings of the Markdown preview have sizes of their own, so the preview scales its document with CSS `zoom`, the new size over the default size, and its lines wrap again at its width.
+- `apps/desktop/tests/android-zoom.test.ts` checks the steps of a pinch, their range and the saved sizes.\
+  `apps/desktop/e2e/android.spec.ts` checks the controls, their targets, the places of the bars, the one size request of a terminal, the same size in the three text views, and the saved sizes.
+
 ## Terminals and recovery
 
 - Show the sessions of the current workspace only.\
@@ -206,22 +239,7 @@ Tables and code blocks scroll horizontally inside the preview.
   The tap does not give the focus to the terminal, so the soft keyboard does not open behind the sheet.\
   A tap elsewhere on the terminal MUST focus its input in the same gesture to open the soft keyboard.\
   A mouse or a hardware keyboard keeps the modifier of rule 1.
-- A pinch of two fingers on a terminal changes its font size, as Termux does.\
-  Each time the distance of the fingers becomes more than 1.1 times or less than 0.9 times the distance at the last step, the font size changes by one pixel, in the range of the desktop zoom ([Zoom](terminals.md#zoom), rule 5).\
-  Termux multiplies the scales of the gesture and starts again from 1 after each step (`TerminalView` and `TermuxTerminalViewClient.onScale`), but its step comes from its own preferences.\
-  A pinch MUST NOT scroll the output or count as a tap.\
-  From the second finger until the last finger lifts, no other listener of the terminal gets the moves of the fingers, so xterm.js does not scroll, and does not send the arrow keys or the wheel reports of a scroll to the program.\
-  The fingers that touch and lift still go to xterm.js, which tracks each touch from its start to its end.
-- **Text size** in the top bar of a terminal gives the pinch an alternative with one pointer (WCAG 2.2 SC 2.5.1).\
-  It puts **Zoom out**, the font size as **Reset zoom**, and **Zoom in** in the place of the keys, in a bar of the same height, so no control moves and the terminal keeps its size.\
-  The key bar needs 384 pixels for its eight keys, and three more buttons in the top bar would leave no room for the title at a width of 320 pixels.\
-  Each control has a target of 48 by 48 pixels or more, and a press keeps the focus in the terminal, as a key of the toolbar does, so the soft keyboard stays open.
-- The device keeps one font size for all its terminals, as the steps of one pixel from the default size of the token `--vv-terminal-font-size`.\
-  The storage of the WebView keeps it, as it keeps the dismissed update notice.\
-  A terminal that opens later or after a restart takes this size, and **Reset zoom** goes back to the default size and removes the saved steps.\
-  A new font size fits the grid again and sends `session.resize` once, as a rotation does, so it also changes the size of the shared session on the PC.\
-  The zoom also works while the PC cannot be reached: the size request fails, and the next attachment sends the new grid, because the restored screen no longer fits.\
-  `apps/desktop/tests/android-terminal-zoom.test.ts` checks the steps of a pinch and their range, and `apps/desktop/e2e/android.spec.ts` checks the controls, their targets, the places of the bars, the one size request, and the saved size.
+- A pinch or **Text size** zooms a terminal, and the device keeps its font size ([Text size](#text-size)).
 - Back detaches the view.\
   Only a confirmed **End terminal** request from this view stops a shell.\
   Closing the app or switching workspaces MUST NOT end a session.

@@ -1,13 +1,13 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  TERMINAL_FONT_SIZES,
-  zoomTerminal,
-  zoomedFontSize,
-} from '../src/shared/terminal-font/terminal-font'
-import { pinchStep, pinchZoom } from '../src/pages/android/ui/terminal-pinch'
+  TEXT_SIZES,
+  textSize,
+  zoomText,
+} from '../src/shared/text-size/text-size'
+import { pinchStep, pinchZoom } from '../src/pages/android/ui/pinch-zoom'
 
-// The pinch of the Android terminal (docs/architecture/android.md,
-// "Terminals and recovery").
+// The pinch and the saved zooms of Android (docs/architecture/android.md,
+// "Text size").
 
 describe('the step of a pinch', () => {
   it('takes a step when the fingers move 10 % apart or together since the last step', () => {
@@ -93,12 +93,72 @@ describe('a pinch on the terminal', () => {
     for (let to = 100; to < 100_000; to *= 1.2) send('touchmove', 0, to)
     const base = 13
     const delta = steps.reduce<number>(
-      (delta, step) => zoomTerminal(base, delta, step as 1 | -1),
+      (delta, step) => zoomText(base, delta, step as 1 | -1),
       0,
     )
-    expect(zoomedFontSize(base, delta)).toBe(TERMINAL_FONT_SIZES.max)
-    expect(zoomedFontSize(base, zoomTerminal(base, delta, -1))).toBe(
-      TERMINAL_FONT_SIZES.max - 1,
-    )
+    expect(textSize(base, delta)).toBe(TEXT_SIZES.max)
+    expect(textSize(base, zoomText(base, delta, -1))).toBe(TEXT_SIZES.max - 1)
+  })
+})
+
+describe('the saved zooms of the device', () => {
+  let stored: Map<string, string>
+  beforeEach(() => {
+    stored = new Map()
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => stored.set(key, value),
+      removeItem: (key: string) => stored.delete(key),
+    })
+    // Each test starts the zooms of the page again.
+    vi.resetModules()
+  })
+  afterEach(() => vi.unstubAllGlobals())
+  const model = () => import('../src/pages/android/model/text-zoom')
+
+  it('keeps the terminals and the text of the files apart, and tells each view of a change', async () => {
+    stored.set('vvorkflow.terminal.zoom', '2')
+    const { zoomSteps, zoomView, watchZoom } = await model()
+    expect(zoomSteps('vvorkflow.terminal.zoom')).toBe(2)
+    expect(zoomSteps('vvorkflow.text.zoom')).toBe(0)
+    const changes = vi.fn()
+    const stop = watchZoom('vvorkflow.text.zoom', changes)
+    zoomView('vvorkflow.text.zoom', 16, 1)
+    expect(changes).toHaveBeenCalledOnce()
+    expect(stored.get('vvorkflow.text.zoom')).toBe('1')
+    expect(zoomSteps('vvorkflow.terminal.zoom')).toBe(2)
+    // Reset removes the saved zoom, and a step at the limit changes nothing.
+    zoomView('vvorkflow.text.zoom', 16, 0)
+    expect(stored.has('vvorkflow.text.zoom')).toBe(false)
+    zoomView('vvorkflow.terminal.zoom', 46, 1)
+    expect(zoomSteps('vvorkflow.terminal.zoom')).toBe(2)
+    stop()
+    zoomView('vvorkflow.text.zoom', 16, -1)
+    expect(changes).toHaveBeenCalledTimes(2)
+  })
+
+  it('reads a saved zoom that is not a whole number as no zoom', async () => {
+    stored.set('vvorkflow.text.zoom', '1.5')
+    stored.set('vvorkflow.terminal.zoom', 'large')
+    const { zoomSteps } = await model()
+    expect(zoomSteps('vvorkflow.text.zoom')).toBe(0)
+    expect(zoomSteps('vvorkflow.terminal.zoom')).toBe(0)
+  })
+
+  it('still zooms the open views when the WebView keeps no storage', async () => {
+    vi.stubGlobal('localStorage', {
+      getItem: () => {
+        throw new Error('denied')
+      },
+      setItem: () => {
+        throw new Error('denied')
+      },
+      removeItem: () => {
+        throw new Error('denied')
+      },
+    })
+    const { zoomSteps, zoomView } = await model()
+    zoomView('vvorkflow.text.zoom', 16, 1)
+    expect(zoomSteps('vvorkflow.text.zoom')).toBe(1)
   })
 })

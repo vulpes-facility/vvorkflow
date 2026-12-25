@@ -5,9 +5,12 @@ export function MarkdownFile({
   text,
   openFile,
   confirmLink,
+  zoom,
 }: {
   path: string
   text: string
+  /** The scale of the text (docs/architecture/android.md, "Text size"). */
+  zoom: number
   openFile: (path: string) => void
   confirmLink: (url: string) => void
 }) {
@@ -16,6 +19,7 @@ export function MarkdownFile({
   return (
     <MarkdownPreview
       touch
+      zoom={zoom}
       markdown={markdown}
       remoteImages={false}
       onOpenLink={(url) => {

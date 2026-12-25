@@ -13,6 +13,12 @@ import { PreviewContext, type PreviewState } from './preview-context'
 export interface MarkdownPreviewProps {
   /** Touch controls, heading links and text in place of local images. */
   touch?: boolean
+  /**
+   * The scale of the document, as CSS zoom, for a zoom of its text: the
+   * headings have sizes of their own, so a font size alone does not scale
+   * them. The lines wrap again at the width of the preview.
+   */
+  zoom?: number
   initialTop?: number
   onScroll?: (change: { top: number }) => void
   /** The parsed document, which `useMarkdown` parses once for each change of its text. */
@@ -57,6 +63,7 @@ export interface MarkdownPreviewProps {
  */
 export function MarkdownPreview({
   touch = false,
+  zoom,
   initialTop,
   onScroll,
   markdown,
@@ -116,7 +123,7 @@ export function MarkdownPreview({
           touch && 'min-h-0 flex-1 text-lg',
         )}
       >
-        <article className="w-full px-4 py-5 wrap-anywhere">
+        <article className="w-full px-4 py-5 wrap-anywhere" style={{ zoom }}>
           {onAllowRemoteImages && !remoteImages && remoteCount > 0 && (
             <div className="mb-4 flex justify-end">
               <IconButton
