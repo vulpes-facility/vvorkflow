@@ -276,7 +276,7 @@ impl Engines {
             if list.current.as_deref() == Some(id) {
                 return Err(error(
                     ErrorCode::FailedPrecondition,
-                    "The app uses this engine: pick another engine first.".to_owned(),
+                    "The first window of the app opens on this engine.".to_owned(),
                 ));
             }
             let mut next = list.clone();
@@ -309,6 +309,16 @@ impl Engines {
         next.current = id.map(str::to_owned);
         self.save(&next)?;
         *list = next;
+        Ok(())
+    }
+
+    /// Makes the local engine the engine of the next start when it is `id`,
+    /// a saved engine or a paired device that the owner removes, so that no
+    /// start looks for it.
+    pub fn unselect(&self, id: &str) -> Result<(), EngineError> {
+        if self.list().current.as_deref() == Some(id) {
+            self.select(None)?;
+        }
         Ok(())
     }
 
@@ -757,6 +767,21 @@ mod tests {
             }
         );
         assert!(engines.remove(&engine.id).is_err());
+    }
+
+    // A removal clears the engine of the next start only when it is that
+    // engine, for a saved engine as for a paired device.
+    #[test]
+    fn a_removed_engine_is_never_the_engine_of_the_next_start() {
+        let folder = tempfile::tempdir().unwrap();
+        let engines = engines(&folder);
+        let engine = engines.add("Build box", "localhost:7878", TOKEN).unwrap();
+        engines.select(Some(&engine.id)).unwrap();
+        engines.unselect("peer-other").unwrap();
+        assert_eq!(engines.list().current.as_deref(), Some(engine.id.as_str()));
+        engines.unselect(&engine.id).unwrap();
+        assert_eq!(engines.list().current, None);
+        assert_eq!(self::engines(&folder).list().current, None);
     }
 
     /// A credential store that blocks each operation that `slow` names,

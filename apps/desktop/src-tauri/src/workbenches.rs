@@ -6,8 +6,10 @@
 //! a workspace"): no other window of the app owns them at the same time.
 mod drops;
 use super::{
-    EngineState, MAIN_WEBVIEW, access, browser_error, engine_client, engines::Engines,
-    media_listener, read_range, settings::SettingsFile,
+    EngineState, MAIN_WEBVIEW, access, browser_error, engine_client,
+    engines::{EngineList, Engines},
+    media_listener, read_range,
+    settings::SettingsFile,
 };
 use drops::DroppedPaths;
 use std::{
@@ -119,6 +121,26 @@ impl Workbenches {
             .get(label)
             .and_then(|v| v.current.clone())
     }
+    /// The list of the engines for the window `label`: its engine, and Retry
+    /// access for an engine whose router the window could not make, until a
+    /// change of engine replaces the router. So a failed connection after
+    /// Retry, or a credential that another window read since, keeps the
+    /// action in this window (`docs/architecture/peers.md`, "Connection
+    /// manager").
+    pub fn engine_list(&self, label: &str, mut list: EngineList) -> EngineList {
+        let views = self.views.lock().unwrap();
+        let view = views.get(label);
+        list.current = view.and_then(|v| v.current.clone());
+        if let Some(id) = view
+            .filter(|v| v.engine.is_err())
+            .and_then(|v| v.current.clone())
+            && !list.unavailable_credentials.contains(&id)
+        {
+            list.unavailable_credentials.push(id);
+        }
+        list
+    }
+
     pub fn media(&self, label: &str) -> Option<String> {
         self.views
             .lock()
@@ -574,6 +596,44 @@ mod tests {
             );
         }
         views
+    }
+
+    // Start on a saved engine whose credential the app could not read, then
+    // Retry access while the engine is offline: the read fills the shared
+    // cache, the connection fails, and the window keeps its failed router.
+    #[test]
+    fn a_window_keeps_retry_until_its_router_is_replaced() {
+        let views = three_windows();
+        let catalog = || EngineList {
+            current: Some("someone else".into()),
+            ..Default::default()
+        };
+        let list = views.engine_list("workbench-2", catalog());
+        assert_eq!(list.current.as_deref(), Some("peer"));
+        assert_eq!(list.unavailable_credentials, ["peer"]);
+        // A window on the local engine has nothing to retry.
+        let list = views.engine_list("main", catalog());
+        assert_eq!(list.current, None);
+        assert!(list.unavailable_credentials.is_empty());
+        // The catalog names it too: once.
+        let mut failed = catalog();
+        failed.unavailable_credentials.push("peer".into());
+        let list = views.engine_list("workbench-2", failed);
+        assert_eq!(list.unavailable_credentials, ["peer"]);
+        // A new router ends it.
+        let router = std::sync::Arc::new(vvorkflow_server::EngineRouter::remote(
+            "127.0.0.1:1".into(),
+            vvorkflow_server::Token::new(&"a".repeat(32)).unwrap(),
+        ));
+        views
+            .views
+            .lock()
+            .unwrap()
+            .get_mut("workbench-2")
+            .unwrap()
+            .engine = Ok(router);
+        let list = views.engine_list("workbench-2", catalog());
+        assert!(list.unavailable_credentials.is_empty());
     }
 
     fn drop_windows() -> Workbenches {

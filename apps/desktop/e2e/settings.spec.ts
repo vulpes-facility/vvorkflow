@@ -536,7 +536,7 @@ test('peer connections start off, grant only selected permissions and can be rev
     connections
       .getByRole('listitem')
       .last()
-      .getByRole('button', { name: 'Switch to Build box' }),
+      .getByRole('button', { name: 'Remove Build box' }),
   ).toBeFocused()
   await expect(connections.getByText('100.64.0.8')).toHaveCount(0)
 })

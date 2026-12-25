@@ -74,7 +74,10 @@ pub async fn local_access(app: AppHandle, action: Action) -> Result<access::Stat
     if let Action::Forget { id } = &action
         && views.in_use(&format!("{}{id}", super::engines::PEER))
     {
-        return Err("Switch the windows that use this device to another engine first.".into());
+        return Err(
+            "Close the windows that use this device, or open a workspace on another engine in them first."
+                .into(),
+        );
     }
     let binding = matches!(action, Action::Bind { .. });
     // A forgotten device is a removed engine: the same rule removes its
@@ -86,6 +89,7 @@ pub async fn local_access(app: AppHandle, action: Action) -> Result<access::Stat
                 app.state::<super::SettingsFile>()
                     .forget_engine(&engine)
                     .map_err(|e| e.message)?;
+                engines.unselect(&engine).map_err(|e| e.message)?;
                 control(&app, action).await
             })
             .await?

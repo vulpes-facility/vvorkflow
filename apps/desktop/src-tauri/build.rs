@@ -156,7 +156,6 @@ fn main() {
             "authorize_engine",
             "engine_drafts",
             "remove_engine",
-            "use_engine",
             "switch_workspace",
             "start_local_engine",
             "create_engine_workspace",
