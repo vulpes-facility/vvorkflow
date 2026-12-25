@@ -10,7 +10,12 @@ import { readColorToken, readPixelToken, readToken } from '@/shared/lib'
 import { Button } from './button'
 import { bridgeHangulComposition } from './hangul-composition'
 import { terminalFind, type TerminalFind } from './terminal-find'
-import { refocus, terminalInput, type TerminalInput } from './terminal-input'
+import {
+  focusForTyping,
+  refocus,
+  terminalInput,
+  type TerminalInput,
+} from './terminal-input'
 import { holdKeyUps, windowsKeys } from './terminal-keyboard'
 import {
   fileUrlTarget,
@@ -84,12 +89,12 @@ export interface TerminalSurfaceProps {
    */
   onOpenLink?: (url: string) => void
   /**
-   * A tap of a finger on a web address in the output gives it to
+   * Touch slop in CSS pixels. A tap on a web address in the output gives it to
    * `onOpenLink`, as on a phone, where a touch screen has no modifier key.
    * A tap elsewhere focuses the terminal input. Without this option,
    * a web address opens only on a click with the modifier.
    */
-  tapLinks?: boolean
+  tapSlop?: number
   /**
    * Checks and opens the files that the program names: a file hyperlink
    * (OSC 8) or a path in its output. Without it, neither is a link.
@@ -136,7 +141,7 @@ export function TerminalSurface({
   scrollback = 5000,
   cursorStyle = 'block',
   onOpenLink,
-  tapLinks = false,
+  tapSlop,
   fileLinks,
   onFind,
   onInput,
@@ -202,10 +207,6 @@ export function TerminalSurface({
   const openLink = useRef(onOpenLink)
   useEffect(() => {
     openLink.current = onOpenLink
-  })
-  const taps = useRef(tapLinks)
-  useEffect(() => {
-    taps.current = tapLinks
   })
   const files = useRef(fileLinks)
   useEffect(() => {
@@ -570,12 +571,14 @@ export function TerminalSurface({
       opened = true
       attached.disconnect()
       terminal.open(element)
-      tapWebLinks(
-        terminal,
-        element,
-        () => (taps.current ? openLink.current : undefined),
-        bindings.signal,
-      )
+      if (tapSlop !== undefined)
+        tapWebLinks(
+          terminal,
+          element,
+          tapSlop,
+          () => openLink.current,
+          bindings.signal,
+        )
       if (find) findChange.current?.(find)
       // A paused terminal must let Tab reach the resume button.
       element.addEventListener('keydown', tabWhilePaused, true)
@@ -685,7 +688,7 @@ export function TerminalSurface({
       terminal.dispose()
       terminalRef.current = undefined
     }
-  }, [session, mac, windowsKeyboard, webgl, hint, bindInput])
+  }, [session, mac, windowsKeyboard, webgl, hint, bindInput, tapSlop])
 
   return (
     <div
@@ -705,7 +708,7 @@ export function TerminalSurface({
             disabled={readOnly || pauseInput}
             onClick={() => {
               session.resumeInput?.()
-              terminalRef.current?.focus()
+              if (terminalRef.current) focusForTyping(terminalRef.current)
             }}
           >
             Resume input

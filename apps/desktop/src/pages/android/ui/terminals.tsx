@@ -21,9 +21,21 @@ import {
   type TerminalSession,
   type Workspace,
 } from '@/shared/api'
-import { Button, TerminalSurface, type TerminalInput } from '@/shared/ui'
+import {
+  Button,
+  TerminalSurface,
+  type TerminalInput,
+  type TerminalSurfaceProps,
+} from '@/shared/ui'
 import type { Checkout } from '../api/workspace'
 import { Failure, IconAction, Note, Row, TopBar } from './controls'
+
+declare global {
+  interface Window {
+    /** Touch slop in CSS pixels, from MainActivity on WebViews with document start scripts. */
+    __VV_TOUCH_SLOP__?: number
+  }
+}
 
 export function Terminals({
   workspace,
@@ -148,6 +160,25 @@ export function Terminals({
   )
 }
 
+// Back leaves the textarea focused. WebView can show the keyboard again
+// on any touch release, even without a focus call. Suppress it only after
+// the IME closes. The next request to type restores the normal input mode.
+const bindKeyboard: NonNullable<TerminalSurfaceProps['bindInput']> = (
+  terminal,
+  signal,
+  send,
+) => {
+  const input = terminal.textarea
+  window.addEventListener(
+    'vvorkflow-ime-hidden',
+    () => {
+      if (input && document.activeElement === input) input.inputMode = 'none'
+    },
+    { signal },
+  )
+  return send
+}
+
 const keys = [
   { label: 'Esc', value: '\x1b' },
   { label: 'Tab', value: '\t' },
@@ -248,8 +279,9 @@ export function Shell({
           description="Press Back to leave this terminal running on the PC."
           onTitleChange={setTitle}
           onInput={setInput}
+          bindInput={bindKeyboard}
           onOpenLink={confirmLink}
-          tapLinks
+          tapSlop={window.__VV_TOUCH_SLOP__ ?? 8}
         />
       </div>
       <div
