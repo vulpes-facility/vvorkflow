@@ -8,7 +8,7 @@ import { errorText } from '../lib/error-text'
 const types = protocol.shape
 
 /** The protocol version of this client, which `hello` sends to the engine. */
-export const PROTOCOL_VERSION = 19
+export const PROTOCOL_VERSION = 20
 
 /**
  * The params and the value of each method of the engine. The generator types
@@ -117,6 +117,10 @@ export const methods = {
     result: types.resolved_entry,
   },
   'entry.locate': { params: types.locate_entry, result: types.located },
+  'entry.openLoose': { params: types.loose_ref, result: types.done },
+  'entry.closeLoose': { params: types.loose_ref, result: types.done },
+  'file.readLoose': { params: types.loose_ref, result: types.file_text },
+  'file.writeLoose': { params: types.write_loose, result: types.file_version },
   'worktree.watch': { params: types.worktree_ref, result: types.done },
   'worktree.unwatch': { params: types.worktree_ref, result: types.done },
   'search.files': { params: types.search_files, result: types.file_matches },
@@ -558,6 +562,54 @@ export async function locateEntry(
 ): Promise<Location> {
   return (await request('entry.locate', { path, worktrees: [...worktrees] }))
     .located
+}
+
+/**
+ * The files outside the open worktrees of the local engine, each by the
+ * token that `entry.locate` gave the window (docs/architecture/files.md,
+ * "Files outside the worktrees"). The engine answers each of them only for
+ * the local app, on the connection that got the token. Since protocol 20.
+ */
+export const looseFiles = {
+  /** The path of the file of a token on this computer, for the question. */
+  async resolve(token: string): Promise<string> {
+    return (await request('entry.resolveLoose', { token })).path
+  },
+  /** Keeps a token for a tab, with no time, until {@link looseFiles.close}. */
+  async open(token: string): Promise<void> {
+    await request('entry.openLoose', { token })
+  },
+  async close(token: string): Promise<void> {
+    await request('entry.closeLoose', { token })
+  },
+  /** Reads the text of the file of a token that a tab keeps. */
+  read(token: string): Promise<FileText> {
+    return request('file.readLoose', { token })
+  },
+  /**
+   * Writes the text of the file of a token that a tab keeps, when the file
+   * has the version `expected`.
+   *
+   * @returns The new version. Throws `conflict` when the file changed since
+   *   that read.
+   */
+  async write(token: string, text: string, expected: string): Promise<string> {
+    return (await request('file.writeLoose', { token, text, expected })).version
+  },
+  /**
+   * Makes the URL of an image, a video, or a sound of the file of a token,
+   * for one state of the file, as {@link mediaUrl} does for a file of a
+   * worktree. `name` gives only its media type.
+   */
+  async mediaUrl(token: string, name: string): Promise<string> {
+    const { revision } = await request('file.readCopyRange', {
+      source: { kind: 'loose', token },
+      offset: 0,
+      length: 0,
+    })
+    const query = new URLSearchParams({ token, name, revision })
+    return `${await baseOfMedia()}?${query}`
+  },
 }
 
 /**

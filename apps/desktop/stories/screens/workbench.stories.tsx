@@ -70,6 +70,7 @@ import {
   SampleWorkbench,
   type SampleWorkbenchProps,
 } from '../../fixtures/sample-workbench'
+import { sampleLooseFiles } from '../../fixtures/loose-files'
 import {
   endTerminal,
   longTabs,
@@ -1191,6 +1192,7 @@ export const TerminalLinks: Story = {
   render: function Render(args) {
     const windows = args.platform === 'windows'
     const [files] = useState(() => sampleFiles())
+    const [loose] = useState(() => sampleLooseFiles())
     const [terminal] = useState(() => linkTerminal(windows))
     const absolute = useMemo(
       () =>
@@ -1211,6 +1213,7 @@ export const TerminalLinks: Story = {
         repositories={absolute}
         terminals={[terminal]}
         files={files}
+        looseFiles={loose}
         changes={files.changes}
       />
     )
@@ -1224,6 +1227,16 @@ export const TerminalLinkMenu: Story = {
 
 /** A program gives a web hyperlink the address of another host as its label. */
 export const TerminalLinkTarget: Story = { ...TerminalLinkMenu }
+
+/**
+ * The question before a file outside the open folders opens in a tab, which
+ * the screen capture opens with Ctrl+click on the link of `/etc/hosts`.
+ */
+export const TerminalOutsideFile: Story = { ...TerminalLinkMenu }
+export const TerminalOutsideFileLight: Story = {
+  ...TerminalLinkMenu,
+  globals: { colorScheme: 'light' },
+}
 
 /**
  * A terminal after a long test run, whose find bar opens on Command+F on

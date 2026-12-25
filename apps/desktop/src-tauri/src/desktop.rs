@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager, State};
-use vvorkflow_protocol::{EngineError, ErrorCode, FileRange, ReadRange, Request};
+use vvorkflow_protocol::{CopyRange, EngineError, ErrorCode, FileRange, Request};
 use vvorkflow_server::{Endpoint, EngineRouter};
 
 use self::engines::{EngineList, Engines, RemoteEngine, SystemSecrets};
@@ -38,13 +38,28 @@ const MAIN_WEBVIEW: &str = "main";
 /// The folders of the command line, which the app opens at start.
 struct StartupFolders(Vec<String>);
 
-async fn read_range(engine: EngineState, read: ReadRange) -> Result<FileRange, EngineError> {
+async fn read_range(engine: EngineState, read: media::Read) -> Result<FileRange, EngineError> {
     let client = engine?;
-    let value = client.request(Request::ReadRange(read)).await?;
-    serde_json::from_value::<FileRange>(value).map_err(|error| EngineError {
+    let invalid = |error: serde_json::Error| EngineError {
         code: ErrorCode::FailedPrecondition,
         message: format!("The engine answered no part of a file: {error}."),
-    })
+    };
+    match read {
+        media::Read::Range(read) => {
+            let value = client.request(Request::ReadRange(read)).await?;
+            serde_json::from_value::<FileRange>(value).map_err(invalid)
+        }
+        // The loose file of a token that a tab of this window opened.
+        media::Read::Copy(read) => {
+            let value = client.request(Request::ReadCopyRange(read)).await?;
+            let part = serde_json::from_value::<CopyRange>(value).map_err(invalid)?;
+            Ok(FileRange {
+                data: part.data,
+                size: part.size,
+                revision: part.revision,
+            })
+        }
+    }
 }
 
 /// The base of the URLs of the images, the videos, and the sounds of the

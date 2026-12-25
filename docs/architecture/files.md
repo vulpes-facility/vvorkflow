@@ -249,6 +249,50 @@ The `external_entry_apps` command lists the apps on macOS and checks the portal 
 The `open_external_entry` command in `apps/desktop/src-tauri/src/external_entry.rs` calls the system opener.\
 The web UI has no direct permission to start an external app.
 
+### Files outside the worktrees
+
+A window of the local engine opens a file outside the open worktrees in a tab, from a link of a terminal ([Links](terminals.md#links), rules 11 and 16).\
+The tab reaches that one file by the token of `entry.locate`, and never its folder, its other files, git, a search or a watch.
+
+| Method             | Params                    | Result            |
+| ------------------ | ------------------------- | ----------------- |
+| `entry.openLoose`  | `{token}`                 | `{}`              |
+| `entry.closeLoose` | `{token}`                 | `{}`              |
+| `file.readLoose`   | `{token}`                 | `{text, version}` |
+| `file.writeLoose`  | `{token, text, expected}` | `{version}`       |
+
+1. A click on the link, or **Open in tab** in its menu, MUST first show one question with the full path of the file as plain text, and **Open** and **Cancel**.\
+   The web UI gets the path with `entry.resolveLoose`, and the question shows its plain form.\
+   **Cancel** has the focus first, so a key that the user meant for the terminal opens nothing.\
+   Nothing keeps the answer: each new file asks again in the window.\
+   A file that a tab of the window shows already shows in that tab, with no question.
+2. **Open** sends `entry.openLoose`, and then opens the file in a tab by its type: the editor for a text file, with **Toggle Markdown preview** for a Markdown file, and the media viewer for an image, a video or a sound.\
+   A PDF and an Office document do not open in a tab: the click tells in the status bar that the file is not in an open folder, and the menu of the link opens it in another app.
+3. The engine answers these four methods only for a client on its computer, on the connection that got the token, and refuses each of them for a remote client (`permissionDenied`).\
+   `file.readLoose` and `file.writeLoose` take only a token that `entry.openLoose` opened, and answer `notFound` for each other token.\
+   They have the limits and the errors of `file.read` and `file.write` ([Text](#text)): a write needs `expected`, writes into the file that is there, and refuses a file with more than one name.\
+   The engine opens the file through its folder, and refuses a file that is not the file of its check (`conflict`).
+4. An opened token has no time, and is not one of the 64 tokens of a connection ([Links](terminals.md#links), rule 15).\
+   A connection keeps at most 64 opened tokens, and a new one ends the oldest opened one.\
+   The token holds while its path leads to the same entry of the file system, by its volume and file index or its device and inode, outside the worktrees that the client named.\
+   So a change of the bytes keeps it: the tab reads the file again, and a save after a change by another program asks as for a file of a worktree ([Text](#text), rule 7).\
+   The token ends with `entry.closeLoose`, which the web UI sends when the last pane of the file closes, with a new file at the path, also when the old file comes back later, and with the connection.\
+   A tab whose token ended tells that it no longer reaches its file, and the user opens the file again from the terminal.
+5. The app core reads an image, a video or a sound of such a tab with `file.readCopyRange` of the token, from a URL of the scheme `vvfile` that names the token, the name and the revision, as it reads a file of a worktree ([Ranges](#ranges), rules 3 to 5).\
+   The name gives only the media type.
+6. No watch reaches the file: the tab reads it again when its tab shows and when the window gets the focus.\
+   A Markdown preview of the file shows no image of its folder and opens no relative link, because the token reaches no other file.
+7. The state of the workspace does not keep such a tab, and no [workspace backup](workspaces.md#workspace-backups) keeps its edits: the tab drops at a restart, and **Reopen closed tab** does not open it again.\
+   So a switch of the workspace and a close of the window MUST ask about its unsaved edits, also when the backup keeps the other edits.\
+   The tab closes with its workspace.
+8. Of the path items of a tab menu, the tab has only **Copy path**, as a user instruction has ([Tabs](workbench.md#tabs), rule 16).
+
+Known limit: a program that puts a new file in the place of the file, as an editor that saves to a temporary file and renames it does, ends the token.
+
+`OutsideFileDialog` in `apps/desktop/src/pages/workbench/ui/file/outside-file-dialog.tsx` asks, `looseFile` in `apps/desktop/src/pages/workbench/model/files.ts` reads and writes through the token, and `apps/desktop/src/pages/workbench/ui/workbench-page.tsx` opens and closes the tabs.\
+`LooseFiles` in `crates/vvorkflow-server/src/loose.rs` keeps the tokens, and `Engine::read_loose` and `Engine::write_loose` in `crates/vvorkflow-engine/src/locate.rs` read and write the file.\
+`apps/desktop/e2e/terminal-links.spec.ts` checks the question, the tab, its save and its close.
+
 ### Copies of remote files
 
 A file of an engine on another computer opens in an app of this computer only as a copy that the app core makes and checks: on the desktop from the menu of a terminal link ([Links](terminals.md#links), rule 16), and on Android from its sheet.\

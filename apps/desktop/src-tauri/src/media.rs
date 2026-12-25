@@ -1,9 +1,12 @@
 //! The scheme `vvfile`: the images, videos, and sounds of a worktree for the
 //! web UI, read with `file.readRange` (`docs/architecture.md`, "Files",
-//! "Ranges", rules 3 to 5).
+//! "Ranges", rules 3 to 5), and of a file outside the worktrees that a tab of
+//! the local app opened, read with `file.readCopyRange` by its token
+//! (`docs/architecture/files.md`, "Files outside the worktrees").
 //!
 //! A URL names the worktree, the path, and the revision of one state of one
-//! file, as its query: `?worktree=…&path=…&revision=…`. A file that changed
+//! file, as its query: `?worktree=…&path=…&revision=…`, or the token, the
+//! name, and the revision: `?token=…&name=…&revision=…`. A file that changed
 //! ends the load with an error, and never joins the parts of two files.
 
 /// The scheme of the media of the worktrees, which answers only the web UI.
@@ -13,7 +16,9 @@ use std::future::Future;
 
 use base64::Engine as _;
 use tauri::http::{Method, Request, Response, StatusCode, header};
-use vvorkflow_protocol::{EngineError, ErrorCode, FileRange, MAX_RANGE, ReadRange};
+use vvorkflow_protocol::{
+    CopySource, EngineError, ErrorCode, FileRange, MAX_RANGE, ReadCopyRange, ReadRange,
+};
 
 /// The largest file that a request with no range gets whole: 64 MiB.
 const WHOLE_LIMIT: u64 = 64 * 1024 * 1024;
@@ -47,8 +52,16 @@ fn media_type(path: &str) -> Option<&'static str> {
     })
 }
 
+/// A read of a part of the file of a URL: `file.readRange` for a file of a
+/// worktree, and `file.readCopyRange` for the loose file of a token.
+#[derive(Clone, Debug)]
+pub enum Read {
+    Range(ReadRange),
+    Copy(ReadCopyRange),
+}
+
 /// The answer of the app core to one request of the scheme. It reads the
-/// file only with `read`, a `file.readRange` of the engine.
+/// file only with `read`, a read of the engine ([`Read`]).
 ///
 /// - A request with a range gets 206 with at most 1 MiB from the start of
 ///   that range, and a range that is not in the file gets 416.
@@ -56,7 +69,7 @@ fn media_type(path: &str) -> Option<&'static str> {
 /// - Each other method than GET gets 405.
 pub async fn answer<F, Fut>(request: &Request<Vec<u8>>, read: F) -> Response<Vec<u8>>
 where
-    F: Fn(ReadRange) -> Fut,
+    F: Fn(Read) -> Fut,
     Fut: Future<Output = Result<FileRange, EngineError>>,
 {
     if request.method() != Method::GET {
@@ -76,10 +89,16 @@ where
     answered.unwrap_or_else(|error| plain(status_of(&error), None))
 }
 
-/// The worktree, the path, and the revision that a URL names.
+/// The file that a URL names: a file of a worktree by its path, or the loose
+/// file of a token by its name, which gives only the media type.
+enum Source {
+    Entry { worktree: String, path: String },
+    Loose { token: String, name: String },
+}
+
+/// The file and the revision that a URL names.
 struct Target {
-    worktree: String,
-    path: String,
+    source: Source,
     revision: String,
 }
 
@@ -91,20 +110,48 @@ impl Target {
                 .find(|(key, _)| key == name)
                 .map(|(_, value)| value.into_owned())
         };
+        let source = match value("token") {
+            Some(token) => Source::Loose {
+                token,
+                name: value("name")?,
+            },
+            None => Source::Entry {
+                worktree: value("worktree")?,
+                path: value("path")?,
+            },
+        };
         Some(Target {
-            worktree: value("worktree")?,
-            path: value("path")?,
+            source,
             revision: value("revision")?,
         })
     }
 
-    fn range(&self, offset: u64, length: u32) -> ReadRange {
-        ReadRange {
-            worktree: self.worktree.clone(),
-            path: self.path.clone(),
-            offset,
-            length,
-            revision: Some(self.revision.clone()),
+    /// The name of the file, for its media type.
+    fn name(&self) -> &str {
+        match &self.source {
+            Source::Entry { path, .. } => path,
+            Source::Loose { name, .. } => name,
+        }
+    }
+
+    fn range(&self, offset: u64, length: u32) -> Read {
+        let revision = Some(self.revision.clone());
+        match &self.source {
+            Source::Entry { worktree, path } => Read::Range(ReadRange {
+                worktree: worktree.clone(),
+                path: path.clone(),
+                offset,
+                length,
+                revision,
+            }),
+            Source::Loose { token, .. } => Read::Copy(ReadCopyRange {
+                source: CopySource::Loose {
+                    token: token.clone(),
+                },
+                offset,
+                length,
+                revision,
+            }),
         }
     }
 }
@@ -135,12 +182,12 @@ async fn partial<F, Fut>(
     read: &F,
 ) -> Result<Response<Vec<u8>>, EngineError>
 where
-    F: Fn(ReadRange) -> Fut,
+    F: Fn(Read) -> Fut,
     Fut: Future<Output = Result<FileRange, EngineError>>,
 {
     let size = read(target.range(0, 0)).await?.size;
     let Some((first, last)) = bounds(range, size) else {
-        let mut answer = plain(StatusCode::RANGE_NOT_SATISFIABLE, Some(&target.path));
+        let mut answer = plain(StatusCode::RANGE_NOT_SATISFIABLE, Some(target.name()));
         answer.headers_mut().insert(
             header::CONTENT_RANGE,
             format!("bytes */{size}").parse().expect("a valid header"),
@@ -152,9 +199,9 @@ where
     let bytes = decode(&part)?;
     // The revision held: the part is in the file.
     let Some(end) = (first + bytes.len() as u64).checked_sub(1) else {
-        return Ok(plain(StatusCode::CONFLICT, Some(&target.path)));
+        return Ok(plain(StatusCode::CONFLICT, Some(target.name())));
     };
-    let mut answer = media(StatusCode::PARTIAL_CONTENT, &target.path, bytes);
+    let mut answer = media(StatusCode::PARTIAL_CONTENT, target.name(), bytes);
     answer.headers_mut().insert(
         header::CONTENT_RANGE,
         format!("bytes {first}-{end}/{}", part.size)
@@ -166,12 +213,12 @@ where
 
 async fn whole<F, Fut>(target: &Target, read: &F) -> Result<Response<Vec<u8>>, EngineError>
 where
-    F: Fn(ReadRange) -> Fut,
+    F: Fn(Read) -> Fut,
     Fut: Future<Output = Result<FileRange, EngineError>>,
 {
     let first = read(target.range(0, MAX_RANGE)).await?;
     if first.size > WHOLE_LIMIT {
-        return Ok(plain(StatusCode::PAYLOAD_TOO_LARGE, Some(&target.path)));
+        return Ok(plain(StatusCode::PAYLOAD_TOO_LARGE, Some(target.name())));
     }
     let mut bytes = decode(&first)?;
     while (bytes.len() as u64) < first.size {
@@ -182,7 +229,7 @@ where
         }
         bytes.extend(more);
     }
-    Ok(media(StatusCode::OK, &target.path, bytes))
+    Ok(media(StatusCode::OK, target.name(), bytes))
 }
 
 fn decode(part: &FileRange) -> Result<Vec<u8>, EngineError> {
@@ -272,19 +319,34 @@ mod tests {
     use super::*;
 
     /// A file of `size` bytes, each the low byte of its offset, at the
-    /// revision `r1`, read as the engine reads it.
-    fn engine(
-        size: u64,
-    ) -> impl Fn(ReadRange) -> std::future::Ready<Result<FileRange, EngineError>> {
-        move |read: ReadRange| {
-            std::future::ready(if read.revision.as_deref() != Some("r1") {
+    /// revision `r1`, read as the engine reads it: a file of the worktree
+    /// `/code/app` with `file.readRange`, and the loose file of the token
+    /// `t1` with `file.readCopyRange`.
+    fn engine(size: u64) -> impl Fn(Read) -> std::future::Ready<Result<FileRange, EngineError>> {
+        move |read: Read| {
+            let (offset, length, revision, known) = match &read {
+                Read::Range(read) => (
+                    read.offset,
+                    read.length,
+                    &read.revision,
+                    read.worktree == "/code/app",
+                ),
+                Read::Copy(read) => (
+                    read.offset,
+                    read.length,
+                    &read.revision,
+                    matches!(&read.source, CopySource::Loose { token } if token == "t1"),
+                ),
+            };
+            assert!(known, "{read:?}");
+            std::future::ready(if revision.as_deref() != Some("r1") {
                 Err(EngineError {
                     code: ErrorCode::Conflict,
                     message: "changed".to_owned(),
                 })
             } else {
-                let end = (read.offset + u64::from(read.length)).min(size);
-                let bytes: Vec<u8> = (read.offset..end).map(|at| at as u8).collect();
+                let end = (offset + u64::from(length)).min(size);
+                let bytes: Vec<u8> = (offset..end).map(|at| at as u8).collect();
                 Ok(FileRange {
                     data: base64::engine::general_purpose::STANDARD.encode(bytes),
                     size,
@@ -386,5 +448,31 @@ mod tests {
             .body(Vec::new())
             .unwrap();
         assert_eq!(run(&unnamed, 10).status(), StatusCode::BAD_REQUEST);
+    }
+
+    /// The loose file of a token reads with `file.readCopyRange`, and takes
+    /// the media type of its name, as a file of a worktree does.
+    #[test]
+    fn the_loose_file_of_a_token_reads_by_its_token() {
+        let loose = |name: &str, range: Option<&str>| {
+            let mut builder = Request::builder().uri(format!(
+                "vvfile://localhost/?token=t1&name={name}&revision=r1"
+            ));
+            if let Some(range) = range {
+                builder = builder.header(header::RANGE, range);
+            }
+            builder.body(Vec::new()).unwrap()
+        };
+        let part = run(&loose("clip.webm", Some("bytes=2-3")), 10);
+        assert_eq!(part.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(part.body(), &[2, 3]);
+        assert_eq!(header_of(&part, header::CONTENT_TYPE), "video/webm");
+        let page = run(&loose("notes.html", None), 10);
+        assert_eq!(header_of(&page, header::CONTENT_DISPOSITION), "attachment");
+        let nameless = Request::builder()
+            .uri("vvfile://localhost/?token=t1&revision=r1")
+            .body(Vec::new())
+            .unwrap();
+        assert_eq!(run(&nameless, 10).status(), StatusCode::BAD_REQUEST);
     }
 }
