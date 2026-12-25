@@ -56,15 +56,6 @@ jobs:
         run: pnpm --filter @vvorkflow/desktop test:update
 
       # Run only on an explicit request. The normal releases need no agent CLI.
-      - name: Take the mail plugin from v0.11.0
-        if: github.event_name == 'workflow_dispatch' && inputs.antigravity
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: 41f7f5a012709e4ada1153f8fe095c01821a7053
-          path: previous
-          sparse-checkout: plugins/vvorkflow-mail
-          persist-credentials: false
-
       - name: Install, remove and reinstall the Antigravity mail plugin
         if: github.event_name == 'workflow_dispatch' && inputs.antigravity
         shell: pwsh

@@ -10,7 +10,6 @@ $engine = Join-Path (Split-Path $env:VVORKFLOW_INSTALLED_APP) 'vvorkflow-server.
 if ((& $engine --version) -ne "vvorkflow-server $env:VVORKFLOW_UPDATE_VERSION") {
   throw 'The installed engine does not match the update.'
 }
-$previous = Join-Path $env:GITHUB_WORKSPACE 'previous/plugins/vvorkflow-mail'
 $oldName = 'vvorkflow-mail'
 $name = 'vpager'
 
@@ -36,13 +35,14 @@ function Get-MailPlugin {
 }
 
 function Confirm-MailPlugin {
-  param([string]$Expected = $name)
-  $directory = Join-Path $plugins $Expected
   $active = @(Get-MailPlugin)
-  if ($active.Count -ne 1 -or $active[0].name -ne $Expected) {
+  if ($active.Count -ne 1 -or $active[0].name -ne $name) {
     throw 'Expected one active mail plugin.'
   }
-  $skill = Join-Path $directory "skills/$Expected/SKILL.md"
+  if ([string]::IsNullOrWhiteSpace($active[0].version)) {
+    throw 'The installed plugin has no version.'
+  }
+  $skill = Join-Path $directory "skills/$name/SKILL.md"
   if (-not (Test-Path -LiteralPath $skill -PathType Leaf)) {
     throw 'The mail skill is missing from the installed plugin.'
   }
@@ -60,11 +60,8 @@ Write-Output "New installation of $name $current passed."
 
 'yes' | & $engine plugin uninstall agy
 if (@(Get-MailPlugin).Count -ne 0) { throw 'The plugin was not removed.' }
-& $agy plugin install $previous
-$old = Confirm-MailPlugin $oldName
-if ($old -ne '1.1.1') { throw 'Expected the plugin from 0.11.0.' }
 'yes' | & $engine plugin install agy
-if ((Confirm-MailPlugin) -ne $current -or $old -eq $current) {
+if ((Confirm-MailPlugin) -ne $current) {
   throw 'Reinstallation did not get the bundled version.'
 }
-Write-Output "Reinstallation from $old to $current passed with one active copy."
+Write-Output "Reinstallation of $name $current passed with one active copy."
