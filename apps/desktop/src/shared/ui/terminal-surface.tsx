@@ -209,18 +209,23 @@ export function TerminalSurface({
   const hint = useId()
 
   const bindPreview = useCallback((node: HTMLDivElement | null) => {
-    if (!node) return
+    const element = host.current
+    if (!node || !element) return
     // Only a long address needs a tab stop for keyboard scrolling.
     if (node.scrollHeight > node.clientHeight) node.tabIndex = 0
     // Win32 and Kitty can send the release too. Keep the closing key until
     // it comes up, even when the address has already left the screen.
     const keys = new AbortController()
     let held = false
-    function escape(event: KeyboardEvent) {
+    const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.isComposing) return
       const up = event.type === 'keyup'
       if (up && !held) return
       if (held && !up && !event.repeat) return keys.abort()
+      // The pointer can enter a link while another control has the focus.
+      // That control still needs the first Escape.
+      if (!held && !element.contains(document.activeElement))
+        return setPreview(undefined)
       event.preventDefault()
       event.stopPropagation()
       if (up) return keys.abort()
@@ -228,6 +233,14 @@ export function TerminalSurface({
       setPreview(undefined)
     }
     const options = { capture: true, signal: keys.signal }
+    element.addEventListener(
+      'focusout',
+      ({ relatedTarget }) => {
+        if (!(relatedTarget instanceof Node && element.contains(relatedTarget)))
+          setPreview(undefined)
+      },
+      options,
+    )
     window.addEventListener('keydown', escape, options)
     window.addEventListener('keyup', escape, options)
     window.addEventListener(

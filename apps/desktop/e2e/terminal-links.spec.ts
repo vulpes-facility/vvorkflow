@@ -329,6 +329,45 @@ for (const [platform, modifier] of [
   })
 }
 
+test('the first Escape closes the command palette with the pointer still on a hyperlink', async ({
+  page,
+}) => {
+  await openTerminal(page, 'linux')
+  const input = page.locator('.xterm-helper-textarea:visible')
+  await input.focus()
+  await hover(page, 'Public report')
+  const preview = page.locator('.xterm-hover')
+  await expect(preview).toBeVisible()
+  await page.keyboard.press('Control+Shift+P')
+  const palette = page.getByRole('combobox', { name: 'Command' })
+  await expect(palette).toBeFocused()
+  await expect(preview).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(palette).toBeHidden()
+  await expect(input).toBeFocused()
+})
+
+test('a hyperlink under the pointer leaves Escape to the focused find field', async ({
+  page,
+}) => {
+  await openTerminal(page, 'linux')
+  const input = page.locator('.xterm-helper-textarea:visible')
+  await input.focus()
+  await hover(page, 'Public report')
+  const preview = page.locator('.xterm-hover')
+  await expect(preview).toBeVisible()
+  await page.keyboard.press('Control+Shift+F')
+  const field = page.getByRole('textbox', { name: 'Find in terminal' })
+  await expect(field).toBeFocused()
+  await expect(preview).toHaveCount(0)
+  await hover(page, 'https://good.example')
+  await expect(preview).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(field).toBeHidden()
+  await expect(preview).toHaveCount(0)
+  await expect(input).toBeFocused()
+})
+
 test('Win32 and Kitty get only the next Escape after the address closes', async ({
   page,
 }) => {
