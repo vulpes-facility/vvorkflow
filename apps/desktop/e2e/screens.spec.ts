@@ -81,6 +81,7 @@ const screens = [
   'screens-workbench--workspace-switch-palette',
   'screens-workbench--terminal',
   'screens-workbench--terminal-link-menu',
+  'screens-workbench--terminal-link-target',
   'screens-workbench--agent-actions',
   'screens-workbench--agent-actions-light',
   'screens-workbench--agent-actions-reflow-320',
@@ -496,6 +497,15 @@ for (const id of screens) {
         .locator('visible=true')
         .first()
         .waitFor()
+    }
+    if (id === 'screens-workbench--terminal-link-target') {
+      await page
+        .locator('.xterm-rows > div')
+        .filter({ visible: true, hasText: 'https://good.example' })
+        .hover({ force: true, position: { x: 12, y: 6 } })
+      await expect(
+        page.getByRole('region', { name: 'Link address' }),
+      ).toHaveText('https://xn--bcher-kva.example/a%20b?part=1#top')
     }
     if (id === 'screens-workbench--terminal-link-menu') {
       const file = page
