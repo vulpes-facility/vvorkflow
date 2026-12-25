@@ -66,10 +66,8 @@ pub(super) fn check(path: &str, args: &[String]) -> Result<(), String> {
     }
     let length = line_len(path, args);
     if length > LINE_LIMIT {
-        let name = Path::new(path)
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or(path);
+        // The name of the file, also for a path of Windows on another system.
+        let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
         return Err(format!(
             "{name} is a Windows batch file, and cmd.exe runs a command line of at most {LINE_LIMIT} characters, but this launch needs {length}. Use a shorter first prompt, or select the native program of the agent, such as its .exe file, in Settings > Agents."
         ));
