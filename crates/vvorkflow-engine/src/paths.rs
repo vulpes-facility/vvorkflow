@@ -29,7 +29,10 @@ impl RealPath {
             .map_err(|real| {
                 io::Error::new(
                     io::ErrorKind::InvalidData,
-                    format!("The path {} is not UTF-8.", Path::new(&real).display()),
+                    format!(
+                        "The path {} is not UTF-8.",
+                        external(Path::new(&real)).display()
+                    ),
                 )
             })
     }
@@ -96,14 +99,7 @@ impl RealPath {
     /// `\\?\` where a plain path names the same entry. It is never compared
     /// or stored.
     pub fn for_external(&self) -> &Path {
-        #[cfg(windows)]
-        {
-            dunce::simplified(self.as_path())
-        }
-        #[cfg(not(windows))]
-        {
-            self.as_path()
-        }
+        external(self.as_path())
     }
 
     /// Whether this path is `base` or an entry in it.
@@ -136,6 +132,28 @@ impl RealPath {
     }
 }
 
+/// The form of any path for a shell, another program, or a person, also of a
+/// text that does not resolve, such as the path of a request in a message: on
+/// Windows without `\\?\` where a plain path names the same entry. A long
+/// path, a name that only the verbatim form allows, and a share in the form
+/// `\\?\UNC\` keep their text, which still names the entry. It is never
+/// compared or stored.
+pub fn external(path: &Path) -> &Path {
+    #[cfg(windows)]
+    {
+        dunce::simplified(path)
+    }
+    #[cfg(not(windows))]
+    {
+        path
+    }
+}
+
+/// The text of [`external`] for a message, from the text of a path.
+pub fn shown(path: &str) -> std::path::Display<'_> {
+    external(Path::new(path)).display()
+}
+
 impl Serialize for RealPath {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(&self.0)
@@ -144,7 +162,7 @@ impl Serialize for RealPath {
 
 #[cfg(test)]
 mod tests {
-    use super::RealPath;
+    use super::{RealPath, external};
     use std::path::Path;
 
     #[test]
@@ -228,6 +246,36 @@ mod tests {
         let lower = base.path().display().to_string().to_lowercase();
         assert_eq!(RealPath::resolve(lower).unwrap(), plain);
         assert!(!plain.for_external().to_string_lossy().starts_with(r"\\?\"));
+    }
+
+    /// A person reads the plain form of a path of a drive of Windows that
+    /// names the same entry. A long path, a name that only the verbatim form
+    /// allows, and a verbatim share keep their text, which still names the
+    /// entry.
+    #[cfg(windows)]
+    #[test]
+    fn a_person_reads_the_plain_form_where_it_names_the_same_entry() {
+        for (path, shown) in [
+            (r"\\?\C:\work\app", r"C:\work\app"),
+            (r"C:\work\app", r"C:\work\app"),
+            (r"\\?\UNC\server\share\app", r"\\?\UNC\server\share\app"),
+            (r"\\server\share\app", r"\\server\share\app"),
+            (r"\\?\C:\work\con", r"\\?\C:\work\con"),
+            (r"\\?\C:\work\name.", r"\\?\C:\work\name."),
+        ] {
+            assert_eq!(external(Path::new(path)), Path::new(shown), "{path}");
+        }
+        let long = format!(r"\\?\C:\{}", "a".repeat(300));
+        assert_eq!(external(Path::new(&long)), Path::new(&long));
+        let real = RealPath::issued(r"\\?\UNC\server\share\app").unwrap();
+        assert_eq!(real.for_external(), Path::new(r"\\?\UNC\server\share\app"));
+        assert_eq!(real.as_str(), r"\\?\UNC\server\share\app");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_person_reads_a_path_of_unix_as_it_is() {
+        assert_eq!(external(Path::new("/work/app")), Path::new("/work/app"));
     }
 
     #[test]

@@ -91,12 +91,12 @@ pub(crate) async fn import_dropped_entries(
         )
     })?;
     if target.kind != EntryKind::Folder {
-        let shown = RealPath::resolve(&target.path)
-            .map(|real| real.for_external().display().to_string())
-            .unwrap_or(target.path);
         return Err(error(
             ErrorCode::InvalidArgument,
-            format!("{shown} is not a folder."),
+            format!(
+                "{} is not a folder.",
+                vvorkflow_engine::paths::shown(&target.path)
+            ),
         ));
     }
     tauri::async_runtime::spawn_blocking(move || {
@@ -211,7 +211,10 @@ fn copy_into(sources: &[String], folder: &Path, limits: Limits) -> Result<(), En
     let real = RealPath::resolve(folder).map_err(|err| {
         error(
             ErrorCode::NotFound,
-            format!("Cannot read {}: {err}.", folder.display()),
+            format!(
+                "Cannot read {}: {err}.",
+                vvorkflow_engine::paths::external(folder).display()
+            ),
         )
     })?;
     let into = Dir::open_ambient_dir(real.as_path(), ambient_authority()).map_err(|err| {

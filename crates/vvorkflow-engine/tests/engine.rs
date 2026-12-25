@@ -194,6 +194,90 @@ fn open_folder_refuses_a_relative_or_a_missing_path() {
     assert_eq!(missing.code, ErrorCode::NotFound);
 }
 
+/// The engine keeps the verbatim form of each path of Windows as its value,
+/// and a message shows the plain form that a person reads: a request in
+/// either form gets one answer. A long path keeps working, and keeps the
+/// prefix, without which Windows cannot name it.
+#[cfg(windows)]
+#[test]
+fn a_message_shows_the_plain_form_of_a_path_of_windows() {
+    let engine = engine();
+    let base = tempfile::tempdir().unwrap();
+    let plain = std::path::absolute(base.path()).unwrap();
+    let plain = plain.to_str().unwrap();
+    assert!(!plain.starts_with(r"\\?\"), "{plain}");
+    let verbatim = format!(r"\\?\{plain}");
+    let missing = |root: &str| {
+        engine
+            .open_folder(OpenFolder {
+                path: format!(r"{root}\missing"),
+                ..Default::default()
+            })
+            .unwrap_err()
+    };
+    for root in [plain, verbatim.as_str()] {
+        let refused = missing(root);
+        assert_eq!(refused.code, ErrorCode::NotFound);
+        assert_eq!(refused.message, format!(r"{plain}\missing does not exist."));
+    }
+
+    // A folder in either form opens as one worktree, whose key is verbatim.
+    std::fs::create_dir(base.path().join("app")).unwrap();
+    let opened: Vec<String> = [format!(r"{plain}\app"), format!(r"{verbatim}\app")]
+        .into_iter()
+        .map(|path| {
+            let repository = engine
+                .open_folder(OpenFolder {
+                    path,
+                    ..Default::default()
+                })
+                .unwrap();
+            repository.worktrees[0].path.clone()
+        })
+        .collect();
+    assert_eq!(opened[0], opened[1]);
+    // The key is the real path, whose names can differ from the text of the
+    // temporary folder, such as a short 8.3 name.
+    let real = std::fs::canonicalize(base.path().join("app")).unwrap();
+    assert_eq!(opened[0], real.to_str().unwrap());
+    assert!(opened[0].starts_with(r"\\?\"), "{}", opened[0]);
+    let closed = engine
+        .list_directory(ListDirectory {
+            worktree: format!(r"\\?\{plain}"),
+            path: String::new(),
+        })
+        .unwrap_err();
+    assert_eq!(closed.message, format!("{plain} is not an open folder."));
+
+    // A path longer than the limit of a plain path of Windows.
+    let long = base.path().join("l".repeat(200)).join("o".repeat(200));
+    std::fs::create_dir_all(&long).unwrap();
+    let key = engine
+        .open_folder(OpenFolder {
+            path: long.to_str().unwrap().to_owned(),
+            ..Default::default()
+        })
+        .unwrap()
+        .worktrees[0]
+        .path
+        .clone();
+    assert!(key.starts_with(r"\\?\") && key.len() > 400, "{key}");
+    let listed = engine
+        .list_directory(ListDirectory {
+            worktree: key.clone(),
+            path: String::new(),
+        })
+        .unwrap();
+    assert!(listed.is_empty());
+    let gone = engine
+        .list_directory(ListDirectory {
+            worktree: key.clone(),
+            path: "gone".into(),
+        })
+        .unwrap_err();
+    assert_eq!(gone.code, ErrorCode::NotFound);
+}
+
 #[test]
 fn a_folder_lists_its_folders_first_without_the_git_folder() {
     let base = tempfile::tempdir().unwrap();
