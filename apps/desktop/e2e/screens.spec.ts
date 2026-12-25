@@ -848,7 +848,7 @@ for (const id of screens) {
       await page.locator('body').press('F1')
       await page
         .getByRole('combobox', { name: 'Command' })
-        .fill('Keyboard Shortcuts')
+        .fill('Keyboard shortcuts')
       await page.keyboard.press('Enter')
       const filter = page.getByRole('textbox', { name: 'Filter shortcuts' })
       await expect(filter).toBeFocused()

@@ -228,7 +228,7 @@ test('Help ends with About vvorkflow, whose dialog takes the focus, copies its f
   await page.keyboard.press('ArrowDown')
   const menu = page.getByRole('menu')
   await expect(menu.getByRole('menuitem')).toHaveText([
-    'Keyboard Shortcuts',
+    'Keyboard shortcuts',
     'Check for updates',
     'About vvorkflow',
   ])

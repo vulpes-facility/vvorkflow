@@ -3,6 +3,7 @@ import { formatShortcut, shortcutKeys, type Platform } from '@/shared/lib'
 import { matchCommands } from './commands'
 import { editShortcut, menusFor, type CommandEntry } from './menus'
 import { pointerGestures } from './pointer-gestures'
+import { nativeShortcuts } from './shortcuts'
 
 interface Row {
   name: string
@@ -51,6 +52,10 @@ export function shortcutGroups(
   function rows(items: MenuItem[]): Row[] {
     return items.flatMap((item): Row[] => {
       if (item.kind === 'submenu') return rows(item.items)
+      if (item.kind === 'system') {
+        const row = nativeShortcuts[item.item]
+        return row ? [row] : []
+      }
       if (item.kind === 'edit')
         return [
           { name: item.name, shortcut: editShortcut(item.action, platform) },

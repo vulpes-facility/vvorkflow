@@ -7,7 +7,7 @@ const story = (id: string) =>
   '&viewMode=story&globals=a11y.manual:!true'
 
 const shortcuts = (page: Page) =>
-  page.getByRole('dialog', { name: 'Keyboard Shortcuts' })
+  page.getByRole('dialog', { name: 'Keyboard shortcuts' })
 
 async function fromPalette(page: Page) {
   await page.keyboard.press('F1')
@@ -34,7 +34,7 @@ test('Help opens the reference, keeps focus inside and gives it back without mov
   await page.keyboard.press('ArrowDown')
   const item = page
     .getByRole('menu')
-    .getByRole('menuitem', { name: 'Keyboard Shortcuts' })
+    .getByRole('menuitem', { name: 'Keyboard shortcuts' })
   await expect(item).toBeFocused()
   await item.press('Enter')
   const dialog = shortcuts(page)
@@ -115,7 +115,10 @@ for (const { id, keys, spoken, modifier } of [
       expect(tree).toContain(spoken)
       expect(tree).not.toContain(keys[0])
       await filter.fill('pointer')
-      await expect(count).toHaveText('5 results')
+      await expect(count).toHaveText('6 results')
+      await filter.fill('unpinned')
+      await expect(list.getByRole('term')).toHaveText('Close an unpinned tab')
+      await expect(list.locator('[data-slot="kbd"]')).toHaveText('Middle-click')
       await expect(list.getByRole('heading')).toHaveText('Pointer gestures')
       expect(
         await list.evaluate((el) => el.scrollWidth <= el.clientWidth),
@@ -130,7 +133,7 @@ for (const { id, keys, spoken, modifier } of [
       await expect(list.getByRole('term')).toHaveText('Open a terminal link')
       await expect(list.locator('[data-slot="kbd"]')).toHaveText([
         modifier,
-        'click',
+        'Click',
       ])
       await filter.fill('no such keys')
       await expect(count).toHaveText('0 results')

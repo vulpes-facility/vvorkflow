@@ -56,7 +56,7 @@ describe('the menus of the window', () => {
   it('end Help with About vvorkflow after a separator on Windows and Linux, and keep the About panel of macOS', () => {
     const withHelp: CommandEntry[] = [
       ...entries,
-      { id: 'keyboard-shortcuts', name: 'Keyboard Shortcuts', run: () => {} },
+      { id: 'keyboard-shortcuts', name: 'Keyboard shortcuts', run: () => {} },
       { id: 'check-for-updates', name: 'Check for updates', run: () => {} },
       { id: 'about', name: 'About vvorkflow', run: () => {} },
     ]
@@ -69,7 +69,7 @@ describe('the menus of the window', () => {
           item.kind === 'command' ? item.name : item.kind,
         ),
       ).toEqual([
-        'Keyboard Shortcuts',
+        'Keyboard shortcuts',
         'Check for updates',
         'separator',
         'About vvorkflow',
@@ -82,7 +82,7 @@ describe('the menus of the window', () => {
         {
           kind: 'command',
           id: 'keyboard-shortcuts',
-          name: 'Keyboard Shortcuts',
+          name: 'Keyboard shortcuts',
           enabled: true,
         },
       ],
@@ -203,6 +203,7 @@ describe('the shortcut reference of the window', () => {
       'File',
       'Edit',
       'View',
+      'Window',
       'Other commands',
       'Pointer gestures',
     ])
@@ -219,9 +220,25 @@ describe('the shortcut reference of the window', () => {
       'Close window',
     ])
     expect(names('Other commands')).toEqual(['Another command'])
+    expect(names('Window')).toEqual(['Minimize'])
     expect(shortcutGroups('windows', commands, 'file set')[0]?.items).toEqual([
       { name: 'Settings', shortcut: 'mod+,', spoken: 'Control + Comma' },
     ])
+  })
+
+  it('includes only the native bindings of the macOS menus', () => {
+    for (const [keys, group, name] of [
+      ['⌘H', 'vvorkflow', 'Hide vvorkflow'],
+      ['⌥⌘H', 'vvorkflow', 'Hide others'],
+      ['⌘Q', 'vvorkflow', 'Quit vvorkflow'],
+      ['⌘M', 'Window', 'Minimize'],
+      ['⌃⌘F', 'View', 'Enter full screen'],
+    ] as const) {
+      const matches = shortcutGroups('macos', commands, keys)
+      expect(matches).toMatchObject([{ label: group, items: [{ name }] }])
+      for (const platform of ['windows', 'linux'] as const)
+        expect(shortcutGroups(platform, commands, name)).toEqual([])
+    }
   })
 
   it('uses the Edit bindings of the platform and keeps Control distinct from Command', () => {
