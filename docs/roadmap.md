@@ -22,9 +22,15 @@ Version 0.19 adds these changes to [version 0.18](https://github.com/vulpes-faci
 - Copies of remote files refuse more types of programs, such as installers, disk images, shortcuts, Office add-ins and Remote Desktop connections ([Copies of remote files](architecture/files.md#copies-of-remote-files)).\
   Access databases open with the mark of their origin, as office documents with macros do.
 - On Windows, `vv ide launch` through `cmd.exe` refuses a `"`, `%` or `!` in the program path or in a word in quotes, because `cmd.exe` does not keep these characters ([IDE actions of agents](architecture/workbench.md#ide-actions-of-agents), rule 6).
+- On Windows, **Start** in the Agents view starts Codex in a `cmd.exe` terminal with no outer quotes around its command ([Agents](architecture/workbench.md#agents)).\
+  A quoted path, such as one in `C:\Program Files (x86)`, and a quoted word with `&`, `|`, `<`, `>`, `^`, `(` or `)`, such as `--profile "R&D"` in an argument line of the owner, stay as they are and do not run in the shell of the terminal.\
+  A `"`, `%` or `!` in the program path or in a saved word still refuses the launch.
 - The Android app, the Pager history of the desktop, and the messages of the engine show each path of a PC on Windows in its plain form, without `\\?\` ([Engineering](conventions/engineering.md#normalize-paths-at-each-boundary), rules 4 and 6).
 - On Windows, one path rule of the engine gives the plain form of a path to the shell, to the apps of the menu of an entry and to the external terminal ([Engineering](conventions/engineering.md#normalize-paths-at-each-boundary), rule 4).\
   These actions refuse a path that has no plain form and tell this limit of Windows.
+- On Windows, the checks of shared workspaces match a drive or a share in its plain and its verbatim form by the same path rule, such as `\\server\share\secret` and `\\?\UNC\server\share\secret` ([Shared workspaces](architecture/peers.md#shared-workspaces), rule 1).\
+  The check of a folder reads the path only up to that folder, so the private folder of the engine stays private also under a shared parent.
+- One rule of the device names of Windows, such as `COM0` and `NUL.tar.gz`, covers the names of new projects on each system, the names of files on Windows, and the names of copies of remote files ([External apps and file managers](architecture/files.md#external-apps-and-file-managers)).
 - **Open in external terminal** opens only the projects root or a folder of an open worktree, after the local engine checks the folder ([External terminal](architecture/workbench.md#external-terminal)).
 - The [Linux user service](architecture/engine.md#linux-user-service) keeps `~/.local/bin/vvorkflow-server` on the installed release for archives and Debian packages.
 - The Linux user command also installs in a home folder on NFS or FUSE, where the file system cannot exchange two links in one step ([Linux user service](architecture/engine.md#linux-user-service)).
