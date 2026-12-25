@@ -66,10 +66,14 @@ import {
   FilePanel,
   SettingsPanel,
   TerminalPanel,
+  UntitledPanel,
   WelcomePanel,
 } from './editor-area/panels'
+import { useUntitledSaves } from './editor-area/use-untitled-saves'
+import { folderOfRow, type SaveFolder } from '../model/untitled'
 import {
   closeWorkspaceTabs,
+  openUntitled,
   openBrowser,
   openFile,
   openForAgent,
@@ -164,7 +168,11 @@ import {
   type ExplorerRepository,
 } from '../model/explorer'
 import type { TerminalFileHost } from '../model/terminal-files'
-import { endTerminals, worktreeOf } from '../model/terminal-owner'
+import {
+  endTerminals,
+  terminalWorktree,
+  worktreeOf,
+} from '../model/terminal-owner'
 import { agentActionMessage } from '../model/ide-actions'
 import { ChangesContext, useReadAfterChanges } from '../model/changes'
 import { useWorkbenchCommands } from '../model/use-workbench-commands'
@@ -207,6 +215,7 @@ const panelComponents: Record<
   diff: FilePanel,
   review: FilePanel,
   preview: FilePanel,
+  untitled: UntitledPanel,
 }
 
 /**
@@ -351,6 +360,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   ])
   const [settingsAsked, setSettingsAsked] = useState<SettingsRequest>()
   const [browserAsked, setBrowserAsked] = useState(0)
+  const [untitledAsked, setUntitledAsked] = useState(0)
   const [terminalAsked, setTerminalAsked] = useState<{
     session: TerminalSession
   }>()
@@ -565,6 +575,9 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     worktree?: string
     session?: string
   }>()
+  // The folder of the Explorer row that the user selected last, which a
+  // save of an untitled tab suggests.
+  const [explorerFolder, setExplorerFolder] = useState<SaveFolder>()
   // A memo keeps the worktree a value that nothing changes later, so that the
   // actions of the page that read it keep their identity.
   const viewed = useMemo(
@@ -758,7 +771,9 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     [props.workspace?.key],
   )
   const instruction = active?.kind === 'file' && !file && !looseTab
-  const textFile = (code?.kind === 'file' || instruction) && activePanel
+  const textFile =
+    (code?.kind === 'file' || instruction || active?.kind === 'untitled') &&
+    activePanel
   // An editor command acts on the main editor of the active tab, as its key
   // in that editor does: in a diff, on the editable side.
   const inEditor = (run: (view: EditorView) => unknown) => () => {
@@ -834,6 +849,27 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   const [reopenAsked, setReopenAsked] = useState(0)
   const explorer = props.explorer
   const hasTree = Boolean(explorer) && (repositories?.length ?? 0) > 0
+  // Untitled tabs (docs/architecture/workbench.md, "Untitled files"): a save
+  // suggests the folder of the Explorer row that the user selected, or else
+  // the root of the worktree where a new terminal starts.
+  const saveRoot = terminalWorktree(repositories ?? [], viewed)
+  const untitled = useUntitledSaves({
+    editor,
+    guard,
+    journal: props.workspace ? journal : undefined,
+    files: props.files,
+    loose: looseFiles,
+    locate: explorer?.locateEntry,
+    worktrees,
+    chooseSavePath: local ? props.chooseSavePath : undefined,
+    folder:
+      explorerFolder && worktrees.includes(explorerFolder.worktree)
+        ? explorerFolder
+        : saveRoot === undefined
+          ? undefined
+          : { worktree: saveRoot, path: '' },
+    failed: (error) => reportError('Files', error),
+  })
   const searchText = hasTree ? explorer?.searchText : undefined
   // A command shows Search with the selection of the editor as the query
   // (docs/architecture/tools.md, "Search"), unless the focus is in Search.
@@ -919,6 +955,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         : undefined,
     ),
     ...command('new-project', onNewProject),
+    ...command('new-text-file', () => setUntitledAsked((count) => count + 1)),
     ...command(
       'open-folder',
       remoteGroup
@@ -1201,6 +1238,9 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   useEffect(() => {
     if (browserAsked > 0 && editor.current) openBrowser(editor.current)
   }, [browserAsked])
+  useEffect(() => {
+    if (untitledAsked > 0 && editor.current) openUntitled(editor.current)
+  }, [untitledAsked])
   useEffect(() => {
     if (!terminalAsked || !editor.current) return
     openTerminals(editor.current, [terminalAsked.session], { shown: true })
@@ -1725,11 +1765,14 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                 onOpenInTerminal={openExternalTerminal}
                 reveal={revealed}
                 onRevealed={() => setRevealed(undefined)}
-                onSelect={(id) =>
-                  setChosen({
-                    worktree: worktreeOfNode(id, repositories ?? []),
-                  })
-                }
+                onSelect={(id, kind) => {
+                  const worktree = worktreeOfNode(id, repositories ?? [])
+                  setChosen({ worktree })
+                  if (worktree)
+                    setExplorerFolder(
+                      folderOfRow(worktree, entryOfNodeId(id)?.path, kind),
+                    )
+                }}
                 onOpenFile={(id, preview) => {
                   const entry = entryOfNodeId(id)
                   if (props.files && entry)
@@ -2102,6 +2145,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         terminalScreenReader: settings.data?.terminalScreenReader ?? false,
         terminalFiles,
         onTerminalZoom,
+        onSaveUntitled: untitled.save,
       }}
     >
       <JournalContext.Provider value={workspace ? journal : undefined}>
@@ -2244,6 +2288,10 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                                   <EditorArea
                                     components={panelComponents}
                                     onReady={onEditorReady}
+                                    onNewTab={(group) => {
+                                      if (editor.current)
+                                        openUntitled(editor.current, group)
+                                    }}
                                   />
                                 </PageActions.Provider>
                               </div>
@@ -2310,6 +2358,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                         }
                       />
                     )}
+                    {untitled.dialog}
                     {onCreateProject && (
                       <NameDialog
                         open={newProjectOpen}

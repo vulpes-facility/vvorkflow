@@ -62,9 +62,12 @@ describe('a closed tab', () => {
     })
   })
 
-  it('does not come back for a terminal, the Welcome tab or Settings', () => {
+  it('does not come back for a terminal, an untitled tab, the Welcome tab or Settings', () => {
     expect(
       closedTab({ kind: 'terminal', sessionId: 's' }, undefined, 0, 0),
+    ).toBeUndefined()
+    expect(
+      closedTab({ kind: 'untitled', name: 'Untitled-1' }, undefined, 0, 0),
     ).toBeUndefined()
     expect(closedTab({ kind: 'welcome' }, undefined, 0, 0)).toBeUndefined()
     expect(closedTab({ kind: 'settings' }, undefined, 0, 0)).toBeUndefined()

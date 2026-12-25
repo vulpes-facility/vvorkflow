@@ -72,6 +72,9 @@ export interface EditorTabParams {
     | 'preview'
     | 'settings'
     | 'browser'
+    | 'untitled'
+  /** The name of an untitled tab, as `Untitled-1`. */
+  name?: string
   /** The id of a browser panel, which names its page. */
   browserId?: string
   /** The address of the page of a browser panel. */
@@ -363,6 +366,13 @@ export function EditorTab({
           >
             {params.kind === 'welcome' && (
               <LogoMark className="size-icon-sm shrink-0 text-foreground" />
+            )}
+            {params.kind === 'untitled' && (
+              <FileTypeIcon
+                name={`${params.name ?? ''}.txt`}
+                strokeWidth={1.75}
+                className="size-icon-sm"
+              />
             )}
             {params.kind === 'file' && (
               <FileTypeIcon

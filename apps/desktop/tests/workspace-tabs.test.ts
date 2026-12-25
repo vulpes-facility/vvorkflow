@@ -211,6 +211,70 @@ describe('the tabs of a workspace', () => {
     })
   })
 
+  it('keeps an untitled tab with its draft apart from the other tabs, and no other name', () => {
+    const editor = {
+      anchor: 5,
+      head: 5,
+      top: 0,
+      left: 0,
+      draft: { text: 'notes', expected: 'untitled' },
+    }
+    const untitled = {
+      params: { kind: 'untitled', name: 'Untitled-2', editor, pinned: true },
+    }
+    const other = { params: { kind: 'untitled', name: 'Untitled-1' } }
+    const state = captureTabs([
+      { panels: [untitled, readme, other, shell], activePanel: untitled },
+      { panels: [other], activePanel: other },
+      { panels: [readme, other], activePanel: readme },
+    ])
+    // An app of an earlier version skips the field `untitled`, and keeps the
+    // other tabs with their drafts.
+    expect(state.groups).toEqual([
+      {
+        tabs: [readme.params, shell.params],
+        untitled: [
+          { index: 0, name: 'Untitled-2', editor, pinned: true, active: true },
+          { index: 2, name: 'Untitled-1' },
+        ],
+      },
+      { tabs: [], untitled: [{ index: 0, name: 'Untitled-1', active: true }] },
+      {
+        tabs: [readme.params],
+        untitled: [{ index: 1, name: 'Untitled-1' }],
+        active: 0,
+      },
+    ])
+    const kept = parseTabs(JSON.parse(JSON.stringify(state)))
+    expect(kept?.groups).toEqual([
+      {
+        tabs: [
+          { kind: 'untitled', name: 'Untitled-2', editor, pinned: true },
+          readme.params,
+          { kind: 'untitled', name: 'Untitled-1' },
+          shell.params,
+        ],
+        active: 0,
+      },
+      { tabs: [{ kind: 'untitled', name: 'Untitled-1' }], active: 0 },
+      {
+        tabs: [readme.params, { kind: 'untitled', name: 'Untitled-1' }],
+        active: 0,
+      },
+    ])
+    // A parsed state, with the untitled tabs among the others, parses again.
+    expect(parseTabs(kept)).toEqual(kept)
+    expect(terminalsOf(state)).toEqual(['5f0c2a9e41b7d386'])
+
+    const named = { params: { kind: 'untitled', name: '../a.txt' } }
+    expect(captureTabs([{ panels: [named] }])).toEqual({ groups: [] })
+    expect(
+      parseTabs({
+        groups: [{ tabs: [], untitled: [{ index: 0, name: 'a' }] }],
+      }),
+    ).toBeUndefined()
+  })
+
   it('names the terminal sessions of a state', () => {
     const state = captureTabs([
       { panels: [readme, shell], activePanel: readme },

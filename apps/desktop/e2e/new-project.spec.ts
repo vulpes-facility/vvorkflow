@@ -5,13 +5,13 @@ import { tabToControl } from './keyboard.js'
 const story = (id: string) =>
   `/iframe.html?id=screens-workbench--${id}&viewMode=story&globals=a11y.manual:!true`
 
-test('the shortcut opens the dialog, Enter makes the project, and the focus comes back', async ({
+test('the action opens the dialog, Enter makes the project, and the focus comes back', async ({
   page,
 }) => {
   await page.goto(story('macos-dark'))
   const action = page.getByRole('button', { name: 'New project…' })
   await action.focus()
-  await page.keyboard.press('Meta+N')
+  await page.keyboard.press('Enter')
   const dialog = page.getByRole('dialog', { name: 'New project' })
   const name = dialog.getByRole('textbox', { name: 'Name' })
   await expect(name).toBeFocused()

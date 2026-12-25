@@ -15,4 +15,8 @@ export const pointerGestures = {
     name: 'Keep a preview tab open',
     shortcut: 'Double-click the tab',
   },
+  newTextFile: {
+    name: 'Open a new text file in a group',
+    shortcut: 'Double-click the empty tab strip',
+  },
 }

@@ -115,7 +115,7 @@ for (const { id, keys, spoken, modifier } of [
       expect(tree).toContain(spoken)
       expect(tree).not.toContain(keys[0])
       await filter.fill('pointer')
-      await expect(count).toHaveText('6 results')
+      await expect(count).toHaveText('7 results')
       await filter.fill('unpinned')
       await expect(list.getByRole('term')).toHaveText('Close an unpinned tab')
       await expect(list.locator('[data-slot="kbd"]')).toHaveText('Middle-click')

@@ -207,6 +207,33 @@ impl LooseFiles {
         Some(file)
     }
 
+    /// Keeps a new file that the engine made for a tab
+    /// (`file.createLoose`) with a new token, as [`LooseFiles::open`] keeps
+    /// one: it has no time, and a new opened token past [`OPEN_LIMIT`] ends
+    /// the oldest opened one. None after the end of the connection.
+    pub(crate) fn keep_created(
+        &self,
+        file: LooseFile,
+        worktrees: Vec<String>,
+        now: Instant,
+    ) -> Option<String> {
+        let mut state = self.state(now);
+        if state.closed {
+            return None;
+        }
+        let token = uuid::Uuid::new_v4().simple().to_string();
+        make_room(&mut state.kept, true, OPEN_LIMIT);
+        state.kept.push_back(Kept {
+            token: token.clone(),
+            at: now,
+            file,
+            admission: None,
+            worktrees,
+            opened: true,
+        });
+        Some(token)
+    }
+
     /// The loose file of a token that a tab keeps ([`LooseFiles::open`]),
     /// while it holds, as [`LooseFiles::file`] gives it; none for each other
     /// token.

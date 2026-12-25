@@ -12,7 +12,13 @@ const entries: CommandEntry[] = [
     shortcut: 'mod+shift+n',
     run: () => {},
   },
-  { id: 'new-project', name: 'New project…', shortcut: 'mod+n', run: () => {} },
+  {
+    id: 'new-text-file',
+    name: 'New text file',
+    shortcut: 'mod+n',
+    run: () => {},
+  },
+  { id: 'new-project', name: 'New project…', run: () => {} },
   { id: 'save', name: 'Save', shortcut: 'mod+s' },
   { id: 'close-window', name: 'Close window', run: () => {} },
   { id: 'exit', name: 'Exit', run: () => {} },
@@ -40,12 +46,14 @@ describe('the menus of the window', () => {
     expect(labels('windows')).toEqual(['File', 'Edit', 'View', 'Help'])
     expect(commandIds('macos', 'File')).toEqual([
       'new-window',
+      'new-text-file',
       'new-project',
       'save',
       'close-window',
     ])
     expect(commandIds('windows', 'File')).toEqual([
       'new-window',
+      'new-text-file',
       'new-project',
       'save',
       'settings',
@@ -211,9 +219,10 @@ describe('the shortcut reference of the window', () => {
       groups
         .find((group) => group.label === label)
         ?.items.map(({ name }) => name)
+    // New project has no key, so the reference does not list it.
     expect(names('File')).toEqual([
       'New window',
-      'New project…',
+      'New text file',
       'Quick Open',
       'Switch workspace',
       'Save',

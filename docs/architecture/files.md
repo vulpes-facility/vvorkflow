@@ -251,15 +251,16 @@ The web UI has no direct permission to start an external app.
 
 ### Files outside the worktrees
 
-A window of the local engine opens a file outside the open worktrees in a tab, from a link of a terminal ([Links](terminals.md#links), rules 11 and 16).\
-The tab reaches that one file by the token of `entry.locate`, and never its folder, its other files, git, a search or a watch.
+A window of the local engine opens a file outside the open worktrees in a tab, from a link of a terminal ([Links](terminals.md#links), rules 11 and 16), and from the save of an [untitled tab](workbench.md#untitled-files).\
+The tab reaches that one file by the token of `entry.locate` or `file.createLoose`, and never its folder, its other files, git, a search or a watch.
 
-| Method             | Params                    | Result            |
-| ------------------ | ------------------------- | ----------------- |
-| `entry.openLoose`  | `{token}`                 | `{}`              |
-| `entry.closeLoose` | `{token}`                 | `{}`              |
-| `file.readLoose`   | `{token}`                 | `{text, version}` |
-| `file.writeLoose`  | `{token, text, expected}` | `{version}`       |
+| Method             | Params                    | Result                   |
+| ------------------ | ------------------------- | ------------------------ |
+| `entry.openLoose`  | `{token}`                 | `{}`                     |
+| `entry.closeLoose` | `{token}`                 | `{}`                     |
+| `file.readLoose`   | `{token}`                 | `{text, version}`        |
+| `file.writeLoose`  | `{token, text, expected}` | `{version}`              |
+| `file.createLoose` | `{path, text, worktrees}` | `{token, name, version}` |
 
 1. A click on the link, or **Open in tab** in its menu, MUST first show one question with the full path of the file as plain text, and **Open** and **Cancel**.\
    The web UI gets the path with `entry.resolveLoose`, and the question shows its plain form.\
@@ -268,7 +269,7 @@ The tab reaches that one file by the token of `entry.locate`, and never its fold
    A file that a tab of the window shows already shows in that tab, with no question.
 2. **Open** sends `entry.openLoose`, and then opens the file in a tab by its type: the editor for a text file, with **Toggle Markdown preview** for a Markdown file, and the media viewer for an image, a video or a sound.\
    A PDF and an Office document do not open in a tab: the click tells in the status bar that the file is not in an open folder, and the menu of the link opens it in another app.
-3. The engine answers these four methods only for a client on its computer, on the connection that got the token, and refuses each of them for a remote client (`permissionDenied`).\
+3. The engine answers these methods only for a client on its computer, on the connection that got the token, and refuses each of them for a remote client (`permissionDenied`).\
    `file.readLoose` and `file.writeLoose` take only a token that `entry.openLoose` opened, and answer `notFound` for each other token.\
    They have the limits and the errors of `file.read` and `file.write` ([Text](#text)): a write needs `expected`, writes into the file that is there, and refuses a file with more than one name.\
    The engine opens the file through its folder, and refuses a file that is not the file of its check (`conflict`).
@@ -286,12 +287,18 @@ The tab reaches that one file by the token of `entry.locate`, and never its fold
    So a switch of the workspace and a close of the window MUST ask about its unsaved edits, also when the backup keeps the other edits.\
    The tab closes with its workspace.
 8. Of the path items of a tab menu, the tab has only **Copy path**, as a user instruction has ([Tabs](workbench.md#tabs), rule 16).
+9. `file.createLoose` makes a new file with the text at an absolute path that the user chose in the save dialog of the system for an [untitled tab](workbench.md#untitled-files), and keeps its token as `entry.openLoose` keeps one (rule 4).\
+   The engine MUST make the file only when no entry is at the path (`conflict`), also no link with no target.\
+   It refuses a relative path, a name that the engine does not take ([Paths](#paths)), a `.git` name, a folder that does not exist (`notFound`), the private folder of the projects root, and a folder that is not on a drive of this computer, such as a share or a network drive, by the rules of a shared project (`permissionDenied`).\
+   It refuses a path in an open worktree of `worktrees` (`invalidArgument`), because the client makes such a file with `file.write` and no `expected` version.\
+   A file that is there takes `entry.locate`, `entry.openLoose` and `file.writeLoose`, after the question of the save dialog.\
+   The user chose the path in a dialog of the system, so no question of the app asks before the save, and the tab opens the file with no question.
 
 Known limit: a program that puts a new file in the place of the file, as an editor that saves to a temporary file and renames it does, ends the token.
 
 `OutsideFileDialog` in `apps/desktop/src/pages/workbench/ui/file/outside-file-dialog.tsx` asks, `looseFile` in `apps/desktop/src/pages/workbench/model/files.ts` reads and writes through the token, and `apps/desktop/src/pages/workbench/ui/workbench-page.tsx` opens and closes the tabs.\
-`LooseFiles` in `crates/vvorkflow-server/src/loose.rs` keeps the tokens, and `Engine::read_loose` and `Engine::write_loose` in `crates/vvorkflow-engine/src/locate.rs` read and write the file.\
-`apps/desktop/e2e/terminal-links.spec.ts` checks the question, the tab, its save and its close.
+`LooseFiles` in `crates/vvorkflow-server/src/loose.rs` keeps the tokens, and `Engine::read_loose`, `Engine::write_loose` and `Engine::create_loose` in `crates/vvorkflow-engine/src/locate.rs` read, write and make the file.\
+`apps/desktop/e2e/terminal-links.spec.ts` checks the question, the tab, its save and its close, and `crates/vvorkflow-engine/tests/locate.rs` and `crates/vvorkflow-server/tests/server.rs` check the rules of a new file.
 
 ### Copies of remote files
 

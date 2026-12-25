@@ -22,6 +22,7 @@ import { Review } from '../source-control/review'
 import { useRefreshPager } from '../settings/use-plugin-notices'
 import { SettingsView } from '../settings/settings-view'
 import { TerminalView } from '../terminal/terminal-view'
+import { UntitledView } from '../file/untitled-view'
 import { Welcome } from '../welcome/welcome'
 import type { EditorTabParams } from './editor-tab'
 import { focusContent } from './focus-tab'
@@ -274,6 +275,33 @@ function FileContent({
       </div>
       {preview}
     </>
+  )
+}
+
+/** An untitled tab, with the word wrap of the tab. */
+export function UntitledPanel({
+  api,
+  params,
+}: IDockviewPanelProps<EditorTabParams>) {
+  const props = useContext(PageProps)
+  const guard = useContext(CloseGuardContext)
+  if (!props) throw new Error('UntitledPanel renders only inside WorkbenchPage')
+  const { onSaveUntitled } = props
+  if (!params.name) return null
+  return (
+    <TabWordWrap value={params.wordWrap}>
+      <UntitledView
+        name={params.name}
+        initial={params.editor}
+        platform={props.platform}
+        panel={api}
+        guard={guard}
+        onSave={
+          onSaveUntitled &&
+          ((text, closing) => onSaveUntitled(api.id, text, closing))
+        }
+      />
+    </TabWordWrap>
   )
 }
 

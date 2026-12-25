@@ -48,6 +48,7 @@ impl Permissions {
             | GitUpdate(_)
             | WriteFile(_)
             | WriteLoose(_)
+            | CreateLoose(_)
             | CreateDirectory(_)
             | RenameEntry(_)
             | CopyEntry(_)
@@ -135,6 +136,13 @@ mod tests {
             token: "t".into(),
             text: String::new(),
             expected: String::new(),
+        });
+        assert!(write.allows(&request));
+        assert!(!read.allows(&request));
+        let request = Request::CreateLoose(vvorkflow_protocol::CreateLoose {
+            path: "/a".into(),
+            text: String::new(),
+            worktrees: Vec::new(),
         });
         assert!(write.allows(&request));
         assert!(!read.allows(&request));

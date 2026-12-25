@@ -347,6 +347,19 @@ export const protocol = z.object({
         ),
     })
     .describe('Makes a folder in a worktree.'),
+  create_loose: z
+    .object({
+      path: z.string().describe('The absolute path of the new file.'),
+      text: z.string(),
+      worktrees: z
+        .array(z.string())
+        .describe(
+          'The worktrees that the client knows, as `folder.open` answered them:\na path in an open one of these is refused, because the client writes\nit with `file.write`.',
+        ),
+    })
+    .describe(
+      'Makes a new file with the text at an absolute path outside the worktrees\nthat the client knows, which the user chose in a save dialog of the\nsystem. Only a client on the computer of the engine makes one, never\nover a file that is there, and only on a drive of that computer.',
+    ),
   create_project: z
     .object({
       name: z
@@ -1210,6 +1223,11 @@ export const protocol = z.object({
     })
     .describe(
       'Where a path of [`LocateEntry`] is. The answer never holds the absolute\npath that the engine found, so it never tells the home folder or a folder\nout of the reach of the client.',
+    ),
+  loose_created: z
+    .object({ name: z.string(), token: z.string(), version: z.string() })
+    .describe(
+      'The new file of [`CreateLoose`]: the token that a tab keeps, as\n`entry.openLoose` keeps one, the name of the file, and its version.',
     ),
   loose_ref: z
     .object({ token: z.string() })
@@ -2773,6 +2791,26 @@ export const protocol = z.object({
           })
           .describe(
             'Writes the loose file of a token that [`Request::OpenLoose`] keeps.\nAnswers its new [`FileVersion`]. Since protocol 20.',
+          ),
+        z
+          .object({
+            method: z.literal('file.createLoose'),
+            params: z
+              .object({
+                path: z.string().describe('The absolute path of the new file.'),
+                text: z.string(),
+                worktrees: z
+                  .array(z.string())
+                  .describe(
+                    'The worktrees that the client knows, as `folder.open` answered them:\na path in an open one of these is refused, because the client writes\nit with `file.write`.',
+                  ),
+              })
+              .describe(
+                'Makes a new file with the text at an absolute path outside the worktrees\nthat the client knows, which the user chose in a save dialog of the\nsystem. Only a client on the computer of the engine makes one, never\nover a file that is there, and only on a drive of that computer.',
+              ),
+          })
+          .describe(
+            'Makes a new file outside the worktrees for a tab of a local desktop,\nand keeps it as [`Request::OpenLoose`] keeps a token. Answers a\n[`LooseCreated`]. Since protocol 20.',
           ),
         z
           .object({

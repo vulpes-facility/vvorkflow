@@ -1195,7 +1195,8 @@ async fn read<S>(
                 if let Request::OpenLoose(_)
                 | Request::CloseLoose(_)
                 | Request::ReadLoose(_)
-                | Request::WriteLoose(_) = &request
+                | Request::WriteLoose(_)
+                | Request::CreateLoose(_) = &request
                 {
                     // A tab of a file outside the worktrees is only of the
                     // local app.
@@ -1690,6 +1691,24 @@ fn loose_tab(
                 .ok_or_else(tab_gone)?;
             let version = engine.write_loose(&file, &write.text, &write.expected)?;
             Ok(Response::Version(version))
+        }
+        Request::CreateLoose(create) => {
+            let (file, version) =
+                engine.create_loose(&create.path, &create.text, &create.worktrees)?;
+            let name = file.name.clone();
+            let token = loose
+                .keep_created(file, create.worktrees, now)
+                .ok_or_else(|| {
+                    refusal(
+                        ErrorCode::FailedPrecondition,
+                        "The connection ended.".to_owned(),
+                    )
+                })?;
+            Ok(Response::LooseCreated(vvorkflow_protocol::LooseCreated {
+                token,
+                name,
+                version: version.version,
+            }))
         }
         _ => Err(refusal(
             ErrorCode::InvalidArgument,
