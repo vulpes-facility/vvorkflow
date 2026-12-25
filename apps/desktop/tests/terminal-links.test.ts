@@ -1,6 +1,7 @@
 import { Terminal } from '@xterm/headless'
 import { describe, expect, it, vi } from 'vitest'
 import {
+  blockHyperlink,
   fileUrlTarget,
   findFileLinks,
   findWebLinks,
@@ -115,6 +116,15 @@ describe('file links in terminal output', () => {
   it('finds a file after a web address on the same line', () => {
     expect(found('https://example.com/docs and src/app.ts:3')).toEqual([
       ['src/app.ts:3', { path: 'src/app.ts', line: 3 }],
+    ])
+  })
+
+  it('skips the queries of accepted and refused addresses between two files', () => {
+    expect(
+      found('src/a.ts https://site/?q=/etc/hosts http:foo?q=src/b.ts src/c.ts'),
+    ).toEqual([
+      ['src/a.ts', { path: 'src/a.ts' }],
+      ['src/c.ts', { path: 'src/c.ts' }],
     ])
   })
 })
@@ -245,8 +255,19 @@ describe('web links in terminal output', () => {
     'https://',
     'https://:80/',
     'https://.',
+    'https://user:pass@example.org/private',
+    'http://user@example.org',
+    'https://:secret@example.org',
+    'https://user%40work:abc@example.org',
+    'http:foo',
+    'https:/example.com',
   ])('finds no web address in %j', (text) => {
     expect(web(text)).toEqual([])
+  })
+
+  it('keeps the query of a refused web address out of the file links', () => {
+    const line = 'https://user@host/?file=src/a.rs:2 http:foo?q=src/b.rs:3'
+    expect(found(line)).toEqual([])
   })
 
   it('takes linear time on a long line of brackets', () => {
@@ -323,7 +344,7 @@ describe('the text of a line of the terminal', () => {
 
 describe('taps on the terminal output', () => {
   // Ten pixels per cell, a word at x=5 and a link at x=65.
-  async function surface(scrollback = 1000) {
+  async function surface(scrollback = 1000, address = 'https://example.org') {
     const terminal = new Terminal({
       cols: 30,
       rows: 2,
@@ -332,7 +353,7 @@ describe('taps on the terminal output', () => {
     })
     const write = (data: string) =>
       new Promise<void>((resolve) => terminal.write(data, resolve))
-    await write('older\r\nword https://example.org\r\n')
+    await write(`older\r\nword ${address}\r\n`)
     const host = new EventTarget() as HTMLElement
     // Dispatch document capture and element listeners on the same target.
     Object.assign(host, { ownerDocument: host })
@@ -391,6 +412,18 @@ describe('taps on the terminal output', () => {
       },
     }
   }
+
+  it.each(['https://a:b@example.org', 'http:foo', 'https:/example.com'])(
+    'treats a tap on %s as ordinary text without opening a sheet',
+    async (address) => {
+      const { touch, open, focus, dispose } = await surface(1000, address)
+      touch('pointerdown', 65)
+      touch('pointerup', 65)
+      expect(open).not.toHaveBeenCalled()
+      expect(focus).toHaveBeenCalledOnce()
+      dispose()
+    },
+  )
 
   it('focuses on a still tap and opens a tapped address without another focus', async () => {
     const { touch, open, focus, removeAttribute, dispose } = await surface()
@@ -473,6 +506,27 @@ describe('taps on the terminal output', () => {
       dispose()
     },
   )
+})
+
+describe('hyperlinks in terminal output (OSC 8)', () => {
+  it.each([
+    ';http:foo',
+    ';https:/example.com',
+    ';https://user:secret@example.com',
+    'id=1;https://user@example.com/a;b',
+    ';javascript:alert(1)',
+  ])('blocks the target before xterm.js highlights %s', (data) => {
+    expect(blockHyperlink(data)).toBe(true)
+  })
+
+  it.each([
+    ';',
+    'id=1;HTTPS://example.com/a;b',
+    ';http://example.com',
+    ';file:///home/me/file.txt',
+  ])('leaves %s to xterm.js', (data) => {
+    expect(blockHyperlink(data)).toBe(false)
+  })
 })
 
 describe('file URLs of hyperlinks (OSC 8)', () => {

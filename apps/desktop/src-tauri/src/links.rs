@@ -1,4 +1,4 @@
-//! The links of the Markdown preview, which open outside the app
+//! The links of the Markdown preview and the terminal that open outside the app
 //! (`docs/conventions/design.md`, "Previews", rules 2 and 4).
 //!
 //! The preview shows documents that anyone can write, so the app core checks
@@ -14,6 +14,15 @@ use tauri::Url;
 pub fn checked(link: &str) -> Result<Url, String> {
     let url = Url::parse(link).map_err(|error| format!("The link is not a URL: {error}."))?;
     match url.scheme() {
+        // The URL parser can supply missing slashes. Check the original
+        // address before either platform opens the canonical URL.
+        "http" | "https"
+            if !link
+                .split_once(':')
+                .is_some_and(|(_, rest)| rest.starts_with("//")) =>
+        {
+            Err("Only absolute HTTP and HTTPS links can open.".to_owned())
+        }
         "http" | "https" if url.host().is_none() => Err("The link has no host.".to_owned()),
         "http" | "https" if !url.username().is_empty() || url.password().is_some() => {
             Err("The link has a user name or a password.".to_owned())
@@ -27,11 +36,7 @@ pub fn checked(link: &str) -> Result<Url, String> {
 #[cfg(any(target_os = "android", test))]
 pub fn checked_web(link: &str) -> Result<Url, String> {
     let url = checked(link)?;
-    if !matches!(url.scheme(), "http" | "https")
-        || !link
-            .split_once(':')
-            .is_some_and(|(_, rest)| rest.starts_with("//"))
-    {
+    if !matches!(url.scheme(), "http" | "https") {
         return Err("Only absolute HTTP and HTTPS links can open.".into());
     }
     Ok(url)
@@ -65,6 +70,8 @@ mod tests {
             "//example.com",
             "https:",
             "http:example.com",
+            "http:foo",
+            "https:/example.com",
             "https://",
         ] {
             assert!(checked_web(input).is_err(), "{input}");
@@ -92,6 +99,8 @@ mod tests {
             "smb://host/share",
             "//example.com/x",
             "notes.md",
+            "http:foo",
+            "https:/example.com",
             "https://user:secret@example.com/",
             "https://user@example.com/",
             "https://",

@@ -1,4 +1,5 @@
 import type { ILink, IMarker, Terminal } from '@xterm/xterm'
+import { webUrl } from '../lib/web-address'
 import { focusForTyping } from './terminal-input'
 
 /**
@@ -38,7 +39,7 @@ export interface WebLink extends TextSpan {
 // A web address starts with its scheme after a character that cannot be part
 // of a scheme, so `myhttp://` is not one, and runs to a space, an angle
 // bracket, a double quote, a backtick, or a control character.
-const webAddress = /(?<![A-Za-z0-9+.-])https?:\/\/[^\s<>"`\p{Cc}]+/giu
+const webAddress = /(?<![A-Za-z0-9+.-])https?:[^\s<>"`\p{Cc}]+/giu
 // The opening bracket of each closing bracket.
 const opening: Record<string, string> = { ')': '(', ']': '[', '}': '{' }
 
@@ -71,14 +72,15 @@ function webAddressEnd(text: string): number {
   return end
 }
 
-/** The URL of a web address, or nothing for an address without a host. */
-function webUrl(text: string): string | undefined {
-  try {
-    const url = new URL(text)
-    return /^https?:$/.test(url.protocol) && url.hostname ? url.href : undefined
-  } catch {
-    return undefined
+/** Keep even a refused address out of the file links, including its query. */
+function webSpans(text: string): TextSpan[] {
+  const spans: TextSpan[] = []
+  for (const match of text.matchAll(webAddress)) {
+    const start = match.index
+    const link = match[0].slice(0, webAddressEnd(match[0]))
+    spans.push({ text: link, start, end: start + link.length })
   }
+  return spans
 }
 
 /**
@@ -88,11 +90,9 @@ function webUrl(text: string): string | undefined {
  */
 export function findWebLinks(text: string): WebLink[] {
   const links: WebLink[] = []
-  for (const match of text.matchAll(webAddress)) {
-    const start = match.index ?? 0
-    const link = match[0].slice(0, webAddressEnd(match[0]))
-    const url = webUrl(link)
-    if (url) links.push({ text: link, start, end: start + link.length, url })
+  for (const span of webSpans(text)) {
+    const url = webUrl(span.text)
+    if (url) links.push({ ...span, url })
   }
   return links
 }
@@ -129,11 +129,14 @@ const reference = new RegExp(
  * a web address, such as a path in its query, is not a reference.
  */
 export function findFileLinks(text: string): FileLink[] {
-  const web = findWebLinks(text)
+  const web = webSpans(text)
+  let next = 0
   const links: FileLink[] = []
   for (const match of text.matchAll(reference)) {
     const groups = match.groups ?? {}
-    const start = match.index ?? 0
+    const start = match.index
+    // Both lists are in order. Skip each web span at most once.
+    while (next < web.length && web[next].end <= start) next++
     let link = match[0]
     let target: FileTarget | undefined
     if (groups.url) {
@@ -157,7 +160,7 @@ export function findFileLinks(text: string): FileLink[] {
         }
     }
     const end = start + link.length
-    if (target && !web.some((span) => start < span.end && span.start < end))
+    if (target && (next === web.length || end <= web[next].start))
       links.push({ text: link, start, end, target })
   }
   return links
@@ -202,6 +205,18 @@ export function fileUrlTarget(uri: string): FileTarget | undefined {
     ...(place && { line: Number(place[1]) }),
     ...(place?.[2] && { column: Number(place[2]) }),
   }
+}
+
+/**
+ * Consume a refused OSC 8 target before xterm.js gives its label a pointer
+ * and an underline. Only the first semicolon separates parameters from the
+ * URI. An empty URI ends a hyperlink and MUST reach xterm.js.
+ */
+export function blockHyperlink(data: string): boolean {
+  const separator = data.indexOf(';')
+  if (separator === -1) return false
+  const uri = data.slice(separator + 1)
+  return uri !== '' && !webUrl(uri) && !fileUrlTarget(uri)
 }
 
 /**
