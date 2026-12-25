@@ -236,8 +236,8 @@ test('Help ends with About vvorkflow, whose dialog takes the focus, copies its f
 
   const dialog = page.getByRole('dialog', { name: 'About vvorkflow' })
   await expect(dialog.getByRole('button', { name: 'OK' })).toBeFocused()
-  await expect(dialog).toContainText('0.17.0-dev.12+a1b2c3d')
-  await expect(dialog).toContainText('0.17.0-dev.10+123abcd, protocol 15')
+  await expect(dialog).toContainText('0.19.0-dev.12+a1b2c3d')
+  await expect(dialog).toContainText('0.19.0-dev.10+123abcd, protocol 19')
   await expect(dialog).toContainText('Windows 10.0.26100, x86_64')
   await expect(dialog).toContainText('WebView2 143.0.3650.80')
   await expect(dialog).toContainText('GNU Affero General Public License v3.0')
@@ -256,7 +256,7 @@ test('Help ends with About vvorkflow, whose dialog takes the focus, copies its f
     // The clipboard of Windows ends each line with CR LF.
     const copied = await page.evaluate(() => navigator.clipboard.readText())
     expect(copied.replaceAll('\r\n', '\n')).toContain(
-      'vvorkflow 0.17.0-dev.12+a1b2c3d\nEngine: 0.17.0-dev.10+123abcd, protocol 15',
+      'vvorkflow 0.19.0-dev.12+a1b2c3d\nEngine: 0.19.0-dev.10+123abcd, protocol 19',
     )
   }
   await page.keyboard.press('Escape')
@@ -292,7 +292,7 @@ test('Third-party licenses opens over About, scrolls by keyboard, and Escape giv
   const licenses = page.getByRole('dialog', { name: 'Third-party licenses' })
   await expect(licenses.getByRole('button', { name: 'Close' })).toBeFocused()
   const text = licenses.getByRole('region', { name: 'License texts' })
-  await expect(text).toContainText('Third-party software in vvorkflow 0.18.0')
+  await expect(text).toContainText('Third-party software in vvorkflow 0.19.0')
   await page.keyboard.press('Shift+Tab')
   await expect(text).toBeFocused()
   await page.keyboard.press('PageDown')

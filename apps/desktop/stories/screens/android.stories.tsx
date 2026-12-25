@@ -77,7 +77,7 @@ export const ComputersForget: Story = {
   },
 }
 /** A newer release, in the row below the PCs. */
-export const ComputersUpdate: Story = { parameters: { release: 'v0.17.0' } }
+export const ComputersUpdate: Story = { parameters: { release: 'v0.20.0' } }
 /** Third-party licenses, from the last row of the PCs screen. */
 export const ComputersLicenses: Story = {
   play: async ({ canvas, userEvent }) => {

@@ -68,6 +68,8 @@ The packages of the Linux engine put `LICENSE` before the notices ([Linux engine
 2. `third-party/notices.mjs` adds the notices of the Rust crates of the product for its target, from the pinned cargo-about.\
    These are the normal dependencies for that target.\
    Build scripts, test crates and the crates of this repository (`publish = false`) are not in the notices.\
+   Each crate has the place of its source, which MPL-2.0 asks to tell (sections 3.1 to 3.3): its page on crates.io, or the repository of the root package of a manifest of its own.\
+   The script stops when a lock file has a crate from another source than crates.io, until `third-party/about.hbs` gives the place of its source.\
    For Windows, the notices also include the license of the ConPTY binaries.\
    For Linux, they include the GStreamer plugin that the Tauri CLI puts in the package, with the crates that it includes, from its manifest and lock file in `third-party/gst-plugin-tauri/`.\
    The script stops when the Tauri CLI changes, until that folder holds the plugin of the new CLI.

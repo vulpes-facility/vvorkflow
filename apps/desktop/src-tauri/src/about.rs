@@ -33,8 +33,8 @@ pub struct AboutApp {
     license: &'static str,
     /// The copyright line of the repository.
     copyright: &'static str,
-    /// The source of this build, which the license offers to each user
-    /// (AGPL-3.0, section 13).
+    /// The source of this build on GitHub: the tag of a release, the
+    /// commit of a development build, or the repository.
     source: String,
 }
 

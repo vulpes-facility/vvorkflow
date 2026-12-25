@@ -68,10 +68,33 @@ function hostTarget() {
 }
 
 /**
+ * Fails when a lock file has a crate from another source than crates.io.
+ * The notices give the page of each crate on crates.io as the place of its
+ * source, which MPL-2.0 asks to tell (sections 3.1 to 3.3), and the root
+ * package of a manifest of its own gives its repository (`about.hbs`).
+ */
+function cratesFromRegistry(lockfile) {
+  const registry =
+    'source = "registry+https://github.com/rust-lang/crates.io-index"';
+  const others = readFileSync(join(repository, lockfile), "utf8")
+    .split(/\r?\n/)
+    .filter((line) => line.startsWith("source = ") && line !== registry);
+  if (others.length > 0)
+    fail(
+      `${lockfile} has a crate from another source than crates.io (${others[0]}): give the place of its source in third-party/about.hbs`,
+    );
+}
+
+/**
  * The notices of the crates that `manifest` ships for `target`. cargo-about
  * fails on a license outside the accepted list, with the crate and the line.
  */
 function rustNotices(manifest, target) {
+  cratesFromRegistry(
+    manifest === gstManifest
+      ? "third-party/gst-plugin-tauri/Cargo.lock"
+      : "Cargo.lock",
+  );
   const file = join(
     output,
     "rust",

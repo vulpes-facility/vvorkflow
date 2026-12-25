@@ -75,11 +75,11 @@ const sample = (product: string, more: string[] = []) => [
 
 /** The notices of a release of the desktop app. */
 export const sampleNoticesText = sample(
-  '0.18.0, desktop app, with its engine',
+  '0.19.0, desktop app, with its engine',
 ).join('\n')
 
 /** The notices of the Android app of the stories, with its libraries. */
-export const androidNoticesText = sample('0.16.0, Android app', [
+export const androidNoticesText = sample('0.19.0, Android app', [
   '='.repeat(80),
   'Android libraries',
   '='.repeat(80),
