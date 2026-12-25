@@ -70,6 +70,14 @@ const WINDOWS: &[&str] = &[
     "search-ms",
     "searchconnector-ms",
     "website",
+    "xll",
+    "wll",
+    "rdp",
+    "iqy",
+    "slk",
+    "theme",
+    "themepack",
+    "deskthemepack",
 ];
 
 const MACOS: &[&str] = &[
@@ -119,7 +127,8 @@ const EXECUTABLE: &[&[&str]] = &[WINDOWS, MACOS, UNIX, ANDROID, PORTABLE];
 /// The last extensions of office documents that can hold macros.
 const MACRO_OFFICE: &[&str] = &[
     "doc", "dot", "docm", "dotm", "xls", "xlt", "xlm", "xlsm", "xltm", "xlsb", "xla", "xlam",
-    "ppt", "pot", "pps", "pptm", "potm", "ppsm", "ppam", "sldm", "odt", "ods", "odp", "odg",
+    "ppt", "pot", "pps", "pptm", "potm", "ppsm", "ppam", "sldm", "accdb", "accde", "mdb", "mde",
+    "ade", "adp", "odt", "ods", "odp", "odg",
 ];
 
 /// The last extension of a name, after its last dot, also for a name that
@@ -249,6 +258,14 @@ mod tests {
             "search-ms",
             "searchconnector-ms",
             "website",
+            "xll",
+            "wll",
+            "rdp",
+            "iqy",
+            "slk",
+            "theme",
+            "themepack",
+            "deskthemepack",
             "jnlp",
         ] {
             let name = format!("report.pdf.{} .", extension.to_ascii_uppercase());
@@ -263,6 +280,25 @@ mod tests {
                 Class::Other,
                 "{text}"
             );
+        }
+    }
+
+    #[test]
+    fn access_databases_follow_the_macro_document_rule_unless_the_file_is_a_program() {
+        for suffix in ["accdb", "accde", "mdb", "mde", "ade", "adp"] {
+            let name = format!("report.{} .", suffix.to_ascii_uppercase());
+            assert_eq!(classify_name(&name), Class::MacroOffice, "{name}");
+            assert_eq!(
+                classify(&name, b"", None, false),
+                Class::MacroOffice,
+                "{name}"
+            );
+            assert_eq!(
+                classify(&name, b"MZ", None, false),
+                Class::Executable,
+                "{name}"
+            );
+            assert_eq!(classify_name(&format!("report.{suffix}.txt")), Class::Other);
         }
     }
 

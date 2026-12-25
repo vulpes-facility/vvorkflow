@@ -3,6 +3,7 @@ import {
   type TerminalSession,
   type TerminalSink,
 } from '../src/shared/api'
+import { childPath } from '../src/shared/lib'
 
 declare global {
   interface Window {
@@ -41,8 +42,8 @@ export const externalTerminals = [
  * Opens a folder in the external terminal: the stories only record it, with
  * an empty text for the folder of a new terminal.
  */
-export function openInTerminal(folder?: string) {
-  ;(window.openedFolders ??= []).push(folder ?? '')
+export function openInTerminal(worktree?: string, path = '') {
+  ;(window.openedFolders ??= []).push(worktree ? childPath(worktree, path) : '')
 }
 
 /** Starts a terminal with a profile: the stories only record it. */
@@ -245,21 +246,11 @@ export const windowsTerminal: TerminalSession = (() => {
   }
 })()
 
-/**
- * A shell after a test run of 120 cases with an error in three of them,
- * for the find of a terminal, which also takes the output of the tests
- * (`window.terminalOutput`).
- */
-export const findTerminal: TerminalSession = (() => {
-  const session = transcript('find', 'zsh find', [
-    `${prompt('~/code/vvorkflow.terminal-tabs', 'feat/terminal-tabs')}pnpm test`,
-    ...Array.from({ length: 120 }, (_, index) =>
-      index % 40 === 39
-        ? ` ${color(31, '✗')} case-${index + 1} Error: timeout`
-        : ` ${color(32, '✓')} case-${index + 1}`,
-    ),
-    `${prompt('~/code/vvorkflow.terminal-tabs', 'feat/terminal-tabs')}`,
-  ])
+/** A transcript to which the test can add program output. */
+function liveTranscript(
+  ...args: Parameters<typeof transcript>
+): TerminalSession {
+  const session = transcript(...args)
   return {
     ...session,
     subscribe(sink) {
@@ -271,7 +262,26 @@ export const findTerminal: TerminalSession = (() => {
       }
     },
   }
-})()
+}
+
+/**
+ * A shell after a test run of 120 cases with an error in three of them,
+ * for the find of a terminal, which also takes the output of the tests
+ * (`window.terminalOutput`).
+ */
+export const findTerminal: TerminalSession = liveTranscript(
+  'find',
+  'zsh find',
+  [
+    `${prompt('~/code/vvorkflow.terminal-tabs', 'feat/terminal-tabs')}pnpm test`,
+    ...Array.from({ length: 120 }, (_, index) =>
+      index % 40 === 39
+        ? ` ${color(31, '✗')} case-${index + 1} Error: timeout`
+        : ` ${color(32, '✓')} case-${index + 1}`,
+    ),
+    `${prompt('~/code/vvorkflow.terminal-tabs', 'feat/terminal-tabs')}`,
+  ],
+)
 
 /** A session with a title that is longer than the widest tab. */
 export const longTitleTerminal: TerminalSession = transcript(
@@ -308,7 +318,7 @@ export function linkTerminal(windows: boolean): TerminalSession {
   const url = (relative: string) =>
     `file://${windows ? '/' : ''}${root.replaceAll('\\', '/')}/${relative}`
   return {
-    ...transcript('file-links', windows ? 'pwsh' : 'zsh', [
+    ...liveTranscript('file-links', windows ? 'pwsh' : 'zsh', [
       `${windows ? '> ' : prompt(root, 'feat/terminal-tabs')}pnpm test`,
       path('apps/desktop/src/pages/workbench/editor-area.tsx:3:5'),
       link(url('scratch.md'), 'scratch.md'),

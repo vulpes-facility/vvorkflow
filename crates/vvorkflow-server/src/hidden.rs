@@ -45,6 +45,8 @@ pub struct HiddenStore {
     list: PathBuf,
     marker: PathBuf,
     lock: PathBuf,
+    /// The longest wait for the lock.
+    wait: Duration,
 }
 
 impl HiddenStore {
@@ -54,6 +56,17 @@ impl HiddenStore {
             list: projects.join(LIST),
             marker: projects.join(MARKER),
             lock: projects.join(LOCK),
+            wait: LOCK_TIME,
+        }
+    }
+
+    /// A store that waits up to `wait` for the lock, for a test of the order
+    /// of the changes that must not depend on the speed of the disk.
+    #[cfg(test)]
+    fn waiting(projects: &Path, wait: Duration) -> HiddenStore {
+        HiddenStore {
+            wait,
+            ..HiddenStore::new(projects)
         }
     }
 
@@ -81,7 +94,7 @@ impl HiddenStore {
             .truncate(false)
             .open(&self.lock)
             .map_err(failed)?;
-        let deadline = Instant::now() + LOCK_TIME;
+        let deadline = Instant::now() + self.wait;
         loop {
             match file.try_lock() {
                 Ok(()) => return Ok(file),
@@ -368,6 +381,12 @@ mod tests {
 
     /// Eight stores of one root that change the list at once keep each
     /// change: the lock orders each read and write of the whole list.
+    ///
+    /// Each change flushes the list to the disk. On a Windows runner of CI,
+    /// a flush and the rename after it can take a quarter of a second, so
+    /// the last of eight stores can wait longer than the lock time of the
+    /// product. The stores of this test wait longer, so that it checks the
+    /// order and not the speed of the disk.
     #[test]
     fn stores_of_one_root_keep_each_change_of_the_others() {
         let place = place();
@@ -376,7 +395,7 @@ mod tests {
             .map(|index| {
                 let (root, start) = (place.root.clone(), Arc::clone(&start));
                 std::thread::spawn(move || {
-                    let store = HiddenStore::new(&root);
+                    let store = HiddenStore::waiting(&root, Duration::from_secs(60));
                     start.wait();
                     store.set_hidden(&format!("/w/{index}"), true)
                 })
