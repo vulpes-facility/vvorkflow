@@ -25,7 +25,7 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from '@/shared/ui'
-import { counted, errorText, plural } from '@/shared/lib'
+import { counted, displayPath, errorText, plural } from '@/shared/lib'
 import {
   deliveryState,
   type DeliveryState,
@@ -338,7 +338,7 @@ function LaunchRow({
     ['Profile', launch.profile],
     ['Model', launch.model],
     ['Effort', launch.effort],
-    ['Folder', launch.folder],
+    ['Folder', launch.folder && displayPath(launch.folder)],
     ['Terminal', launch.session],
     ['Agent', launch.child],
   ]

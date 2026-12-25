@@ -193,6 +193,22 @@ The listener of rule 7 of Ranges is done for WebKitGTK, in `apps/desktop/src-tau
 The `app-windows` job checks the same media from the scheme in the real app on Windows: WebView2 plays them, so Windows needs no listener.\
 The `app-macos` job checks a video of one part and a video of more than one part from the scheme on WKWebView, with the app core built with a page of the check in the place of the web UI (`apps/desktop/e2e-app/macos.test.ts`): WKWebView plays them, so macOS needs no listener.
 
+### Drops from the system
+
+1. Only a window that uses the local engine can inspect or copy dropped paths.\
+   The app core MUST take paths only from the native `Drop` event of that window or its workbench webview.\
+   A browser tab in the window cannot give it paths.\
+   A drag over the window shows the action of the zone without a file request ([Drops from the system](workbench.md#drops-from-the-system)).
+2. Before it reads any path, `inspect_dropped_paths` MUST check that each name is an exact UTF-8 name from that drop.\
+   The page can select some of the paths.\
+   It cannot supply a different spelling, a child path or a path from another window.
+3. Only a drop on a copy target keeps its paths after a successful inspection.\
+   Before it asks the engine for the target folder, `import_dropped_entries` MUST check that each source was in that inspection.\
+   A drop that the page ignores while it asks about a copy MUST keep the sources of the question.\
+   A failed copy permits another try.\
+   A successful copy, **Cancel**, or the next accepted drop ends the permission.\
+   A change of engine or the close of the window removes both lists.
+
 ### External apps and file managers
 
 The [roadmap](../roadmap.md#roadmap) includes these actions in the Explorer menu for local worktrees (M10), and the menu of a terminal link has them too ([Links](terminals.md#links), rule 16).
@@ -221,6 +237,12 @@ The engine resolves symbolic links through the handle of the worktree and checks
 It refuses remote requests, paths outside the worktree, and paths in the git data.\
 The operating system takes a path, so the time between the check and the operation has the same limit as a move to the trash ([Engine rules](../conventions/engine.md), rule 8).
 
+On Windows, the shell does not read the `\\?\` form of a path, which the engine gives, in each of its calls: the "Open with" chooser refuses it with `E_INVALIDARG`.\
+So each action MUST give the shell the plain form of the path, of a drive or of a share.\
+The plain form MUST name the same entry and fit `MAX_PATH` with its NUL: at most 259 UTF-16 units, and no name that is empty, has a character that Windows refuses, ends with a dot or a space, or is a device.\
+A device is `CON`, `PRN`, `AUX`, `NUL`, `CONIN$`, `CONOUT$`, `COM0` to `COM9`, `COM¹` to `COM³`, `LPT0` to `LPT9` or `LPT¹` to `LPT³`, in any letter case, also with one or more extensions, such as `NUL.tar.gz`.\
+A path with no such plain form MUST NOT reach the shell, which can simplify it again, and the action MUST tell this limit of Windows.
+
 Status: done (M10), with **Open with…** on Windows, macOS and Linux.\
 The `external_entry_apps` command lists the apps on macOS and checks the portal on Linux.\
 The `open_external_entry` command in `apps/desktop/src-tauri/src/external_entry.rs` calls the system opener.\
@@ -240,10 +262,16 @@ The desktop and Android share the classifier, the names, the cache and the check
    A probe reads the first 64 bytes, with the name, the size, the revision, the execute bit and the generation of the connection; each part of at most 1 MiB of a download then has that revision and that generation, and only a `conflict` or another generation starts the read once more.\
    The engine gives no path.\
    The menu of a link and the Android sheet run the probe before a download, so they tell why a file does not open before the user picks it.
-2. One classifier decides from the original remote name, before any change of it, from the first bytes, and from the execute bit:
-   - a **program** never opens from another computer: the last extension of a program, a script, a shortcut, an installer or a package of Windows, macOS or Linux, in any case, so `report.pdf.exe` is a program; the first bytes of a Windows program (`MZ`), of an ELF file, of a Mach-O file, of a universal Mach-O file with a plausible count of architectures, or of a script (`#!`); an execute bit of Unix; and a folder; a system with no execute bit, as Windows, leaves the name and the first bytes to decide;
-   - an **office document that can hold macros**, such as `docm`, `xls` or `odt`, opens as each other file, with the mark of its origin on Windows and macOS (rule 4);
-   - each **other file** opens as a copy.
+2. One classifier checks the original remote name, the first bytes and the Unix execute bit before the app changes the name.
+   - The app MUST NOT open a **program** from another computer.\
+     Each client checks the last extension against the same lists for Windows, macOS, Unix, Android and portable programs, in any letter case.\
+     The lists include scripts, shortcuts, installers, packages, disk images, configuration profiles, system tools and saved searches.\
+     Thus `report.pdf.exe`, `disk.dmg`, `address.webloc` and `query.search-ms` are programs.\
+     With any name, the app also refuses a Windows program (`MZ`), a Windows shortcut (`4C 00 00 00 01 14 02 00`), an ELF file, a Mach-O file, a universal Mach-O file with a plausible count of architectures, or a script (`#!`) by its first bytes.\
+     The app refuses a folder and a file with the execute bit set.\
+     On a system with no execute bit, the name and the first bytes decide.
+   - An **office document that can hold macros**, such as `docm`, `xls` or `odt`, opens with the mark of its origin on Windows and macOS (rule 4).
+   - Each **other file** opens as a copy.
 3. The copy keeps the original extension exactly: the part after the last dot of the name, also after a dot at its start, as Windows reads it, so `.bashrc` copies as `file.bashrc` and `.exe` is a program.\
    The classifier reads a name with no trailing dots and spaces, as Windows runs `evil.exe.` as `evil.exe`.\
    In the part before the extension, the characters that no system allows in a name become `_`, a name of a Windows device and a leading dot get a `_` before them, trailing dots and spaces go, and an empty part becomes `file`.\

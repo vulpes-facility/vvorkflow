@@ -7,6 +7,7 @@ import '@xterm/xterm/css/xterm.css'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import type { TerminalSession, TerminalSink } from '@/shared/api'
 import { readColorToken, readPixelToken, readToken } from '@/shared/lib'
+import { webUrl } from '../lib/paths/web-address'
 import { Button } from './button'
 import { bridgeHangulComposition } from './hangul-composition'
 import { terminalFind, type TerminalFind } from './terminal-find'
@@ -18,6 +19,7 @@ import {
 } from './terminal-input'
 import { holdKeyUps, windowsKeys } from './terminal-keyboard'
 import {
+  blockHyperlink,
   fileUrlTarget,
   pointAt,
   linkFiles,
@@ -265,8 +267,12 @@ export function TerminalSurface({
         activate(event, uri) {
           if (!activates(event)) return
           const file = fileUrlTarget(uri)
-          if (file) files.current?.open(file, links.folder())
-          else if (/^https?:/i.test(uri)) openLink.current?.(uri)
+          if (file) {
+            files.current?.open(file, links.folder())
+            return
+          }
+          const url = webUrl(uri)
+          if (url) openLink.current?.(url)
         },
         // The menu of a `file:` hyperlink, as of a file link in plain text.
         hover(_event, uri) {
@@ -287,6 +293,7 @@ export function TerminalSurface({
         },
       },
     })
+    const hyperlinks = terminal.parser.registerOscHandler(8, blockHyperlink)
     // xterm.js takes the link of a provider only after each provider before
     // it answers, and the file links wait for the engine, so the web
     // addresses come first.
@@ -679,6 +686,7 @@ export function TerminalSurface({
       }
       finishComposition.current = undefined
       inputChange.current?.(undefined)
+      hyperlinks.dispose()
       web.dispose()
       links.dispose()
       input.dispose()

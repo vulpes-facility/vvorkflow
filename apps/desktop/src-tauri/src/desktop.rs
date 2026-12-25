@@ -951,7 +951,25 @@ pub fn run() {
     let builder = builder.menu(menu::build);
     builder
         .plugin(tauri_plugin_dialog::init())
+        // With support for child webviews, Wry sends the drop to the
+        // webview. Only the workbench has the label of its window. A
+        // browser tab in that window cannot give it any paths.
+        .on_webview_event(|webview, event| {
+            if let tauri::WebviewEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event
+                && webview.label() == webview.window().label()
+            {
+                webview
+                    .state::<Workbenches>()
+                    .receive_drop(webview.label(), paths);
+            }
+        })
         .on_window_event(|window, event| match event {
+            // Wry sends the drop here for a window with a single content webview.
+            tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => {
+                window
+                    .state::<Workbenches>()
+                    .receive_drop(window.label(), paths);
+            }
             tauri::WindowEvent::Destroyed => workbenches::destroyed(window),
             tauri::WindowEvent::Focused(true) => tray::focused(window),
             _ => {}

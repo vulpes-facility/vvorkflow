@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  dropHint,
   formatDroppedPaths,
   inWorktree,
   parentFolder,
@@ -72,7 +73,30 @@ describe('the plan of a drop', () => {
   }
   const items = [file('/code/app/a.md'), folder('/tmp/docs')]
 
+  it('shows the action of the zone before it has any paths', () => {
+    expect(dropHint({ kind: 'terminal' }, context)).toBe('Paste paths')
+    expect(dropHint({ kind: 'editor' }, context)).toBe('Open files or a folder')
+    expect(dropHint({ kind: 'explorer' }, context)).toBe(
+      'Add folders to workspace',
+    )
+    expect(
+      dropHint({ kind: 'explorer' }, { ...context, workspace: false }),
+    ).toBe('Open folder')
+    for (const [path, name] of [
+      ['', 'app'],
+      ['src', 'src'],
+    ] as const)
+      expect(
+        dropHint(
+          { kind: 'explorer', folder: { worktree: '/code/app', path } },
+          context,
+        ),
+      ).toBe(`Copy into ${name}`)
+  })
+
   it('refuses each drop on a window of a remote engine', () => {
+    for (const kind of ['terminal', 'editor', 'explorer'] as const)
+      expect(dropHint({ kind }, { ...context, local: false })).toBeUndefined()
     expect(
       planDrop({ kind: 'terminal' }, items, { ...context, local: false }),
     ).toEqual({ kind: 'refuse', message: remoteDropMessage })
@@ -81,7 +105,6 @@ describe('the plan of a drop', () => {
   it('pastes the paths in a terminal', () => {
     expect(planDrop({ kind: 'terminal' }, items, context)).toEqual({
       kind: 'paste',
-      label: 'Paste paths',
       text: '/code/app/a.md /tmp/docs ',
     })
   })
@@ -95,7 +118,7 @@ describe('the plan of a drop', () => {
       ),
     ).toMatchObject({
       kind: 'copy',
-      label: 'Copy into src',
+      name: 'src',
       sources: ['/code/app/a.md', '/tmp/docs'],
       folder: 'src',
     })
@@ -105,10 +128,9 @@ describe('the plan of a drop', () => {
         items,
         context,
       ),
-    ).toMatchObject({ label: 'Copy into app' })
+    ).toMatchObject({ name: 'app' })
     expect(planDrop({ kind: 'explorer' }, items, context)).toEqual({
       kind: 'add-folders',
-      label: 'Add to workspace',
       folders: ['/tmp/docs'],
     })
     expect(
@@ -116,7 +138,7 @@ describe('the plan of a drop', () => {
         ...context,
         workspace: false,
       }),
-    ).toEqual({ kind: 'add-folders', label: 'Open folder', folders: ['/a'] })
+    ).toEqual({ kind: 'add-folders', folders: ['/a'] })
     expect(
       planDrop({ kind: 'explorer' }, [file('/a.txt')], context),
     ).toBeUndefined()
@@ -131,13 +153,11 @@ describe('the plan of a drop', () => {
       ),
     ).toEqual({
       kind: 'open-files',
-      label: 'Open files',
       files: [{ worktree: '/code/app', path: 'a.md' }],
       outside: ['/tmp/b.md'],
     })
     expect(planDrop({ kind: 'editor' }, items, context)).toEqual({
       kind: 'open-folder',
-      label: 'Open folder',
       folder: '/tmp/docs',
     })
   })

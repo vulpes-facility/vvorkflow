@@ -313,7 +313,10 @@ pub(crate) fn is_git_name(name: &std::ffi::OsStr) -> bool {
 fn in_git_data(shown: &str) -> EngineError {
     error(
         ErrorCode::PermissionDenied,
-        format!("{shown} is in the git data of the worktree."),
+        format!(
+            "{} is in the git data of the worktree.",
+            crate::paths::shown(shown)
+        ),
     )
 }
 

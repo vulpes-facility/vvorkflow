@@ -411,10 +411,12 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
    | The rest of the Explorer          | Adds each dropped folder to the workspace, or opens the first one when the window shows no workspace. A file does nothing.                                                                                                                                                    |
    | Editor area                       | Opens each file of an open worktree in the group under the pointer. A file in no open worktree shows a notice with **Add folder**, which adds its folder to the workspace. A folder opens in the window, as **Open folder…** does, and the workspace backup keeps the drafts. |
 
-3. While the drag moves, the zone shows a highlight with the name of the action: a border on a zone, or a ring on a row.\
+3. While the drag moves, a border on a zone or a ring on a row shows where the drop goes.\
+   The words of the highlight depend only on the zone and the workspace, even when the system gives no paths until the drop.\
    The highlight is over the layout and never moves it ([Shell](../conventions/design.md#shell)).
 4. A window of a remote engine takes no drop, because the dropped paths are paths of this computer: a drop shows the notice `Local files cannot be dropped into a remote engine.` in the status bar.
-5. The app core copies with `import_dropped_entries` only into a folder that the local engine resolves in an open worktree (`resolveEntry`), and `inspect_dropped_paths` gives the real path and the kind of each dropped path.\
+5. Only after a native drop does the app core read the paths of that window ([Files](files.md#drops-from-the-system)).\
+   The app core copies with `import_dropped_entries` only into a folder that the local engine resolves in an open worktree (`resolveEntry`), and `inspect_dropped_paths` gives the real path and the kind of each dropped path.\
    It checks the whole tree of each dropped path first, and copies nothing when a name exists in the folder, also in another letter case on Windows and macOS, when a folder would go into itself, or when the tree has a link, a special file such as a FIFO, or an entry named `.git` in any letter case.\
    A drop copies at most 100,000 entries, at most 64 folders deep.\
    Each folder and file of the copy comes through a handle of the target folder (`cap_std::fs::Dir`), so no path of it is read again between the check and the copy, and nothing replaces an entry.

@@ -200,6 +200,15 @@ Status: done, in `crates/vvorkflow-server/src/local_engines.rs` (`vvorkflow_serv
    They share a single three-second deadline from the signal before the engine forces the remaining sessions to end.\
    The [mixed kill mode](https://www.freedesktop.org/software/systemd/man/latest/systemd.kill.html) and the ten-second stop timeout let systemd clean up the unit.
    A direct stop of the unit can therefore end active sessions.
+5. After both readiness checks and the change of enabled units, `service install` and `update apply` MUST link `~/.local/bin/vvorkflow-server` to the executable of the selected release.\
+   This applies to the user archive and the Debian packages.
+   A switch back to an earlier service follows the same rule.
+   A failed readiness check MUST leave the previous link in place.\
+   The installer creates the user command folder if it is missing.
+   It MUST replace only a link to a versioned server in `~/.local/lib/vvorkflow` or `/usr/lib/vvorkflow`.
+   It MUST preserve and report any other entry and leave `/usr/bin` alone.
+   Uninstall removes only a managed link to its own release.\
+   Installation and `service status` show how to put `~/.local/bin` first on `PATH` if it is missing or a different executable comes first.
 
 Status: done, in `crates/vvorkflow-server/src/service.rs` and `crates/vvorkflow-server/src/host.rs`.
 
