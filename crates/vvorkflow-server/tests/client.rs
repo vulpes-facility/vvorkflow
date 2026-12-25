@@ -706,10 +706,19 @@ async fn a_program_in_a_terminal_of_a_detached_engine_gets_ctrl_c() {
     write("\x03").await;
     let mark = tools.join("ctrl_c.mark");
     until_file(&client, &id, &mut terminal, &mut stream, &mark).await;
+    // The engine stops only after its last session ended.
     client
         .request(Request::KillSession(session(&id)))
         .await
         .unwrap();
+    loop {
+        let message = next(&mut stream).await;
+        if message[0] == b'{'
+            && serde_json::from_slice::<Value>(&message).unwrap()["event"] == "session.ended"
+        {
+            break;
+        }
+    }
     shutdown(&client).await;
 }
 
