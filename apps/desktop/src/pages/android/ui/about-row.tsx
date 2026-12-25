@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { thirdPartyNotices } from '@/shared/api'
 import { ThirdPartyLicenses } from '@/shared/licenses'
 import { Button } from '@/shared/ui'
-import { appVersion } from '../api/release'
+import { appVersion, buildVersion } from '../api/release'
 
 /**
  * The last row of the PCs screen: the version of the app, and Third-party
@@ -27,7 +27,8 @@ export function AboutRow({
   return (
     <div className="-mx-4 mt-auto flex min-h-14 shrink-0 flex-wrap items-center justify-around gap-x-2 border-t border-hairline px-4">
       <span className="py-2 text-sm text-muted-foreground tabular-nums">
-        vvorkflow {version.data ?? <span className="invisible">0.00.0</span>}
+        vvorkflow{' '}
+        {version.data ?? <span className="invisible">{buildVersion}</span>}
       </span>
       <Button
         variant="ghost"
