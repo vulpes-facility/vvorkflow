@@ -1734,7 +1734,7 @@ test(
 
 // It runs last: each later start of the app uses the remote engine.
 test(
-  'the connection manager changes only this window and remembers its engine',
+  'a folder of a saved remote engine moves only this window, and the app remembers its engine',
   { skip: !app, timeout },
   async () => {
     const far = join(base, 'far')
@@ -1832,9 +1832,21 @@ test(
           'the Add button shows',
         )
         await add.click()
-        const use = await session.wait('[aria-label="Switch to Far box"]')
-        await use.click()
-        await (await dialogAction('Switch window')).click()
+        await session.wait('[aria-label="Remove Far box"]')
+        // A folder of the remote engine moves the window there
+        // (docs/architecture/workbench.md, "Workspaces view", rule 10).
+        await (
+          await session.wait('button[role="tab"][aria-label="Workspaces"]')
+        ).click()
+        await (
+          await session.wait('[aria-label="Open folder on Far box"]')
+        ).click()
+        await (
+          await until(
+            () => session.findText('[role="option"]', 'remote'),
+            'the folders of the remote engine show in the palette',
+          )
+        ).click()
         await until(
           () => session.findText('[aria-label="Status"] button', 'Far box'),
           'the current window connects to the remote engine',
@@ -1851,11 +1863,10 @@ test(
         ).catch(async (thrown: unknown) => {
           throw new Error(`${String(thrown)}: ${await describe(session)}`)
         })
-        const remote = await until(
-          () => session.findText('button[data-project]', 'remote'),
-          'the project of the remote engine shows',
-        )
-        await remote.click()
+        // The window opens the last workspace of the remote engine again.
+        await (
+          await session.wait('button[role="tab"][aria-label="Explorer"]')
+        ).click()
         await until(
           () => session.findText('[role="treeitem"]', 'far.md'),
           'the file of the remote engine shows in the Explorer',

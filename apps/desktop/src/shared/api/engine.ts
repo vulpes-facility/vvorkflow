@@ -448,9 +448,14 @@ export function listEngines(): Promise<EngineList> {
   return command('list_engines', {}, engineList)
 }
 
-/** Retry an unavailable credential for mail without switching this window. */
+/**
+ * Reads an unavailable credential again, for Pager and for the windows that
+ * use the engine. This window loads again when it uses that engine, which
+ * then connects with the credential.
+ */
 export async function authorizeEngine(id: string): Promise<void> {
-  await command('authorize_engine', { id }, z.null())
+  const reconnected = await command('authorize_engine', { id }, z.boolean())
+  if (reconnected) window.location.reload()
 }
 
 /**
@@ -483,14 +488,6 @@ export async function removeEngine(id: string): Promise<void> {
 /** The unsaved drafts that removing a remote engine deletes. Deletes nothing. */
 export async function engineDrafts(id: string): Promise<number> {
   return command('engine_drafts', { id }, z.number().int().nonnegative())
-}
-
-/**
- * Switch only this workbench. Discard old queries and terminal channels.
- */
-export async function pickEngine(id: string | null): Promise<void> {
-  await command('use_engine', { id }, z.null())
-  window.location.reload()
 }
 
 /**

@@ -84,7 +84,6 @@ export {
   openExternalTerminal,
   openLink,
   openStream,
-  pickEngine,
   readDocument,
   readFile,
   readSettings,

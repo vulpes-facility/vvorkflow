@@ -10,8 +10,6 @@ import type {
 
 declare global {
   interface Window {
-    /** The engine that the connection manager of the story picked. */
-    pickedEngine?: string | null
     /** A test can hold or refuse a change while the dialog is open. */
     beforeEngineChange?: () => Promise<void>
   }
@@ -32,8 +30,7 @@ export const sampleEngineList: EngineList = {
 
 /**
  * Engines in memory, with the refusals of the app core: an address that is
- * not on the loopback interface, a wrong token, and the engine in use. A
- * pick does not start the app again: it goes to `window.pickedEngine`.
+ * not on the loopback interface, a wrong token, and the engine in use.
  * `drafts` gives the unsaved drafts of each engine, which a removal deletes.
  */
 export function sampleEngines(
@@ -111,17 +108,14 @@ export function sampleEngines(
     },
     remove: async (id) => {
       if (list.current === id)
-        throw new Error('The app uses this engine: pick another engine first.')
+        throw new Error(
+          'Close the windows that use this engine, or open a workspace on another engine in them first.',
+        )
       await window.beforeEngineChange?.()
       delete kept[id]
       list.engines = list.engines.filter((engine) => engine.id !== id)
     },
     drafts: async (id) => kept[id] ?? 0,
-    pick: async (id) => {
-      await window.beforeEngineChange?.()
-      list.current = id
-      window.pickedEngine = id
-    },
   }
 }
 
