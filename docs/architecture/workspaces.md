@@ -197,9 +197,9 @@ A remote backup MUST NOT replace the local backup.
 
 A file or diff tab records its selection and scroll position.\
 A draft also records the edited text and the version of the original file.\
-An untitled tab records its name, and its text as a draft of the empty text, whose version is `untitled`.\
-The counts of the drafts count it as each other draft, also in a backup of a remote workspace.\
-An app of an earlier version that does not know the untitled tab cannot read such a state, and opens the workspace with no tabs.\
+A group keeps its [untitled tabs](workbench.md#untitled-files) in `untitled`, apart from its other tabs: the place of each one in the group, its name, and its text as a draft of the empty text, whose version is `untitled`.\
+An app of an earlier version skips that field, as each field of the state that it does not know: it opens the other tabs with their drafts, and its next backup drops only the untitled tabs.\
+The counts of the drafts count an untitled tab with text as each other draft, also in a backup of a remote workspace.\
 The app keeps the undo and redo history of a draft when its serialized length is below 262144 UTF-16 code units.\
 If the original changes, the editor MUST keep the draft and check its original version on Save.\
 If the worktree is unavailable, the app retains the draft until that worktree opens again.\

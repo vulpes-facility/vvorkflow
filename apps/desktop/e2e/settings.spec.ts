@@ -598,12 +598,24 @@ for (const kind of ['dialog', 'palette', 'menu bar', 'context menu']) {
       await page.getByRole('button', { name: 'Settings', exact: true }).click()
       const next = page.getByLabel('Search settings')
       await expect(next).toBeVisible()
+      if (kind === 'dialog') {
+        // New project has no key: the palette opens its dialog, and closes
+        // before the check.
+        await page.keyboard.press('F1')
+        await page
+          .getByRole('combobox', { name: 'Command' })
+          .fill('new project')
+        await page.keyboard.press('Enter')
+        await expect(
+          page.getByRole('dialog', { name: 'New project' }),
+        ).toBeVisible()
+        await expect(page.locator('[data-focus-owner]')).toHaveCount(1)
+      }
       await page.addStyleTag({
         content:
           '[data-focus-owner][data-closed] {animation-play-state:paused!important}',
       })
-      if (kind === 'dialog') await page.keyboard.press('Control+n')
-      else if (kind === 'palette') await page.keyboard.press('F1')
+      if (kind === 'palette') await page.keyboard.press('F1')
       else if (kind === 'menu bar')
         await page
           .getByRole('menubar')

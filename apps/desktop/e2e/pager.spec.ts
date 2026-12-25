@@ -392,11 +392,12 @@ for (const { name, platform, click, keys, opened, close } of [
     close: escape,
   },
   {
-    name: 'a dialog',
+    name: 'a new text file',
     platform: 'macos',
     keys: ['Meta+N'],
-    opened: (page: Page) => page.getByRole('dialog', { name: 'New project' }),
-    close: escape,
+    opened: (page: Page) =>
+      page.getByRole('textbox', { name: 'Untitled-1', exact: true }),
+    close: undefined,
   },
   {
     name: 'a menu',

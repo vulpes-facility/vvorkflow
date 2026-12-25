@@ -51,7 +51,8 @@ const tab = z.union([
   z.object({ kind: z.literal('terminal'), sessionId: z.string(), pinned }),
   /**
    * A new text file that has no path yet, as `Untitled-1`, with its text as
-   * the draft of its editor (`untitled.ts`).
+   * the draft of its editor (`untitled.ts`). A kept state has it in the
+   * field `untitled` of its group ({@link untitledEntry}), never here.
    */
   z.object({
     kind: z.literal('untitled'),
@@ -66,6 +67,21 @@ const tab = z.union([
     pinned,
   }),
 ])
+
+/**
+ * An untitled tab that a kept state has apart from the other tabs of its
+ * group, with its place in the order of the group and whether it is the
+ * active tab of the group. An app of an earlier version does not know the
+ * untitled tabs: it skips this field, as each field that it does not know,
+ * and keeps the other tabs and their drafts.
+ */
+const untitledEntry = z.object({
+  index: z.number().int().nonnegative(),
+  name: z.string().regex(UNTITLED_NAME),
+  editor: editorState.optional(),
+  pinned,
+  active: z.literal(true).optional(),
+})
 
 const tabs = z.object({
   expanded: z.array(z.string()).optional(),
@@ -96,8 +112,9 @@ const tabs = z.object({
           height: z.number().positive().max(1),
         })
         .optional(),
-      /** The index of the active tab of the group. */
+      /** The index of the active tab of the group in `tabs`. */
       active: z.number().int().nonnegative().optional(),
+      untitled: z.array(untitledEntry).optional(),
     }),
   ),
 })
@@ -170,7 +187,8 @@ export function parseTabs(state: unknown): WorkspaceTabs | undefined {
   if (!parsed.success) return undefined
   return {
     ...parsed.data,
-    groups: parsed.data.groups.map((group) => {
+    groups: parsed.data.groups.map((stored) => {
+      const group = joinUntitled(stored)
       const kept = normalizeGroupPreviews(
         group.tabs.map((tab) => {
           if (!tab.pinned || !('preview' in tab)) return tab
@@ -189,6 +207,52 @@ export function parseTabs(state: unknown): WorkspaceTabs | undefined {
         ...(active !== undefined && active >= 0 ? { active } : {}),
       }
     }),
+  }
+}
+
+type StoredGroup = WorkspaceTabs['groups'][number]
+
+/**
+ * @returns The group with its untitled tabs ({@link untitledEntry}) in its
+ *   tabs, at their places, and the index of its active tab among them.
+ */
+function joinUntitled({ untitled = [], ...group }: StoredGroup): StoredGroup {
+  const joined = [...group.tabs]
+  let shown = group.active === undefined ? undefined : joined[group.active]
+  for (const { index, active, ...entry } of [...untitled].sort(
+    (a, b) => a.index - b.index,
+  )) {
+    const tab: WorkspaceTab = { kind: 'untitled', ...entry }
+    joined.splice(Math.min(index, joined.length), 0, tab)
+    if (active) shown = tab
+  }
+  const { active: _, ...rest } = group
+  const active = shown === undefined ? -1 : joined.indexOf(shown)
+  return { ...rest, tabs: joined, ...(active >= 0 ? { active } : {}) }
+}
+
+/**
+ * @returns The group as a state keeps it: its untitled tabs apart from
+ *   `tabs`, so that an app of an earlier version keeps the other tabs.
+ */
+function splitUntitled(kept: WorkspaceTab[], active: number): StoredGroup {
+  const tabs: WorkspaceTab[] = []
+  const untitled: NonNullable<StoredGroup['untitled']> = []
+  kept.forEach((tab, index) => {
+    if (tab.kind !== 'untitled') return void tabs.push(tab)
+    const { kind: _, ...entry } = tab
+    untitled.push({
+      index,
+      ...entry,
+      ...(index === active && { active: true }),
+    })
+  })
+  const shown = kept[active]
+  const index = shown && shown.kind !== 'untitled' ? tabs.indexOf(shown) : -1
+  return {
+    tabs,
+    ...(untitled.length ? { untitled } : {}),
+    ...(index >= 0 ? { active: index } : {}),
   }
 }
 
@@ -291,10 +355,10 @@ export function captureTabs(groups: readonly TabGroup[]): WorkspaceTabs {
       if (kept.length === 0) return []
       const active = kept.findIndex(({ panel }) => panel === group.activePanel)
       return [
-        {
-          tabs: kept.map(({ tab }) => tab),
-          ...(active >= 0 ? { active } : {}),
-        },
+        splitUntitled(
+          kept.map(({ tab }) => tab),
+          active,
+        ),
       ]
     }),
   }

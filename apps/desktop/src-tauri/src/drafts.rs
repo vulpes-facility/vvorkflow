@@ -26,9 +26,10 @@ impl DraftCounts {
     }
 }
 
-/// The unsaved drafts of one backup: the file tabs with edited text of a
-/// workbench, or the drafts of Android. The count that a workbench sends to
-/// its engine with each backup follows the same rule.
+/// The unsaved drafts of one backup: the file tabs and the untitled tabs
+/// with edited text of a workbench, or the drafts of Android. A group keeps
+/// its untitled tabs apart from its other tabs, in `untitled`. The count that
+/// a workbench sends to its engine with each backup follows the same rule.
 pub fn unsaved(state: &Value) -> usize {
     fn items(value: &Value) -> impl Iterator<Item = &Value> {
         value.as_array().into_iter().flatten()
@@ -37,7 +38,7 @@ pub fn unsaved(state: &Value) -> usize {
         return items(&state["drafts"]).count();
     }
     items(&state["groups"])
-        .flat_map(|group| items(&group["tabs"]))
+        .flat_map(|group| items(&group["tabs"]).chain(items(&group["untitled"])))
         .chain(items(&state["unavailable"]))
         .filter(|tab| tab["editor"]["draft"].is_object())
         .count()
@@ -303,6 +304,17 @@ mod tests {
 
     fn draft() -> Value {
         json!({"kind":"file","worktree":"/w","path":"a.md","editor":{"anchor":0,"head":0,"top":0,"left":0,"draft":{"text":"edit","expected":"1"}}})
+    }
+
+    /// An untitled tab with text is a draft, and an empty one is none.
+    #[test]
+    fn an_untitled_tab_with_text_is_a_draft() {
+        let editor = json!({"anchor":0,"head":0,"top":0,"left":0,"draft":{"text":"notes","expected":"untitled"}});
+        let state = json!({"groups":[
+            {"tabs":[draft()],"untitled":[{"index":0,"name":"Untitled-1","editor":editor}]},
+            {"tabs":[],"untitled":[{"index":0,"name":"Untitled-2"}]}
+        ]});
+        assert_eq!(unsaved(&state), 2);
     }
 
     /// The recent list of a remote engine gets the drafts of the local

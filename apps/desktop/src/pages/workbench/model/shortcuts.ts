@@ -75,8 +75,10 @@ export const assignable = {
   'language-mode': { name: 'Change language mode' },
   'markdown-split': { name: 'Open Markdown preview to the side' },
   'new-window': { name: 'New window', keys: ['mod+shift+n'] },
-  'new-project': { name: 'New project…', keys: ['mod+n'] },
-  'new-text-file': { name: 'New text file' },
+  // The key of VS Code. A terminal on Windows and Linux gives Ctrl+N to its
+  // program, which reads it as the next line of its history.
+  'new-text-file': { name: 'New text file', keys: ['mod+n'] },
+  'new-project': { name: 'New project…' },
   'open-folder': { name: 'Open folder…', keys: ['mod+o'] },
   'open-workspace': { name: 'Open workspace…' },
   // No default key of Windows Terminal, GNOME Terminal or Terminal.app, and
