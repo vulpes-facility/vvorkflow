@@ -89,10 +89,7 @@ pub async fn local_access(app: AppHandle, action: Action) -> Result<access::Stat
                 app.state::<super::SettingsFile>()
                     .forget_engine(&engine)
                     .map_err(|e| e.message)?;
-                // The first window of a later start does not look for it.
-                if engines.list().current.as_deref() == Some(engine.as_str()) {
-                    engines.select(None).map_err(|e| e.message)?;
-                }
+                engines.unselect(&engine).map_err(|e| e.message)?;
                 control(&app, action).await
             })
             .await?

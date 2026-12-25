@@ -244,9 +244,7 @@ async fn list_engines(
     views: State<'_, Workbenches>,
     engines: State<'_, Engines>,
 ) -> Result<EngineList, EngineError> {
-    let mut list = engines.catalog();
-    list.current = views.current(window.label());
-    Ok(list)
+    Ok(views.engine_list(window.label(), engines.catalog()))
 }
 
 // Keep terminal mail on the local daemon when the window changes engines.
@@ -350,6 +348,8 @@ async fn remove_engine(
             app.state::<SettingsFile>()
                 .forget_engine(&id)
                 .map_err(|e| e.message)?;
+            // A saved engine and a paired device alike.
+            engines.unselect(&id).map_err(|e| e.message)?;
             if let Some(peer) = id.strip_prefix(engines::PEER) {
                 access::control(
                     &app,
@@ -360,9 +360,6 @@ async fn remove_engine(
                 .await
                 .map(drop)
             } else {
-                if engines.list().current.as_deref() == Some(&id) {
-                    engines.select(None).map_err(|e| e.message)?;
-                }
                 engines.remove(&id).map_err(|e| e.message)
             }
         })
