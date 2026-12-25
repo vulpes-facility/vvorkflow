@@ -71,8 +71,12 @@ open another one ──► its tabs take the place of the last tabs; the termina
    The Explorer, the Search view, New terminal, and Open in external terminal use the projects of the current workspace.
 6. Open project, Open folder, and Open workspace make the workspace that they open the current workspace, in place of the last one.\
    Add project to workspace adds a project to the current workspace, and Remove from workspace takes one away; each one writes the workspace file.\
-   Before the first added project of a workspace of one project, the app asks where to save the new workspace file.
+   Before the first added project of a workspace of one project, the app asks where to save the new workspace file.\
+   In a window on a remote engine, Open folder lists the folders of the projects root of that engine, and Open workspace is not there, because a workspace file is a file of the computer of the app ([Workspaces view](workbench.md#workspaces-view), rule 10).
 7. At start, the current workspace is the workspace of the folder of the command line, or else the last current workspace of the engine.\
+   The folders of the command line open on the local engine, also when the first window was last on a remote engine.\
+   With no folders, the first window opens on the engine that a window moved to last, or on the local engine when remote connections are off or that engine is gone.\
+   A saved engine that does not answer, or whose credential the app cannot read, stays the engine of the window, which shows the error, and the local engine does not start.\
    The folder of the command line MUST open with no other answer of the engine before it, so a failure of `workspace.recent` never drops it, and a failure of its open shows with the folder.\
    A failure of the reopen of the last workspace shows in the status bar with **Retry**, and the window shows Welcome.\
    The Welcome tab lists the recent workspaces of the engine, and the projects of the root.
@@ -240,5 +244,5 @@ The engine part is in `crates/vvorkflow-engine/src/workspaces.rs`: the requests 
 The checks of `workspace.forget` that need the engine process are in `crates/vvorkflow-server/src/connection.rs`.\
 The counts of the drafts and the check of a remote forget in the desktop app are in `apps/desktop/src-tauri/src/drafts.rs`, and the [Workspaces view](workbench.md#workspaces-view) shows the list.\
 The owner of each session is in `apps/desktop/src/pages/workbench/model/terminal-owner.ts` and `apps/desktop/src-tauri/src/workbenches.rs`, and `apps/desktop/e2e/engine-windows.spec.ts` checks these rules with the real workbench in two pages on one fake engine.\
-The web UI part is in `apps/desktop/src/pages/workbench/api/engine-workspace.ts` and `apps/desktop/src/pages/workbench/model/workspace-tabs.ts`: the dialogs of Open workspace and Add project to workspace are dialogs of the computer of the app, so they pick the paths of a remote engine only when the two computers have the same paths.\
+The web UI part is in `apps/desktop/src/pages/workbench/api/engine-workspace.ts` and `apps/desktop/src/pages/workbench/model/workspace-tabs.ts`: the dialog of Add project to workspace is a dialog of the computer of the app, so it picks the paths of a remote engine only when the two computers have the same paths.\
 The `app` and `app-windows` jobs of CI check in the real app on Linux and Windows that a file tab and a terminal tab of a workspace come back when the app starts again, with the screen of the session.
