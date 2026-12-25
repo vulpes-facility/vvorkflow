@@ -240,10 +240,16 @@ The desktop and Android share the classifier, the names, the cache and the check
    A probe reads the first 64 bytes, with the name, the size, the revision, the execute bit and the generation of the connection; each part of at most 1 MiB of a download then has that revision and that generation, and only a `conflict` or another generation starts the read once more.\
    The engine gives no path.\
    The menu of a link and the Android sheet run the probe before a download, so they tell why a file does not open before the user picks it.
-2. One classifier decides from the original remote name, before any change of it, from the first bytes, and from the execute bit:
-   - a **program** never opens from another computer: the last extension of a program, a script, a shortcut, an installer or a package of Windows, macOS or Linux, in any case, so `report.pdf.exe` is a program; the first bytes of a Windows program (`MZ`), of an ELF file, of a Mach-O file, of a universal Mach-O file with a plausible count of architectures, or of a script (`#!`); an execute bit of Unix; and a folder; a system with no execute bit, as Windows, leaves the name and the first bytes to decide;
-   - an **office document that can hold macros**, such as `docm`, `xls` or `odt`, opens as each other file, with the mark of its origin on Windows and macOS (rule 4);
-   - each **other file** opens as a copy.
+2. One classifier checks the original remote name, the first bytes and the Unix execute bit before the app changes the name.
+   - The app MUST NOT open a **program** from another computer.\
+     Each client checks the last extension against the same lists for Windows, macOS, Unix, Android and portable programs, in any letter case.\
+     The lists include scripts, shortcuts, installers, packages, disk images, configuration profiles, system tools and saved searches.\
+     Thus `report.pdf.exe`, `disk.dmg`, `address.webloc` and `query.search-ms` are programs.\
+     With any name, the app also refuses a Windows program (`MZ`), a Windows shortcut (`4C 00 00 00 01 14 02 00`), an ELF file, a Mach-O file, a universal Mach-O file with a plausible count of architectures, or a script (`#!`) by its first bytes.\
+     The app refuses a folder and a file with the execute bit set.\
+     On a system with no execute bit, the name and the first bytes decide.
+   - An **office document that can hold macros**, such as `docm`, `xls` or `odt`, opens with the mark of its origin on Windows and macOS (rule 4).
+   - Each **other file** opens as a copy.
 3. The copy keeps the original extension exactly: the part after the last dot of the name, also after a dot at its start, as Windows reads it, so `.bashrc` copies as `file.bashrc` and `.exe` is a program.\
    The classifier reads a name with no trailing dots and spaces, as Windows runs `evil.exe.` as `evil.exe`.\
    In the part before the extension, the characters that no system allows in a name become `_`, a name of a Windows device and a leading dot get a `_` before them, trailing dots and spaces go, and an empty part becomes `file`.\
