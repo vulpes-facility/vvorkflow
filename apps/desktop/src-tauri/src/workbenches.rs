@@ -330,16 +330,24 @@ fn closed() -> EngineError {
 /// The engine of a window, and the id of its remote engine.
 pub type Picked = (EngineState, Option<String>);
 
-/// The engine of the first window: the engine that the app picked, or the
-/// local engine. The credential store can be slow or wait for the user.
-pub fn picked(engines: &Engines, settings: &Path) -> Picked {
-    if !vvorkflow_server::access::configured(settings) {
-        return (engine_client(None, settings.to_owned()), None);
+/// The engine of the first window (`docs/architecture/workspaces.md`,
+/// "Startup"): the local engine for the folders of the command line, else
+/// the engine that a window moved to last, or the local engine when remote
+/// connections are off or that engine is gone. A saved engine that does not
+/// answer or whose credential the app cannot read stays the engine of the
+/// window, which then shows the error, and the local engine does not start.
+/// The credential store can be slow or wait for the user.
+pub fn picked(engines: &Engines, settings: &Path, folders: bool) -> Picked {
+    let local = || (engine_client(None, settings.to_owned()), None);
+    if folders || !vvorkflow_server::access::configured(settings) {
+        return local();
     }
     let current = engines.list().current;
-    let engine = engines
-        .current()
-        .and_then(|target| engine_client(target, settings.to_owned()));
+    let engine = match engines.current() {
+        Ok(None) => return local(),
+        Err(error) if error.code == vvorkflow_protocol::ErrorCode::NotFound => return local(),
+        target => target.and_then(|target| engine_client(target, settings.to_owned())),
+    };
     (engine, current)
 }
 
@@ -371,8 +379,9 @@ pub fn open_picked(
 ) -> std::io::Result<()> {
     let (reader, handle) = (app.clone(), app.clone());
     let settings = app.state::<Workbenches>().settings.clone();
+    let folders = !app.state::<super::StartupFolders>().0.is_empty();
     first(
-        move || picked(&reader.state::<Engines>(), &settings),
+        move || picked(&reader.state::<Engines>(), &settings, folders),
         move |picked| {
             if let Err(error) = open_first(&handle, picked) {
                 failed(&handle, error);

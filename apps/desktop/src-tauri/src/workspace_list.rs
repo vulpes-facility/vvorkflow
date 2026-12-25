@@ -1,8 +1,9 @@
-//! Workspaces of open windows and saved remote engines for the Workspaces view
-//! and the Switch workspace list (`docs/architecture/workbench.md`,
-//! "Workspaces view"): the recent workspaces of the engine, the count of
-//! their running terminals and of their unsaved drafts, and the window of
-//! this app that shows each one.
+//! Workspaces of the local engine, open windows and saved remote engines for
+//! the Workspaces view and the Switch workspace list
+//! (`docs/architecture/workbench.md`, "Workspaces view"): the recent
+//! workspaces of the engine, the count of their running terminals and of
+//! their unsaved drafts, and the window of this app that shows each one. The
+//! list never starts the local engine.
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
@@ -13,6 +14,8 @@ use vvorkflow_protocol::{
     EngineError, ErrorCode, ForgetWorkspace, ListRecentWorkspaces, ListSessions, RecentWorkspace,
     Request, SessionInfo,
 };
+
+use vvorkflow_server::{Endpoint, EngineClient};
 
 use super::{
     EngineState, Engines, RemoteEngine, browser_error,
@@ -43,8 +46,13 @@ pub struct WorkspaceSection {
     engine: Option<String>,
     /// Whether the window that asks uses this engine.
     current: bool,
+    /// Whether the local engine does not run, which the list never starts.
+    stopped: bool,
     /// Why the engine gave no list.
     error: Option<String>,
+    /// Whether the fix of the error is in Settings > Engine: a credential
+    /// that the app cannot read, or an access that the engine turned off.
+    settings: bool,
     workspaces: Vec<WorkspaceRow>,
 }
 
@@ -67,11 +75,35 @@ pub struct WorkspaceRow {
     window: Option<&'static str>,
 }
 
-/// Use a window's connection in preference to a temporary one. Only a
-/// window can supply a local engine.
+/// Use a window's connection in preference to a temporary one. With no
+/// window on it, the local engine answers only when it runs.
 enum Source {
     Window(EngineState),
     Saved(RemoteEngine),
+    Local,
+}
+
+/// Why an engine gave no list, and whether its fix is in Settings > Engine.
+#[derive(Debug)]
+struct Unlisted {
+    message: String,
+    settings: bool,
+}
+
+impl From<EngineError> for Unlisted {
+    fn from(error: EngineError) -> Self {
+        if error.code == ErrorCode::PermissionDenied {
+            Unlisted {
+                message: "Workspace access is off for this device.".into(),
+                settings: true,
+            }
+        } else {
+            Unlisted {
+                message: error.message,
+                settings: false,
+            }
+        }
+    }
 }
 
 /// Resolve the credential off the runtime threads, inside the deadline for
@@ -113,7 +145,13 @@ pub async fn list_workspaces(
         async move {
             let router = match source {
                 Source::Window(router) => router?,
-                Source::Saved(engine) => saved_router(app, engine).await?,
+                Source::Saved(engine) => {
+                    saved_router(app, engine).await.map_err(|error| Unlisted {
+                        message: error.message,
+                        settings: true,
+                    })?
+                }
+                Source::Local => return local_listing().await,
             };
             read(drafts, |request| {
                 let router = Arc::clone(&router);
@@ -125,7 +163,51 @@ pub async fn list_workspaces(
     .await
 }
 
-type Listing = Result<(Vec<RecentWorkspace>, Vec<SessionInfo>), EngineError>;
+/// The recent workspaces and the terminals of an engine, or none for a local
+/// engine that does not run.
+type Listing = Result<Option<(Vec<RecentWorkspace>, Vec<SessionInfo>)>, Unlisted>;
+
+/// The list of the local engine when no window uses it: none when it does
+/// not run. It reads the lock of the engine first, and then asks it through
+/// one connection that never starts an engine and ends with the read, so
+/// that the engine keeps its idle stop.
+async fn local_listing() -> Listing {
+    let endpoint = Endpoint::of_user().map_err(|message| Unlisted {
+        message,
+        settings: false,
+    })?;
+    let client = Arc::new(EngineClient::of_user(endpoint.clone()));
+    // The lock is a file: read it off the threads of the runtime.
+    let running = move || {
+        let endpoint = endpoint.clone();
+        async move {
+            tokio::task::spawn_blocking(move || endpoint.is_running().unwrap_or(false))
+                .await
+                .unwrap_or(false)
+        }
+    };
+    probe(running, |request| {
+        let client = Arc::clone(&client);
+        async move { client.request(request).await }
+    })
+    .await
+}
+
+/// The list of an engine that runs, or none when it does not: also when it
+/// stops while it answers, as at the end of its idle time.
+async fn probe<R, F>(running: impl Fn() -> R, ask: impl Fn(Request) -> F) -> Listing
+where
+    R: Future<Output = bool>,
+    F: Future<Output = Result<serde_json::Value, EngineError>>,
+{
+    if !running().await {
+        return Ok(None);
+    }
+    match read(None, ask).await {
+        Err(_) if !running().await => Ok(None),
+        listing => listing,
+    }
+}
 
 async fn sections<F: Future<Output = Listing> + Send + 'static>(
     views: &Workbenches,
@@ -139,6 +221,8 @@ async fn sections<F: Future<Output = Listing> + Send + 'static>(
         .into_iter()
         .map(|(id, router)| (id, Source::Window(router)))
         .collect();
+    // The local engine always has a section, first.
+    engines.entry(None).or_insert(Source::Local);
     for engine in saved {
         engines
             .entry(Some(engine.id.clone()))
@@ -152,20 +236,29 @@ async fn sections<F: Future<Output = Listing> + Send + 'static>(
         let asking = asking.to_owned();
         let answer = list(source, drafts);
         reads.spawn(async move {
-            let (workspaces, error) = match within_deadline(answer).await {
-                Ok((recent, sessions)) => (rows(recent, &sessions, &owners, &asking), None),
-                Err(error) if error.code == ErrorCode::PermissionDenied => (
-                    Vec::new(),
-                    Some("Workspace access is off for this device.".into()),
-                ),
-                Err(error) => (Vec::new(), Some(error.message)),
-            };
-            let section = WorkspaceSection {
+            let answer = tokio::time::timeout(ANSWER_TIME, answer)
+                .await
+                .unwrap_or_else(
+                    |_| Err(browser_error("The engine does not answer.".into()).into()),
+                );
+            let mut section = WorkspaceSection {
                 engine,
                 current,
-                error,
-                workspaces,
+                stopped: false,
+                error: None,
+                settings: false,
+                workspaces: Vec::new(),
             };
+            match answer {
+                Ok(Some((recent, sessions))) => {
+                    section.workspaces = rows(recent, &sessions, &owners, &asking);
+                }
+                Ok(None) => section.stopped = true,
+                Err(unlisted) => {
+                    section.error = Some(unlisted.message);
+                    section.settings = unlisted.settings;
+                }
+            }
             (index, section)
         });
     }
@@ -194,7 +287,7 @@ async fn read<F: Future<Output = Result<serde_json::Value, EngineError>>>(
         .ok()
         .and_then(|sessions| parse(sessions).ok())
         .unwrap_or_default();
-    Ok((parse(recent)?, sessions))
+    Ok(Some((parse(recent)?, sessions)))
 }
 
 /// Takes the workspace `key` out of the recent workspaces of the engine
@@ -367,8 +460,11 @@ mod tests {
         let sections = sections(&views, "main", saved.into(), |source, drafts| {
             let ready = ready.clone();
             async move {
-                let Source::Saved(engine) = source else {
-                    panic!("No window uses a local engine");
+                let engine = match source {
+                    Source::Saved(engine) => engine,
+                    // No window uses the local engine, which does not run.
+                    Source::Local => return Ok(None),
+                    Source::Window(_) => panic!("No window is open"),
                 };
                 assert!(drafts.is_some());
                 ready.wait().await;
@@ -403,31 +499,96 @@ mod tests {
         let facts: Vec<_> = sections
             .iter()
             .map(|s| {
-                assert!(!s.current);
+                // No window has the label that asks, as a window of the
+                // local engine has none: only the local section is current.
+                assert_eq!(s.current, s.engine.is_none());
                 (
-                    s.engine.as_deref().unwrap(),
+                    s.engine.as_deref(),
+                    s.stopped,
                     s.workspaces.len(),
                     s.error.as_deref(),
+                    s.settings,
                 )
             })
             .collect();
         assert_eq!(
             facts,
             [
+                (None, true, 0, None, false),
                 (
-                    "denied",
+                    Some("denied"),
+                    false,
                     0,
-                    Some("Workspace access is off for this device.")
+                    Some("Workspace access is off for this device."),
+                    true
                 ),
-                ("offline", 0, Some("Offline.")),
-                ("protocol", 0, Some("Different protocol.")),
-                ("read", 1, None),
-                ("slow", 0, Some("The engine does not answer.")),
+                (Some("offline"), false, 0, Some("Offline."), false),
+                (
+                    Some("protocol"),
+                    false,
+                    0,
+                    Some("Different protocol."),
+                    false
+                ),
+                (Some("read"), false, 1, None, false),
+                (
+                    Some("slow"),
+                    false,
+                    0,
+                    Some("The engine does not answer."),
+                    false
+                ),
             ]
         );
-        let row = &sections[3].workspaces[0];
+        let row = &sections[4].workspaces[0];
         assert_eq!(row.key, "/runner");
         assert_eq!(row.terminals, 0);
         assert_eq!(row.window, None);
+    }
+
+    /// The answers of a local engine: its recent workspaces and no terminals.
+    fn local_answer(
+        request: Request,
+    ) -> std::future::Ready<Result<serde_json::Value, EngineError>> {
+        std::future::ready(match request {
+            Request::ListRecentWorkspaces(_) => Ok(serde_json::json!([recent("/app", None)])),
+            Request::ListSessions(_) => Ok(serde_json::json!([])),
+            other => panic!("The list asks no {other:?}"),
+        })
+    }
+
+    // The list never starts the local engine: an engine that does not run
+    // gets no request, and an engine that stops while it answers, as at the
+    // end of its idle time, is stopped, not an error.
+    #[tokio::test]
+    async fn the_local_engine_lists_only_while_it_runs() {
+        let running = |answers: Vec<bool>| {
+            let answers = std::sync::Mutex::new(answers);
+            move || std::future::ready(answers.lock().unwrap().remove(0))
+        };
+        let never =
+            |request: Request| -> std::future::Ready<Result<serde_json::Value, EngineError>> {
+                panic!("A stopped engine gets no {request:?}")
+            };
+        let stopped = probe(running(vec![false]), never).await.unwrap();
+        assert!(stopped.is_none());
+
+        let (listed, sessions) = probe(running(vec![true]), local_answer)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(listed, [recent("/app", None)]);
+        assert!(sessions.is_empty());
+
+        let gone =
+            |_: Request| std::future::ready(Err(browser_error("The engine stopped.".into())));
+        assert!(
+            probe(running(vec![true, false]), gone)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let failed = probe(running(vec![true, true]), gone).await.unwrap_err();
+        assert_eq!(failed.message, "The engine stopped.");
     }
 }

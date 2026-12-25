@@ -451,11 +451,137 @@ async fn switch_workspace(
     key: String,
     path: String,
 ) -> Result<bool, EngineError> {
-    if focus_owner(&app, &views, engine.as_deref(), &key, Some(window.label()))? {
+    show_on(&app, &window, &views, &engines, engine, &key, path).await
+}
+
+/// Gives the focus to the other window that owns the workspace `key` of the
+/// engine `engine`, or moves this window to that engine, where it opens
+/// `path`. Returns whether this window moved.
+async fn show_on(
+    app: &AppHandle,
+    window: &Window,
+    views: &Workbenches,
+    engines: &Engines,
+    engine: Option<String>,
+    key: &str,
+    path: String,
+) -> Result<bool, EngineError> {
+    if focus_owner(app, views, engine.as_deref(), key, Some(window.label()))? {
         return Ok(false);
     }
-    change_engine(&app, &window, &views, &engines, engine, Some(vec![path])).await?;
+    change_engine(app, window, views, engines, engine, Some(vec![path])).await?;
     Ok(true)
+}
+
+/// The router of the engine `id`, the local engine for none: the router of a
+/// window that uses it, or a new one, which starts the local engine at its
+/// first request.
+async fn router_of(
+    app: &AppHandle,
+    views: &Workbenches,
+    engines: &Engines,
+    id: Option<&str>,
+) -> EngineState {
+    if let Some((_, router)) = views
+        .engines()
+        .into_iter()
+        .find(|(engine, _)| engine.as_deref() == id)
+    {
+        return router;
+    }
+    let target = engine_target(app, engines, id).await?;
+    engine_client(target, views.settings.clone())
+}
+
+/// Starts the local engine, which no window uses
+/// (`docs/architecture/workbench.md`, "Workspaces view"): the window that
+/// asks stays on its engine, and the engine stops at the end of its idle
+/// time when no window comes to it.
+#[tauri::command]
+async fn start_local_engine(views: State<'_, Workbenches>) -> Result<(), EngineError> {
+    use vvorkflow_protocol::{Hello, PROTOCOL_VERSION};
+    let router = engine_client(None, views.settings.clone())?;
+    router
+        .request(Request::Hello(Hello {
+            protocol: PROTOCOL_VERSION,
+        }))
+        .await
+        .map(drop)
+}
+
+/// Makes the project `name` in the projects root of the engine `engine`, the
+/// local engine for none, and gives its path, which opens it as a
+/// workspace. The engine refuses a name that it does not take, or that is
+/// there already.
+#[tauri::command]
+async fn create_engine_workspace(
+    app: AppHandle,
+    views: State<'_, Workbenches>,
+    engines: State<'_, Engines>,
+    engine: Option<String>,
+    name: String,
+) -> Result<String, EngineError> {
+    use vvorkflow_protocol::{CreateProject, Project};
+    let router = router_of(&app, &views, &engines, engine.as_deref()).await?;
+    let made = router
+        .request(Request::CreateProject(CreateProject { name }))
+        .await?;
+    let project: Project = serde_json::from_value(made)
+        .map_err(|error| browser_error(format!("The engine gave no project: {error}.")))?;
+    Ok(project.path)
+}
+
+/// The projects in the projects root of the engine `engine`, from which
+/// Open folder picks a folder of a remote engine. Waits at most 3 seconds.
+#[tauri::command]
+async fn list_engine_projects(
+    app: AppHandle,
+    views: State<'_, Workbenches>,
+    engines: State<'_, Engines>,
+    engine: Option<String>,
+) -> Result<Vec<vvorkflow_protocol::Project>, EngineError> {
+    use vvorkflow_protocol::ListProjects;
+    let list = async {
+        let router = router_of(&app, &views, &engines, engine.as_deref()).await?;
+        let projects = router
+            .request(Request::ListProjects(ListProjects {}))
+            .await?;
+        serde_json::from_value(projects)
+            .map_err(|error| browser_error(format!("The engine gave no projects: {error}.")))
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(3), list)
+        .await
+        .unwrap_or_else(|_| Err(browser_error("The engine does not answer.".into())))
+}
+
+/// Opens the folder `path` of the engine `engine`, the local engine for none,
+/// as a workspace: the other window that owns it gets the focus, or this
+/// window moves to that engine and opens it. A folder of the local engine is
+/// a path of this computer, whose real path is the key of its workspace.
+///
+/// Returns whether this window moved, so that the web UI loads again.
+#[tauri::command]
+async fn open_engine_folder(
+    app: AppHandle,
+    window: Window,
+    views: State<'_, Workbenches>,
+    engines: State<'_, Engines>,
+    engine: Option<String>,
+    path: String,
+) -> Result<bool, EngineError> {
+    let key = match engine {
+        Some(_) => path.clone(),
+        None => {
+            let folder = path.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                vvorkflow_engine::RealPath::resolve(&folder)
+                    .map_or(folder, |real| real.as_str().to_owned())
+            })
+            .await
+            .map_err(|error| browser_error(error.to_string()))?
+        }
+    };
+    show_on(&app, &window, &views, &engines, engine, &key, path).await
 }
 
 /// Opens the workspace `key` of the engine `engine` in a new window, with
@@ -848,6 +974,10 @@ pub fn run() {
             authorize_engine,
             engine_drafts,
             switch_workspace,
+            start_local_engine,
+            create_engine_workspace,
+            list_engine_projects,
+            open_engine_folder,
             focus_workspace,
             open_workspace_window,
             workspace_list::list_workspaces,

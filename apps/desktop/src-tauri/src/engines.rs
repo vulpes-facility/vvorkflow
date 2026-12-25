@@ -845,7 +845,7 @@ mod tests {
         *secrets.slow.lock().unwrap() = Some(("get", remote.id.clone()));
         let (opened, window) = std::sync::mpsc::channel();
         goes_on(move || {
-            let pick = move || workbenches::picked(&engines, &settings);
+            let pick = move || workbenches::picked(&engines, &settings, false);
             let open = move |(engine, current): workbenches::Picked| {
                 let _ = opened.send((engine.is_ok(), current));
             };
@@ -854,6 +854,42 @@ mod tests {
         started.recv().unwrap();
         release.send(()).unwrap();
         assert_eq!(window.recv().unwrap(), (true, Some(remote.id)));
+    }
+
+    // The folders of the command line open on the local engine, also when
+    // the window was last on a remote engine; an engine that is gone gives
+    // the local engine, and a saved engine whose credential the app cannot
+    // read stays the engine of the window, which shows the error.
+    #[test]
+    fn the_first_window_takes_the_local_engine_for_folders_and_for_a_gone_engine() {
+        use super::super::workbenches;
+        let folder = tempfile::tempdir().unwrap();
+        let settings = folder.path().join("settings.json");
+        let listener = r#"{"enabled":true,"address":"127.0.0.1:7879"}"#;
+        std::fs::write(settings.with_file_name("listener.json"), listener).unwrap();
+        let saved = engines(&folder);
+        let remote = saved.add("Remote", "localhost:7878", TOKEN).unwrap();
+        saved.select(Some(&remote.id)).unwrap();
+        let picked = |engines: &Engines, folders| {
+            let (engine, current) = workbenches::picked(engines, &settings, folders);
+            (engine.is_ok(), current)
+        };
+        assert_eq!(picked(&saved, false), (true, Some(remote.id.clone())));
+        assert_eq!(picked(&saved, true), (true, None));
+
+        // A new start with no credential in the store keeps the engine and
+        // its error, and does not start the local engine.
+        let file = folder.path().join("config").join("engines.json");
+        let reopened = Engines::load(file.clone(), Box::new(MemorySecrets::default()));
+        assert_eq!(picked(&reopened, false), (false, Some(remote.id.clone())));
+
+        // The list names an engine that is gone.
+        let mut list: EngineList = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        list.engines.clear();
+        std::fs::write(&file, serde_json::to_vec(&list).unwrap()).unwrap();
+        let gone = Engines::load(file, Box::new(MemorySecrets::default()));
+        assert_eq!(gone.list().current, Some(remote.id));
+        assert_eq!(picked(&gone, false), (true, None));
     }
 
     // The connection manager reads the list while another call waits for
