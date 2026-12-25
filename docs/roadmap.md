@@ -5,12 +5,44 @@ A feature stays in testing until the checks for its target platforms finish.
 
 ## Version 0.19
 
-Version 0.19 adds these changes to [version 0.18](https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.18.0).
+Version 0.19 adds these changes to [version 0.18](https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.18.0):
 
 - Scrolling an [Android terminal](architecture/android.md#terminals-and-recovery) keeps the soft keyboard open or closed, as it was before the scroll.
-- The [Linux user service](architecture/engine.md#linux-user-service) keeps `~/.local/bin/vvorkflow-server` on the installed release for archives and Debian packages.
 - The soft keyboard of an [Android terminal](architecture/android.md#terminals-and-recovery) stays open after a switch from the editor, a rotation or a change in window size.
+- On Android, a pinch or **Text size** changes the text size of the terminals and of the editor, the Markdown preview and the diff of a file ([Text size](architecture/android.md#text-size)).\
+  The device keeps one size for all the terminals and one for all the text views.\
+  The line at the top stays in its place, and a caret in view stays in view.
+- The Android app keeps its content above the navigation bar, the display cutout and the soft keyboard ([Window insets](architecture/android.md#window-insets)).
+- A terminal highlights and opens only web addresses that start with `http://` or `https://`, have a host and have no user name or password ([Links](architecture/terminals.md#links), rule 3).\
+  The pointer on a hyperlink of a program shows the URL that the terminal opens.
+- While a program in a terminal requests mouse reports, the notice of a file link names **Shift+right-click** for the menu of the link ([Links](architecture/terminals.md#links)).
+- The Workspaces view always shows the local engine first, and the section of each engine has **New workspace** and **Open folder** for that engine ([Workspaces view](architecture/workbench.md#workspaces-view)).\
+  A window moves to another engine only when it opens a workspace or a folder of that engine, and Settings > Engine has no action that moves a window ([Connection manager](architecture/peers.md#connection-manager), rule 4).
+- Only a window on the local engine takes the files that the user drops from the system, and only the files of that drop ([Drops from the system](architecture/files.md#drops-from-the-system)).
+- Copies of remote files refuse more types of programs, such as installers, disk images, shortcuts, Office add-ins and Remote Desktop connections ([Copies of remote files](architecture/files.md#copies-of-remote-files)).\
+  Access databases open with the mark of their origin, as office documents with macros do.
+- On Windows, `vv ide launch` through `cmd.exe` refuses a `"`, `%` or `!` in the program path or in a word in quotes, because `cmd.exe` does not keep these characters ([IDE actions of agents](architecture/workbench.md#ide-actions-of-agents), rule 6).
 - The Android app, the Pager history of the desktop, and the messages of the engine show each path of a PC on Windows in its plain form, without `\\?\` ([Engineering](conventions/engineering.md#normalize-paths-at-each-boundary), rules 4 and 6).
+- On Windows, one path rule of the engine gives the plain form of a path to the shell, to the apps of the menu of an entry and to the external terminal ([Engineering](conventions/engineering.md#normalize-paths-at-each-boundary), rule 4).\
+  These actions refuse a path that has no plain form and tell this limit of Windows.
+- **Open in external terminal** opens only the projects root or a folder of an open worktree, after the local engine checks the folder ([External terminal](architecture/workbench.md#external-terminal)).
+- The [Linux user service](architecture/engine.md#linux-user-service) keeps `~/.local/bin/vvorkflow-server` on the installed release for archives and Debian packages.
+- The Linux user command also installs in a home folder on NFS or FUSE, where the file system cannot exchange two links in one step ([Linux user service](architecture/engine.md#linux-user-service)).
+
+The [milestone table](#existing-milestones) gives the status of each milestone.
+
+### Checks of version 0.19
+
+CI runs the screen tests in Chromium and WebKit.\
+It runs the app tests on Windows, Linux and macOS, and the Android check on an emulator.\
+It builds the Linux engine on x64 and ARM64.\
+It writes the third-party notices of each package and checks their licenses.\
+After the release, the [update check](../.github/workflows/update-check.yml) updates the installed Windows app of version 0.18 to version 0.19 through the status bar of the app.
+
+These checks are still open:
+
+- The [text size](architecture/android.md#text-size) and the soft keyboard of the [terminals](architecture/android.md#terminals-and-recovery) on a physical Android phone.
+- The [Linux user command](architecture/engine.md#linux-user-service) in a home folder on NFS on a real server.
 
 ## Version 0.18
 
