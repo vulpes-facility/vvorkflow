@@ -1,12 +1,14 @@
 // Real input of the system in the app on Windows: a drag of a tab with the
 // mouse, the keys of the tabs from the keyboard of the system
 // (docs/architecture/workbench.md, "Tabs"), and a drag of a file from
-// another program ("Drops from the system"). The tests through WebDriver give
-// their keys to WebView2 through its automation input, not through the
-// messages of the window. It runs with `VVORKFLOW_APP` only on a runner of
-// CI (`CI`), because it moves the mouse, presses keys and takes the
-// foreground. It runs after the foreground test, which needs a computer with
-// no input in the last minutes.
+// another program ("Drops from the system"), and Alt+V and a paste of an
+// image in a terminal (docs/architecture/terminals.md, "Paste warnings").
+// The tests through WebDriver give their keys to WebView2 through its
+// automation input, not through the messages of the window. It runs with
+// `VVORKFLOW_APP` only in the Windows job of GitHub Actions, which also sets
+// `VVORKFLOW_SYSTEM_INPUT=1`, because it moves the mouse, presses keys,
+// takes the foreground and changes the clipboard. It runs after the
+// foreground test, which needs a computer with no input in the last minutes.
 import assert from 'node:assert/strict'
 import { spawnSync, type ChildProcess } from 'node:child_process'
 import {
@@ -26,7 +28,13 @@ import { activeTitle, screen, typeInTerminal } from './terminal.ts'
 import { Key, Session, startDriver, stopDriver, until } from './webdriver.ts'
 
 const app = process.env.VVORKFLOW_APP
-const runs = !!app && process.platform === 'win32' && !!process.env.CI
+const runs =
+  !!app &&
+  process.platform === 'win32' &&
+  process.env.GITHUB_ACTIONS === 'true' &&
+  process.env.VVORKFLOW_SYSTEM_INPUT === '1'
+/** The most time of a helper of PowerShell of these tests. */
+const helperTime = 60_000
 const driver = 'http://127.0.0.1:4444'
 const here = dirname(fileURLToPath(import.meta.url))
 const script = join(here, 'system-input.ps1')
@@ -68,9 +76,14 @@ async function input(session: Session, steps: Step[]) {
     {
       encoding: 'utf8',
       env: { ...process.env, VVORKFLOW_INPUT_STEPS: JSON.stringify(steps) },
+      timeout: helperTime,
     },
   )
-  assert.equal(sent.status, 0, sent.stderr || sent.stdout)
+  assert.equal(
+    sent.status,
+    0,
+    String(sent.error ?? (sent.stderr || sent.stdout)),
+  )
 }
 
 /**
@@ -222,23 +235,25 @@ const terminalModes = (session: Session) =>
      return null`,
   )
 
-/** Puts an image with no text on the clipboard of the runner. */
-function copyImage() {
-  const copied = spawnSync(
+/**
+ * Clears the clipboard of the runner, and then puts an image with no text on
+ * it when `image` is true.
+ */
+function setClipboard(image: boolean) {
+  const commands = [
+    'Add-Type -AssemblyName System.Windows.Forms, System.Drawing',
+    '[System.Windows.Forms.Clipboard]::Clear()',
+  ]
+  if (image)
+    commands.push(
+      '[System.Windows.Forms.Clipboard]::SetImage((New-Object System.Drawing.Bitmap 7, 5))',
+    )
+  const set = spawnSync(
     'pwsh',
-    [
-      '-NoProfile',
-      '-STA',
-      '-Command',
-      [
-        'Add-Type -AssemblyName System.Windows.Forms, System.Drawing',
-        '[System.Windows.Forms.Clipboard]::Clear()',
-        '[System.Windows.Forms.Clipboard]::SetImage((New-Object System.Drawing.Bitmap 7, 5))',
-      ].join('; '),
-    ],
-    { encoding: 'utf8' },
+    ['-NoProfile', '-STA', '-Command', commands.join('; ')],
+    { encoding: 'utf8', timeout: helperTime },
   )
-  assert.equal(copied.status, 0, copied.stderr || copied.stdout)
+  assert.equal(set.status, 0, String(set.error ?? (set.stderr || set.stdout)))
 }
 
 test(
@@ -258,7 +273,6 @@ test(
       'clipboard-image.ps1',
     ])
       copyFileSync(join(here, name), join(folder, name))
-    copyImage()
     const readers = [
       ['node', 'plain'],
       ['node', 'kitty'],
@@ -308,6 +322,7 @@ test(
       ) as unknown
     }
     try {
+      setClipboard(true)
       await until(
         () => session.findText('[role="treeitem"]', 'notes.md'),
         'notes.md shows in the Explorer',
@@ -342,34 +357,45 @@ test(
         { cause: thrown },
       )
     } finally {
-      await session.close()
+      try {
+        await session.close()
+      } finally {
+        setClipboard(false)
+      }
     }
     const report = JSON.stringify(seen)
     // The log of the job keeps what each reader got, also when it passes.
     t.diagnostic(report)
     // A reader of records gets the record of Windows Terminal for Alt+V:
-    // the key V with its character and Alt.
-    const records = seen.records as number[][]
+    // the key V with its character and Alt. ConPTY gives it no record for
+    // the empty bracketed paste, which only a reader of VT input gets: the
+    // characters of its key presses are `v` and `q`, and the key releases
+    // do not count.
+    const pressed = (seen.records as number[][]).filter(
+      ([, , , down]) => down === 1,
+    )
+    assert.equal(
+      String.fromCharCode(
+        ...pressed.flatMap(([, , character]) => (character ? [character] : [])),
+      ),
+      'vq',
+      report,
+    )
     assert.ok(
-      records.some(
-        ([key, , character, down, state]) =>
-          key === 0x56 && character === 0x76 && down === 1 && (state! & 3) > 0,
+      pressed.some(
+        ([key, , character, , state]) =>
+          key === 0x56 && character === 0x76 && (state! & 3) > 0,
       ),
       report,
     )
-    // A reader of VT input gets ESC v for Alt+V, or with the Kitty keys
-    // CSI 118;3u, and the empty bracketed paste for Ctrl+V.
-    for (const [runtime, keys] of readers) {
-      const text = seen[`${runtime}-${keys}`] as string
-      assert.ok(
-        text.includes(keys === 'plain' ? '\x1bv' : '\x1b[118;3u'),
+    // A reader of VT input gets exactly ESC v for Alt+V, or with the Kitty
+    // keys CSI 118;3u, then the empty bracketed paste for Ctrl+V, then q.
+    for (const [runtime, keys] of readers)
+      assert.equal(
+        seen[`${runtime}-${keys}`],
+        `${keys === 'plain' ? '\x1bv' : '\x1b[118;3u'}\x1b[200~\x1b[201~q`,
         `${runtime}-${keys}: ${report}`,
       )
-      assert.ok(
-        text.includes('\x1b[200~\x1b[201~'),
-        `${runtime}-${keys}: ${report}`,
-      )
-    }
     // A program in the terminal reads the image of the clipboard.
     assert.equal(seen.clipboard, 'clipboard-image 7x5', report)
   },

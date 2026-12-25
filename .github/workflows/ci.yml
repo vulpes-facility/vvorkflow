@@ -316,6 +316,9 @@ jobs:
           VVORKFLOW_LONG_VIDEO: ${{ runner.temp }}\long.webm
           # The runner may show windows: observe the windows of the helpers.
           VVORKFLOW_OBSERVE_WINDOWS: "1"
+          # Real input of the system and the clipboard, only on this runner
+          # (apps/desktop/e2e-app/system-input.test.ts).
+          VVORKFLOW_SYSTEM_INPUT: "1"
         run: pnpm --filter @vvorkflow/desktop test:app
 
   # The app core with WKWebView on macOS, which no WebDriver drives: the app

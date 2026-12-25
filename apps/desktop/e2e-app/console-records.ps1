@@ -2,7 +2,8 @@
 # the VT input of the console reads the keys, for system-input.test.ts. It
 # turns on bracketed paste, prints `<Name>-ready`, keeps each key record
 # until the press of `q`, and writes them to -Log as a JSON list of
-# [virtual key, scan code, character, down, control key state].
+# [virtual key, scan code, character, down, control key state]. ConPTY gives
+# such a reader no records for an empty bracketed paste.
 param([string]$Name, [string]$Log)
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
@@ -25,37 +26,49 @@ public static class ConsoleRecords {
   [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetConsoleMode(IntPtr handle, uint mode);
   [DllImport("kernel32.dll", SetLastError = true)] static extern bool ReadConsoleInputW(IntPtr handle, [Out] INPUT_RECORD[] records, uint length, out uint read);
 
-  public static string Read() {
+  static IntPtr input;
+  static uint before;
+
+  /// Turns the console input to records with no line input, no echo, no
+  /// processed input and no VT input, or throws.
+  public static void Start() {
     // STD_INPUT_HANDLE
-    var input = GetStdHandle(-10);
-    uint mode;
-    if (!GetConsoleMode(input, out mode)) throw new InvalidOperationException("GetConsoleMode: " + Marshal.GetLastWin32Error());
-    // ENABLE_EXTENDED_FLAGS | ENABLE_WINDOW_INPUT: no line input, no echo,
-    // no processed input and no VT input.
-    SetConsoleMode(input, 0x88);
+    input = GetStdHandle(-10);
+    if (!GetConsoleMode(input, out before)) throw new InvalidOperationException("GetConsoleMode: " + Marshal.GetLastWin32Error());
+    // ENABLE_EXTENDED_FLAGS | ENABLE_WINDOW_INPUT
+    if (!SetConsoleMode(input, 0x88)) throw new InvalidOperationException("SetConsoleMode: " + Marshal.GetLastWin32Error());
+  }
+
+  /// Gives the console input its mode from before `Start`.
+  public static void Stop() { SetConsoleMode(input, before); }
+
+  /// The key records until the press of `q`, as a JSON list.
+  public static string Read() {
     var log = new StringBuilder("[");
     var records = new INPUT_RECORD[64];
-    try {
-      for (;;) {
-        uint read;
-        if (!ReadConsoleInputW(input, records, (uint)records.Length, out read))
-          throw new InvalidOperationException("ReadConsoleInputW: " + Marshal.GetLastWin32Error());
-        for (var i = 0; i < read; i++) {
-          var record = records[i];
-          // KEY_EVENT
-          if (record.EventType != 1) continue;
-          if (log.Length > 1) log.Append(',');
-          log.AppendFormat("[{0},{1},{2},{3},{4}]", record.Vk, record.Sc, (int)record.Uc, record.KeyDown, record.Cs);
-          if (record.KeyDown != 0 && record.Uc == 'q') return log.Append(']').ToString();
-        }
+    for (;;) {
+      uint read;
+      if (!ReadConsoleInputW(input, records, (uint)records.Length, out read))
+        throw new InvalidOperationException("ReadConsoleInputW: " + Marshal.GetLastWin32Error());
+      for (var i = 0; i < read; i++) {
+        var record = records[i];
+        // KEY_EVENT
+        if (record.EventType != 1) continue;
+        if (log.Length > 1) log.Append(',');
+        log.AppendFormat("[{0},{1},{2},{3},{4}]", record.Vk, record.Sc, (int)record.Uc, record.KeyDown, record.Cs);
+        if (record.KeyDown != 0 && record.Uc == 'q') return log.Append(']').ToString();
       }
-    } finally {
-      SetConsoleMode(input, mode);
     }
   }
 }
 '@
-[Console]::Out.Write("`e[?2004h$Name-ready`r`n")
-$records = [ConsoleRecords]::Read()
-[Console]::Out.Write("`e[?2004l")
+# The reader is ready only after the mode of the console input is set.
+[ConsoleRecords]::Start()
+try {
+  [Console]::Out.Write("`e[?2004h$Name-ready`r`n")
+  $records = [ConsoleRecords]::Read()
+  [Console]::Out.Write("`e[?2004l")
+} finally {
+  [ConsoleRecords]::Stop()
+}
 [IO.File]::WriteAllText($Log, $records)

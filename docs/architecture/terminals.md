@@ -148,7 +148,9 @@ The next output can move the cursor to that row, but the engine does not restore
    The middle button does not paste on Windows.
 7. `tests/terminal-paste.test.ts` checks the rule, and `e2e/terminal-paste-rules.spec.ts` checks the dialog on the stories of each system.\
    On a runner of CI, `e2e-app/system-input.test.ts` puts an image with no text on the clipboard and presses Alt+V and Ctrl+V with real keys of the system in a terminal of the app on Windows.\
-   It checks that a reader of the console input records, and programs of Node.js and Bun with and without the Kitty keys, as Claude Code, get Alt+V as Windows Terminal sends it and the empty bracketed paste, and that a program in the terminal reads the image as Claude Code does.
+   A reader of the console input records gets the record of Alt+V that Windows Terminal sends, with the character `v` and Alt, and ConPTY gives it no record for the empty bracketed paste.\
+   Programs of Node.js and Bun that read VT input, with and without the Kitty keys, as Claude Code, get exactly `ESC v`, or `CSI 118;3u` with the Kitty keys, and then the two markers of the empty bracketed paste.\
+   A program in the terminal reads the image as Claude Code does.
 
 ### Paste filter
 
