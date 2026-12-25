@@ -31,9 +31,12 @@ export interface FileDropSource {
    */
   watch(listener: (drag: FileDrag) => void): () => void
   /** The real path and the kind of each path, only after a drop. */
-  inspect(paths: string[]): Promise<DroppedItem[]>
-  /** Copies dropped paths into a folder of an open worktree. */
-  copy(sources: string[], worktree: string, folder: string): Promise<void>
+  inspect(paths: string[], forCopy: boolean): Promise<DroppedItem[]>
+  /** Copies the paths into an open worktree, or releases them on Cancel. */
+  finishCopy(
+    sources: string[],
+    destination: { worktree: string; path: string } | null,
+  ): Promise<void>
 }
 
 /** The part of the window under the pointer. */

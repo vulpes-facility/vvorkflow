@@ -8,7 +8,8 @@ const story = (id: string) =>
 const worktree = '~/code/vvorkflow.terminal-tabs'
 
 type Recorded = {
-  inspectedDrops?: string[][]
+  inspectedDrops?: { paths: string[]; forCopy: boolean }[]
+  cancelledDrops?: string[][]
   droppedCopies?: { sources: string[]; worktree: string; folder: string }[]
   addedFolders?: string[]
   terminalInput?: string[]
@@ -31,9 +32,20 @@ async function drag(page: Page, target: Locator, paths: string[], drop = true) {
 
 const recorded = (page: Page) =>
   page.evaluate((): Recorded => {
-    const { inspectedDrops, droppedCopies, addedFolders, terminalInput } =
-      window as unknown as Recorded
-    return { inspectedDrops, droppedCopies, addedFolders, terminalInput }
+    const {
+      inspectedDrops,
+      cancelledDrops,
+      droppedCopies,
+      addedFolders,
+      terminalInput,
+    } = window as unknown as Recorded
+    return {
+      inspectedDrops,
+      cancelledDrops,
+      droppedCopies,
+      addedFolders,
+      terminalInput,
+    }
   })
 
 test('a file of a worktree opens where it drops, and a file of no worktree offers its folder', async ({
@@ -79,7 +91,7 @@ test('a file of a worktree opens where it drops, and a file of no worktree offer
   ).toHaveAttribute('aria-selected', 'true')
   await expect(hint).toBeHidden()
   expect((await recorded(page)).inspectedDrops).toEqual([
-    [`${worktree}/README.md`],
+    { paths: [`${worktree}/README.md`], forCopy: false },
   ])
 
   await drag(page, editor, ['/home/kim/notes.txt'])
@@ -108,13 +120,33 @@ test('a drop on a folder of the Explorer copies into it after one question', asy
   ])
   await expect(page.getByRole('tab', { name: 'README.md' })).toHaveCount(0)
   expect((await recorded(page)).inspectedDrops).toEqual([
-    ['/home/kim/notes.txt'],
+    { paths: ['/home/kim/notes.txt'], forCopy: true },
   ])
   await dialog.getByRole('button', { name: 'Copy', exact: true }).click()
   await expect(dialog).toBeHidden()
   expect((await recorded(page)).droppedCopies).toEqual([
     { sources: ['/home/kim/notes.txt'], worktree, folder: 'apps' },
   ])
+})
+
+test('Cancel and Escape release the sources without a copy', async ({
+  page,
+}) => {
+  await page.goto(story('files'))
+  const row = page.getByRole('treeitem', { name: /^apps\b/ })
+  const dialog = page.getByRole('dialog', { name: 'Copy 1 item into apps?' })
+  await drag(page, row, ['/first.txt'])
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(dialog).toBeHidden()
+  await drag(page, row, ['/second.txt'])
+  await expect(dialog).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  expect((await recorded(page)).cancelledDrops).toEqual([
+    ['/first.txt'],
+    ['/second.txt'],
+  ])
+  expect((await recorded(page)).droppedCopies).toBeUndefined()
 })
 
 test('below the rows of the Explorer, a dropped folder opens or joins the workspace, and a file does nothing', async ({
@@ -151,4 +183,7 @@ test('a drop on a terminal pastes the quoted paths', async ({ page }) => {
   await expect
     .poll(async () => (await recorded(page)).terminalInput?.join(''))
     .toContain(`'/home/kim/my notes.txt' /home/kim/a.md `)
+  expect((await recorded(page)).inspectedDrops).toEqual([
+    { paths: ['/home/kim/my notes.txt', '/home/kim/a.md'], forCopy: false },
+  ])
 })

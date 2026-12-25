@@ -201,9 +201,11 @@ The `app-macos` job checks a video of one part and a video of more than one part
 2. Before it reads any path, `inspect_dropped_paths` MUST check that each name is an exact UTF-8 name from that drop.\
    The page can select some of the paths.\
    It cannot supply a different spelling, a child path or a path from another window.
-3. Before it asks the engine for the target folder, `import_dropped_entries` MUST check that each source was in that inspection.\
+3. Only a drop on a copy target keeps its paths after a successful inspection.\
+   Before it asks the engine for the target folder, `import_dropped_entries` MUST check that each source was in that inspection.\
    A drop that the page ignores while it asks about a copy MUST keep the sources of the question.\
-   The next accepted drop replaces them.\
+   A failed copy permits another try.\
+   A successful copy, **Cancel**, or the next accepted drop ends the permission.\
    A change of engine or the close of the window removes both lists.
 
 ### External apps and file managers

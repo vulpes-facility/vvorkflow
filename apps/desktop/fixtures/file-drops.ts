@@ -9,7 +9,8 @@ declare global {
     /** Gives the stories a drag of files from the system, as the app core does. */
     dragFiles?: (drag: FileDrag) => void
     /** Each list of paths that the page asked the app core to read. */
-    inspectedDrops?: string[][]
+    inspectedDrops?: { paths: string[]; forCopy: boolean }[]
+    cancelledDrops?: string[][]
     /** The copies of dropped paths into the worktrees. */
     droppedCopies?: { sources: string[]; worktree: string; folder: string }[]
     /** The folders that the stories added to the workspace. */
@@ -36,15 +37,20 @@ export const sampleFileDrops: FileDropSource = {
       listeners.delete(listener)
     }
   },
-  inspect: async (paths) => {
-    ;(window.inspectedDrops ??= []).push(paths)
+  inspect: async (paths, forCopy) => {
+    ;(window.inspectedDrops ??= []).push({ paths, forCopy })
     return paths.map((path): DroppedItem => ({
       path,
       real: path,
       kind: /\.[^/\\]+$/.test(path) ? 'file' : 'folder',
     }))
   },
-  copy: async (sources, worktree, folder) => {
+  finishCopy: async (sources, destination) => {
+    if (!destination) {
+      ;(window.cancelledDrops ??= []).push(sources)
+      return
+    }
+    const { worktree, path: folder } = destination
     ;(window.droppedCopies ??= []).push({ sources, worktree, folder })
   },
 }

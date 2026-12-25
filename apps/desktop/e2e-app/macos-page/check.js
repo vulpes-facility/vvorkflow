@@ -181,8 +181,11 @@ async function checkAccess() {
 async function checkDrop(worktree) {
   const paths = [worktree + '/clip.webm']
   for (const [command, args] of [
-    ['inspect_dropped_paths', { paths }],
-    ['import_dropped_entries', { sources: paths, worktree, folder: '' }],
+    ['inspect_dropped_paths', { paths, forCopy: true }],
+    [
+      'import_dropped_entries',
+      { sources: paths, destination: { worktree, path: '' } },
+    ],
   ]) {
     const code = await invoke(command, args).then(
       () => 'allowed',

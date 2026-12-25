@@ -178,7 +178,8 @@ export function FileDrop({
     setHover(undefined)
     if (!found || !drag.paths.length) return
     if (!context.local) return notify(remoteDropMessage)
-    source.inspect(drag.paths).then(
+    const forCopy = found.zone.kind === 'explorer' && !!found.zone.folder
+    source.inspect(drag.paths, forCopy).then(
       (list) => act(planDrop(found.zone, list, context), found),
       (thrown: unknown) => notify(errorText(thrown)),
     )
@@ -188,6 +189,27 @@ export function FileDrop({
   const close = () => {
     setError(undefined)
     setAsked(undefined)
+  }
+  const finish = (copy: boolean) => {
+    if (!asked || pending) return
+    const { sources, worktree, folder } = asked
+    setPending(true)
+    source
+      .finishCopy(sources, copy ? { worktree, path: folder } : null)
+      .then(
+        () => {
+          if (copy) onCopied(worktree)
+          close()
+        },
+        (thrown: unknown) => {
+          if (copy) setError(errorText(thrown))
+          else {
+            close()
+            notify(errorText(thrown))
+          }
+        },
+      )
+      .finally(() => setPending(false))
   }
   const names = asked?.sources.map(nameOf) ?? []
   return (
@@ -223,7 +245,7 @@ export function FileDrop({
       <Dialog
         open={asked !== undefined}
         onOpenChange={(next) => {
-          if (!next && !pending) close()
+          if (!next) finish(false)
         }}
       >
         <DialogContent showCloseButton={false}>
@@ -246,7 +268,7 @@ export function FileDrop({
               type="button"
               variant="ghost"
               disabled={pending}
-              onClick={close}
+              onClick={() => finish(false)}
             >
               Cancel
             </Button>
@@ -254,20 +276,7 @@ export function FileDrop({
               type="button"
               disabled={pending}
               aria-describedby={error ? alert : undefined}
-              onClick={() => {
-                if (!asked) return
-                setPending(true)
-                source
-                  .copy(asked.sources, asked.worktree, asked.folder)
-                  .then(
-                    () => {
-                      onCopied(asked.worktree)
-                      close()
-                    },
-                    (thrown: unknown) => setError(errorText(thrown)),
-                  )
-                  .finally(() => setPending(false))
-              }}
+              onClick={() => finish(true)}
             >
               Copy
             </Button>
