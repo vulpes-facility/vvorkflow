@@ -183,6 +183,15 @@ export const WindowsDark: Story = {
 /** Linux has no native decorations: the title bar holds round GNOME buttons. */
 export const LinuxDark: Story = { args: { platform: 'linux', windowControls } }
 
+/** The reference uses the window's keycaps and the gestures of terminal links. */
+export const KeyboardShortcuts: Story = { ...WindowsDark }
+export const KeyboardShortcutsLight: Story = { ...MacosLight }
+export const KeyboardShortcutsGestures: Story = { ...MacosDark }
+export const KeyboardShortcutsReflow320: Story = {
+  ...LinuxDark,
+  globals: { colorScheme: 'light' },
+}
+
 /** About vvorkflow, which the Help menu and the palette open on Windows. */
 export const About: Story = {
   args: {
@@ -190,8 +199,8 @@ export const About: Story = {
     windowControls,
     about: sampleAbout,
     notices: sampleNotices,
-    engineVersion: '0.17.0-dev.10+123abcd',
-    engineProtocol: 15,
+    engineVersion: '0.19.0-dev.10+123abcd',
+    engineProtocol: 19,
   },
 }
 export const AboutLight: Story = {

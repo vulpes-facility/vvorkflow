@@ -23,7 +23,8 @@ SPEC = re.compile(r"e2e/[^/]+\.spec\.ts")
 # The files that the Android app and its emulator check read: the web entry
 # and the code that it imports, the TypeScript configurations, the Rust files
 # of its app core and its icons, the Gradle project, the crates of the app
-# core and of the PC engine, the third-party notices that the APK carries,
+# core and of the PC engine, the third-party notices that the APK carries
+# with the license of the repository,
 # the workspace manifests, the locks, and CI itself
 # with the setup of the Android toolchain (docs/conventions/git.md).
 ANDROID = [
@@ -40,16 +41,16 @@ ANDROID = [
         "src-tauri/gen/android/**", "e2e-app/android.test.ts", "e2e-app/webdriver.ts",
     )),
     "crates/vvorkflow-engine/**", "crates/vvorkflow-protocol/**", "crates/vvorkflow-server/**",
-    "third-party/**", "Cargo.toml", "package.json", "pnpm-workspace.yaml",
+    "third-party/**", "LICENSE", "Cargo.toml", "package.json", "pnpm-workspace.yaml",
     "pnpm-lock.yaml", "Cargo.lock", "rust-toolchain.toml",
     ".github/workflows/ci.yml", ".github/actions/android/**", ".github/scripts/ci_plan.py",
 ]
 
 # The unit template and the embedded plugin are in the server crate, and the
-# license of each package carries the notices of `third-party/`.
+# license of each package carries the notices of `third-party/` and `LICENSE`.
 ENGINE = [
     "apps/desktop/src-tauri/tauri.bundle.json",
-    "crates/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "third-party/**",
+    "crates/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "third-party/**", "LICENSE",
     ".github/actions/engine/**", ".github/workflows/ci.yml",
     *(f".github/scripts/{name}" for name in (
         "ci_plan.py", "engine_packages.py", "test_engine_packages.py",

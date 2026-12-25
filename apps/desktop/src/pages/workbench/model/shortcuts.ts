@@ -1,3 +1,4 @@
+import type { SystemItem } from '@/shared/api'
 import type { Platform } from '@/shared/lib'
 
 /**
@@ -173,6 +174,7 @@ const fixed = {
   'close-window': { name: 'Close window', keys: ['mod+shift+w'] },
   find: { name: 'Find', keys: ['mod+f'] },
   'open-external-terminal': { name: 'Open in external terminal' },
+  'keyboard-shortcuts': { name: 'Keyboard shortcuts' },
   'check-for-updates': { name: 'Check for updates' },
   about: { name: 'About vvorkflow' },
   exit: { name: 'Exit' },
@@ -211,6 +213,18 @@ const named: Readonly<Record<CommandId, { name: string }>> = {
 /** The name of a command, from the one table of the commands. */
 export const commandName = (id: CommandId) => named[id].name
 
+/** Native items from menu.rs. Only the macOS menus use these items.
+ * Quit and Minimize reserve their keys on the other platforms too. */
+export const nativeShortcuts: Partial<
+  Record<SystemItem, { name: string; shortcut: string }>
+> = {
+  hide: { name: 'Hide vvorkflow', shortcut: 'cmd+h' },
+  hideOthers: { name: 'Hide others', shortcut: 'cmd+alt+h' },
+  quit: { name: 'Quit vvorkflow', shortcut: 'mod+q' },
+  minimize: { name: 'Minimize', shortcut: 'mod+m' },
+  fullscreen: { name: 'Enter full screen', shortcut: 'cmd+ctrl+f' },
+}
+
 /**
  * The keys of the text fields, the editor, and the system, which no command
  * of the table takes.
@@ -223,10 +237,7 @@ export const systemKeys = [
   'mod+z',
   'mod+y',
   'mod+shift+z',
-  'mod+q',
-  'mod+m',
-  // Hide vvorkflow, on macOS only.
-  'cmd+h',
+  ...Object.values(nativeShortcuts).map(({ shortcut }) => shortcut),
   'mod+shift+c',
   'mod+alt+i',
 ]

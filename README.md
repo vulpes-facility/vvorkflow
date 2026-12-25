@@ -995,4 +995,14 @@ The project conventions are in [`docs/conventions/`](docs/conventions/).
 
 ## License
 
-[MIT](LICENSE)
+Copyright (C) 2026 Chan-yeong Kang
+
+This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License, version 3 only, as published by the Free Software Foundation.\
+This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.\
+See the GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License along with this program in [`LICENSE`](LICENSE).\
+If not, see <https://www.gnu.org/licenses/>.
+
+The SPDX identifier of the license is `AGPL-3.0-only`.\
+The releases up to 0.18.0 are under the MIT License, in the `LICENSE` file of each release.

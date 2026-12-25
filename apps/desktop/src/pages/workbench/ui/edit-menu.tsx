@@ -9,17 +9,8 @@ import {
   ContextMenuTrigger,
 } from '@/shared/ui'
 import { localKey } from '../model/command-input'
-import { editNames } from '../model/menus'
+import { editNames, editShortcut } from '../model/menus'
 import { editTarget, runEditAction } from './edit-action'
-
-const shortcuts: Record<EditAction, string> = {
-  undo: 'mod+z',
-  redo: 'mod+shift+z',
-  cut: 'mod+x',
-  copy: 'mod+c',
-  paste: 'mod+v',
-  selectAll: 'mod+a',
-}
 
 function keyboardPoint(target: HTMLElement) {
   const box = (target.closest('.cm-scroller') ?? target).getBoundingClientRect()
@@ -77,8 +68,7 @@ export function EditMenu({ platform }: { platform: Platform }) {
   }, [])
   function item(action: EditAction) {
     if (!menu) return null
-    const keys =
-      action === 'redo' && platform === 'windows' ? 'mod+y' : shortcuts[action]
+    const keys = editShortcut(action, platform)
     return (
       <ContextMenuItem
         disabled={!menu.enabled[action]}
