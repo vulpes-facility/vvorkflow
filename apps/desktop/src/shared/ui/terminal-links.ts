@@ -562,6 +562,15 @@ export function tapWebLinks(
  * output that `actions` accepts, relative to the current folder, which
  * starts at `folder`. A click with the modifier of `activates` opens it.
  * Answers the current folder, for the hyperlinks of the program.
+ *
+ * xterm.js asks the providers again each time the rows of the link under
+ * the pointer render, also when a program such as Claude Code draws the same
+ * text again, and it has no link until the providers answer. A check waits
+ * for the engine, so the links keep the answers of the paths of the last
+ * line that xterm.js asked for, by the current folder: the next question for
+ * the same paths answers at once, and the link stays with its underline and
+ * its pointer. A line with other paths, or another folder, checks again, and
+ * a click always looks for the file again.
  */
 export function linkFiles(
   terminal: Terminal,
@@ -577,6 +586,8 @@ export function linkFiles(
       return reported !== undefined
     }),
   )
+  let answers = new Map<string, CheckedFileLink | undefined>()
+  let asked = 0
   const provider = terminal.registerLinkProvider({
     provideLinks(y, callback) {
       const act = actions()
@@ -585,11 +596,8 @@ export function linkFiles(
       const found = findFileLinks(text).filter(onRow(cells, y))
       if (found.length === 0) return callback(undefined)
       const place = current
-      void Promise.all(
-        found.map(({ target }) =>
-          act.check(target, place).catch(() => undefined),
-        ),
-      ).then((checked) => {
+      const keys = found.map(({ target }) => JSON.stringify([place, target]))
+      const answer = (checked: readonly (CheckedFileLink | undefined)[]) => {
         const links = found.flatMap((link, index) => {
           const accepted = checked[index]
           if (!accepted) return []
@@ -604,6 +612,22 @@ export function linkFiles(
           ]
         })
         callback(links.length > 0 ? links : undefined)
+      }
+      if (keys.every((key) => answers.has(key)))
+        return answer(keys.map((key) => answers.get(key)))
+      // Only the answers of the last question stay, also when an earlier
+      // one comes later.
+      const question = ++asked
+      void Promise.all(
+        found.map(({ target }, index) =>
+          answers.has(keys[index]!)
+            ? answers.get(keys[index]!)
+            : act.check(target, place).catch(() => undefined),
+        ),
+      ).then((checked) => {
+        if (question === asked)
+          answers = new Map(keys.map((key, index) => [key, checked[index]]))
+        answer(checked)
       })
     },
   })

@@ -20,6 +20,7 @@ Version 0.19 adds these changes to [version 0.18](https://github.com/vulpes-faci
 - A terminal highlights and opens only web addresses that start with `http://` or `https://`, have a host and have no user name or password ([Links](architecture/terminals.md#links), rule 3).\
   The pointer on a hyperlink of a program shows the URL that the terminal opens.
 - While a program in a terminal requests mouse reports, the notice of a file link names **Shift+right-click** for the menu of the link ([Links](architecture/terminals.md#links)).
+- A file link in a terminal keeps its pointer and its underline while a program such as Claude Code draws its row again, with no move of the pointer ([Links](architecture/terminals.md#links), rule 1).
 - In a window of the local engine, a link in a terminal to a file outside the open folders opens that file in a tab after one question, which shows its full path ([Files outside the worktrees](architecture/files.md#files-outside-the-worktrees)).\
   The tab reads and saves only that file, and it is not in the state or the backup of the workspace.\
   A window of a remote engine keeps the notice.

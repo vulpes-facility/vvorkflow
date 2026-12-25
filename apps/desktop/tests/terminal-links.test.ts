@@ -6,6 +6,7 @@ import {
   findFileLinks,
   findWebLinks,
   lineAt,
+  linkFiles,
   reportedFolder,
   tapWebLinks,
   webLinkAt,
@@ -565,6 +566,114 @@ describe('file URLs of hyperlinks (OSC 8)', () => {
 // The shell reports its folder with OSC 7, as Terminal.app and GNOME
 // Terminal take it, or with OSC 9;9, as Windows Terminal takes it. A folder
 // has no line: its whole path counts, and the root is a folder too.
+describe('the file links of a line that a program draws again', () => {
+  type Provider = Parameters<
+    Parameters<typeof linkFiles>[0]['registerLinkProvider']
+  >[0]
+  type Links = Parameters<Parameters<Provider['provideLinks']>[1]>[0]
+
+  /**
+   * A terminal with the output `lines`, whose file links `check` accepts,
+   * and the question of xterm.js for the links of a row.
+   */
+  async function surface(lines: string) {
+    const terminal = new Terminal({ cols: 40, rows: 4, allowProposedApi: true })
+    await new Promise<void>((resolve) => terminal.write(lines, resolve))
+    let provider: Provider | undefined
+    Object.assign(terminal, {
+      registerLinkProvider: (registered: Provider) => {
+        provider = registered
+        return { dispose: () => {} }
+      },
+    })
+    const answers: ((menu: boolean) => void)[] = []
+    const check = vi.fn(
+      () =>
+        new Promise<{ menu: [] } | undefined>((resolve) =>
+          answers.push((menu) => resolve(menu ? { menu: [] } : undefined)),
+        ),
+    )
+    const links = linkFiles(
+      terminal as unknown as Parameters<typeof linkFiles>[0],
+      '/code/repo',
+      () => ({ check, open: vi.fn() }),
+      () => true,
+    )
+    /** The links of row `y`, and whether they came in the same task. */
+    const ask = (y: number) => {
+      let now = true
+      const answer = new Promise<{ links: Links; now: boolean }>((resolve) =>
+        provider!.provideLinks(y, (found) => resolve({ links: found, now })),
+      )
+      now = false
+      return answer
+    }
+    const settle = async () => {
+      await Promise.resolve()
+      for (const answer of answers.splice(0)) answer(true)
+    }
+    return { terminal, links, check, ask, settle, answers }
+  }
+
+  it('answers a redraw of the same paths at once with the same link, and checks a line with other paths again', async () => {
+    const { check, ask, settle } = await surface(
+      '~/notes/plan.md is the plan\r\nsrc/main.rs:3 fails\r\n',
+    )
+    const first = ask(1)
+    await settle()
+    const shown = await first
+    expect(shown.now).toBe(false)
+    expect(shown.links?.map(({ text }) => text)).toEqual(['~/notes/plan.md'])
+    expect(check).toHaveBeenCalledTimes(1)
+    // xterm.js asks again after each render of the row of the link.
+    for (let redraw = 0; redraw < 3; redraw++) {
+      const again = await ask(1)
+      expect(again.now).toBe(true)
+      expect(again.links?.map(({ range }) => range)).toEqual(
+        shown.links?.map(({ range }) => range),
+      )
+    }
+    expect(check).toHaveBeenCalledTimes(1)
+    const other = ask(2)
+    await settle()
+    expect((await other).links?.map(({ text }) => text)).toEqual([
+      'src/main.rs:3',
+    ])
+    // The answers of row 1 went with the line of other paths.
+    const back = ask(1)
+    await settle()
+    expect((await back).now).toBe(false)
+    expect(check).toHaveBeenCalledTimes(3)
+  })
+
+  it('checks again in another folder, and keeps no answer of an earlier question that ends last', async () => {
+    const { terminal, check, ask, answers } = await surface(
+      '~/notes/plan.md is the plan\r\nsrc/main.rs:3 fails\r\n',
+    )
+    const first = ask(1)
+    const second = ask(2)
+    await Promise.resolve()
+    // The answer of row 2 comes first, and then the one of row 1.
+    answers[1]!(true)
+    answers[0]!(true)
+    await Promise.all([first, second])
+    expect((await ask(2)).now).toBe(true)
+    const late = ask(1)
+    expect(check).toHaveBeenCalledTimes(3)
+    answers[2]!(true)
+    await late
+    // A shell that reports another folder makes each path new.
+    await new Promise<void>((resolve) =>
+      terminal.write('\x1b]7;file://host/code/other\x07', resolve),
+    )
+    const moved = ask(1)
+    expect(check).toHaveBeenCalledTimes(4)
+    answers[3]!(false)
+    expect((await moved).links).toBeUndefined()
+    expect((await ask(1)).now).toBe(true)
+  })
+})
+
 describe('the current folder that a shell reports', () => {
   it.each([
     ['file://host/code/repo/apps', '/code/repo/apps'],

@@ -8,6 +8,7 @@ declare global {
     terminalInput?: string[]
     terminalOutput?: (data: string, passive?: boolean) => Promise<void>
     looseCalls?: string[]
+    locateDelay?: number
   }
 }
 
@@ -487,4 +488,55 @@ test('a long hyperlink at the bottom right scrolls inside the preview without se
   await page.evaluate(() => window.terminalOutput!('\r\nNext'.repeat(10)))
   await expect(preview).toHaveCount(0)
   await expect(page.locator('.xterm-helper-textarea:visible')).toBeFocused()
+})
+
+test('a file link keeps its pointer and underline while the program draws its row again, as Claude Code does', async ({
+  page,
+}) => {
+  // Each check of a path waits as long as a request to the engine.
+  await page.addInitScript(() => {
+    window.locateDelay = 80
+  })
+  await openTerminal(page, 'linux')
+  const text = '~/notes/plan.md is the plan'
+  // A screen of a TUI: the path on row 3, and a spinner on row 5.
+  await page.evaluate(
+    (text) => window.terminalOutput!(`\x1b[2J\x1b[3;1H${text}\x1b[5;1H|`),
+    text,
+  )
+  await hover(page, text)
+  await expect(pointer(page)).toHaveCount(1)
+  // The program draws the row of the link and the spinner again at the rate
+  // of a TUI, with the same text, while the pointer stays. Each frame tells
+  // the pointer of the screen and the underline of the row.
+  const frames = await page.evaluate(async (text) => {
+    const screen = [...document.querySelectorAll('.xterm-screen')].find(
+      (element) => element.checkVisibility(),
+    )!
+    const shown: { pointer: boolean; underline: boolean }[] = []
+    let drawing = true
+    const sample = () => {
+      const row = [...screen.querySelectorAll('.xterm-rows > div')].find(
+        (element) => element.textContent?.includes(text),
+      )
+      shown.push({
+        pointer: screen.classList.contains('xterm-cursor-pointer'),
+        underline: !!row?.querySelector('span[style*="underline"]'),
+      })
+      if (drawing) requestAnimationFrame(sample)
+    }
+    requestAnimationFrame(sample)
+    for (let draw = 0; draw < 20; draw++) {
+      await window.terminalOutput!(
+        `\x1b[3;1H${text}\x1b[K\x1b[5;1H${'|/-\\'[draw % 4]}`,
+      )
+      await new Promise((done) => setTimeout(done, 50))
+    }
+    drawing = false
+    return shown
+  }, text)
+  expect(frames.length).toBeGreaterThan(20)
+  expect(frames.filter(({ pointer }) => !pointer)).toEqual([])
+  expect(frames.filter(({ underline }) => !underline)).toEqual([])
+  await expect(pointer(page)).toHaveCount(1)
 })
