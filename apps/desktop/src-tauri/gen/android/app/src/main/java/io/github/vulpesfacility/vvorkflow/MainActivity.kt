@@ -1,6 +1,7 @@
 package io.github.vulpesfacility.vvorkflow
 
 import android.os.Bundle
+import android.view.View
 import android.view.ViewConfiguration
 import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
@@ -28,9 +29,10 @@ class MainActivity : TauriActivity() {
             )
         }
 
-        // Keep the command row above the IME on edge-to-edge displays.
+        // Padding the decor also moves the navigation bar background over the WebView.
+        val content = findViewById<View>(android.R.id.content)
         var keyboardVisible = false
-        ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { view, insets ->
+        ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
             val safe = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or
                     WindowInsetsCompat.Type.displayCutout() or
@@ -48,6 +50,6 @@ class MainActivity : TauriActivity() {
             keyboardVisible = visible
             WindowInsetsCompat.CONSUMED
         }
-        ViewCompat.requestApplyInsets(window.decorView)
+        ViewCompat.requestApplyInsets(content)
     }
 }

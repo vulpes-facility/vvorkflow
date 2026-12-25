@@ -50,7 +50,7 @@ test(
       )
     let browser: Browser | undefined
     let port: string | undefined
-    let origin: { screenX: number; screenY: number }
+    let origin: { screenX: number; screenY: number; height: number }
     async function detach() {
       await browser?.close()
       browser = undefined
@@ -94,10 +94,25 @@ test(
         if (
           view.visible &&
           Number.isFinite(view.screenX) &&
-          Number.isFinite(view.screenY)
+          Number.isFinite(view.screenY) &&
+          view.height > 0
         )
-          return { screenX: view.screenX, screenY: view.screenY }
+          return {
+            screenX: view.screenX,
+            screenY: view.screenY,
+            height: view.height,
+          }
       }, 'visible app page in the debug WebView')
+      // Three-button navigation can draw a background inside the app window.
+      // Check the view itself: its position can differ from the system inset.
+      const bar = adb('shell', 'dumpsys', 'activity', app).match(
+        / 0,([1-9]\d*)-\d+,\d+ #\w+ android:id\/navigationBarBackground\b/,
+      )
+      if (bar)
+        assert.ok(
+          origin.screenY + origin.height <= Number(bar[1]),
+          'The navigation bar background must not cover the WebView',
+        )
       browser = await chromium.connectOverCDP(endpoint, {
         timeout: 10_000,
       })

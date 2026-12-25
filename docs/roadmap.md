@@ -8,6 +8,7 @@ A feature stays in testing until the checks for its target platforms finish.
 Version 0.19 adds these changes to [version 0.18](https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.18.0).
 
 - Scrolling an [Android terminal](architecture/android.md#terminals-and-recovery) keeps the soft keyboard open or closed, as it was before the scroll.
+- [Android screens](architecture/android.md#window-insets) stay clear of the navigation bar, and the version and license button fit at large text sizes.
 
 ## Version 0.18
 

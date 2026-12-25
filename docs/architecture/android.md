@@ -6,6 +6,13 @@ The Android app is a client of a PC engine.\
 Use it to check a workspace, change a text file or use a running terminal on the PC.\
 The PC owns all files and processes.
 
+## Window insets
+
+The activity keeps the WebView clear of the system bars, the display cutout and the soft keyboard.\
+It applies the largest inset on each side once, as padding on the content frame of the app.\
+Padding the whole window would move the background of the navigation bar over the WebView.\
+All screens and sheets use the resulting viewport without adding the insets again.
+
 ## Release APK
 
 The `android:release` script in `apps/desktop` builds an APK for ARM64.\
@@ -55,7 +62,8 @@ The screen of the PCs ends with one static row below the [update notice](#update
 3. Back or **Close** closes the sheet.\
    The screen has one handler of Back, which closes the top layer first: the sheet, and with the next Back the pairing, the pairing form or the question before **Forget PC** under it.
 4. The row keeps its height while the version comes, so it MUST NOT move other content.\
-   It stays in the safe areas of the window and fits a width of 320 CSS pixels.
+   It fits a width of 320 CSS pixels inside the [window insets](#window-insets).\
+   If the text is too wide for one line, the button moves below the version.
 
 ## PC preview
 
