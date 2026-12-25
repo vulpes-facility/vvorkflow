@@ -215,9 +215,10 @@ for (const [platform, modifier] of [
     await expect(tab).toHaveCount(0)
     expect(await calls()).toBeUndefined()
 
-    // The dialog took the pointer, and xterm.js finds a link again only when
-    // the pointer moves, as for a user: leave the screen, then come back.
-    await page.mouse.move(0, 0)
+    // The dialog covered the screen, and xterm.js looks for a link again only
+    // when the pointer reaches another cell of the screen, as a user moves
+    // it: a move out of the screen and back to the same cell is not enough.
+    await hover(page, 'scratch.md')
     await hover(page, 'hosts')
     await expect(pointer(page)).toHaveCount(1)
     await hosts.click({ ...point, modifiers: [modifier] })
@@ -229,6 +230,7 @@ for (const [platform, modifier] of [
 
     // The tab of an open file shows with no question.
     await page.getByRole('tab', { name: windows ? /^pwsh/ : /^zsh/ }).click()
+    await hover(page, 'scratch.md')
     await hover(page, 'hosts')
     await hosts.click({ ...point, modifiers: [modifier] })
     await expect(tab).toHaveAttribute('aria-selected', 'true')
