@@ -1851,6 +1851,15 @@ test(
           () => session.findText('[aria-label="Status"] button', 'Far box'),
           'the current window connects to the remote engine',
         )
+        // The status comes from the list of the engines, before the window
+        // opens the folder and saves it as its last workspace.
+        await (
+          await session.wait('button[role="tab"][aria-label="Explorer"]')
+        ).click()
+        await until(
+          () => session.findText('[role="treeitem"]', 'far.md'),
+          'the folder of the remote engine opens in the window',
+        )
       } finally {
         await session.close().catch(() => undefined)
       }

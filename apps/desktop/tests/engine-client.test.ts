@@ -27,10 +27,20 @@ describe('the engine client', () => {
       engines: [{ id: '1', name: 'Host', address: 'localhost:9000' }],
       unavailableCredentials: ['1'],
     }
-    invoke.mockResolvedValueOnce(list).mockResolvedValueOnce(null)
+    // Another engine than the one of this window: no reload.
+    const reload = vi.fn()
+    vi.stubGlobal('window', { location: { reload } })
+    invoke.mockResolvedValueOnce(list).mockResolvedValueOnce(false)
     expect(await listEngines()).toEqual(list)
     await authorizeEngine('1')
     expect(invoke).toHaveBeenLastCalledWith('authorize_engine', { id: '1' })
+    expect(reload).not.toHaveBeenCalled()
+    // The engine of this window: the app core reconnected it, and the page
+    // loads again on the new connection.
+    invoke.mockResolvedValueOnce(true)
+    await authorizeEngine('1')
+    expect(reload).toHaveBeenCalledOnce()
+    vi.unstubAllGlobals()
   })
 
   it('sends the request and returns the parsed answer', async () => {
