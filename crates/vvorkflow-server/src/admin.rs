@@ -258,6 +258,9 @@ async fn confirm(
     let address = display(&prompt.address);
     let mut line = format!("Device {address}  Code {code}\n");
     if let Some(selected) = &grant {
+        if prompt.client_only {
+            selected.check_client()?;
+        }
         let list = serde_json::to_string(selected).map_err(|e| e.to_string())?;
         line.push_str(&format!("Grant on this computer: {list}\n"));
     }
@@ -266,15 +269,13 @@ async fn confirm(
     if !matches!(answer.to_ascii_lowercase().as_str(), "y" | "yes") {
         return Err("Pairing cancelled.".into());
     }
-    let permissions = match grant {
-        Some(grant) => grant,
-        None => grants(
-            &input(
-                "Grant on this computer (files.read, files.write, terminal, mail, admin or none):",
-            )
+    if let Some(selected) = grant {
+        return Ok(selected);
+    }
+    let permissions = grants(
+        &input("Grant on this computer (files.read, files.write, terminal, mail, admin or none):")
             .await?,
-        )?,
-    };
+    )?;
     if prompt.client_only {
         permissions.check_client()?;
     }
@@ -725,6 +726,7 @@ mod tests {
         );
         for grant in [
             "none",
+            "mail",
             "files.read,mail",
             "admin",
             "files.read,admin",
@@ -734,7 +736,7 @@ mod tests {
                 confirm(
                     prompt(),
                     Some(PairGrant::Explicit(grants(grant).unwrap())),
-                    async |_| Ok("yes".into())
+                    async |_| panic!("An unsupported grant must fail before the code prompt")
                 )
                 .await
                 .is_err()
