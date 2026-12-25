@@ -1,4 +1,5 @@
 import { openWithItem, revealName, type DirectoryItem } from './explorer'
+import { pointerGestures } from './pointer-gestures'
 import type {
   ExternalEntryApps,
   ExternalAction,
@@ -335,8 +336,8 @@ export function terminalFileLinks(host: TerminalFileHost): FileLinkActions {
         if (found.kind === 'none') host.refuse(found.reason)
         else if (found.kind === 'loose') {
           const gesture = host.tracksMouse?.()
-            ? 'Shift+right-click'
-            : 'Right-click'
+            ? pointerGestures.trackedLinkMenu.shortcut
+            : pointerGestures.linkMenu.shortcut
           const hint = host.external
             ? ` ${gesture} the link to open it in another app.`
             : ''

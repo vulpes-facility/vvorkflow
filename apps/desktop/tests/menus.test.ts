@@ -3,6 +3,7 @@ import {
   menusFor,
   type CommandEntry,
 } from '../src/pages/workbench/model/menus.ts'
+import { shortcutGroups } from '../src/pages/workbench/model/shortcut-groups.ts'
 
 const entries: CommandEntry[] = [
   {
@@ -34,6 +35,7 @@ describe('the menus of the window', () => {
       'Edit',
       'View',
       'Window',
+      'Help',
     ])
     expect(labels('windows')).toEqual(['File', 'Edit', 'View', 'Help'])
     expect(commandIds('macos', 'File')).toEqual([
@@ -54,6 +56,7 @@ describe('the menus of the window', () => {
   it('end Help with About vvorkflow after a separator on Windows and Linux, and keep the About panel of macOS', () => {
     const withHelp: CommandEntry[] = [
       ...entries,
+      { id: 'keyboard-shortcuts', name: 'Keyboard Shortcuts', run: () => {} },
       { id: 'check-for-updates', name: 'Check for updates', run: () => {} },
       { id: 'about', name: 'About vvorkflow', run: () => {} },
     ]
@@ -65,9 +68,25 @@ describe('the menus of the window', () => {
         help?.items.map((item) =>
           item.kind === 'command' ? item.name : item.kind,
         ),
-      ).toEqual(['Check for updates', 'separator', 'About vvorkflow'])
+      ).toEqual([
+        'Keyboard Shortcuts',
+        'Check for updates',
+        'separator',
+        'About vvorkflow',
+      ])
     }
     const mac = menusFor('macos', withHelp)
+    expect(mac.at(-1)).toEqual({
+      label: 'Help',
+      items: [
+        {
+          kind: 'command',
+          id: 'keyboard-shortcuts',
+          name: 'Keyboard Shortcuts',
+          enabled: true,
+        },
+      ],
+    })
     expect(mac[0].items[0]).toEqual({ kind: 'system', item: 'about' })
     expect(
       mac.flatMap(({ items }) =>
@@ -162,5 +181,82 @@ describe('Open Recent', () => {
         { name: 'More…', shortcut: 'mod+k', enabled: false },
       ],
     })
+  })
+})
+
+describe('the shortcut reference of the window', () => {
+  const commands: CommandEntry[] = [
+    ...entries.filter(({ id }) => id !== 'close-window' && id !== 'settings'),
+    { id: 'close-window', name: 'Close window', shortcut: 'mod+shift+w' },
+    { id: 'settings', name: 'Settings', shortcut: 'mod+,' },
+    { id: 'switch-workspace', name: 'Switch workspace', shortcut: 'mod+k' },
+    { id: 'command-palette', name: 'Command palette', shortcut: 'mod+shift+p' },
+    { id: 'quick-open', name: 'Quick Open', shortcut: 'mod+p' },
+    { id: 'other', name: 'Another command', shortcut: 'ctrl+alt+x' },
+    { id: 'recent', name: 'Project', shortcut: 'mod+t', menuOnly: true },
+  ]
+
+  it('follows the menu order, lists a disabled binding once and keeps non-menu commands', () => {
+    const groups = shortcutGroups('macos', commands, '')
+    expect(groups.map(({ label }) => label)).toEqual([
+      'vvorkflow',
+      'File',
+      'Edit',
+      'View',
+      'Other commands',
+      'Pointer gestures',
+    ])
+    const names = (label: string) =>
+      groups
+        .find((group) => group.label === label)
+        ?.items.map(({ name }) => name)
+    expect(names('File')).toEqual([
+      'New window',
+      'New project…',
+      'Quick Open',
+      'Switch workspace',
+      'Save',
+      'Close window',
+    ])
+    expect(names('Other commands')).toEqual(['Another command'])
+    expect(shortcutGroups('windows', commands, 'file set')[0]?.items).toEqual([
+      { name: 'Settings', shortcut: 'mod+,', spoken: 'Control + Comma' },
+    ])
+  })
+
+  it('uses the Edit bindings of the platform and keeps Control distinct from Command', () => {
+    expect(
+      shortcutGroups('windows', commands, 'redo')[0]?.items[0]?.spoken,
+    ).toBe('Control + Y')
+    expect(shortcutGroups('linux', commands, 'redo')[0]?.items[0]?.spoken).toBe(
+      'Control + Shift + Z',
+    )
+    expect(shortcutGroups('macos', commands, 'redo')[0]?.items[0]?.spoken).toBe(
+      'Shift + Command + Z',
+    )
+    expect(shortcutGroups('macos', commands, '⌃⌥X')[0]?.items[0]?.spoken).toBe(
+      'Control + Option + X',
+    )
+  })
+
+  it('distinguishes key combinations including punctuation from words of a command', () => {
+    for (const [platform, input, expected] of [
+      ['windows', 'Ctrl+P', 'Quick Open'],
+      ['linux', 'Control + Shift + P', 'Command palette'],
+      ['macos', '⌘P', 'Quick Open'],
+      ['macos', '⌘,', 'Settings'],
+      ['macos', 'cmd+shift+p', 'Command palette'],
+      ['macos', '⇧⌘P', 'Command palette'],
+      [
+        'macos',
+        'term mou rep',
+        'Open the terminal link menu when a program requests mouse reports',
+      ],
+    ] as const) {
+      const groups = shortcutGroups(platform, commands, input)
+      expect(
+        groups.flatMap(({ items }) => items.map(({ name }) => name)),
+      ).toEqual([expected])
+    }
   })
 })

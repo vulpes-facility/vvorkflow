@@ -444,6 +444,14 @@ Known limit: CI does not check a real drag of the system on macOS and Linux.
    Selecting a language MUST preserve edits and return focus to the editor.
 7. **Quick Open** (`mod+P`) uses the same dialog for the files of the workspace ([Tools](tools.md), rule 9).\
    Each option shows the icon of the type of its file, its name, and its folder after it ([File icons](../conventions/design.md#file-icons)).
+8. **Keyboard Shortcuts** in the palette and the Help menu opens the same dialog.\
+   The dialog MUST show the first shortcut of each bound command in menu order, even when the command is disabled.\
+   It MUST use the keys of the current system and the changes in Settings > Hotkeys.\
+   Other commands and pointer gestures follow the menus.\
+   The gestures for terminal links MUST agree with the notice for a link outside the workspace.\
+   The filter matches words of the group, command or key names and accepts key combinations such as `Ctrl+P` or `⌘,`.\
+   The filter takes the focus when the dialog opens.\
+   Tab stays in the dialog and Escape closes it and returns the focus.
 
 ## Menus
 
@@ -457,7 +465,7 @@ Known limit: CI does not check a real drag of the system on macOS and Linux.
    | Edit      | Undo, Redo, Cut, Copy, Paste, Select all, Clear terminal, Find (`mod+F`; in a terminal tab, the [find of the terminal](terminals.md#find)), Replace (`Ctrl+H`; `Option+Cmd+F` on macOS), Replace in files (`mod+Shift+H`)                                                                                                                                                                                                                                                                                                                                                                                                                                  |
    | View      | Command palette (`mod+Shift+P`), Show Explorer (`mod+Shift+E`), Show Workspaces, Show Search (`mod+Shift+F`), Show Source Control (`Ctrl+Shift+G`), Show Agents, Show Pager, Toggle side bar (`mod+B`), [Toggle Markdown preview](#tabs) (`Ctrl+Shift+V`), Open Markdown preview to the side, Change language mode, Toggle word wrap (`Alt+Z`), Go back (`Ctrl+Alt+B`), Go forward (`Ctrl+Alt+F`), Split editor right (`mod+Shift+D`), Split editor down, Split editor left, Split editor up, Focus next editor group, Focus previous editor group, Zoom in (`mod+=`), Zoom out (`mod+-`), Reset zoom (`mod+0`), Engine settings, and Full screen on macOS |
    | Window    | macOS only: Minimize, Zoom, Close window                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-   | Help      | Windows and Linux only: Check for updates, and after a separator, About vvorkflow                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+   | Help      | Keyboard Shortcuts on all systems. On Windows and Linux, also Check for updates and then, after a separator, About vvorkflow                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 
 3. One list of the web UI defines the menus.\
    An item can be a command, an edit action, a system item, a separator, or a submenu.\

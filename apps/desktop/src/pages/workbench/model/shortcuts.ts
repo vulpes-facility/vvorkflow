@@ -173,6 +173,7 @@ const fixed = {
   'close-window': { name: 'Close window', keys: ['mod+shift+w'] },
   find: { name: 'Find', keys: ['mod+f'] },
   'open-external-terminal': { name: 'Open in external terminal' },
+  'keyboard-shortcuts': { name: 'Keyboard Shortcuts' },
   'check-for-updates': { name: 'Check for updates' },
   about: { name: 'About vvorkflow' },
   exit: { name: 'Exit' },
