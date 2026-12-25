@@ -145,27 +145,32 @@ fn points_to(bin: &OwnedFd, name: &str, target: &Path) -> bool {
         .is_ok_and(|stored| stored.to_bytes() == target.as_os_str().as_bytes())
 }
 
-// Some filesystems do not implement RENAME_EXCHANGE. Only EINVAL permits a
-// plain rename, and only if both stored targets still match. The service
+// A filesystem can refuse rename flags, or renameat2 can be unavailable.
+// Check the stored targets again before a plain rename or unlink. The service
 // lock serializes installers, but another writer can race the last check.
-fn failed_exchange(
+fn failed_change(
     bin: &OwnedFd,
     temp: &str,
     old: &Path,
-    new: &Path,
+    new: Option<&Path>,
     cause: Errno,
 ) -> Result<(), String> {
-    if !points_to(bin, temp, new) {
+    if let Some(target) = new
+        && !points_to(bin, temp, target)
+    {
         return Err(format!("The temporary link ~/.local/bin/{temp} changed."));
     }
-    let result = match cause {
-        Errno::INVAL if points_to(bin, SERVER, old) => {
-            renameat(bin, temp, bin, SERVER).map_err(error)
-        }
-        Errno::INVAL => Err("The command ~/.local/bin/vvorkflow-server changed.".into()),
-        other => Err(error(other)),
+    let result = if !matches!(cause, Errno::INVAL | Errno::NOSYS) {
+        Err(error(cause))
+    } else if !points_to(bin, SERVER, old) {
+        Err("The command ~/.local/bin/vvorkflow-server changed.".into())
+    } else if new.is_some() {
+        renameat(bin, temp, bin, SERVER).map_err(error)
+    } else {
+        unlinkat(bin, SERVER, AtFlags::empty()).map_err(error)
     };
-    if result.is_err() {
+    // Only an exchange created a temporary link.
+    if new.is_some() && result.is_err() {
         let _ = unlinkat(bin, temp, AtFlags::empty());
     }
     result
@@ -182,10 +187,7 @@ fn change(bin: &OwnedFd, old: &Path, new: Option<&Path>) -> Result<(), String> {
         RenameFlags::NOREPLACE
     };
     if let Err(e) = renameat_with(bin, SERVER, bin, &temp, flags) {
-        if let Some(target) = new {
-            return failed_exchange(bin, &temp, old, target, e);
-        }
-        return Err(error(e));
+        return failed_change(bin, &temp, old, new, e);
     }
     if points_to(bin, &temp, old) {
         return unlinkat(bin, &temp, AtFlags::empty()).map_err(error);
@@ -228,15 +230,48 @@ mod tests {
         let bin = layout.user_bin(true).unwrap().unwrap();
         let old = layout.binary("1.2.3", false);
         let new = layout.binary(ENGINE_VERSION, true);
-        symlink(&old, &link).unwrap();
         let stage = || symlinkat(&new, &bin, ".next").unwrap();
-        stage();
-        assert!(failed_exchange(&bin, ".next", &old, &new, Errno::ACCESS).is_err());
-        assert_eq!(fs::read_link(&link).unwrap(), old);
-        stage();
-        failed_exchange(&bin, ".next", &old, &new, Errno::INVAL).unwrap();
-        assert_eq!(fs::read_link(&link).unwrap(), new);
-        assert_eq!(fs::read_dir(link.parent().unwrap()).unwrap().count(), 1);
+        for cause in [Errno::INVAL, Errno::NOSYS] {
+            symlink(&old, &link).unwrap();
+            stage();
+            assert!(failed_change(&bin, ".next", &old, Some(&new), Errno::ACCESS).is_err());
+            assert_eq!(fs::read_link(&link).unwrap(), old);
+            stage();
+            failed_change(&bin, ".next", &old, Some(&new), cause).unwrap();
+            assert_eq!(fs::read_link(&link).unwrap(), new);
+            assert_eq!(fs::read_dir(link.parent().unwrap()).unwrap().count(), 1);
+            fs::remove_file(&link).unwrap();
+        }
+    }
+
+    #[test]
+    fn only_an_unsupported_move_can_unlink_the_checked_command() {
+        let (_home, layout, link) = place();
+        let bin = layout.user_bin(true).unwrap().unwrap();
+        let old = layout.binary(ENGINE_VERSION, false);
+        let temp = link.with_file_name(".next");
+        // A failed move has no staging link. Even its name can belong to the user.
+        fs::write(&temp, "private").unwrap();
+        let remove = |cause| failed_change(&bin, ".next", &old, None, cause);
+        for cause in [Errno::INVAL, Errno::NOSYS] {
+            symlink(&old, &link).unwrap();
+            assert!(remove(Errno::ACCESS).is_err());
+            assert_eq!(fs::read_link(&link).unwrap(), old);
+            remove(cause).unwrap();
+            assert!(fs::symlink_metadata(&link).is_err());
+            assert!(remove(cause).is_err());
+            fs::write(&link, "user").unwrap();
+            assert!(remove(cause).is_err());
+            assert_eq!(fs::read_to_string(&link).unwrap(), "user");
+            fs::remove_file(&link).unwrap();
+            for changed in [PathBuf::from("foreign"), layout.binary("1.2.4", false)] {
+                symlink(&changed, &link).unwrap();
+                assert!(remove(cause).is_err());
+                assert_eq!(fs::read_link(&link).unwrap(), changed);
+                fs::remove_file(&link).unwrap();
+            }
+            assert_eq!(fs::read_to_string(&temp).unwrap(), "private");
+        }
     }
 
     #[test]
@@ -248,7 +283,7 @@ mod tests {
         let temp = link.with_file_name(".next");
         let refuse = || {
             symlink(&new, &temp).unwrap();
-            assert!(failed_exchange(&bin, ".next", &old, &new, Errno::INVAL).is_err());
+            assert!(failed_change(&bin, ".next", &old, Some(&new), Errno::INVAL).is_err());
             assert!(fs::symlink_metadata(&temp).is_err());
         };
         refuse();
@@ -265,7 +300,7 @@ mod tests {
         }
         symlink(&old, &link).unwrap();
         fs::write(&temp, "private").unwrap();
-        assert!(failed_exchange(&bin, ".next", &old, &new, Errno::INVAL).is_err());
+        assert!(failed_change(&bin, ".next", &old, Some(&new), Errno::INVAL).is_err());
         assert_eq!(fs::read_to_string(&temp).unwrap(), "private");
         assert_eq!(fs::read_link(&link).unwrap(), old);
     }

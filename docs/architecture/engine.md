@@ -208,9 +208,10 @@ Status: done, in `crates/vvorkflow-server/src/local_engines.rs` (`vvorkflow_serv
    The command check MUST NOT create either parent folder.\
    The installer MUST replace only a link to a versioned server in `~/.local/lib/vvorkflow` or `/usr/lib/vvorkflow`.
    It MUST preserve and report any other entry and leave `/usr/bin` alone.
-   If the file system refuses [`RENAME_EXCHANGE`](https://man7.org/linux/man-pages/man2/rename.2.html) with `EINVAL`, the installer MAY use a plain rename under the service update lock.\
+   If the file system refuses [`RENAME_EXCHANGE`](https://man7.org/linux/man-pages/man2/rename.2.html) with `EINVAL` or `renameat2` returns `ENOSYS`, the installer MAY use a plain rename under the service update lock.\
    It MUST first read both links again and refuse the change if either stored target differs.\
-   The rename is atomic, but a writer that ignores the lock can change an entry between the last check and the rename.\
+   If `RENAME_NOREPLACE` fails with either error on removal, the installer MAY unlink the command under the same lock only after it reads the link again and finds the same stored target.\
+   A writer that ignores the lock can change an entry between the last check and the rename or unlink.\
    Uninstall removes only a managed link to its own release.\
    Installation and `service status` show how to put `~/.local/bin` first on `PATH` if it is missing or a different executable comes first.
 
