@@ -9,6 +9,7 @@ Version 0.19 adds these changes to [version 0.18](https://github.com/vulpes-faci
 
 - Scrolling an [Android terminal](architecture/android.md#terminals-and-recovery) keeps the soft keyboard open or closed, as it was before the scroll.
 - The soft keyboard of an [Android terminal](architecture/android.md#terminals-and-recovery) stays open after a switch from the editor, a rotation or a change in window size.
+- An [agent launch](architecture/workbench.md#ide-actions-of-agents) through `cmd.exe` refuses each quoted argument with `"`, `%` or `!`, as it refuses such a program path.
 
 ## Version 0.18
 
