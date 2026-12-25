@@ -44,6 +44,7 @@ The type of a local path in the Rust code is `RealPath` (`crates/vvorkflow-engin
 4. On Windows, one rule in `paths.rs` gives the plain form of a `\\?\` path, of a drive or of a share (`\\?\UNC\server\share` is `\\server\share`), with no call to the file system.\
    The plain form MUST name the same entry and fit `MAX_PATH` with its NUL: at most 259 UTF-16 units, and no name that is empty, has a character that Windows refuses, ends with a dot or a space, or is a device, also with one or more extensions, such as `NUL.tar.gz`.\
    `paths::for_shell` gives that form to a shell or another program, such as the apps of the menu of an entry or an external terminal, and refuses a path with no plain form, which such a program could read as another entry.\
+   The terminal sessions of the engine are the one exception: their shell starts in the form of `RealPath::for_external`, so that a folder with no plain form still opens a terminal, and a shell that does not take the verbatim form, such as `cmd.exe`, starts in its own default folder.\
    `RealPath::for_external` and `paths::external` give the same form to a person, and the text as it is for a path with no plain form; `paths::external` also takes a path that is not a value, such as the text of a request.\
    Each message for a person MUST show a path in that form.\
    The code MUST NOT store or compare that form.

@@ -261,7 +261,7 @@ impl Serialize for RealPath {
 
 #[cfg(test)]
 mod tests {
-    use super::{NoPlainForm, RealPath, external, for_shell, plain_windows_path};
+    use super::{RealPath, external, plain_windows_path};
     use std::path::Path;
 
     #[test]
@@ -354,6 +354,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn a_person_reads_the_plain_form_where_it_names_the_same_entry() {
+        use super::{NoPlainForm, for_shell};
         for (path, shown) in [
             (r"\\?\C:\work\app", r"C:\work\app"),
             (r"C:\work\app", r"C:\work\app"),

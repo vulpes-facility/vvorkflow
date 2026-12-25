@@ -1207,8 +1207,11 @@ impl Sessions {
         let program = &profile.program;
         let mut command = CommandBuilder::new(program);
         command.args(&profile.arguments);
-        // cmd.exe can fall back to the Windows directory for a verbatim
-        // path, so the shell gets the plain spelling of the folder.
+        // The shell gets the plain form of the folder, because cmd.exe falls
+        // back to the Windows folder for a verbatim one. A folder with no
+        // plain form keeps its verbatim text, so that a terminal still opens
+        // there (`docs/conventions/engineering.md`, "Normalize paths at each
+        // boundary", rule 4).
         command.cwd(&*folder.for_external());
         command.env("TERM", "xterm-256color");
         command.env("COLORTERM", "truecolor");
