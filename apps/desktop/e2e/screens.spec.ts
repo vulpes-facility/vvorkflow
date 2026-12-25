@@ -880,7 +880,9 @@ for (const id of screens) {
           .waitFor()
       else
         await page
-          .getByText(onRow ? 'Copy into apps' : 'Open file', { exact: true })
+          .getByText(onRow ? 'Copy into apps' : 'Open files or a folder', {
+            exact: true,
+          })
           .waitFor()
       await page.evaluate(() =>
         Promise.allSettled(

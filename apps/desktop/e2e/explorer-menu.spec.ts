@@ -226,9 +226,15 @@ test('the menu of a worktree or a folder opens it in the external terminal', asy
   await menu
     .getByRole('menuitem', { name: 'Open in external terminal' })
     .click()
+  await expect(menu).toBeHidden()
+  const folder = await menuOf(page, /^desktop\b/)
+  await folder
+    .getByRole('menuitem', { name: 'Open in external terminal' })
+    .click()
+  const worktree = '~/code/vvorkflow.terminal-tabs'
   await expect
     .poll(() => page.evaluate(() => window.openedFolders ?? []))
-    .toEqual([expect.stringMatching(/vvorkflow\.terminal-tabs$/)])
+    .toEqual([worktree, `${worktree}/apps/desktop`])
 })
 
 test('the menu of a worktree makes a folder, and a name that is there stays in the dialog', async ({

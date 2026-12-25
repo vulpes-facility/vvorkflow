@@ -187,7 +187,9 @@ It has no rule for one program, such as Claude Code or Codex.
    a wide character that does not fit at the end of a row goes to the next row and leaves one,\
    and a terminal that grows without a reflow of the line, such as the line of the cursor, leaves the rest of the row.\
    A space that the program writes is text.
-3. A hyperlink of the program (OSC 8) to `http:` or `https:` opens outside the app, such as in the browser.\
+3. A web hyperlink of the program (OSC 8) opens outside the app, such as in the browser.\
+   Both a web hyperlink and a web address in plain text MUST start with `http://` or `https://`, have a host and have no user name or password.\
+   The terminal uses the same address check as the Markdown preview before it shows a link, offers to open it on Android or opens the standard form of the URL.\
    A hyperlink to `file:` is a file link (rule 5).\
    A hyperlink with another scheme opens nothing.\
    A hyperlink comes before a link in plain text at the same place.
@@ -200,7 +202,8 @@ It has no rule for one program, such as Claude Code or Codex.
      A `)`, `]` or `}` at its end is not part of it when the address has no opening bracket for it:\
      `(https://example.com)` gives `https://example.com`,\
      and `https://en.wikipedia.org/wiki/Rust_(programming_language)` and `http://[::1]:8080/` stay whole.
-   - The text that remains MUST be a URL with a host, and the link opens that URL in its standard form, such as with the characters of a path that a URL encodes.
+   - The text that remains MUST pass the web address check in rule 3.\
+     A refused address such as `http:foo` or `https://user@example.com` and its query MUST NOT give a file link.
    - The rules take linear time in the length of the line, so a long line does not stop the terminal.
 5. A file link names a file or a folder on the computer of the engine, also for a remote engine.\
    It is a `file:` hyperlink, such as `file:///C:/repo/src/main.rs` on Windows or `file://host/home/me/repo/src/main.rs` on Linux and macOS, or a path in plain text:
@@ -223,10 +226,12 @@ It has no rule for one program, such as Claude Code or Codex.
     A path on a share of another computer, such as `\\server\share\notes.md`, is not a link either, because a lookup of a share can make the engine wait.\
     A path in a web link is a part of the web link, such as `src/app.ts` in `https://example.com/?p=src/app.ts`.
 11. A click on a file link of an open worktree opens the file in an editor tab, at its line and column, and a click on a folder shows it in the Explorer, selected and with the focus.\
-    A click on a file outside the open worktrees tells in the status bar that it is not in an open folder of the workspace, and, on an engine of this computer, that its menu opens it in another app (rule 16).\
+    A click on a file outside the open worktrees tells in the status bar that it is not in an open folder of the workspace.\
+    When the menu can open the file in another app (rule 16), the notice MUST say **Shift+right-click** if the program requests mouse reports when the notice appears, or **Right-click** otherwise.\
     A click on a `file:` hyperlink that the workbench cannot open tells the reason in the status bar: a file that is not there, or a relative path without a known folder.
 12. Links do not change the mouse reports that a program asks for.\
-    A right-click on a file link or a `file:` hyperlink shows the items of the link (rule 16) before the items of the terminal menu.\
+    Use **Shift+right-click** when the program requests mouse reports and **Right-click** otherwise.\
+    On a file link or a `file:` hyperlink, the menu shows the items of the link (rule 16) before the items of the terminal menu.\
     A menu that the keyboard opens has no items of a link.
 13. The engine MUST NOT set `FORCE_HYPERLINK` in the environment of a session, as the standard terminals do not.\
     Each child process gets the variable, and the `supports-hyperlinks` package then writes OSC 8 also when its output is not a terminal.\
