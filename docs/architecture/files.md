@@ -221,6 +221,11 @@ The engine resolves symbolic links through the handle of the worktree and checks
 It refuses remote requests, paths outside the worktree, and paths in the git data.\
 The operating system takes a path, so the time between the check and the operation has the same limit as a move to the trash ([Engine rules](../conventions/engine.md), rule 8).
 
+On Windows, the shell does not read the `\\?\` form of a path, which the engine gives, in each of its calls: the "Open with" chooser refuses it with `E_INVALIDARG`.\
+So each action MUST give the shell the plain form of the path, of a drive or of a share, where that form names the same entry.\
+A path that its plain form would change keeps the `\\?\` form: one longer than 260 characters, or one with a reserved name or a name that ends with a dot or a space.\
+When the shell then refuses it, the notice MUST tell this limit of Windows.
+
 Status: done (M10), with **Open with…** on Windows, macOS and Linux.\
 The `external_entry_apps` command lists the apps on macOS and checks the portal on Linux.\
 The `open_external_entry` command in `apps/desktop/src-tauri/src/external_entry.rs` calls the system opener.\
