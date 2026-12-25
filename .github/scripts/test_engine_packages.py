@@ -1,6 +1,7 @@
 """Check the updater contract without release credentials or a network request."""
 
 import json
+import os
 import platform
 import shutil
 import tempfile
@@ -49,6 +50,45 @@ class EnginePackages(unittest.TestCase):
         notices.write_bytes(head.replace(self.release, "0.0.0").encode())
         with patch.object(engine, "NOTICES", notices), self.assertRaises(ValueError):
             engine.license_text(self.release)
+
+    @unittest.skipIf(os.name == "nt", "Windows has no POSIX modes")
+    def test_each_path_of_the_packages_has_a_fixed_mode_under_any_umask(self):
+        notices = self.out / "notices.txt"
+        notices.write_bytes(f"Third-party software in vvorkflow {self.release}, Linux engine\n".encode())
+        binary = self.out / "binary"
+        binary.write_bytes(b"\x7fELF")
+        server = f"usr/lib/vvorkflow/{self.release}/{engine.SERVER}"
+        previous = os.umask(0)
+        try:
+            payload = self.out / "payload"
+            payload.mkdir()
+            with patch.object(engine, "NOTICES", notices):
+                engine.prepare_payload(payload, binary, self.release)
+            roots = {"payload": (payload, {engine.SERVER})}
+            for meta in (False, True):
+                root = self.out / f"root-{meta}"
+                root.mkdir()
+                engine.debian_root(root, "x86_64", self.release, payload, meta)
+                roots[f"root-{meta}"] = (root, set() if meta else {server})
+        finally:
+            os.umask(previous)
+        for name, (root, executables) in roots.items():
+            for path in (root, *root.rglob("*")):
+                relative = path.relative_to(root).as_posix()
+                wanted = 0o755 if path.is_dir() or relative in executables else 0o644
+                self.assertEqual(path.stat().st_mode & 0o777, wanted, f"{name}: {relative}")
+
+    @unittest.skipUnless(platform.system() == "Linux" and shutil.which("dpkg-deb") and
+                         list(Path("target").glob("*-unknown-linux-musl/release/vvorkflow-server")),
+                         "the native build supplies the executable")
+    def test_packages_built_under_umask_zero_pass_their_check(self):
+        binary = Path("target") / f"{platform.machine()}-unknown-linux-musl/release" / engine.SERVER
+        previous = os.umask(0)
+        try:
+            # package() checks each file of the packages with verify().
+            engine.package(binary, platform.machine(), self.release, self.out)
+        finally:
+            os.umask(previous)
 
     @unittest.skipUnless(Path("target/engine").exists() and platform.system() == "Linux",
                          "the native build supplies the packages")

@@ -132,6 +132,7 @@ Each target has a tar archive, a versioned Debian package and an exact-dependenc
 The archive contains `vvorkflow-server`, `vvorkflow-engine@.service` and `LICENSE`.
 `LICENSE` has the project license, and then the [third-party notices](#third-party-notices) of the engine.
 The versioned package puts the same files in `/usr/lib/vvorkflow/<version>`.
+Each directory and the executable have the mode 0755, and each other file 0644, whatever the umask of the build, and the check of the packages checks these modes.
 Neither package installs a system unit or runs service commands.
 See the [installation instructions](../../README.md#manage-a-headless-engine-on-linux).
 

@@ -79,30 +79,63 @@ def check_binary(binary, arch):
         raise ValueError(f"Expected a static {arch} executable")
 
 
-def debian(dest, arch, release, payload, meta):
-    """The metapackage owns no executable or service path."""
+def set_modes(root, executables=()):
+    """Give the folder and each path in it a fixed mode, whatever the umask
+    of the build: 0755 for a directory and an executable, 0644 for any other
+    file. Explicit modes and not a umask, because copytree copies the modes
+    of its source and an archive takes the modes of its files."""
+    for path in (root, *root.rglob("*")):
+        executable = path.is_dir() or path.relative_to(root).as_posix() in executables
+        path.chmod(0o755 if executable else 0o644)
+
+
+def prepare_payload(payload, binary, release):
+    """The three files of the archive and of the versioned package."""
+    shutil.copyfile(binary, payload / SERVER)
+    shutil.copyfile(Path("crates") / SERVER / UNIT, payload / UNIT)
+    (payload / "LICENSE").write_bytes(license_text(release))
+    set_modes(payload, {SERVER})
+
+
+def debian_root(root, arch, release, payload, meta):
+    """The files of a Debian package. The metapackage owns no executable or service path."""
     versioned = f"{SERVER}-{release}"
     package = SERVER if meta else versioned
+    control = root / "DEBIAN/control"
+    control.parent.mkdir()
+    fields = [
+        f"Package: {package}", f"Version: {release}", f"Architecture: {TARGETS[arch][1]}",
+        "Section: devel", "Priority: optional",
+        "Maintainer: vvorkflow contributors <vulpes-facility@users.noreply.github.com>",
+        f"Homepage: {HOMEPAGE}",
+        "Description: vvorkflow engine for Linux workspace sessions",
+    ]
+    if meta:
+        fields.append(f"Depends: {versioned} (= {release})")
+    else:
+        shutil.copytree(payload, root / "usr/lib/vvorkflow" / release)
+    control.write_text("\n".join(fields) + "\n")
+    docs = root / "usr/share/doc" / package
+    docs.mkdir(parents=True)
+    shutil.copyfile(payload / "LICENSE", docs / "copyright")
+    set_modes(root, set() if meta else {f"usr/lib/vvorkflow/{release}/{SERVER}"})
+
+
+def debian(dest, arch, release, payload, meta):
     with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        control = root / "DEBIAN/control"
-        control.parent.mkdir()
-        fields = [
-            f"Package: {package}", f"Version: {release}", f"Architecture: {TARGETS[arch][1]}",
-            "Section: devel", "Priority: optional",
-            "Maintainer: vvorkflow contributors <vulpes-facility@users.noreply.github.com>",
-            f"Homepage: {HOMEPAGE}",
-            "Description: vvorkflow engine for Linux workspace sessions",
-        ]
-        if meta:
-            fields.append(f"Depends: {versioned} (= {release})")
-        else:
-            shutil.copytree(payload, root / "usr/lib/vvorkflow" / release).chmod(0o755)
-        control.write_text("\n".join(fields) + "\n")
-        docs = root / "usr/share/doc" / package
-        docs.mkdir(parents=True)
-        shutil.copyfile(payload / "LICENSE", docs / "copyright")
-        subprocess.run(["dpkg-deb", "--root-owner-group", "-Zgzip", "--build", root, dest], check=True)
+        debian_root(Path(tmp), arch, release, payload, meta)
+        subprocess.run(["dpkg-deb", "--root-owner-group", "-Zgzip", "--build", tmp, dest], check=True)
+
+
+def check_modes(deb, executable):
+    """The mode of each path of a Debian package: rwxr-xr-x for a directory
+    and the executable, rw-r--r-- for any other file."""
+    for line in subprocess.check_output(["dpkg-deb", "--contents", deb], text=True).splitlines():
+        mode, path = line.split()[0], line.split()[-1]
+        wanted = ("d" if mode.startswith("d") else "-") + (
+            "rwxr-xr-x" if mode.startswith("d") or path == f"./{executable}" else "rw-r--r--")
+        if mode != wanted:
+            raise ValueError(f"{path} has the mode {mode} in {deb}")
 
 
 def package(binary, arch, release, out):
@@ -111,10 +144,7 @@ def package(binary, arch, release, out):
     out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         payload = Path(tmp)
-        shutil.copyfile(binary, payload / SERVER)
-        (payload / SERVER).chmod(0o755)
-        shutil.copyfile(Path("crates") / SERVER / UNIT, payload / UNIT)
-        (payload / "LICENSE").write_bytes(license_text(release))
+        prepare_payload(payload, binary, release)
         with tarfile.open(out / files["tar.gz"], "w:gz", format=tarfile.USTAR_FORMAT) as archive:
             for name in (SERVER, UNIT, "LICENSE"):
                 archive.add(payload / name, arcname=name)
@@ -131,7 +161,9 @@ def verify(folder, arch, release, expected=None):
         with tarfile.open(folder / files["tar.gz"]) as archive:
             if (sorted(archive.getnames()) != sorted([SERVER, UNIT, "LICENSE"]) or
                     any(not item.isfile() for item in archive) or
-                    archive.getmember(SERVER).mode != 0o755):
+                    archive.getmember(SERVER).mode != 0o755 or
+                    archive.getmember(UNIT).mode != 0o644 or
+                    archive.getmember("LICENSE").mode != 0o644):
                 raise ValueError("Unexpected archive contents")
             if archive.extractfile(UNIT).read() != (Path("crates") / SERVER / UNIT).read_bytes():
                 raise ValueError("The service template changed")
@@ -154,6 +186,7 @@ def verify(folder, arch, release, expected=None):
             for key, value in fields.items():
                 if subprocess.check_output(["dpkg-deb", "-f", deb, key], text=True).strip() != value:
                     raise ValueError(f"Wrong {key} in {deb}")
+            check_modes(deb, f"usr/lib/vvorkflow/{release}/{SERVER}")
             root = Path(tmp) / fmt
             subprocess.run(["dpkg-deb", "-x", deb, root], check=True)
             payload = root / "usr/lib/vvorkflow" / release
