@@ -49,10 +49,12 @@ export function UntitledView({
     title: name,
     documentKey: panel.id,
     save: (closing = false) => {
-      const content = editor.current?.take()
+      // The text of the editor, or the draft before the editor shows it.
+      const handle = editor.current
+      const text = handle ? handle.take()?.text : initial?.draft?.text
       const save = latestSave.current
-      return content && save
-        ? save(content.text, closing)
+      return text !== undefined && save
+        ? save(text, closing)
         : Promise.resolve(false)
     },
   }))
@@ -76,7 +78,7 @@ export function UntitledView({
           journal?.changed()
           guard.mark(panel.id, dirty ? unsaved : undefined)
         }}
-        onSave={() => void unsaved.save()}
+        onSave={(text) => void latestSave.current?.(text, false)}
       />
     </div>
   )
