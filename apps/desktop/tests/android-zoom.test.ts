@@ -5,6 +5,7 @@ import {
   zoomText,
 } from '../src/shared/text-size/text-size'
 import { pinchStep, pinchZoom } from '../src/pages/android/ui/pinch-zoom'
+import { caretGuard } from '../src/pages/android/model/settle'
 
 // The pinch and the saved zooms of Android (docs/architecture/android.md,
 // "Text size").
@@ -160,5 +161,52 @@ describe('the saved zooms of the device', () => {
     const { zoomSteps, zoomView } = await model()
     zoomView('vvorkflow.text.zoom', 16, 1)
     expect(zoomSteps('vvorkflow.text.zoom')).toBe(1)
+  })
+})
+
+/** Frames that run only when the test asks, as `requestAnimationFrame` would. */
+function frames() {
+  let queue: (() => void)[] = []
+  return {
+    frame: (run: () => void) => void queue.push(run),
+    next() {
+      const now = queue
+      queue = []
+      for (const run of now) run()
+    },
+  }
+}
+
+describe('the caret check around a new text size', () => {
+  it('counts a scroll of the user in the frames of a new size when they end', () => {
+    const time = frames()
+    const caret = caretGuard(time.frame)
+    const recheck = vi.fn(() => caret.checked(false))
+    caret.resized(recheck)
+    // The user scrolls the caret away while the text settles.
+    caret.checked(false)
+    expect(caret.shown).toBe(true)
+    time.next()
+    expect(recheck).not.toHaveBeenCalled()
+    time.next()
+    expect(recheck).toHaveBeenCalledOnce()
+    // The next size does not bring the caret back.
+    expect(caret.shown).toBe(false)
+  })
+
+  it('checks once after the frames of the last of several new sizes', () => {
+    const time = frames()
+    const caret = caretGuard(time.frame)
+    const recheck = vi.fn()
+    caret.resized(recheck)
+    time.next()
+    caret.resized(recheck)
+    time.next()
+    caret.checked(false)
+    expect(caret.shown).toBe(true)
+    time.next()
+    expect(recheck).toHaveBeenCalledOnce()
+    caret.checked(false)
+    expect(caret.shown).toBe(false)
   })
 })

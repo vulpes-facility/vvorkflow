@@ -1,4 +1,5 @@
 import { EditorView } from '@codemirror/view'
+import { caretGuard } from '../model/settle'
 
 /**
  * Keeps the place of the text of an editor when its text size or its height
@@ -11,32 +12,24 @@ import { EditorView } from '@codemirror/view'
  */
 export function textPlace() {
   let size = ''
-  let caretShown = true
-  // A change of the size scrolls the text for a frame or two: the place of
-  // the caret then is not the choice of the user.
-  let settling = false
+  const caret = caretGuard(requestAnimationFrame)
   let snapshot: ReturnType<EditorView['scrollSnapshot']> | undefined
   const caretRead = {}
   const check = (view: EditorView) =>
     view.requestMeasure({
       key: caretRead,
       read: (view) => {
-        const caret = view.coordsAtPos(view.state.selection.main.head)
+        const at = view.coordsAtPos(view.state.selection.main.head)
         const frame = view.scrollDOM.getBoundingClientRect()
-        return !!caret && caret.bottom > frame.top && caret.top < frame.bottom
+        return !!at && at.bottom > frame.top && at.top < frame.bottom
       },
-      write: (shown) => {
-        if (!settling) caretShown = shown
-      },
+      write: (shown) => caret.checked(shown),
     })
-  const settle = () => {
-    settling = true
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() => {
-        settling = false
-      }),
-    )
-  }
+  // A hidden editor has no caret on the screen, and keeps the last check.
+  const settle = (view: EditorView) =>
+    caret.resized(() => {
+      if (view.dom.isConnected && view.scrollDOM.clientHeight) check(view)
+    })
   const extension = [
     EditorView.domEventObservers({
       scroll: (_event, view) => {
@@ -55,8 +48,8 @@ export function textPlace() {
         if (now !== size) {
           const first = size === ''
           size = now
-          if (!first) settle()
-          if (!first && !state.readOnly && view.hasFocus && caretShown) {
+          if (!first) settle(view)
+          if (!first && !state.readOnly && view.hasFocus && caret.shown) {
             const { head } = state.selection.main
             queueMicrotask(() => {
               if (view.dom.isConnected)

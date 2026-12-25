@@ -234,12 +234,14 @@ The app has no image viewer: a copy of an image opens in another app, which zoom
   CodeMirror keeps the line at the top in its place, also in a diff or a read-only file that has the focus.\
   An editor that the preview hid goes back to the line at its top when it shows again, also after a new size.\
   While an editor that the user can change has the focus, a caret that was in view stays in view when the bar shows or the text grows (WCAG 2.2 SC 2.4.11).\
-  A caret out of view stays out of view, so the text does not jump to it.
+  A caret out of view stays out of view, so the text does not jump to it.\
+  A new size scrolls the text for two frames, so a check of the caret in them does not count, and a new check runs when they end:
+  a scroll of the user in those frames is not lost.
 - The headings of the Markdown preview have sizes of their own, so the preview multiplies each type size of the theme by the new size over the default size, and its line heights become ratios of the font sizes.\
   The spaces, the images and the targets keep their sizes, and the lines wrap again at the width of the preview.\
   The preview does not use CSS `zoom`, which would also scale the targets and the spaces, and which the WebViews before Chromium 128 place wrongly.\
   The block at the top of the preview stays at the top: the preview keeps it in its place itself, the same way in each browser.
-- `apps/desktop/tests/android-zoom.test.ts` checks the steps of a pinch, their range and the saved sizes.\
+- `apps/desktop/tests/android-zoom.test.ts` checks the steps of a pinch, their range, the saved sizes, and the check of the caret after a new size.\
   `apps/desktop/e2e/android.spec.ts` checks the controls, their targets, the focus, the places of the bars, the one size request of a terminal, the same size in the three text views, the line heights, the top line, the caret, **More options**, and the saved sizes.
 
 ## Terminals and recovery

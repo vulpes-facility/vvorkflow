@@ -1753,9 +1753,8 @@ test('Text size in More options zooms the editor, the preview and the diff toget
   const editor = page.getByRole('textbox', { name: 'README.md' })
   await editor.focus()
   // The end of the text, which macOS reaches with Command and the down arrow.
-  await page.keyboard.press(
-    process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End',
-  )
+  const end = process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End'
+  await page.keyboard.press(end)
   await page.keyboard.insertText(' draft')
 
   // At most three actions after the title, so that the name stays readable.
@@ -1844,6 +1843,41 @@ test('Text size in More options zooms the editor, the preview and the diff toget
   expect(await topLine()).toBe(focusedLine)
   await controls.getByRole('button', { name: 'Zoom out' }).click()
   await expect.poll(() => font('fontSize')).toBe('20px')
+
+  // A scroll while the text settles after a new size counts when it
+  // settles: the next size keeps the caret out of view.
+  await page.keyboard.press(end)
+  await expect.poll(caret).toBe(true)
+  // Scroll away at the first frame of the new size.
+  await text.evaluate((content) => {
+    const scroller = content.closest('.cm-scroller')!
+    const size = getComputedStyle(content).fontSize
+    const watch = () => {
+      if (getComputedStyle(content).fontSize === size)
+        requestAnimationFrame(watch)
+      else scroller.scrollTo(0, scroller.scrollHeight / 3)
+    }
+    requestAnimationFrame(watch)
+  })
+  await controls.getByRole('button', { name: 'Zoom in' }).click()
+  await expect.poll(() => font('fontSize')).toBe('21px')
+  // The new size brings a caret that was in view back into view: then the
+  // scroll goes away again.
+  await expect
+    .poll(async () => {
+      await scroller.evaluate((element) =>
+        element.scrollTo(0, element.scrollHeight / 3),
+      )
+      return caret()
+    })
+    .toBe(false)
+  await settled()
+  const scrolledLine = await topLine()
+  await controls.getByRole('button', { name: 'Zoom out' }).click()
+  await expect.poll(() => font('fontSize')).toBe('20px')
+  await settled()
+  expect(await topLine()).toBe(scrolledLine)
+  expect(await caret()).toBe(false)
 
   // A size that changes while the preview shows keeps the top line of the
   // editor, which the preview hides.
