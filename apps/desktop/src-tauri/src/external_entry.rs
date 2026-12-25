@@ -389,7 +389,10 @@ fn validate(entry: &ResolvedEntry, file_only: bool) -> Result<&Path, EngineError
     if !path.is_absolute() || (file_only && entry.kind != EntryKind::File) {
         return Err(EngineError {
             code: ErrorCode::InvalidArgument,
-            message: format!("Cannot open {} with this action.", entry.path),
+            message: format!(
+                "Cannot open {} with this action.",
+                vvorkflow_engine::paths::shown(&entry.path)
+            ),
         });
     }
     Ok(path)
@@ -397,6 +400,8 @@ fn validate(entry: &ResolvedEntry, file_only: bool) -> Result<&Path, EngineError
 
 fn open(opener: &impl Opener, entry: ResolvedEntry, action: Action) -> Result<(), EngineError> {
     let path = validate(&entry, !matches!(action, Action::Reveal))?;
+    // A path with no plain form shows as it is: the plain text would name
+    // another entry.
     let path = shell_path(path)
         .map_err(|limit| failed(format!("Cannot open {}: {limit}.", entry.path)))?;
     match action {

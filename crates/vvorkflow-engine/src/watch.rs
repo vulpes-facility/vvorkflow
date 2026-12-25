@@ -409,7 +409,7 @@ impl Sight {
         {
             eprintln!(
                 "The system refuses the watch of {}: {error}.",
-                info.display()
+                crate::paths::external(&info).display()
             );
         }
     }

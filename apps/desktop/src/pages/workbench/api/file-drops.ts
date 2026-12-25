@@ -9,5 +9,5 @@ import type { FileDropSource } from '../model/os-drop'
 export const fileDrops: FileDropSource = {
   watch: watchFileDrop,
   inspect: inspectDroppedPaths,
-  copy: importDroppedEntries,
+  finishCopy: importDroppedEntries,
 }

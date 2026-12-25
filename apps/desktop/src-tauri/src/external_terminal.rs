@@ -51,7 +51,10 @@ pub fn installed() -> Vec<ExternalTerminal> {
 pub fn open(wanted: Option<&str>, folder: &Path) -> Result<(), EngineError> {
     let not_folder = || EngineError {
         code: ErrorCode::InvalidArgument,
-        message: format!("{} is not a folder.", folder.display()),
+        message: format!(
+            "{} is not a folder.",
+            vvorkflow_engine::paths::external(folder).display()
+        ),
     };
     if !folder.is_absolute() {
         return Err(not_folder());

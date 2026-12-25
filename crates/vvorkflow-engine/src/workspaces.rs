@@ -103,7 +103,7 @@ impl WorkspaceWatch {
                 let failed = |e: notify::Error| {
                     error(
                         ErrorCode::FailedPrecondition,
-                        format!("Cannot watch {}. {e}", request.path),
+                        format!("Cannot watch {}. {e}", crate::paths::shown(&request.path)),
                     )
                 };
                 let mut watcher =
@@ -218,7 +218,7 @@ impl Engine {
         {
             return Err(error(
                 ErrorCode::NotFound,
-                format!("{key} is not a recent workspace."),
+                format!("{} is not a recent workspace.", crate::paths::shown(key)),
             ));
         }
         let (real, read, workspace) = self.read_to_share(key)?;
@@ -326,7 +326,10 @@ impl Engine {
             let Some(name) = name.strip_suffix(WORKSPACE_EXTENSION) else {
                 return Err(error(
                     ErrorCode::InvalidArgument,
-                    format!("{} is not a workspace file or a folder.", request.path),
+                    format!(
+                        "{} is not a workspace file or a folder.",
+                        crate::paths::shown(&request.path)
+                    ),
                 ));
             };
             let (file, version) = read_workspace_file(canonical.as_path(), &request.path)?;
@@ -841,6 +844,8 @@ fn refused_sync(error: &std::io::Error) {
 /// Reads and parses a workspace file of at most 1 MiB. The open does not wait
 /// for a pipe or a device, and only a regular file is read.
 fn read_workspace_file(path: &Path, name: &str) -> Result<(WorkspaceFile, String), EngineError> {
+    // The messages show the plain form of the path of the request.
+    let shown = crate::paths::shown(name).to_string();
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -856,7 +861,7 @@ fn read_workspace_file(path: &Path, name: &str) -> Result<(WorkspaceFile, String
     if !file.metadata().is_ok_and(|metadata| metadata.is_file()) {
         return Err(error(
             ErrorCode::InvalidArgument,
-            format!("{name} is not a workspace file."),
+            format!("{shown} is not a workspace file."),
         ));
     }
     let mut text = String::new();
@@ -865,19 +870,19 @@ fn read_workspace_file(path: &Path, name: &str) -> Result<(WorkspaceFile, String
         .map_err(|failure| {
             error(
                 ErrorCode::InvalidArgument,
-                format!("{name} is not a workspace file: {failure}."),
+                format!("{shown} is not a workspace file: {failure}."),
             )
         })?;
     if text.len() as u64 > MAX_BYTES {
         return Err(error(
             ErrorCode::TooLarge,
-            format!("{name} has more than 1 MiB."),
+            format!("{shown} has more than 1 MiB."),
         ));
     }
     let mut parsed: WorkspaceFile = serde_json::from_str(&text).map_err(|failure| {
         error(
             ErrorCode::InvalidArgument,
-            format!("{name} is not a workspace file: {failure}."),
+            format!("{shown} is not a workspace file: {failure}."),
         )
     })?;
     if parsed

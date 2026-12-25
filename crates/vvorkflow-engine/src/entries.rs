@@ -58,7 +58,10 @@ fn system_path(dir: &Dir, root: &Path, path: &Path, shown: &str) -> Result<PathB
     if !same_folder(dir, root) {
         return Err(error(
             ErrorCode::PermissionDenied,
-            format!("{} is no longer the open folder.", root.display()),
+            format!(
+                "{} is no longer the open folder.",
+                crate::paths::external(root).display()
+            ),
         ));
     }
     Ok(root.join(folder).join(name))

@@ -244,8 +244,9 @@ async fn install_locked(
     let previous = previous(manager, profile, layout, &unit).await?;
     let switch = layout.switch(profile.root.as_path(), previous)?;
     layout.check_enabled(&switch)?;
+    layout.check_command()?;
     layout.prepare(profile.root.as_path(), deb)?;
-    switch_service(manager, layout, switch, WAIT, async || {
+    switch_service(manager, layout, switch, deb, WAIT, async || {
         layout.check_root(profile.root.as_path())?;
         let unit = manager.unit(ENGINE_VERSION).await?;
         layout.check_loaded(&unit, ENGINE_VERSION)?;
@@ -259,6 +260,7 @@ async fn switch_service(
     manager: &impl Manager,
     layout: &Layout,
     mut switch: files::Switch,
+    deb: bool,
     wait: Duration,
     probe: impl AsyncFn() -> Result<(), String>,
 ) -> Result<(), String> {
@@ -284,8 +286,10 @@ async fn switch_service(
         layout.check_loaded(&old, version)?;
         manager.control(&["disable", &instance(version)]).await?;
     }
+    layout.link_command(ENGINE_VERSION, deb)?;
     layout.finish()?;
     println!("{name} is ready and enabled.");
+    layout.show_path_hint();
     Ok(())
 }
 
@@ -300,7 +304,8 @@ async fn uninstall(
     let name = instance(ENGINE_VERSION);
     let unit = manager.unit(ENGINE_VERSION).await?;
     if unit.load == "not-found" {
-        return layout.cancel_switch();
+        layout.cancel_switch()?;
+        return layout.unlink_command();
     }
     layout.check_loaded(&unit, ENGINE_VERSION)?;
     layout.check_root(profile.root.as_path())?;
@@ -324,7 +329,7 @@ async fn uninstall(
     layout.remove_override()?;
     manager.control(&["daemon-reload"]).await?;
     println!("Disabled {name}. The shared template, settings, device and trust files remain.");
-    Ok(())
+    layout.unlink_command()
 }
 
 async fn manage(
@@ -346,6 +351,9 @@ async fn manage(
     }
     let name = instance(ENGINE_VERSION);
     println!("Unit: {name}\nLog: journalctl --user -u {name}");
+    if action == "status" {
+        layout.show_path_hint();
+    }
     systemd::linger(uid).await;
     manager.environment().await?;
     match action {
@@ -438,6 +446,9 @@ mod tests {
         let layout = Layout::under(home.into(), home.into());
         let _lock = layout.lock().unwrap();
         layout.prepare(home, false).unwrap();
+        let command = home.join(".local/bin/vvorkflow-server");
+        let earlier = layout.binary("0.0.1", false);
+        layout.link_command("0.0.1", false).unwrap();
         let new = instance(ENGINE_VERSION);
         let old = instance("0.0.1");
         let manager = Fake {
@@ -450,17 +461,31 @@ mod tests {
         for fail_at in [1, 2, 0] {
             let switch = layout.switch(home, Some("0.0.1".into())).unwrap();
             let checks = Cell::new(0);
-            let result = switch_service(&manager, &layout, switch, Duration::ZERO, async || {
-                checks.set(checks.get() + 1);
-                manager.events.borrow_mut().push("probe".into());
-                if checks.get() == fail_at {
-                    Err("not ready".into())
-                } else {
-                    Ok(())
-                }
-            })
+            let result = switch_service(
+                &manager,
+                &layout,
+                switch,
+                false,
+                Duration::ZERO,
+                async || {
+                    assert_eq!(std::fs::read_link(&command).unwrap(), earlier);
+                    checks.set(checks.get() + 1);
+                    manager.events.borrow_mut().push("probe".into());
+                    if checks.get() == fail_at {
+                        Err("not ready".into())
+                    } else {
+                        Ok(())
+                    }
+                },
+            )
             .await;
             assert_eq!(result.is_ok(), fail_at == 0);
+            let expected_command = if fail_at == 0 {
+                layout.binary(ENGINE_VERSION, false)
+            } else {
+                earlier.clone()
+            };
+            assert_eq!(std::fs::read_link(&command).unwrap(), expected_command);
             let mut expected = vec![
                 "daemon-reload".to_owned(),
                 format!("inspect {new}"),

@@ -69,7 +69,9 @@ test('a launched agent names its launcher, and the ledger of the launcher keeps 
   const before = await layout(page)
   await launch.press('Enter')
   const popover = page.getByRole('dialog', { name: 'Launch' })
-  await expect(popover).toContainText('/Users/dev/code/vvorkflow')
+  // The folder of an engine on Windows shows in its plain form.
+  await expect(popover).toContainText('C:\\Users\\dev\\code\\vvorkflow')
+  await expect(popover).not.toContainText('\\?\\')
   await expect(popover).toContainText('cf4bac21-f537-4fe1-a85d-82427ad771ab')
   expect(await layout(page)).toEqual(before)
   await expect(
