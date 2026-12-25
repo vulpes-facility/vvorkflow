@@ -164,6 +164,7 @@ const products = {
     label: "desktop app, with its engine",
     manifest: "apps/desktop/src-tauri/Cargo.toml",
     web: "desktop",
+    license: true,
     copies: ["apps/desktop/dist/third-party-notices.txt"],
   },
   android: {
@@ -171,17 +172,31 @@ const products = {
     manifest: "apps/desktop/src-tauri/Cargo.toml",
     web: "android",
     target: "aarch64-linux-android",
+    license: true,
     copies: [
       "apps/desktop/dist-android/third-party-notices.txt",
       "apps/desktop/src-tauri/gen/android/app/src/main/assets/third-party-notices.txt",
     ],
   },
+  // The packages of the engine put LICENSE before these notices
+  // (.github/scripts/engine_packages.py), so the notices do not repeat it.
   engine: {
     label: "Linux engine",
     manifest: "crates/vvorkflow-server/Cargo.toml",
+    license: false,
     copies: [],
   },
 };
+
+/**
+ * The text of LICENSE, which the notices of the desktop app and of Android
+ * end with: each package carries a copy of the license of vvorkflow.
+ */
+function projectLicense() {
+  return readFileSync(join(repository, "LICENSE"), "utf8")
+    .replaceAll("\r\n", "\n")
+    .trimEnd();
+}
 
 /**
  * The copyright line of vvorkflow, from the "License" section of README.md,
@@ -273,7 +288,9 @@ function notices(name, target, android) {
     ...projectNotice(),
     "",
     "This file lists the third-party software that this product includes,",
-    "with the license of each.",
+    product.license
+      ? "with the license of each, and ends with the license of vvorkflow."
+      : "with the license of each.",
     "",
     section("Web interface", web),
     section("Rust crates", rustNotices(product.manifest, target)),
@@ -288,6 +305,7 @@ function notices(name, target, android) {
         ),
     ),
     section("Other components", otherNotices(name, target)),
+    section("The license of vvorkflow", product.license && projectLicense()),
   ]
     .join("\n")
     .replaceAll("\r\n", "\n");
@@ -374,10 +392,17 @@ function check() {
       ["- tauri ", "react "],
     ],
   ];
-  // Each package carries the copyright line and the license of vvorkflow.
+  // Each package carries the copyright line and the license of vvorkflow:
+  // the desktop app and Android in their notices, and the engine in the
+  // LICENSE of its packages, before the notices.
   const project = projectNotice().filter(Boolean);
+  const license = projectLicense();
   for (const [name, target, wanted, unwanted] of cases) {
     const text = notices(name, target);
+    if (text.includes(license) !== products[name].license)
+      fail(
+        `the ${name} notices for ${target} ${products[name].license ? "have no" : "repeat the"} text of LICENSE`,
+      );
     for (const entry of [...project, ...wanted])
       if (!text.includes(entry))
         fail(`the ${name} notices for ${target} have no ${entry}`);

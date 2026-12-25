@@ -50,7 +50,7 @@ const sample = (product: string, more: string[] = []) => [
   'ANY WARRANTY; see the license for more details.',
   '',
   'This file lists the third-party software that this product includes,',
-  'with the license of each.',
+  'with the license of each, and ends with the license of vvorkflow.',
   '',
   '='.repeat(80),
   'Web interface',
@@ -64,6 +64,13 @@ const sample = (product: string, more: string[] = []) => [
     mit(holder),
   ]),
   ...more,
+  '='.repeat(80),
+  'The license of vvorkflow',
+  '='.repeat(80),
+  '',
+  '                    GNU AFFERO GENERAL PUBLIC LICENSE',
+  '                       Version 3, 19 November 2007',
+  '',
 ]
 
 /** The notices of a release of the desktop app. */

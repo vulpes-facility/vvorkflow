@@ -58,7 +58,9 @@ Keep the `vvorkflow-mail` marketplace entry and source folder at the version in 
 Each package MUST carry the license texts of the third-party software in it.\
 The build writes these notices from the software that the package ships, and no person edits them.\
 The notices are not in the repository.\
-They start with the copyright line of vvorkflow from the "License" section of `README.md` and a short statement of its license, so each package that carries them also carries the copyright of the project; `LICENSE` stays the text of the license only.
+They start with the copyright line of vvorkflow from the "License" section of `README.md` and a short statement of its license, so each package that carries them also carries the copyright of the project; `LICENSE` stays the text of the license only.\
+The notices of the desktop app and of Android end with the text of `LICENSE`, so each of their packages carries a copy of the license, as sections 4 and 6 of the license ask.
+The packages of the Linux engine put `LICENSE` before the notices ([Linux engine packages](#linux-engine-packages)), so their notices do not repeat it.
 
 1. Each build of the web UI writes the notices of its packages, through `apps/desktop/scripts/notices.ts` in the Vite configuration.\
    These are the packages in the bundle, the packages that the CSS entry imports, and each file of `src/` that has a `*.LICENSE` file next to it, such as the shapes of the file icons.\
