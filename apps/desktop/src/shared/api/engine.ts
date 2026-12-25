@@ -308,6 +308,8 @@ const aboutApp_ = z.object({
   webviewVersion: z.string().nullable(),
   license: z.string(),
   copyright: z.string(),
+  /** The source of the build: the tag of its release or its commit. */
+  source: z.string(),
 })
 /** The app, its build, the system and the web view, for About vvorkflow. */
 export type AppAbout = z.infer<typeof aboutApp_>

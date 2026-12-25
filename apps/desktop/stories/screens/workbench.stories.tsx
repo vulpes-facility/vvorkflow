@@ -198,8 +198,8 @@ export const About: Story = {
     windowControls,
     about: sampleAbout,
     notices: sampleNotices,
-    engineVersion: '0.17.0-dev.10+123abcd',
-    engineProtocol: 15,
+    engineVersion: '0.19.0-dev.10+123abcd',
+    engineProtocol: 19,
   },
 }
 export const AboutLight: Story = {

@@ -511,7 +511,8 @@ Known limit: CI does not check a real drag of the system on macOS and Linux.
    It shows the build label of the engine of the window and its protocol.\
    An older engine shows its release in the place of the label, and with no engine, the dialog shows **Not connected**.\
    It shows the name, the version and the architecture of the system, and the web view and its version (WebView2 on Windows, WebKitGTK on Linux).\
-   It shows the license with its copyright line.\
+   It shows the license, **GNU Affero General Public License v3.0**, with the copyright line of the repository.\
+   **Source code of this version** opens the source of the build on GitHub outside the app: the tag of a release, such as `v0.19.0`, the commit of a development build, or the repository for a build with neither.\
    The app core reads these facts on the computer, with no network.\
    **Third-party licenses** opens a second modal dialog over About, with the [third-party notices](../conventions/release.md#third-party-notices) of the build.\
    The app core reads them from the web bundle in its executable, with no network.\

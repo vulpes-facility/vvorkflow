@@ -68,10 +68,33 @@ function hostTarget() {
 }
 
 /**
+ * Fails when a lock file has a crate from another source than crates.io.
+ * The notices give the page of each crate on crates.io as the place of its
+ * source, which MPL-2.0 asks to tell (sections 3.1 to 3.3), and the root
+ * package of a manifest of its own gives its repository (`about.hbs`).
+ */
+function cratesFromRegistry(lockfile) {
+  const registry =
+    'source = "registry+https://github.com/rust-lang/crates.io-index"';
+  const others = readFileSync(join(repository, lockfile), "utf8")
+    .split(/\r?\n/)
+    .filter((line) => line.startsWith("source = ") && line !== registry);
+  if (others.length > 0)
+    fail(
+      `${lockfile} has a crate from another source than crates.io (${others[0]}): give the place of its source in third-party/about.hbs`,
+    );
+}
+
+/**
  * The notices of the crates that `manifest` ships for `target`. cargo-about
  * fails on a license outside the accepted list, with the crate and the line.
  */
 function rustNotices(manifest, target) {
+  cratesFromRegistry(
+    manifest === gstManifest
+      ? "third-party/gst-plugin-tauri/Cargo.lock"
+      : "Cargo.lock",
+  );
   const file = join(
     output,
     "rust",
@@ -164,6 +187,7 @@ const products = {
     label: "desktop app, with its engine",
     manifest: "apps/desktop/src-tauri/Cargo.toml",
     web: "desktop",
+    license: true,
     copies: ["apps/desktop/dist/third-party-notices.txt"],
   },
   android: {
@@ -171,17 +195,55 @@ const products = {
     manifest: "apps/desktop/src-tauri/Cargo.toml",
     web: "android",
     target: "aarch64-linux-android",
+    license: true,
     copies: [
       "apps/desktop/dist-android/third-party-notices.txt",
       "apps/desktop/src-tauri/gen/android/app/src/main/assets/third-party-notices.txt",
     ],
   },
+  // The packages of the engine put LICENSE before these notices
+  // (.github/scripts/engine_packages.py), so the notices do not repeat it.
   engine: {
     label: "Linux engine",
     manifest: "crates/vvorkflow-server/Cargo.toml",
+    license: false,
     copies: [],
   },
 };
+
+/**
+ * The text of LICENSE, which the notices of the desktop app and of Android
+ * end with: each package carries a copy of the license of vvorkflow.
+ */
+function projectLicense() {
+  return readFileSync(join(repository, "LICENSE"), "utf8")
+    .replaceAll("\r\n", "\n")
+    .trimEnd();
+}
+
+/**
+ * The copyright line of vvorkflow, from the "License" section of README.md,
+ * and the short statement of its license, which each package carries at the
+ * start of its notices.
+ */
+function projectNotice() {
+  const readme = readFileSync(join(repository, "README.md"), "utf8");
+  const copyright = (
+    readme.replaceAll("\r\n", "\n").split("\n## License\n")[1] ?? ""
+  )
+    .split("\n")
+    .find((line) => line.startsWith("Copyright (C) "));
+  if (!copyright)
+    fail("README.md has no copyright line in its License section");
+  return [
+    copyright,
+    "",
+    "vvorkflow is free software: you can redistribute it and/or modify it",
+    "under the terms of the GNU Affero General Public License, version 3 only,",
+    "as published by the Free Software Foundation. It is distributed WITHOUT",
+    "ANY WARRANTY; see the license for more details.",
+  ];
+}
 
 function section(title, body) {
   return body
@@ -246,8 +308,12 @@ function notices(name, target, android) {
   return [
     `Third-party software in vvorkflow ${version}, ${product.label}`,
     "",
-    "vvorkflow is under the MIT License. This file lists the third-party",
-    "software that this product includes, with the license of each.",
+    ...projectNotice(),
+    "",
+    "This file lists the third-party software that this product includes,",
+    product.license
+      ? "with the license of each, and ends with the license of vvorkflow."
+      : "with the license of each.",
     "",
     section("Web interface", web),
     section("Rust crates", rustNotices(product.manifest, target)),
@@ -262,6 +328,7 @@ function notices(name, target, android) {
         ),
     ),
     section("Other components", otherNotices(name, target)),
+    section("The license of vvorkflow", product.license && projectLicense()),
   ]
     .join("\n")
     .replaceAll("\r\n", "\n");
@@ -348,9 +415,18 @@ function check() {
       ["- tauri ", "react "],
     ],
   ];
+  // Each package carries the copyright line and the license of vvorkflow:
+  // the desktop app and Android in their notices, and the engine in the
+  // LICENSE of its packages, before the notices.
+  const project = projectNotice().filter(Boolean);
+  const license = projectLicense();
   for (const [name, target, wanted, unwanted] of cases) {
     const text = notices(name, target);
-    for (const entry of wanted)
+    if (text.includes(license) !== products[name].license)
+      fail(
+        `the ${name} notices for ${target} ${products[name].license ? "have no" : "repeat the"} text of LICENSE`,
+      );
+    for (const entry of [...project, ...wanted])
       if (!text.includes(entry))
         fail(`the ${name} notices for ${target} have no ${entry}`);
     for (const entry of unwanted)

@@ -2217,6 +2217,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                         }
                         read={about}
                         notices={props.notices}
+                        onOpenLink={props.onOpenLink}
                         engine={
                           props.engineProtocol === undefined
                             ? undefined

@@ -4,7 +4,7 @@
 
 Used by:
 {{#each used_by}}
-- {{crate.name}} {{crate.version}}
+- {{crate.name}} {{crate.version}}{{#if crate.source}}, https://crates.io/crates/{{{crate.name}}}/{{{crate.version}}}{{else}}{{#if crate.repository}}, {{{crate.repository}}}{{/if}}{{/if}}
 {{/each}}
 
 {{{text}}}
