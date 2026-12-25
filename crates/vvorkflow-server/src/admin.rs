@@ -59,10 +59,9 @@ fn pair_grant(options: &[&str]) -> Result<Option<PairGrant>, String> {
                 explicit = Some(PairGrant::Explicit(grants(list)?));
             }
             ["--preset", name] if preset.is_none() => {
-                let mut presets: std::collections::BTreeMap<String, Preset> = serde_json::from_str(
-                    include_str!("../../vvorkflow-protocol/pairing-presets.json"),
-                )
-                .map_err(|e| e.to_string())?;
+                let mut presets: std::collections::BTreeMap<String, Preset> =
+                    serde_json::from_str(vvorkflow_protocol::PAIRING_PRESETS)
+                        .map_err(|e| e.to_string())?;
                 preset = Some(PairGrant::Preset(
                     presets
                         .remove(*name)
