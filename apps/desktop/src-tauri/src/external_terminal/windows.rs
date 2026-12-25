@@ -78,7 +78,8 @@ mod tests {
         // Windows folder for a verbatim path.
         let real = vvorkflow_engine::RealPath::resolve(&folder).unwrap();
         assert!(real.as_str().starts_with(r"\\?\"));
-        let folder = real.for_external();
+        let shell = vvorkflow_engine::paths::for_shell(real.as_path()).unwrap();
+        let folder = shell.as_ref();
         assert!(!folder.to_str().unwrap().starts_with(r"\\?\"));
         for (launch, expected) in [
             (
