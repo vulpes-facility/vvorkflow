@@ -86,6 +86,8 @@ const screens = [
   'screens-workbench--terminal',
   'screens-workbench--terminal-link-menu',
   'screens-workbench--terminal-link-target',
+  'screens-workbench--terminal-outside-file',
+  'screens-workbench--terminal-outside-file-light',
   'screens-workbench--agent-actions',
   'screens-workbench--agent-actions-light',
   'screens-workbench--agent-actions-reflow-320',
@@ -526,6 +528,23 @@ for (const id of screens) {
       await expect(
         page.getByRole('menuitem', { name: 'Open with…' }),
       ).toBeEnabled()
+      await page.evaluate(() =>
+        Promise.allSettled(
+          document.getAnimations().map((animation) => animation.finished),
+        ),
+      )
+    }
+    if (id.startsWith('screens-workbench--terminal-outside-file')) {
+      const hosts = page
+        .locator('.xterm-rows > div')
+        .filter({ visible: true, hasText: 'hosts' })
+      const position = { x: 12, y: 6 }
+      await hosts.hover({ force: true, position })
+      await page.locator('.xterm-screen.xterm-cursor-pointer').waitFor()
+      await hosts.click({ force: true, position, modifiers: ['Control'] })
+      await page
+        .getByRole('dialog', { name: 'Open a file outside the workspace?' })
+        .waitFor()
       await page.evaluate(() =>
         Promise.allSettled(
           document.getAnimations().map((animation) => animation.finished),

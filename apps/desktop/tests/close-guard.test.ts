@@ -129,6 +129,36 @@ describe('the close guard', () => {
     await asked[2]?.save()
     await expect(failed).resolves.toBe(false)
   })
+
+  // A file outside the worktrees has no workspace backup
+  // (docs/architecture/files.md, "Files outside the worktrees").
+  it('asks only about the edits that no backup keeps, and then writes the backup', async () => {
+    const { guard: closing, asked } = guard()
+    const backups: string[] = []
+    closing.configure(
+      () => {
+        backups.push('backup')
+        return Promise.resolve(true)
+      },
+      () => {},
+    )
+    closing.mark('kept', saved(true))
+    await expect(closing.confirmAll()).resolves.toBe(true)
+    expect(asked).toEqual([])
+    expect(backups).toEqual(['backup'])
+
+    closing.mark('outside', { ...saved(true), title: 'hosts', unkept: true })
+    const cancelled = closing.confirmAll()
+    expect(asked[0]?.titles).toEqual(['hosts'])
+    asked[0]?.cancel()
+    await expect(cancelled).resolves.toBe(false)
+    expect(backups).toEqual(['backup'])
+
+    const dropped = closing.confirmAll()
+    asked[1]?.discard()
+    await expect(dropped).resolves.toBe(true)
+    expect(backups).toEqual(['backup', 'backup'])
+  })
 })
 
 describe('the panes of one file', () => {

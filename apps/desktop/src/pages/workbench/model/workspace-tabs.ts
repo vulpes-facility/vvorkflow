@@ -125,6 +125,8 @@ export interface TabParams {
   comparison?: string
   worktree?: string
   path?: string
+  /** The token of a file outside the worktrees, whose tab no state keeps. */
+  loose?: string
   language?: string
   viewer?: ViewerSnapshot
   editor?: EditorSnapshot
@@ -213,6 +215,42 @@ export function tabOf(params: TabParams | undefined): WorkspaceTab | undefined {
       ? { kind, browserId, ...pin }
       : { kind, browserId, url, ...pin }
   return undefined
+}
+
+/**
+ * A tab of a file outside the worktrees, by the token that it keeps
+ * (`docs/architecture/files.md`, "Files outside the worktrees"). No state of
+ * a workspace keeps it, so {@link tabOf} gives none for it.
+ */
+export interface LooseTab {
+  kind: 'file' | 'preview'
+  /** The full path of the file. */
+  path: string
+  loose: string
+  worktree?: undefined
+  language?: string
+  inPlace?: boolean
+}
+
+/** @returns The tab of a file outside the worktrees of a panel, or none. */
+export function looseTabOf(
+  params: TabParams | undefined,
+): LooseTab | undefined {
+  const { kind, worktree, path, loose, language, inPlace } = params ?? {}
+  if (
+    (kind !== 'file' && kind !== 'preview') ||
+    worktree !== undefined ||
+    path === undefined ||
+    loose === undefined
+  )
+    return undefined
+  return {
+    kind,
+    path,
+    loose,
+    ...(language && { language }),
+    ...(inPlace && { inPlace }),
+  }
 }
 
 /**

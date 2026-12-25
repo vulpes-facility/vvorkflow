@@ -177,7 +177,13 @@ import {
 } from '../model/shortcuts'
 import { views } from '../model/views'
 import { JournalContext, WorkspaceJournal } from '../model/workspace-journal'
-import { parseTabs, tabOf, type WorkspaceTabs } from '../model/workspace-tabs'
+import {
+  looseTabOf,
+  parseTabs,
+  tabOf,
+  type WorkspaceTabs,
+} from '../model/workspace-tabs'
+import { OutsideFileDialog } from './file/outside-file-dialog'
 import type { Reveal } from './editor/reveal'
 import type { TerminalZoom } from './terminal/terminal-view'
 import { pageRequests } from '../model/browser'
@@ -357,6 +363,13 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   })
   // Wait for the engine list before offering actions on this computer.
   const local = !engines || engineList.data?.current === null
+  // Only a window of the local engine opens a file outside the worktrees in
+  // a tab (docs/architecture/files.md, "Files outside the worktrees").
+  const looseFiles = local ? props.looseFiles : undefined
+  const latestLooseFiles = useRef(looseFiles)
+  useLayoutEffect(() => {
+    latestLooseFiles.current = looseFiles
+  })
   const engine = engineList.data?.current ?? 'local'
   const pluginStatus = usePluginNotices(
     local ? props.agentHome : undefined,
@@ -679,12 +692,13 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   ])
   const closeWindow = windowControls?.close
   const file = tabOf(active?.params)
+  // A tab of a file outside the worktrees, which no workspace keeps, takes
+  // the commands of the editor as a file of a worktree does.
+  const looseTab = looseTabOf(active?.params)
+  const shownFile =
+    file && (file.kind === 'file' || file.kind === 'preview') ? file : looseTab
   const markdown =
-    file &&
-    (file.kind === 'file' || file.kind === 'preview') &&
-    isMarkdown(file.path)
-      ? file
-      : undefined
+    shownFile && isMarkdown(shownFile.path) ? shownFile : undefined
   const togglePreview =
     markdown && active
       ? () => toggleMarkdown(active.dock, active.panel, guard)
@@ -707,13 +721,15 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     file &&
     (file.kind === 'diff' || (file.kind === 'file' && isTextFile(file.path)))
       ? file
-      : undefined
+      : looseTab?.kind === 'file' && isTextFile(looseTab.path)
+        ? looseTab
+        : undefined
   const chooseMode = code ? () => setPalette('language') : undefined
   const navigation = useMemo(
     () => new Navigation(props.workspace?.key),
     [props.workspace?.key],
   )
-  const instruction = active?.kind === 'file' && !file
+  const instruction = active?.kind === 'file' && !file && !looseTab
   const textFile = (code?.kind === 'file' || instruction) && activePanel
   // An editor command acts on the main editor of the active tab, as its key
   // in that editor does: in a diff, on the editable side.
@@ -853,7 +869,13 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       markdown?.kind === 'file'
         ? () => {
             if (active?.dock)
-              showPreview(active?.dock, markdown.worktree, markdown.path, true)
+              showPreview(
+                active?.dock,
+                markdown.worktree,
+                markdown.path,
+                true,
+                looseTab?.loose,
+              )
           }
         : undefined,
     ),
@@ -1354,6 +1376,14 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       )
       api.onDidLayoutChange(journal.changed)
       api.onDidRemovePanel(journal.changed)
+      // The last pane of a file outside the worktrees ends the token of its
+      // tab; a move of a pane fires no removal.
+      api.onDidRemovePanel((panel) => {
+        const token = looseTabOf(panel.params)?.loose
+        if (!token || api.panels.some((other) => other.params?.loose === token))
+          return
+        void latestLooseFiles.current?.close(token).catch(() => {})
+      })
       // A drag or a move of a tab keeps it open, as a normal tab.
       api.onDidMovePanel(({ panel }) => keepTab(panel))
     },
@@ -1453,6 +1483,56 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     if (drawer) setSideBarOpen(false)
     open(editor.current)
   }
+  // A file outside the open worktrees that a terminal link names: its tab
+  // shows when it is open, and else the question asks with the full path of
+  // the file. Nothing keeps the answer, so each new file asks again.
+  const [outside, setOutside] = useState<{
+    token: string
+    path: string
+    reveal?: Reveal
+  }>()
+  const openOutside = (token: string, line?: number, column?: number) => {
+    if (!looseFiles) return
+    void looseFiles
+      .resolve(token)
+      .then((resolved) => {
+        const path = displayPath(resolved)
+        const reveal: Reveal | undefined =
+          line === undefined
+            ? undefined
+            : {
+                line,
+                column: Math.max((column ?? 1) - 1, 0),
+                length: 0,
+                at: Date.now(),
+              }
+        const kept = editor.current?.panels
+          .map((panel) => looseTabOf(panel.params))
+          .find((tab) => tab?.path === path)
+        if (kept)
+          openTab((api) =>
+            openFile(api, undefined, path, { loose: kept.loose, reveal }),
+          )
+        else setOutside({ token, path, reveal })
+      })
+      .catch((error: unknown) => setActionError(errorText(error)))
+  }
+  const openAsked = () => {
+    const asked = outside
+    setOutside(undefined)
+    if (!asked || !looseFiles) return
+    void looseFiles
+      .open(asked.token)
+      .then(() =>
+        openTab((api) =>
+          openFile(api, undefined, asked.path, {
+            loose: asked.token,
+            reveal: asked.reveal,
+          }),
+        ),
+      )
+      .catch((error: unknown) => setActionError(errorText(error)))
+  }
   // The last closed tab of an open worktree, or of a page, opens again.
   const reopenClosedTab = useEffectEvent(() => {
     const entry = closedTabs.pop(
@@ -1534,6 +1614,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                 .catch((error: unknown) => setActionError(errorText(error)))),
           remote: !local,
           classify: props.onRemoteFileClass,
+          openLoose: looseFiles && openOutside,
           platform,
         }
       : undefined
@@ -1973,6 +2054,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         externalTerminals: props.externalTerminals,
         onAddWorktree: props.onAddWorktree,
         agentHome: local ? props.agentHome : undefined,
+        looseFiles,
         associations,
         hotkeys,
         appearance: settings.data,
@@ -2256,6 +2338,11 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                   <CloseDialog
                     request={closeRequest}
                     onDone={() => setCloseRequest(undefined)}
+                  />
+                  <OutsideFileDialog
+                    path={outside?.path}
+                    onOpen={openAsked}
+                    onCancel={() => setOutside(undefined)}
                   />
                   {props.fileDrops && (
                     <FileDrop

@@ -26,7 +26,7 @@ import { appUpdates } from '../api/app-updates'
 import { browserPages } from '../api/browser-pages'
 import { engineConnections } from '../api/engine-connections'
 import { projectQuery, useEngineExplorer } from '../api/engine-explorer'
-import { engineFiles } from '../api/engine-files'
+import { engineFiles, engineLooseFiles } from '../api/engine-files'
 import { fileDrops } from '../api/file-drops'
 import { useEngineProjects } from '../api/engine-projects'
 import {
@@ -227,6 +227,7 @@ export function Workbench({ platform, windowControls }: WorkbenchProps) {
       git={isTauri() ? gitSource : undefined}
       explorer={explorer}
       files={isTauri() ? engineFiles : undefined}
+      looseFiles={isTauri() ? engineLooseFiles : undefined}
       changes={isTauri() ? worktreeWatch : undefined}
       agentActions={isTauri() ? ideWatch : undefined}
       engines={isTauri() ? engineConnections : undefined}

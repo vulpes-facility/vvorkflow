@@ -329,13 +329,14 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
     A closed tab keeps its place in the file, its scroll, its language, its viewer and its pin; it does not keep unsaved text, which the user saved or dropped at the close, and a preview tab comes back as a normal tab.\
     A browser tab comes back with its address in a new page.\
     A tab of a worktree that the window no longer shows does not come back, and a tab that is open shows.\
+    A tab of a [file outside the worktrees](files.md#files-outside-the-worktrees) does not come back either.\
     A rename in the Explorer gives the closed tabs of the file their new path, and a switch to another workspace starts a new list.\
     Only a close by the user adds a tab: a replace of a preview tab, a rename, a removed project and a workspace switch do not.
 16. The menu of a tab of a file, a diff, a preview or a review has **Copy path**, **Copy relative path**, **Reveal in Explorer** and the action of the file manager of the system (**Reveal in Finder**, **Show in File Explorer** or **Show in File Manager**), and the command palette has them for the active tab.\
     **Copy path** copies the path of the file as the tooltip shows it, and **Copy relative path** its path in its worktree.\
     **Reveal in Explorer** shows the Explorer, opens each folder above the file, and gives its row the focus.\
     The file manager shows only a file of a local engine.\
-    A user instruction, which has no worktree, has only **Copy path**, because the engine resolves an entry only in an open worktree.\
+    A user instruction and a [file outside the worktrees](files.md#files-outside-the-worktrees), which have no worktree, have only **Copy path**, because the engine resolves an entry only in an open worktree.\
     A copy that the clipboard refuses shows its error in the status bar.
 17. **Split editor right** (`mod+Shift+D`), **Split editor down**, **Split editor left** and **Split editor up**, in the View menu, the command palette and Hotkeys, and **Split right** in the menu of a tab, open the file, the diff, the preview or the review of the tab in a new pane, in a new group on that side of its group, also for the only tab of a group.\
     The new pane starts at the cursor, the scroll and the word wrap of the tab, is not pinned and no preview tab, and gets the keyboard focus.\
