@@ -3,11 +3,21 @@ import {
   ArrowLeft,
   ChevronRight,
   CircleAlert,
+  EllipsisVertical,
   ZoomIn,
   ZoomOut,
   type LucideIcon,
 } from 'lucide-react'
-import type { ReactNode } from 'react'
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type Ref,
+  type RefObject,
+} from 'react'
 import {
   GitStatusMark,
   gitStatusLabel,
@@ -20,6 +30,7 @@ import { EngineRequestError } from '@/shared/api'
 import { cn, errorText } from '@/shared/lib'
 import type { ZoomStep } from '@/shared/text-size'
 import type { Checkout } from '../api/workspace'
+import { useBackLayer } from '../model/back'
 
 export function IconAction({
   label,
@@ -28,6 +39,7 @@ export function IconAction({
   disabled,
   pressed,
   keepFocus,
+  ref,
 }: {
   label: string
   icon: LucideIcon
@@ -44,9 +56,11 @@ export function IconAction({
    * terminal, so that the soft keyboard stays open. Tab still reaches it.
    */
   keepFocus?: boolean
+  ref?: Ref<HTMLButtonElement>
 }) {
   return (
     <Button
+      ref={ref}
       type="button"
       variant="ghost"
       size="icon"
@@ -66,22 +80,140 @@ export function IconAction({
   )
 }
 
-/** Shows or hides the zoom controls of a view in its bar at the bottom. */
+/**
+ * Shows or hides the zoom controls of a view in its bar at the bottom. A
+ * press of a pointer keeps the focus in the view.
+ */
 export function TextSizeAction({
   shown,
   toggle,
+  ref,
 }: {
   shown: boolean
   toggle: () => void
+  ref?: Ref<HTMLButtonElement>
 }) {
   return (
     <IconAction
+      ref={ref}
       label="Text size"
       icon={ALargeSmall}
       action={toggle}
       pressed={shown}
       keepFocus
     />
+  )
+}
+
+/**
+ * The actions of a view that do not fit its top bar, in a list under
+ * **More options**, over the view. A press of a pointer keeps the focus in
+ * the view, so that the soft keyboard stays open; Tab reaches the list after
+ * the button. A press outside, Escape and Back close it.
+ */
+export function MoreOptions({
+  ref,
+  children,
+}: {
+  ref?: RefObject<HTMLButtonElement | null>
+  /** The actions; an action that runs closes the list. */
+  children: ReactNode
+}) {
+  const [open, setOpen] = useState(false)
+  const own = useRef<HTMLButtonElement>(null)
+  const trigger = ref ?? own
+  const box = useRef<HTMLSpanElement>(null)
+  const list = useId()
+  function close() {
+    // The focus goes back to the button, not to the page.
+    if (box.current?.contains(document.activeElement)) trigger.current?.focus()
+    setOpen(false)
+  }
+  useBackLayer(open ? close : undefined)
+  useEffect(() => {
+    if (!open) return
+    const outside = new AbortController()
+    document.addEventListener(
+      'pointerdown',
+      (event) => {
+        if (!box.current?.contains(event.target as Node)) setOpen(false)
+      },
+      { capture: true, signal: outside.signal },
+    )
+    return () => outside.abort()
+  }, [open])
+  return (
+    <span
+      ref={box}
+      className="relative"
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && open) {
+          event.stopPropagation()
+          close()
+        }
+      }}
+    >
+      <Button
+        ref={trigger}
+        type="button"
+        variant="ghost"
+        size="icon"
+        className={cn(
+          'size-12',
+          open && 'bg-selection text-foreground ring-1 ring-input ring-inset',
+        )}
+        title="More options"
+        aria-label="More options"
+        aria-expanded={open}
+        aria-controls={open ? list : undefined}
+        onPointerDown={(e) => e.preventDefault()}
+        onClick={() => setOpen(!open)}
+      >
+        <EllipsisVertical className="size-5" />
+      </Button>
+      {open && (
+        <div
+          id={list}
+          role="group"
+          aria-label="More options"
+          className="absolute top-full right-0 z-20 mt-1 grid min-w-48 overflow-hidden rounded-md border border-border bg-popover py-1 text-popover-foreground shadow-overlay"
+          onClick={close}
+        >
+          {children}
+        </div>
+      )}
+    </span>
+  )
+}
+
+/** An action in the list of More options, which keeps the focus in the view. */
+export function MoreAction({
+  label,
+  icon: Icon,
+  pressed,
+  disabled,
+  action,
+}: {
+  label: string
+  icon: LucideIcon
+  /** For a toggle, its state, as `aria-pressed`. */
+  pressed?: boolean
+  disabled?: boolean
+  action: () => void
+}) {
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      className="h-12 justify-start gap-3 rounded-none px-4 text-lg"
+      aria-pressed={pressed}
+      disabled={disabled}
+      onPointerDown={(e) => e.preventDefault()}
+      onClick={action}
+    >
+      <Icon className="size-5" />
+      {label}
+    </Button>
   )
 }
 
@@ -126,12 +258,23 @@ export function BarButton({
 export function ZoomBar({
   fontSize,
   zoom,
+  opener,
 }: {
   fontSize: number
   zoom: (step: ZoomStep) => void
+  /** The control that shows the bar, which takes the focus when it closes. */
+  opener: RefObject<HTMLElement | null>
 }) {
+  const bar = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const shown = bar.current
+    const control = opener.current
+    return () => {
+      if (shown?.contains(document.activeElement)) control?.focus()
+    }
+  }, [opener])
   return (
-    <div role="group" aria-label="Text size" className={bottomBar}>
+    <div ref={bar} role="group" aria-label="Text size" className={bottomBar}>
       <BarButton label="Zoom out" onPress={() => zoom(-1)}>
         <ZoomOut className="size-5" />
       </BarButton>

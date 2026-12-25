@@ -208,10 +208,10 @@ export const Editor: Story = {
   },
 }
 /**
- * Text size in a Markdown file with a draft, whose top bar is the widest of
- * the editor, and its zoom controls at the bottom.
+ * More options of a Markdown file with a draft, whose top bar is the widest
+ * of the editor.
  */
-export const EditorTextSize: Story = {
+export const EditorMoreOptions: Story = {
   play: async (context) => {
     await Files.play!(context)
     const { canvas, userEvent } = context
@@ -220,7 +220,17 @@ export const EditorTextSize: Story = {
       await canvas.findByRole('textbox', { name: 'README.md' }),
     )
     await userEvent.keyboard(' draft')
+    await userEvent.click(
+      await canvas.findByRole('button', { name: 'More options' }),
+    )
     await canvas.findByRole('button', { name: 'Discard changes' })
+  },
+}
+/** Text size of the editor, with its zoom controls at the bottom. */
+export const EditorTextSize: Story = {
+  play: async (context) => {
+    await EditorMoreOptions.play!(context)
+    const { canvas, userEvent } = context
     await userEvent.click(
       await canvas.findByRole('button', { name: 'Text size' }),
     )
@@ -271,6 +281,7 @@ export const ChangesLandscape: Story = { ...Changes }
 export const DiffLandscape: Story = { ...Diff }
 export const MarkdownLandscape: Story = { ...Markdown }
 export const EditorLandscape: Story = { ...Editor }
+export const EditorMoreOptionsLandscape: Story = { ...EditorMoreOptions }
 export const EditorTextSizeLandscape: Story = { ...EditorTextSize }
 export const ReadOnlyLandscape: Story = { ...ReadOnly }
 export const TerminalLandscape: Story = { ...Terminal }

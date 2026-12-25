@@ -200,6 +200,7 @@ export function Shell({
   const { fontSize, zoom } = useTextZoom('vvorkflow.terminal.zoom', base)
   const [sizing, setSizing] = useState(false)
   const pinchArea = useRef<HTMLDivElement>(null)
+  const sizer = useRef<HTMLButtonElement>(null)
   usePinchZoom(pinchArea, zoom)
   async function end() {
     if (ending || offline || !confirm) return
@@ -215,7 +216,11 @@ export function Shell({
   return (
     <>
       <TopBar title={title || 'Terminal'} detail={info.folder} back={back}>
-        <TextSizeAction shown={sizing} toggle={() => setSizing(!sizing)} />
+        <TextSizeAction
+          ref={sizer}
+          shown={sizing}
+          toggle={() => setSizing(!sizing)}
+        />
         {/* The hub keeps the rule of the desktop: only an engine that does
             not know the request clears the view alone. */}
         <IconAction
@@ -278,7 +283,7 @@ export function Shell({
         />
       </div>
       {sizing ? (
-        <ZoomBar fontSize={fontSize} zoom={zoom} />
+        <ZoomBar fontSize={fontSize} zoom={zoom} opener={sizer} />
       ) : (
         <div role="group" aria-label="Terminal keys" className={bottomBar}>
           {keys.map(({ label, icon: Icon, value }) => (

@@ -202,7 +202,9 @@ test(
     await tap('Cancel')
     await tap('Edit')
     await expect(readme).toContainText('Workflow draft')
-    // The action of the top bar asks, and the button of the question discards.
+    // The action of More options asks, and the button of the question
+    // discards.
+    await tap('More options')
     await tap('Discard changes')
     await tap('Discard changes')
     await expect(readme).not.toContainText('Workflow draft')
@@ -227,7 +229,9 @@ test(
     }
     await append('2')
     await tap('Save')
+    await tap('More options')
     await expect(button('Discard changes')).toHaveCount(0)
+    await tap('More options')
     assert.equal(readFileSync(disk, 'utf8'), 'const value = 12\r\n')
     await append('3')
     writeFileSync(disk, 'const value = 99\n')
@@ -315,8 +319,10 @@ test(
     await tap(/^src\/main\.ts /)
     await conflict().waitFor()
     await expect(editor()).toContainText('const value = 123')
+    await tap('More options')
     await tap('Discard changes')
     await tap('Cancel')
+    await tap('More options')
     await tap('Discard changes')
     await tap('Discard changes')
     await expect(editor()).toContainText('const value = 99')
@@ -360,6 +366,7 @@ test(
     await expect(editor()).toHaveAttribute('aria-readonly', 'true')
     await expect(editor()).toContainText('const value = 994')
     await expect(button('Save')).toBeDisabled()
+    await tap('More options')
     await tap('Discard changes')
     await tap('Discard changes')
     await expect(editor()).toContainText('const value = 99')

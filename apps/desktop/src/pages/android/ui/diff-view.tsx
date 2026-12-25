@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { unifiedMergeView } from '@codemirror/merge'
 import { LanguageDescription } from '@codemirror/language'
 import { languages } from '@codemirror/language-data'
-import { Compartment, EditorState } from '@codemirror/state'
+import { Compartment, EditorState, StateEffect } from '@codemirror/state'
 import { EditorView, lineNumbers } from '@codemirror/view'
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type { WorktreeWatch } from '@/shared/api'
@@ -18,6 +18,7 @@ import {
 import { useFileTextZoom } from '../model/text-zoom'
 import { Failure, Note, TextSizeAction, TopBar, ZoomBar } from './controls'
 import { usePinchZoom } from './pinch-zoom'
+import { textPlace } from './text-place'
 
 /**
  * The changes of a file since `HEAD`, read-only, in one column: the lines of
@@ -51,10 +52,15 @@ export function DiffView({
   // "Text size").
   const textZoom = useFileTextZoom()
   const [sizing, setSizing] = useState(false)
+  const sizer = useRef<HTMLButtonElement>(null)
   return (
     <>
       <TopBar title={name} detail={file.path} back={back}>
-        <TextSizeAction shown={sizing} toggle={() => setSizing(!sizing)} />
+        <TextSizeAction
+          ref={sizer}
+          shown={sizing}
+          toggle={() => setSizing(!sizing)}
+        />
       </TopBar>
       {diff.error ? (
         <Failure error={diff.error} retry={() => void diff.refetch()} />
@@ -70,7 +76,13 @@ export function DiffView({
           zoom={textZoom.zoom}
         />
       )}
-      {sizing && <ZoomBar fontSize={textZoom.fontSize} zoom={textZoom.zoom} />}
+      {sizing && (
+        <ZoomBar
+          fontSize={textZoom.fontSize}
+          zoom={textZoom.zoom}
+          opener={sizer}
+        />
+      )}
     </>
   )
 }
@@ -133,10 +145,12 @@ function UnifiedDiff({
 }) {
   const host = useRef<HTMLDivElement>(null)
   const shown = useRef<EditorView | undefined>(undefined)
+  const [place] = useState(textPlace)
   usePinchZoom(host, zoom)
   useEffect(() => {
     if (!host.current) return
     const view = new EditorView({ parent: host.current, state })
+    view.dispatch({ effects: StateEffect.appendConfig.of(place.extension) })
     shown.current = view
     let live = true
     void LanguageDescription.matchFilename(languages, name)
@@ -150,9 +164,11 @@ function UnifiedDiff({
       shown.current = undefined
       view.destroy()
     }
-  }, [name, state, syntax])
+  }, [name, state, syntax, place])
   // A new font size changes the height of each line.
-  useEffect(() => shown.current?.requestMeasure(), [font])
+  useEffect(() => {
+    if (shown.current) place.refit(shown.current)
+  }, [font, place])
   return (
     <div
       ref={host}

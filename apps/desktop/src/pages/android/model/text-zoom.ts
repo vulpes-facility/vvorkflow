@@ -70,18 +70,19 @@ export function useFileTextZoom() {
   const [leading] = useState(() => readPixelToken('--vv-leading-lg', 24) / base)
   const { fontSize, zoom } = useTextZoom('vvorkflow.text.zoom', base)
   // One object for each size, so that a view measures again only on a change.
+  // The line height is a ratio, so that it grows with the font size.
   const editor = useMemo(
     () =>
       ({
         '--vv-editor-font-size': `${fontSize}px`,
-        '--vv-editor-line-height': `${fontSize * leading}px`,
+        '--vv-editor-line-height': String(leading),
       }) as CSSProperties,
     [fontSize, leading],
   )
   return {
     fontSize,
     zoom,
-    /** The scale of the Markdown preview, whose headings have own sizes. */
+    /** The scale of the type of the Markdown preview, whose headings have own sizes. */
     scale: fontSize / base,
     /** The font of the editor and the diff, in the variables of its theme. */
     editor,
