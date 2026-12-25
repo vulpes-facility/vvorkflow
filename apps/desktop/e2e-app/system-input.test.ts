@@ -209,15 +209,40 @@ test(
 
       // The workbench has no browser keys of WebView2: F5 and Ctrl+R do not
       // reload the page, and Ctrl+R opens Switch workspace, as in VS Code.
+      // The keys start in the Explorer, because a terminal, which can have
+      // the focus after the drag, gives Ctrl+R to its program.
+      await (await session.findText('[role="treeitem"]', 'notes.md'))!.click()
       await session.run('window.vvKept = true')
-      await input(session, [{ keys: ['F5'] }, { keys: ['Control', 'R'] }])
-      await session.wait('[aria-label="Command"]')
-      await session.keys([Key.escape])
-      assert.equal(
-        await session.run<boolean>('return window.vvKept === true'),
-        true,
-        'the page did not reload',
+      const page = () =>
+        session.run<{ kept: boolean; focus: string; palette: string | null }>(
+          `const focus = document.activeElement
+           return {
+             kept: window.vvKept === true,
+             focus: focus ? focus.tagName + ' ' + (focus.getAttribute('aria-label') ?? focus.getAttribute('role') ?? '') : 'none',
+             palette: document.querySelector('[role="combobox"]')?.getAttribute('aria-label') ?? null,
+           }`,
+        )
+      await input(session, [{ keys: ['F5'] }])
+      // A reload takes a moment, and it drops the mark of the page.
+      await new Promise((done) => setTimeout(done, 1500))
+      const afterF5 = await page()
+      assert.ok(
+        afterF5.kept,
+        `F5 reloaded the page: ${JSON.stringify(afterF5)}`,
       )
+      await input(session, [{ keys: ['Control', 'R'] }])
+      await until(
+        async () => (await page()).palette === 'Switch workspace' || undefined,
+        'Ctrl+R opens Switch workspace',
+      ).catch(async (thrown: unknown) => {
+        throw new Error(`${String(thrown)}: ${JSON.stringify(await page())}`)
+      })
+      const afterR = await page()
+      assert.ok(
+        afterR.kept,
+        `Ctrl+R reloaded the page: ${JSON.stringify(afterR)}`,
+      )
+      await session.keys([Key.escape])
     } finally {
       await session.close()
     }
