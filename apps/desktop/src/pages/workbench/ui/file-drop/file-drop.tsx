@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useId, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useId, useState } from 'react'
 import { cn, counted, displayPath, errorText } from '@/shared/lib'
 import {
   Button,
@@ -13,6 +13,7 @@ import { folderOf, placeOf, type TreeNode } from '../../model/explorer'
 import type { Notice } from '../../model/notices'
 import { hasModal } from '../../model/command-input'
 import {
+  dropHint,
   parentFolder,
   pastePathsEvent,
   planDrop,
@@ -20,7 +21,6 @@ import {
   type DropContext,
   type DropPlan,
   type DropZone,
-  type DroppedItem,
   type FileDrag,
   type FileDropSource,
 } from '../../model/os-drop'
@@ -83,10 +83,6 @@ function zoneAt(
 /** The name of the last part of a path of this computer. */
 const nameOf = (path: string) => displayPath(path).split(/[/\\]/).at(-1) ?? path
 
-/** Whether two lists have the same paths, in the same order. */
-const samePaths = (a: readonly string[], b: readonly string[]) =>
-  a.length === b.length && a.every((path, index) => path === b[index])
-
 /**
  * The drops of files and folders from the system on the window
  * (`docs/architecture/workbench.md`, "Drops from the system"): a highlight
@@ -111,12 +107,6 @@ export function FileDrop({
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string>()
   const alert = useId()
-  // The dragged paths, as the app core reads them on the first move.
-  const items = useRef<Promise<DroppedItem[]> | undefined>(undefined)
-  const ready = useRef<DroppedItem[] | undefined>(undefined)
-  const point = useRef({ x: 0, y: 0 })
-  // The paths of the enter, which the read of `items` is for.
-  const entered = useRef<string[]>([])
 
   const notify = (message: string, action?: Notice['action']) =>
     onNotice({
@@ -125,21 +115,6 @@ export function FileDrop({
       action,
       dismiss: () => onNotice(undefined),
     })
-
-  const show = () => {
-    const found = zoneAt(point.current.x, point.current.y)
-    const plan =
-      found && ready.current && planDrop(found.zone, ready.current, context)
-    setHover(
-      found && plan && plan.kind !== 'refuse'
-        ? {
-            rect: found.element.getBoundingClientRect(),
-            label: plan.label,
-            row: found.element.matches('[role="treeitem"]'),
-          }
-        : undefined,
-    )
-  }
 
   async function act(
     plan: DropPlan | undefined,
@@ -184,41 +159,26 @@ export function FileDrop({
     }
   }
 
-  const forget = () => {
-    items.current = ready.current = undefined
-    setHover(undefined)
-  }
   const onDrag = useEffectEvent((drag: FileDrag) => {
     // A modal dialog, such as the question before a copy, takes no drop.
-    if (drag.type === 'leave' || hasModal()) return forget()
-    point.current = { x: drag.x, y: drag.y }
-    if (drag.type === 'enter') {
-      entered.current = drag.paths
-      items.current = ready.current = undefined
-      // A remote window never reads local paths, and an enter with no
-      // paths, as on macOS and Wayland, waits for the paths of the drop.
-      if (!context.local || !drag.paths.length) return
-      const read = source.inspect(drag.paths)
-      items.current = read
-      read.then(
-        (list) => {
-          if (items.current !== read) return
-          ready.current = list
-          show()
-        },
-        () => {},
-      )
-      return
-    }
-    if (drag.type === 'over') return show()
-    const kept = samePaths(entered.current, drag.paths)
-      ? items.current
-      : undefined
-    forget()
+    if (drag.type === 'leave' || hasModal()) return setHover(undefined)
     const found = zoneAt(drag.x, drag.y)
+    if (drag.type !== 'drop') {
+      const label = found && dropHint(found.zone, context)
+      return setHover(
+        found && label
+          ? {
+              rect: found.element.getBoundingClientRect(),
+              label,
+              row: found.element.matches('[role="treeitem"]'),
+            }
+          : undefined,
+      )
+    }
+    setHover(undefined)
     if (!found || !drag.paths.length) return
     if (!context.local) return notify(remoteDropMessage)
-    ;(kept ?? source.inspect(drag.paths)).then(
+    source.inspect(drag.paths).then(
       (list) => act(planDrop(found.zone, list, context), found),
       (thrown: unknown) => notify(errorText(thrown)),
     )

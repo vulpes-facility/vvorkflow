@@ -807,6 +807,11 @@ pub fn run() {
     builder
         .plugin(tauri_plugin_dialog::init())
         .on_window_event(|window, event| match event {
+            tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => {
+                window
+                    .state::<Workbenches>()
+                    .receive_drop(window.label(), paths);
+            }
             tauri::WindowEvent::Destroyed => workbenches::destroyed(window),
             tauri::WindowEvent::Focused(true) => tray::focused(window),
             _ => {}

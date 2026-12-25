@@ -8,6 +8,7 @@ const story = (id: string) =>
 const worktree = '~/code/vvorkflow.terminal-tabs'
 
 type Recorded = {
+  inspectedDrops?: string[][]
   droppedCopies?: { sources: string[]; worktree: string; folder: string }[]
   addedFolders?: string[]
   terminalInput?: string[]
@@ -30,9 +31,9 @@ async function drag(page: Page, target: Locator, paths: string[], drop = true) {
 
 const recorded = (page: Page) =>
   page.evaluate((): Recorded => {
-    const { droppedCopies, addedFolders, terminalInput } =
+    const { inspectedDrops, droppedCopies, addedFolders, terminalInput } =
       window as unknown as Recorded
-    return { droppedCopies, addedFolders, terminalInput }
+    return { inspectedDrops, droppedCopies, addedFolders, terminalInput }
   })
 
 test('a file of a worktree opens where it drops, and a file of no worktree offers its folder', async ({
@@ -40,26 +41,31 @@ test('a file of a worktree opens where it drops, and a file of no worktree offer
 }) => {
   await page.goto(story('files'))
   const editor = page.getByRole('main', { name: 'Editor' })
-  await drag(page, editor, [`${worktree}/README.md`], false)
-  await expect(page.getByText('Open file', { exact: true })).toBeVisible()
-  // The highlight covers the editor area, and never moves it.
   const before = await editor.boundingBox()
+  await drag(page, editor, [`${worktree}/README.md`], false)
+  const hint = page.getByText('Open files or a folder', { exact: true })
+  await expect(hint).toBeVisible()
+  expect((await recorded(page)).inspectedDrops).toBeUndefined()
+  // The highlight covers the editor area, and never moves it.
+  expect(await editor.boundingBox()).toEqual(before)
   await page.evaluate(() =>
     (window as unknown as { dragFiles: (drag: object) => void }).dragFiles({
       type: 'leave',
     }),
   )
-  await expect(page.getByText('Open file', { exact: true })).toBeHidden()
+  await expect(hint).toBeHidden()
   expect(await editor.boundingBox()).toEqual(before)
 
   // An enter with no paths, as on macOS and Wayland, takes the paths of the
   // drop.
+  await drag(page, editor, [], false)
+  await expect(hint).toBeVisible()
+  expect((await recorded(page)).inspectedDrops).toBeUndefined()
   const box = (await editor.boundingBox())!
   await page.evaluate(
     ({ x, y, paths }) => {
       const send = (window as unknown as { dragFiles: (drag: object) => void })
         .dragFiles
-      send({ type: 'enter', paths: [], x, y })
       send({ type: 'drop', paths, x, y })
     },
     {
@@ -71,6 +77,10 @@ test('a file of a worktree opens where it drops, and a file of no worktree offer
   await expect(
     page.getByRole('tab', { name: 'README.md', exact: true }),
   ).toHaveAttribute('aria-selected', 'true')
+  await expect(hint).toBeHidden()
+  expect((await recorded(page)).inspectedDrops).toEqual([
+    [`${worktree}/README.md`],
+  ])
 
   await drag(page, editor, ['/home/kim/notes.txt'])
   const status = page.locator('footer[aria-label="Status"]')
@@ -88,6 +98,7 @@ test('a drop on a folder of the Explorer copies into it after one question', asy
   const row = page.getByRole('treeitem', { name: /^apps\b/ })
   await drag(page, row, ['/home/kim/notes.txt'], false)
   await expect(page.getByText('Copy into apps', { exact: true })).toBeVisible()
+  expect((await recorded(page)).inspectedDrops).toBeUndefined()
   await drag(page, row, ['/home/kim/notes.txt'])
   const dialog = page.getByRole('dialog', { name: 'Copy 1 item into apps?' })
   await expect(dialog).toContainText('notes.txt')
@@ -96,6 +107,9 @@ test('a drop on a folder of the Explorer copies into it after one question', asy
     `${worktree}/README.md`,
   ])
   await expect(page.getByRole('tab', { name: 'README.md' })).toHaveCount(0)
+  expect((await recorded(page)).inspectedDrops).toEqual([
+    ['/home/kim/notes.txt'],
+  ])
   await dialog.getByRole('button', { name: 'Copy', exact: true }).click()
   await expect(dialog).toBeHidden()
   expect((await recorded(page)).droppedCopies).toEqual([

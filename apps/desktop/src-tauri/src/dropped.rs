@@ -35,8 +35,11 @@ pub(crate) struct DroppedPath {
 /// can find the worktree of a file and tell a folder from a file.
 #[tauri::command]
 pub(crate) async fn inspect_dropped_paths(
+    window: tauri::Window,
+    views: State<'_, Workbenches>,
     paths: Vec<String>,
 ) -> Result<Vec<DroppedPath>, EngineError> {
+    views.inspect_drop(window.label(), &paths)?;
     tauri::async_runtime::spawn_blocking(move || paths.into_iter().map(inspect).collect())
         .await
         .map_err(|err| error(ErrorCode::FailedPrecondition, err.to_string()))?
@@ -71,13 +74,7 @@ pub(crate) async fn import_dropped_entries(
     worktree: String,
     folder: String,
 ) -> Result<(), EngineError> {
-    let router = views.router(window.label())?;
-    if !router.is_local() {
-        return Err(error(
-            ErrorCode::PermissionDenied,
-            "Local files cannot be dropped into a remote engine.".to_owned(),
-        ));
-    }
+    let router = views.copy_drop(window.label(), &sources)?;
     let value = router
         .request(Request::ResolveEntry(ResolveEntry {
             worktree,

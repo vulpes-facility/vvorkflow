@@ -193,6 +193,19 @@ The listener of rule 7 of Ranges is done for WebKitGTK, in `apps/desktop/src-tau
 The `app-windows` job checks the same media from the scheme in the real app on Windows: WebView2 plays them, so Windows needs no listener.\
 The `app-macos` job checks a video of one part and a video of more than one part from the scheme on WKWebView, with the app core built with a page of the check in the place of the web UI (`apps/desktop/e2e-app/macos.test.ts`): WKWebView plays them, so macOS needs no listener.
 
+### Drops from the system
+
+1. Only a window that uses the local engine can inspect or copy dropped paths.\
+   The app core MUST take the paths from the native `WindowEvent::DragDrop` event of that window, and only on `Drop`.\
+   A drag over the window shows the action of the zone without a file request ([Drops from the system](workbench.md#drops-from-the-system)).
+2. Before it reads any path, `inspect_dropped_paths` MUST check that each name is an exact UTF-8 name from that drop.\
+   The page can select some of the paths.\
+   It cannot supply a different spelling, a child path or a path from another window.
+3. Before it asks the engine for the target folder, `import_dropped_entries` MUST check that each source was in that inspection.\
+   A drop that the page ignores while it asks about a copy MUST keep the sources of the question.\
+   The next accepted drop replaces them.\
+   A change of engine or the close of the window removes both lists.
+
 ### External apps and file managers
 
 The [roadmap](../roadmap.md#roadmap) includes these actions in the Explorer menu for local worktrees (M10), and the menu of a terminal link has them too ([Links](terminals.md#links), rule 16).
