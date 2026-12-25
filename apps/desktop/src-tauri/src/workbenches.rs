@@ -647,6 +647,18 @@ mod tests {
     }
 
     #[test]
+    fn a_drop_keeps_the_exact_drive_letter_at_inspection_and_copy() {
+        let views = drop_windows();
+        let original = [r"C:\a\x".to_owned()];
+        let changed = [r"c:\a\x".to_owned()];
+        views.receive_drop("main", &[PathBuf::from(&original[0])]);
+        assert!(views.inspect_drop("main", &changed).is_err());
+        views.inspect_drop("main", &original).unwrap();
+        assert!(views.copy_drop("main", &changed).is_err());
+        assert!(views.copy_drop("main", &original).is_ok());
+    }
+
+    #[test]
     fn only_an_open_copy_question_keeps_its_sources() {
         let views = drop_windows();
         let files = ["/a/one".to_owned()];

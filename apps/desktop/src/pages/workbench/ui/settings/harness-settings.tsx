@@ -1,7 +1,12 @@
 import { harnessNames, type TerminalStart } from '../../model/harnesses'
 import { useId, useState } from 'react'
 import { Button, Input } from '@/shared/ui'
-import { argumentLine, harnessCommand } from '../../model/harness-command'
+import {
+  argumentLine,
+  draftLaunch,
+  harnessCommand,
+  type HarnessDraft,
+} from '../../model/harness-command'
 import type { Settings } from '../../model/settings'
 
 type Launch = NonNullable<Settings['agentCommands']>[string]
@@ -23,21 +28,24 @@ export function HarnessSettings({
 }) {
   const pathId = useId()
   const argsId = useId()
-  const [draft, setDraft] = useState<{ program: string; args: string }>()
+  const [draft, setDraft] = useState<HarnessDraft>()
   const [busy, setBusy] = useState(false)
-  const fields = draft ?? {
-    program: value?.program ?? '',
-    args: argumentLine(value?.args ?? '', shell),
+  const fields = {
+    program: draft?.program ?? value?.program ?? '',
+    args: draft?.args ?? argumentLine(value?.args ?? '', shell),
   }
   const program = value?.program || path || (value && command)
   const line =
     shell &&
     program &&
     harnessCommand(program, value?.args ?? '', shell, command)
+  // The words of old settings keep their checks until the user edits them.
+  const next = draft && draftLaunch(draft, value)
+  const current = draft ? next : value
   const valid =
     harnessCommand(
-      fields.program.trim() || path || command,
-      fields.args,
+      current?.program || path || command,
+      current?.args ?? '',
       shell,
     ) !== undefined
   function discard() {
@@ -59,9 +67,7 @@ export function HarnessSettings({
       onSubmit={(event) => {
         event.preventDefault()
         if (!draft || !valid) return
-        const args = draft.args.trim()
-        const program = draft.program.trim()
-        void save(program || args.length ? { program, args } : undefined)
+        void save(next)
       }}
       onKeyDown={(event) => {
         if (
@@ -86,7 +92,7 @@ export function HarnessSettings({
           value={fields.program}
           disabled={busy}
           onChange={(event) =>
-            setDraft({ ...fields, program: event.target.value })
+            setDraft({ ...draft, program: event.target.value })
           }
         />
         <label htmlFor={argsId}>Arguments</label>
@@ -97,7 +103,7 @@ export function HarnessSettings({
           value={fields.args}
           disabled={busy}
           onChange={(event) =>
-            setDraft({ ...fields, args: event.target.value })
+            setDraft({ program: fields.program, args: event.target.value })
           }
         />
       </div>

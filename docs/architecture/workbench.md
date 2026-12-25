@@ -660,7 +660,9 @@ A peer engine and a remote client never reach them.
    `shell` starts the shell profile, the named one or the default one.\
    An agent runs as one command of that shell, and the shell ends with it: a login shell with `-l -c 'exec …'` on macOS, `-c 'exec …'` on Linux, and on Windows `cmd /d /s /c` with the command in a variable that `cmd.exe` expands once, or `pwsh -NoLogo -Command`.\
    The command is the program and the arguments that the owner set for the local engine in **Settings > Agents**, or the program that the engine finds, and then the model and the effort, always in quotes: Claude Code and Antigravity `--model` and `--effort`, and Codex `-m` and `-c model_reasoning_effort=<level>`.\
-   The quotes are those of the harness command of the web UI; a control character, or for `cmd.exe` a `"`, `%` or `!` in the program path, refuses the launch.\
+   The quotes are those of the harness command of the web UI; a control character refuses the launch.\
+   For `cmd.exe`, a `"`, `%` or `!` in the program path or in a word that the command puts in quotes MUST refuse the launch, because a `"` ends the quotes and `%` and `!` expand inside them: the arguments of old settings in words, the model and the effort.\
+   A line of arguments of the owner is `cmd.exe` text as the owner wrote it, and has no such check.\
    A program can refuse a flag twice, as Codex refuses a second `-m`, so the launch never sets a model or an effort that the arguments of the owner set: `--model`, `-m`, `--effort`, their `--flag=value` forms, and the Codex settings `model` and `model_reasoning_effort` after `-c` or `--config`.\
    Such a launch fails before any start, with a reason that names the flag and **Settings > Agents**.\
    For the same reason, the engine refuses a policy that is on and approves such a profile with models or efforts ([Protocol](protocol.md#ide-actions-of-agents), rule 1).\
@@ -808,12 +810,19 @@ The project layer of a project is its file in the worktree that the window works
 1. Open in external terminal opens a folder of the local engine in a terminal app of the computer, as in VS Code.\
    The command palette opens the folder of a new terminal: the current worktree of the first project of the current workspace, or the projects root.\
    The menu of a worktree or a folder of the Explorer opens that folder.
-2. Only the local engine has this action: a folder of a remote engine is on another computer.
+2. Only the local engine has this action.\
+   The app core MUST get the projects root from the engine or ask it to resolve an entry of an open worktree.\
+   The web UI supplies the worktree and the path in it.\
+   The app core MUST NOT accept a launch path directly from the web UI.\
+   If the window changes its engine or workspace during the check, the app core MUST refuse the launch.
 3. Each platform supplies the installed apps and a launch command to the app core.
    - macOS: the apps that Launch Services names to run a program (`public.unix-executable` in the shell role), and its default one, which the user picks, for example with the default terminal setting of iTerm2.
      The app gets the folder as `open -b <bundle id> <folder>` gives it.
    - Linux: the desktop files of the category `TerminalEmulator` in the data folders of the XDG Base Directory Specification.
      The default app is the one that `x-terminal-emulator` leads to, where the system has that alternative.
+     The app core MUST use an absolute executable path or search only the absolute folders of `PATH`.\
+     It reads the [string escapes](https://specifications.freedesktop.org/desktop-entry/latest/value-types.html) before the [quotes and field codes of `Exec`](https://specifications.freedesktop.org/desktop-entry/latest/exec-variables.html).\
+     It omits the file and URL arguments and skips an invalid command.
      The app starts with the folder as its working folder.
    - Windows: the default opens a new console of the command interpreter.\
      The user can also select Windows Terminal or a shell installed on the local computer.\

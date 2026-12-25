@@ -531,7 +531,7 @@ export const Files: Story = {
       window.sampleFiles = created
       return created
     })
-    const [settings] = useState(() => sampleSettings())
+    const [settings] = useState(() => args.settings ?? sampleSettings())
     return (
       <SampleWorkbench
         {...args}
@@ -717,6 +717,25 @@ export const Agents: Story = {
       },
       { command: 'agy', path: null },
     ],
+  },
+}
+
+/** Old settings keep the arguments of Codex in words, for `cmd.exe`. */
+export const AgentsOldWords: Story = {
+  ...Agents,
+  args: {
+    ...Agents.args,
+    platform: 'windows',
+    defaultTerminalProfile: 'cmd',
+    settings: sampleSettings({
+      colorTheme: 'system',
+      terminalScreenReader: false,
+      terminalProfile: null,
+      externalTerminal: null,
+      agentCommands: {
+        'local:codex': { program: '', args: ['--display', '50%'] },
+      },
+    }),
   },
 }
 export const AgentsLight: Story = {
