@@ -205,14 +205,31 @@ const sampleFiles = [
 ]
 
 /**
+ * The roots of a PC on Windows, in the verbatim form that its engine gives
+ * (docs/conventions/engine.md): a drive and a UNC share.
+ */
+const windowsProjects = '\\\\?\\C:\\Users\\alex\\projects'
+const windowsShare = '\\\\?\\UNC\\nas\\projects\\client-android'
+
+/**
  * The sample PC and its app core. `release` is the answer of `check_release`;
- * without it, the check waits for `phoneLink.publish`.
+ * without it, the check waits for `phoneLink.publish`. On a PC on Windows,
+ * the engine gives each path in its verbatim form.
  */
 export function phoneIPC(
   saved: boolean,
   readOnly: boolean,
   release?: string | null,
+  windows = false,
 ) {
+  const projectsRoot = windows ? windowsProjects : '/home/alex/projects'
+  const separator = windows ? '\\' : '/'
+  const projectPath = (name: string) =>
+    windows && name === 'client-android'
+      ? windowsShare
+      : projectsRoot + separator + name
+  const path = projectPath('atlas-api')
+  const terminal = { ...phoneTerminal, folder: path, workspace: path }
   let text = typeScriptFile.text
   let readme = markdownFile
   let version = 1
@@ -289,7 +306,7 @@ export function phoneIPC(
   window.phoneLink = link
   const welcome = {
     protocol: 12,
-    root: '/home/alex/projects',
+    root: projectsRoot,
     permissions: readOnly
       ? ['files.read']
       : ['files.read', 'files.write', 'terminal'],
@@ -394,7 +411,7 @@ export function phoneIPC(
         return [{ key: path, name: 'atlas-api', file: null }]
       case 'project.list':
         return ['atlas-api', 'atlas-web', 'client-android'].map((name) => ({
-          path: '/home/alex/projects/' + name,
+          path: projectPath(name),
           name,
           git: true,
         }))
@@ -416,7 +433,7 @@ export function phoneIPC(
         const folder = request.params.path ?? path
         return {
           git: true,
-          name: folder.slice(folder.lastIndexOf('/') + 1),
+          name: folder.split(/[/\\]/).at(-1),
           worktrees: [{ path: folder, branch: 'develop', current: true }],
         }
       }
@@ -551,7 +568,7 @@ export function phoneIPC(
       case 'session.attach': {
         // The PC restores its current grid in a screen frame on each attach.
         const { session } = request.params as { session: string }
-        const size = link.resizes.at(-1) ?? phoneTerminal
+        const size = link.resizes.at(-1) ?? terminal
         const frame = new Uint8Array(21)
         frame[0] = 1
         frame.set(new TextEncoder().encode(session), 1)
@@ -561,7 +578,7 @@ export function phoneIPC(
         stream?.onmessage(frame.buffer)
         link.attachments += 1
         return {
-          ...phoneTerminal,
+          ...terminal,
           id: session,
           columns: size.columns,
           rows: size.rows,
@@ -580,10 +597,10 @@ export function phoneIPC(
         link.inputs.push(atob((request.params as { data: string }).data))
         return {}
       case 'session.list':
-        return [phoneTerminal]
+        return [terminal]
       case 'session.create':
         link.started.push(request.params.worktree ?? '')
-        return { ...phoneTerminal, id: '0000000000000003' }
+        return { ...terminal, id: '0000000000000003' }
       default:
         return {}
     }

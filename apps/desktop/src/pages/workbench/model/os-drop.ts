@@ -1,4 +1,4 @@
-import { displayPath, isWindowsPath, plural } from '@/shared/lib'
+import { displayPath, isWindowsPath } from '@/shared/lib'
 import { worktreeName } from './display-path'
 
 /**
@@ -30,10 +30,13 @@ export interface FileDropSource {
    * @returns The end of the calls.
    */
   watch(listener: (drag: FileDrag) => void): () => void
-  /** The real path and the kind of each dropped path. */
-  inspect(paths: string[]): Promise<DroppedItem[]>
-  /** Copies dropped paths into a folder of an open worktree. */
-  copy(sources: string[], worktree: string, folder: string): Promise<void>
+  /** The real path and the kind of each path, only after a drop. */
+  inspect(paths: string[], forCopy: boolean): Promise<DroppedItem[]>
+  /** Copies the paths into an open worktree, or releases them on Cancel. */
+  finishCopy(
+    sources: string[],
+    destination: { worktree: string; path: string } | null,
+  ): Promise<void>
 }
 
 /** The part of the window under the pointer. */
@@ -43,23 +46,21 @@ export type DropZone =
   | { kind: 'explorer'; folder?: { worktree: string; path: string } }
   | { kind: 'editor' }
 
-/** What a drop does in a zone, with the words of its highlight. */
+/** What a drop does in a zone after the app core reads its paths. */
 export type DropPlan =
-  | { kind: 'paste'; label: string; text: string }
+  | { kind: 'paste'; text: string }
   | {
       kind: 'copy'
-      label: string
       sources: string[]
       worktree: string
       folder: string
       /** The name of the folder, for the question before the copy. */
       name: string
     }
-  | { kind: 'add-folders'; label: string; folders: string[] }
-  | { kind: 'open-folder'; label: string; folder: string }
+  | { kind: 'add-folders'; folders: string[] }
+  | { kind: 'open-folder'; folder: string }
   | {
       kind: 'open-files'
-      label: string
       files: { worktree: string; path: string }[]
       /** The files that are in no open worktree. */
       outside: string[]
@@ -134,6 +135,24 @@ export function inWorktree(
   return { worktree, path: path.replaceAll('\\', '/') }
 }
 
+function folderName(folder: { path: string; worktree: string }): string {
+  return folder.path.split('/').at(-1) || worktreeName(folder.worktree)
+}
+
+/** The highlight knows only the zone. The system can omit paths until the drop. */
+export function dropHint(zone: DropZone, context: DropContext) {
+  if (!context.local) return
+  switch (zone.kind) {
+    case 'terminal':
+      return 'Paste paths'
+    case 'editor':
+      return 'Open files or a folder'
+    case 'explorer':
+      if (zone.folder) return `Copy into ${folderName(zone.folder)}`
+      return context.workspace ? 'Add folders to workspace' : 'Open folder'
+  }
+}
+
 /** The plan of a drop of `items` in `zone`, or none when it does nothing there. */
 export function planDrop(
   zone: DropZone,
@@ -147,7 +166,6 @@ export function planDrop(
     case 'terminal':
       return {
         kind: 'paste',
-        label: `Paste ${plural(items.length, 'path')}`,
         text: formatDroppedPaths(
           items.map((item) => item.path),
           context.windows,
@@ -156,22 +174,18 @@ export function planDrop(
     case 'explorer': {
       const { folder } = zone
       if (folder) {
-        const name =
-          folder.path.split('/').at(-1) || worktreeName(folder.worktree)
         return {
           kind: 'copy',
-          label: `Copy into ${name}`,
           sources: items.map((item) => item.path),
           worktree: folder.worktree,
           folder: folder.path,
-          name,
+          name: folderName(folder),
         }
       }
       if (!folders.length) return
       return {
         kind: 'add-folders',
         // A window with no workspace opens one folder.
-        label: context.workspace ? 'Add to workspace' : 'Open folder',
         folders: (context.workspace ? folders : folders.slice(0, 1)).map(
           (item) => item.path,
         ),
@@ -181,7 +195,6 @@ export function planDrop(
       if (folders[0])
         return {
           kind: 'open-folder',
-          label: 'Open folder',
           folder: folders[0].path,
         }
       const files = items.map((item) => ({
@@ -190,7 +203,6 @@ export function planDrop(
       }))
       return {
         kind: 'open-files',
-        label: `Open ${plural(files.length, 'file')}`,
         files: files.flatMap(({ place }) => (place ? [place] : [])),
         outside: files.flatMap(({ item, place }) => (place ? [] : [item.path])),
       }

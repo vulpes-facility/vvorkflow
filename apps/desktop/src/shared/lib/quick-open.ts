@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
-import { childPath, displayPath } from './display-path'
+import { childPath, displayPath } from './paths/display-path'
 
 /** The pause in the typing, in milliseconds, before Quick Open asks the engine. */
 export const QUICK_OPEN_PAUSE = 50

@@ -319,6 +319,10 @@ export function linkTerminal(windows: boolean): TerminalSession {
       ),
       path('apps/desktop/src/gone.tsx:1'),
       'https://en.wikipedia.org/wiki/Rust_(programming_language).',
+      'https://user:secret@example.com',
+      link('https://user@example.com', 'Private report'),
+      link('http:foo', 'Missing slashes'),
+      link('HTTPS://Example.com/a b', 'Public report'),
       // Longer than a row of the terminal, so it wraps.
       `https://example.com/${'a'.repeat(300)}/end`,
     ]),

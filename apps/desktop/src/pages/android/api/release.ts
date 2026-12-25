@@ -1,6 +1,9 @@
 import { getVersion } from '@tauri-apps/api/app'
 import { invoke } from '@tauri-apps/api/core'
 
+/** Reserve the width of this build's version until the app core answers. */
+export { version as buildVersion } from '../../../../src-tauri/tauri.conf.json'
+
 /** The version of this app, from the package info of the app core. */
 export function appVersion() {
   return getVersion()

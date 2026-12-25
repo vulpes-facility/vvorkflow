@@ -4,10 +4,12 @@
 //! A window owns the workspace that it shows and the workspaces that it
 //! continues, on its engine (`docs/architecture/workspaces.md`, "Terminals of
 //! a workspace"): no other window of the app owns them at the same time.
+mod drops;
 use super::{
     EngineState, MAIN_WEBVIEW, access, browser_error, engine_client, engines::Engines,
     media_listener, read_range, settings::SettingsFile,
 };
+use drops::DroppedPaths;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -34,6 +36,7 @@ pub struct Workbench {
     /// the app or a switch to a workspace of another engine handed over, or
     /// none.
     pub(crate) startup: Option<Vec<String>>,
+    dropped: DroppedPaths,
     media: Option<media_listener::MediaListener>,
 }
 
@@ -52,6 +55,7 @@ impl Workbench {
             engine,
             current,
             media,
+            dropped: DroppedPaths::default(),
             workspaces: Vec::new(),
             startup: None,
         })
@@ -562,6 +566,7 @@ mod tests {
                 Workbench {
                     current,
                     engine: Err(closed()),
+                    dropped: DroppedPaths::default(),
                     workspaces: Vec::new(),
                     startup: None,
                     media: None,
@@ -569,6 +574,107 @@ mod tests {
             );
         }
         views
+    }
+
+    fn drop_windows() -> Workbenches {
+        use std::sync::Arc;
+        use vvorkflow_server::{Endpoint, EngineRouter, Token};
+
+        let views = three_windows();
+        let local = Arc::new(EngineRouter::new(
+            Endpoint::in_folder(PathBuf::new()),
+            || panic!("a drop check must not start an engine"),
+        ));
+        let remote = Arc::new(EngineRouter::remote(
+            "127.0.0.1:1".into(),
+            Token::new(&"a".repeat(32)).unwrap(),
+        ));
+        {
+            let mut windows = views.views.lock().unwrap();
+            windows.get_mut("main").unwrap().engine = Ok(local.clone());
+            windows.get_mut("workbench-1").unwrap().engine = Ok(local);
+            windows.get_mut("workbench-2").unwrap().engine = Ok(remote);
+        }
+        views
+    }
+
+    #[test]
+    fn only_the_local_workbench_of_a_drop_can_inspect_and_copy_its_paths() {
+        use vvorkflow_protocol::ErrorCode;
+
+        let views = drop_windows();
+        let files = ["/a/one".to_owned(), "/a/two".to_owned()];
+        let first = &files[..1];
+        let paths = files.each_ref().map(PathBuf::from);
+        assert!(views.inspect_drop("main", first).is_err());
+        assert!(views.copy_drop("main", first).is_err());
+        views.receive_drop("main", &paths);
+        assert!(views.inspect_drop("workbench-1", first).is_err());
+        assert!(views.inspect_drop("main", &[]).is_err());
+        for extra in ["/a/other", "/a/./one", "/a/one/child"] {
+            let mixed = [files[0].clone(), extra.to_owned()];
+            assert!(views.inspect_drop("main", &mixed).is_err());
+        }
+        assert!(views.copy_drop("main", first).is_err());
+        views.inspect_drop("main", first).unwrap();
+        assert!(views.copy_drop("workbench-1", first).is_err());
+        assert!(views.copy_drop("main", &files).is_err());
+        // Another drop during the question does not change its sources.
+        views.receive_drop("main", &paths[1..]);
+        assert!(views.copy_drop("main", first).is_ok());
+        assert!(views.copy_drop("main", &files[1..]).is_err());
+        views.inspect_drop("main", &files[1..]).unwrap();
+        assert!(views.copy_drop("main", first).is_err());
+        assert!(views.copy_drop("main", &files[1..]).is_ok());
+
+        views.receive_drop("workbench-2", &paths);
+        let denied = views.inspect_drop("workbench-2", first).err().unwrap();
+        assert_eq!(denied.code, ErrorCode::PermissionDenied);
+        assert!(denied.message.contains("remote engine"));
+        assert!(views.copy_drop("workbench-2", first).is_err());
+
+        // Even another local workbench at the same label starts empty.
+        views.receive_drop("main", &paths);
+        let next = views.views.lock().unwrap().remove("workbench-1").unwrap();
+        views.replace("main", next).unwrap();
+        assert!(views.inspect_drop("main", first).is_err());
+        assert!(views.copy_drop("main", &files[1..]).is_err());
+        views.receive_drop("main", &paths);
+        views.inspect_drop("main", &files).unwrap();
+        assert!(views.copy_drop("main", first).is_ok());
+        views.remove("main");
+        assert!(views.copy_drop("main", first).is_err());
+    }
+
+    #[test]
+    fn only_an_open_copy_question_keeps_its_sources() {
+        let views = drop_windows();
+        let files = ["/a/one".to_owned()];
+        let inspect = || {
+            views.receive_drop("main", &files.each_ref().map(PathBuf::from));
+            views.inspect_drop("main", &files).unwrap()
+        };
+        let copy = || views.copy_drop("main", &files);
+        let reading = inspect();
+        assert!(copy().is_err());
+        // A drop without a copy question, or an inspection that failed.
+        views.end_drop("main", reading);
+        assert!(copy().is_err());
+        drop(inspect());
+        let copying = copy().unwrap();
+        assert!(copy().is_err());
+        // A failed copy releases the selection for another try.
+        drop(copying);
+        let retry = copy().unwrap();
+        views.end_drop("main", retry);
+        assert!(copy().is_err());
+        // A late answer cannot clear the next drop of the same file.
+        let old = inspect();
+        drop(inspect());
+        views.end_drop("main", old);
+        let cancelled = copy().unwrap();
+        views.end_drop("main", cancelled);
+        assert!(copy().is_err());
     }
 
     fn claim(views: &Workbenches, label: &str, key: &str, continues: &[&str]) -> Claim {
