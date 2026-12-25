@@ -105,7 +105,7 @@ These checks are still open:
 - **Agents** MUST show the installed version and the actions to install, switch or remove the plugin.\
   Each action MUST run the bundled CLI in a new local terminal.\
   The app MUST NOT approve hooks, install a separate skill or automatically replace a previous registration.
-- Validate upgrades from the previous marketplace on macOS and Windows.\
+- Validate upgrades from an existing `vvorkflow-mail` installation on macOS and Windows.\
   Verify that a changed skill invalidates the build cache and requires a version change for each agent.\
   Check registration, notices during long tasks, acknowledgment and cleanup for each supported host.
 
@@ -280,7 +280,7 @@ The live check between two computers is still open ([M35](#m35-peer-connections)
 | [M30 Cross-engine mail](#settings-and-agent-requirements)           | Exchange mail across workspaces on trusted engines.                                                                                                            | Done                  |
 | [M31 Direct access](architecture/peers.md#direct-remote-access-m31) | Connect over WSS with device authentication and permissions on a network the owner controls.                                                                   | In testing            |
 | [M32 Agent usage](#agent-usage-m32)                                 | Show the remaining allowance and the next reset for each supported agent in the Agents tab.                                                                    | Done                  |
-| [M33 Pager distribution](#m33-pager-distribution)                   | Use the organization marketplace and keep one skill for all three agents.                                                                                      | Published, in testing |
+| [M33 Pager distribution](#m33-pager-distribution)                   | Ship Pager in each IDE package and keep one skill for all three agents.                                                                                        | Published, in testing |
 | [M34 Workspace windows](#m34-workspace-windows)                     | Open more than one workspace in separate native windows.                                                                                                       | Done                  |
 | [M35 Peer connections](#m35-peer-connections)                       | Control all remote connections with one switch and grant access independently.                                                                                 | In testing            |
 | [M36 Android](#m36-android)                                         | Use PC workspaces, files and terminals from Android.                                                                                                           | Preview, in testing   |
