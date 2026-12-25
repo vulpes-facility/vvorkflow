@@ -760,19 +760,33 @@ fn external_terminals() -> Vec<external_terminal::ExternalTerminal> {
 /// Opens a folder of the local engine in the terminal app of the settings.
 /// See [`external_terminal::open`].
 #[tauri::command]
-fn open_external_terminal(
+async fn open_external_terminal(
     window: Window,
     views: State<'_, Workbenches>,
     settings: State<'_, SettingsFile>,
-    folder: String,
+    folder: external_terminal::Folder,
 ) -> Result<(), EngineError> {
-    if !views.router(window.label())?.is_local() {
+    let router = views.router(window.label())?;
+    if !router.is_local() {
         return Err(browser_error(
             "Open external terminals only for local folders.".into(),
         ));
     }
+    let workspace = views.workspace(window.label());
+    let folder = folder.resolve(|request| router.request(request)).await?;
+    if !Arc::ptr_eq(&router, &views.router(window.label())?)
+        || workspace != views.workspace(window.label())
+    {
+        return Err(browser_error(
+            "The workspace changed before the terminal opened.".into(),
+        ));
+    }
     let wanted = settings.read().external_terminal;
-    external_terminal::open(wanted.as_deref(), &PathBuf::from(folder))
+    tauri::async_runtime::spawn_blocking(move || {
+        external_terminal::open(wanted.as_deref(), &folder)
+    })
+    .await
+    .map_err(|error| browser_error(error.to_string()))?
 }
 
 /// Opens a link of the Markdown preview outside the app: a web link in the

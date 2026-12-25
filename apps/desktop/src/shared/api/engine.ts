@@ -377,13 +377,19 @@ export function listExternalTerminals(): Promise<ExternalTerminal[]> {
 
 /**
  * Opens a folder of the local engine in the terminal app of the settings, or
- * in the default app of the operating system.
+ * in the default app of the operating system. Without a worktree, only the
+ * local engine chooses the projects root.
  *
  * @throws {EngineRequestError} `invalidArgument` for a path that is not a
  *   folder, and `failedPrecondition` when no app is there to open it, or the
  *   app does not start.
  */
-export async function openExternalTerminal(folder: string): Promise<void> {
+export async function openExternalTerminal(
+  worktree?: string,
+  path = '',
+): Promise<void> {
+  const folder =
+    worktree === undefined ? 'projectsRoot' : { entry: { worktree, path } }
   await command('open_external_terminal', { folder }, z.null())
 }
 
