@@ -12,8 +12,9 @@ const app: AppAbout = {
   arch: 'x86_64',
   webview: 'WebView2',
   webviewVersion: '143.0.3650.80',
-  license: 'MIT License',
-  copyright: 'Copyright (c) 2026 The authors',
+  license: 'GNU Affero General Public License v3.0',
+  copyright: 'Copyright (C) 2026 The authors',
+  source: 'https://github.com/vulpes-facility/vvorkflow/tree/v0.16.0',
 }
 
 describe('About vvorkflow', () => {
@@ -56,8 +57,8 @@ describe('About vvorkflow', () => {
         'Engine: Not connected',
         'System: Windows 10.0.26100, x86_64',
         'Web view: WebView2 143.0.3650.80',
-        'MIT License',
-        'Copyright (c) 2026 The authors',
+        'GNU Affero General Public License v3.0',
+        'Copyright (C) 2026 The authors',
       ].join('\n'),
     )
   })

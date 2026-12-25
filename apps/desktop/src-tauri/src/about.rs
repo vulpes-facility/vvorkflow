@@ -5,8 +5,13 @@
 use serde::Serialize;
 use tauri::AppHandle;
 
-/// The license of the repository, which the app shows as it is.
-const LICENSE: &str = include_str!("../../../../LICENSE");
+/// The license of the repository, as GitHub names the license of `LICENSE`.
+const LICENSE: &str = "GNU Affero General Public License v3.0";
+/// The copyright line of the repository, from the "License" section of
+/// `README.md`.
+const COPYRIGHT: &str = "Copyright (C) 2026 Chan-yeong Kang";
+/// The repository, where the tag or the commit of a build is its source.
+const REPOSITORY: &str = "https://github.com/vulpes-facility/vvorkflow";
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -24,15 +29,17 @@ pub struct AboutApp {
     webview: &'static str,
     /// Its version, or none when the system did not answer.
     webview_version: Option<String>,
-    /// The name of the license, such as `MIT License`.
-    license: String,
-    /// The copyright line of the license.
-    copyright: String,
+    /// The name of the license.
+    license: &'static str,
+    /// The copyright line of the repository.
+    copyright: &'static str,
+    /// The source of this build, which the license offers to each user
+    /// (AGPL-3.0, section 13).
+    source: String,
 }
 
 #[tauri::command]
 pub fn about_app(app: AppHandle) -> AboutApp {
-    let (license, copyright) = license_lines(LICENSE);
     AboutApp {
         version: app.package_info().version.to_string(),
         build_label: vvorkflow_server::BUILD_LABEL,
@@ -47,21 +54,28 @@ pub fn about_app(app: AppHandle) -> AboutApp {
             "WebKitGTK"
         },
         webview_version: tauri::webview_version().ok(),
-        license,
-        copyright,
+        license: LICENSE,
+        copyright: COPYRIGHT,
+        source: source(vvorkflow_server::BUILD_LABEL),
     }
 }
 
-/// The first line of a license, its name, and its line that begins with
-/// `Copyright`.
-fn license_lines(text: &str) -> (String, String) {
-    let mut lines = text.lines().map(str::trim);
-    let name = lines.next().unwrap_or_default().to_owned();
-    let copyright = lines
-        .find(|line| line.starts_with("Copyright"))
-        .unwrap_or_default()
-        .to_owned();
-    (name, copyright)
+/// The source of a build by its label: the tag of a release, such as
+/// `v0.19.0`, the commit of a development build, such as `0.20.0-dev.12+a1b2c3d`,
+/// or the repository for a build with neither.
+fn source(label: &str) -> String {
+    if let Some((_, commit)) = label.rsplit_once('+')
+        && (7..=64).contains(&commit.len())
+        && commit.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return format!("{REPOSITORY}/tree/{commit}");
+    }
+    match semver::Version::parse(label) {
+        Ok(release) if release.pre.is_empty() && release.build.is_empty() => {
+            format!("{REPOSITORY}/tree/v{release}")
+        }
+        _ => REPOSITORY.to_owned(),
+    }
 }
 
 #[cfg(windows)]
@@ -130,10 +144,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_license_gives_its_name_and_its_copyright_line() {
-        let (name, copyright) = license_lines(LICENSE);
-        assert_eq!(name, "MIT License");
-        assert!(copyright.starts_with("Copyright (c) "), "{copyright}");
+    fn the_license_and_the_copyright_are_those_of_the_repository() {
+        let license = include_str!("../../../../LICENSE");
+        let mut lines = license
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty());
+        assert_eq!(lines.next(), Some("GNU AFFERO GENERAL PUBLIC LICENSE"));
+        assert_eq!(lines.next(), Some("Version 3, 19 November 2007"));
+        assert_eq!(LICENSE, "GNU Affero General Public License v3.0");
+        let readme = include_str!("../../../../README.md");
+        let section = readme
+            .split_once("\n## License\n")
+            .map(|(_, section)| section)
+            .expect("README.md has a License section");
+        assert!(section.lines().any(|line| line == COPYRIGHT), "{section}");
+    }
+
+    #[test]
+    fn the_source_is_the_tag_or_the_commit_of_the_build() {
+        assert_eq!(source("0.19.0"), format!("{REPOSITORY}/tree/v0.19.0"));
+        assert_eq!(
+            source("0.20.0-dev.12+a1b2c3d"),
+            format!("{REPOSITORY}/tree/a1b2c3d")
+        );
+        for label in ["0.19.0-dev", "0.20.0-dev.12+xyz1234", "0.19", ""] {
+            assert_eq!(source(label), REPOSITORY, "{label}");
+        }
     }
 
     #[test]

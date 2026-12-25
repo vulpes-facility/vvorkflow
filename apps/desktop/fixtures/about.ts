@@ -9,6 +9,7 @@ export const sampleAbout = async (): Promise<AppAbout> => ({
   arch: 'x86_64',
   webview: 'WebView2',
   webviewVersion: '143.0.3650.80',
-  license: 'MIT License',
-  copyright: 'Copyright (c) 2026 The vvorkflow authors',
+  license: 'GNU Affero General Public License v3.0',
+  copyright: 'Copyright (C) 2026 Chan-yeong Kang',
+  source: 'https://github.com/vulpes-facility/vvorkflow/tree/a1b2c3d',
 })

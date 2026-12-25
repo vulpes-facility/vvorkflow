@@ -240,7 +240,13 @@ test('Help ends with About vvorkflow, whose dialog takes the focus, copies its f
   await expect(dialog).toContainText('0.17.0-dev.10+123abcd, protocol 15')
   await expect(dialog).toContainText('Windows 10.0.26100, x86_64')
   await expect(dialog).toContainText('WebView2 143.0.3650.80')
-  await expect(dialog).toContainText('MIT License')
+  await expect(dialog).toContainText('GNU Affero General Public License v3.0')
+  await expect(
+    dialog.getByRole('link', { name: 'Source code of this version' }),
+  ).toHaveAttribute(
+    'href',
+    'https://github.com/vulpes-facility/vvorkflow/tree/a1b2c3d',
+  )
   if (browserName === 'chromium') {
     await context.grantPermissions(['clipboard-read', 'clipboard-write'])
     await dialog.getByRole('button', { name: 'Copy' }).click()
