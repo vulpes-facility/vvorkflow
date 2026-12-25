@@ -35,11 +35,20 @@ pub(crate) struct DroppedPath {
 /// can find the worktree of a file and tell a folder from a file.
 #[tauri::command]
 pub(crate) async fn inspect_dropped_paths(
+    window: tauri::Window,
+    views: State<'_, Workbenches>,
     paths: Vec<String>,
+    for_copy: bool,
 ) -> Result<Vec<DroppedPath>, EngineError> {
-    tauri::async_runtime::spawn_blocking(move || paths.into_iter().map(inspect).collect())
-        .await
-        .map_err(|err| error(ErrorCode::FailedPrecondition, err.to_string()))?
+    let selection = views.inspect_drop(window.label(), &paths)?;
+    let result =
+        tauri::async_runtime::spawn_blocking(move || paths.into_iter().map(inspect).collect())
+            .await
+            .unwrap_or_else(|err| Err(error(ErrorCode::FailedPrecondition, err.to_string())));
+    if !for_copy || result.is_err() {
+        views.end_drop(window.label(), selection);
+    }
+    result
 }
 
 fn inspect(path: String) -> Result<DroppedPath, EngineError> {
@@ -61,28 +70,23 @@ fn inspect(path: String) -> Result<DroppedPath, EngineError> {
     })
 }
 
-/// Copies the dropped files and folders into `folder` of an open worktree of
-/// the local engine of the window.
+/// Copies the dropped files and folders into an open worktree of the local
+/// engine. No destination means that the user cancelled the question.
 #[tauri::command]
 pub(crate) async fn import_dropped_entries(
     window: tauri::Window,
     views: State<'_, Workbenches>,
     sources: Vec<String>,
-    worktree: String,
-    folder: String,
+    destination: Option<ResolveEntry>,
 ) -> Result<(), EngineError> {
-    let router = views.router(window.label())?;
-    if !router.is_local() {
-        return Err(error(
-            ErrorCode::PermissionDenied,
-            "Local files cannot be dropped into a remote engine.".to_owned(),
-        ));
-    }
-    let value = router
-        .request(Request::ResolveEntry(ResolveEntry {
-            worktree,
-            path: folder,
-        }))
+    let selection = views.copy_drop(window.label(), &sources)?;
+    let Some(destination) = destination else {
+        views.end_drop(window.label(), selection);
+        return Ok(());
+    };
+    let value = selection
+        .router
+        .request(Request::ResolveEntry(destination))
         .await?;
     let target: ResolvedEntry = serde_json::from_value(value).map_err(|err| {
         error(
@@ -103,7 +107,9 @@ pub(crate) async fn import_dropped_entries(
         copy_into(&sources, Path::new(&target.path), Limits::DROP)
     })
     .await
-    .map_err(|err| error(ErrorCode::FailedPrecondition, err.to_string()))?
+    .map_err(|err| error(ErrorCode::FailedPrecondition, err.to_string()))??;
+    views.end_drop(window.label(), selection);
+    Ok(())
 }
 
 /// The bounds of a dropped tree, which the check before a copy keeps.

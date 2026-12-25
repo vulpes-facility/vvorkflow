@@ -195,6 +195,34 @@ for (const [platform, modifier] of [
     )
   })
 
+  test(`on ${platform}, refused web addresses and hyperlinks have no pointer and do not open`, async ({
+    page,
+  }) => {
+    await openTerminal(page, platform)
+    const opened = () => page.evaluate(() => window.openedLinks ?? [])
+    const click = (text: string) =>
+      line(page, text).click({
+        force: true,
+        position: { x: 12, y: 6 },
+        modifiers: [modifier],
+      })
+    for (const text of [
+      'https://user:secret@example.com',
+      'Private report',
+      'Missing slashes',
+    ]) {
+      await hover(page, 'Public report')
+      await expect(pointer(page)).toHaveCount(1)
+      await hover(page, text)
+      await expect(pointer(page)).toHaveCount(0)
+      await click(text)
+    }
+    await hover(page, 'Public report')
+    await expect(pointer(page)).toHaveCount(1)
+    await click('Public report')
+    await expect.poll(opened).toEqual(['https://example.com/a%20b'])
+  })
+
   test(`on ${platform}, ${modifier}+click on a web address of the output opens it outside the app, also on the last row of a wrapped address, and a click does not`, async ({
     page,
   }) => {
