@@ -732,6 +732,34 @@ test('Start combines the executable with a single line of shell arguments only o
   ])
 })
 
+// Old settings keep the arguments in words. cmd.exe expands % inside its
+// quotes, so such a word gets no command. A change of the path alone keeps
+// the words and their check; only an edit of the line of arguments makes
+// them shell text as the owner writes it.
+test('a change of the path alone keeps the words of old arguments and their check', async ({
+  page,
+}) => {
+  await page.goto(story('agents-old-words'))
+  await settingsAgents(page)
+  const form = page.getByRole('group', { name: 'Codex', exact: true })
+  const args = form.getByLabel('Arguments', { exact: true })
+  const save = form.getByRole('button', { name: 'Save', exact: true })
+  const start = page.getByRole('button', { name: 'Start Codex', exact: true })
+  await expect(args).toHaveValue('--display "50%"')
+  await expect(start).toHaveCount(0)
+  await expect(form.getByRole('alert')).toBeVisible()
+  await form
+    .getByLabel('Path', { exact: true })
+    .fill(String.raw`C:\Tools\codex.exe`)
+  await expect(save).toBeDisabled()
+  await expect(start).toHaveCount(0)
+  await args.fill('--display 50%%')
+  await expect(save).toBeEnabled()
+  await save.click()
+  await expect(start).toBeVisible()
+  await expect(form.getByRole('alert')).toHaveCount(0)
+})
+
 test('Start gives Codex the Kitty hint without a daemon flag or custom profile', async ({
   page,
 }) => {

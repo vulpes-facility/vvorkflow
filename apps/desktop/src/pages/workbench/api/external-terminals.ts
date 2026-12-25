@@ -1,7 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { useCallback } from 'react'
 import {
-  hello,
   isTauri,
   listExternalTerminals,
   openExternalTerminal,
@@ -22,19 +21,13 @@ export function useExternalTerminals(folder: TerminalFolder) {
     queryFn: listExternalTerminals,
     enabled: available,
   }).data
-  const root = useQuery({
-    queryKey: ['engine', 'hello'],
-    queryFn: hello,
-    enabled: available,
-    staleTime: Infinity,
-  }).data?.root
   const open = useCallback(
-    (named?: string) =>
+    (named?: string, path?: string) =>
       void (async () => {
-        const target = named ?? (await folder().catch(() => undefined)) ?? root
-        if (target) await openExternalTerminal(target)
+        const worktree = named ?? (await folder().catch(() => undefined))
+        await openExternalTerminal(worktree, path)
       })().catch(() => {}),
-    [folder, root],
+    [folder],
   )
   return available ? { apps, open } : { apps: undefined, open: undefined }
 }

@@ -190,6 +190,11 @@ It has no rule for one program, such as Claude Code or Codex.
 3. A web hyperlink of the program (OSC 8) opens outside the app, such as in the browser.\
    Both a web hyperlink and a web address in plain text MUST start with `http://` or `https://`, have a host and have no user name or password.\
    The terminal uses the same address check as the Markdown preview before it shows a link, offers to open it on Android or opens the standard form of the URL.\
+   A program can put a different address in the text of a hyperlink.\
+   On hover, the terminal MUST show the URL that it will open, including the ASCII form of an international host name, without moving the terminal grid.\
+   The pointer can move onto the address. A long address scrolls with the wheel or the keyboard.\
+   The address closes when the focus leaves the terminal.\
+   Escape closes the address without sending a key to the program. If another control has the focus, it still gets Escape.\
    A hyperlink to `file:` is a file link (rule 5).\
    A hyperlink with another scheme opens nothing.\
    A hyperlink comes before a link in plain text at the same place.
@@ -226,10 +231,12 @@ It has no rule for one program, such as Claude Code or Codex.
     A path on a share of another computer, such as `\\server\share\notes.md`, is not a link either, because a lookup of a share can make the engine wait.\
     A path in a web link is a part of the web link, such as `src/app.ts` in `https://example.com/?p=src/app.ts`.
 11. A click on a file link of an open worktree opens the file in an editor tab, at its line and column, and a click on a folder shows it in the Explorer, selected and with the focus.\
-    A click on a file outside the open worktrees tells in the status bar that it is not in an open folder of the workspace, and, on an engine of this computer, that its menu opens it in another app (rule 16).\
+    A click on a file outside the open worktrees tells in the status bar that it is not in an open folder of the workspace.\
+    When the menu can open the file in another app (rule 16), the notice MUST say **Shift+right-click** if the program requests mouse reports when the notice appears, or **Right-click** otherwise.\
     A click on a `file:` hyperlink that the workbench cannot open tells the reason in the status bar: a file that is not there, or a relative path without a known folder.
 12. Links do not change the mouse reports that a program asks for.\
-    A right-click on a file link or a `file:` hyperlink shows the items of the link (rule 16) before the items of the terminal menu.\
+    Use **Shift+right-click** when the program requests mouse reports and **Right-click** otherwise.\
+    On a file link or a `file:` hyperlink, the menu shows the items of the link (rule 16) before the items of the terminal menu.\
     A menu that the keyboard opens has no items of a link.
 13. The engine MUST NOT set `FORCE_HYPERLINK` in the environment of a session, as the standard terminals do not.\
     Each child process gets the variable, and the `supports-hyperlinks` package then writes OSC 8 also when its output is not a terminal.\
@@ -390,7 +397,8 @@ It has no rule for one program, such as Claude Code or Codex.
    A key that the user holds zooms again at each repeat.\
    The terminal then fits its columns and rows to the new cells and sends the new size to its session, by the same path as a change of the font in the settings.
 6. The zoom belongs to the terminal of one tab, and the app does not keep it, as the standard terminals do not.\
-   While the terminal of the active tab has a zoom, the end of the status bar shows its font size, such as `15px`, and a press on it resets the zoom.
+   While the terminal of the active tab has a zoom, the end of the status bar shows its font size, such as `15px`, and a press on it resets the zoom.\
+   On Android, a pinch or **Text size** zooms all the terminals of the device by the same steps, and the device keeps the font size ([Terminals and recovery](android.md#terminals-and-recovery)).
 7. On Windows, Ctrl with the wheel zooms the terminal under the pointer, as Windows Terminal does: `ControlInteractivity::_mouseZoomHandler` takes one step for each wheel event, by its sign.\
    A program that reads the mouse gets the wheel with Ctrl, and Ctrl+Shift with the wheel makes no zoom, as in `ControlInteractivity::MouseWheel`; Alt and the Windows key also make no zoom.\
    A touchpad pinch makes no zoom.\

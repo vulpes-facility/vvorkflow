@@ -2,7 +2,7 @@
 //! archive share this link. Neither installation changes the desktop command.
 use super::{ENGINE_VERSION, Layout, SERVER, error};
 use rustix::fs::{
-    AtFlags, Mode, OFlags, RenameFlags, mkdirat, open, openat, readlinkat, renameat_with,
+    AtFlags, Mode, OFlags, RenameFlags, mkdirat, open, openat, readlinkat, renameat, renameat_with,
     symlinkat, unlinkat,
 };
 use rustix::io::Errno;
@@ -76,7 +76,7 @@ impl Layout {
     }
 
     pub fn check_command(&self) -> Result<(), String> {
-        if let Some(bin) = self.user_bin(true)?
+        if let Some(bin) = self.user_bin(false)?
             && matches!(self.command(&bin)?, Command::Foreign)
         {
             return Err(format!("{CONFLICT} Move it before installing the service."));
@@ -140,6 +140,42 @@ impl Layout {
     }
 }
 
+fn points_to(bin: &OwnedFd, name: &str, target: &Path) -> bool {
+    readlinkat(bin, name, Vec::new())
+        .is_ok_and(|stored| stored.to_bytes() == target.as_os_str().as_bytes())
+}
+
+// A filesystem can refuse rename flags, or renameat2 can be unavailable.
+// Check the stored targets again before a plain rename or unlink. The service
+// lock serializes installers, but another writer can race the last check.
+fn failed_change(
+    bin: &OwnedFd,
+    temp: &str,
+    old: &Path,
+    new: Option<&Path>,
+    cause: Errno,
+) -> Result<(), String> {
+    if let Some(target) = new
+        && !points_to(bin, temp, target)
+    {
+        return Err(format!("The temporary link ~/.local/bin/{temp} changed."));
+    }
+    let result = if !matches!(cause, Errno::INVAL | Errno::NOSYS) {
+        Err(error(cause))
+    } else if !points_to(bin, SERVER, old) {
+        Err("The command ~/.local/bin/vvorkflow-server changed.".into())
+    } else if new.is_some() {
+        renameat(bin, temp, bin, SERVER).map_err(error)
+    } else {
+        unlinkat(bin, SERVER, AtFlags::empty()).map_err(error)
+    };
+    // Only an exchange created a temporary link.
+    if new.is_some() && result.is_err() {
+        let _ = unlinkat(bin, temp, AtFlags::empty());
+    }
+    result
+}
+
 // Exchange links atomically. If the user changed the entry after the check,
 // put it back instead of deleting it. The update lock serializes service commands.
 fn change(bin: &OwnedFd, old: &Path, new: Option<&Path>) -> Result<(), String> {
@@ -151,14 +187,9 @@ fn change(bin: &OwnedFd, old: &Path, new: Option<&Path>) -> Result<(), String> {
         RenameFlags::NOREPLACE
     };
     if let Err(e) = renameat_with(bin, SERVER, bin, &temp, flags) {
-        if new.is_some() {
-            let _ = unlinkat(bin, &temp, AtFlags::empty());
-        }
-        return Err(error(e));
+        return failed_change(bin, &temp, old, new, e);
     }
-    if readlinkat(bin, &temp, Vec::new())
-        .is_ok_and(|saved| saved.to_bytes() == old.as_os_str().as_bytes())
-    {
+    if points_to(bin, &temp, old) {
         return unlinkat(bin, &temp, AtFlags::empty()).map_err(error);
     }
     renameat_with(bin, &temp, bin, SERVER, flags)
@@ -180,6 +211,98 @@ mod tests {
         let layout = Layout::under(home.path().into(), home.path().join(".config"));
         let command = home.path().join(".local/bin").join(SERVER);
         (home, layout, command)
+    }
+
+    #[test]
+    fn checking_the_command_creates_neither_parent_folder() {
+        let (home, layout, link) = place();
+        let local = home.path().join(".local");
+        layout.check_command().unwrap();
+        assert!(!local.exists());
+        fs::create_dir(&local).unwrap();
+        layout.check_command().unwrap();
+        assert!(!link.parent().unwrap().exists());
+    }
+
+    #[test]
+    fn only_an_unsupported_exchange_can_replace_the_checked_link_by_rename() {
+        let (_home, layout, link) = place();
+        let bin = layout.user_bin(true).unwrap().unwrap();
+        let old = layout.binary("1.2.3", false);
+        let new = layout.binary(ENGINE_VERSION, true);
+        let stage = || symlinkat(&new, &bin, ".next").unwrap();
+        for cause in [Errno::INVAL, Errno::NOSYS] {
+            symlink(&old, &link).unwrap();
+            stage();
+            assert!(failed_change(&bin, ".next", &old, Some(&new), Errno::ACCESS).is_err());
+            assert_eq!(fs::read_link(&link).unwrap(), old);
+            stage();
+            failed_change(&bin, ".next", &old, Some(&new), cause).unwrap();
+            assert_eq!(fs::read_link(&link).unwrap(), new);
+            assert_eq!(fs::read_dir(link.parent().unwrap()).unwrap().count(), 1);
+            fs::remove_file(&link).unwrap();
+        }
+    }
+
+    #[test]
+    fn only_an_unsupported_move_can_unlink_the_checked_command() {
+        let (_home, layout, link) = place();
+        let bin = layout.user_bin(true).unwrap().unwrap();
+        let old = layout.binary(ENGINE_VERSION, false);
+        let temp = link.with_file_name(".next");
+        // A failed move has no staging link. Even its name can belong to the user.
+        fs::write(&temp, "private").unwrap();
+        let remove = |cause| failed_change(&bin, ".next", &old, None, cause);
+        for cause in [Errno::INVAL, Errno::NOSYS] {
+            symlink(&old, &link).unwrap();
+            assert!(remove(Errno::ACCESS).is_err());
+            assert_eq!(fs::read_link(&link).unwrap(), old);
+            remove(cause).unwrap();
+            assert!(fs::symlink_metadata(&link).is_err());
+            assert!(remove(cause).is_err());
+            fs::write(&link, "user").unwrap();
+            assert!(remove(cause).is_err());
+            assert_eq!(fs::read_to_string(&link).unwrap(), "user");
+            fs::remove_file(&link).unwrap();
+            for changed in [PathBuf::from("foreign"), layout.binary("1.2.4", false)] {
+                symlink(&changed, &link).unwrap();
+                assert!(remove(cause).is_err());
+                assert_eq!(fs::read_link(&link).unwrap(), changed);
+                fs::remove_file(&link).unwrap();
+            }
+            assert_eq!(fs::read_to_string(&temp).unwrap(), "private");
+        }
+    }
+
+    #[test]
+    fn a_failed_exchange_preserves_a_changed_command_or_temporary_entry() {
+        let (_home, layout, link) = place();
+        let bin = layout.user_bin(true).unwrap().unwrap();
+        let old = layout.binary("1.2.3", false);
+        let new = layout.binary(ENGINE_VERSION, true);
+        let temp = link.with_file_name(".next");
+        let refuse = || {
+            symlink(&new, &temp).unwrap();
+            assert!(failed_change(&bin, ".next", &old, Some(&new), Errno::INVAL).is_err());
+            assert!(fs::symlink_metadata(&temp).is_err());
+        };
+        refuse();
+        assert!(fs::symlink_metadata(&link).is_err());
+        fs::write(&link, "private").unwrap();
+        refuse();
+        assert_eq!(fs::read_to_string(&link).unwrap(), "private");
+        fs::remove_file(&link).unwrap();
+        for changed in [PathBuf::from("foreign"), layout.binary("1.2.4", false)] {
+            symlink(&changed, &link).unwrap();
+            refuse();
+            assert_eq!(fs::read_link(&link).unwrap(), changed);
+            fs::remove_file(&link).unwrap();
+        }
+        symlink(&old, &link).unwrap();
+        fs::write(&temp, "private").unwrap();
+        assert!(failed_change(&bin, ".next", &old, Some(&new), Errno::INVAL).is_err());
+        assert_eq!(fs::read_to_string(&temp).unwrap(), "private");
+        assert_eq!(fs::read_link(&link).unwrap(), old);
     }
 
     #[test]

@@ -4,7 +4,6 @@
 //! engine gives a path that this computer opens. A file of an engine on
 //! another computer opens as a checked copy (`remote_copies`).
 
-use std::borrow::Cow;
 use std::path::Path;
 
 use tauri::State;
@@ -207,100 +206,11 @@ pub(crate) async fn external_entry_apps(
 
 fn list_apps(opener: &impl Opener, entry: Option<&ResolvedEntry>) -> Result<Vec<App>, EngineError> {
     let path = entry.map(|entry| validate(entry, true)).transpose()?;
-    let path = path.map(shell_path).transpose().map_err(failed)?;
+    let path = path
+        .map(vvorkflow_engine::paths::for_shell)
+        .transpose()
+        .map_err(|limit| failed(limit.to_string()))?;
     opener.apps(path.as_deref()).map_err(failed)
-}
-
-/// The reason for a `\\?\` path that the shell does not get.
-#[cfg(windows)]
-const NO_PLAIN_FORM: &str = "Windows apps cannot open this path: its plain form is longer than \
-     259 characters, names another entry, or has a name that is reserved for a device or ends \
-     with a dot or a space";
-
-/// The path that the shell of the system gets for an entry: on Windows the
-/// plain form of a `\\?\` path, because the shell does not read that form in
-/// each call (the "Open with" chooser answers `E_INVALIDARG`); else the path
-/// as it is. Refuses a `\\?\` path whose plain form would name another entry
-/// or pass `MAX_PATH`, so that no call of the shell, which can simplify the
-/// path again, gets it.
-fn shell_path(path: &Path) -> Result<Cow<'_, Path>, String> {
-    #[cfg(windows)]
-    {
-        let Some(text) = path.to_str() else {
-            let verbatim = path.as_os_str().as_encoded_bytes().starts_with(br"\\?\");
-            return if verbatim {
-                Err(NO_PLAIN_FORM.to_owned())
-            } else {
-                Ok(Cow::Borrowed(path))
-            };
-        };
-        if let Some(plain) = plain_windows_path(text) {
-            return plain
-                .map(|plain| Cow::Owned(plain.into()))
-                .ok_or_else(|| NO_PLAIN_FORM.to_owned());
-        }
-    }
-    Ok(Cow::Borrowed(path))
-}
-
-/// The plain form of a `\\?\` path of Windows, of a drive or of a share,
-/// when it names the same entry: none inside for a path with no plain form,
-/// and none at all for a path that is not in the `\\?\` form. The plain form
-/// and its NUL fit in `MAX_PATH` (260 UTF-16 units), and each name keeps its
-/// meaning: it is not empty, has no character that Windows refuses, does not
-/// end with a dot or a space, and is not a device
-/// (learn.microsoft.com, "Naming Files, Paths, and Namespaces").
-#[cfg(any(windows, test))]
-fn plain_windows_path(text: &str) -> Option<Option<String>> {
-    let rest = text.strip_prefix(r"\\?\")?;
-    let share = rest
-        .get(..4)
-        .filter(|prefix| prefix.eq_ignore_ascii_case(r"UNC\"))
-        .map(|_| &rest[4..]);
-    let (plain, names) = match (share, rest.as_bytes()) {
-        (Some(share), _) => (format!(r"\\{share}"), share),
-        (None, [drive, b':', b'\\', ..]) if drive.is_ascii_alphabetic() => {
-            (rest.to_owned(), &rest[3..])
-        }
-        _ => return Some(None),
-    };
-    let names = names.strip_suffix('\\').unwrap_or(names);
-    // A share path names a server and a share at least; a drive root none.
-    let kept = match share {
-        Some(_) => names.split('\\').count() >= 2 && names.split('\\').all(plain_name),
-        None => names.is_empty() || names.split('\\').all(plain_name),
-    };
-    Some((kept && plain.encode_utf16().count() < 260).then_some(plain))
-}
-
-/// Whether a name means the same in a plain path of Windows as in a `\\?\`
-/// path, where Windows takes each name as it is.
-#[cfg(any(windows, test))]
-fn plain_name(name: &str) -> bool {
-    let refused = |c: char| (c as u32) < 32 || r#"<>:"/|?*"#.contains(c);
-    if name.is_empty() || name.ends_with(['.', ' ']) || name.chars().any(refused) {
-        return false;
-    }
-    // A device keeps its meaning with an extension, also with more than
-    // one: `NUL.tar.gz` is `NUL`.
-    let base = name
-        .split('.')
-        .next()
-        .unwrap_or_default()
-        .trim_end_matches(' ');
-    let upper = base.to_uppercase();
-    let mut chars = upper.chars();
-    let head: String = chars.by_ref().take(3).collect();
-    let numbered = matches!(head.as_str(), "COM" | "LPT")
-        && matches!(
-            (chars.next(), chars.next()),
-            (Some('0'..='9' | '¹' | '²' | '³'), None)
-        );
-    !numbered
-        && !matches!(
-            upper.as_str(),
-            "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-        )
 }
 
 /// The class of a file of the remote engine of the window, by its name, its
@@ -402,7 +312,7 @@ fn open(opener: &impl Opener, entry: ResolvedEntry, action: Action) -> Result<()
     let path = validate(&entry, !matches!(action, Action::Reveal))?;
     // A path with no plain form shows as it is: the plain text would name
     // another entry.
-    let path = shell_path(path)
+    let path = vvorkflow_engine::paths::for_shell(path)
         .map_err(|limit| failed(format!("Cannot open {}: {limit}.", entry.path)))?;
     match action {
         Action::Open => opener.open(&path),
@@ -576,76 +486,6 @@ mod tests {
         let folder = std::env::temp_dir().display().to_string();
         open(&calls, entry(folder, EntryKind::Folder), Action::Reveal).unwrap();
         assert_eq!(*calls.0.borrow(), ["open", "openWith", "reveal", "reveal"]);
-    }
-
-    /// The plain form of a `\\?\` path names the same entry, of a drive or
-    /// of a share, and fits `MAX_PATH` with its NUL; else there is none.
-    #[test]
-    fn a_verbatim_path_has_a_plain_form_only_when_it_names_the_same_entry() {
-        let plain = |text: &str| plain_windows_path(text);
-        let kept =
-            |text: &str, form: &str| assert_eq!(plain(text), Some(Some(form.into())), "{text}");
-        let refused = |text: &str| assert_eq!(plain(text), Some(None), "{text}");
-        kept(
-            r"\\?\C:\Users\dev\AppData\Local\Temp\x.png",
-            r"C:\Users\dev\AppData\Local\Temp\x.png",
-        );
-        kept(r"\\?\UNC\server\share\x.png", r"\\server\share\x.png");
-        kept(r"\\?\unc\server\share\notes", r"\\server\share\notes");
-        kept(r"\\?\C:\", r"C:\");
-        kept(r"\\?\C:\a\console.txt", r"C:\a\console.txt");
-        kept(r"\\?\C:\a\COM10.txt", r"C:\a\COM10.txt");
-        kept(r"\\?\C:\a\LPT", r"C:\a\LPT");
-        assert_eq!(plain(r"C:\Users\dev\x.png"), None);
-        // 257 UTF-16 units, and the limit: 259 and a NUL.
-        for (prefix, folder) in [
-            (r"\\?\C:\", r"C:\"),
-            (r"\\?\UNC\srv\share\", r"\\srv\share\"),
-        ] {
-            let name = "a".repeat(257 - folder.len() - 5);
-            kept(
-                &format!(r"{prefix}{name}\x.rs"),
-                &format!(r"{folder}{name}\x.rs"),
-            );
-            let name = "a".repeat(259 - folder.len() - 5);
-            kept(
-                &format!(r"{prefix}{name}\x.rs"),
-                &format!(r"{folder}{name}\x.rs"),
-            );
-            refused(&format!(r"{prefix}{name}a\x.rs"));
-        }
-        for device in [
-            "NUL",
-            "nul.txt",
-            "NUL.tar.gz",
-            "con.txt.bak",
-            "Aux",
-            "prn .txt",
-            "COM1",
-            "com0.log",
-            "COM¹.txt",
-            "LPT²",
-            "lpt³.md",
-            "LPT9.x",
-            "CONIN$",
-            "conout$.txt",
-        ] {
-            refused(&format!(r"\\?\C:\a\{device}"));
-            refused(&format!(r"\\?\UNC\server\share\{device}"));
-        }
-        for other in [
-            r"\\?\C:\a\draft.",
-            r"\\?\C:\a\draft ",
-            r"\\?\C:\a\..\b",
-            r"\\?\C:\a\\b",
-            r"\\?\C:\a\b:stream",
-            r"\\?\UNC\server",
-            r"\\?\UNC\",
-            r"\\?\Volume{0b0f}\a.txt",
-            r"\\?\GLOBALROOT\Device\x",
-        ] {
-            refused(other);
-        }
     }
 
     /// Each call of the shell gets the plain form of a `\\?\` path, and a

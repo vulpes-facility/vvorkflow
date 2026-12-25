@@ -40,6 +40,7 @@ const screens = [
   'screens-android--editor',
   'screens-android--read-only',
   'screens-android--terminal',
+  'screens-android--terminal-text-size',
   'screens-android--pair-landscape',
   'screens-android--computers-landscape',
   'screens-android--computers-forget-landscape',
@@ -56,6 +57,7 @@ const screens = [
   'screens-android--editor-landscape',
   'screens-android--read-only-landscape',
   'screens-android--terminal-landscape',
+  'screens-android--terminal-text-size-landscape',
   'screens-workbench--app-start',
   'screens-workbench--zoomed-200',
   'screens-workbench--reflow-320',
@@ -79,6 +81,7 @@ const screens = [
   'screens-workbench--workspace-switch-remote-folders',
   'screens-workbench--terminal',
   'screens-workbench--terminal-link-menu',
+  'screens-workbench--terminal-link-target',
   'screens-workbench--agent-actions',
   'screens-workbench--agent-actions-light',
   'screens-workbench--agent-actions-reflow-320',
@@ -265,6 +268,7 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-android--editor': { width: 320, height: 640 },
   'screens-android--read-only': { width: 320, height: 640 },
   'screens-android--terminal': { width: 390, height: 844 },
+  'screens-android--terminal-text-size': { width: 320, height: 640 },
   // The same screens on a phone on its side.
   'screens-android--pair-landscape': { width: 640, height: 320 },
   'screens-android--computers-landscape': { width: 844, height: 390 },
@@ -281,6 +285,7 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-android--editor-landscape': { width: 640, height: 320 },
   'screens-android--read-only-landscape': { width: 640, height: 320 },
   'screens-android--terminal-landscape': { width: 844, height: 390 },
+  'screens-android--terminal-text-size-landscape': { width: 640, height: 320 },
   'screens-workbench--zoomed-200': { width: 720, height: 450 },
   'screens-workbench--reflow-320': { width: 320, height: 256 },
   'screens-workbench--root-error-reflow-320': { width: 320, height: 256 },
@@ -394,6 +399,7 @@ for (const id of screens) {
         editor: 'job-queue.ts',
         'read-only': 'job-queue.ts',
         terminal: 'Ctrl+C',
+        'terminal-text-size': '13px',
       }
       const screen = id.split('--')[1].replace(/-landscape$/, '')
       await page
@@ -409,7 +415,7 @@ for (const id of screens) {
           page.getByRole('textbox', { name: 'job-queue.ts' }),
         ).toHaveAttribute('aria-readonly', String(screen === 'read-only'))
       }
-      if (screen === 'terminal')
+      if (screen === 'terminal' || screen === 'terminal-text-size')
         await page.locator('.xterm-screen').first().waitFor()
       if (screen === 'computers-licenses') {
         await page.getByRole('region', { name: 'License texts' }).waitFor()
@@ -487,6 +493,15 @@ for (const id of screens) {
         .locator('visible=true')
         .first()
         .waitFor()
+    }
+    if (id === 'screens-workbench--terminal-link-target') {
+      await page
+        .locator('.xterm-rows > div')
+        .filter({ visible: true, hasText: 'https://good.example' })
+        .hover({ force: true, position: { x: 12, y: 6 } })
+      await expect(
+        page.getByRole('region', { name: 'Link address' }),
+      ).toHaveText('https://xn--bcher-kva.example/a%20b?part=1#top')
     }
     if (id === 'screens-workbench--terminal-link-menu') {
       const file = page
@@ -888,7 +903,9 @@ for (const id of screens) {
           .waitFor()
       else
         await page
-          .getByText(onRow ? 'Copy into apps' : 'Open file', { exact: true })
+          .getByText(onRow ? 'Copy into apps' : 'Open files or a folder', {
+            exact: true,
+          })
           .waitFor()
       await page.evaluate(() =>
         Promise.allSettled(

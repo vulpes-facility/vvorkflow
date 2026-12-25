@@ -1,6 +1,7 @@
 import type { Terminal } from '@xterm/xterm'
 import { readTerminalSelection } from '@/shared/api'
 import type { Platform } from '@/shared/lib'
+import type { ZoomStep } from '@/shared/terminal-font'
 import { legacyKeys, pointedFileLink, type FileLinkItem } from '@/shared/ui'
 import { localKey } from '../../model/command-input'
 import { controlKey, terminalKeyTarget } from '../../model/terminal-keys'
@@ -13,7 +14,7 @@ import {
   type PasteWarning,
 } from '../../model/terminal-paste'
 import { pastePathsEvent } from '../../model/os-drop'
-import { wheelStep, zoomEvent, type ZoomStep } from '../../model/zoom'
+import { wheelStep, zoomEvent } from '../../model/zoom'
 import { terminalFindEvent } from '../../model/terminal-find'
 
 function copy(terminal: Terminal, clear: boolean) {

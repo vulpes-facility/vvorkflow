@@ -8,6 +8,7 @@ const {
   authorizeEngine,
   listEngines,
   listProjects,
+  openExternalTerminal,
   openFolder,
   readStatus,
   searchText,
@@ -21,6 +22,24 @@ beforeEach(() => {
 })
 
 describe('the engine client', () => {
+  it('requests the projects root or an entry of an open worktree for the external terminal', async () => {
+    invoke.mockResolvedValue(null)
+    await openExternalTerminal()
+    await openExternalTerminal('/code/app')
+    await openExternalTerminal('/code/app', 'src/a folder')
+    expect(invoke.mock.calls).toEqual([
+      ['open_external_terminal', { folder: 'projectsRoot' }],
+      [
+        'open_external_terminal',
+        { folder: { entry: { worktree: '/code/app', path: '' } } },
+      ],
+      [
+        'open_external_terminal',
+        { folder: { entry: { worktree: '/code/app', path: 'src/a folder' } } },
+      ],
+    ])
+  })
+
   it('reports and retries an unavailable credential using only the engine id', async () => {
     const list = {
       current: null,

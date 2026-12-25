@@ -38,6 +38,7 @@ import {
 } from 'react'
 import type { Menu, TerminalSession } from '@/shared/api'
 import { errorText, readPixelToken } from '@/shared/lib'
+import type { ZoomStep } from '@/shared/terminal-font'
 import {
   Button,
   Dialog,
@@ -180,12 +181,7 @@ import { parseTabs, tabOf, type WorkspaceTabs } from '../model/workspace-tabs'
 import type { Reveal } from './editor/reveal'
 import type { TerminalZoom } from './terminal/terminal-view'
 import { pageRequests } from '../model/browser'
-import {
-  windowZoomLabel,
-  zoomEvent,
-  zoomWindow,
-  type ZoomStep,
-} from '../model/zoom'
+import { windowZoomLabel, zoomEvent, zoomWindow } from '../model/zoom'
 import { terminalFindEvent } from '../model/terminal-find'
 const sideBarId = 'workbench-side-bar'
 

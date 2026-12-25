@@ -1,14 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import {
-  TERMINAL_FONT_SIZES,
   wheelStep,
   wheelZoom,
   windowZoomFactor,
   windowZoomLabel,
-  zoomedFontSize,
-  zoomTerminal,
   zoomWindow,
 } from '../src/pages/workbench/model/zoom.ts'
+import {
+  TERMINAL_FONT_SIZES,
+  zoomedFontSize,
+  zoomTerminal,
+} from '../src/shared/terminal-font/terminal-font.ts'
 import { formatShortcut, shortcutKeys } from '../src/shared/lib/shortcut.ts'
 
 // The zoom of a terminal (docs/architecture/terminals.md, "Zoom").

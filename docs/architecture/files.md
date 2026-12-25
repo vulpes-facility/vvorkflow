@@ -238,8 +238,7 @@ It refuses remote requests, paths outside the worktree, and paths in the git dat
 The operating system takes a path, so the time between the check and the operation has the same limit as a move to the trash ([Engine rules](../conventions/engine.md), rule 8).
 
 On Windows, the shell does not read the `\\?\` form of a path, which the engine gives, in each of its calls: the "Open with" chooser refuses it with `E_INVALIDARG`.\
-So each action MUST give the shell the plain form of the path, of a drive or of a share.\
-The plain form MUST name the same entry and fit `MAX_PATH` with its NUL: at most 259 UTF-16 units, and no name that is empty, has a character that Windows refuses, ends with a dot or a space, or is a device.\
+So each action MUST give the shell the plain form of the path, of a drive or of a share, by the path rule of the engine ([Normalize paths at each boundary](../conventions/engineering.md#normalize-paths-at-each-boundary), rule 4).\
 A device is `CON`, `PRN`, `AUX`, `NUL`, `CONIN$`, `CONOUT$`, `COM0` to `COM9`, `COM¹` to `COM³`, `LPT0` to `LPT9` or `LPT¹` to `LPT³`, in any letter case, also with one or more extensions, such as `NUL.tar.gz`.\
 A path with no such plain form MUST NOT reach the shell, which can simplify it again, and the action MUST tell this limit of Windows.
 
@@ -266,11 +265,13 @@ The desktop and Android share the classifier, the names, the cache and the check
    - The app MUST NOT open a **program** from another computer.\
      Each client checks the last extension against the same lists for Windows, macOS, Unix, Android and portable programs, in any letter case.\
      The lists include scripts, shortcuts, installers, packages, disk images, configuration profiles, system tools and saved searches.\
+     They also include native Office add-ins (`xll`, `wll`), Remote Desktop connections (`rdp`), Excel query and interchange files (`iqy`, `slk`) and Windows themes (`theme`, `themepack`, `deskthemepack`).\
      Thus `report.pdf.exe`, `disk.dmg`, `address.webloc` and `query.search-ms` are programs.\
      With any name, the app also refuses a Windows program (`MZ`), a Windows shortcut (`4C 00 00 00 01 14 02 00`), an ELF file, a Mach-O file, a universal Mach-O file with a plausible count of architectures, or a script (`#!`) by its first bytes.\
      The app refuses a folder and a file with the execute bit set.\
      On a system with no execute bit, the name and the first bytes decide.
-   - An **office document that can hold macros**, such as `docm`, `xls` or `odt`, opens with the mark of its origin on Windows and macOS (rule 4).
+   - An **office document that can hold macros**, such as `docm`, `xls` or `odt`, opens with the mark of its origin on Windows and macOS (rule 4).\
+     The same rule applies to Access databases and projects (`accdb`, `accde`, `mdb`, `mde`, `ade`, `adp`).
    - Each **other file** opens as a copy.
 3. The copy keeps the original extension exactly: the part after the last dot of the name, also after a dot at its start, as Windows reads it, so `.bashrc` copies as `file.bashrc` and `.exe` is a program.\
    The classifier reads a name with no trailing dots and spaces, as Windows runs `evil.exe.` as `evil.exe`.\
