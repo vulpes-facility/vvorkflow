@@ -196,7 +196,8 @@ The `app-macos` job checks a video of one part and a video of more than one part
 ### Drops from the system
 
 1. Only a window that uses the local engine can inspect or copy dropped paths.\
-   The app core MUST take the paths from the native `WindowEvent::DragDrop` event of that window, and only on `Drop`.\
+   The app core MUST take paths only from the native `Drop` event of that window or its workbench webview.\
+   A browser tab in the window cannot give it paths.\
    A drag over the window shows the action of the zone without a file request ([Drops from the system](workbench.md#drops-from-the-system)).
 2. Before it reads any path, `inspect_dropped_paths` MUST check that each name is an exact UTF-8 name from that drop.\
    The page can select some of the paths.\
