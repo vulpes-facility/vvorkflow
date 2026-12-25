@@ -187,7 +187,9 @@ It has no rule for one program, such as Claude Code or Codex.
    a wide character that does not fit at the end of a row goes to the next row and leaves one,\
    and a terminal that grows without a reflow of the line, such as the line of the cursor, leaves the rest of the row.\
    A space that the program writes is text.
-3. A hyperlink of the program (OSC 8) to `http:` or `https:` opens outside the app, such as in the browser.\
+3. A web hyperlink of the program (OSC 8) opens outside the app, such as in the browser.\
+   Both a web hyperlink and a web address in plain text MUST start with `http://` or `https://`, have a host and have no user name or password.\
+   The terminal uses the same address check as the Markdown preview before it shows a link, offers to open it on Android or opens the standard form of the URL.\
    A hyperlink to `file:` is a file link (rule 5).\
    A hyperlink with another scheme opens nothing.\
    A hyperlink comes before a link in plain text at the same place.
@@ -200,7 +202,8 @@ It has no rule for one program, such as Claude Code or Codex.
      A `)`, `]` or `}` at its end is not part of it when the address has no opening bracket for it:\
      `(https://example.com)` gives `https://example.com`,\
      and `https://en.wikipedia.org/wiki/Rust_(programming_language)` and `http://[::1]:8080/` stay whole.
-   - The text that remains MUST be a URL with a host, and the link opens that URL in its standard form, such as with the characters of a path that a URL encodes.
+   - The text that remains MUST pass the web address check in rule 3.\
+     A refused address such as `http:foo` or `https://user@example.com` and its query MUST NOT give a file link.
    - The rules take linear time in the length of the line, so a long line does not stop the terminal.
 5. A file link names a file or a folder on the computer of the engine, also for a remote engine.\
    It is a `file:` hyperlink, such as `file:///C:/repo/src/main.rs` on Windows or `file://host/home/me/repo/src/main.rs` on Linux and macOS, or a path in plain text:
