@@ -187,7 +187,12 @@ It has no rule for one program, such as Claude Code or Codex.
 
 1. A link opens on Command+click on macOS, as in iTerm2 and Terminal.app, and on Ctrl+click on Windows and Linux, as in Windows Terminal and GNOME Terminal.\
    A click without the modifier selects text or goes to the program, as before.\
-   A link shows the pointer cursor and an underline while the pointer is on it.
+   A link shows the pointer cursor and an underline while the pointer is on it.\
+   The link MUST stay, with its pointer and its underline, while the program draws its row again and the pointer does not move, as Claude Code draws its screen many times in a second.\
+   xterm.js asks for the links of a row again after each draw of the row of the link, and a file link waits for the engine.\
+   Thus each terminal, and so its engine, keeps the answers of the paths of the last line that xterm.js asked for, by the current folder and the text of the path, and gives them at once for the same paths.\
+   A move of the pointer to another line, another current folder or a failed check asks the engine again.\
+   A click always looks for the file again: a file that is deleted after the check keeps its underline until the pointer moves to another line, and a click on it tells that it is not there.
 2. A link in plain text can continue on the next rows of a line that wraps, and the whole link opens from each of its rows.\
    The empty cells at the end of a row that wraps are not text:\
    a wide character that does not fit at the end of a row goes to the next row and leaves one,\
