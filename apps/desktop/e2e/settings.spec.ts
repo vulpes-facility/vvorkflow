@@ -621,7 +621,7 @@ for (const kind of ['dialog', 'palette', 'menu bar', 'context menu']) {
           .getByRole('menubar')
           .getByRole('menuitem', { name: 'File' })
           .click()
-      else await next.click({ button: 'right' })
+      else if (kind === 'context menu') await next.click({ button: 'right' })
       const popup = page.locator('[data-focus-owner]')
       await expect(popup).toHaveAttribute('data-open', '')
       await page.keyboard.press('Escape')

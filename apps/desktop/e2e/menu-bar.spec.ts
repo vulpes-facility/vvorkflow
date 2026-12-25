@@ -464,7 +464,9 @@ async function recentWorkspaceMenu(page: Page, platform: string) {
     await expect(
       page.getByRole('menuitem', { name: /^New window/ }),
     ).toBeFocused()
-    for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowDown')
+    // New text file, New project, Quick Open, Open folder, Open workspace
+    // and Open Recent follow New window.
+    for (let i = 0; i < 6; i++) await page.keyboard.press('ArrowDown')
     await expect(recent).toBeFocused()
     await page.keyboard.press('ArrowRight')
     await expect(item('atlas-api')).toBeFocused()
