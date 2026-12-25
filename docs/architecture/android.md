@@ -224,6 +224,22 @@ Tables and code blocks scroll horizontally inside the preview.
   For the tap limit, `MainActivity` gives the page the touch slop of Android in CSS pixels.\
   On a WebView without document start scripts, the page uses 8 CSS pixels.\
   A mouse or a hardware keyboard keeps the modifier of rule 1.
+- A pinch of two fingers on a terminal changes its font size, as Termux does.\
+  Each time the distance of the fingers becomes more than 1.1 times or less than 0.9 times the distance at the last step, the font size changes by one pixel, in the range of the desktop zoom ([Zoom](terminals.md#zoom), rule 5).\
+  Termux multiplies the scales of the gesture and starts again from 1 after each step (`TerminalView` and `TermuxTerminalViewClient.onScale`), but its step comes from its own preferences.\
+  A pinch MUST NOT scroll the output or count as a tap.\
+  From the second finger until the last finger lifts, no other listener of the terminal gets the moves of the fingers, so xterm.js does not scroll, and does not send the arrow keys or the wheel reports of a scroll to the program.\
+  The fingers that touch and lift still go to xterm.js, which tracks each touch from its start to its end.
+- **Text size** in the top bar of a terminal gives the pinch an alternative with one pointer (WCAG 2.2 SC 2.5.1).\
+  It puts **Zoom out**, the font size as **Reset zoom**, and **Zoom in** in the place of the keys, in a bar of the same height, so no control moves and the terminal keeps its size.\
+  The key bar needs 384 pixels for its eight keys, and three more buttons in the top bar would leave no room for the title at a width of 320 pixels.\
+  Each control has a target of 48 by 48 pixels or more, and a press keeps the focus in the terminal, as a key of the toolbar does, so the soft keyboard stays open.
+- The device keeps one font size for all its terminals, as the steps of one pixel from the default size of the token `--vv-terminal-font-size`.\
+  The storage of the WebView keeps it, as it keeps the dismissed update notice.\
+  A terminal that opens later or after a restart takes this size, and **Reset zoom** goes back to the default size and removes the saved steps.\
+  A new font size fits the grid again and sends `session.resize` once, as a rotation does, so it also changes the size of the shared session on the PC.\
+  The zoom also works while the PC cannot be reached: the size request fails, and the next attachment sends the new grid, because the restored screen no longer fits.\
+  `apps/desktop/tests/android-terminal-zoom.test.ts` checks the steps of a pinch and their range, and `apps/desktop/e2e/android.spec.ts` checks the controls, their targets, the places of the bars, the one size request, and the saved size.
 - Back detaches the view.\
   Only a confirmed **End terminal** request from this view stops a shell.\
   Closing the app or switching workspaces MUST NOT end a session.

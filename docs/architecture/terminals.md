@@ -397,7 +397,8 @@ It has no rule for one program, such as Claude Code or Codex.
    A key that the user holds zooms again at each repeat.\
    The terminal then fits its columns and rows to the new cells and sends the new size to its session, by the same path as a change of the font in the settings.
 6. The zoom belongs to the terminal of one tab, and the app does not keep it, as the standard terminals do not.\
-   While the terminal of the active tab has a zoom, the end of the status bar shows its font size, such as `15px`, and a press on it resets the zoom.
+   While the terminal of the active tab has a zoom, the end of the status bar shows its font size, such as `15px`, and a press on it resets the zoom.\
+   On Android, a pinch or **Text size** zooms all the terminals of the device by the same steps, and the device keeps the font size ([Terminals and recovery](android.md#terminals-and-recovery)).
 7. On Windows, Ctrl with the wheel zooms the terminal under the pointer, as Windows Terminal does: `ControlInteractivity::_mouseZoomHandler` takes one step for each wheel event, by its sign.\
    A program that reads the mouse gets the wheel with Ctrl, and Ctrl+Shift with the wheel makes no zoom, as in `ControlInteractivity::MouseWheel`; Alt and the Windows key also make no zoom.\
    A touchpad pinch makes no zoom.\

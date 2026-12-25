@@ -14,7 +14,8 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import type { TerminalSession, TerminalSink } from '@/shared/api'
-import { readColorToken, readPixelToken, readToken } from '@/shared/lib'
+import { readColorToken, readToken } from '@/shared/lib'
+import { defaultTerminalFontSize } from '@/shared/terminal-font'
 import { webUrl } from '../lib/paths/web-address'
 import { Button } from './button'
 import { bridgeHangulComposition } from './hangul-composition'
@@ -299,8 +300,7 @@ export function TerminalSurface({
         fontFamily: next.fontFamily
           ? next.fontFamily + ', ' + mono
           : readToken('--vv-terminal-font-family', mono),
-        fontSize:
-          next.fontSize ?? readPixelToken('--vv-terminal-font-size', 13),
+        fontSize: next.fontSize ?? defaultTerminalFontSize(),
         lineHeight:
           next.lineHeight ??
           Number(readToken('--vv-terminal-line-height', '1.2')),

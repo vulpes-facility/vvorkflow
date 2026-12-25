@@ -90,6 +90,7 @@
       "sources": [
         "src/shared/ui/hangul-composition.ts",
         "src/shared/ui/terminal-*",
+        "src/shared/terminal-font/**",
         "src/shared/api/session-list.ts",
         "src/shared/api/sessions.ts",
         "src/shared/api/stream.ts",

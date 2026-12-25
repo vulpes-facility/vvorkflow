@@ -40,6 +40,7 @@ const screens = [
   'screens-android--editor',
   'screens-android--read-only',
   'screens-android--terminal',
+  'screens-android--terminal-text-size',
   'screens-android--pair-landscape',
   'screens-android--computers-landscape',
   'screens-android--computers-forget-landscape',
@@ -56,6 +57,7 @@ const screens = [
   'screens-android--editor-landscape',
   'screens-android--read-only-landscape',
   'screens-android--terminal-landscape',
+  'screens-android--terminal-text-size-landscape',
   'screens-workbench--app-start',
   'screens-workbench--zoomed-200',
   'screens-workbench--reflow-320',
@@ -262,6 +264,7 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-android--editor': { width: 320, height: 640 },
   'screens-android--read-only': { width: 320, height: 640 },
   'screens-android--terminal': { width: 390, height: 844 },
+  'screens-android--terminal-text-size': { width: 320, height: 640 },
   // The same screens on a phone on its side.
   'screens-android--pair-landscape': { width: 640, height: 320 },
   'screens-android--computers-landscape': { width: 844, height: 390 },
@@ -278,6 +281,7 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-android--editor-landscape': { width: 640, height: 320 },
   'screens-android--read-only-landscape': { width: 640, height: 320 },
   'screens-android--terminal-landscape': { width: 844, height: 390 },
+  'screens-android--terminal-text-size-landscape': { width: 640, height: 320 },
   'screens-workbench--zoomed-200': { width: 720, height: 450 },
   'screens-workbench--reflow-320': { width: 320, height: 256 },
   'screens-workbench--root-error-reflow-320': { width: 320, height: 256 },
@@ -387,6 +391,7 @@ for (const id of screens) {
         editor: 'job-queue.ts',
         'read-only': 'job-queue.ts',
         terminal: 'Ctrl+C',
+        'terminal-text-size': '13px',
       }
       const screen = id.split('--')[1].replace(/-landscape$/, '')
       await page
@@ -402,7 +407,7 @@ for (const id of screens) {
           page.getByRole('textbox', { name: 'job-queue.ts' }),
         ).toHaveAttribute('aria-readonly', String(screen === 'read-only'))
       }
-      if (screen === 'terminal')
+      if (screen === 'terminal' || screen === 'terminal-text-size')
         await page.locator('.xterm-screen').first().waitFor()
       if (screen === 'computers-licenses') {
         await page.getByRole('region', { name: 'License texts' }).waitFor()
