@@ -137,7 +137,8 @@ test('Cancel and Escape release the sources without a copy', async ({
   const dialog = page.getByRole('dialog', { name: 'Copy 1 item into apps?' })
   await drag(page, row, ['/first.txt'])
   await dialog.getByRole('button', { name: 'Cancel' }).click()
-  await expect(dialog).toBeHidden()
+  // The title clears before the overlay stops taking drops on the row.
+  await expect(page.locator('[data-slot="dialog-overlay"]')).toHaveCount(0)
   await drag(page, row, ['/second.txt'])
   await expect(dialog).toBeVisible()
   await page.keyboard.press('Escape')
