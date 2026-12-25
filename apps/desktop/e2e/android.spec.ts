@@ -787,7 +787,10 @@ test.describe('a terminal on a touch screen', () => {
       rows.evaluate((rows) => parseFloat(getComputedStyle(rows).fontSize))
     const inputs = () => page.evaluate(() => window.phoneLink!.inputs.join(''))
     const cdp = await page.context().newCDPSession(page)
-    const touch = (type: string, points: { x: number; y: number }[]) =>
+    const touch = (
+      type: 'touchStart' | 'touchMove' | 'touchEnd',
+      points: { x: number; y: number }[],
+    ) =>
       cdp.send('Input.dispatchTouchEvent', {
         type,
         touchPoints: points.map((point, id) => ({ ...point, id })),
