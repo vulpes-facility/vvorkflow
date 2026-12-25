@@ -26,6 +26,8 @@ mod host;
 #[cfg(feature = "host")]
 mod ide;
 #[cfg(feature = "host")]
+pub use ide::spawn::run_agent;
+#[cfg(feature = "host")]
 mod local_engines;
 #[cfg(feature = "host")]
 mod loose;

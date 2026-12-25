@@ -2,8 +2,8 @@
 //! "IDE actions of agents"): only on the local mail endpoint, and only in
 //! the workspace of the caller and its open worktrees. An agent lists the
 //! terminals and the agents, opens a file or a diff in a background tab, and
-//! launches a terminal as the launch policy allows. Instructions to a
-//! launched agent go only by Pager: no command types into a terminal, closes
+//! launches a terminal as the launch policy allows. After the initial
+//! argument, instructions go by Pager. No command types into a terminal, closes
 //! one, or changes a setting.
 use std::path::Path;
 use std::sync::Arc;
@@ -41,6 +41,7 @@ pub(crate) enum IdeCommand {
         shell: Option<String>,
         model: Option<String>,
         effort: Option<String>,
+        prompt: Option<String>,
     },
 }
 
@@ -78,11 +79,13 @@ pub(crate) async fn run(
             shell,
             model,
             effort,
+            prompt,
         } => {
             let request = LaunchRequest {
                 profile,
                 model,
                 effort,
+                prompt,
             };
             launch(shared, &caller, request, worktree, shell).await
         }
@@ -120,6 +123,7 @@ async fn terminals(shared: &Shared, caller: &IdeCaller) -> Result<Value, String>
                 "profile": launched.map(|l| l.profile.clone()),
                 "model": launched.and_then(|l| l.model.clone()),
                 "effort": launched.and_then(|l| l.effort.clone()),
+                "promptBytes": launched.and_then(|l| l.prompt_bytes),
                 "depth": launched.map_or(0, |l| l.depth),
                 "self": info.id == own,
             })
@@ -375,11 +379,26 @@ pub(crate) fn owner_command(settings: Option<&Path>, agent: &str) -> (String, sp
     };
     match set {
         Some(command) if !command.program.trim().is_empty() => {
-            (command.program.trim().to_owned(), command.args)
+            (program_file(command.program.trim()), command.args)
         }
         Some(command) => (found(), command.args),
         None => (found(), spawn::Args::default()),
     }
+}
+
+/// The program of the settings as a file that the standard library starts.
+/// On Windows, a name such as `codex`, or a path without an extension, gets
+/// its `.exe`, `.cmd` or `.bat` file, as a shell finds it, because the
+/// standard library adds only `.exe` and would not start the `.cmd` file of
+/// npm.
+fn program_file(program: &str) -> String {
+    #[cfg(windows)]
+    if let Some(file) = vvorkflow_engine::program_file(program)
+        .and_then(|file| file.into_os_string().into_string().ok())
+    {
+        return file;
+    }
+    program.to_owned()
 }
 
 /// The shell profile `name`, or the default one.
@@ -459,10 +478,21 @@ async fn launch(
         None => shell_profile,
         Some(agent) => {
             let (program, owner) = owner_command(shared.settings.as_deref(), &request.profile);
-            let extra = spawn::model_args(agent, &owner, model.as_deref(), effort.as_deref())?;
-            let kind = spawn::shell_of(&shell_profile.program);
-            let line = spawn::command_line(&program, &owner, &extra, kind)?;
-            let (terminal, variables) = spawn::launch_profile(&shell_profile, line);
+            let prompt = request.prompt.as_ref().ok_or("Missing --prompt.")?;
+            let target = spawn::program(
+                agent,
+                program,
+                owner,
+                model.as_deref(),
+                effort.as_deref(),
+                prompt.clone(),
+            )?;
+            let helper = shared
+                .engine
+                .sessions()
+                .workspace_cli()
+                .map_err(|error| error.to_string())?;
+            let (terminal, variables) = spawn::launch_profile(&shell_profile, &helper, target)?;
             env.extend(
                 variables
                     .into_iter()
@@ -490,6 +520,7 @@ async fn launch(
         profile: request.profile.clone(),
         model: model.clone(),
         effort: effort.clone(),
+        prompt_bytes: request.prompt.as_ref().map(String::len),
         launched_ms: crate::mailbox::now_ms(),
     };
     let sessions = Arc::clone(shared.engine.sessions());
@@ -521,6 +552,7 @@ async fn launch(
             folder: info.folder.for_external().display().to_string(),
             model: model.clone(),
             effort: effort.clone(),
+            prompt: request.prompt,
             child: None,
         },
     );
@@ -633,6 +665,29 @@ mod tests {
         assert!(program.contains("codex"));
         assert_eq!(args, spawn::Args::Line("--c".into()));
         assert_eq!(owner_command(None, "agy").1, spawn::Args::default());
+    }
+
+    /// A path without an extension starts its `.cmd` file on Windows, as in
+    /// a shell; a path with an extension stays as it is.
+    #[cfg(windows)]
+    #[test]
+    fn a_program_without_an_extension_gets_its_batch_file_on_windows() {
+        let root = tempfile::tempdir().unwrap();
+        let tool = root.path().join("tool.cmd");
+        std::fs::write(&tool, "@exit /b 0\r\n").unwrap();
+        let file = root.path().join("settings.json");
+        let settings = |program: &Path| {
+            let program = program.to_str().unwrap();
+            let json = serde_json::json!({"agentCommands": {"local:codex": {"program": program}}});
+            std::fs::write(&file, json.to_string()).unwrap();
+            owner_command(Some(&file), "codex").0
+        };
+        assert_eq!(settings(&root.path().join("tool")), tool.to_str().unwrap());
+        assert_eq!(settings(&tool), tool.to_str().unwrap());
+        let other = root.path().join("tool.exe");
+        assert_eq!(settings(&other), other.to_str().unwrap());
+        let missing = root.path().join("missing");
+        assert_eq!(settings(&missing), missing.to_str().unwrap());
     }
 
     #[test]

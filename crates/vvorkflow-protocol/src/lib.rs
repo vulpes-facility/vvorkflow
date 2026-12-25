@@ -10,6 +10,9 @@ use serde::{Deserialize, Serialize};
 
 pub mod windows_names;
 
+/// The permission presets that the desktop and the pairing CLI share.
+pub const PAIRING_PRESETS: &str = include_str!("../pairing-presets.json");
+
 /// The version of this protocol. It changes at each change that an older
 /// client or engine cannot read, also a new method.
 pub const PROTOCOL_VERSION: u32 = 20;
@@ -868,6 +871,9 @@ pub struct MailLaunch {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+    /// The first prompt, absent for a shell or a record from an earlier engine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
     /// The public mail ID of the agent in the new terminal, once it
     /// registered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1026,6 +1032,9 @@ pub struct SessionLaunch {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+    /// The size of the first prompt in UTF-8 bytes. Only the ledger keeps the text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_bytes: Option<usize>,
     /// 1: a launched session never launches another one.
     pub depth: u8,
     /// UTC milliseconds.
@@ -2389,6 +2398,7 @@ mod tests {
                 profile: "codex".into(),
                 model: Some("gpt-5".into()),
                 effort: None,
+                prompt_bytes: Some(3),
                 depth: 1,
                 launched_ms: 7,
             }),
@@ -2397,7 +2407,7 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&launched).unwrap()["launched"],
             json!({"id": "l", "parentId": "p", "parentAgent": "a1", "parentProgram": "claude",
-                "profile": "codex", "model": "gpt-5", "depth": 1, "launchedMs": 7})
+                "profile": "codex", "model": "gpt-5", "promptBytes": 3, "depth": 1, "launchedMs": 7})
         );
         let run = MailRun {
             workspace: None,
@@ -2422,12 +2432,20 @@ mod tests {
             folder: "/r".into(),
             model: None,
             effort: Some("high".into()),
+            prompt: None,
             child: None,
         };
         assert_eq!(
-            serde_json::to_value(launch).unwrap(),
+            serde_json::to_value(&launch).unwrap(),
             json!({"profile": "claude", "session": "s", "folder": "/r", "effort": "high"})
         );
+        let old = serde_json::to_value(&launch).unwrap();
+        assert_eq!(serde_json::from_value::<MailLaunch>(old).unwrap(), launch);
+        let record = MailLaunch {
+            prompt: Some("한".into()),
+            ..launch
+        };
+        assert_eq!(serde_json::to_value(record).unwrap()["prompt"], "한");
     }
 
     /// The committed schema MUST match the types; the TypeScript client is

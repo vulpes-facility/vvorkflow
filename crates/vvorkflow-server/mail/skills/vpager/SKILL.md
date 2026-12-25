@@ -106,14 +106,19 @@ Wait for automatic completion. Restart the wait once after draining each batch. 
 
 | Command | Result |
 | --- | --- |
-| `vv ide terminals` | Terminals of this workspace, with `launchedBy`, `profile`, `model`, `effort` and `depth` |
+| `vv ide terminals` | Terminals of this workspace, with `launchedBy`, `profile`, `model`, `effort`, `promptBytes` and `depth` |
 | `vv ide agents` | Agents of this workspace, and in `launch` the profiles, models, efforts and defaults that you may launch |
 | `vv ide open <path> [--line N] [--col N] [--diff]` | Open a file, or its diff in Git, in a background tab |
-| `vv ide launch <claude\|codex\|agy\|shell> [--worktree <path>] [--profile <shell>] [--model <id>] [--effort <level>]` | Launch a terminal that the owner allows |
+| `vv ide launch <claude\|codex\|agy> --prompt <text> [--worktree <path>] [--profile <shell>] [--model <id>] [--effort <level>]` | Start an agent with its first prompt |
+| `vv ide launch shell [--worktree <path>] [--profile <shell>]` | Start a shell without a prompt |
 
 `open` takes an absolute or relative path, a file URL, or `path:line[:col]`, and returns `opened` and a `reason` when it did not open.\
 Launch only when the user or the task asks for another agent, and only with a profile, a model and an effort from `vv ide agents`.\
-A launched agent registers itself. Find its ID with `vv agent list`, then give it instructions only by DM or a room: `vv ide` never types into a terminal, closes one or changes a setting.\
+An agent launch MUST have a first prompt of 1 to 4096 UTF-8 bytes. Use `--prompt -` to read it from stdin.\
+Only tab and line feed are allowed control characters. Use a single line for a Windows batch file.\
+The owner can read the first prompt in the launch record in Pager.\
+A launched agent registers itself. Find its ID with `vv agent list` and send later instructions by DM or in a room.\
+`vv ide` never types into a terminal, closes one or changes a setting.\
 A launched terminal cannot launch another one.
 
 ## Registration and recovery
