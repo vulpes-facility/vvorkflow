@@ -424,6 +424,36 @@ describe('the menu of a file link', () => {
     ])
   })
 
+  it.each([
+    [false, 'Right-click'],
+    [true, 'Shift+right-click'],
+  ] as const)(
+    'reads mouse tracking (%s) when a home link reports how to open its menu',
+    async (tracking, gesture) => {
+      let current = !tracking
+      const refuse = vi.fn()
+      const actions = terminalFileLinks({
+        ...local,
+        worktrees: ['/repo'],
+        listDirectory: () => Promise.resolve([]),
+        locate: () =>
+          Promise.resolve({ kind: 'loose', name: 'notes.md', token: 'n1' }),
+        openFile: vi.fn(),
+        showFolder: vi.fn(),
+        refuse,
+        tracksMouse: () => current,
+      })
+      actions.open({ path: '~/notes.md' }, '/repo')
+      // The program can change mode while the engine looks up the file.
+      current = tracking
+      await vi.waitFor(() =>
+        expect(refuse).toHaveBeenCalledWith(
+          `~/notes.md is not in an open folder of the workspace. ${gesture} the link to open it in another app.`,
+        ),
+      )
+    },
+  )
+
   it('opens a file outside the worktrees by its token, and an absolute path finds it', async () => {
     const locate = vi.fn((path: string) =>
       Promise.resolve<Location>(
