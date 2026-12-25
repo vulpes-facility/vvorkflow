@@ -310,7 +310,18 @@ async fn a_loose_file_is_its_name_and_its_revision() {
 async fn a_program_never_gets_a_copy() {
     let setup = setup(Limits::DEFAULT);
     // By its original name.
-    for name in ["report.pdf.exe", "Setup.MSI", "run.sh", "tool.AppImage"] {
+    for name in [
+        "report.pdf.exe",
+        "Setup.MSI",
+        "run.sh",
+        "tool.AppImage",
+        "installer.dmg",
+        "address.webloc",
+        "profile.mobileconfig",
+        "disk.vhdx",
+        "help.chm",
+        "query.searchconnector-ms",
+    ] {
         let remote = Remote::new(name, b"plain");
         let error = setup
             .copies
@@ -327,6 +338,7 @@ async fn a_program_never_gets_a_copy() {
         b"\x7FELF\x02",
         b"#!/bin/sh\n",
         b"\xCF\xFA\xED\xFE\x07",
+        b"\x4C\x00\x00\x00\x01\x14\x02\x00\x00\x00\x00\x00",
     ] {
         let remote = Remote::new("photo.jpg", head);
         let error = setup

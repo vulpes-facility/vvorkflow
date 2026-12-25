@@ -253,7 +253,10 @@ test(
         )
       } catch (thrown) {
         const seen = await session.run<string>(
-          'return JSON.stringify(window.vvDragLog ?? [])',
+          `return JSON.stringify({
+            events: window.vvDragLog ?? [],
+            status: document.querySelector('footer[aria-label="Status"]')?.textContent
+          })`,
         )
         throw new Error(
           `${String(thrown)}\nThe row: ${JSON.stringify(row)} in CSS pixels, scale ${scale}\nThe drag: ${sent.stdout.trim()}\nThe page: ${seen}`,
@@ -269,6 +272,19 @@ test(
         'the copy is in inbox',
       )
       assert.equal(readFileSync(copy, 'utf8'), 'from another program\n')
+      // The copy question has ended. Its paths cannot start a second copy.
+      await until(
+        async () => !(await session.find('[role="dialog"]')),
+        'the copy question closes',
+      )
+      const again = await session.runAsync<string>(
+        `const done = arguments[arguments.length - 1]
+         const sources = window.vvDragLog.find(event => event.type === 'drop').paths
+         window.__TAURI_INTERNALS__.invoke('import_dropped_entries', {
+           sources, destination: null
+         }).then(() => done('allowed'), error => done(error.code))`,
+      )
+      assert.equal(again, 'permissionDenied')
     } finally {
       await session.close()
     }

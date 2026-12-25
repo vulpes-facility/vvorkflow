@@ -20,9 +20,8 @@ pub(crate) enum Class {
 /// The reason that the menus give for a program of another computer.
 pub(crate) const PROGRAMS: &str = "Programs from another computer do not open here";
 
-/// The last extensions of programs, scripts, shortcuts, installers and
-/// packages of Windows, macOS and Linux, in lower case.
-const EXECUTABLE: &[&str] = &[
+// Group extensions by system. Every client checks all the groups.
+const WINDOWS: &[&str] = &[
     "exe",
     "com",
     "scr",
@@ -58,7 +57,22 @@ const EXECUTABLE: &[&str] = &[
     "inf",
     "gadget",
     "xbap",
-    "jar",
+    "iso",
+    "img",
+    "vhd",
+    "vhdx",
+    "chm",
+    "diagcab",
+    "msc",
+    "msu",
+    "settingcontent-ms",
+    "library-ms",
+    "search-ms",
+    "searchconnector-ms",
+    "website",
+];
+
+const MACOS: &[&str] = &[
     "app",
     "command",
     "tool",
@@ -71,6 +85,16 @@ const EXECUTABLE: &[&str] = &[
     "applescript",
     "prefpane",
     "kext",
+    "dmg",
+    "inetloc",
+    "webloc",
+    "osa",
+    "scptd",
+    "mobileconfig",
+    "xip",
+];
+
+const UNIX: &[&str] = &[
     "sh",
     "bash",
     "zsh",
@@ -86,17 +110,11 @@ const EXECUTABLE: &[&str] = &[
     "snap",
     "flatpak",
     "flatpakref",
-    "apk",
-    "apks",
-    "aab",
-    "xapk",
-    "py",
-    "pyw",
-    "pl",
-    "rb",
-    "lua",
-    "php",
 ];
+
+const ANDROID: &[&str] = &["apk", "apks", "aab", "xapk"];
+const PORTABLE: &[&str] = &["jar", "jnlp", "py", "pyw", "pl", "rb", "lua", "php"];
+const EXECUTABLE: &[&[&str]] = &[WINDOWS, MACOS, UNIX, ANDROID, PORTABLE];
 
 /// The last extensions of office documents that can hold macros.
 const MACRO_OFFICE: &[&str] = &[
@@ -115,15 +133,22 @@ pub(crate) fn extension(name: &str) -> Option<&str> {
 /// The class of a name alone, as Windows reads it, with no trailing dots and
 /// spaces: `evil.exe.` runs as `evil.exe`.
 fn classify_name(name: &str) -> Class {
-    match extension(name.trim_end_matches(['.', ' '])).map(str::to_ascii_lowercase) {
-        Some(extension) if EXECUTABLE.contains(&extension.as_str()) => Class::Executable,
-        Some(extension) if MACRO_OFFICE.contains(&extension.as_str()) => Class::MacroOffice,
-        _ => Class::Other,
+    let Some(suffix) = extension(name.trim_end_matches(['.', ' '])) else {
+        return Class::Other;
+    };
+    let lower = suffix.to_ascii_lowercase();
+    let suffix = lower.as_str();
+    if EXECUTABLE.iter().any(|list| list.contains(&suffix)) {
+        Class::Executable
+    } else if MACRO_OFFICE.contains(&suffix) {
+        Class::MacroOffice
+    } else {
+        Class::Other
     }
 }
 
-/// Whether the first bytes of a file start a program: a Windows program
-/// (`MZ`), an ELF file, a Mach-O file, a universal Mach-O file with a
+/// Whether the first bytes of a file start a Windows program or shortcut,
+/// an ELF file, a Mach-O file, a universal Mach-O file with a
 /// plausible count of architectures, or a script (`#!`).
 fn program_bytes(head: &[u8]) -> bool {
     const MACH_O: [[u8; 4]; 4] = [
@@ -132,7 +157,13 @@ fn program_bytes(head: &[u8]) -> bool {
         [0xCE, 0xFA, 0xED, 0xFE],
         [0xCF, 0xFA, 0xED, 0xFE],
     ];
-    if head.starts_with(b"MZ") || head.starts_with(b"\x7FELF") || head.starts_with(b"#!") {
+    // The header size and the first four bytes of the Shell Link class ID.
+    const SHELL_LINK: &[u8] = b"\x4C\x00\x00\x00\x01\x14\x02\x00";
+    if head.starts_with(b"MZ")
+        || head.starts_with(SHELL_LINK)
+        || head.starts_with(b"\x7FELF")
+        || head.starts_with(b"#!")
+    {
         return true;
     }
     if head.len() >= 4 && MACH_O.contains(&[head[0], head[1], head[2], head[3]]) {
@@ -193,6 +224,64 @@ mod tests {
         ] {
             assert_eq!(classify(name, b"", Some(false), false), class, "{name}");
         }
+    }
+
+    #[test]
+    fn disk_images_shortcuts_and_system_files_are_programs_on_every_platform() {
+        for extension in [
+            "dmg",
+            "inetloc",
+            "webloc",
+            "osa",
+            "scptd",
+            "mobileconfig",
+            "xip",
+            "iso",
+            "img",
+            "vhd",
+            "vhdx",
+            "chm",
+            "diagcab",
+            "msc",
+            "msu",
+            "settingcontent-ms",
+            "library-ms",
+            "search-ms",
+            "searchconnector-ms",
+            "website",
+            "jnlp",
+        ] {
+            let name = format!("report.pdf.{} .", extension.to_ascii_uppercase());
+            assert_eq!(
+                classify(&name, b"", None, false),
+                Class::Executable,
+                "{name}"
+            );
+            let text = format!("report.{extension}.txt");
+            assert_eq!(
+                classify(&text, b"plain", None, false),
+                Class::Other,
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_windows_shortcut_needs_the_whole_signature_at_the_start() {
+        let header = b"\x4C\x00\x00\x00\x01\x14\x02\x00";
+        assert_eq!(
+            classify("notes.txt", header, None, false),
+            Class::Executable
+        );
+        for end in 0..header.len() {
+            assert_eq!(
+                classify("notes.txt", &header[..end], None, false),
+                Class::Other
+            );
+        }
+        let mut other = *header;
+        other[7] = 1;
+        assert_eq!(classify("notes.txt", &other, None, false), Class::Other);
     }
 
     #[test]
