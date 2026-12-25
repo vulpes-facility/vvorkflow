@@ -88,16 +88,19 @@ On Linux with no tray host, it checks that the app exits after its last window a
 
 1. **Workspaces** in the activity bar, after **Explorer**, and **Show Workspaces** in the command palette open the view.\
    The view shows one section per engine, with the local engine first.\
-   The local engine always has a section, so the sections do not move when a window leaves it.\
-   When no window uses the local engine, the app core reads its lock, and asks it only when it runs, through one connection that never starts an engine and ends with the read, so the engine keeps its idle stop.\
+   In the view, the local engine always has a section, so the sections do not move when a window leaves it.\
+   When no window uses the local engine, the view asks the app core about it when the view opens, at **Retry**, and after **Start**, and at no other time.\
+   The app core then reads the lock of the engine, and asks it only when it runs, through one connection that never starts an engine and ends with the read, so the engine keeps its idle stop.\
+   Until the answer, the section shows **Checking…**.\
    A local engine that does not run, also one that stops while it answers, shows **Not running** and **Start** (rule 9).\
+   The view reads what the other devices see of the workspaces of the local engine only while that engine answers, and that read never starts the engine.\
    When the view opens or becomes visible, the app core asks the engines of open windows and, when remote connections are on, each saved remote engine at the same time.\
    The app reuses the connection of an open window and makes one temporary connection for each other remote engine.\
    The remote engine checks the **Read files** permission of this device before it lists its recent workspaces.\
    If it refuses access, its section shows the reason.\
    The app MUST NOT poll the engines or connect to additional engines while the view is hidden.\
    An engine that does not answer in 3 seconds shows its error in its section, and the other sections stay.\
-   A section with an error has no count and no actions in its header, and shows **Retry**, or **Engine settings** when the fix is in Settings > Engine: a credential that the app cannot read, or an access that the engine turned off.
+   A section with an error has no count and no actions in its header, and shows **Retry**, or **Engine settings** when the fix is in Settings > Engine: a credential that the app cannot read, also for the engine of a window, or an access that the engine turned off.
 2. A row shows the name and the path of a workspace.\
    Under them, the row tells in words the running terminals of the workspace, the unsaved edits of its last backup, and the window that shows it: this window or another window of the app.\
    A workspace that another window shows or continues ([Terminals of a workspace](workspaces.md#terminals-of-a-workspace)) is in another window.\
@@ -129,6 +132,8 @@ On Linux with no tray host, it checks that the app exits after its last window a
 7. The view, the list, **Open Recent**, and the **Recent** section of the Welcome tab read one list of the app core.\
    The window reads it again when the view or the list opens, when a window of the app shows another workspace or closes, when the window opens a workspace, after **Remove from recent**, and when a terminal on the engine of the window starts or ends.\
    When the window gets the focus, it reads the list again only if the Workspaces view is closed, so a change of focus cannot start temporary connections.\
+   With the view closed, the list has only the engines of the windows, so the Welcome tab, the menus, the focus, and the terminals make no connection of their own.\
+   After **Remove from recent** on a local engine that no window uses, the view takes the row out of the answer of that engine and does not ask it again.\
    The list does not change by itself while the window has no focus: a terminal that starts on another engine shows at the next read.\
    On Windows and Linux, the window also reads the list when the File menu opens.\
    On macOS, the window with the focus updates the system menu when the list changes.\
@@ -140,7 +145,7 @@ On Linux with no tray host, it checks that the app exits after its last window a
    The workspace of this window is disabled. Each other entry has the same action as in **Switch workspace…**.\
    An empty list shows **No recent workspaces** disabled. A separator and **More…** always end the submenu.\
    The window maps the command IDs `open-recent:0` to `open-recent:9` to the current entries. The native menu returns only the ID.\
-   A local engine that does not run has no entries, so **Open Recent** leaves it out and does not start it.
+   A local engine that no window uses has entries only while the view shows them (rule 1), so **Open Recent** never asks it and never starts it.
 9. **Start** starts the local engine, and this window stays on its engine.\
    Then the section shows the workspaces of the engine, or **No recent workspaces**.\
    When **Start** had the focus, the focus goes to the first row of the section, or to its header when it has no rows.\
@@ -151,7 +156,8 @@ On Linux with no tray host, it checks that the app exits after its last window a
     A refusal of the engine, such as a name that the root has already, stays in the dialog with the name.\
     **Open folder** of the local engine picks a folder of this computer.\
     **Open folder** of a remote engine lists the folders of the projects root of that engine in the palette, in 3 seconds, and never opens a dialog of this computer; a root with no folders offers **New workspace on** that engine.\
-    The folder then shows, as a click on a row does: the window that shows it gets the focus, or this window writes its backup and moves to that engine.\
+    The folder then shows, as a click on a row does: the window that shows it gets the focus with no question and no backup, or this window writes its backup and moves to that engine.\
+    **Open folder** of the Welcome tab follows the availability of **Open folder…**.\
     **Open folder…** (`mod+O`) of a window on a remote engine opens the same list for that engine, and such a window has no **Open workspace…**, because a workspace file is a file of this computer.\
     The buttons are 24 by 24 pixels, and keep their names when the drawer of a window 320 pixels wide truncates the name of the engine.
 

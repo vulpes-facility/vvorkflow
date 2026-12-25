@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import {
   choiceId,
   forgetBlocked,
+  readsSharing,
+  withLocal,
   workspaceChoices,
   workspaceFacts,
   type WorkspaceEntry,
@@ -74,5 +76,45 @@ describe('workspace list', () => {
     // The same key on two engines makes two choices.
     expect(new Set(both.map(({ id }) => id)).size).toBe(2)
     expect(both[1].id).toBe(choiceId(remote, remote.entries[0]))
+  })
+})
+
+// Only the shown Workspaces view asks the local engine that no window uses,
+// and reads what the other devices see only while that engine answers
+// (docs/architecture/workbench.md, "Workspaces view", rule 1).
+describe('the local engine in the list', () => {
+  const build: WorkspaceGroup = {
+    engine: 'build',
+    current: true,
+    entries: [entry('/srv/ci/runner')],
+  }
+  const running: WorkspaceGroup = {
+    engine: null,
+    current: false,
+    entries: [entry('/work/app')],
+  }
+
+  it('comes first only from the probe of the shown view, or from a window', () => {
+    // A closed view, the Welcome tab and the menus have no probe.
+    expect(withLocal([build], undefined)).toEqual([build])
+    expect(withLocal([build], 'checking')).toEqual([
+      { engine: null, current: false, checking: true, entries: [] },
+      build,
+    ])
+    expect(withLocal([build], running)).toEqual([running, build])
+    const window = { ...running, current: true }
+    expect(withLocal([window, build], running)).toEqual([window, build])
+  })
+
+  it('reads what the other devices see only in the shown view of an engine that answers', () => {
+    expect(readsSharing(true, [running, build])).toBe(true)
+    expect(readsSharing(false, [running, build])).toBe(false)
+    expect(readsSharing(true, [build])).toBe(false)
+    for (const local of [
+      { ...running, stopped: true, entries: [] },
+      { ...running, checking: true, entries: [] },
+      { ...running, error: 'The engine does not answer.', entries: [] },
+    ])
+      expect(readsSharing(true, [local, build])).toBe(false)
   })
 })

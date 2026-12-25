@@ -378,8 +378,21 @@ test('New workspace and Open folder act on the engine of their section, and Open
   await expect(picker).toBeFocused()
   await page.getByRole('option', { name: /^deploy/ }).click()
   await expect
+    .poll(async () => (await actions()).slice(-2))
+    .toEqual([
+      ['focus', 'build', '/srv/ci/deploy'],
+      ['folder', 'build', '/srv/ci/deploy'],
+    ])
+  // A folder that another window shows gives it the focus, and this window
+  // stays, with no backup.
+  await page.keyboard.press('Meta+O')
+  await page.getByRole('option', { name: /^runner/ }).click()
+  await expect
     .poll(async () => (await actions()).at(-1))
-    .toEqual(['folder', 'build', '/srv/ci/deploy'])
+    .toEqual(['focus', 'build', '/srv/ci/runner'])
+  expect(
+    (await actions()).filter(([, , key]) => key === '/srv/ci/runner'),
+  ).toEqual([['focus', 'build', '/srv/ci/runner']])
   await page.keyboard.press('Meta+Shift+P')
   await page.keyboard.insertText('Open workspace')
   await expect(
@@ -410,7 +423,10 @@ test('Open folder of the local engine picks a folder of this computer', async ({
     .click()
   await expect
     .poll(() => page.evaluate(() => window.workspaceActions))
-    .toEqual([['folder', null, '~/code/picked']])
+    .toEqual([
+      ['focus', null, '~/code/picked'],
+      ['folder', null, '~/code/picked'],
+    ])
 })
 
 // A new read of the list can move the rows, as when another window opens a

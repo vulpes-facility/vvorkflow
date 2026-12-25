@@ -98,6 +98,20 @@ export const localSharing: LocalSharing = {
     sharingState.parse(await invoke('local_sharing', { action })),
 }
 
+/**
+ * Reads what the local engine shares, only while it runs: a local engine
+ * that does not run gives an error and does not start, so that a read of the
+ * Workspaces view keeps its idle stop.
+ */
+export async function readRunningSharing(): Promise<SharingState> {
+  return sharingState.parse(
+    await invoke('local_sharing', {
+      action: { action: 'readSharing' },
+      start: false,
+    }),
+  )
+}
+
 export const deviceAccess: DeviceAccess = {
   subscribe: (changed) => onWindowEvent('peers-changed', () => changed()),
   change: async (action) =>

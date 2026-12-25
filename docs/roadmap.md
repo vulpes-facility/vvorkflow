@@ -8,6 +8,7 @@ A feature stays in testing until the checks for its target platforms finish.
 Version 0.19 adds these changes to [version 0.18](https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.18.0).
 
 - Scrolling an [Android terminal](architecture/android.md#terminals-and-recovery) keeps the soft keyboard open or closed, as it was before the scroll.
+- The soft keyboard of an [Android terminal](architecture/android.md#terminals-and-recovery) stays open after a switch from the editor, a rotation or a change in window size.
 - The [Workspaces view](architecture/workbench.md#workspaces-view) always shows the local engine first, with **Start** when it does not run, and each engine that answers has **New workspace** and **Open folder**; **Open folder** of a window on a remote engine lists the folders of that engine, and the folders of the command line always open on the local engine.
 - Settings > Engine has no **Switch**: only a workspace or a folder of another engine moves a window there, and **Retry access** for the engine of the window connects it again ([Connection manager](architecture/peers.md#connection-manager), rule 4).
 

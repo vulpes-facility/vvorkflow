@@ -239,6 +239,10 @@ export function sampleWorkspaceList(remote = false): WorkspaceList {
       Promise.resolve(
         group.engine === 'build' && !window.noEngineFolders ? buildFolders : [],
       ),
+    focusFolder: (group, path) =>
+      record('focus')(group, { key: path }).then(
+        () => path === '/srv/ci/runner',
+      ),
     openFolder: (group, path) => record('folder')(group, { key: path }),
   }
 }

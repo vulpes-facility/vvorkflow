@@ -571,19 +571,39 @@ async fn open_engine_folder(
     engine: Option<String>,
     path: String,
 ) -> Result<bool, EngineError> {
-    let key = match engine {
-        Some(_) => path.clone(),
-        None => {
-            let folder = path.clone();
-            tauri::async_runtime::spawn_blocking(move || {
-                vvorkflow_engine::RealPath::resolve(&folder)
-                    .map_or(folder, |real| real.as_str().to_owned())
-            })
-            .await
-            .map_err(|error| browser_error(error.to_string()))?
-        }
-    };
+    let key = folder_key(engine.as_deref(), &path).await?;
     show_on(&app, &window, &views, &engines, engine, &key, path).await
+}
+
+/// Gives the focus to the other window that owns the folder `path` of the
+/// engine `engine` as its workspace, with no change of this window, so that
+/// no backup or question comes before.
+///
+/// Returns whether a window got the focus.
+#[tauri::command]
+async fn focus_engine_folder(
+    app: AppHandle,
+    window: Window,
+    views: State<'_, Workbenches>,
+    engine: Option<String>,
+    path: String,
+) -> Result<bool, EngineError> {
+    let key = folder_key(engine.as_deref(), &path).await?;
+    focus_owner(&app, &views, engine.as_deref(), &key, Some(window.label()))
+}
+
+/// The key of the workspace of a folder: the path of a remote engine, or the
+/// real path of a folder of this computer for the local engine.
+async fn folder_key(engine: Option<&str>, path: &str) -> Result<String, EngineError> {
+    if engine.is_some() {
+        return Ok(path.to_owned());
+    }
+    let folder = path.to_owned();
+    tauri::async_runtime::spawn_blocking(move || {
+        vvorkflow_engine::RealPath::resolve(&folder).map_or(folder, |real| real.as_str().to_owned())
+    })
+    .await
+    .map_err(|error| browser_error(error.to_string()))
 }
 
 /// Opens the workspace `key` of the engine `engine` in a new window, with
@@ -647,9 +667,9 @@ async fn change_engine(
     }
     let mut next = Workbench::new(Ok(router), id.clone())?;
     next.startup = startup;
-    if window.label() == MAIN_WEBVIEW {
-        engines.select(id.as_deref())?;
-    }
+    // The first window of a later start opens on the engine that a window
+    // moved to last.
+    engines.select(id.as_deref())?;
     // The new view owns no workspace, so the claims of the window end here.
     views.replace(window.label(), next)?;
     workbenches::claims_changed(app);
@@ -980,9 +1000,11 @@ pub fn run() {
             create_engine_workspace,
             list_engine_projects,
             open_engine_folder,
+            focus_engine_folder,
             focus_workspace,
             open_workspace_window,
             workspace_list::list_workspaces,
+            workspace_list::probe_local_workspaces,
             workspace_list::forget_workspace,
             remove_engine,
             read_settings,
