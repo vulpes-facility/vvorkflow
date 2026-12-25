@@ -274,6 +274,37 @@ test(
     // Attach to a PC-created shell. Leaving the view preserves it. An end
     // event from the PC must remove the row without a manual refresh.
     await tap(/\/sample$/)
+    async function checkKeyboard(what: string) {
+      await until(async () => keyboardShown(), what)
+      const input = page.locator('.xterm-helper-textarea')
+      await expect(input).toBeFocused()
+      await expect(input).not.toHaveAttribute('inputmode', 'none')
+    }
+    // Switch from an editor to the terminal while Android retires the
+    // previous keyboard. The inset can briefly vanish during the new show.
+    // Keep navigation out of the interval between the two inputs.
+    const center = await terminalCenter()
+    for (const gap of [665, 700, 710, 720, 805, 825]) {
+      await page.evaluate(`
+        const field = document.createElement('div')
+        field.contentEditable = 'true'
+        field.id = 'temporary-editor'
+        field.textContent = 'Editor'
+        field.style.cssText = 'position:fixed;top:48px;left:8px;z-index:10'
+        document.body.append(field)
+      `)
+      await page.locator('#temporary-editor').click()
+      await until(async () => keyboardShown(), 'soft keyboard in the editor')
+      await page.waitForTimeout(400)
+      await page.evaluate(
+        "document.getElementById('temporary-editor').remove()",
+      )
+      await page.waitForTimeout(gap)
+      adb('shell', 'input', 'tap', String(center.x), String(center.y))
+      // The first visible frame alone does not prove the keyboard stayed open.
+      await page.waitForTimeout(500)
+      await checkKeyboard(`soft keyboard after switching inputs (${gap} ms)`)
+    }
     await command('seq 1 150; echo "$VV_ORIGIN" > terminal-proof', 'desktop\n')
     // Change size and orientation. Swapping the dimensions avoids the
     // rotation screenshot that crashes the graphics driver of the CI image.
@@ -285,24 +316,18 @@ test(
     const display = () =>
       page.evaluate<string>('screen.width + "x" + screen.height')
     const initial = await display()
-    async function checkKeyboard() {
-      await until(async () => keyboardShown(), 'soft keyboard after resize')
-      const input = page.locator('.xterm-helper-textarea')
-      await expect(input).toBeFocused()
-      await expect(input).not.toHaveAttribute('inputmode', 'none')
-    }
     try {
       for (const next of [`${width}x${height + 100}`, `${height}x${width}`]) {
         const before = await display()
         adb('shell', 'wm', 'size', next)
         await expect.poll(display).not.toBe(before)
-        await checkKeyboard()
+        await checkKeyboard('soft keyboard after resize')
       }
     } finally {
       adb('shell', 'wm', 'size', override ?? 'reset')
     }
     await expect.poll(display).toBe(initial)
-    await checkKeyboard()
+    await checkKeyboard('soft keyboard after restoring the size')
     // Back hides the IME while the input still has the focus. A real swipe
     // can reopen it even when the page never calls focus() a second time.
     assert.ok(keyboardShown())
