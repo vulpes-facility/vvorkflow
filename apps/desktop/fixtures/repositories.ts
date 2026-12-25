@@ -357,6 +357,14 @@ export function sampleSource(
   }
   return {
     id: 'sample',
+    // The file hyperlink outside the worktrees in the terminal link story.
+    locateEntry: async (path) => {
+      if (path === '/etc/hosts')
+        return { kind: 'loose', token: 'hosts', name: 'hosts' }
+      if (path === 'C:\\Windows\\win.ini')
+        return { kind: 'loose', token: 'win', name: 'win.ini' }
+      return { kind: 'none' }
+    },
     searchFiles:
       read &&
       (async (paths, query) => ({

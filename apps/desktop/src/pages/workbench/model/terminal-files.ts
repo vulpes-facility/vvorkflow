@@ -109,6 +109,8 @@ export interface TerminalFileHost {
   showFolder: (worktree: string, path: string) => void
   /** Tells why a link opens nothing. */
   refuse: (reason: string) => void
+  /** Whether the program in this terminal currently requests mouse reports. */
+  tracksMouse?: () => boolean
   /**
    * Opens a file or a folder of an engine on this computer in another app.
    * A host with none, such as a story, has no such menu items.
@@ -331,14 +333,17 @@ export function terminalFileLinks(host: TerminalFileHost): FileLinkActions {
     open(target: FileTarget, folder: string) {
       void resolve(host, target, folder).then((found) => {
         if (found.kind === 'none') host.refuse(found.reason)
-        else if (found.kind === 'loose')
+        else if (found.kind === 'loose') {
+          const gesture = host.tracksMouse?.()
+            ? 'Shift+right-click'
+            : 'Right-click'
+          const hint = host.external
+            ? ` ${gesture} the link to open it in another app.`
+            : ''
           host.refuse(
-            `${target.path} is not in an open folder of the workspace.` +
-              (host.external
-                ? ' Right-click the link to open it in another app.'
-                : ''),
+            `${target.path} is not in an open folder of the workspace.${hint}`,
           )
-        else if (found.entry === 'folder')
+        } else if (found.entry === 'folder')
           host.showFolder(found.worktree, found.path)
         else
           host.openFile(found.worktree, found.path, target.line, target.column)

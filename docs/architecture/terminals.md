@@ -223,10 +223,12 @@ It has no rule for one program, such as Claude Code or Codex.
     A path on a share of another computer, such as `\\server\share\notes.md`, is not a link either, because a lookup of a share can make the engine wait.\
     A path in a web link is a part of the web link, such as `src/app.ts` in `https://example.com/?p=src/app.ts`.
 11. A click on a file link of an open worktree opens the file in an editor tab, at its line and column, and a click on a folder shows it in the Explorer, selected and with the focus.\
-    A click on a file outside the open worktrees tells in the status bar that it is not in an open folder of the workspace, and, on an engine of this computer, that its menu opens it in another app (rule 16).\
+    A click on a file outside the open worktrees tells in the status bar that it is not in an open folder of the workspace.\
+    When the menu can open the file in another app (rule 16), the notice MUST say **Shift+right-click** if the program requests mouse reports when the notice appears, or **Right-click** otherwise.\
     A click on a `file:` hyperlink that the workbench cannot open tells the reason in the status bar: a file that is not there, or a relative path without a known folder.
 12. Links do not change the mouse reports that a program asks for.\
-    A right-click on a file link or a `file:` hyperlink shows the items of the link (rule 16) before the items of the terminal menu.\
+    Use **Shift+right-click** when the program requests mouse reports and **Right-click** otherwise.\
+    On a file link or a `file:` hyperlink, the menu shows the items of the link (rule 16) before the items of the terminal menu.\
     A menu that the keyboard opens has no items of a link.
 13. The engine MUST NOT set `FORCE_HYPERLINK` in the environment of a session, as the standard terminals do not.\
     Each child process gets the variable, and the `supports-hyperlinks` package then writes OSC 8 also when its output is not a terminal.\

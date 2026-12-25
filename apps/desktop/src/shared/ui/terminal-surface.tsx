@@ -99,7 +99,7 @@ export interface TerminalSurfaceProps {
    * Checks and opens the files that the program names: a file hyperlink
    * (OSC 8) or a path in its output. Without it, neither is a link.
    */
-  fileLinks?: FileLinkActions
+  fileLinks?: (tracksMouse: () => boolean) => FileLinkActions
   /**
    * Gets the find of the terminal after the terminal opens, and undefined
    * when the terminal closes. Without it, the terminal has no find.
@@ -208,10 +208,13 @@ export function TerminalSurface({
   useEffect(() => {
     openLink.current = onOpenLink
   })
-  const files = useRef(fileLinks)
+  const files = useRef<FileLinkActions | undefined>(undefined)
   useEffect(() => {
-    files.current = fileLinks
-  })
+    files.current = fileLinks?.(() => {
+      const terminal = terminalRef.current
+      return !!terminal && terminal.modes.mouseTrackingMode !== 'none'
+    })
+  }, [fileLinks])
   const findChange = useRef(onFind)
   useEffect(() => {
     findChange.current = onFind

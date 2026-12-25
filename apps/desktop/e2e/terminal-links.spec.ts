@@ -4,6 +4,7 @@ declare global {
   interface Window {
     openedLinks?: string[]
     externalEntries?: string[][]
+    terminalOutput?: (data: string, passive?: boolean) => Promise<void>
   }
 }
 
@@ -185,14 +186,38 @@ for (const [platform, modifier] of [
     await page.waitForTimeout(300)
     await expect(pointer(page)).toHaveCount(0)
 
-    await line(page, 'hosts').click({
-      force: true,
-      position: { x: 12, y: 6 },
-      modifiers: [modifier],
-    })
-    await expect(page.getByRole('contentinfo')).toContainText(
-      `${windows ? 'C:\\Windows\\win.ini' : '/etc/hosts'} is not in an open folder of the workspace.`,
-    )
+    const hosts = line(page, 'hosts')
+    const point = { force: true, position: { x: 12, y: 6 } }
+    const file = windows ? 'C:/Windows/win.ini' : '/etc/hosts'
+    for (const tracking of [false, true]) {
+      if (tracking) {
+        await hover(page, 'pnpm test')
+        await page.evaluate(() =>
+          window.terminalOutput!('\x1b[?1000h\x1b[?1006h'),
+        )
+      }
+      await hover(page, 'hosts')
+      await expect(pointer(page)).toHaveCount(1)
+      await hosts.click({ ...point, modifiers: [modifier] })
+      const gesture = tracking ? 'Shift+right-click' : 'Right-click'
+      await expect(page.getByRole('contentinfo')).toContainText(
+        `${file} is not in an open folder of the workspace. ${gesture} the link to open it in another app.`,
+      )
+      if (tracking) {
+        await hosts.click({ ...point, button: 'right' })
+        await expect(page.getByRole('menu')).toBeHidden()
+      }
+      await hosts.click({
+        ...point,
+        button: 'right',
+        modifiers: tracking ? ['Shift'] : [],
+      })
+      await expect(
+        page.getByRole('menuitem', { name: 'Open in default app' }),
+      ).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(page.getByRole('menu')).toBeHidden()
+    }
   })
 
   test(`on ${platform}, ${modifier}+click on a web address of the output opens it outside the app, also on the last row of a wrapped address, and a click does not`, async ({
