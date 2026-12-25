@@ -1,9 +1,11 @@
 import { expect, test, type Page } from '@playwright/test'
+import { audit } from './screen-checks.js'
 
 declare global {
   interface Window {
     openedLinks?: string[]
     externalEntries?: string[][]
+    terminalInput?: string[]
     terminalOutput?: (data: string, passive?: boolean) => Promise<void>
   }
 }
@@ -240,12 +242,57 @@ for (const [platform, modifier] of [
       await expect(pointer(page)).toHaveCount(1)
       await hover(page, text)
       await expect(pointer(page)).toHaveCount(0)
+      await expect(page.locator('.xterm-hover')).toHaveCount(0)
       await click(text)
     }
     await hover(page, 'Public report')
     await expect(pointer(page)).toHaveCount(1)
     await click('Public report')
     await expect.poll(opened).toEqual(['https://example.com/a%20b'])
+  })
+
+  test(`on ${platform}, a hyperlink shows the address it opens even when its label names another host`, async ({
+    page,
+  }) => {
+    await openTerminal(page, platform)
+    const label = 'https://good.example'
+    const target = 'https://xn--bcher-kva.example/a%20b?part=1#top'
+    const screen = page.locator('.xterm-screen:visible')
+    const preview = screen.getByRole('region', { name: 'Link address' })
+    const before = await screen.boundingBox()
+    const opened = () => page.evaluate(() => window.openedLinks ?? [])
+
+    const keyboard = page.locator('.xterm-helper-textarea:visible')
+    await keyboard.focus()
+    const input = () => page.evaluate(() => window.terminalInput ?? [])
+    const sent = await input()
+    await hover(page, label)
+    await expect(preview).toHaveText(target)
+    await expect(preview).not.toHaveAttribute('tabindex')
+    expect(await screen.boundingBox()).toEqual(before)
+    expect(await opened()).toEqual([])
+    await preview.hover()
+    await expect(preview).toBeVisible()
+    await preview.click()
+    await expect(keyboard).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(preview).toHaveCount(0)
+    expect(await input()).toEqual(sent)
+
+    await hover(page, 'Public report')
+    await expect(preview).toHaveText('https://example.com/a%20b')
+    await hover(page, 'scratch.md')
+    await expect(preview).toHaveCount(0)
+    await hover(page, label)
+    await expect(preview).toHaveText(target)
+    await line(page, label).click({
+      force: true,
+      position: { x: 12, y: 6 },
+      modifiers: [modifier],
+    })
+    await expect.poll(opened).toEqual([target])
+    await hover(page, 'https://en.wikipedia.org')
+    await expect(preview).toHaveCount(0)
   })
 
   test(`on ${platform}, ${modifier}+click on a web address of the output opens it outside the app, also on the last row of a wrapped address, and a click does not`, async ({
@@ -281,3 +328,77 @@ for (const [platform, modifier] of [
       .toEqual([wiki, `https://example.com/${'a'.repeat(300)}/end`])
   })
 }
+
+test('Win32 and Kitty get only the next Escape after the address closes', async ({
+  page,
+}) => {
+  await openTerminal(page, 'windows')
+  await page.locator('.xterm-helper-textarea:visible').focus()
+  const preview = page.getByRole('region', { name: 'Link address' })
+  for (const [mode, expected] of [
+    ['\x1b[?9001h', '\x1b[27;1;27;1;0;1_\x1b[27;1;27;0;0;1_'],
+    ['\x1b[>3u', '\x1b[27u\x1b[27;1:3u'],
+  ] as const) {
+    await page.evaluate((mode) => {
+      window.terminalInput = []
+      return window.terminalOutput!(mode)
+    }, mode)
+    await hover(page, 'Public report')
+    await expect(preview).toBeVisible()
+    await page.keyboard.down('Escape')
+    await expect(preview).toHaveCount(0)
+    await page.keyboard.down('Escape')
+    await page.keyboard.up('Escape')
+    await page.keyboard.press('Escape')
+    await expect
+      .poll(() => page.evaluate(() => window.terminalInput!.join('')))
+      .toBe(expected)
+    await hover(page, 'pnpm test')
+  }
+})
+
+test('a long hyperlink at the bottom right scrolls inside the preview without sending mouse reports', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 530 })
+  await openTerminal(page, 'linux')
+  await expect(line(page, 'good.example')).toBeVisible()
+  const url = 'https://example.org:8080/' + 'a'.repeat(1000)
+  // Ask for mouse reports and put a link in the last three cells.
+  await page.evaluate(
+    (url) =>
+      window.terminalOutput!(
+        `\x1b[?1000h\x1b[?1006h\x1b[999;999H\x1b[2D\x1b]8;;${url}\x07DOC\x1b]8;;\x07`,
+      ),
+    url,
+  )
+  const screen = page.locator('.xterm-screen:visible')
+  const grid = (await screen.boundingBox())!
+  const row = (await line(page, 'DOC').boundingBox())!
+  const x = row.x + row.width - 12
+  await page.mouse.move(x, row.y + row.height / 2)
+  const preview = screen.getByRole('region', { name: 'Link address' })
+  await expect(preview).toHaveText(url)
+  const box = (await preview.boundingBox())!
+  expect(box.x).toBeGreaterThanOrEqual(grid.x)
+  expect(box.x + box.width).toBeLessThanOrEqual(grid.x + grid.width)
+  expect(box.height).toBeLessThan(grid.height / 2)
+  // Cross the exact row boundary with the pointer, then read the rest.
+  await page.mouse.move(x, row.y)
+  await preview.click()
+  await expect(preview).toHaveAttribute('tabindex', '0')
+  await expect(preview).toBeFocused()
+  const results = await audit(page).include('.xterm-hover').analyze()
+  expect(results.violations.map(({ id }) => id)).toEqual([])
+  await page.mouse.wheel(0, 120)
+  const scroll = () => preview.evaluate((el) => el.scrollTop)
+  await expect.poll(scroll).toBeGreaterThan(0)
+  const afterWheel = await scroll()
+  await page.keyboard.press('PageDown')
+  await expect.poll(scroll).toBeGreaterThan(afterWheel)
+  expect(await page.evaluate(() => window.terminalInput ?? [])).toEqual([])
+  expect(await screen.boundingBox()).toEqual(grid)
+  await page.evaluate(() => window.terminalOutput!('\r\nNext'.repeat(10)))
+  await expect(preview).toHaveCount(0)
+  await expect(page.locator('.xterm-helper-textarea:visible')).toBeFocused()
+})
