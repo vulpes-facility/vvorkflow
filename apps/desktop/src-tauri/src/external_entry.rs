@@ -207,43 +207,100 @@ pub(crate) async fn external_entry_apps(
 
 fn list_apps(opener: &impl Opener, entry: Option<&ResolvedEntry>) -> Result<Vec<App>, EngineError> {
     let path = entry.map(|entry| validate(entry, true)).transpose()?;
-    opener.apps(path.map(shell_path).as_deref()).map_err(failed)
+    let path = path.map(shell_path).transpose().map_err(failed)?;
+    opener.apps(path.as_deref()).map_err(failed)
 }
+
+/// The reason for a `\\?\` path that the shell does not get.
+#[cfg(windows)]
+const NO_PLAIN_FORM: &str = "Windows apps cannot open this path: its plain form is longer than \
+     259 characters, names another entry, or has a name that is reserved for a device or ends \
+     with a dot or a space";
 
 /// The path that the shell of the system gets for an entry: on Windows the
-/// plain form where it names the same entry, because the shell does not read
-/// a `\\?\` path in each call (the "Open with" chooser answers
-/// `E_INVALIDARG`); else the path as it is. A path that its plain form would
-/// change keeps `\\?\`: one longer than 260 characters, or with a reserved
-/// name or a name that ends with a dot or a space.
-fn shell_path(path: &Path) -> Cow<'_, Path> {
+/// plain form of a `\\?\` path, because the shell does not read that form in
+/// each call (the "Open with" chooser answers `E_INVALIDARG`); else the path
+/// as it is. Refuses a `\\?\` path whose plain form would name another entry
+/// or pass `MAX_PATH`, so that no call of the shell, which can simplify the
+/// path again, gets it.
+fn shell_path(path: &Path) -> Result<Cow<'_, Path>, String> {
     #[cfg(windows)]
     {
-        let plain = dunce::simplified(path);
-        if plain.as_os_str().len() < path.as_os_str().len() {
-            return Cow::Borrowed(plain);
-        }
-        // dunce keeps each share verbatim. `\\?\UNC\server\share\…` is
-        // `\\server\share\…` by the rules of a disk path, which dunce checks
-        // on the same names under a stand-in drive.
-        let share = path.to_str().and_then(|text| {
-            text.get(..8)
-                .filter(|prefix| prefix.eq_ignore_ascii_case(r"\\?\UNC\"))
-                .map(|_| &text[8..])
-        });
-        if let Some(rest) = share {
-            let disk = format!(r"\\?\A:\{rest}");
-            if dunce::simplified(Path::new(&disk)).as_os_str().len() < disk.len() {
-                return Cow::Owned(format!(r"\\{rest}").into());
-            }
+        let Some(text) = path.to_str() else {
+            let verbatim = path.as_os_str().as_encoded_bytes().starts_with(br"\\?\");
+            return if verbatim {
+                Err(NO_PLAIN_FORM.to_owned())
+            } else {
+                Ok(Cow::Borrowed(path))
+            };
+        };
+        if let Some(plain) = plain_windows_path(text) {
+            return plain
+                .map(|plain| Cow::Owned(plain.into()))
+                .ok_or_else(|| NO_PLAIN_FORM.to_owned());
         }
     }
-    Cow::Borrowed(path)
+    Ok(Cow::Borrowed(path))
 }
 
-/// Whether the shell gets a path in the `\\?\` form, which it may refuse.
-fn verbatim(path: &Path) -> bool {
-    path.as_os_str().as_encoded_bytes().starts_with(br"\\?\")
+/// The plain form of a `\\?\` path of Windows, of a drive or of a share,
+/// when it names the same entry: none inside for a path with no plain form,
+/// and none at all for a path that is not in the `\\?\` form. The plain form
+/// and its NUL fit in `MAX_PATH` (260 UTF-16 units), and each name keeps its
+/// meaning: it is not empty, has no character that Windows refuses, does not
+/// end with a dot or a space, and is not a device
+/// (learn.microsoft.com, "Naming Files, Paths, and Namespaces").
+#[cfg(any(windows, test))]
+fn plain_windows_path(text: &str) -> Option<Option<String>> {
+    let rest = text.strip_prefix(r"\\?\")?;
+    let share = rest
+        .get(..4)
+        .filter(|prefix| prefix.eq_ignore_ascii_case(r"UNC\"))
+        .map(|_| &rest[4..]);
+    let (plain, names) = match (share, rest.as_bytes()) {
+        (Some(share), _) => (format!(r"\\{share}"), share),
+        (None, [drive, b':', b'\\', ..]) if drive.is_ascii_alphabetic() => {
+            (rest.to_owned(), &rest[3..])
+        }
+        _ => return Some(None),
+    };
+    let names = names.strip_suffix('\\').unwrap_or(names);
+    // A share path names a server and a share at least; a drive root none.
+    let kept = match share {
+        Some(_) => names.split('\\').count() >= 2 && names.split('\\').all(plain_name),
+        None => names.is_empty() || names.split('\\').all(plain_name),
+    };
+    Some((kept && plain.encode_utf16().count() < 260).then_some(plain))
+}
+
+/// Whether a name means the same in a plain path of Windows as in a `\\?\`
+/// path, where Windows takes each name as it is.
+#[cfg(any(windows, test))]
+fn plain_name(name: &str) -> bool {
+    let refused = |c: char| (c as u32) < 32 || r#"<>:"/|?*"#.contains(c);
+    if name.is_empty() || name.ends_with(['.', ' ']) || name.chars().any(refused) {
+        return false;
+    }
+    // A device keeps its meaning with an extension, also with more than
+    // one: `NUL.tar.gz` is `NUL`.
+    let base = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches(' ');
+    let upper = base.to_uppercase();
+    let mut chars = upper.chars();
+    let head: String = chars.by_ref().take(3).collect();
+    let numbered = matches!(head.as_str(), "COM" | "LPT")
+        && matches!(
+            (chars.next(), chars.next()),
+            (Some('0'..='9' | '¹' | '²' | '³'), None)
+        );
+    !numbered
+        && !matches!(
+            upper.as_str(),
+            "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+        )
 }
 
 /// The class of a file of the remote engine of the window, by its name, its
@@ -339,7 +396,9 @@ fn validate(entry: &ResolvedEntry, file_only: bool) -> Result<&Path, EngineError
 }
 
 fn open(opener: &impl Opener, entry: ResolvedEntry, action: Action) -> Result<(), EngineError> {
-    let path = shell_path(validate(&entry, !matches!(action, Action::Reveal))?);
+    let path = validate(&entry, !matches!(action, Action::Reveal))?;
+    let path = shell_path(path)
+        .map_err(|limit| failed(format!("Cannot open {}: {limit}.", entry.path)))?;
     match action {
         Action::Open => opener.open(&path),
         Action::OpenWith => opener.open_with(&path, None),
@@ -347,14 +406,8 @@ fn open(opener: &impl Opener, entry: ResolvedEntry, action: Action) -> Result<()
         Action::Reveal => opener.reveal(&path),
     }
     .map_err(|err| {
-        let limit = if verbatim(&path) {
-            " Windows cannot give other apps a path that is longer than 260 characters, \
-             or that has a reserved name or a name that ends with a dot or a space."
-        } else {
-            ""
-        };
         failed(format!(
-            "The system could not open {}: {err}.{limit}",
+            "The system could not open {}: {err}.",
             path.display()
         ))
     })
@@ -458,27 +511,6 @@ mod tests {
         }
     }
 
-    /// An app of the system that refuses each path.
-    struct Refusing;
-
-    impl Opener for Refusing {
-        fn apps(&self, _path: Option<&Path>) -> Result<Vec<App>, String> {
-            Err("refused".into())
-        }
-
-        fn open(&self, _path: &Path) -> Result<(), String> {
-            Err("refused".into())
-        }
-
-        fn open_with(&self, _path: &Path, _app: Option<&str>) -> Result<(), String> {
-            Err("the chooser failed with 0x80070057".into())
-        }
-
-        fn reveal(&self, _path: &Path) -> Result<(), String> {
-            Err("refused".into())
-        }
-    }
-
     fn entry(path: String, kind: EntryKind) -> ResolvedEntry {
         ResolvedEntry { path, kind }
     }
@@ -541,9 +573,78 @@ mod tests {
         assert_eq!(*calls.0.borrow(), ["open", "openWith", "reveal", "reveal"]);
     }
 
-    /// The shell of Windows may refuse a `\\?\` path, which the engine gives
-    /// for a loose file of a terminal link and for each entry: each call gets
-    /// the plain form, of a drive or of a share, where it names the same entry.
+    /// The plain form of a `\\?\` path names the same entry, of a drive or
+    /// of a share, and fits `MAX_PATH` with its NUL; else there is none.
+    #[test]
+    fn a_verbatim_path_has_a_plain_form_only_when_it_names_the_same_entry() {
+        let plain = |text: &str| plain_windows_path(text);
+        let kept =
+            |text: &str, form: &str| assert_eq!(plain(text), Some(Some(form.into())), "{text}");
+        let refused = |text: &str| assert_eq!(plain(text), Some(None), "{text}");
+        kept(
+            r"\\?\C:\Users\dev\AppData\Local\Temp\x.png",
+            r"C:\Users\dev\AppData\Local\Temp\x.png",
+        );
+        kept(r"\\?\UNC\server\share\x.png", r"\\server\share\x.png");
+        kept(r"\\?\unc\server\share\notes", r"\\server\share\notes");
+        kept(r"\\?\C:\", r"C:\");
+        kept(r"\\?\C:\a\console.txt", r"C:\a\console.txt");
+        kept(r"\\?\C:\a\COM10.txt", r"C:\a\COM10.txt");
+        kept(r"\\?\C:\a\LPT", r"C:\a\LPT");
+        assert_eq!(plain(r"C:\Users\dev\x.png"), None);
+        // 257 UTF-16 units, and the limit: 259 and a NUL.
+        for (prefix, folder) in [
+            (r"\\?\C:\", r"C:\"),
+            (r"\\?\UNC\srv\share\", r"\\srv\share\"),
+        ] {
+            let name = "a".repeat(257 - folder.len() - 5);
+            kept(
+                &format!(r"{prefix}{name}\x.rs"),
+                &format!(r"{folder}{name}\x.rs"),
+            );
+            let name = "a".repeat(259 - folder.len() - 5);
+            kept(
+                &format!(r"{prefix}{name}\x.rs"),
+                &format!(r"{folder}{name}\x.rs"),
+            );
+            refused(&format!(r"{prefix}{name}a\x.rs"));
+        }
+        for device in [
+            "NUL",
+            "nul.txt",
+            "NUL.tar.gz",
+            "con.txt.bak",
+            "Aux",
+            "prn .txt",
+            "COM1",
+            "com0.log",
+            "COM¹.txt",
+            "LPT²",
+            "lpt³.md",
+            "LPT9.x",
+            "CONIN$",
+            "conout$.txt",
+        ] {
+            refused(&format!(r"\\?\C:\a\{device}"));
+            refused(&format!(r"\\?\UNC\server\share\{device}"));
+        }
+        for other in [
+            r"\\?\C:\a\draft.",
+            r"\\?\C:\a\draft ",
+            r"\\?\C:\a\..\b",
+            r"\\?\C:\a\\b",
+            r"\\?\C:\a\b:stream",
+            r"\\?\UNC\server",
+            r"\\?\UNC\",
+            r"\\?\Volume{0b0f}\a.txt",
+            r"\\?\GLOBALROOT\Device\x",
+        ] {
+            refused(other);
+        }
+    }
+
+    /// Each call of the shell gets the plain form of a `\\?\` path, and a
+    /// path with no plain form reaches no app.
     #[cfg(windows)]
     #[test]
     fn each_shell_call_gets_the_plain_form_of_a_verbatim_path() {
@@ -563,31 +664,25 @@ mod tests {
             assert_eq!(*calls.0.borrow(), ["open", "openWith", "reveal", "list"]);
             assert_eq!(*calls.1.borrow(), [Path::new(plain); 4]);
         }
-        // A plain form that would name another entry keeps `\\?\`, and the
-        // failure names the limit of the shell.
+        let calls = Calls::default();
         let long = format!(r"\\?\C:\{}\x.png", "a".repeat(255));
-        for kept in [
+        for refused in [
             long.as_str(),
-            r"\\?\C:\notes\draft.",
-            r"\\?\C:\notes\con.txt",
-            r"\\?\UNC\server\share\draft ",
+            r"\\?\C:\a\NUL.tar.gz",
+            r"\\?\UNC\server\share\COM¹.txt",
         ] {
-            assert_eq!(shell_path(Path::new(kept)), Path::new(kept));
+            for action in [Action::Open, Action::OpenWith, Action::Reveal] {
+                let reason = open(&calls, entry(refused.into(), EntryKind::File), action)
+                    .unwrap_err()
+                    .message;
+                assert!(
+                    reason.contains("Windows apps cannot open this path"),
+                    "{reason}"
+                );
+            }
+            assert!(list_apps(&calls, Some(&entry(refused.into(), EntryKind::File))).is_err());
         }
-        let reason = open(&Refusing, entry(long, EntryKind::File), Action::OpenWith)
-            .unwrap_err()
-            .message;
-        assert!(reason.contains("0x80070057"), "{reason}");
-        assert!(reason.contains("longer than 260 characters"), "{reason}");
-        let reason = open(
-            &Refusing,
-            entry(r"\\?\C:\notes\x.png".into(), EntryKind::File),
-            Action::OpenWith,
-        )
-        .unwrap_err()
-        .message;
-        assert!(reason.contains(r"open C:\notes\x.png:"), "{reason}");
-        assert!(!reason.contains("260"), "{reason}");
+        assert!(calls.0.borrow().is_empty());
     }
 
     #[test]
