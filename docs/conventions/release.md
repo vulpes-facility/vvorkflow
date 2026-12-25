@@ -14,7 +14,7 @@ This file gives the decisions of the owner, which the owner made on 2026-12-09 a
 | Update channel           | GitHub Releases, with the updater of Tauri, which verifies the signature of the update                                          |
 | License                  | `AGPL-3.0-only` from version 0.19, which the owner decided on 2026-12-25. The releases up to 0.18.0 stay under the MIT License. |
 
-`LICENSE` has the text of the GNU Affero General Public License, version 3, and `README.md` has the copyright line and the notice of the license.\
+`LICENSE` has the text of the GNU Affero General Public License, version 3, and `README.md` has the copyright line and the notice of the license, which the [third-party notices](#third-party-notices) of each package repeat.\
 The `license` field of each package manifest of the repository is `AGPL-3.0-only`.\
 **About vvorkflow** shows the license and a link to the source of the build ([Menus](../architecture/workbench.md#menus), rule 6).
 
@@ -57,7 +57,8 @@ Keep the `vvorkflow-mail` marketplace entry and source folder at the version in 
 
 Each package MUST carry the license texts of the third-party software in it.\
 The build writes these notices from the software that the package ships, and no person edits them.\
-The notices are not in the repository.
+The notices are not in the repository.\
+They start with the copyright line of vvorkflow from the "License" section of `README.md` and a short statement of its license, so each package that carries them also carries the copyright of the project; `LICENSE` stays the text of the license only.
 
 1. Each build of the web UI writes the notices of its packages, through `apps/desktop/scripts/notices.ts` in the Vite configuration.\
    These are the packages in the bundle, the packages that the CSS entry imports, and each file of `src/` that has a `*.LICENSE` file next to it, such as the shapes of the file icons.\

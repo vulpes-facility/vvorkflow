@@ -183,6 +183,30 @@ const products = {
   },
 };
 
+/**
+ * The copyright line of vvorkflow, from the "License" section of README.md,
+ * and the short statement of its license, which each package carries at the
+ * start of its notices.
+ */
+function projectNotice() {
+  const readme = readFileSync(join(repository, "README.md"), "utf8");
+  const copyright = (
+    readme.replaceAll("\r\n", "\n").split("\n## License\n")[1] ?? ""
+  )
+    .split("\n")
+    .find((line) => line.startsWith("Copyright (C) "));
+  if (!copyright)
+    fail("README.md has no copyright line in its License section");
+  return [
+    copyright,
+    "",
+    "vvorkflow is free software: you can redistribute it and/or modify it",
+    "under the terms of the GNU Affero General Public License, version 3 only,",
+    "as published by the Free Software Foundation. It is distributed WITHOUT",
+    "ANY WARRANTY; see the license for more details.",
+  ];
+}
+
 function section(title, body) {
   return body
     ? ["=".repeat(80), title, "=".repeat(80), "", body, ""].join("\n")
@@ -246,7 +270,8 @@ function notices(name, target, android) {
   return [
     `Third-party software in vvorkflow ${version}, ${product.label}`,
     "",
-    "vvorkflow is under the GNU Affero General Public License, version 3 only.",
+    ...projectNotice(),
+    "",
     "This file lists the third-party software that this product includes,",
     "with the license of each.",
     "",
@@ -349,9 +374,11 @@ function check() {
       ["- tauri ", "react "],
     ],
   ];
+  // Each package carries the copyright line and the license of vvorkflow.
+  const project = projectNotice().filter(Boolean);
   for (const [name, target, wanted, unwanted] of cases) {
     const text = notices(name, target);
-    for (const entry of wanted)
+    for (const entry of [...project, ...wanted])
       if (!text.includes(entry))
         fail(`the ${name} notices for ${target} have no ${entry}`);
     for (const entry of unwanted)
