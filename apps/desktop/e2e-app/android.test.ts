@@ -237,8 +237,11 @@ test(
     await expect(page.getByText('Draft')).toBeVisible()
     await tap('Terminal')
     const proof = join(pc.project, 'terminal-proof')
+    // The full input method history can exceed the buffer of execFileSync.
     const keyboardShown = () =>
-      /\bmInputShown=true\b/.test(adb('shell', 'dumpsys', 'input_method'))
+      /\bmInputShown=true\b/.test(
+        adb('shell', 'dumpsys input_method | grep mInputShown='),
+      )
     async function terminalCenter() {
       // A script can focus the textarea even when a finger cannot open the
       // keyboard. The restored PTY grid can be wider than the phone until
@@ -272,6 +275,23 @@ test(
     // event from the PC must remove the row without a manual refresh.
     await tap(/\/sample$/)
     await command('seq 1 150; echo "$VV_ORIGIN" > terminal-proof', 'desktop\n')
+    // A rotation can briefly hide the IME while Android lays out the window.
+    // Rotate the dedicated emulator and restore its rotation setting even on failure.
+    const rotation = adb('shell', 'wm', 'user-rotation')
+    const angle = () => page.evaluate<number>('screen.orientation.angle')
+    const initial = (await angle()) / 90
+    try {
+      for (const turn of [(initial + 1) % 4, initial]) {
+        adb('shell', 'wm', 'user-rotation', 'lock', String(turn))
+        await expect.poll(angle).toBe(turn * 90)
+        await until(async () => keyboardShown(), 'soft keyboard after rotation')
+        const input = page.locator('.xterm-helper-textarea')
+        await expect(input).toBeFocused()
+        await expect(input).not.toHaveAttribute('inputmode', 'none')
+      }
+    } finally {
+      adb('shell', 'wm', 'user-rotation', ...rotation.split(' '))
+    }
     // Back hides the IME while the input still has the focus. A real swipe
     // can reopen it even when the page never calls focus() a second time.
     assert.ok(keyboardShown())

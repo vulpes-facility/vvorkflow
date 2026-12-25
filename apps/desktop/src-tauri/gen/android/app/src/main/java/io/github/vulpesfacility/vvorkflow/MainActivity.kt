@@ -30,6 +30,11 @@ class MainActivity : TauriActivity() {
 
         // Keep the command row above the IME on edge-to-edge displays.
         var keyboardVisible = false
+        // The IME can disappear briefly between a rotation and the next layout.
+        var layoutRotation = webView.display?.rotation
+        webView.addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
+            layoutRotation = view.display?.rotation
+        }
         ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { view, insets ->
             val safe = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or
@@ -39,7 +44,7 @@ class MainActivity : TauriActivity() {
             view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
             // Back can hide the IME without taking focus from the input.
             val visible = insets.isVisible(WindowInsetsCompat.Type.ime())
-            if (keyboardVisible && !visible) {
+            if (keyboardVisible && !visible && view.display?.rotation == layoutRotation) {
                 webView.evaluateJavascript(
                     "window.dispatchEvent(new Event('vvorkflow-ime-hidden'))",
                     null,
