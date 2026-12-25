@@ -388,14 +388,45 @@ test(
       ),
       report,
     )
+    // The paste of the WebView takes the press of Ctrl+V, so the reader
+    // sees the chord only as the release of V, with its control character
+    // and Ctrl, between the press and the release of Ctrl.
+    const records = seen.records as number[][]
+    const control = (down: number) =>
+      records.findIndex(
+        ([key, , , pressed]) => key === 0x11 && pressed === down,
+      )
+    const release = records.findIndex(
+      ([key, , character, down, state]) =>
+        key === 0x56 && character === 0x16 && down === 0 && (state! & 0xc) > 0,
+    )
+    assert.ok(
+      control(1) >= 0 && control(1) < release && release < control(0),
+      report,
+    )
+    // Each mode that a reader writes through ConPTY reaches the terminal:
+    // bracketed paste, and the Kitty keys, which take the place of the win32
+    // input records.
+    assert.deepEqual(
+      seen['records-modes'],
+      { bracketedPaste: true, kitty: false, win32: true },
+      report,
+    )
     // A reader of VT input gets exactly ESC v for Alt+V, or with the Kitty
     // keys CSI 118;3u, then the empty bracketed paste for Ctrl+V, then q.
-    for (const [runtime, keys] of readers)
-      assert.equal(
-        seen[`${runtime}-${keys}`],
-        `${keys === 'plain' ? '\x1bv' : '\x1b[118;3u'}\x1b[200~\x1b[201~q`,
+    for (const [runtime, keys] of readers) {
+      const kitty = keys !== 'plain'
+      assert.deepEqual(
+        seen[`${runtime}-${keys}-modes`],
+        { bracketedPaste: true, kitty, win32: !kitty },
         `${runtime}-${keys}: ${report}`,
       )
+      assert.equal(
+        seen[`${runtime}-${keys}`],
+        `${kitty ? '\x1b[118;3u' : '\x1bv'}\x1b[200~\x1b[201~q`,
+        `${runtime}-${keys}: ${report}`,
+      )
+    }
     // A program in the terminal reads the image of the clipboard.
     assert.equal(seen.clipboard, 'clipboard-image 7x5', report)
   },
