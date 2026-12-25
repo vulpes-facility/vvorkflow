@@ -79,9 +79,9 @@ test('Save asks for a path in the selected folder, refuses a file that is there,
   page,
 }) => {
   await page.goto(story)
+  await page.getByRole('treeitem', { name: /^desktop\b/ }).click()
   // A file that is there.
   await disk(page, 'apps/desktop/scratch.md')
-  await page.getByRole('treeitem', { name: /^desktop\b/ }).click()
   await emptyStrip(page).dblclick()
   await expect(untitledEditor(page, 'Untitled-1')).toBeFocused()
   await page.keyboard.type('saved notes')

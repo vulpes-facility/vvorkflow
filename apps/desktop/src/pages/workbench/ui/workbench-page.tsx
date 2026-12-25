@@ -575,11 +575,11 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     worktree?: string
     session?: string
   }>()
-  // A memo keeps the worktree a value that nothing changes later, so that the
-  // actions of the page that read it keep their identity.
   // The folder of the Explorer row that the user selected last, which a
   // save of an untitled tab suggests.
   const [explorerFolder, setExplorerFolder] = useState<SaveFolder>()
+  // A memo keeps the worktree a value that nothing changes later, so that the
+  // actions of the page that read it keep their identity.
   const viewed = useMemo(
     () =>
       worktreeOf(
