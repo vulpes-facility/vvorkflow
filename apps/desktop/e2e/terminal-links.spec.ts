@@ -215,6 +215,9 @@ for (const [platform, modifier] of [
     await expect(tab).toHaveCount(0)
     expect(await calls()).toBeUndefined()
 
+    // The dialog took the pointer, so the link needs a new hover.
+    await hover(page, 'hosts')
+    await expect(pointer(page)).toHaveCount(1)
     await hosts.click({ ...point, modifiers: [modifier] })
     await question.getByRole('button', { name: 'Open' }).click()
     await expect(tab).toBeVisible()
