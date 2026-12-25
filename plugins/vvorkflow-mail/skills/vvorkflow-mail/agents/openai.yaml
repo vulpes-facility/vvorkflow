@@ -1,4 +1,0 @@
-interface:
-  display_name: "vvorkflow Mail"
-  short_description: "Exchange workspace mail between active agents"
-  default_prompt: "Use $vvorkflow-mail to check my inbox and coordinate the current task with connected agents."

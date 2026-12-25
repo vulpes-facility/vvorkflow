@@ -268,7 +268,7 @@ When the Pager registration or version in Codex changes, the dot and the Codex i
 Restart those sessions.\
 The notice clears when they end.
 
-If you use `vvorkflow-mail` from a marketplace or local folder, it stays active until you confirm the switch to Pager.\
+An active `vvorkflow-mail` plugin from an earlier installation continues to run until you confirm the switch to Pager.\
 If two registrations are active, resolve the conflict in the agent first.\
 Claude Code and Antigravity disable the previous registration before they install Pager.\
 Codex changes the registration in one write and keeps the old cache and approvals.\
@@ -322,8 +322,8 @@ The engine keeps unacknowledged messages under the [mailbox limits](docs/archite
 ### Pager instructions
 
 The [Pager skill](crates/vvorkflow-server/mail/skills/vpager/SKILL.md) is part of the plugin.\
-Install the plugin from one marketplace only.\
-If an earlier setup also installed a separate `vvorkflow-mail` skill,
+Use the [Pager plugin included with the IDE](#install-the-pager-plugin).\
+If you still have a separate `vvorkflow-mail` skill from an earlier installation,
 remove that copy from the same agent and scope with its skill manager.\
 A skill alone cannot register a mailbox or deliver notices.
 

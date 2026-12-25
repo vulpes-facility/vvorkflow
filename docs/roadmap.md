@@ -109,14 +109,14 @@ These checks are still open:
   Verify that a changed skill invalidates the build cache and requires a version change for each agent.\
   Check registration, notices during long tasks, acknowledgment and cleanup for each supported host.
 
-The [public catalog](https://github.com/vulpes-facility/agent-plugins/blob/main/.claude-plugin/marketplace.json) keeps the old plugin for existing installations.\
+When the IDE first included Pager, the public catalog still listed the old plugin for existing installations.\
 Tests in separate macOS and Windows profiles covered a new installation and an upgrade for all three agents.\
 Each profile had one active copy after the upgrade.\
 On both systems, updating the Codex mail plugin left the other installed plugin and its files unchanged.
 
 The [Windows Antigravity check](https://github.com/vulpes-facility/vvorkflow/actions/runs/49648173689) used the published 0.12.1 engine and Antigravity CLI 1.5.31.\
 It installed mail plugin 1.1.3 in a new account and upgraded the plugin from 1.1.1 to 1.1.3.\
-To repeat the check, run **Update check** on `develop` and select the Antigravity option.\
+To check installation, removal and reinstallation of the bundled Pager plugin, run **Update check** on `develop` and select the Antigravity option.\
 The check uses no model account.\
 Confirm notification, acknowledgment and the next notice during a live Antigravity task.
 

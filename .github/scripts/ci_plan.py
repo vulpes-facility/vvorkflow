@@ -68,10 +68,6 @@ def newer_version(current, previous):
 
 def mail_versions(paths, base):
     """Plugin caches use the agent manifest version even for shared skill changes."""
-    legacy = "plugins/vvorkflow-mail"
-    if any(p.startswith(legacy + "/") for p in paths):
-        if git("rev-parse", "HEAD:" + legacy).strip() != "f99d3a1b3b264ecbac9aa1066e5f04444d11afee":
-            raise ValueError("Keep the legacy marketplace directory at its v0.15.0 tree")
     root = "crates/vvorkflow-server/mail/"
     owners = {"codex.json": "codex", "claude.json": "claude",
               "antigravity.json": "antigravity", "hooks.json": "antigravity",
@@ -83,10 +79,7 @@ def mail_versions(paths, base):
             affected.update([owner] if owner else owners.values())
     for agent in sorted(affected):
         manifest = f"{root}{agent}.json"
-        try:
-            previous = json.loads(git("show", f"{base}:{manifest}"))["version"]
-        except subprocess.CalledProcessError:
-            previous = json.loads(git("show", f"{base}:{legacy}/.{agent}-plugin/plugin.json"))["version"]
+        previous = json.loads(git("show", f"{base}:{manifest}"))["version"]
         current = json.loads(Path(manifest).read_text())["version"]
         if not newer_version(current, previous):
             raise ValueError(f"Increase the {agent} mail plugin version in {manifest} from {previous}")
