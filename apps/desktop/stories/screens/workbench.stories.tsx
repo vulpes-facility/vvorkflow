@@ -1213,6 +1213,9 @@ export const TerminalLinkMenu: Story = {
   args: { ...TerminalLinks.args, platform: 'linux', windowControls },
 }
 
+/** A program gives a web hyperlink the address of another host as its label. */
+export const TerminalLinkTarget: Story = { ...TerminalLinkMenu }
+
 /**
  * A terminal after a long test run, whose find bar opens on Command+F on
  * macOS and on Ctrl+Shift+F on Windows and Linux.

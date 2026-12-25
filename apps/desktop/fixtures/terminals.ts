@@ -333,6 +333,7 @@ export function linkTerminal(windows: boolean): TerminalSession {
       link('https://user@example.com', 'Private report'),
       link('http:foo', 'Missing slashes'),
       link('HTTPS://Example.com/a b', 'Public report'),
+      link('HTTPS://bücher.example:443/a b?part=1#top', 'https://good.example'),
       // Longer than a row of the terminal, so it wraps.
       `https://example.com/${'a'.repeat(300)}/end`,
     ]),
