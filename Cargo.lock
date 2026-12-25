@@ -5625,7 +5625,6 @@ dependencies = [
  "cap-std",
  "core-foundation-sys",
  "dirs",
- "dunce",
  "globset",
  "libc",
  "mio",

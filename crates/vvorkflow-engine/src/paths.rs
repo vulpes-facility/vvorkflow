@@ -182,6 +182,18 @@ pub fn external(path: &Path) -> Cow<'_, Path> {
     for_shell(path).unwrap_or(Cow::Borrowed(path))
 }
 
+/// The spelling for a check by text before a lookup on Windows. A path
+/// with no equivalent plain spelling keeps its prefix. This text never
+/// replaces a `RealPath` and is never used for the lookup itself.
+#[cfg(any(windows, test))]
+pub(crate) fn windows_lexical(path: PathBuf) -> PathBuf {
+    path.to_str()
+        .and_then(plain_windows_path)
+        .flatten()
+        .map(PathBuf::from)
+        .unwrap_or(path)
+}
+
 /// The text of [`external`] for a message, from the text of a path.
 pub fn shown(path: &str) -> impl fmt::Display + '_ {
     struct Shown<'a>(Cow<'a, Path>);
@@ -231,14 +243,24 @@ fn plain_name(name: &str) -> bool {
     if name.is_empty() || name.ends_with(['.', ' ']) || name.chars().any(refused) {
         return false;
     }
-    // A device keeps its meaning with an extension, also with more than
-    // one: `NUL.tar.gz` is `NUL`.
-    let base = name
-        .split('.')
-        .next()
-        .unwrap_or_default()
-        .trim_end_matches(' ');
-    let upper = base.to_uppercase();
+    !device_stem(stem(name).trim_end_matches(' '))
+}
+
+/// Whether a file, project or copy has the name of a Windows device.
+/// For these names we also refuse other whitespace before an extension.
+/// The conversion of a verbatim path above checks only ASCII spaces.
+pub fn is_windows_device_name(name: &str) -> bool {
+    device_stem(stem(name).trim_end())
+}
+
+/// A device keeps its meaning with one or more extensions: `NUL.tar.gz`
+/// is `NUL`.
+fn stem(name: &str) -> &str {
+    name.split('.').next().unwrap_or(name)
+}
+
+fn device_stem(stem: &str) -> bool {
+    let upper = stem.to_uppercase();
     let mut chars = upper.chars();
     let head: String = chars.by_ref().take(3).collect();
     let numbered = matches!(head.as_str(), "COM" | "LPT")
@@ -246,8 +268,8 @@ fn plain_name(name: &str) -> bool {
             (chars.next(), chars.next()),
             (Some('0'..='9' | '¹' | '²' | '³'), None)
         );
-    !numbered
-        && !matches!(
+    numbered
+        || matches!(
             upper.as_str(),
             "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
         )
@@ -476,6 +498,7 @@ mod tests {
         kept(r"\\?\C:\a\console.txt", r"C:\a\console.txt");
         kept(r"\\?\C:\a\COM10.txt", r"C:\a\COM10.txt");
         kept(r"\\?\C:\a\LPT", r"C:\a\LPT");
+        kept("\\\\?\\C:\\a\\nul\u{a0}.txt", "C:\\a\\nul\u{a0}.txt");
         assert_eq!(plain(r"C:\Users\dev\x.png"), None);
         // 257 UTF-16 units, and the limit: 259 and a NUL.
         for (prefix, folder) in [
@@ -503,6 +526,7 @@ mod tests {
             "prn .txt",
             "COM1",
             "com0.log",
+            "lpt0.tar.gz",
             "COM¹.txt",
             "LPT²",
             "lpt³.md",

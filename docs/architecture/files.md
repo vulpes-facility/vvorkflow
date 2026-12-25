@@ -240,6 +240,8 @@ The operating system takes a path, so the time between the check and the operati
 On Windows, the shell does not read the `\\?\` form of a path, which the engine gives, in each of its calls: the "Open with" chooser refuses it with `E_INVALIDARG`.\
 So each action MUST give the shell the plain form of the path, of a drive or of a share, by the path rule of the engine ([Normalize paths at each boundary](../conventions/engineering.md#normalize-paths-at-each-boundary), rule 4).\
 A device is `CON`, `PRN`, `AUX`, `NUL`, `CONIN$`, `CONOUT$`, `COM0` to `COM9`, `COM¹` to `COM³`, `LPT0` to `LPT9` or `LPT¹` to `LPT³`, in any letter case, also with one or more extensions, such as `NUL.tar.gz`.\
+The engine checks the same device names for files on Windows and for new projects on each system.
+The app also uses this rule for the names of copies of remote files.\
 A path with no such plain form MUST NOT reach the shell, which can simplify it again, and the action MUST tell this limit of Windows.
 
 Status: done (M10), with **Open with…** on Windows, macOS and Linux.\

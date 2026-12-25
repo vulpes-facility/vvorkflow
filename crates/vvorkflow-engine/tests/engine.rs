@@ -672,6 +672,10 @@ fn a_project_name_is_one_name_that_each_system_accepts() {
         "com².log",
         "Lpt³",
         "LPT¹.tar.gz",
+        "com0",
+        "LPt0.LOG",
+        "conin$ .tar.gz",
+        "CONOUT$",
         long.as_str(),
     ] {
         let refused = engine
@@ -694,6 +698,9 @@ fn a_project_name_is_one_name_that_each_system_accepts() {
         "my app",
         "앱",
         "console",
+        "COM10",
+        "LPT00",
+        "CONIN",
         "a.b.c",
         "COM⁴",
     ] {

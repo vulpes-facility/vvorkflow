@@ -159,12 +159,18 @@ fn is_private_folder(relative: &Path) -> bool {
 
 /// Whether `path` is `base` or in it, with each name in any letter case.
 fn starts_with_any_case(path: &Path, base: &Path) -> bool {
+    strip_prefix_any_case(path, base).is_some()
+}
+
+/// The part of `path` after `base`, with each name in any letter case.
+fn strip_prefix_any_case<'a>(path: &'a Path, base: &Path) -> Option<&'a Path> {
     let mut parts = path.components();
-    base.components().all(|part| {
+    let matches = base.components().all(|part| {
         parts
             .next()
             .is_some_and(|other| other.as_os_str().eq_ignore_ascii_case(part.as_os_str()))
-    })
+    });
+    matches.then_some(parts.as_path())
 }
 
 impl Root {
@@ -1945,14 +1951,6 @@ fn plain_relative(relative: &str) -> Result<&Path, EngineError> {
     }
 }
 
-/// The names that Windows keeps for devices, with each extension. The digits
-/// of a port are also the superscript digits one to three.
-pub(crate) const DEVICE_NAMES: [&str; 28] = [
-    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
-    "COM9", "COM¹", "COM²", "COM³", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8",
-    "LPT9", "LPT¹", "LPT²", "LPT³",
-];
-
 /// The name of a new project: one name that Linux, macOS, and Windows accept
 /// as a file name, so that a project has the same name on each machine. It
 /// does not start with a dot, because such a folder is not a project.
@@ -1982,7 +1980,7 @@ fn project_name(name: &str) -> Result<&str, EngineError> {
     if name.chars().any(char::is_control) {
         return refused("A project name cannot contain a control character.");
     }
-    if files::is_device_name(name) {
+    if paths::is_windows_device_name(name) {
         return Err(error(
             ErrorCode::InvalidArgument,
             format!("{name} is the name of a device on Windows."),

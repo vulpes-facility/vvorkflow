@@ -44,7 +44,13 @@ The owner decides which workspaces the other devices see, and which projects out
 1. A remote client can name a workspace in `workspace.open`, `workspace.write`, `workspace.saveState`, `workspace.forget` and `ide.watch` only when the workspace is visible: the owner did not hide it, and its key is in the projects root or the owner shared it.\
    `workspace.recent` lists only the visible workspaces.\
    A workspace that the client cannot name, a path out of the reach, a folder that is not open out of the reach and a path that does not exist give one answer (`permissionDenied`).\
-   The engine decides that answer from the text of the path before it looks up an entry or a link: a hidden key matches in any letter case and with or without the `\\?\` prefix of Windows, and the engine looks up a path only when its text is in the projects root, out of its private folder, or in a shared project, or when it is the key of a shared workspace.\
+   The engine decides that answer from the text of the path before it looks up an entry or a link.\
+   A hidden key matches in any letter case.
+   On Windows, a drive or a share with a [plain form](../conventions/engineering.md#normalize-paths-at-each-boundary) matches with or without the verbatim prefix.
+   For example, `\\?\UNC\server\share\secret` and `\\server\share\secret` hide the same workspace.\
+   The engine looks up a path only when its text is in the projects root, out of its private folder, or in a shared project, or when it is the key of a shared workspace.
+   The check of a folder uses only the part of the path up to that folder.
+   Thus a name after the folder that needs the verbatim form cannot change the check.\
    The same holds for the file of a `workspace.write` and for each project that a workspace file lists: a project whose text is out of the reach is left out of the remote list with no lookup, also when a link would lead into the reach, and the list then has no version.\
    `notFound` comes only for a path in the reach.
 2. The owner shares a workspace on the computer of the engine.\
