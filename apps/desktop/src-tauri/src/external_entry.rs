@@ -4,6 +4,7 @@
 //! engine gives a path that this computer opens. A file of an engine on
 //! another computer opens as a checked copy (`remote_copies`).
 
+use std::borrow::Cow;
 use std::path::Path;
 
 use tauri::State;
@@ -206,7 +207,43 @@ pub(crate) async fn external_entry_apps(
 
 fn list_apps(opener: &impl Opener, entry: Option<&ResolvedEntry>) -> Result<Vec<App>, EngineError> {
     let path = entry.map(|entry| validate(entry, true)).transpose()?;
-    opener.apps(path).map_err(failed)
+    opener.apps(path.map(shell_path).as_deref()).map_err(failed)
+}
+
+/// The path that the shell of the system gets for an entry: on Windows the
+/// plain form where it names the same entry, because the shell does not read
+/// a `\\?\` path in each call (the "Open with" chooser answers
+/// `E_INVALIDARG`); else the path as it is. A path that its plain form would
+/// change keeps `\\?\`: one longer than 260 characters, or with a reserved
+/// name or a name that ends with a dot or a space.
+fn shell_path(path: &Path) -> Cow<'_, Path> {
+    #[cfg(windows)]
+    {
+        let plain = dunce::simplified(path);
+        if plain.as_os_str().len() < path.as_os_str().len() {
+            return Cow::Borrowed(plain);
+        }
+        // dunce keeps each share verbatim. `\\?\UNC\server\share\…` is
+        // `\\server\share\…` by the rules of a disk path, which dunce checks
+        // on the same names under a stand-in drive.
+        let share = path.to_str().and_then(|text| {
+            text.get(..8)
+                .filter(|prefix| prefix.eq_ignore_ascii_case(r"\\?\UNC\"))
+                .map(|_| &text[8..])
+        });
+        if let Some(rest) = share {
+            let disk = format!(r"\\?\A:\{rest}");
+            if dunce::simplified(Path::new(&disk)).as_os_str().len() < disk.len() {
+                return Cow::Owned(format!(r"\\{rest}").into());
+            }
+        }
+    }
+    Cow::Borrowed(path)
+}
+
+/// Whether the shell gets a path in the `\\?\` form, which it may refuse.
+fn verbatim(path: &Path) -> bool {
+    path.as_os_str().as_encoded_bytes().starts_with(br"\\?\")
 }
 
 /// The class of a file of the remote engine of the window, by its name, its
@@ -302,14 +339,25 @@ fn validate(entry: &ResolvedEntry, file_only: bool) -> Result<&Path, EngineError
 }
 
 fn open(opener: &impl Opener, entry: ResolvedEntry, action: Action) -> Result<(), EngineError> {
-    let path = validate(&entry, !matches!(action, Action::Reveal))?;
+    let path = shell_path(validate(&entry, !matches!(action, Action::Reveal))?);
     match action {
-        Action::Open => opener.open(path),
-        Action::OpenWith => opener.open_with(path, None),
-        Action::OpenWithApp { app } => opener.open_with(path, Some(&app)),
-        Action::Reveal => opener.reveal(path),
+        Action::Open => opener.open(&path),
+        Action::OpenWith => opener.open_with(&path, None),
+        Action::OpenWithApp { app } => opener.open_with(&path, Some(&app)),
+        Action::Reveal => opener.reveal(&path),
     }
-    .map_err(|err| failed(format!("The system could not open {}: {err}.", entry.path)))
+    .map_err(|err| {
+        let limit = if verbatim(&path) {
+            " Windows cannot give other apps a path that is longer than 260 characters, \
+             or that has a reserved name or a name that ends with a dot or a space."
+        } else {
+            ""
+        };
+        failed(format!(
+            "The system could not open {}: {err}.{limit}",
+            path.display()
+        ))
+    })
 }
 
 /// The "Open with" chooser of Windows (`SHOpenWithDialog`), which opens the
@@ -378,31 +426,56 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
 
-    /// The calls of the actions, in place of the apps of the system.
+    /// The calls of the actions, in place of the apps of the system, with
+    /// the path that each one gets.
     #[derive(Default)]
-    struct Calls(RefCell<Vec<&'static str>>);
+    struct Calls(RefCell<Vec<&'static str>>, RefCell<Vec<std::path::PathBuf>>);
+
+    impl Calls {
+        fn call(&self, name: &'static str, path: Option<&Path>) -> Result<(), String> {
+            self.0.borrow_mut().push(name);
+            self.1.borrow_mut().extend(path.map(Path::to_path_buf));
+            Ok(())
+        }
+    }
 
     impl Opener for Calls {
         fn apps(&self, path: Option<&Path>) -> Result<Vec<App>, String> {
-            self.0
-                .borrow_mut()
-                .push(if path.is_some() { "list" } else { "portal" });
+            self.call(if path.is_some() { "list" } else { "portal" }, path)?;
             Ok(Vec::new())
         }
 
+        fn open(&self, path: &Path) -> Result<(), String> {
+            self.call("open", Some(path))
+        }
+
+        fn open_with(&self, path: &Path, _app: Option<&str>) -> Result<(), String> {
+            self.call("openWith", Some(path))
+        }
+
+        fn reveal(&self, path: &Path) -> Result<(), String> {
+            self.call("reveal", Some(path))
+        }
+    }
+
+    /// An app of the system that refuses each path.
+    struct Refusing;
+
+    impl Opener for Refusing {
+        fn apps(&self, _path: Option<&Path>) -> Result<Vec<App>, String> {
+            Err("refused".into())
+        }
+
         fn open(&self, _path: &Path) -> Result<(), String> {
-            self.0.borrow_mut().push("open");
-            Ok(())
+            Err("refused".into())
         }
 
         fn open_with(&self, _path: &Path, _app: Option<&str>) -> Result<(), String> {
-            self.0.borrow_mut().push("openWith");
-            Ok(())
+            Err("the chooser failed with 0x80070057".into())
         }
 
         fn reveal(&self, _path: &Path) -> Result<(), String> {
-            self.0.borrow_mut().push("reveal");
-            Ok(())
+            Err("refused".into())
         }
     }
 
@@ -466,6 +539,55 @@ mod tests {
         let folder = std::env::temp_dir().display().to_string();
         open(&calls, entry(folder, EntryKind::Folder), Action::Reveal).unwrap();
         assert_eq!(*calls.0.borrow(), ["open", "openWith", "reveal", "reveal"]);
+    }
+
+    /// The shell of Windows may refuse a `\\?\` path, which the engine gives
+    /// for a loose file of a terminal link and for each entry: each call gets
+    /// the plain form, of a drive or of a share, where it names the same entry.
+    #[cfg(windows)]
+    #[test]
+    fn each_shell_call_gets_the_plain_form_of_a_verbatim_path() {
+        for (given, plain) in [
+            (
+                r"\\?\C:\Users\dev\AppData\Local\Temp\run\x.png",
+                r"C:\Users\dev\AppData\Local\Temp\run\x.png",
+            ),
+            (r"\\?\UNC\server\share\x.png", r"\\server\share\x.png"),
+            (r"C:\Users\dev\x.png", r"C:\Users\dev\x.png"),
+        ] {
+            let calls = Calls::default();
+            for action in [Action::Open, Action::OpenWith, Action::Reveal] {
+                open(&calls, entry(given.into(), EntryKind::File), action).unwrap();
+            }
+            list_apps(&calls, Some(&entry(given.into(), EntryKind::File))).unwrap();
+            assert_eq!(*calls.0.borrow(), ["open", "openWith", "reveal", "list"]);
+            assert_eq!(*calls.1.borrow(), [Path::new(plain); 4]);
+        }
+        // A plain form that would name another entry keeps `\\?\`, and the
+        // failure names the limit of the shell.
+        let long = format!(r"\\?\C:\{}\x.png", "a".repeat(255));
+        for kept in [
+            long.as_str(),
+            r"\\?\C:\notes\draft.",
+            r"\\?\C:\notes\con.txt",
+            r"\\?\UNC\server\share\draft ",
+        ] {
+            assert_eq!(shell_path(Path::new(kept)), Path::new(kept));
+        }
+        let reason = open(&Refusing, entry(long, EntryKind::File), Action::OpenWith)
+            .unwrap_err()
+            .message;
+        assert!(reason.contains("0x80070057"), "{reason}");
+        assert!(reason.contains("longer than 260 characters"), "{reason}");
+        let reason = open(
+            &Refusing,
+            entry(r"\\?\C:\notes\x.png".into(), EntryKind::File),
+            Action::OpenWith,
+        )
+        .unwrap_err()
+        .message;
+        assert!(reason.contains(r"open C:\notes\x.png:"), "{reason}");
+        assert!(!reason.contains("260"), "{reason}");
     }
 
     #[test]
