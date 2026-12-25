@@ -439,21 +439,28 @@ test('Text size zooms each terminal by one pixel with 48 px controls and no layo
     expect(box.height).toBeGreaterThanOrEqual(48)
   }
 
-  // A step changes the font size by one pixel and sends one new grid.
-  const grids = (await sizes()).length
-  const first = (await sizes()).at(-1)!
+  // A step changes the font size by one pixel and sends one new grid. One
+  // read of the grids, so that a late grid cannot come between its count
+  // and its last entry.
+  const grids = await sizes()
+  const first = grids.at(-1)!
   await controls.getByRole('button', { name: 'Zoom in' }).click()
   await expect.poll(fontSize).toBe('14px')
   await expect(input).toBeFocused()
-  await expect.poll(async () => (await sizes()).length).toBe(grids + 1)
-  await page.waitForTimeout(500)
-  expect(await sizes()).toHaveLength(grids + 1)
-  expect((await sizes()).at(-1)!.columns).toBeLessThan(first.columns)
+  await expect.poll(async () => (await sizes()).length).toBe(grids.length + 1)
+  // Larger cells give a smaller grid: fewer rows or fewer columns, and never
+  // more of either. A width can keep its rounded column count.
+  const zoomed = (await sizes()).at(-1)!
+  expect(zoomed.columns).toBeLessThanOrEqual(first.columns)
+  expect(zoomed.rows).toBeLessThanOrEqual(first.rows)
+  expect(zoomed.columns * zoomed.rows).toBeLessThan(first.columns * first.rows)
   await expect(
     controls.getByRole('button', { name: 'Reset zoom, 14px' }),
   ).toHaveText('14px')
   expect(await saved()).toBe('1')
   expect(await places()).toEqual(before)
+  // The step sent no second grid in that time.
+  expect(await sizes()).toHaveLength(grids.length + 1)
 
   // A terminal that opens after a restart takes the saved size, and Reset
   // goes back to the default.
