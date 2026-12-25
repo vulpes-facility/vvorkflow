@@ -178,35 +178,49 @@ function frames() {
 }
 
 describe('the caret check around a new text size', () => {
-  it('counts a scroll of the user in the frames of a new size when they end', () => {
+  it('counts the last check in the frames of a new size when they end', () => {
     const time = frames()
     const caret = caretGuard(time.frame)
-    const recheck = vi.fn(() => caret.checked(false))
-    caret.resized(recheck)
+    caret.resized()
     // The user scrolls the caret away while the text settles.
     caret.checked(false)
     expect(caret.shown).toBe(true)
     time.next()
-    expect(recheck).not.toHaveBeenCalled()
+    expect(caret.shown).toBe(true)
     time.next()
-    expect(recheck).toHaveBeenCalledOnce()
     // The next size does not bring the caret back.
     expect(caret.shown).toBe(false)
   })
 
-  it('checks once after the frames of the last of several new sizes', () => {
+  it('drops a check of an earlier size when the size changes again', () => {
     const time = frames()
     const caret = caretGuard(time.frame)
-    const recheck = vi.fn()
-    caret.resized(recheck)
-    time.next()
-    caret.resized(recheck)
-    time.next()
+    caret.resized()
+    // The text grows past the caret before the editor scrolls to it.
     caret.checked(false)
+    time.next()
+    caret.resized()
     expect(caret.shown).toBe(true)
     time.next()
-    expect(recheck).toHaveBeenCalledOnce()
+    time.next()
+    time.next()
+    // The caret stays in view through quick sizes.
+    expect(caret.shown).toBe(true)
+  })
+
+  it('counts a check of the last size only when the frames of that size end', () => {
+    const time = frames()
+    const caret = caretGuard(time.frame)
+    caret.resized()
+    time.next()
+    caret.resized()
     caret.checked(false)
+    // The frames of the first size end here, and do not count the check.
+    time.next()
+    expect(caret.shown).toBe(true)
+    time.next()
     expect(caret.shown).toBe(false)
+    caret.checked(true)
+    expect(caret.shown).toBe(true)
   })
 })

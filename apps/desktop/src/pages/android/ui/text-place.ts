@@ -25,11 +25,6 @@ export function textPlace() {
       },
       write: (shown) => caret.checked(shown),
     })
-  // A hidden editor has no caret on the screen, and keeps the last check.
-  const settle = (view: EditorView) =>
-    caret.resized(() => {
-      if (view.dom.isConnected && view.scrollDOM.clientHeight) check(view)
-    })
   const extension = [
     EditorView.domEventObservers({
       scroll: (_event, view) => {
@@ -48,7 +43,7 @@ export function textPlace() {
         if (now !== size) {
           const first = size === ''
           size = now
-          if (!first) settle(view)
+          if (!first) caret.resized()
           if (!first && !state.readOnly && view.hasFocus && caret.shown) {
             const { head } = state.selection.main
             queueMicrotask(() => {
