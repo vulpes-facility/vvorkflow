@@ -197,6 +197,12 @@ The live check between two computers is still open ([M35](#m35-peer-connections)
   **Settings > Engine** and `vvorkflow-server --version` show the label of the engine.
 - The label MUST NOT change the version files, the protocol checks, the handover or the updates.
 
+## Version 0.19
+
+Version 0.19 adds these changes to [version 0.18](https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.18.0):
+
+- A pinch of two fingers or **Text size** zooms the Android terminal, and the device keeps its font size ([Terminals and recovery](architecture/android.md#terminals-and-recovery)).
+
 ## Existing milestones
 
 | Step                                                                | Scope                                                                                                                                                          | Status                |
