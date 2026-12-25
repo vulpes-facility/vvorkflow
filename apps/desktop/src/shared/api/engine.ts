@@ -121,6 +121,10 @@ export const methods = {
   'entry.closeLoose': { params: types.loose_ref, result: types.done },
   'file.readLoose': { params: types.loose_ref, result: types.file_text },
   'file.writeLoose': { params: types.write_loose, result: types.file_version },
+  'file.createLoose': {
+    params: types.create_loose,
+    result: types.loose_created,
+  },
   'worktree.watch': { params: types.worktree_ref, result: types.done },
   'worktree.unwatch': { params: types.worktree_ref, result: types.done },
   'search.files': { params: types.search_files, result: types.file_matches },
@@ -595,6 +599,23 @@ export const looseFiles = {
    */
   async write(token: string, text: string, expected: string): Promise<string> {
     return (await request('file.writeLoose', { token, text, expected })).version
+  },
+  /**
+   * Makes a new file with the text at an absolute path outside `worktrees`,
+   * which the user chose in a save dialog of the system, and keeps its token
+   * for a tab, as {@link looseFiles.open} does. Throws `conflict` when a file
+   * is there.
+   */
+  create(
+    path: string,
+    text: string,
+    worktrees: readonly string[],
+  ): Promise<{ token: string; name: string; version: string }> {
+    return request('file.createLoose', {
+      path,
+      text,
+      worktrees: [...worktrees],
+    })
   },
   /**
    * Makes the URL of an image, a video, or a sound of the file of a token,

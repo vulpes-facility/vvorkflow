@@ -15,8 +15,8 @@ export interface ClosedTab {
 
 /**
  * The entry of a tab that the user closes, or none for a tab that does not
- * come back: a terminal, whose terminal ended, and the Welcome and Settings
- * tabs. The entry keeps the place in the file and the scroll, and drops the
+ * come back: a terminal, whose terminal ended, an untitled tab, whose text
+ * the user saved or dropped, and the Welcome and Settings tabs. The entry keeps the place in the file and the scroll, and drops the
  * unsaved text, which the user saved or dropped at the close. A preview tab
  * comes back as a normal tab.
  */
@@ -34,7 +34,8 @@ export function closedTab(
     left: state.left,
   }
   const tab = tabOf(params && { ...params, editor: place, preview: undefined })
-  if (!tab || tab.kind === 'terminal') return undefined
+  if (!tab || tab.kind === 'terminal' || tab.kind === 'untitled')
+    return undefined
   return { tab, group, index }
 }
 

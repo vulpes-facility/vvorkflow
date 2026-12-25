@@ -37,6 +37,8 @@ Version 0.19 adds these changes to [version 0.18](https://github.com/vulpes-faci
 - **Open in external terminal** opens only the projects root or a folder of an open worktree, after the local engine checks the folder ([External terminal](architecture/workbench.md#external-terminal)).
 - The [Linux user service](architecture/engine.md#linux-user-service) keeps `~/.local/bin/vvorkflow-server` on the installed release for archives and Debian packages.
 - The Linux user command also installs in a home folder on NFS or FUSE, where the file system cannot exchange two links in one step ([Linux user service](architecture/engine.md#linux-user-service)).
+- **New text file** and a double-click on the empty part of a tab strip open an untitled tab, such as `Untitled-1`, with plain text ([Untitled files](architecture/workbench.md#untitled-files)).\
+  The workspace keeps its text as a draft, and its save asks for the path in the save dialog of the system in a window of the local engine, or in the name dialog of the app in a window of a remote engine.
 
 The [milestone table](#existing-milestones) gives the status of each milestone.
 

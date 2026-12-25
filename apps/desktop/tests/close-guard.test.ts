@@ -100,6 +100,24 @@ describe('the close guard', () => {
     expect(closing.has('b')).toBe(false)
   })
 
+  it('tells a save whether the panel closes after it', async () => {
+    const { guard: closing, asked } = guard()
+    const closed: string[] = []
+    const saves: boolean[] = []
+    closing.mark('a', {
+      title: 'Untitled-1',
+      save: (after = false) => {
+        saves.push(after)
+        return Promise.resolve(true)
+      },
+    })
+    await closing.save('a')
+    closing.close([panel('a', closed)])
+    await asked[0]?.save()
+    expect(saves).toEqual([false, true])
+    expect(closed).toEqual(['a'])
+  })
+
   it('keeps open a panel whose save did not go through', async () => {
     const { guard: closing, asked } = guard()
     const closed: string[] = []

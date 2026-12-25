@@ -211,6 +211,35 @@ describe('the tabs of a workspace', () => {
     })
   })
 
+  it('keeps an untitled tab with the draft of its text, and no other name', () => {
+    const editor = {
+      anchor: 5,
+      head: 5,
+      top: 0,
+      left: 0,
+      draft: { text: 'notes', expected: 'untitled' },
+    }
+    const untitled = {
+      params: { kind: 'untitled', name: 'Untitled-2', editor, pinned: true },
+    }
+    const state = captureTabs([
+      { panels: [untitled, readme], activePanel: untitled },
+    ])
+    expect(state.groups[0]).toEqual({
+      tabs: [
+        { kind: 'untitled', name: 'Untitled-2', editor, pinned: true },
+        readme.params,
+      ],
+      active: 0,
+    })
+    expect(parseTabs(JSON.parse(JSON.stringify(state)))).toEqual(state)
+    const other = { params: { kind: 'untitled', name: '../a.txt' } }
+    expect(captureTabs([{ panels: [other] }])).toEqual({ groups: [] })
+    expect(
+      parseTabs({ groups: [{ tabs: [{ kind: 'untitled', name: 'a' }] }] }),
+    ).toBeUndefined()
+  })
+
   it('names the terminal sessions of a state', () => {
     const state = captureTabs([
       { panels: [readme, shell], activePanel: readme },

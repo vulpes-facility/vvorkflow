@@ -29,6 +29,7 @@ export const engineFiles: FileSource = {
       throw thrown
     }
   },
+  create: (worktree, path, text) => writeFile(worktree, path, text),
   async head(worktree, path) {
     try {
       return await showFile(worktree, path)
@@ -51,6 +52,7 @@ export const engineLooseFiles: LooseFileSource = {
   close: looseFiles.close,
   read: looseFiles.read,
   mediaUrl: looseFiles.mediaUrl,
+  create: looseFiles.create,
   async write(token, text, expected) {
     try {
       return { version: await looseFiles.write(token, text, expected) }

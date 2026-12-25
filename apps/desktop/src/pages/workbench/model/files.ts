@@ -41,6 +41,13 @@ export interface FileSource {
     expected: string,
   ) => Promise<WriteAnswer>
   /**
+   * Makes a new file with the text, never over a file that is there.
+   *
+   * @returns The version. Rejects with an error that tells why, also when a
+   *   file is there.
+   */
+  create?: (worktree: string, path: string, text: string) => Promise<string>
+  /**
    * Reads a file in the commit `HEAD` of its worktree, for the diff.
    * Resolves to null for a file that is not in that commit, which the diff
    * shows as new; rejects with an error for each other refusal.
@@ -72,6 +79,17 @@ export interface LooseFileSource {
   write: (token: string, text: string, expected: string) => Promise<WriteAnswer>
   /** Makes the URL of an image, a video, or a sound, for its state now. */
   mediaUrl: (token: string, name: string) => Promise<string>
+  /**
+   * Makes a new file with the text at a full path outside `worktrees`, which
+   * the user chose in the save dialog of the system, never over a file that
+   * is there, and keeps its token for a tab, as {@link LooseFileSource.open}
+   * does.
+   */
+  create?: (
+    path: string,
+    text: string,
+    worktrees: readonly string[],
+  ) => Promise<{ token: string; name: string; version: string }>
 }
 
 /**

@@ -1,5 +1,8 @@
+import { useRef } from 'react'
 import {
   DockviewReact,
+  type DockviewApi,
+  type DockviewGroupPanel,
   type DockviewReadyEvent,
   type DockviewTheme,
   type IDockviewPanelProps,
@@ -16,13 +19,19 @@ interface EditorAreaProps {
   components: Record<string, React.FunctionComponent<IDockviewPanelProps>>
   /** Opens the first panels, after the editor area is ready. */
   onReady: (event: DockviewReadyEvent) => void
+  /**
+   * Opens a new untitled tab in a group, on a double-click on the empty part
+   * of its tab strip (`docs/architecture/workbench.md`, "Untitled files").
+   */
+  onNewTab?: (group: DockviewGroupPanel) => void
 }
 
 /**
  * The editor area: groups of tabs that the user can split and dock. Code,
  * terminals, and the Welcome page are all tabs here.
  */
-export function EditorArea({ components, onReady }: EditorAreaProps) {
+export function EditorArea({ components, onReady, onNewTab }: EditorAreaProps) {
+  const api = useRef<DockviewApi | undefined>(undefined)
   return (
     <main
       aria-label="Editor"
@@ -40,6 +49,19 @@ export function EditorArea({ components, onReady }: EditorAreaProps) {
           event.stopPropagation()
         }
       }}
+      onDoubleClick={(event) => {
+        // Dockview has no event for the empty part of a tab strip, after the
+        // last tab: its void container.
+        const strip =
+          event.button === 0 &&
+          event.target instanceof Element &&
+          event.target.closest('.dv-void-container')
+        if (!strip || !onNewTab) return
+        const group = api.current?.groups.find((candidate) =>
+          candidate.element.contains(strip),
+        )
+        if (group) onNewTab(group)
+      }}
     >
       <DockviewReact
         className="h-full"
@@ -51,7 +73,10 @@ export function EditorArea({ components, onReady }: EditorAreaProps) {
         theme={theme}
         components={components}
         defaultTabComponent={EditorTab}
-        onReady={onReady}
+        onReady={(event) => {
+          api.current = event.api
+          onReady(event)
+        }}
       />
     </main>
   )

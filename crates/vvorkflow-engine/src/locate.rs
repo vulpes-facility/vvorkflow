@@ -217,6 +217,89 @@ impl Engine {
         })
     }
 
+    /// Makes the new file `path`, an absolute path that the user chose in a
+    /// save dialog of the system, with `text`, and gives it as a loose file
+    /// for a tab of a local desktop, with its version. The file is outside `worktrees`, the
+    /// worktrees that the client knows, whose files it writes with
+    /// [`Engine::write_file`].
+    ///
+    /// Refuses a path that is not absolute or not of a file, a name that the
+    /// engine does not take, a `.git` name, a folder that does not exist,
+    /// the private folder of the projects root, a folder that is not on a
+    /// drive of this computer, a path in one of `worktrees`, and a file
+    /// that is there already (`conflict`), with the limits of a write.
+    pub fn create_loose(
+        &self,
+        path: &str,
+        text: &str,
+        worktrees: &[String],
+    ) -> Result<(LooseFile, FileVersion), EngineError> {
+        use crate::sharing::Volumes;
+        let chosen = Path::new(path);
+        let name = chosen.file_name().and_then(|name| name.to_str());
+        let (Some(parent), Some(name)) = (chosen.parent(), name) else {
+            return Err(crate::error(
+                ErrorCode::InvalidArgument,
+                format!("{} is not the path of a file.", crate::paths::shown(path)),
+            ));
+        };
+        if !chosen.is_absolute() {
+            return Err(crate::error(
+                ErrorCode::InvalidArgument,
+                format!("{} is not an absolute path.", crate::paths::shown(path)),
+            ));
+        }
+        let bytes = text.as_bytes();
+        if bytes.len() > files::TEXT_LIMIT {
+            return Err(files::too_large("The text"));
+        }
+        files::file_path(name)?;
+        files::refuse_git_name(chosen, name)?;
+        let folder = RealPath::resolve(parent).map_err(|failed| crate::io_error(failed, name))?;
+        let real = folder.child(name).ok_or_else(|| {
+            crate::error(
+                ErrorCode::InvalidArgument,
+                format!("{name} is not a name that the engine takes."),
+            )
+        })?;
+        let private = real
+            .relative_to(&self.projects.canonical)
+            .is_some_and(is_private_folder);
+        if private || self.lexically_private(real.as_path()) {
+            return Err(crate::error(
+                ErrorCode::PermissionDenied,
+                format!("The engine keeps its own files in the folder of {name}."),
+            ));
+        }
+        if !sharing::SystemVolumes.local(&folder) {
+            return Err(crate::error(
+                ErrorCode::PermissionDenied,
+                format!("Save {name} on a drive of this computer."),
+            ));
+        }
+        if self.known_root(&real, worktrees).is_some() {
+            return Err(crate::error(
+                ErrorCode::InvalidArgument,
+                format!("{name} is in an open folder of the workspace."),
+            ));
+        }
+        let _changes = self.changes()?;
+        let dir =
+            cap_std::fs::Dir::open_ambient_dir(folder.as_path(), cap_std::ambient_authority())
+                .map_err(|failed| crate::io_error(failed, name))?;
+        files::write_new(&dir, Path::new(name), bytes, name)?;
+        let file = loose_file(&real).ok_or_else(|| {
+            crate::error(
+                ErrorCode::NotFound,
+                format!("{name} is gone since the engine made it."),
+            )
+        })?;
+        let version = FileVersion {
+            version: files::version(bytes),
+        };
+        Ok((file, version))
+    }
+
     /// The deepest open root of `worktrees` that holds `real`.
     fn known_root(&self, real: &RealPath, worktrees: &[String]) -> Option<Arc<Root>> {
         let roots = self.roots.lock().expect("the roots lock is never poisoned");

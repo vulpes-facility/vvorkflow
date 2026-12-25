@@ -346,7 +346,7 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
     The menu shows a batch close only when it closes another tab than the tab of the menu.\
     These commands have no default key, because Ctrl+Shift+K and Command+Shift+K delete a line in the editor; the user can give them keys in Hotkeys.
 15. **Reopen closed tab** (`mod+Shift+Y`, in the File menu) opens again the last tab that the user closed in the workspace of the window, in its group and at its place on its side of the pinned tabs, or in the active group when its group is gone.\
-    The window keeps the last 20 closed tabs of a file, a diff, a preview, a review and a browser page; a terminal tab, Welcome and Settings do not come back.\
+    The window keeps the last 20 closed tabs of a file, a diff, a preview, a review and a browser page; a terminal tab, an [untitled tab](#untitled-files), Welcome and Settings do not come back.\
     A closed tab keeps its place in the file, its scroll, its language, its viewer and its pin; it does not keep unsaved text, which the user saved or dropped at the close, and a preview tab comes back as a normal tab.\
     A browser tab comes back with its address in a new page.\
     A tab of a worktree that the window no longer shows does not come back, and a tab that is open shows.\
@@ -389,6 +389,40 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
 `apps/desktop/e2e/editor-groups.spec.ts` checks the split, the text of the panes, their close and the group keys.\
 `apps/desktop/e2e/tab-switch.spec.ts` and `apps/desktop/e2e/tab-move.spec.ts` check the keys from a terminal tab and from an editor tab, the drags, and the state of the workspace.\
 `apps/desktop/e2e-app/system-input.test.ts` checks a real drag of the mouse and real keys of the keyboard in the app on Windows, only on a runner of CI.
+
+### Untitled files
+
+1. **New text file**, in the File menu and the command palette, opens an untitled tab in the active group.\
+   A double-click on the empty part of the tab strip of a group, after its last tab, opens one in that group.\
+   A double-click on a tab opens none: it keeps a preview tab open ([Tabs](#tabs), rule 10).\
+   **New text file** has no default key, because `mod+N` is **New project**; the user can give it a key in Hotkeys, and Keyboard shortcuts lists the double-click with the other pointer gestures.
+2. The name of the tab is `Untitled-1`, or the lowest `Untitled-N` that no untitled tab of the window has, as in VS Code.\
+   Its editor gets the keyboard focus, and shows plain text until the save.
+3. Each text but the empty text is an unsaved edit.\
+   The state of the workspace keeps the tab, with its text as a draft, in the state of the local engine and in the backup of a remote workspace ([Workspace backups](workspaces.md#workspace-backups)).\
+   So a close of the window, a switch of the workspace and a restart bring the tab and its text back, and the counts of the drafts include it.
+4. A close of an untitled tab with text asks the question before a close, with **Save**, **Do not save** and **Cancel**; an empty untitled tab closes with no question.\
+   **Reopen closed tab** does not open an untitled tab again ([Tabs](#tabs), rule 15).
+5. `mod+S` and **Save** on an untitled tab ask where to save the text:
+   - A window of the local engine shows the save dialog of the system at `Untitled-N.txt` in the suggested folder.\
+     The dialog asks before it replaces a file that is there.
+   - A window of a remote engine cannot browse the folders of that engine with a dialog of the system.\
+     It shows the name dialog of the app, with the path of the new file in the worktree of the suggested folder, and refuses the path of a file that is there.
+
+   The suggested folder is the folder of the Explorer row that the user selected last: the folder of the row, the folder of a file, or the root of a worktree.\
+   With no selected row, it is the root of the worktree where a new terminal starts.\
+   A window of a remote engine with no open folder cannot save an untitled tab, and tells it in the status bar.
+
+6. The save writes the file by the rules of the engine:
+   - A path in an open worktree is a new file of `file.write` with no `expected` version, or, after the question of the save dialog, the file that is there, with the version of a new read.
+   - A path outside the worktrees, only in a window of the local engine, takes `entry.locate`, `entry.openLoose` and `file.writeLoose` for a file that is there, and `file.createLoose` for a new file ([Files outside the worktrees](files.md#files-outside-the-worktrees), rule 9).
+7. After the save, a file tab of the saved file takes the place of the untitled tab, with its cursor and its scroll, and a tab of that file that is open shows instead.\
+   After **Save** in the question before a close, the tab closes.\
+   A save that does not go through keeps the tab and its text, and shows its error in the status bar, or in the name dialog.
+
+`untitledName`, `folderOfRow` and `saveUntitled` in `apps/desktop/src/pages/workbench/model/untitled.ts` have the names, the suggested folder and the writes, and `useUntitledSaves` in `apps/desktop/src/pages/workbench/ui/editor-area/use-untitled-saves.tsx` asks for the path.\
+`openUntitled` and `replaceUntitled` in `apps/desktop/src/pages/workbench/ui/editor-area/tabs.ts` apply the tabs to dockview, and `chooseSavePath` in `apps/desktop/src/pages/workbench/api/save-dialog.ts` shows the save dialog of the system.\
+`apps/desktop/tests/untitled.test.ts` checks the names and the writes, and `apps/desktop/e2e/untitled.spec.ts` checks the double-click, the close question and the name dialog.
 
 ## Zoom
 

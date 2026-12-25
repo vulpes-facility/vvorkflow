@@ -145,6 +145,11 @@ pub enum Request {
     /// Answers its new [`FileVersion`]. Since protocol 20.
     #[serde(rename = "file.writeLoose")]
     WriteLoose(WriteLoose),
+    /// Makes a new file outside the worktrees for a tab of a local desktop,
+    /// and keeps it as [`Request::OpenLoose`] keeps a token. Answers a
+    /// [`LooseCreated`]. Since protocol 20.
+    #[serde(rename = "file.createLoose")]
+    CreateLoose(CreateLoose),
     /// Answers the [`FileText`] of a file in the commit `HEAD`.
     #[serde(rename = "git.show")]
     ShowFile(ShowFile),
@@ -276,6 +281,8 @@ pub enum Response {
     Entries(Vec<DirectoryEntry>),
     Entry(ResolvedEntry),
     Located(Located),
+    // Before `Version`, which has a part of its fields.
+    LooseCreated(LooseCreated),
     // Before `Range`, which has a part of its fields.
     CopyRange(CopyRange),
     Status(Vec<ChangedPath>),
@@ -516,6 +523,32 @@ pub struct WriteLoose {
     pub text: String,
     /// The version of the file that the text replaces.
     pub expected: String,
+}
+
+/// Makes a new file with the text at an absolute path outside the worktrees
+/// that the client knows, which the user chose in a save dialog of the
+/// system. Only a client on the computer of the engine makes one, never
+/// over a file that is there, and only on a drive of that computer.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateLoose {
+    /// The absolute path of the new file.
+    pub path: String,
+    pub text: String,
+    /// The worktrees that the client knows, as `folder.open` answered them:
+    /// a path in an open one of these is refused, because the client writes
+    /// it with `file.write`.
+    pub worktrees: Vec<String>,
+}
+
+/// The new file of [`CreateLoose`]: the token that a tab keeps, as
+/// `entry.openLoose` keeps one, the name of the file, and its version.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LooseCreated {
+    pub token: String,
+    pub name: String,
+    pub version: String,
 }
 
 /// Where a path of [`LocateEntry`] is. The answer never holds the absolute
@@ -2011,6 +2044,8 @@ pub fn schema() -> schemars::Schema {
         resolve_loose: ResolveLoose,
         loose_ref: LooseRef,
         write_loose: WriteLoose,
+        create_loose: CreateLoose,
+        loose_created: LooseCreated,
         read_status: ReadStatus,
         git_state: GitState,
         git_update: GitUpdate,

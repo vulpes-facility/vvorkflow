@@ -373,7 +373,8 @@ impl Engine {
             Request::OpenLoose(_)
             | Request::CloseLoose(_)
             | Request::ReadLoose(_)
-            | Request::WriteLoose(_) => {
+            | Request::WriteLoose(_)
+            | Request::CreateLoose(_) => {
                 return Err(error(
                     ErrorCode::PermissionDenied,
                     "Only the local app can open a file outside the open folders.".to_owned(),
@@ -762,6 +763,7 @@ impl Engine {
             | Request::CloseLoose(_)
             | Request::ReadLoose(_)
             | Request::WriteLoose(_)
+            | Request::CreateLoose(_)
             | Request::ReadCopyRange(_) => {
                 return Err(error(
                     ErrorCode::FailedPrecondition,

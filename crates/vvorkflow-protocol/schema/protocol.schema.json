@@ -602,6 +602,31 @@
         "path"
       ]
     },
+    "create_loose": {
+      "description": "Makes a new file with the text at an absolute path outside the worktrees\nthat the client knows, which the user chose in a save dialog of the\nsystem. Only a client on the computer of the engine makes one, never\nover a file that is there, and only on a drive of that computer.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "The absolute path of the new file.",
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "worktrees": {
+          "description": "The worktrees that the client knows, as `folder.open` answered them:\na path in an open one of these is refused, because the client writes\nit with `file.write`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "path",
+        "text",
+        "worktrees"
+      ]
+    },
     "create_project": {
       "description": "Makes a project: a new, empty folder directly in the projects root.",
       "type": "object",
@@ -1943,6 +1968,26 @@
       },
       "required": [
         "located"
+      ]
+    },
+    "loose_created": {
+      "description": "The new file of [`CreateLoose`]: the token that a tab keeps, as\n`entry.openLoose` keeps one, the name of the file, and its version.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "token": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "token",
+        "name",
+        "version"
       ]
     },
     "loose_ref": {
@@ -4195,6 +4240,45 @@
           ]
         },
         {
+          "description": "Makes a new file outside the worktrees for a tab of a local desktop,\nand keeps it as [`Request::OpenLoose`] keeps a token. Answers a\n[`LooseCreated`]. Since protocol 20.",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "file.createLoose"
+            },
+            "params": {
+              "description": "Makes a new file with the text at an absolute path outside the worktrees\nthat the client knows, which the user chose in a save dialog of the\nsystem. Only a client on the computer of the engine makes one, never\nover a file that is there, and only on a drive of that computer.",
+              "type": "object",
+              "properties": {
+                "path": {
+                  "description": "The absolute path of the new file.",
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "worktrees": {
+                  "description": "The worktrees that the client knows, as `folder.open` answered them:\na path in an open one of these is refused, because the client writes\nit with `file.write`.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "path",
+                "text",
+                "worktrees"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
           "description": "Answers the [`FileText`] of a file in the commit `HEAD`.",
           "type": "object",
           "properties": {
@@ -6165,6 +6249,8 @@
     "resolve_loose",
     "loose_ref",
     "write_loose",
+    "create_loose",
+    "loose_created",
     "read_status",
     "git_state",
     "git_update",

@@ -77,7 +77,11 @@ export function worktreeOf(
  * current worktree of the first project that opened.
  */
 export function terminalWorktree(
-  repositories: readonly (Repository | undefined)[],
+  repositories: readonly (
+    | Pick<Repository, 'worktrees'>
+    | { worktrees: readonly { path: string; current?: boolean }[] }
+    | undefined
+  )[],
   viewed: string | undefined,
 ): string | undefined {
   const opened = repositories.filter((repository) => repository !== undefined)

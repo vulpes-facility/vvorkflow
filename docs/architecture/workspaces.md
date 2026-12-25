@@ -131,7 +131,7 @@ open another one ──► its tabs take the place of the last tabs; the termina
 ### Tabs
 
 1. The Welcome tab and the Settings tab belong to no workspace: they stay when the current workspace changes.
-2. Each other tab belongs to the workspace that is current when the tab opens: a file tab with the text, the diff, the Markdown preview, or the media viewer, a terminal tab, and a browser tab.\
+2. Each other tab belongs to the workspace that is current when the tab opens: a file tab with the text, the diff, the Markdown preview, or the media viewer, an [untitled tab](workbench.md#untitled-files), a terminal tab, and a browser tab.\
    Only the tabs of the current workspace show.\
    A tab of a [file outside the worktrees](files.md#files-outside-the-worktrees) closes with its workspace, and the state of the workspace does not keep it.
 3. The local engine keeps the state of each local workspace: its tabs, their groups, their order, the active tab, the [preview tab](workbench.md#tabs) of each group, and the pin of each tab.\
@@ -144,8 +144,9 @@ open another one ──► its tabs take the place of the last tabs; the termina
 5. When a workspace becomes current, the window restores its groups, tab order, active tabs and split sizes.\
    A file comes back with a pane in each group that had one ([Tabs](workbench.md#tabs), rule 18).\
    It waits for the list of live sessions before it restores terminal tabs.\
-   A tab with no live session or a missing file without a draft does not come back.
-6. Closing a file tab with edits MUST ask whether to save, discard or cancel.\
+   A tab with no live session or a missing file without a draft does not come back.\
+   An untitled tab has no file, so it comes back with its draft in each workspace.
+6. Closing a file tab or an untitled tab with edits MUST ask whether to save, discard or cancel.\
    Switching workspaces and closing the window MUST keep the edits in a [workspace backup](#workspace-backups).\
    No backup keeps the edits of a file outside the worktrees, so a switch and a close MUST ask about them first.
 
@@ -196,6 +197,9 @@ A remote backup MUST NOT replace the local backup.
 
 A file or diff tab records its selection and scroll position.\
 A draft also records the edited text and the version of the original file.\
+An untitled tab records its name, and its text as a draft of the empty text, whose version is `untitled`.\
+The counts of the drafts count it as each other draft, also in a backup of a remote workspace.\
+An app of an earlier version that does not know the untitled tab cannot read such a state, and opens the workspace with no tabs.\
 The app keeps the undo and redo history of a draft when its serialized length is below 262144 UTF-16 code units.\
 If the original changes, the editor MUST keep the draft and check its original version on Save.\
 If the worktree is unavailable, the app retains the draft until that worktree opens again.\

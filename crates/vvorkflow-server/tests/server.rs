@@ -2427,6 +2427,58 @@ async fn only_a_local_client_gets_the_path_of_a_loose_file() {
 /// A tab of the local app opens a loose file by its token, reads and writes
 /// its text only after the open, and ends the token with its close; another
 /// connection and a remote client reach nothing through the token.
+/// A tab of the local app makes a new file outside the worktrees, never
+/// over a file that is there, and keeps it with its token; a remote client
+/// cannot make one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_local_tab_creates_a_new_file_outside_the_worktrees() {
+    let place = place();
+    let notes = place.root.parent().unwrap().join("untitled-notes.txt");
+    let engine = Arc::new(Engine::new(&place.root).unwrap());
+    let endpoint = place.endpoint.clone();
+    let (remote, port) = remote_listener().await;
+    let server = {
+        let engine = Arc::clone(&engine);
+        tokio::spawn(async move { serve(&endpoint, engine, limits(), Some(remote)).await })
+    };
+    let mut socket = connect(&place.endpoint).await;
+    hello(&mut socket, PROTOCOL_VERSION).await;
+    let create = json!({"path": notes.to_string_lossy(), "text": "one\n", "worktrees": []});
+    let made = local(&mut socket, 2, "file.createLoose", create.clone()).await;
+    assert_eq!(made["result"]["name"], "untitled-notes.txt", "{made}");
+    let token = made["result"]["token"].clone();
+    assert!(token.is_string(), "{made}");
+    assert_eq!(std::fs::read_to_string(&notes).unwrap(), "one\n");
+    let read = local(&mut socket, 3, "file.readLoose", json!({"token": token})).await;
+    assert_eq!(read["result"]["text"], "one\n", "{read}");
+    assert_eq!(read["result"]["version"], made["result"]["version"]);
+    let again = local(&mut socket, 4, "file.createLoose", create).await;
+    assert_eq!(again["error"]["code"], "conflict", "{again}");
+
+    let header = format!("Bearer {TOKEN}");
+    let mut other = connect_remote(port, Some(&header)).await.unwrap();
+    request(
+        &mut other,
+        1,
+        "hello",
+        json!({"protocol": PROTOCOL_VERSION}),
+    )
+    .await;
+    let elsewhere = place.root.parent().unwrap().join("remote-notes.txt");
+    let params = json!({"path": elsewhere.to_string_lossy(), "text": "", "worktrees": []});
+    let refused = request(&mut other, 2, "file.createLoose", params).await;
+    assert_eq!(refused["error"]["code"], "permissionDenied", "{refused}");
+    assert!(!elsewhere.exists());
+
+    send(
+        &mut socket,
+        json!({"id": 5, "method": "shutdown", "params": {}}),
+    )
+    .await;
+    receive(&mut socket).await;
+    server.await.unwrap().unwrap();
+}
+
 #[tokio::test]
 async fn a_local_tab_reads_and_writes_a_loose_file_through_its_token() {
     let place = place();

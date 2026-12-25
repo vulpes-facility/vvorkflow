@@ -59,10 +59,18 @@ async function existingTabs(
     ...(parsed.unavailable ?? []),
     ...parsed.groups.flatMap((group) => group.tabs),
   ].filter(
-    (tab) => 'editor' in tab && tab.editor?.draft && !roots.has(tab.worktree),
+    (tab) =>
+      'worktree' in tab &&
+      'editor' in tab &&
+      tab.editor?.draft &&
+      !roots.has(tab.worktree),
   )
   const found = (parsed.unavailable ?? []).filter(
-    (tab) => 'editor' in tab && tab.editor?.draft && roots.has(tab.worktree),
+    (tab) =>
+      'worktree' in tab &&
+      'editor' in tab &&
+      tab.editor?.draft &&
+      roots.has(tab.worktree),
   )
   if (found.length) parsed.groups.push({ tabs: found })
   const listings = new Map<string, Promise<Set<string>>>()
@@ -87,7 +95,13 @@ async function existingTabs(
     parsed.groups.map(async (group) => {
       const kept = await Promise.all(
         group.tabs.map(async (tab) => {
-          if (tab.kind === 'terminal' || tab.kind === 'browser') return true
+          // An untitled tab has no file, and keeps its text as a draft.
+          if (
+            tab.kind === 'terminal' ||
+            tab.kind === 'browser' ||
+            tab.kind === 'untitled'
+          )
+            return true
           if (!roots.has(tab.worktree)) return false
           if (tab.kind === 'review' || tab.editor?.draft) return true
           const slash = tab.path.lastIndexOf('/')

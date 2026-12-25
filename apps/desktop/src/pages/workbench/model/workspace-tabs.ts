@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { normalizeGroupPreviews, paneKind } from './preview-tab'
 import { pinnedFirst } from './tab-order'
+import { UNTITLED_NAME } from './untitled'
 
 const editorState = z.object({
   anchor: z.number().int().nonnegative(),
@@ -48,6 +49,16 @@ const tab = z.union([
     pinned,
   }),
   z.object({ kind: z.literal('terminal'), sessionId: z.string(), pinned }),
+  /**
+   * A new text file that has no path yet, as `Untitled-1`, with its text as
+   * the draft of its editor (`untitled.ts`).
+   */
+  z.object({
+    kind: z.literal('untitled'),
+    name: z.string().regex(UNTITLED_NAME),
+    editor: editorState.optional(),
+    pinned,
+  }),
   z.object({
     kind: z.literal('browser'),
     browserId: z.string(),
@@ -138,6 +149,8 @@ export interface TabParams {
   sessionId?: string
   browserId?: string
   url?: string
+  /** The name of an untitled tab, as `Untitled-1`. */
+  name?: string
 }
 
 /** A group of the editor area, with its panels in their order. */
@@ -210,6 +223,17 @@ export function tabOf(params: TabParams | undefined): WorkspaceTab | undefined {
     return { kind, worktree, path, comparison: params.comparison, ...pin }
   if (kind === 'terminal' && sessionId !== undefined)
     return { kind, sessionId, ...pin }
+  if (
+    kind === 'untitled' &&
+    params?.name !== undefined &&
+    UNTITLED_NAME.test(params.name)
+  )
+    return {
+      kind,
+      name: params.name,
+      ...(params.editor && { editor: params.editor }),
+      ...pin,
+    }
   if (kind === 'browser' && browserId !== undefined)
     return url === undefined
       ? { kind, browserId, ...pin }

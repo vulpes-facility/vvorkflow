@@ -31,6 +31,7 @@ import {
   type CloseScope,
 } from '../../model/tab-order'
 import type { ClosedTab } from '../../model/closed-tabs'
+import { untitledName, type SavedFile } from '../../model/untitled'
 import { focusContent, focusTab } from './focus-tab'
 import type { EditorTabParams } from './editor-tab'
 
@@ -382,6 +383,8 @@ function keptPanelId(kept: WorkspaceTab): string {
       return terminalPanelId(kept.sessionId)
     case 'browser':
       return `browser\0${kept.browserId}`
+    case 'untitled':
+      return untitledPanelId(kept.name)
     default:
       return filePanelId(paneKind(kept), kept.worktree, kept.path)
   }
@@ -628,6 +631,104 @@ function addFile(
   })
 }
 
+/** The id of the panel of an untitled tab, by its name. */
+export function untitledPanelId(name: string): string {
+  return `untitled\0${name}`
+}
+
+/** The names of the untitled tabs of the window. */
+function untitledNames(api: DockviewApi): string[] {
+  return api.panels.flatMap((panel) => {
+    const params = panel.params as EditorTabParams | undefined
+    return params?.kind === 'untitled' && params.name ? [params.name] : []
+  })
+}
+
+function addUntitled(
+  api: DockviewApi,
+  name: string,
+  {
+    position,
+    editor,
+    pinned,
+  }: {
+    position?: AddPanelPositionOptions
+    editor?: EditorSnapshot
+    pinned?: boolean
+  } = {},
+): IDockviewPanel {
+  const params: EditorTabParams = {
+    kind: 'untitled',
+    name,
+    ...(editor && { editor }),
+    ...(pinned && { pinned }),
+  }
+  return api.addPanel({
+    id: untitledPanelId(name),
+    component: 'untitled',
+    title: name,
+    params,
+    position,
+  })
+}
+
+/**
+ * New text file (`docs/architecture/workbench.md`, "Untitled files"): opens
+ * an empty untitled tab with the lowest free name, as `Untitled-1`, at the
+ * end of `group`, or of the active group, and gives its editor the focus.
+ */
+export function openUntitled(api: DockviewApi, group?: DockviewGroupPanel) {
+  const target = group ?? api.activeGroup
+  const panel = addUntitled(api, untitledName(untitledNames(api)), {
+    position: target && { referenceGroup: target, direction: 'within' },
+  })
+  placeTab(panel)
+  showTab(panel)
+}
+
+/**
+ * Shows the saved file of an untitled tab in a file tab, at the place of the
+ * untitled tab, which the guard then closes, with the cursor and the scroll
+ * position of its editor. A tab of the file that is open shows instead.
+ */
+export function replaceUntitled(
+  api: DockviewApi,
+  panel: IDockviewPanel,
+  saved: SavedFile,
+  guard: CloseGuard,
+  editor?: EditorSnapshot,
+) {
+  const loose = 'loose' in saved ? saved.loose : undefined
+  const worktree = 'worktree' in saved ? saved.worktree : undefined
+  const open = findFilePanel(
+    api,
+    'file',
+    worktree,
+    saved.path,
+    loose !== undefined,
+  )
+  const group = panel.group
+  const added =
+    open ??
+    addFile(api, 'file', worktree, saved.path, {
+      loose,
+      pinned: panel.params?.pinned === true,
+      editor: editor && {
+        anchor: editor.anchor,
+        head: editor.head,
+        top: editor.top,
+        left: editor.left,
+      },
+      position: {
+        referenceGroup: group,
+        direction: 'within',
+        index: group.panels.indexOf(panel),
+      },
+    })
+  guard.release(panel, 'untitled-saved')
+  showTab(added)
+}
+
 export function terminalPanelId(session: string): string {
   return `terminal:${session}`
 }
@@ -796,6 +897,14 @@ function addTab(
   position: AddPanelPositionOptions | undefined,
   group: DockviewGroupPanel | undefined,
 ): IDockviewPanel | undefined {
+  if (kept.kind === 'untitled')
+    return api.getPanel(untitledPanelId(kept.name))
+      ? undefined
+      : addUntitled(api, kept.name, {
+          position,
+          editor: kept.editor,
+          pinned: kept.pinned,
+        })
   const file = kept.kind !== 'terminal' && kept.kind !== 'browser'
   if (file && group && paneOf(group.panels, keptPanelId(kept))) return
   if (kept.kind === 'review')

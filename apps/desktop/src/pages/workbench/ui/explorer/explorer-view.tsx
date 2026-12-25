@@ -30,6 +30,7 @@ import {
   type FolderToRead,
   type OpenExternalEntry,
   type RowPlace,
+  type TreeNode,
 } from '../../model/explorer'
 import { ChangesContext } from '../../model/changes'
 import { NameDialog } from '../name-dialog/name-dialog'
@@ -54,8 +55,8 @@ interface ExplorerViewProps {
   defaultExpanded?: string[]
   /** Opens a file, in preview or as a normal tab (`ExplorerTree`). */
   onOpenFile?: (id: string, preview: boolean) => void
-  /** Tells the id of each row that the user selects. */
-  onSelect?: (id: string) => void
+  /** Tells the id and the kind of each row that the user selects. */
+  onSelect?: (id: string, kind: TreeNode['kind']) => void
   /** Opens a folder in the external terminal, from the menu of its row. */
   onOpenInTerminal?: (worktree: string, path: string) => void
   /** Takes a repository away from the workspace, from the menu of its row. */

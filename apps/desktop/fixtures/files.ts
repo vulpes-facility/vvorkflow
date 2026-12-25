@@ -106,6 +106,16 @@ export function sampleFiles(): SampleFiles {
       tell(worktree, path)
       return Promise.resolve({ version: written.version })
     },
+    // A new file, never over a file that a read or a write made.
+    create: (worktree, path, text) => {
+      const key = `${worktree}\0${path}`
+      if (files.has(key))
+        return Promise.reject(new Error(`${path} is there already.`))
+      const written = snapshot(text)
+      files.set(key, written)
+      tell(worktree, path)
+      return Promise.resolve(written.version)
+    },
     mediaUrl: (_worktree, path) =>
       Promise.resolve(`/media/${path.split('/').at(-1)}`),
     head: (_worktree, path) => {

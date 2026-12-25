@@ -76,6 +76,7 @@ export const assignable = {
   'markdown-split': { name: 'Open Markdown preview to the side' },
   'new-window': { name: 'New window', keys: ['mod+shift+n'] },
   'new-project': { name: 'New project…', keys: ['mod+n'] },
+  'new-text-file': { name: 'New text file' },
   'open-folder': { name: 'Open folder…', keys: ['mod+o'] },
   'open-workspace': { name: 'Open workspace…' },
   // No default key of Windows Terminal, GNOME Terminal or Terminal.app, and
