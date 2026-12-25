@@ -27,6 +27,7 @@ export function IconAction({
   action,
   disabled,
   pressed,
+  keepFocus,
 }: {
   label: string
   icon: LucideIcon
@@ -38,6 +39,11 @@ export function IconAction({
    * `aria-pressed`.
    */
   pressed?: boolean
+  /**
+   * True keeps the focus where it is on a press of a pointer, such as in a
+   * terminal, so that the soft keyboard stays open. Tab still reaches it.
+   */
+  keepFocus?: boolean
 }) {
   return (
     <Button
@@ -51,6 +57,7 @@ export function IconAction({
       title={label}
       aria-label={label}
       aria-pressed={pressed}
+      onPointerDown={keepFocus ? (e) => e.preventDefault() : undefined}
       onClick={action}
       disabled={disabled}
     >
@@ -73,6 +80,7 @@ export function TextSizeAction({
       icon={ALargeSmall}
       action={toggle}
       pressed={shown}
+      keepFocus
     />
   )
 }
