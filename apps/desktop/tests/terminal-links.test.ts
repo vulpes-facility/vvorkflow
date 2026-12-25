@@ -323,21 +323,20 @@ describe('the text of a line of the terminal', () => {
 
 describe('taps on the terminal output', () => {
   // Ten pixels per cell, a word at x=5 and a link at x=65.
-  async function surface(manual = true) {
-    const terminal = new Terminal({ cols: 30, rows: 2, allowProposedApi: true })
-    await new Promise<void>((resolve) =>
-      terminal.write('older\r\nword https://example.org\r\n', resolve),
-    )
+  async function surface(scrollback = 1000) {
+    const terminal = new Terminal({
+      cols: 30,
+      rows: 2,
+      scrollback,
+      allowProposedApi: true,
+    })
+    const write = (data: string) =>
+      new Promise<void>((resolve) => terminal.write(data, resolve))
+    await write('older\r\nword https://example.org\r\n')
     const host = new EventTarget() as HTMLElement
     // Dispatch document capture and element listeners on the same target.
-    const show = vi.fn()
-    const setAttribute = vi.fn()
-    Object.assign(host, {
-      ownerDocument: host,
-      defaultView: {
-        navigator: { virtualKeyboard: manual ? { show } : undefined },
-      },
-    })
+    Object.assign(host, { ownerDocument: host })
+    const removeAttribute = vi.fn()
     const screen = {
       getBoundingClientRect: () => ({
         left: 0,
@@ -352,7 +351,7 @@ describe('taps on the terminal output', () => {
     tapWebLinks(
       Object.assign(terminal, {
         element: { querySelector: () => screen },
-        textarea: { setAttribute },
+        textarea: { inputMode: 'none', removeAttribute },
         focus,
       }) as unknown as Parameters<typeof tapWebLinks>[0],
       host,
@@ -384,8 +383,8 @@ describe('taps on the terminal output', () => {
       touch,
       open,
       focus,
-      show,
-      setAttribute,
+      write,
+      removeAttribute,
       dispose() {
         bindings.abort()
         terminal.dispose()
@@ -394,8 +393,7 @@ describe('taps on the terminal output', () => {
   }
 
   it('focuses on a still tap and opens a tapped address without another focus', async () => {
-    const { touch, open, focus, show, setAttribute, dispose } = await surface()
-    expect(setAttribute).toHaveBeenCalledWith('virtualkeyboardpolicy', 'manual')
+    const { touch, open, focus, removeAttribute, dispose } = await surface()
     touch('pointerdown', 5)
     touch('pointerup', 5)
     expect(focus).toHaveBeenCalledOnce()
@@ -404,24 +402,48 @@ describe('taps on the terminal output', () => {
     touch('pointerup', 68, 9)
     expect(open).toHaveBeenCalledWith('https://example.org/')
     expect(focus).toHaveBeenCalledOnce()
-    expect(show).toHaveBeenCalledOnce()
-    expect(focus).toHaveBeenCalledBefore(show)
+    expect(removeAttribute).toHaveBeenCalledExactlyOnceWith('inputmode')
+    expect(removeAttribute).toHaveBeenCalledBefore(focus)
     dispose()
   })
 
-  it('leaves the keyboard automatic where manual control is unavailable', async () => {
-    const { touch, focus, setAttribute, dispose } = await surface(false)
-    expect(setAttribute).not.toHaveBeenCalled()
+  it('keeps a tap while new output follows the bottom or leaves the view on its row', async () => {
+    const { terminal, write, touch, focus, dispose } = await surface()
     touch('pointerdown', 5)
+    await write('a\r\nb\r\nc\r\n')
     touch('pointerup', 5)
     expect(focus).toHaveBeenCalledOnce()
+    terminal.scrollLines(-1)
+    touch('pointerdown', 5)
+    await write('d\r\ne\r\n')
+    touch('pointerup', 5)
+    expect(focus).toHaveBeenCalledTimes(2)
+    expect(terminal.markers).toHaveLength(0)
+    dispose()
+  })
+
+  it('follows a row when the scrollback trims and cancels when the user scrolls away', async () => {
+    const { terminal, write, touch, focus, dispose } = await surface(4)
+    await write('a\r\nb\r\nc\r\n')
+    terminal.scrollLines(-1)
+    touch('pointerdown', 5)
+    await write('d\r\n')
+    touch('pointerup', 5)
+    expect(focus).toHaveBeenCalledOnce()
+    touch('pointerdown', 5)
+    terminal.scrollLines(1)
+    terminal.scrollLines(-1)
+    touch('pointerup', 5)
+    expect(focus).toHaveBeenCalledOnce()
+    expect(terminal.markers).toHaveLength(0)
     dispose()
   })
 
   it.each([5, 65])(
     'cancels a tap at x=%i on movement, scroll, cancellation or a second finger',
     async (x) => {
-      const { terminal, touch, open, focus, show, dispose } = await surface()
+      const { terminal, touch, open, focus, removeAttribute, dispose } =
+        await surface()
       touch('pointerdown', x)
       touch('pointermove', x, 7)
       terminal.scrollLines(-1)
@@ -446,7 +468,7 @@ describe('taps on the terminal output', () => {
       touch('pointerup', x)
       touch('pointerup', x + 50, 5, 2)
       expect(focus).not.toHaveBeenCalled()
-      expect(show).not.toHaveBeenCalled()
+      expect(removeAttribute).not.toHaveBeenCalled()
       expect(open).not.toHaveBeenCalled()
       dispose()
     },

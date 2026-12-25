@@ -10,7 +10,12 @@ import { readColorToken, readPixelToken, readToken } from '@/shared/lib'
 import { Button } from './button'
 import { bridgeHangulComposition } from './hangul-composition'
 import { terminalFind, type TerminalFind } from './terminal-find'
-import { refocus, terminalInput, type TerminalInput } from './terminal-input'
+import {
+  focusForTyping,
+  refocus,
+  terminalInput,
+  type TerminalInput,
+} from './terminal-input'
 import { holdKeyUps, windowsKeys } from './terminal-keyboard'
 import {
   fileUrlTarget,
@@ -703,7 +708,7 @@ export function TerminalSurface({
             disabled={readOnly || pauseInput}
             onClick={() => {
               session.resumeInput?.()
-              terminalRef.current?.focus()
+              if (terminalRef.current) focusForTyping(terminalRef.current)
             }}
           >
             Resume input

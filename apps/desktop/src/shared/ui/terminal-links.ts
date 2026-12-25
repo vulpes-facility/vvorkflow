@@ -1,4 +1,5 @@
-import type { ILink, Terminal } from '@xterm/xterm'
+import type { ILink, IMarker, Terminal } from '@xterm/xterm'
+import { focusForTyping } from './terminal-input'
 
 /**
  * The links in the output of a terminal program
@@ -423,16 +424,16 @@ export function tapWebLinks(
   opener: () => ((url: string) => void) | undefined,
   signal: AbortSignal,
 ) {
-  // Back hides the keyboard but leaves the textarea focused. WebView can
-  // show it again at the end of any touch, even without a call to focus().
-  // Where the browser supports manual control, let only a tap request it.
-  const browser = element.ownerDocument.defaultView?.navigator as
-    { virtualKeyboard?: { show(): void } } | undefined
-  const keyboard = browser?.virtualKeyboard
-  if (keyboard)
-    terminal.textarea?.setAttribute('virtualkeyboardpolicy', 'manual')
   let tap:
-    { id: number; x: number; y: number; time: number; url?: string } | undefined
+    | {
+        id: number
+        x: number
+        y: number
+        time: number
+        url?: string
+        top?: IMarker
+      }
+    | undefined
   const linkAt = (x: number, y: number) => {
     const cell = cellAt(terminal, x, y)
     return cell && webLinkAt(terminal, cell.x, cell.y)
@@ -442,11 +443,25 @@ export function tapWebLinks(
     listener: (event: HTMLElementEventMap[K]) => void,
   ) => element.addEventListener(type, listener, { capture: true, signal })
   const cancel = () => {
+    tap?.top?.dispose()
     tap = undefined
   }
-  // A scroll can move the buffer and return to the same row before release.
-  const scroll = terminal.onScroll(cancel)
-  signal.addEventListener('abort', () => scroll.dispose(), { once: true })
+  // xterm.js also reports a scroll when a program prints. Let the view
+  // follow the bottom or keep its first row as the scrollback trims.
+  // A scroll away and back before release still cancels the tap.
+  const scroll = terminal.onScroll(() => {
+    if (!tap) return
+    const { viewportY, baseY } = terminal.buffer.active
+    if (viewportY !== (tap.top?.line ?? baseY)) cancel()
+  })
+  signal.addEventListener(
+    'abort',
+    () => {
+      cancel()
+      scroll.dispose()
+    },
+    { once: true },
+  )
   // Cancel before the terminal starts a new tap. A second finger can land
   // outside the terminal and lift after the first one.
   element.ownerDocument.addEventListener('pointerdown', cancel, {
@@ -459,12 +474,17 @@ export function tapWebLinks(
     const url = linkAt(event.clientX, event.clientY)
     // Suppress mouse events that could focus the terminal behind the link sheet.
     if (url) event.preventDefault()
+    const { viewportY, baseY, cursorY } = terminal.buffer.active
     tap = {
       id: event.pointerId,
       x: event.clientX,
       y: event.clientY,
       time: event.timeStamp,
       url,
+      top:
+        viewportY === baseY
+          ? undefined
+          : terminal.registerMarker(viewportY - baseY - cursorY),
     }
   })
   const moved = (event: PointerEvent) =>
@@ -485,9 +505,7 @@ export function tapWebLinks(
     if (start.url) return open(start.url)
     // xterm.js consumes touchstart, so there is no mousedown to focus the
     // input. Android needs the focus in this gesture to open the keyboard.
-    if (terminal.options.disableStdin) return
-    terminal.focus()
-    keyboard?.show()
+    if (!terminal.options.disableStdin) focusForTyping(terminal)
   })
 }
 

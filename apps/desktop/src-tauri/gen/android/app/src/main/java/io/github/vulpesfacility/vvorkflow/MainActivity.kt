@@ -29,6 +29,7 @@ class MainActivity : TauriActivity() {
         }
 
         // Keep the command row above the IME on edge-to-edge displays.
+        var keyboardVisible = false
         ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { view, insets ->
             val safe = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or
@@ -36,6 +37,15 @@ class MainActivity : TauriActivity() {
                     WindowInsetsCompat.Type.ime(),
             )
             view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+            // Back can hide the IME without taking focus from the input.
+            val visible = insets.isVisible(WindowInsetsCompat.Type.ime())
+            if (keyboardVisible && !visible) {
+                webView.evaluateJavascript(
+                    "window.dispatchEvent(new Event('vvorkflow-ime-hidden'))",
+                    null,
+                )
+            }
+            keyboardVisible = visible
             WindowInsetsCompat.CONSUMED
         }
         ViewCompat.requestApplyInsets(window.decorView)

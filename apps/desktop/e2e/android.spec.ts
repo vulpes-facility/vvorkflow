@@ -697,9 +697,23 @@ test.describe('a terminal on a touch screen', () => {
     expect((await record()).focus).toBe(0)
 
     await page.touchscreen.tap(word.x, word.y)
-    await expect(page.locator('.xterm-helper-textarea')).toBeFocused()
+    const input = page.locator('.xterm-helper-textarea')
+    await expect(input).toBeFocused()
     expect((await record()).presses.at(-1)).toBe(false)
     await expect(sheet).toHaveCount(0)
+
+    // Android Back can dismiss the keyboard without a blur. Keep the
+    // focus for hardware keys and restore the soft keyboard only on a tap.
+    await page.evaluate(() =>
+      window.dispatchEvent(new Event('vvorkflow-ime-hidden')),
+    )
+    await touch('pointerdown', word.x, word.y)
+    await touch('pointerup', word.x, word.y + 27)
+    await expect(input).toBeFocused()
+    await expect(input).toHaveAttribute('inputmode', 'none')
+    await page.touchscreen.tap(word.x, word.y)
+    await expect(input).not.toHaveAttribute('inputmode', 'none')
+    await expect(input).toBeFocused()
 
     await page.touchscreen.tap(link.x, link.y)
     await sheet.getByRole('button', { name: 'Open link' }).click()

@@ -235,7 +235,8 @@ It has no rule for one program, such as Claude Code or Codex.
 14. A touch screen has no modifier key, so a page can let a tap of a finger on a web address in plain text open it, as the [Android app](android.md#terminals-and-recovery) does.\
     A tap ends in less than 700 ms.\
     The distance from the first point MUST stay below the touch slop of the device, including at release.\
-    A scroll of the terminal, a second finger or a pointer cancellation MUST cancel the tap.\
+    A scroll away from the first visible row, a second finger or a pointer cancellation MUST cancel the tap.\
+    Output that the view follows at the bottom, or that leaves the same row at the top of the view, MUST keep the tap.\
     Scrolling MUST leave the soft keyboard open if it was open, or closed if it was closed.\
     The press on the address makes no mouse events, so the terminal does not take the focus for it.\
     On a page that enables these taps, a tap elsewhere focuses the terminal input in the same gesture.\

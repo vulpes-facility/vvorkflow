@@ -274,14 +274,10 @@ test(
     await command('seq 1 150; echo "$VV_ORIGIN" > terminal-proof', 'desktop\n')
     // Back hides the IME while the input still has the focus. A real swipe
     // can reopen it even when the page never calls focus() a second time.
-    const height = () => page.evaluate<number>('innerHeight')
-    const small = await height()
     assert.ok(keyboardShown())
     adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
-    await until(
-      async () => !keyboardShown() && (await height()) > small,
-      'hidden IME',
-    )
+    await until(async () => !keyboardShown(), 'hidden IME')
+    await expect(page.locator('.xterm-helper-textarea')).toBeFocused()
     const { x, y, scale } = await terminalCenter()
     const end = y + Math.round(27 * scale)
     adb(
@@ -301,6 +297,10 @@ test(
     await command('echo again > terminal-proof', 'again\n')
     await back()
     await expect(button(/\/sample$/)).toBeVisible()
+    await until(
+      async () => !keyboardShown(),
+      'hidden IME after leaving the terminal',
+    )
     host.stdin.write('end-desktop\n')
     await wait('ANDROID_DESKTOP_ENDED')
     await page.getByText(/No running terminals/).waitFor()
