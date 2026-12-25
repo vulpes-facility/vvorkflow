@@ -26,7 +26,7 @@ Each IDE package MUST include Pager (`vpager`), the workspace mail plugin, in it
 The project MUST release the plugin only with the IDE from `main`.\
 It MUST NOT publish a separate plugin release.\
 Direct installation and the desktop MUST use the plugin in the installed IDE, including after a downgrade.\
-Keep the `vvorkflow-mail` marketplace entry and source folder at the version in v0.15.0 for existing installations.
+The IDE MUST recognize existing `vvorkflow-mail` registrations so users can switch to Pager.
 
 1. release-please makes the version, the tag `v<version>`, `CHANGELOG.md`, and the release, from the Conventional Commits on `main`.\
    It writes the version in `apps/desktop/src-tauri/tauri.conf.json`, which is the version of the app and of its updates.\

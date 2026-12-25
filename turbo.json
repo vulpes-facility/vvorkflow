@@ -17,6 +17,7 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/third-party/**",
         "$TURBO_ROOT$/crates/*/Cargo.toml",
+        "$TURBO_ROOT$/crates/vvorkflow-protocol/pairing-presets.json",
         "$TURBO_ROOT$/LICENSE",
         "$TURBO_ROOT$/README.md"
       ],

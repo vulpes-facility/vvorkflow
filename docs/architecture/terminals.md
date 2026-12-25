@@ -146,7 +146,13 @@ The next output can move the cursor to that row, but the engine does not restore
 6. The rules apply to each paste of the clipboard: Ctrl+V, Ctrl+Shift+V and Shift+Insert, which go through the paste event of the WebView, **Paste** in the terminal menu, and **Paste** in the Edit menu, which gives the text to the terminal as a paste event.\
    A drop of files sends their paths with no question, as a drop in Windows Terminal does.\
    The middle button does not paste on Windows.
-7. `tests/terminal-paste.test.ts` checks the rule, and `e2e/terminal-paste-rules.spec.ts` checks the dialog on the stories of each system.
+7. `tests/terminal-paste.test.ts` checks the rule, and `e2e/terminal-paste-rules.spec.ts` checks the dialog on the stories of each system.\
+   On a runner of CI, `e2e-app/system-input.test.ts` puts an image with no text on the clipboard and presses Alt+V and Ctrl+V with real keys of the system in a terminal of the app on Windows.\
+   A reader of the console input records gets the record of Alt+V that Windows Terminal sends, with the character `v` and Alt, and ConPTY gives it no record for the empty bracketed paste.\
+   It sees Ctrl+V only as the release of V with Ctrl, because the paste of the WebView takes the press.\
+   Programs of Node.js and Bun that read VT input, with and without the Kitty keys, as Claude Code, get exactly `ESC v`, or `CSI 118;3u` with the Kitty keys, and then the two markers of the empty bracketed paste.\
+   After each program starts, the terminal has the modes that it wrote through ConPTY: bracketed paste, and the Kitty keys in the place of the win32 input records.\
+   A program in the terminal reads the image as Claude Code does.
 
 ### Paste filter
 

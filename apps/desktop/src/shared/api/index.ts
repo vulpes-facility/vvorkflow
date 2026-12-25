@@ -166,6 +166,7 @@ export { WorktreeWatch, type WatchRequests } from './worktrees'
 export {
   deviceAccess,
   localSharing,
+  pairingPresets,
   readRunningSharing,
   type Permission,
   type DeviceAccess,

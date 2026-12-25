@@ -286,6 +286,24 @@ Update both engines before a new two-way pairing.\
 An [Android client](android.md#connection) has no listener or return route.\
 The PC grants read access and can allow file changes or terminal access.
 
+#### Pairing permissions
+
+The desktop and the local CLI use the same [presets](../../crates/vvorkflow-protocol/pairing-presets.json).\
+**Full** selects `mail`, `files.read`, `files.write`, `terminal` and `admin`.\
+**Work** selects all of these except `admin`.\
+**Read only** selects `files.read` and `mail`.\
+**Pager only** selects `mail`.
+
+For a workspace client, only **Work** and **Read only** are available and both omit `mail`.\
+The PC chooses the permissions. The phone only confirms or rejects the code.
+
+A preset MUST replace only the current selection in the form.\
+The user can change each checkbox before **Codes match** or **Save permissions**.\
+On `pair allow` and `pair connect`, `--grant` MUST replace `--preset` in either order, even for `--grant none`.\
+The CLI MUST show the selected permissions before it asks the user to confirm the code.\
+Without either option, it asks for a list after confirmation.\
+The pairing exchange MUST use the final permission list and keep the same code check and client restrictions.
+
 #### How the engine checks permissions
 
 The [setup guide](../../README.md#connect-directly-with-device-certificates) shows how to exchange public certificates.\

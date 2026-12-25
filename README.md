@@ -100,8 +100,9 @@ The preview leaves the installed desktop app in place and does not check for rel
    Use a route the phone can reach, for example a Tailscale address.\
    Select **Allow pairing** and enter that address and port in the app on the phone.
 4. Compare all eight digits.\
-   If they match, select **Read files** on the PC and confirm on both devices.\
-   Select **Change files** to save text or **Run terminals** to control shells.\
+   On the PC, select **Read only** to read files or **Work** to also change files and run terminals.\
+   You can change the selection, but the phone needs **Read files**.\
+   If the codes match, confirm on both devices.\
    A shell runs with the permissions of the PC user.
 5. Select a workspace under **Recent** or a folder under **Projects**.\
    **Files** opens text files and keeps drafts on the phone.\
@@ -268,7 +269,7 @@ When the Pager registration or version in Codex changes, the dot and the Codex i
 Restart those sessions.\
 The notice clears when they end.
 
-If you use `vvorkflow-mail` from a marketplace or local folder, it stays active until you confirm the switch to Pager.\
+An active `vvorkflow-mail` plugin from an earlier installation continues to run until you confirm the switch to Pager.\
 If two registrations are active, resolve the conflict in the agent first.\
 Claude Code and Antigravity disable the previous registration before they install Pager.\
 Codex changes the registration in one write and keeps the old cache and approvals.\
@@ -284,8 +285,15 @@ Each hook runs the bundled CLI with `agent hook codex`.\
 The engine checks the conversation and its local credential for each turn hook.\
 Codex can receive the notice after the current model request and tool calls finish.
 
-Use `vv inbox` to read pending messages and changes.\
-Acknowledge each handled item with `vv ack <id>`.\
+Use `vv inbox` to read up to eight pending messages and changes.\
+Send and check each required reply before you acknowledge its message.\
+Use `vv ack <id>` for one handled item or `vv ack <id> <id> ...` for several.\
+For several IDs the CLI prints one JSON result per ID in order, with `ok` and an `error` on failure.\
+It tries the other IDs after a failure and exits with a nonzero status if any failed.\
+After at least one success, the last line gives `remaining` and, when only muted mail remains after a notification, `drained`.\
+For a read-only check where no item needs a reply, `vv inbox --ack` prints one batch and then acknowledges only the items it printed.\
+Use plain `vv inbox` to leave them pending.
+
 Keep the normal output so Codex can wait for the next batch in the same turn.\
 When the last acknowledgment empties the inbox, the CLI tries to withdraw the pending notice that belongs to this run.\
 There is no manual reset.
@@ -322,8 +330,8 @@ The engine keeps unacknowledged messages under the [mailbox limits](docs/archite
 ### Pager instructions
 
 The [Pager skill](crates/vvorkflow-server/mail/skills/vpager/SKILL.md) is part of the plugin.\
-Install the plugin from one marketplace only.\
-If an earlier setup also installed a separate `vvorkflow-mail` skill,
+Use the [Pager plugin included with the IDE](#install-the-pager-plugin).\
+If you still have a separate `vvorkflow-mail` skill from an earlier installation,
 remove that copy from the same agent and scope with its skill manager.\
 A skill alone cannot register a mailbox or deliver notices.
 
@@ -387,7 +395,7 @@ If a prefix is ambiguous, supply more digits or the full UUID.
 | `room.join`, `room.leave`, `room.describe` | Off     |
 | `agent.online`, `agent.offline`            | Off     |
 
-Read all pending items with `vv inbox`. Use `vv ack <id>` after handling each one.\
+Read pending items with `vv inbox`. Use `vv ack <id> [<id>...]` after handling them.\
 Use `vv event list` to see active topics for this run.\
 Use a single topic or quote a group wildcard (`"dm.*"`, `"room.*"`, `"agent.*"`).\
 A wildcard expands at subscription time. The following commands enable all room topics except description changes.
@@ -590,7 +598,10 @@ The commands do not start an engine.
    To start pairing from this computer instead, run `vvorkflow-server pair connect build-box wss://build-box:7879` with the name and address of the other computer.
 3. Compare all eight digits on both devices.\
    Confirm the match and select the permissions on each device within 90 seconds.\
-   To specify the local permissions in advance, add `--grant files.read,terminal` to either pairing command.\
+   To specify the local permissions in advance, add a [preset](#pairing-permissions) such as `--preset work` to either pairing command.\
+   You can also list the exact permissions with `--grant files.read,terminal` or select none with `--grant none`.\
+   If you supply both options, `--grant` replaces the preset in either order.\
+   Check the displayed permissions before confirming.\
    You MUST still confirm the code in an interactive terminal.\
    Terminal access lets the other device run commands as your OS user.
 
@@ -713,7 +724,7 @@ Select the engine name in the status bar to go directly to this category.
 3. Compare all eight digits on both computers.\
    If the codes differ or you did not start the request, select **Reject**.\
    On each computer, select what to share from that computer.\
-   All permissions start off.\
+   All permissions start off. You can select a [preset](#pairing-permissions) and then edit the checkboxes.\
    Terminal access lets the other device run commands with your OS account.
 4. If the codes match, select **Codes match** on each computer within 90 seconds.\
    For Pager, select **Pager** on both computers and keep the local workspaces open.\
@@ -738,6 +749,23 @@ The app keeps the paired devices and terminal sessions.\
 Turning it back on lets an open window reconnect.\
 While remote connections are on, the engine stays available after the last window closes.\
 The app does not change your firewall rules.
+
+### Pairing permissions
+
+In **Settings > Engine**, a preset replaces the selection in the pairing form or **Manage permissions**.\
+You can still change each checkbox before you confirm or save.
+
+| Preset         | CLI option       | What the other computer can do                                            |
+| -------------- | ---------------- | ------------------------------------------------------------------------- |
+| **Full**       | `--preset full`  | Use Pager, read and change files, run terminals and administer the engine |
+| **Work**       | `--preset work`  | Use Pager, read and change files and run terminals                        |
+| **Read only**  | `--preset read`  | Use Pager and read files                                                  |
+| **Pager only** | `--preset pager` | Use Pager                                                                 |
+
+For example, run `vvorkflow-server pair allow --preset read` to share files and Pager with another computer.\
+For an Android client, the PC offers only **Work** and **Read only**.\
+Neither gives the phone Pager or administration access.\
+The CLI refuses `full` and `pager` for these clients.
 
 ### Shared workspaces
 
