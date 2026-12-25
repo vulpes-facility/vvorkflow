@@ -236,7 +236,11 @@ fn a_message_shows_the_plain_form_of_a_path_of_windows() {
         })
         .collect();
     assert_eq!(opened[0], opened[1]);
-    assert_eq!(opened[0], format!(r"\\?\{plain}\app"));
+    // The key is the real path, whose names can differ from the text of the
+    // temporary folder, such as a short 8.3 name.
+    let real = std::fs::canonicalize(base.path().join("app")).unwrap();
+    assert_eq!(opened[0], real.to_str().unwrap());
+    assert!(opened[0].starts_with(r"\\?\"), "{}", opened[0]);
     let closed = engine
         .list_directory(ListDirectory {
             worktree: format!(r"\\?\{plain}"),
