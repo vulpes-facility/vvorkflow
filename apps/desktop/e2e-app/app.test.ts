@@ -41,6 +41,7 @@ import {
   activePanel,
   activeTitle,
   newTerminal,
+  newTerminalByCommand,
   screen,
   typeInTerminal,
 } from './terminal.ts'
@@ -185,10 +186,11 @@ async function runInNewTerminal(
   session: Session,
   line: string,
   shows: string,
+  start: (session: Session) => Promise<void> = newTerminal,
 ): Promise<{ title: string; panel: string }> {
   await ready(session)
   const before = await activePanel(session)
-  await newTerminal(session)
+  await start(session)
   // The tab of the new terminal is active before the line runs.
   const panel = await until(async () => {
     const id = await activePanel(session)
@@ -233,7 +235,13 @@ test(
     try {
       // A new terminal starts in the first open folder, once it is open.
       await opened(session, 'update')
-      await runInNewTerminal(session, printLine('-old'), '42-old')
+      // The key of New terminal of the last release can differ.
+      await runInNewTerminal(
+        session,
+        printLine('-old'),
+        '42-old',
+        newTerminalByCommand,
+      )
     } finally {
       await session.close()
     }
