@@ -276,7 +276,7 @@ impl Engines {
             if list.current.as_deref() == Some(id) {
                 return Err(error(
                     ErrorCode::FailedPrecondition,
-                    "The app uses this engine: pick another engine first.".to_owned(),
+                    "The first window of the app opens on this engine.".to_owned(),
                 ));
             }
             let mut next = list.clone();

@@ -338,7 +338,8 @@ async fn remove_engine(
     let views = app.state::<Workbenches>();
     if views.in_use(&id) {
         return Err(browser_error(
-            "Switch the windows that use this engine to another engine first.".into(),
+            "Close the windows that use this engine, or open a workspace on another engine in them first."
+                .into(),
         ));
     }
     // No copy of its files opens again, also when the removal fails.
@@ -372,31 +373,32 @@ async fn remove_engine(
     Ok(())
 }
 
-/// Retry access for mail without switching an open workspace.
+/// Reads the credential of the engine `id` again, for Pager and for the
+/// windows that use it (`docs/architecture/peers.md`, "Connection manager").
+/// A window that uses that engine connects to it again with the credential.
+///
+/// Returns whether that window connected again, so that the web UI loads
+/// again.
 #[tauri::command]
 async fn authorize_engine(
-    app: AppHandle,
-    engines: State<'_, Engines>,
-    id: String,
-) -> Result<(), EngineError> {
-    let _change = engines.change.lock().await;
-    access::require_enabled(&app).await?;
-    engines.target(&engines.find(&id)?, engines::Prompt::Allow)?;
-    sync_mail(app.clone()).await;
-    access::changed(&app);
-    Ok(())
-}
-
-/// Switch this workbench only. A failed preflight leaves its router intact.
-#[tauri::command]
-async fn use_engine(
     app: AppHandle,
     window: Window,
     views: State<'_, Workbenches>,
     engines: State<'_, Engines>,
-    id: Option<String>,
-) -> Result<(), EngineError> {
-    change_engine(&app, &window, &views, &engines, id, None).await
+    id: String,
+) -> Result<bool, EngineError> {
+    {
+        let _change = engines.change.lock().await;
+        access::require_enabled(&app).await?;
+        engines.target(&engines.find(&id)?, engines::Prompt::Allow)?;
+        sync_mail(app.clone()).await;
+        access::changed(&app);
+    }
+    if views.current(window.label()).as_deref() != Some(id.as_str()) {
+        return Ok(false);
+    }
+    change_engine(&app, &window, &views, &engines, Some(id), None).await?;
+    Ok(true)
 }
 
 /// Gives the focus to the window, other than `except`, that owns the
@@ -983,7 +985,6 @@ pub fn run() {
             workspace_list::list_workspaces,
             workspace_list::forget_workspace,
             remove_engine,
-            use_engine,
             read_settings,
             write_settings,
             browser_open,
