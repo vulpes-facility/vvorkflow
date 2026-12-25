@@ -215,7 +215,9 @@ for (const [platform, modifier] of [
     await expect(tab).toHaveCount(0)
     expect(await calls()).toBeUndefined()
 
-    // The dialog took the pointer, so the link needs a new hover.
+    // The dialog took the pointer, and xterm.js finds a link again only when
+    // the pointer moves, as for a user: leave the screen, then come back.
+    await page.mouse.move(0, 0)
     await hover(page, 'hosts')
     await expect(pointer(page)).toHaveCount(1)
     await hosts.click({ ...point, modifiers: [modifier] })
