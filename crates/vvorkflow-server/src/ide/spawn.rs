@@ -51,6 +51,20 @@ fn quoted(word: &str, shell: Shell) -> String {
     }
 }
 
+/// Refuses for `cmd.exe` a word that its double quotes do not keep as it
+/// is: a `"` ends the quotes, `%` expands also inside them, and so does `!`
+/// where delayed expansion is on. The program path and each word that the
+/// line quotes pass this one check.
+fn cmd_keeps(what: &str, word: &str) -> Result<(), String> {
+    if word.contains(['"', '%', '!']) {
+        return Err(format!(
+            "cmd.exe cannot pass {what} {word:?}: it has \", % or !, which its quotes do not \
+             keep. Use a PowerShell profile for this launch."
+        ));
+    }
+    Ok(())
+}
+
 /// One word for `shell`, in quotes only when it needs them.
 fn word(word: &str, shell: Shell) -> String {
     if is_plain(word) {
@@ -167,17 +181,24 @@ pub(crate) fn model_args(
 /// The one command line that runs `program` with the arguments of the owner
 /// and then `extra`, which are always in quotes. Refuses a line with a
 /// control character, which a terminal reads as a key, and for `cmd.exe` a
-/// program path with a character that its quotes do not keep.
+/// program path or a word with a character that its quotes do not keep. A
+/// line of the owner is shell text that `cmd.exe` reads as the owner wrote
+/// it, so it has no such check.
 pub(crate) fn command_line(
     program: &str,
     owner: &Args,
     extra: &[String],
     shell: Shell,
 ) -> Result<String, String> {
-    if shell == Shell::Cmd && program.contains(['"', '%', '!']) {
-        return Err(format!(
-            "cmd.exe cannot run the program {program:?}: its path has \", % or !."
-        ));
+    if shell == Shell::Cmd {
+        cmd_keeps("the program", program)?;
+        let words = match owner {
+            Args::Words(words) => words.as_slice(),
+            Args::Line(_) => &[],
+        };
+        for word in words.iter().chain(extra) {
+            cmd_keeps("the argument", word)?;
+        }
     }
     let path = word(program, shell);
     let call = if shell == Shell::Pwsh && path.starts_with('\'') {
@@ -368,6 +389,27 @@ mod tests {
             );
         }
         assert!(command_line(r"C:\a%b\claude.cmd", &none, &[], Shell::Pwsh).is_ok());
+    }
+
+    /// Each word that `cmd.exe` gets in quotes has the rule of the program
+    /// path: a word of the owner or of the launch with `"` could end the
+    /// quotes and run a second command, and one with `%` or `!` expands.
+    #[test]
+    fn each_quoted_word_for_cmd_has_the_rule_of_the_program_path() {
+        let program = r"C:\Program Files\nodejs\codex.cmd";
+        for word in [r#"a" & calc & ""#, "%USERPROFILE%", "!PATH!", "50%"] {
+            let owner = words(&["--profile", word]);
+            let reason = command_line(program, &owner, &[], Shell::Cmd).unwrap_err();
+            assert!(reason.contains(&format!("{word:?}")), "{reason}");
+            let extra = [word.to_owned()];
+            assert!(command_line(program, &Args::default(), &extra, Shell::Cmd).is_err());
+            for shell in [Shell::Pwsh, Shell::Posix] {
+                assert!(command_line(program, &owner, &extra, shell).is_ok());
+            }
+        }
+        // A line of the owner is cmd text as the owner wrote it.
+        let line = line(r#"--profile "%USERPROFILE%\review""#);
+        assert!(command_line(program, &line, &[], Shell::Cmd).is_ok());
     }
 
     #[test]
