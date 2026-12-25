@@ -110,6 +110,7 @@ export function FileDrop({
 
   const notify = (message: string, action?: Notice['action']) =>
     onNotice({
+      source: 'Files',
       message,
       level: 'action',
       action,
