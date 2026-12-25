@@ -1891,6 +1891,7 @@ pub fn session_info(info: session::Info) -> SessionInfo {
                 profile: origin.profile,
                 model: origin.model,
                 effort: origin.effort,
+                prompt_bytes: origin.prompt_bytes,
                 depth: session::LaunchOrigin::DEPTH,
                 launched_ms: origin.launched_ms,
             }),

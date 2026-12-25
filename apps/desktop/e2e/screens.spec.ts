@@ -180,6 +180,8 @@ const screens = [
   'screens-workbench--pager-light',
   'screens-workbench--pager-room',
   'screens-workbench--pager-message',
+  'screens-workbench--pager-launch',
+  'screens-workbench--pager-launch-reflow-320',
   'screens-workbench--pager-reflow-320',
   'screens-workbench--source-control',
   'screens-workbench--source-control-commit',
@@ -357,6 +359,7 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-details--reflow-320': { width: 320, height: 640 },
   'screens-workbench--agents-reflow-320': { width: 320, height: 640 },
   'screens-workbench--pager-reflow-320': { width: 320, height: 640 },
+  'screens-workbench--pager-launch-reflow-320': { width: 320, height: 640 },
   'screens-workbench--source-control-partial-reflow-320': {
     width: 320,
     height: 640,
@@ -850,7 +853,14 @@ for (const id of screens) {
       await page
         .getByText('Select a room or an agent to see its messages')
         .waitFor()
-      if (id.endsWith('-room') || id.endsWith('-reflow-320')) {
+      if (id.startsWith('screens-workbench--pager-launch')) {
+        await page
+          .getByRole('region', { name: 'Agents' })
+          .getByRole('button', { name: /Ended/ })
+          .click()
+        await page.getByRole('button', { name: /launched claude,/ }).click()
+        await page.getByRole('textbox', { name: 'First prompt' }).waitFor()
+      } else if (id.endsWith('-room') || id.endsWith('-reflow-320')) {
         await page.getByRole('button', { name: 'win-tests details' }).click()
         await page.getByRole('dialog', { name: 'win-tests' }).waitFor()
       }

@@ -471,6 +471,31 @@ History reads leave the inbox and notifications unchanged.
 Only pending items can return in a new run. The separate [Pager view](#read-pager-activity) shows the history of each agent and room.
 See [Workspace messages](docs/architecture/mail.md#workspace-messages) for limits and delivery rules.
 
+### Launch an agent from a workspace terminal
+
+Use `vv ide agents` to check which programs, models and efforts the owner allows.\
+The caller MUST be a registered agent in its own workspace terminal.
+
+```sh
+vv ide launch codex --prompt "Review the changes in this workspace."
+vv ide launch claude --prompt - < instructions.txt
+vv ide launch agy --prompt "List the failing tests."
+vv ide terminals
+```
+
+The first prompt starts an interactive session.\
+Use 1 to 4096 UTF-8 bytes.
+The only allowed control characters are a tab and a line feed.
+A Windows batch file cannot receive a line feed.
+Use a single line or select a native executable in **Settings > Agents**.
+
+Use `--worktree <path>` to choose an open worktree and `--profile <name>` to choose a shell profile.\
+The owner can read the first prompt in the launch record in **Pager**.
+The terminal list shows its size in bytes.
+Send later instructions by direct message or in a room.
+`vv ide launch shell` takes no prompt.
+See [IDE actions of agents](docs/architecture/workbench.md#ide-actions-of-agents).
+
 ## Resume work
 
 Open a folder on its own or open a workspace file.\

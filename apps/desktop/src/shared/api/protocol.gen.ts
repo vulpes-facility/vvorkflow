@@ -685,6 +685,25 @@ export const protocol = z.object({
                           .describe(
                             'The launch profile: `claude`, `codex`, `agy` or `shell`.',
                           ),
+                        promptBytes: z
+                          .union([
+                            z
+                              .number()
+                              .int()
+                              .gte(0)
+                              .describe(
+                                'The size of the first prompt in UTF-8 bytes. Only the ledger keeps the text.',
+                              ),
+                            z
+                              .null()
+                              .describe(
+                                'The size of the first prompt in UTF-8 bytes. Only the ledger keeps the text.',
+                              ),
+                          ])
+                          .describe(
+                            'The size of the first prompt in UTF-8 bytes. Only the ledger keeps the text.',
+                          )
+                          .optional(),
                       })
                       .describe(
                         'The launch of an agent that started the session, or none for a\nterminal of the user. Since protocol 15.',
@@ -1323,6 +1342,23 @@ export const protocol = z.object({
                       ),
                     model: z.union([z.string(), z.null()]).optional(),
                     profile: z.string(),
+                    prompt: z
+                      .union([
+                        z
+                          .string()
+                          .describe(
+                            'The first prompt, absent for a shell or a record from an earlier engine.',
+                          ),
+                        z
+                          .null()
+                          .describe(
+                            'The first prompt, absent for a shell or a record from an earlier engine.',
+                          ),
+                      ])
+                      .describe(
+                        'The first prompt, absent for a shell or a record from an earlier engine.',
+                      )
+                      .optional(),
                     session: z
                       .string()
                       .describe(
@@ -3737,6 +3773,25 @@ export const protocol = z.object({
                 .describe(
                   'The launch profile: `claude`, `codex`, `agy` or `shell`.',
                 ),
+              promptBytes: z
+                .union([
+                  z
+                    .number()
+                    .int()
+                    .gte(0)
+                    .describe(
+                      'The size of the first prompt in UTF-8 bytes. Only the ledger keeps the text.',
+                    ),
+                  z
+                    .null()
+                    .describe(
+                      'The size of the first prompt in UTF-8 bytes. Only the ledger keeps the text.',
+                    ),
+                ])
+                .describe(
+                  'The size of the first prompt in UTF-8 bytes. Only the ledger keeps the text.',
+                )
+                .optional(),
             })
             .describe(
               'The launch of an agent that started the session, or none for a\nterminal of the user. Since protocol 15.',

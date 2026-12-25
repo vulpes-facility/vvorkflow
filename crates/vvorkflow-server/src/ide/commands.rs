@@ -2,8 +2,8 @@
 //! "IDE actions of agents"): only on the local mail endpoint, and only in
 //! the workspace of the caller and its open worktrees. An agent lists the
 //! terminals and the agents, opens a file or a diff in a background tab, and
-//! launches a terminal as the launch policy allows. Instructions to a
-//! launched agent go only by Pager: no command types into a terminal, closes
+//! launches a terminal as the launch policy allows. After the initial
+//! argument, instructions go by Pager. No command types into a terminal, closes
 //! one, or changes a setting.
 use std::path::Path;
 use std::sync::Arc;
@@ -41,6 +41,7 @@ pub(crate) enum IdeCommand {
         shell: Option<String>,
         model: Option<String>,
         effort: Option<String>,
+        prompt: Option<String>,
     },
 }
 
@@ -78,11 +79,13 @@ pub(crate) async fn run(
             shell,
             model,
             effort,
+            prompt,
         } => {
             let request = LaunchRequest {
                 profile,
                 model,
                 effort,
+                prompt,
             };
             launch(shared, &caller, request, worktree, shell).await
         }
@@ -120,6 +123,7 @@ async fn terminals(shared: &Shared, caller: &IdeCaller) -> Result<Value, String>
                 "profile": launched.map(|l| l.profile.clone()),
                 "model": launched.and_then(|l| l.model.clone()),
                 "effort": launched.and_then(|l| l.effort.clone()),
+                "promptBytes": launched.and_then(|l| l.prompt_bytes),
                 "depth": launched.map_or(0, |l| l.depth),
                 "self": info.id == own,
             })
@@ -459,10 +463,21 @@ async fn launch(
         None => shell_profile,
         Some(agent) => {
             let (program, owner) = owner_command(shared.settings.as_deref(), &request.profile);
-            let extra = spawn::model_args(agent, &owner, model.as_deref(), effort.as_deref())?;
-            let kind = spawn::shell_of(&shell_profile.program);
-            let line = spawn::command_line(&program, &owner, &extra, kind)?;
-            let (terminal, variables) = spawn::launch_profile(&shell_profile, line);
+            let prompt = request.prompt.as_ref().ok_or("Missing --prompt.")?;
+            let target = spawn::program(
+                agent,
+                program,
+                owner,
+                model.as_deref(),
+                effort.as_deref(),
+                prompt.clone(),
+            )?;
+            let helper = shared
+                .engine
+                .sessions()
+                .workspace_cli()
+                .map_err(|error| error.to_string())?;
+            let (terminal, variables) = spawn::launch_profile(&shell_profile, &helper, target)?;
             env.extend(
                 variables
                     .into_iter()
@@ -490,6 +505,7 @@ async fn launch(
         profile: request.profile.clone(),
         model: model.clone(),
         effort: effort.clone(),
+        prompt_bytes: request.prompt.as_ref().map(String::len),
         launched_ms: crate::mailbox::now_ms(),
     };
     let sessions = Arc::clone(shared.engine.sessions());
@@ -521,6 +537,7 @@ async fn launch(
             folder: info.folder.for_external().display().to_string(),
             model: model.clone(),
             effort: effort.clone(),
+            prompt: request.prompt,
             child: None,
         },
     );
