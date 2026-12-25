@@ -1209,7 +1209,7 @@ impl Sessions {
         command.args(&profile.arguments);
         // cmd.exe can fall back to the Windows directory for a verbatim
         // path, so the shell gets the plain spelling of the folder.
-        command.cwd(folder.for_external());
+        command.cwd(&*folder.for_external());
         command.env("TERM", "xterm-256color");
         command.env("COLORTERM", "truecolor");
         command.env("TERM_PROGRAM", "vvorkflow");
