@@ -1,12 +1,14 @@
-import { Folder, Layers } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { Folder, FolderOpen, Layers, Plus } from 'lucide-react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { cn, errorText } from '@/shared/lib'
 import {
+  Button,
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuTrigger,
   EmptyState,
+  IconButton,
 } from '@/shared/ui'
 import { localKey } from '../../model/command-input'
 import { displayPath } from '../../model/display-path'
@@ -25,47 +27,181 @@ interface WorkspacesViewProps {
   engineName: (engine: string | null) => string
   /** Shows the failure of an action in the status bar. */
   onError: (message: string) => void
+  /** Asks for the name of a new workspace on the engine of the group. */
+  onNewWorkspace?: (group: WorkspaceGroup) => void
+  /** Picks a folder of the engine of the group, which opens. */
+  onOpenFolder?: (group: WorkspaceGroup) => void
+  /** Opens Settings > Engine. */
+  onEngineSettings?: () => void
 }
 
 /**
  * The Workspaces view (`docs/architecture/workbench.md`, "Workspaces view"):
- * the recent workspaces of open windows and saved remote engines, in
- * one section for each engine, the local engine first. A click or Enter
- * shows a workspace, with no question.
+ * the recent workspaces of the local engine, open windows and saved remote
+ * engines, in one section for each engine, the local engine first. A click
+ * or Enter shows a workspace, with no question. A local engine that does
+ * not run shows Start, and the header of an engine that answers has New
+ * workspace and Open folder.
  */
 export function WorkspacesView({
   list,
   engineName,
-  onError,
+  ...actions
 }: WorkspacesViewProps) {
   if (list.groups.length === 0)
     return <EmptyState icon={Layers} title="No recent workspaces" />
   return (
     <div className="py-1">
       {list.groups.map((group) => (
-        <SideBarSection
+        <EngineGroup
           key={group.engine ?? ''}
-          title={engineName(group.engine)}
-          count={group.error ? undefined : group.entries.length}
-        >
-          {group.error ? (
-            <p className="px-3 py-1 text-ui text-muted-foreground">
+          group={group}
+          name={engineName(group.engine)}
+          list={list}
+          {...actions}
+        />
+      ))}
+    </div>
+  )
+}
+
+/**
+ * The section of one engine. When Start of a local engine that did not run
+ * had the focus, the focus goes to the first row of the engine, or to its
+ * header when it has no rows, once the engine runs, and not to the page.
+ */
+function EngineGroup({
+  group,
+  name,
+  list,
+  onError,
+  onNewWorkspace,
+  onOpenFolder,
+  onEngineSettings,
+}: Omit<WorkspacesViewProps, 'engineName'> & {
+  group: WorkspaceGroup
+  name: string
+}) {
+  const box = useRef<HTMLDivElement>(null)
+  const rescue = useRef(false)
+  const stopped = group.stopped === true
+  useLayoutEffect(() => {
+    if (stopped || !rescue.current) return
+    rescue.current = false
+    const focused = document.activeElement
+    if (focused && focused !== document.body) return
+    const target =
+      box.current?.querySelector<HTMLElement>(
+        '[role="option"][tabindex="0"]',
+      ) ?? box.current?.querySelector<HTMLElement>('h3 button')
+    target?.focus()
+  }, [stopped])
+  const answers = !stopped && !group.error
+  return (
+    <div ref={box} className="contents">
+      <SideBarSection
+        title={name}
+        count={answers ? group.entries.length : undefined}
+        actions={
+          answers && (
+            <span className="flex items-center gap-0.5">
+              {onNewWorkspace && list.create && (
+                <IconButton
+                  icon={Plus}
+                  label={`New workspace on ${name}`}
+                  onClick={() => onNewWorkspace(group)}
+                />
+              )}
+              {onOpenFolder && list.openFolder && (
+                <IconButton
+                  icon={FolderOpen}
+                  label={`Open folder on ${name}`}
+                  onClick={() => onOpenFolder(group)}
+                />
+              )}
+            </span>
+          )
+        }
+      >
+        {stopped ? (
+          <StoppedEngine
+            start={list.start}
+            onError={onError}
+            onStart={(focused) => (rescue.current = focused)}
+          />
+        ) : group.error ? (
+          <div className="grid justify-items-start gap-1 px-3 py-1">
+            <p className="text-ui wrap-anywhere text-muted-foreground">
               {group.error}
             </p>
-          ) : group.entries.length ? (
-            <WorkspaceRows
-              group={group}
-              label={engineName(group.engine)}
-              list={list}
-              onError={onError}
-            />
-          ) : (
-            <p className="px-3 py-1 text-ui text-muted-foreground">
-              No recent workspaces
-            </p>
-          )}
-        </SideBarSection>
-      ))}
+            {group.settings && onEngineSettings ? (
+              <Button size="sm" variant="outline" onClick={onEngineSettings}>
+                Engine settings
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                variant="outline"
+                aria-label={`Retry ${name}`}
+                onClick={list.refresh}
+              >
+                Retry
+              </Button>
+            )}
+          </div>
+        ) : group.entries.length ? (
+          <WorkspaceRows
+            group={group}
+            label={name}
+            list={list}
+            onError={onError}
+          />
+        ) : (
+          <p className="px-3 py-1 text-ui text-muted-foreground">
+            No recent workspaces
+          </p>
+        )}
+      </SideBarSection>
+    </div>
+  )
+}
+
+/**
+ * The body of a local engine that does not run, which only Start starts.
+ * `onStart` hears whether Start had the focus.
+ */
+function StoppedEngine({
+  start,
+  onError,
+  onStart,
+}: {
+  start?: () => Promise<void>
+  onError: (message: string) => void
+  onStart: (focused: boolean) => void
+}) {
+  const [starting, setStarting] = useState(false)
+  return (
+    <div className="grid justify-items-start gap-1 px-3 py-1">
+      <p role="status" className="text-ui text-muted-foreground">
+        {starting ? 'Starting…' : 'Not running'}
+      </p>
+      {start && (
+        <Button
+          size="sm"
+          variant="outline"
+          aria-disabled={starting || undefined}
+          onClick={(event) => {
+            if (starting) return
+            onStart(event.currentTarget === document.activeElement)
+            setStarting(true)
+            void start()
+              .catch((error: unknown) => onError(errorText(error)))
+              .finally(() => setStarting(false))
+          }}
+        >
+          Start
+        </Button>
+      )}
     </div>
   )
 }

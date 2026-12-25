@@ -73,6 +73,10 @@ const screens = [
   'screens-workbench--workspace-switch-menu',
   'screens-workbench--workspace-switch-reflow-320',
   'screens-workbench--workspace-switch-palette',
+  'screens-workbench--workspace-switch-remote',
+  'screens-workbench--workspace-switch-remote-light',
+  'screens-workbench--workspace-switch-remote-reflow-320',
+  'screens-workbench--workspace-switch-remote-folders',
   'screens-workbench--terminal',
   'screens-workbench--terminal-link-menu',
   'screens-workbench--agent-actions',
@@ -348,6 +352,10 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-workbench--drawer-reflow-320': { width: 320, height: 640 },
   'screens-workbench--pinned-tabs-reflow-320': { width: 320, height: 640 },
   'screens-workbench--workspace-switch-reflow-320': {
+    width: 320,
+    height: 640,
+  },
+  'screens-workbench--workspace-switch-remote-reflow-320': {
     width: 320,
     height: 640,
   },
@@ -911,7 +919,24 @@ for (const id of screens) {
         .all())
         await expect(editor).toContainText('# Job queue')
     }
-    if (id.startsWith('screens-workbench--workspace-switch')) {
+    if (id.startsWith('screens-workbench--workspace-switch-remote')) {
+      await page.getByRole('tab', { name: 'Workspaces' }).click()
+      await page
+        .getByRole('region', { name: 'Local engine' })
+        .getByRole('button', { name: 'Start' })
+        .waitFor()
+      if (id.endsWith('-folders')) {
+        await page
+          .getByRole('button', { name: 'Open folder on Build box' })
+          .click()
+        await page.getByRole('option', { name: /^deploy/ }).waitFor()
+      }
+      await page.evaluate(() =>
+        Promise.allSettled(
+          document.getAnimations().map((animation) => animation.finished),
+        ),
+      )
+    } else if (id.startsWith('screens-workbench--workspace-switch')) {
       if (id.endsWith('-palette')) {
         await page
           .locator('footer[aria-label="Status"]')

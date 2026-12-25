@@ -35,9 +35,19 @@ export interface WorkspaceGroup {
   engine: string | null
   /** Whether this window uses the engine. */
   current: boolean
+  /** Whether the local engine does not run: the list never starts it. */
+  stopped?: boolean
   entries: WorkspaceEntry[]
   /** Why the engine gave no list. */
   error?: string
+  /** Whether the fix of the error is in Settings > Engine. */
+  settings?: boolean
+}
+
+/** A folder in the projects root of an engine, which Open folder can pick. */
+export interface EngineFolder {
+  name: string
+  path: string
 }
 
 /** A workspace and its engine, for each action on it. */
@@ -70,6 +80,23 @@ export interface WorkspaceList {
   show?: WorkspaceAction
   /** Shares a workspace of the local engine with the other devices. */
   share?: WorkspaceAction
+  /**
+   * Starts the local engine, which does not run; this window stays on its
+   * engine, and the list reads again.
+   */
+  start?: () => Promise<void>
+  /**
+   * Makes a workspace with this name in the projects root of the engine of
+   * the group, and gives its path, which `openFolder` shows. It rejects
+   * with the refusal of the engine.
+   */
+  create?: (group: WorkspaceGroup, name: string) => Promise<string>
+  /** Picks a folder of this computer, or none when the user cancels. */
+  chooseFolder?: () => Promise<string | undefined>
+  /** The folders in the projects root of the engine of the group. */
+  folders?: (group: WorkspaceGroup) => Promise<EngineFolder[]>
+  /** Shows the folder `path` of the engine of the group, as `switchTo` does. */
+  openFolder?: (group: WorkspaceGroup, path: string) => Promise<void>
 }
 
 /** The facts of a workspace in words, in the order of its row. */

@@ -1,13 +1,18 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { open } from '@tauri-apps/plugin-dialog'
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react'
 import {
+  createEngineWorkspace,
   focusWorkspace,
   forgetWorkspace,
   isTauri,
+  listEngineProjects,
   listWorkspaces,
   localSharing,
   onWorkspaceClaims,
+  openEngineFolder,
   openWorkspaceWindow,
+  startLocalEngine,
   switchWorkspace,
   type SharingAction,
   type SharingState,
@@ -37,7 +42,9 @@ function group(
   return {
     engine: section.engine,
     current: section.current,
+    stopped: section.stopped,
     error: section.error ?? undefined,
+    settings: section.settings,
     entries: section.workspaces.map((row) => ({
       key: row.key,
       name: row.name,
@@ -156,8 +163,27 @@ export function useEngineWorkspaces(
             forget: async (group, entry) => {
               await forgetWorkspace(group.engine, entry.key).finally(refresh)
             },
+            // The list reads again before Start ends, so that its section
+            // shows the engine that runs.
+            start: async () => {
+              try {
+                await startLocalEngine()
+              } finally {
+                await queryClient.invalidateQueries({ queryKey: sectionsKey })
+              }
+            },
+            create: (group, name) => createEngineWorkspace(group.engine, name),
+            chooseFolder: async () => {
+              const path = await open({ directory: true })
+              return typeof path === 'string' ? path : undefined
+            },
+            folders: (group) => listEngineProjects(group.engine),
+            openFolder: async (group, path) => {
+              if (group.current) return openPath(path)
+              await openEngineFolder(group.engine, path)
+            },
           }
         : undefined,
-    [tauri, data, shared, refresh, openPath, change],
+    [tauri, data, shared, refresh, openPath, change, queryClient],
   )
 }

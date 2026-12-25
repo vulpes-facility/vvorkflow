@@ -275,7 +275,9 @@ export class FakeEngine {
           {
             engine: null,
             current: true,
+            stopped: false,
             error: null,
+            settings: false,
             workspaces: this.recent.map((key) => {
               const owned = [...this.owners].find(([, keys]) =>
                 keys.includes(key),
@@ -302,7 +304,9 @@ export class FakeEngine {
                 {
                   engine: 'build',
                   current: false,
+                  stopped: false,
                   error: null,
+                  settings: false,
                   workspaces: [
                     {
                       key: '/srv/ci/runner',
