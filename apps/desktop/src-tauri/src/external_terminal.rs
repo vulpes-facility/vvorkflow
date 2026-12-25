@@ -108,6 +108,13 @@ pub fn open(wanted: Option<&str>, folder: &Path) -> Result<(), EngineError> {
         .ok()
         .filter(|real| real.as_path().is_dir())
         .ok_or_else(|| not_folder(folder))?;
+    // Another app gets the folder in the form of a shell, or none: a shell
+    // that starts in a `\\?\` folder, such as `cmd.exe`, starts elsewhere.
+    let shell =
+        vvorkflow_engine::paths::for_shell(folder.as_path()).map_err(|limit| EngineError {
+            code: ErrorCode::InvalidArgument,
+            message: format!("Cannot open a terminal in {}: {limit}.", folder.as_str()),
+        })?;
     let mut apps = found();
     let at = wanted
         .and_then(|id| apps.iter().position(|found| found.terminal.id == id))
@@ -122,12 +129,7 @@ pub fn open(wanted: Option<&str>, folder: &Path) -> Result<(), EngineError> {
         code: ErrorCode::FailedPrecondition,
         message: format!("{} does not start: {error}.", app.terminal.name),
     };
-    // Another app gets the folder in the form of a shell.
-    let mut child = app
-        .launch
-        .command(folder.for_external())
-        .spawn()
-        .map_err(failed)?;
+    let mut child = app.launch.command(&shell).spawn().map_err(failed)?;
     // The app runs on its own; this thread only collects its exit.
     std::thread::spawn(move || {
         let _ = child.wait();
@@ -196,6 +198,23 @@ mod tests {
             std::os::unix::fs::symlink(other.path(), opened.path().join("link")).unwrap();
             assert!(entry(tree, "link").resolve(send).await.is_err());
         }
+    }
+
+    // A folder whose plain form passes MAX_PATH: cmd.exe would start in the
+    // Windows folder, so no app starts.
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_with_no_plain_form_is_refused_before_any_app_starts() {
+        let base = tempfile::tempdir().unwrap();
+        let folder = base.path().join("a".repeat(200)).join("b".repeat(60));
+        std::fs::create_dir_all(&folder).unwrap();
+        let error = open(None, &folder).unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidArgument);
+        assert!(
+            error.message.contains("Cannot open a terminal in"),
+            "{}",
+            error.message
+        );
     }
 
     #[test]
