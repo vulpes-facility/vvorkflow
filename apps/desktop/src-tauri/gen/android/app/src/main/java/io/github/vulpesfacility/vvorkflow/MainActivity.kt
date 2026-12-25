@@ -1,5 +1,7 @@
 package io.github.vulpesfacility.vvorkflow
 
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.os.Bundle
 import android.view.ViewConfiguration
 import android.webkit.WebView
@@ -30,10 +32,12 @@ class MainActivity : TauriActivity() {
 
         // Keep the command row above the IME on edge-to-edge displays.
         var keyboardVisible = false
-        // The IME can disappear briefly between a rotation and the next layout.
-        var layoutRotation = webView.display?.rotation
-        webView.addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
-            layoutRotation = view.display?.rotation
+        // Android can briefly hide the IME while the window rotates or resizes.
+        val windowChanges = ActivityInfo.CONFIG_ORIENTATION or ActivityInfo.CONFIG_SCREEN_SIZE or
+            ActivityInfo.CONFIG_SMALLEST_SCREEN_SIZE or ActivityInfo.CONFIG_SCREEN_LAYOUT
+        val layout = Configuration(resources.configuration)
+        webView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            layout.setTo(resources.configuration)
         }
         ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { view, insets ->
             val safe = insets.getInsets(
@@ -44,7 +48,8 @@ class MainActivity : TauriActivity() {
             view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
             // Back can hide the IME without taking focus from the input.
             val visible = insets.isVisible(WindowInsetsCompat.Type.ime())
-            if (keyboardVisible && !visible && view.display?.rotation == layoutRotation) {
+            val resized = (layout.diff(resources.configuration) and windowChanges) != 0
+            if (keyboardVisible && !visible && !resized) {
                 webView.evaluateJavascript(
                     "window.dispatchEvent(new Event('vvorkflow-ime-hidden'))",
                     null,

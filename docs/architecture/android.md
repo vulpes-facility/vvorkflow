@@ -207,8 +207,9 @@ Tables and code blocks scroll horizontally inside the preview.
   A tap elsewhere on the terminal MUST focus its input in the same gesture to open the soft keyboard.\
   Back can hide the keyboard while the input keeps the focus.\
   When the IME closes, `MainActivity` tells the page.\
-  A rotation can hide the IME until the next layout, so the activity ignores that change.\
   The focused terminal then sets `inputmode="none"` so the WebView cannot reopen the keyboard at the end of a scroll.\
+  A rotation or a change in window size can hide the IME until the next layout.\
+  The activity MUST ignore this temporary change so the keyboard stays open.\
   A tap for typing or **Resume input** restores the normal input mode before it focuses the terminal.\
   For the tap limit, `MainActivity` gives the page the touch slop of Android in CSS pixels.\
   On a WebView without document start scripts, the page uses 8 CSS pixels.\

@@ -275,23 +275,34 @@ test(
     // event from the PC must remove the row without a manual refresh.
     await tap(/\/sample$/)
     await command('seq 1 150; echo "$VV_ORIGIN" > terminal-proof', 'desktop\n')
-    // A rotation can briefly hide the IME while Android lays out the window.
-    // Rotate the dedicated emulator and restore its rotation setting even on failure.
-    const rotation = adb('shell', 'wm', 'user-rotation')
-    const angle = () => page.evaluate<number>('screen.orientation.angle')
-    const initial = (await angle()) / 90
+    // Change size and orientation. Swapping the dimensions avoids the
+    // rotation screenshot that crashes the graphics driver of the CI image.
+    const sizes = adb('shell', 'wm', 'size')
+    const override = /Override size: (\d+x\d+)/.exec(sizes)?.[1]
+    const size = override ?? /Physical size: (\d+x\d+)/.exec(sizes)?.[1]
+    assert.ok(size)
+    const [width, height] = size.split('x').map(Number)
+    const display = () =>
+      page.evaluate<string>('screen.width + "x" + screen.height')
+    const initial = await display()
+    async function checkKeyboard() {
+      await until(async () => keyboardShown(), 'soft keyboard after resize')
+      const input = page.locator('.xterm-helper-textarea')
+      await expect(input).toBeFocused()
+      await expect(input).not.toHaveAttribute('inputmode', 'none')
+    }
     try {
-      for (const turn of [(initial + 1) % 4, initial]) {
-        adb('shell', 'wm', 'user-rotation', 'lock', String(turn))
-        await expect.poll(angle).toBe(turn * 90)
-        await until(async () => keyboardShown(), 'soft keyboard after rotation')
-        const input = page.locator('.xterm-helper-textarea')
-        await expect(input).toBeFocused()
-        await expect(input).not.toHaveAttribute('inputmode', 'none')
+      for (const next of [`${width}x${height + 100}`, `${height}x${width}`]) {
+        const before = await display()
+        adb('shell', 'wm', 'size', next)
+        await expect.poll(display).not.toBe(before)
+        await checkKeyboard()
       }
     } finally {
-      adb('shell', 'wm', 'user-rotation', ...rotation.split(' '))
+      adb('shell', 'wm', 'size', override ?? 'reset')
     }
+    await expect.poll(display).toBe(initial)
+    await checkKeyboard()
     // Back hides the IME while the input still has the focus. A real swipe
     // can reopen it even when the page never calls focus() a second time.
     assert.ok(keyboardShown())
