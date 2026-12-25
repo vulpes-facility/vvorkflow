@@ -169,7 +169,8 @@ The update preserves the device identity, permissions and routes.
    At start, the app core reads the credential of the first window on a thread of its own and opens that window after the read, so the thread that starts the app and runs its windows never waits for the store.\
    If a read fails, Settings shows **Retry access** for that connection.\
    A retry for an engine that this window does not use MUST keep the window on its engine.\
-   A retry for the engine of this window writes its backup, reads the credential, and connects the window to that engine again, which loads it again.
+   A retry for the engine of this window writes its backup, reads the credential, and connects the window to that engine again, which loads it again.\
+   A window that has no connection to its engine MUST keep **Retry access** until it connects, also when the connection fails after the read or another window reads the credential.
 4. The workbench shows one engine at a time, and the manager has no action that moves a window to another engine.\
    A window moves to another engine only when it opens a workspace or a folder of that engine ([Workspaces view](workbench.md#workspaces-view), rules 3 and 10), and the first window of a later start opens on that engine ([Workspace](workspaces.md#workspace), rule 7).\
    The engine in use shows **In use**.\
