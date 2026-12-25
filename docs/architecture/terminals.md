@@ -190,6 +190,11 @@ It has no rule for one program, such as Claude Code or Codex.
 3. A web hyperlink of the program (OSC 8) opens outside the app, such as in the browser.\
    Both a web hyperlink and a web address in plain text MUST start with `http://` or `https://`, have a host and have no user name or password.\
    The terminal uses the same address check as the Markdown preview before it shows a link, offers to open it on Android or opens the standard form of the URL.\
+   A program can put a different address in the text of a hyperlink.\
+   On hover, the terminal MUST show the URL that it will open, including the ASCII form of an international host name, without moving the terminal grid.\
+   The pointer can move onto the address. A long address scrolls with the wheel or the keyboard.\
+   The address closes when the focus leaves the terminal.\
+   Escape closes the address without sending a key to the program. If another control has the focus, it still gets Escape.\
    A hyperlink to `file:` is a file link (rule 5).\
    A hyperlink with another scheme opens nothing.\
    A hyperlink comes before a link in plain text at the same place.

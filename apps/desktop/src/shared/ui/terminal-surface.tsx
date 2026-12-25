@@ -4,7 +4,15 @@ import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { Terminal, type ITheme } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
+import { createPortal } from 'react-dom'
 import type { TerminalSession, TerminalSink } from '@/shared/api'
 import { readColorToken, readPixelToken, readToken } from '@/shared/lib'
 import { webUrl } from '../lib/paths/web-address'
@@ -21,6 +29,7 @@ import { holdKeyUps, windowsKeys } from './terminal-keyboard'
 import {
   blockHyperlink,
   fileUrlTarget,
+  hyperlinkPreview,
   pointAt,
   linkFiles,
   linkWebAddresses,
@@ -151,6 +160,7 @@ export function TerminalSurface({
   children,
 }: TerminalSurfaceProps) {
   const [problem, setProblem] = useState<string>()
+  const [preview, setPreview] = useState<ReturnType<typeof hyperlinkPreview>>()
   const host = useRef<HTMLDivElement>(null)
   // The terminal stays when the mode changes: only its option changes.
   const terminalRef = useRef<Terminal | undefined>(undefined)
@@ -197,6 +207,55 @@ export function TerminalSurface({
         endedRef.current || blocked.current
   }, [readOnly, problem])
   const hint = useId()
+
+  const bindPreview = useCallback((node: HTMLDivElement | null) => {
+    const element = host.current
+    if (!node || !element) return
+    // Only a long address needs a tab stop for keyboard scrolling.
+    if (node.scrollHeight > node.clientHeight) node.tabIndex = 0
+    // Win32 and Kitty can send the release too. Keep the closing key until
+    // it comes up, even when the address has already left the screen.
+    const keys = new AbortController()
+    let held = false
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.isComposing) return
+      const up = event.type === 'keyup'
+      if (up && !held) return
+      if (held && !up && !event.repeat) return keys.abort()
+      // The pointer can enter a link while another control has the focus.
+      // That control still needs the first Escape.
+      if (!held && !element.contains(document.activeElement))
+        return setPreview(undefined)
+      event.preventDefault()
+      event.stopPropagation()
+      if (up) return keys.abort()
+      held = true
+      setPreview(undefined)
+    }
+    const options = { capture: true, signal: keys.signal }
+    element.addEventListener(
+      'focusout',
+      ({ relatedTarget }) => {
+        if (!(relatedTarget instanceof Node && element.contains(relatedTarget)))
+          setPreview(undefined)
+      },
+      options,
+    )
+    window.addEventListener('keydown', escape, options)
+    window.addEventListener('keyup', escape, options)
+    window.addEventListener(
+      'blur',
+      () => {
+        keys.abort()
+        setPreview(undefined)
+      },
+      { signal: keys.signal },
+    )
+    return () => {
+      if (!held) keys.abort()
+      if (node === document.activeElement) terminalRef.current?.focus()
+    }
+  }, [])
   // The terminal stays when the parent gives another function.
   const titleChange = useRef(onTitleChange)
   useEffect(() => {
@@ -277,12 +336,17 @@ export function TerminalSurface({
           const url = webUrl(uri)
           if (url) openLink.current?.(url)
         },
-        // The menu of a `file:` hyperlink, as of a file link in plain text.
-        hover(_event, uri) {
+        hover(event, uri) {
           const file = fileUrlTarget(uri)
           const act = files.current
           const ask = ++pointing.current
-          if (!file || !act) return
+          if (!file) {
+            if (openLink.current)
+              setPreview(hyperlinkPreview(terminal, event, uri))
+            return
+          }
+          // The menu of a `file:` hyperlink, as of a file link in plain text.
+          if (!act) return
           void act
             .check(file, links.folder())
             .catch(() => undefined)
@@ -292,6 +356,7 @@ export function TerminalSurface({
         },
         leave() {
           pointing.current++
+          setPreview(undefined)
           pointAt(terminal, undefined)
         },
       },
@@ -607,6 +672,7 @@ export function TerminalSurface({
       releaseRenderer()
       if (hidden) return
       hidden = true
+      setPreview(undefined)
       session.setShown?.(sink, false)
     }
     function show() {
@@ -673,6 +739,7 @@ export function TerminalSurface({
 
     return () => {
       disposed = true
+      setPreview(undefined)
       refresh.current = undefined
       keyUps?.dispose()
       element.removeEventListener('keydown', tabWhilePaused, true)
@@ -708,6 +775,30 @@ export function TerminalSurface({
       className="relative h-full min-h-0 bg-terminal py-1 pl-3 font-mono"
     >
       <div ref={host} className="h-full" />
+      {/* Keep the address inside the screen (ILinkHandler.hover). Include
+          the boundary pixel of the row above, as xterm.js does. Stop mouse
+          events before xterm.js records a new cell or sends a report. */}
+      {preview &&
+        createPortal(
+          <div
+            ref={bindPreview}
+            role="region"
+            aria-label="Link address"
+            dir="ltr"
+            className="xterm-hover absolute z-10 max-h-1/3 max-w-sm translate-y-px cursor-default overflow-auto overscroll-contain rounded-md border border-border bg-popover px-2 py-1 text-xs wrap-anywhere whitespace-normal text-popover-foreground shadow-overlay outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+            style={preview.style}
+            onMouseDownCapture={(event) => {
+              event.stopPropagation()
+              if (event.currentTarget.tabIndex < 0) event.preventDefault()
+            }}
+            onMouseMoveCapture={(event) => event.stopPropagation()}
+            onWheel={(event) => event.stopPropagation()}
+          >
+            {preview.url}
+          </div>,
+          preview.screen,
+          preview.url,
+        )}
       {children}
       {problem && (
         <div className="absolute inset-x-0 bottom-0 z-10 flex flex-wrap items-center gap-2 bg-chrome p-2 font-sans text-ui text-foreground">

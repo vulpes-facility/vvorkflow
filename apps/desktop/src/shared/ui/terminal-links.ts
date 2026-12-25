@@ -412,19 +412,46 @@ export function webLinkAt(
   )?.url
 }
 
-/**
- * The cell of the terminal under a point of the window: its column and its
- * buffer row, both from 1, or none outside the screen of the terminal.
- */
-function cellAt(terminal: Terminal, clientX: number, clientY: number) {
+/** The position in cells from the top left of the visible screen. */
+function screenPoint(terminal: Terminal, clientX: number, clientY: number) {
   const screen = terminal.element?.querySelector('.xterm-screen')
   if (!screen) return
   const box = screen.getBoundingClientRect()
-  const column = Math.floor(((clientX - box.left) / box.width) * terminal.cols)
-  const row = Math.floor(((clientY - box.top) / box.height) * terminal.rows)
+  if (!box.width || !box.height) return
+  const column = (clientX - box.left) / (box.width / terminal.cols)
+  const row = (clientY - box.top) / (box.height / terminal.rows)
   if (column < 0 || column >= terminal.cols || row < 0 || row >= terminal.rows)
     return
-  return { x: column + 1, y: terminal.buffer.active.viewportY + row + 1 }
+  return { screen, column, row }
+}
+
+/** Keep the target next to the hovered cell, on the side with more room. */
+export function hyperlinkPreview(
+  terminal: Terminal,
+  event: MouseEvent,
+  uri: string,
+) {
+  const url = webUrl(uri)
+  if (!url) return
+  const cell = screenPoint(terminal, event.clientX, event.clientY)
+  if (!cell) return
+  // xterm.js gives a point on the boundary to the row above it.
+  const row = Math.max(1, Math.ceil(cell.row))
+  const column = Math.floor(cell.column)
+  const below = row <= terminal.rows / 2
+  const offset = ((below ? row : terminal.rows - row + 1) / terminal.rows) * 100
+  return {
+    screen: cell.screen,
+    url,
+    style: {
+      ...(column < terminal.cols / 2
+        ? { left: `${(column / terminal.cols) * 100}%` }
+        : {
+            right: `${((terminal.cols - column - 1) / terminal.cols) * 100}%`,
+          }),
+      ...(below ? { top: `${offset}%` } : { bottom: `${offset}%` }),
+    },
+  }
 }
 
 /**
@@ -450,8 +477,13 @@ export function tapWebLinks(
       }
     | undefined
   const linkAt = (x: number, y: number) => {
-    const cell = cellAt(terminal, x, y)
-    return cell && webLinkAt(terminal, cell.x, cell.y)
+    const cell = screenPoint(terminal, x, y)
+    if (!cell) return
+    return webLinkAt(
+      terminal,
+      Math.floor(cell.column) + 1,
+      terminal.buffer.active.viewportY + Math.floor(cell.row) + 1,
+    )
   }
   const listen = <K extends keyof HTMLElementEventMap>(
     type: K,
