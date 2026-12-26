@@ -15,6 +15,8 @@ export {
   MenubarContent,
   MenubarItem,
   MenubarMenu,
+  MenubarRadioItem,
+  MenubarRadioGroup,
   MenubarSeparator,
   MenubarSubmenu,
   MenubarTrigger,

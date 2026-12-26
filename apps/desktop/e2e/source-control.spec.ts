@@ -69,7 +69,7 @@ test('a section header of Source Control and of Pager is the same as one of Agen
   )
   await page.getByRole('tab', { name: 'Pager' }).click()
   expect(await header(/^Rooms/)).toEqual(agents)
-  expect(await header(/^Messages/)).toEqual(agents)
+  expect(await header(/^Agents/)).toEqual(agents)
 })
 
 test('Source Control separates staged changes and requires a confirmed commit', async ({

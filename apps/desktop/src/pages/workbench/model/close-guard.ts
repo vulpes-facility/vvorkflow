@@ -221,7 +221,7 @@ export class CloseGuard {
       this.unsaved.has(panel.id)
     )
       return
-    if (kind === 'settings' || kind === 'welcome') return
+    if (kind === 'settings' || kind === 'welcome' || kind === 'pager') return
     this.remove(panel)
   }
 

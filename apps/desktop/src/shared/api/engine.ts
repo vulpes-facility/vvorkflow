@@ -289,6 +289,7 @@ const appSettings = z.object({
   colorTheme: z.enum(['system', 'light', 'dark']),
   stopEngineWhenIdle: z.boolean().optional(),
   previewTabs: z.boolean().optional(),
+  pagerAgentGrouping: z.enum(['workspace', 'machine', 'none']).optional(),
   editorFontFamily: z.string().nullish(),
   editorFontSize: z.number().nullish(),
   editorLineHeight: z.number().nullish(),

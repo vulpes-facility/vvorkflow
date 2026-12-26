@@ -3,6 +3,10 @@
 See the [architecture](architecture.md) for the design and [core values](core-values.md) for owner decisions.\
 A feature stays in testing until the checks for its target platforms finish.
 
+## Version 0.21
+
+- [Pager](architecture/workbench.md#pager-view) groups and filters agents and opens each room log or agent ledger in one editor tab.
+
 ## Version 0.20
 
 Version 0.20 adds these changes to [version 0.19](https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.19.0):

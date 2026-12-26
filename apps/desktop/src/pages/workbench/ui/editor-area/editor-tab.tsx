@@ -10,6 +10,7 @@ import {
   GitCompare,
   Globe,
   Info,
+  Mail,
   Pin,
   PinOff,
   Settings,
@@ -72,6 +73,7 @@ export interface EditorTabParams {
     | 'review'
     | 'preview'
     | 'settings'
+    | 'pager'
     | 'browser'
     | 'untitled'
   /** The name of an untitled tab, as `Untitled-1`. */
@@ -401,6 +403,13 @@ export function EditorTab({
             )}
             {params.kind === 'browser' && (
               <Globe
+                aria-hidden
+                strokeWidth={1.75}
+                className="size-icon-sm shrink-0 text-subtle-foreground"
+              />
+            )}
+            {params.kind === 'pager' && (
+              <Mail
                 aria-hidden
                 strokeWidth={1.75}
                 className="size-icon-sm shrink-0 text-subtle-foreground"

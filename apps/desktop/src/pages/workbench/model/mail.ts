@@ -1,3 +1,5 @@
+import type { PagerAgentGrouping } from './settings'
+import { workspaceName } from './switch-progress'
 import type {
   clearMailHistory,
   MailHistoryTarget,
@@ -100,6 +102,106 @@ export function pagerRooms(
         unsaved: log.unsaved,
       })),
   ]
+}
+
+const names = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity' }
+const platforms: Record<string, string> = {
+  windows: 'Windows',
+  macos: 'macOS',
+  linux: 'Linux',
+}
+
+/** The name of a harness. A ledger of an earlier engine can lack it. */
+export function nameOf(agent: MailRun['agent'] | null | undefined) {
+  return agent ? names[agent] : 'Agent'
+}
+
+export function machineOf(run: MailRun, current: string) {
+  const peer = run.remote
+  return peer
+    ? peer.machine ||
+        (platforms[peer.platform] ?? peer.platform) +
+          ' ' +
+          peer.engine.slice(0, 4)
+    : current
+}
+
+interface AgentGroup {
+  key: string
+  title: string
+  agents: PagerAgent[]
+}
+
+/** The engine sends only a workspace label, up to 128 characters (mailbox/activity.rs). */
+export function agentGroups(
+  agents: PagerAgent[],
+  grouping: PagerAgentGrouping,
+  filter: string,
+  workspace: string,
+  machine: string,
+): AgentGroup[] {
+  const label = Array.from(
+    workspace
+      .replace(/[\\/]+$/, '')
+      .split(/[\\/]/)
+      .at(-1) ?? '',
+  )
+    .slice(0, 128)
+    .join('')
+  const query = filter.trim().toLowerCase()
+  const groups = new Map<string, AgentGroup>()
+  const ended: PagerAgent[] = []
+  let first: string | undefined
+  for (const agent of agents) {
+    if (!nameOf(agent.agent).toLowerCase().includes(query)) continue
+    const run = agent.run
+    if (!run) {
+      ended.push(agent)
+      continue
+    }
+    const engine = run.remote?.engine ?? null
+    const name = run.remote?.workspace ?? run.workspace ?? label
+    const host = machineOf(run, machine)
+    const key =
+      grouping === 'none'
+        ? 'live'
+        : JSON.stringify([engine, grouping === 'workspace' ? name : null])
+    if (grouping === 'workspace' && !run.remote && name === label) first = key
+    let group = groups.get(key)
+    if (!group) {
+      const title =
+        grouping === 'none'
+          ? ''
+          : grouping === 'machine'
+            ? host
+            : workspaceName(name) || 'Workspace'
+      group = { key, title, agents: [] }
+      groups.set(key, group)
+    }
+    group.agents.push(agent)
+  }
+  const result = [...groups.values()]
+  const seen = new Set<string>()
+  const shared = new Set<string>()
+  for (const { title } of result) {
+    if (seen.has(title)) shared.add(title)
+    seen.add(title)
+  }
+  for (const group of result) {
+    const run = group.agents[0].run!
+    if (shared.has(group.title)) {
+      if (grouping === 'workspace')
+        group.title += ' · ' + machineOf(run, machine)
+      if (run.remote) group.title += ' · ' + run.remote.engine.slice(0, 4)
+    }
+  }
+  result.sort(
+    (a, b) =>
+      Number(b.key === first) - Number(a.key === first) ||
+      a.title.localeCompare(b.title),
+  )
+  if (ended.length) result.push({ key: 'ended', title: 'Ended', agents: ended })
+  return result
 }
 
 /**

@@ -1,7 +1,13 @@
-import { useEffect, useState } from 'react'
-import { Bot, BotOff, Globe, Hash, Info, X } from 'lucide-react'
+import { type ReactNode } from 'react'
+import { Bot, BotOff, Globe, Hash, Info, Check, ListFilter } from 'lucide-react'
 import {
   Button,
+  Input,
+  MenubarMenu,
+  MenubarTrigger,
+  MenubarContent,
+  MenubarRadioGroup,
+  MenubarRadioItem,
   IconButton,
   Popover,
   PopoverContent,
@@ -13,257 +19,174 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/shared/ui'
-import { errorText, plural } from '@/shared/lib'
+import { plural } from '@/shared/lib'
 import {
-  pagerAgents,
-  pagerRooms,
-  type MailHistory,
+  agentGroups,
+  nameOf,
   type MailHistoryTarget,
-  type MailSnapshot,
-  type MailSource,
   type PagerAgent,
   type PagerRoom,
 } from '../../model/mail'
 import { SideBarSection } from '../side-bar/side-bar-section'
-import {
-  identity,
-  launchLine,
-  nameOf,
-  place,
-  row,
-  runPlace,
-} from './mail-labels'
-import { ClearHistory, MessagesSection } from './mail-records'
-import { useMailHistory } from './use-mail-history'
+import { launchLine, identity, place, row, runPlace } from './mail-labels'
+import type { usePager } from './use-pager'
+import type { PagerAgentGrouping } from '../../model/settings'
 
-interface Read {
-  snapshot: MailSnapshot
-  /** The index of the history, or why the engine has none. */
-  index?: MailHistory
-  unavailable: string
+type Pager = ReturnType<typeof usePager>
+const groupingNames = {
+  workspace: 'Workspace',
+  machine: 'Machine',
+  none: 'No groups',
 }
 
-/**
- * The Pager: the rooms and the agents of the engine now and in its history,
- * and the records of the selected room or agent, read only
- * (docs/architecture/workbench.md, "Pager view"). A row selects; its details
- * open in a popover or a modal, and no row expands in place
- * (docs/conventions/design.md, "Side bar views").
- */
-export function MailView({
-  source,
-  engineName,
-  workspace,
+export function PagerContent({
+  pager,
+  children,
 }: {
-  source: MailSource
-  engineName: string
-  workspace: string
+  pager: Pager
+  children: ReactNode
 }) {
-  const [read, setRead] = useState<Read>()
-  const [problem, report] = useState('')
-  const [retry, refresh] = useState(0)
-  // Each read of the live state reads the shown records again.
-  const [revision, setRevision] = useState(0)
-  const [agentId, chooseAgent] = useState<string>()
-  const [roomId, chooseRoom] = useState<string>()
-
-  useEffect(() => {
-    let closed = false
-    let reading = false
-    let dirty = false
-    // A change may arrive before a slow first response. Read once more
-    // after it resolves instead of racing two snapshots.
-    async function load() {
-      if (reading) {
-        dirty = true
-        return
-      }
-      reading = true
-      do {
-        dirty = false
-        try {
-          const [snapshot, index] = await Promise.all([
-            source.read(),
-            source.history({}).then(
-              (index) => ({ index, unavailable: '' }),
-              (error: unknown) => ({
-                index: undefined,
-                unavailable: errorText(error),
-              }),
-            ),
-          ])
-          if (!closed) {
-            setRead({ snapshot, ...index })
-            setRevision((value) => value + 1)
-            report('')
-          }
-        } catch (error) {
-          if (!closed) report(errorText(error))
-        }
-      } while (dirty && !closed)
-      reading = false
-    }
-    const stop = source.subscribe(() => void load())
-    void load()
-    return () => {
-      closed = true
-      stop()
-    }
-  }, [source, retry])
-
-  const rooms = read ? pagerRooms(read.snapshot, read.index) : []
-  const agents = read ? pagerAgents(read.snapshot, read.index) : []
-  const room = rooms.find((item) => item.id === roomId)
-  const agent = agents.find((item) => item.id === agentId)
-  // A room or an agent that is gone ends its selection, so that a later one
-  // with the same id starts unselected.
-  if (read && roomId !== undefined && !room) chooseRoom(undefined)
-  if (read && agentId !== undefined && !agent) chooseAgent(undefined)
-  // A room reads its room log, which also has the agents of other
-  // engines; an agent alone reads its ledger.
-  const target: MailHistoryTarget | undefined = room
-    ? { kind: 'room', id: room.id }
-    : agent && { kind: 'agent', id: agent.id }
-  const history = useMailHistory(
-    source,
-    read?.index ? target : undefined,
-    revision,
-  )
-
+  const { problem } = pager
   if (problem)
     return (
       <div className="grid gap-2 px-3 py-2 text-ui">
         <p role="alert" className="wrap-anywhere text-destructive">
           {problem}
         </p>
-        <Button variant="outline" size="sm" onClick={() => refresh(retry + 1)}>
+        <Button variant="outline" size="sm" onClick={pager.retry}>
           Retry
         </Button>
       </div>
     )
-  if (!read)
+  if (!pager.read)
     return (
       <p role="status" className="px-3 py-2 text-ui text-muted-foreground">
         Loading Pager…
       </p>
     )
-  const current = read.snapshot.machine || engineName
+  return children
+}
+
+export function MailView({
+  pager,
+  grouping,
+  onGroup,
+  onOpen,
+}: {
+  pager: Pager
+  grouping: PagerAgentGrouping
+  onGroup?: (grouping: PagerAgentGrouping) => void
+  onOpen: (target: MailHistoryTarget) => void
+}) {
+  const { current, workspace, agents, rooms, room, agent, filter, setFilter } =
+    pager
+  if (!workspace) return null
   const placeOf = (item: PagerAgent) =>
     item.run
       ? runPlace(item.run, current, workspace)
       : place(current, item.workspace)
-  const shown = room
-    ? agents.filter((item) => room.members.includes(item.id))
-    : agents
-  // An agent in a room: its own records of that room.
-  const records =
-    agent && room
-      ? history.records?.filter(
-          ({ from, to }) =>
-            from.id === agent.id ||
-            to.some(({ party }) => party.id === agent.id),
-        )
-      : history.records
-  const scope = {
-    engine: engineName,
-    target,
-    label: room
-      ? `the history of the room ${room.id}`
-      : agent
-        ? `the history of ${identity(agent.agent, agent.id)}`
-        : 'the whole history',
-  }
+  const groups = agentGroups(agents, grouping, filter, workspace, current)
+  const count = groups.reduce((total, group) => total + group.agents.length, 0)
   return (
-    <div className="min-w-0 text-ui">
-      <SideBarSection title="Rooms" count={rooms.length}>
-        {rooms.length ? (
-          <ul>
-            {rooms.map((item) => (
-              <RoomRow
-                key={item.id}
-                room={item}
-                members={agents.filter((a) => item.members.includes(a.id))}
-                selected={room?.id === item.id}
-                placeOf={placeOf}
-                onSelect={() => {
-                  chooseRoom(room?.id === item.id ? undefined : item.id)
-                  chooseAgent(undefined)
-                }}
+    <PagerContent pager={pager}>
+      <div className="min-w-0 text-ui">
+        <SideBarSection title="Rooms" count={rooms.length}>
+          {rooms.length ? (
+            <ul>
+              {rooms.map((item) => (
+                <RoomRow
+                  key={item.id}
+                  room={item}
+                  members={agents.filter((a) => item.members.includes(a.id))}
+                  selected={room?.id === item.id}
+                  placeOf={placeOf}
+                  onSelect={() => onOpen({ kind: 'room', id: item.id })}
+                />
+              ))}
+            </ul>
+          ) : (
+            <p className="px-3 text-muted-foreground">No rooms</p>
+          )}
+        </SideBarSection>
+        <SideBarSection
+          title="Agents"
+          count={count}
+          actions={
+            <MenubarMenu>
+              <MenubarTrigger
+                disabled={!onGroup}
+                className="size-6 p-0"
+                render={
+                  <IconButton label="Group agents by" icon={ListFilter} />
+                }
               />
-            ))}
-          </ul>
-        ) : (
-          <p className="px-3 text-muted-foreground">No rooms</p>
-        )}
-      </SideBarSection>
-      <SideBarSection title="Agents" count={shown.length}>
-        {shown.length === 0 && (
-          <p className="px-3 text-muted-foreground">
-            {room ? 'No members now' : 'No agents registered'}
-          </p>
-        )}
-        {shown.map((item) => (
-          <AgentRow
-            key={item.id}
-            agent={item}
-            place={placeOf(item)}
-            launch={
-              item.run &&
-              launchLine(
-                item.run,
-                agents.find((other) => other.id === item.run?.launchedBy),
-              )
-            }
-            selected={agent?.id === item.id}
-            onSelect={() =>
-              chooseAgent(agent?.id === item.id ? undefined : item.id)
-            }
-          />
-        ))}
-      </SideBarSection>
-      <SideBarSection
-        title="Messages"
-        count={target ? (records?.length ?? 0) : 0}
-        actions={
-          read.index && (
-            <ClearHistory
-              scope={scope}
-              clear={(named) => source.clear(named)}
-            />
-          )
-        }
-      >
-        {agent && (
-          <div className="flex items-center justify-between gap-1 px-3 pb-1">
-            <span className="truncate text-xs">
-              {identity(agent.agent, agent.id)}
-            </span>
-            <IconButton
-              icon={X}
-              label="Clear agent selection"
-              onClick={() => chooseAgent(undefined)}
+              <MenubarContent aria-label="Group agents by">
+                <MenubarRadioGroup value={grouping} onValueChange={onGroup}>
+                  {(['workspace', 'machine', 'none'] as const).map((value) => (
+                    <MenubarRadioItem
+                      closeOnClick
+                      key={value}
+                      value={value}
+                      className="justify-between"
+                    >
+                      {groupingNames[value]}
+                      {grouping === value && (
+                        <Check aria-hidden className="size-icon" />
+                      )}
+                    </MenubarRadioItem>
+                  ))}
+                </MenubarRadioGroup>
+              </MenubarContent>
+            </MenubarMenu>
+          }
+        >
+          <div className="px-3 pb-1">
+            <Input
+              aria-label="Filter agents by name"
+              placeholder="Filter agents by name"
+              value={filter}
+              onChange={(event) => setFilter(event.target.value)}
             />
           </div>
-        )}
-        <MessagesSection
-          records={records}
-          problem={read.unavailable || history.problem}
-          hint={
-            target ? undefined : 'Select a room or an agent to see its messages'
-          }
-          empty={
-            !room
-              ? 'No messages for this agent on this engine'
-              : agent
-                ? 'No messages for this agent in this room'
-                : 'No messages in this room'
-          }
-          unsaved={room ? room.unsaved : (agent?.unsaved ?? 0)}
-          current={current}
-          older={history.older}
-        />
-      </SideBarSection>
-    </div>
+          <span role="status" className="sr-only">
+            {count} {plural(count, 'agent')}
+          </span>
+          {!count && (
+            <p className="px-3 text-muted-foreground">
+              {filter.trim() ? 'No matching agents' : 'No agents registered'}
+            </p>
+          )}
+          {groups.map((group) => (
+            <div key={group.key}>
+              {group.title && (
+                <h4
+                  className="truncate px-3 py-1 text-xs font-medium text-muted-foreground"
+                  title={group.title}
+                >
+                  {group.title}
+                </h4>
+              )}
+              {group.agents.map((item) => (
+                <AgentRow
+                  key={item.id}
+                  agent={item}
+                  place={placeOf(item)}
+                  launch={
+                    item.run &&
+                    launchLine(
+                      item.run,
+                      agents.find((other) => other.id === item.run?.launchedBy),
+                    )
+                  }
+                  selected={agent?.id === item.id}
+                  onSelect={() => onOpen({ kind: 'agent', id: item.id })}
+                />
+              ))}
+            </div>
+          ))}
+        </SideBarSection>
+      </div>
+    </PagerContent>
   )
 }
 
@@ -325,7 +248,7 @@ function AgentRow({
 }
 
 /**
- * A room: the row selects its records and filters the agents, and its
+ * A room: the row selects its log, and its
  * details button opens the description and the members in a popover.
  */
 function RoomRow({

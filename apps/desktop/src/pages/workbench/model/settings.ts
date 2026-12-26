@@ -45,6 +45,8 @@ export type EditorPatch = {
   [K in keyof EditorOptions]?: NonNullable<EditorOptions[K]>
 }
 
+export type PagerAgentGrouping = 'workspace' | 'machine' | 'none'
+
 export interface Settings extends EditorOptions {
   editorFontFamily?: string | null
   editorFontSize?: number | null
@@ -65,6 +67,7 @@ export interface Settings extends EditorOptions {
    * opens shows in the preview tab of its group, which the next one replaces.
    */
   previewTabs?: boolean
+  pagerAgentGrouping?: PagerAgentGrouping
   colorTheme: ColorTheme
   /** Whether the terminals keep a text for screen readers. */
   terminalScreenReader: boolean
@@ -91,6 +94,7 @@ export const DEFAULT_SETTINGS = {
   terminalCursorStyle: 'block',
   stopEngineWhenIdle: false,
   previewTabs: true,
+  pagerAgentGrouping: 'workspace',
   colorTheme: 'system',
   terminalScreenReader: false,
   terminalProfile: null,
@@ -127,6 +131,8 @@ export interface SettingsLayer {
 
 /** Where the settings stay, such as the app core. */
 export interface SettingsSource {
+  /** A different window saved app settings. Read them again. */
+  subscribe?: (changed: () => void) => () => void
   chooseWorktreeRoot?: () => Promise<string | null>
   read: () => Promise<Settings>
   /** Keeps new settings, and gives them back. Rejects with the reason. */

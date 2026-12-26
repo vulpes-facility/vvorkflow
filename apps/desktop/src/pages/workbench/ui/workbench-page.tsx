@@ -88,6 +88,7 @@ import {
   moveTab,
   keepTab,
   openSettings,
+  openPager,
   openTerminals,
   openWelcome,
   restoreTabs,
@@ -122,9 +123,12 @@ import { aboutQuery } from '../model/about'
 import {
   DEFAULT_SETTINGS,
   type Settings as AppSettings,
+  type PagerAgentGrouping,
   type SettingsRequest,
 } from '../model/settings'
 import { Agents, AgentsRefresh } from './agents/agents'
+import { PagerPanel } from './mail/pager-panel'
+import { usePager, PagerContext } from './mail/use-pager'
 import { MailView } from './mail/mail-view'
 import { SourceControl } from './source-control/source-control'
 import { SearchView, type SearchRequest } from './search/search-view'
@@ -217,6 +221,7 @@ const panelComponents: Record<
 > = {
   welcome: WelcomePanel,
   settings: SettingsPanel,
+  pager: PagerPanel,
   browser: BrowserPanel,
   terminal: TerminalPanel,
   file: FilePanel,
@@ -388,6 +393,13 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   }>({ open: false })
   const { engines } = props
   const queryCache = useQueryClient()
+  useEffect(
+    () =>
+      props.settings?.subscribe?.(
+        () => void queryCache.invalidateQueries({ queryKey: ['settings'] }),
+      ),
+    [props.settings, queryCache],
+  )
   // The facts come before the dialog opens, so that it opens whole. A menu
   // item or the palette opens it, so the focus goes back to the element
   // before them.
@@ -600,11 +612,27 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
 
   const hotkeys = settings.data?.hotkeys
   const [terminalFocused, setTerminalFocused] = useState(false)
-  // The writes of the window zoom go one after another, so that the last
-  // one stays; the app core zooms each window when it keeps the settings.
-  const [zoomWrites] = useState(pageRequests)
+  // The zoom and Pager controls write the same settings file. Keep their order.
+  const [settingsWrites] = useState(pageRequests)
   const windowZoom = settings.data?.windowZoom ?? 0
   const settingsSource = props.settings
+  function groupAgents(pagerAgentGrouping: PagerAgentGrouping) {
+    const current = queryCache.getQueryData<AppSettings>(['settings'])
+    if (
+      !settingsSource ||
+      !current ||
+      current.pagerAgentGrouping === pagerAgentGrouping
+    )
+      return
+    const next = { ...current, pagerAgentGrouping }
+    queryCache.setQueryData(['settings'], next)
+    void settingsWrites
+      .run(() => settingsSource.write(next))
+      .catch((error: unknown) => {
+        reportError('Window', error)
+        void queryCache.invalidateQueries({ queryKey: ['settings'] })
+      })
+  }
   const zoomWindows = useCallback(
     (step: ZoomStep) => {
       const current = queryCache.getQueryData<AppSettings>(['settings'])
@@ -613,11 +641,11 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       if (level === (current.windowZoom ?? 0)) return
       const next = { ...current, windowZoom: level || null }
       queryCache.setQueryData(['settings'], next)
-      zoomWrites
+      settingsWrites
         .run(() => settingsSource.write(next))
         .catch(() => queryCache.invalidateQueries({ queryKey: ['settings'] }))
     },
-    [queryCache, settingsSource, zoomWrites],
+    [queryCache, settingsSource, settingsWrites],
   )
   const zoom = useCallback(
     (step: ZoomStep) => {
@@ -1393,6 +1421,14 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   // once a second (docs/architecture.md, "Workspaces", "Tabs").
   const terminals = props.terminals
   const workspace = props.workspace
+  const pager = usePager(
+    props.mail,
+    engine,
+    currentEngineName(engineList.data),
+    workspace?.key,
+    sideBarOpen && view === 'mail',
+    tabIds.has('pager'),
+  )
   const latestTerminals = useRef(terminals)
   const latestWorkspace = useRef(workspace)
   const shownKey = useRef<string | undefined>(undefined)
@@ -1420,7 +1456,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     [guard],
   )
   // Opening a recent workspace first selects Welcome. Remember the workspace
-  // tab that was active in that group before Welcome or Settings took focus.
+  // tab that was active in that group before Welcome, Settings or Pager took focus.
   const [lastTabs] = useState(() => new WeakMap<DockviewGroupPanel, string>())
   const showWorkspace = useCallback(
     (api: DockviewApi) => {
@@ -1881,10 +1917,18 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       {view === 'mail' &&
         (workspace && props.mail ? (
           <MailView
-            key={JSON.stringify([engine, scope])}
-            engineName={currentEngineName(engineList.data)}
-            workspace={workspace.key}
-            source={props.mail}
+            pager={pager}
+            grouping={
+              settings.data?.pagerAgentGrouping ??
+              DEFAULT_SETTINGS.pagerAgentGrouping
+            }
+            onGroup={settingsSource && settings.data ? groupAgents : undefined}
+            onOpen={(target) =>
+              openTab((api) => {
+                pager.select(target)
+                openPager(api)
+              })
+            }
           />
         ) : (
           <EmptyState
@@ -2356,17 +2400,19 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                               className="flex min-h-0 flex-1 flex-col"
                             >
                               <div className="min-h-0 flex-1">
-                                <PageActions.Provider value={pageActions}>
-                                  <EditorArea
-                                    busy={!!props.switching}
-                                    components={panelComponents}
-                                    onReady={onEditorReady}
-                                    onNewTab={(group) => {
-                                      if (editor.current)
-                                        openUntitled(editor.current, group)
-                                    }}
-                                  />
-                                </PageActions.Provider>
+                                <PagerContext value={pager}>
+                                  <PageActions.Provider value={pageActions}>
+                                    <EditorArea
+                                      busy={!!props.switching}
+                                      components={panelComponents}
+                                      onReady={onEditorReady}
+                                      onNewTab={(group) => {
+                                        if (editor.current)
+                                          openUntitled(editor.current, group)
+                                      }}
+                                    />
+                                  </PageActions.Provider>
+                                </PagerContext>
                               </div>
                               <StatusBar
                                 history={history}
