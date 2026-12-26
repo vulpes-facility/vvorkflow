@@ -7,12 +7,16 @@ function revealActiveTab(row: Element) {
   if (!tab) return
   const box = row.getBoundingClientRect()
   const tabBox = tab.getBoundingClientRect()
-  const start = tabBox.left - box.left - row.clientLeft + row.scrollLeft
+  const current = row.scrollLeft
+  const start = tabBox.left - box.left - row.clientLeft + current
   const next = revealOffset(
     { start, size: tabBox.width },
-    { start: row.scrollLeft, size: row.clientWidth },
+    { start: current, size: row.clientWidth },
   )
-  if (Math.abs(next - row.scrollLeft) >= 1) row.scrollLeft = next
+  if (next === current) return
+  // WebKit drops the fraction of a scroll and Chromium rounds it, so the
+  // scroll goes to the whole pixel past the edge that the tab needs.
+  row.scrollLeft = next > current ? Math.ceil(next) : Math.floor(next)
 }
 
 /**

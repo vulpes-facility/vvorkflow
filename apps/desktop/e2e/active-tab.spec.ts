@@ -9,8 +9,8 @@ const story = (id: string) =>
 
 /**
  * The whole CSS pixels of the selected tab of each group that are out of its
- * row. A part under 1 px is a remainder of the layout, which a scroll in
- * whole pixels cannot remove, as `keepActiveTabsInView` skips it.
+ * row. A part under 1 px is a remainder of the layout, such as in a row at
+ * its largest scroll, which a scroll in whole pixels cannot remove.
  */
 const hidden = (page: Page) =>
   page.locator('.dv-groupview:visible .dv-tabs-container').evaluateAll((rows) =>
