@@ -1,5 +1,6 @@
-/** The color theme of the app: the theme of the system, or one of its own. */
-export type ColorTheme = 'system' | 'light' | 'dark'
+import type { ColorTheme } from '@/shared/lib'
+
+export type { ColorTheme }
 
 /** A new request can reveal a category in the existing Settings tab. */
 export interface SettingsRequest {

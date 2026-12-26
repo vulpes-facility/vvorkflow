@@ -1,7 +1,7 @@
 import { SettingInput, type Range } from './setting-input'
 import type { EditorPatch, Settings, SettingsLayer } from '../../model/settings'
 import { ChoiceButton } from '../command-palette/command-palette'
-import { SettingsSwitch } from './settings-switch'
+import { SettingsSwitch } from '@/shared/ui'
 
 const whitespace = ['none', 'selection', 'trailing', 'all'] as const
 const cursors = ['block', 'underline', 'bar'] as const

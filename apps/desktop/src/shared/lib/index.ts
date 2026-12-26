@@ -6,9 +6,11 @@ export { detectPlatform, type Platform } from './platform'
 export { formatShortcut, shortcutKeys, strokesOf } from './shortcut'
 export {
   applyColorScheme,
+  resolveColorScheme,
   systemColorScheme,
   useSystemColorScheme,
   type ColorScheme,
+  type ColorTheme,
 } from './color-scheme'
 export { readColorToken, readPixelToken, readToken } from './tokens'
 export { draftWarning } from './removal'

@@ -3,6 +3,24 @@ import { useEffect, useEffectEvent } from 'react'
 
 /** The layers over the screen, such as a menu, from the oldest to the newest. */
 const layers: (() => void)[] = []
+let screen: (() => void) | undefined
+let listener: ReturnType<typeof onBackButtonPress> | undefined
+
+/** A layer can be open on the list of PCs, where Back normally exits the app. */
+function syncListener() {
+  if (!screen && !layers.length) {
+    void listener?.then((registration) => registration.unregister())
+    listener = undefined
+  } else if (!listener) {
+    const current = onBackButtonPress(() => {
+      // Cleanup can run before Android confirms the registration.
+      if (listener !== current) return
+      const back = layers.at(-1) ?? screen
+      back?.()
+    })
+    listener = current
+  }
+}
 
 /**
  * The current screen owns Back. At the root Android handles the gesture.
@@ -13,16 +31,11 @@ export function useSystemBack(action: (() => void) | undefined) {
   const enabled = !!action
   useEffect(() => {
     if (!enabled) return
-    let active = true
-    const listener = onBackButtonPress(() => {
-      if (!active) return
-      const layer = layers.at(-1)
-      if (layer) layer()
-      else back()
-    })
+    screen = () => back()
+    syncListener()
     return () => {
-      active = false
-      void listener.then((l) => l.unregister())
+      screen = undefined
+      syncListener()
     }
   }, [enabled])
 }
@@ -38,8 +51,10 @@ export function useBackLayer(close: (() => void) | undefined) {
     if (!open) return
     const layer = () => run()
     layers.push(layer)
+    syncListener()
     return () => {
       layers.splice(layers.indexOf(layer), 1)
+      syncListener()
     }
   }, [open])
 }
