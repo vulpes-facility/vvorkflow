@@ -1140,6 +1140,7 @@
                     "fish",
                     "powershell",
                     "cmd",
+                    "agent",
                     "other",
                     null
                   ]
@@ -5837,6 +5838,7 @@
             "fish",
             "powershell",
             "cmd",
+            "agent",
             "other",
             null
           ]

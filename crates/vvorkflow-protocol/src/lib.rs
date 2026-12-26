@@ -1055,9 +1055,10 @@ pub struct SessionInfo {
 /// started it (`docs/architecture/terminals.md`, "Dropped paths"): `posix`
 /// for a POSIX shell, such as sh, bash, zsh, dash or ksh, on a system with
 /// paths that start with `/`, `fish`, `powershell` for PowerShell or Windows
-/// PowerShell, `cmd` for the Command Prompt of Windows, and `other` for an
-/// agent, another program, or a POSIX shell on Windows, such as Git Bash or
-/// WSL, which reads other paths than those of the engine.
+/// PowerShell, `cmd` for the Command Prompt of Windows, `agent` for an agent
+/// that a launch started, and `other` for another program or a POSIX shell on
+/// Windows, such as Git Bash or WSL, which reads other paths than those of
+/// the engine.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum SessionShell {
@@ -1066,6 +1067,7 @@ pub enum SessionShell {
     #[serde(rename = "powershell")]
     PowerShell,
     Cmd,
+    Agent,
     Other,
 }
 
@@ -2442,6 +2444,7 @@ mod tests {
             (SessionShell::Fish, "fish"),
             (SessionShell::PowerShell, "powershell"),
             (SessionShell::Cmd, "cmd"),
+            (SessionShell::Agent, "agent"),
             (SessionShell::Other, "other"),
         ];
         for (kind, word) in kinds {

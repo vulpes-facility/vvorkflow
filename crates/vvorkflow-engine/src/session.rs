@@ -669,7 +669,7 @@ impl<T> Turns<T> {
 /// commands of a shell, also when a shell starts it.
 fn language(program: &str, launch: Option<&LaunchOrigin>) -> SessionShell {
     match launch {
-        Some(origin) if origin.profile != "shell" => SessionShell::Other,
+        Some(origin) if origin.profile != "shell" => SessionShell::Agent,
         _ => crate::profiles::session_shell(program, cfg!(windows)),
     }
 }
@@ -2274,6 +2274,6 @@ fn a_launched_agent_reads_no_commands_of_its_shell() {
     assert_eq!(language(program, None), shell);
     assert_eq!(language(program, Some(&origin("shell"))), shell);
     for agent in ["claude", "codex", "agy"] {
-        assert_eq!(language(program, Some(&origin(agent))), SessionShell::Other);
+        assert_eq!(language(program, Some(&origin(agent))), SessionShell::Agent);
     }
 }
