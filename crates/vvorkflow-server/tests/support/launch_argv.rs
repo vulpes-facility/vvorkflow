@@ -2,7 +2,7 @@
 //! that cannot occur in an argument. Wait for the test to watch the exit.
 //! On Windows, a Ctrl+C event leaves a mark and the program goes on, as an
 //! agent that handles Ctrl+C does. The program leaves another mark just
-//! before it exits, so that a test can tell which process kept a terminal.
+//! before it exits, so that a test can tell whether it reached its exit.
 use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::Duration;

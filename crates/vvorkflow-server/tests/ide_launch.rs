@@ -20,7 +20,8 @@ const CHILD: &str = "22222222-2222-4222-8222-222222222222";
 const CLI: &str = env!("CARGO_BIN_EXE_vvorkflow-server");
 
 /// Waits up to 60 s for `check` to give a value, and else fails with the
-/// files that the shells of `root` wrote.
+/// names and sizes of the files that the shells of `root` wrote. Their text
+/// can hold a prompt or the environment, so the failure never shows it.
 async fn until<T>(root: &Path, what: &str, mut check: impl FnMut() -> Option<T>) -> T {
     for _ in 0..600 {
         if let Some(value) = check() {
@@ -30,10 +31,12 @@ async fn until<T>(root: &Path, what: &str, mut check: impl FnMut() -> Option<T>)
     }
     let mut files = String::new();
     for entry in std::fs::read_dir(root).unwrap().flatten() {
-        let path = entry.path();
-        if path.is_file() {
-            let text = std::fs::read_to_string(&path).unwrap_or_default();
-            files += &format!("\n--- {}\n{text}", path.display());
+        match entry.metadata() {
+            Ok(meta) if meta.is_file() => {
+                let name = entry.file_name();
+                files += &format!("\n{}: {} bytes", name.to_string_lossy(), meta.len());
+            }
+            _ => {}
         }
     }
     panic!("Timed out: {what}{files}");
@@ -350,9 +353,12 @@ async fn a_launched_agent_registers_wakes_by_pager_and_frees_its_place() {
     assert_eq!(record["launch"]["profile"], "claude");
     assert_eq!(record["launch"]["prompt"], prompt);
     let env = text(&root.join("child-env.txt")).unwrap();
+    // The environment can hold secrets of the computer, so a failure tells
+    // only its size.
     assert!(
         env.contains(&format!("VVORKFLOW_SESSION={child_session}")),
-        "{env}"
+        "child-env.txt ({} bytes) has no VVORKFLOW_SESSION of the child",
+        env.len()
     );
     assert!(!env.contains("KITTY_WINDOW_ID=") && !env.contains("CLAUDE_CODE_EFFORT_LEVEL="));
     assert!(!env.contains("VVORKFLOW_LAUNCH") && !env.contains(prompt));
@@ -421,31 +427,6 @@ async fn a_launched_agent_registers_wakes_by_pager_and_frees_its_place() {
     check_arguments(&root, &engine, &client, write).await;
     engine.sessions().end_all();
     server.abort();
-}
-
-/// The screen of a session that did not end, for a failure. Only then does
-/// the test attach for output: an attached client answers the queries of the
-/// program in place of the engine, and this one never answers.
-fn screen_of(session: &vvorkflow_engine::session::Session) -> String {
-    use vvorkflow_engine::session::Delivery;
-
-    if session
-        .attach_with_options(u64::MAX, Arc::new(|| {}), true)
-        .is_err()
-    {
-        return "(The session ended after the deadline.)".into();
-    }
-    let mut screen = String::new();
-    for item in session.take(u64::MAX) {
-        match item {
-            Delivery::Screen { bytes, .. } | Delivery::Output { bytes, .. } => {
-                screen += &String::from_utf8_lossy(&bytes);
-            }
-            Delivery::Ended(exit) => screen += &format!("\n(The session ended: {exit:?}.)"),
-            _ => {}
-        }
-    }
-    screen
 }
 
 /// Build a native receiver for the platform's real argument parser. Run
@@ -565,7 +546,8 @@ async fn check_arguments(
         // shell keep the terminal until the agent exits, with its status.
         // A batch file is left out: after a Ctrl+C, cmd.exe asks whether to
         // end the batch job when its program exits, as in any terminal.
-        // The end watch takes no output, so a failure takes the screen.
+        // A failure shows no bytes of the terminal, which can hold the
+        // prompt or the environment: only the state of the exit marker.
         let mut ended = None;
         let collect = |items: Vec<Delivery>, ended: &mut Option<Exit>| {
             for item in items {
@@ -596,21 +578,33 @@ async fn check_arguments(
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        let exited = bin.join("argv.exit");
-        let agent_exited = exited.exists();
+        // The marker shows that the agent reached its exit, not that its
+        // process ended.
+        let marker = bin.join("argv.exit");
+        let reached = marker.try_exists();
         let exit = ended.unwrap_or_else(|| {
-            let held = if agent_exited {
-                "the agent exited, and the helper or the shell kept the terminal"
-            } else {
-                "the agent did not exit"
+            let state = match &reached {
+                Ok(true) => match std::fs::metadata(&marker)
+                    .and_then(|meta| meta.modified())
+                    .ok()
+                    .and_then(|time| time.elapsed().ok())
+                {
+                    Some(age) => format!(
+                        "the agent reached the exit marker {:.1} s ago",
+                        age.as_secs_f64()
+                    ),
+                    None => "the agent reached the exit marker".into(),
+                },
+                Ok(false) => "the exit marker was not observed".into(),
+                Err(error) => format!("the exit marker could not be checked: {:?}", error.kind()),
             };
             panic!(
-                "{launch} did not end in 10 s: {held}\n{}",
-                screen_of(&session)
+                "{launch} did not end in 10 s: {state}; ended after the deadline: {}",
+                session.has_ended()
             )
         });
-        if agent_exited {
-            std::fs::remove_file(exited).unwrap();
+        if matches!(reached, Ok(true)) {
+            std::fs::remove_file(marker).unwrap();
         }
         assert_eq!(exit.code, Some(23), "{launch}");
         eprintln!("Checked {agent} argv and exit through {shell} ({path:?})");
