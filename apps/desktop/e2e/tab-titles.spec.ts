@@ -245,8 +245,9 @@ function rows(page: Page) {
         hidden: tabs.filter(
           (tab) => tab.left < box.left || tab.right > box.right,
         ).length,
-        group: group.getBoundingClientRect().right,
-        widest: Math.max(...tabs.map((tab) => tab.right)),
+        group: group.getBoundingClientRect().width,
+        // A tab out of view still has its width.
+        widest: Math.max(...tabs.map((tab) => tab.width)),
       }
     }),
   )
