@@ -419,9 +419,14 @@ test(
         `return [...document.body.querySelectorAll(':scope > *')].some((element) => element.textContent?.startsWith('Multiple Panels'))`,
       )
       const log = await session.run<unknown>('return window.vvPointerLog')
-      if (!added.length || ghost) failed = true
+      // A first press that moves past the area of a double-click of the
+      // system makes the second press a new single click (detail 1), as in
+      // each app: it opens nothing, and it must leave no drag.
+      const expected = !jitter
+      const opened = added.length > 0
+      if (opened !== expected || ghost) failed = true
       results.push(
-        `${layout}: ${added.length ? 'opened' : 'NOT OPENED'}${ghost ? ', A GROUP DRAG STAYS' : ''} ${JSON.stringify({ point, focus, after: await focused(session), strip: await titles(session), log })}`,
+        `${layout}: ${added.length ? 'opened' : 'nothing opened'}${opened !== expected ? ' (NOT AS EXPECTED)' : ''}${ghost ? ', A GROUP DRAG STAYS' : ''} ${JSON.stringify({ point, focus, after: await focused(session), strip: await titles(session), log })}`,
       )
       // A click ends a drag that stays, so that the next case starts clean.
       if (ghost) await input(session, [{ click: [point.x, point.y] }])

@@ -65,7 +65,9 @@
 }
 
 /* The empty part of a tab strip moves no group (`EditorArea`). */
-.dockview-theme-vv .dv-tabs-and-actions-container .dv-void-container.dv-draggable {
+.dockview-theme-vv
+  .dv-tabs-and-actions-container
+  .dv-void-container.dv-draggable {
   cursor: default;
 }
 
