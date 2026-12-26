@@ -226,6 +226,12 @@ async fn the_session_of_an_engine_of_an_earlier_release_stays_until_it_ends() {
     let list = || Request::ListSessions(ListSessions::default());
     let active = router.request(list()).await.unwrap();
     assert_eq!(ids(&active), [old.as_str()]);
+    // The list names the release of the earlier engine from the names of its
+    // files, which an engine from before those names does not have.
+    assert_eq!(
+        active[0].get("engineVersion").and_then(Value::as_str),
+        endpoint.name().strip_prefix("engine-")
+    );
     if protocol >= 5 {
         let opened = router
             .request(Request::OpenWorkspace(OpenWorkspace {

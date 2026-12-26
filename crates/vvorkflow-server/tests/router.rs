@@ -175,7 +175,10 @@ async fn the_sessions_of_an_earlier_engine_stay_until_they_end() {
 
     let router = router(&place);
     let mut stream = stream_of(&router);
-    assert_eq!(ids(&router.request(list()).await.unwrap()), [old.as_str()]);
+    let listed = router.request(list()).await.unwrap();
+    assert_eq!(ids(&listed), [old.as_str()]);
+    // The names of its files have no release.
+    assert!(listed[0].get("engineVersion").is_none());
 
     // The requests of that session go to its engine.
     router
@@ -217,6 +220,43 @@ async fn the_sessions_of_an_earlier_engine_stay_until_they_end() {
         .request(Request::KillSession(session(&new)))
         .await
         .unwrap();
+    own_engine.abort();
+}
+
+/// The list names the release of the earlier engine of each session, from
+/// the names of its files, so that the workbench can show it; a session of
+/// the engine of this version has no release in the list.
+#[tokio::test(flavor = "multi_thread")]
+async fn each_session_of_an_earlier_engine_names_its_release() {
+    let place = place();
+    let earlier = own(&place).of_version("0.0.1");
+    let earlier_engine = engine(&place, earlier.clone());
+    listening(&earlier).await;
+    let old = client(earlier).request(create()).await.unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let own_engine = engine(&place, own(&place));
+    listening(&own(&place)).await;
+
+    let router = router(&place);
+    let _stream = stream_of(&router);
+    let new = router.request(create()).await.unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let listed = router.request(list()).await.unwrap();
+    assert_eq!(ids(&listed), [old.clone(), new.clone()]);
+    assert_eq!(listed[0]["engineVersion"], "0.0.1");
+    assert!(listed[1].get("engineVersion").is_none());
+
+    for id in [old, new] {
+        router
+            .request(Request::KillSession(session(&id)))
+            .await
+            .unwrap();
+    }
+    earlier_engine.abort();
     own_engine.abort();
 }
 

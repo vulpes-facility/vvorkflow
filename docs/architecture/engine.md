@@ -121,6 +121,10 @@ local workbench ─────► primary engine ◄───── paired work
    A later protocol MAY add a request or an optional field, and MUST NOT change or remove one, so that an app can use the sessions of an engine of an earlier version.
 7. Each workbench sees one engine.
    - `session.list` answers the sessions of all engines: those of the engines of earlier versions first, and then those of its own engine, each in the order of its start.
+   - In that list, the primary gives each session of an earlier engine the optional `engineVersion`: the version in the names of that engine (rule 2), in place of a value that the engine sent.\
+     A session of the primary has no `engineVersion`, and neither has a session of an engine from before the names with a version.\
+     An earlier engine does not change for this, so the sessions of a release from before this rule also get it.\
+     The workbench shows this version while the tab of the session is active ([Settings](workbench.md#settings), rule 5).
    - A request that names a session goes to the engine of that session.\
      The primary checks its own sessions first and refreshes the list for an unknown session.\
      `session.hide` (protocol 14) is the one exception: the primary does not send it to an earlier engine, which does not know it, and answers `notFound`, so that the session of an earlier engine sends its output to the terminal as before.
@@ -146,6 +150,7 @@ local workbench ─────► primary engine ◄───── paired work
    The uninstaller also deletes each file that it can.
 
 The handover and routing tests in `crates/vvorkflow-server/tests/managed_access.rs` use three release endpoints, a paired device and real shells.\
+`crates/vvorkflow-server/tests/router.rs` checks the router with the engines of two versions in the test process, also on Windows, and the `engineVersion` of their sessions.\
 CI checks the router with the engine of the last release whose endpoint differs from that of the commit as a real process, from its Linux package (`crates/vvorkflow-server/tests/earlier_release.rs`); on this Mac, the engine of v0.3.0 passed the same test.\
 The `app` job of CI checks it in the real apps on Linux: a terminal of the app of that release keeps its session, its tab, and its screen after the update to the app of the commit (`apps/desktop/e2e-app/app.test.ts`).
 

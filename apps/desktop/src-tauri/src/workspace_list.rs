@@ -491,6 +491,7 @@ mod tests {
             workspace: workspace.map(str::to_owned),
             launched: None,
             shell: None,
+            engine_version: None,
         }
     }
 

@@ -92,9 +92,11 @@ impl std::ops::Deref for EngineRouter {
     }
 }
 
+/// The earlier engines by their endpoints, and the owner of each of their
+/// sessions by the name of its endpoint.
 #[derive(Default)]
 struct Routes {
-    others: tokio::sync::Mutex<Vec<(String, EngineClient)>>,
+    others: tokio::sync::Mutex<Vec<(Endpoint, EngineClient)>>,
     owners: Mutex<HashMap<String, String>>,
 }
 
@@ -177,7 +179,7 @@ impl SessionRouter {
             return false;
         };
         let others = self.routes.others.lock().await;
-        let Some((_, client)) = others.iter().find(|(other, _)| *other == name) else {
+        let Some((_, client)) = others.iter().find(|(other, _)| other.name() == name) else {
             return false;
         };
         let (queued, wait) = oneshot::channel();
@@ -196,8 +198,8 @@ impl SessionRouter {
         let endpoint = &self.endpoint;
         for found in endpoint.others().unwrap_or_default() {
             let name = found.name().to_owned();
-            let known =
-                others.iter().any(|(other, _)| *other == name) || self.ignored().contains(&name);
+            let known = others.iter().any(|(other, _)| other.name() == name)
+                || self.ignored().contains(&name);
             if known {
                 continue;
             }
@@ -215,10 +217,14 @@ impl SessionRouter {
             if self.scope.profile.is_some() && !older {
                 continue;
             }
-            let client =
-                EngineClient::other(found, Arc::clone(&self.flow), on_end, self.scope.clone());
+            let client = EngineClient::other(
+                found.clone(),
+                Arc::clone(&self.flow),
+                on_end,
+                self.scope.clone(),
+            );
             match client.reach().await {
-                Reach::Ready if older => others.push((name, client)),
+                Reach::Ready if older => others.push((found, client)),
                 Reach::Ready => client.close_quietly().await,
                 Reach::NoProtocol => {
                     self.ignored().insert(name);
@@ -231,23 +237,27 @@ impl SessionRouter {
 
         let mut kept = Vec::new();
         let mut seen: HashSet<_> = own.iter().map(|item| item.id.clone()).collect();
-        for (name, client) in others.drain(..) {
+        for (found, client) in others.drain(..) {
             match client.request(watch_sessions()).await {
                 Ok(Value::Array(list)) if !list.is_empty() => {
+                    // The workbench shows the release of the engine of a
+                    // terminal; an earlier engine does not tell it itself.
+                    let release = found.version().map(|version| version.to_string());
                     for item in list {
-                        if let Ok(info) = serde_json::from_value::<SessionInfo>(item)
+                        if let Ok(mut info) = serde_json::from_value::<SessionInfo>(item)
                             && seen.insert(info.id.clone())
                         {
-                            owners.insert(info.id.clone(), name.clone());
+                            info.engine_version.clone_from(&release);
+                            owners.insert(info.id.clone(), found.name().to_owned());
                             sessions.push(info);
                         }
                     }
-                    kept.push((name, client));
+                    kept.push((found, client));
                 }
                 Ok(Value::Array(_)) => {
                     client.close_quietly().await;
                     if !client.stop_when_idle().await {
-                        kept.push((name, client));
+                        kept.push((found, client));
                     }
                 }
                 _ => client.close_quietly().await,
@@ -378,7 +388,7 @@ impl Routes {
     /// request. Never let a stale event stop a different session's engine.
     async fn ended(&self, name: String, session: String) {
         let mut others = self.others.lock().await;
-        let Some(index) = others.iter().position(|(other, _)| *other == name) else {
+        let Some(index) = others.iter().position(|(other, _)| other.name() == name) else {
             return;
         };
         {

@@ -1916,6 +1916,8 @@ pub fn session_info(info: session::Info) -> SessionInfo {
                 launched_ms: origin.launched_ms,
             }),
         shell: Some(info.shell),
+        // Only the primary engine names the release of an earlier engine.
+        engine_version: None,
     }
 }
 
