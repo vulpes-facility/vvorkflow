@@ -363,6 +363,10 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
    The tab drags use the pointer events of dockview (`dndStrategy: 'pointer'`), not HTML5 drag and drop.\
    A press on a tab gives the focus to its content in the event of the press, and a webview starts no HTML5 drag after a focus that moves in that event, in Chromium and in WebKit.\
    A drag of pointer events needs no drop handler of the system, so the drop handler of Tauri stays for the files that the user drags from the system into the window ([Drops from the system](#drops-from-the-system)).
+   The empty part of a group header, after the last tab, starts no drag of its group, as in VS Code: a group moves by its tabs, and each press there ends with its click, so a double-click there opens an untitled tab ([Untitled files](#untitled-files)).\
+   A press there gives the keyboard focus to the content of the active tab of the group, as a press on a tab does, and not to the element of the group, so a composition of the IME in a terminal that has the focus stays there.\
+   Dockview ends a press on a tab, and the drag that it can start, only at a release of the same pointer.\
+   So a press whose release the page does not get MUST end at a move with no button down, at a blur of the window or at Escape (`endLostPresses`), and Escape also ends a drag of a tab.
 7. The order after a move or a drag goes to the state of the workspace, as each other change of the tabs ([Workspaces](workspaces.md#workspaces)).
 8. A single click on a file in the Explorer or on a match in Search opens a preview tab in the active group.\
    The keyboard does the same with Enter in Search and Quick Open, and with Cmd+Down on macOS or Enter on Windows and Linux in the Explorer.\
@@ -444,7 +448,7 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
 ### Untitled files
 
 1. **New text file**, in the File menu and the command palette, opens an untitled tab in the active group.\
-   A double-click on the empty part of the tab strip of a group, after its last tab, opens one in that group.\
+   A double-click on the empty part of the header of a group opens one in that group, as in VS Code: each point of the header that is not a tab, an action of a tab or of the header, or the scroll bar of the tabs.\
    A double-click on a tab opens none: it keeps a preview tab open ([Tabs](#tabs), rule 10).\
    **New text file** has the key of VS Code, `mod+N`, and **New project** has no default key; the user can give each of them another key in Hotkeys, and Keyboard shortcuts lists the double-click with the other pointer gestures.\
    In a terminal on Windows and Linux, `Ctrl+N` goes to the program, which reads it as the next line of its history, as in VS Code ([Terminal](../conventions/design.md#terminal)); on macOS, `Cmd+N` goes to the workbench, as each other Command key.

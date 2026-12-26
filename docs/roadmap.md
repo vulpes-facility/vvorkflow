@@ -7,6 +7,8 @@ A feature stays in testing until the checks for its target platforms finish.
 
 Version 0.20 adds these changes to [version 0.19](https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.19.0):
 
+- The empty part of a tab strip starts no drag of its group, as in VS Code, so a double-click there always opens an untitled tab ([Tabs](architecture/workbench.md#tabs), rule 6).\
+  A press whose release the window does not get ends at the next move of the pointer, at a blur of the window or at Escape, so no drag of a tab stays.
 - [Android Settings](architecture/android.md#settings) keeps the theme, text sizes, editor word wrap and update checks on the phone.
 - The row of the tabs of a group is as wide as its tabs, also when a tab cuts a long title, so the count of the hidden tabs and the scroll of the row are right ([Editor tabs](conventions/design.md#editor-tabs), rule 1).
 - On Android, switching from an editor to a [terminal](architecture/android.md#terminals-and-recovery) no longer makes the soft keyboard disappear just after it opens.

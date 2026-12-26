@@ -171,6 +171,96 @@ for (const reader of [false, true]) {
   })
 }
 
+// While a press on a tab or a drag of dockview runs, dockview turns off the
+// selection of the page: `user-select: none` on the root and a refused
+// `selectstart`. The IME still edits the input of the terminal then, and
+// each syllable reaches the program once.
+for (const state of [
+  'a held drag of a tab',
+  'user-select none on the root',
+  'a refused selectstart',
+] as const) {
+  test(`each syllable reaches the program once during ${state}`, async ({
+    page,
+    browserName,
+  }) => {
+    test.skip(browserName !== 'chromium', 'CDP requires Chromium.')
+    await page.goto(
+      '/iframe.html?id=screens-workbench--terminal&viewMode=story&globals=a11y.manual:!true&args=platform:windows',
+    )
+    const input = page.getByRole('textbox', { name: 'Terminal input' })
+    await input.focus()
+    if (state === 'a held drag of a tab') {
+      const box = (await page
+        .locator('.dv-active-group [role="tab"][aria-selected="true"]')
+        .boundingBox())!
+      const x = box.x + box.width / 2
+      const y = box.y + box.height / 2
+      await page.mouse.move(x, y)
+      await page.mouse.down()
+      await page.mouse.move(x + 40, y + 2, { steps: 8 })
+    } else
+      await page.evaluate((refused) => {
+        if (refused)
+          document.addEventListener('selectstart', (event) =>
+            event.preventDefault(),
+          )
+        else document.documentElement.style.setProperty('user-select', 'none')
+      }, state === 'a refused selectstart')
+    const shield = await page.evaluate(() =>
+      document.documentElement.style.getPropertyValue('user-select'),
+    )
+    // The press on the tab gives the focus to the terminal; the keys go on
+    // there, as the user goes on typing.
+    await input.focus()
+    const client = await page.context().newCDPSession(page)
+    for (const [code, ...edits] of SANGGWANEOPSEO)
+      await imeKey(client, code, ...edits)
+    await client.send('Input.insertText', { text: '어' })
+    await client.send('Input.insertText', { text: ' ' })
+    const sent = () =>
+      page.evaluate(() => (window.terminalInput ?? []).join(''))
+    await expect
+      .poll(sent, { message: `the shield of the page is "${shield}"` })
+      .toBe('상관없어 ')
+    await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 50)))
+    expect(await sent()).toBe('상관없어 ')
+    if (state === 'a held drag of a tab') await page.mouse.up()
+  })
+}
+
+// A press on the empty part of the tab strip gives the focus to the content
+// of the active tab, as a press on a tab does: the terminal that has the
+// focus keeps it, and with it the composition of the IME
+// (docs/architecture/workbench.md, "Untitled files").
+test('a press on the empty part of the tab strip keeps a composition of the IME in the terminal', async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== 'chromium', 'CDP requires Chromium.')
+  await page.goto(
+    '/iframe.html?id=screens-workbench--terminal&viewMode=story&globals=a11y.manual:!true&args=platform:windows',
+  )
+  const input = page.getByRole('textbox', { name: 'Terminal input' })
+  await input.focus()
+  const client = await page.context().newCDPSession(page)
+  await imeKey(client, 'KeyG', 'ㅎ')
+  await imeKey(client, 'KeyK', '하')
+  const empty = (await page
+    .locator('.dv-active-group .dv-void-container')
+    .boundingBox())!
+  await page.mouse.click(empty.x + empty.width / 2, empty.y + empty.height / 2)
+  await expect(input).toBeFocused()
+  await imeKey(client, 'KeyS', '한')
+  await imeKey(client, 'KeyR', { commit: '한' }, 'ㄱ')
+  await imeKey(client, 'KeyM', '그')
+  await imeKey(client, 'KeyF', '글')
+  await client.send('Input.insertText', { text: '글' })
+  await expect
+    .poll(() => page.evaluate(() => (window.terminalInput ?? []).join('')))
+    .toBe('한글')
+})
+
 test('an insert of the IME after a focus loss that took the keyup reaches the program once', async ({
   page,
   browserName,
