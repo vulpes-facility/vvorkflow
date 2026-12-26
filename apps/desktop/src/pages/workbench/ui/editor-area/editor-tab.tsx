@@ -49,6 +49,7 @@ import { revealName } from '../../model/explorer'
 import { commandName } from '../../model/shortcuts'
 import { PageProps } from '../page-props'
 import type { Reveal } from '../editor/reveal'
+import { revealTab } from './active-tab-in-view'
 import { focusContentOnPress } from './focus-tab'
 import { toggleGroupSize } from './editor-group-sizes'
 import {
@@ -310,13 +311,7 @@ export function EditorTab({
     const row = tab?.parentElement
     if (!tab || !row) return
     const reveal = () => {
-      if (tab.getAttribute('aria-selected') !== 'true') return
-      const box = tab.getBoundingClientRect()
-      const view = row.getBoundingClientRect()
-      if (box.left < view.left)
-        row.scrollLeft += Math.floor(box.left - view.left)
-      else if (box.right > view.right)
-        row.scrollLeft += Math.ceil(box.right - view.right)
+      if (tab.getAttribute('aria-selected') === 'true') revealTab(row, tab)
     }
     const sizes = new ResizeObserver(reveal)
     sizes.observe(tab)

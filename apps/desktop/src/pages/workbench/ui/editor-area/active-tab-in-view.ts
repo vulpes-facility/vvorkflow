@@ -1,10 +1,11 @@
 import type { DockviewApi, DockviewGroupPanel } from 'dockview-react'
 import { revealOffset } from '../../model/reveal-tab'
 
-/** Scrolls the row of tabs `row` the least that shows its active tab whole. */
-function revealActiveTab(row: Element) {
-  const tab = row.querySelector('.dv-active-tab')
-  if (!tab) return
+/**
+ * Scrolls the row of tabs `row` the least that shows all of `tab`, by the
+ * rule of `revealOffset` (docs/conventions/design.md, "Editor tabs", rule 5).
+ */
+export function revealTab(row: Element, tab: Element) {
   const box = row.getBoundingClientRect()
   const tabBox = tab.getBoundingClientRect()
   const current = row.scrollLeft
@@ -17,6 +18,12 @@ function revealActiveTab(row: Element) {
   // WebKit drops the fraction of a scroll and Chromium rounds it, so the
   // scroll goes to the whole pixel past the edge that the tab needs.
   row.scrollLeft = next > current ? Math.ceil(next) : Math.floor(next)
+}
+
+/** Scrolls the row of tabs `row` the least that shows its active tab whole. */
+function revealActiveTab(row: Element) {
+  const tab = row.querySelector('.dv-active-tab')
+  if (tab) revealTab(row, tab)
 }
 
 /**
