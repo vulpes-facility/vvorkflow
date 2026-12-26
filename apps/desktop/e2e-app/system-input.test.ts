@@ -274,74 +274,122 @@ const pointerLog = `
 `
 
 /**
- * A point of the empty part of the tab strip of the active group, after its
- * last tab, and the elements there, from the top.
+ * A point of the empty part of the tab strip of a group, the active group
+ * by default, after its last tab; the elements there, from the top; and the
+ * width of the void container of dockview. No point when the tabs fill the
+ * strip.
  */
-const emptyStrip = (session: Session) =>
-  session.run<{ x: number; y: number; under: string[] }>(
-    `const group = document.querySelector('.dv-active-group')
+const emptyStrip = (session: Session, group?: number) =>
+  session.run<{
+    x: number
+    y: number
+    under: string[]
+    space: number
+    voidWidth: number
+  } | null>(
+    `const groups = [...document.querySelectorAll('.dv-groupview')]
+     const group = arguments[0] === null ? document.querySelector('.dv-active-group') : groups[arguments[0]]
      const header = group.querySelector('.dv-tabs-and-actions-container').getBoundingClientRect()
-     const last = [...group.querySelectorAll('.dv-tab')].at(-1).getBoundingClientRect()
-     const x = Math.round(Math.min(last.right + 60, header.right - 40))
+     const tabs = [...group.querySelectorAll('.dv-tab')].map((tab) => tab.getBoundingClientRect()).filter((box) => box.width > 0)
+     const end = Math.max(header.left, ...tabs.map((box) => box.right))
+     const right = group.querySelector('.dv-right-actions-container').getBoundingClientRect()
+     const limit = right.width > 0 ? right.left : header.right
+     const space = Math.round(limit - end)
+     const voidWidth = Math.round(group.querySelector('.dv-void-container').getBoundingClientRect().width)
+     if (space < 12) return null
+     const x = Math.round(end + Math.min(60, space / 2))
      const y = Math.round(header.top + header.height / 2)
      const under = document.elementsFromPoint(x, y).slice(0, 4).map((element) =>
        element.tagName.toLowerCase() + '.' + [...element.classList].join('.'))
-     return { x, y, under }`,
+     return { x, y, under, space, voidWidth }`,
+    group ?? null,
+  )
+
+/** The number of untitled tabs of the window. */
+const untitled = (session: Session) =>
+  session.run<number>(
+    `return [...document.querySelectorAll('[role="tab"]')].filter((tab) => tab.textContent.trim().startsWith('Untitled-')).length`,
   )
 
 test(
   'a double-click of the mouse of the system on the empty part of a tab strip opens an untitled tab',
-  { skip: !runs, timeout: 180_000 },
+  { skip: !runs, timeout: 300_000 },
   async () => {
     const folder = join(environment.VVORKFLOW_ROOT!, 'strip-input')
     mkdirSync(folder, { recursive: true })
     writeFileSync(join(folder, 'notes.md'), '# strip-input\n')
     const session = await Session.start(driver, app!, [folder], environment)
+    // Each layout gives its result, and the test fails at the end with all
+    // of them, so one run tells each layout.
+    const results: string[] = []
+    let failed = false
+    /** Double-clicks the empty strip of a group, and checks a new tab. */
+    async function doubleClick(layout: string, group?: number, move = 2) {
+      const point = await emptyStrip(session, group)
+      if (!point) {
+        results.push(`${layout}: no empty part`)
+        return
+      }
+      const before = await untitled(session)
+      await session.run(pointerLog)
+      await input(session, [
+        {
+          doubleClick: [point.x, point.y, point.x + move, point.y + move / 2],
+        },
+      ])
+      const opened = await until(
+        async () => (await untitled(session)) > before || undefined,
+        'a new untitled tab',
+        5_000,
+      ).then(
+        () => true,
+        () => false,
+      )
+      const log = await session.run<unknown>('return window.vvPointerLog')
+      if (!opened) failed = true
+      results.push(
+        `${layout}: ${opened ? 'opened' : 'NOT OPENED'} ${JSON.stringify({ point, strip: await titles(session), log })}`,
+      )
+    }
     try {
-      const row = await until(
+      await until(
         () => session.findText('[role="treeitem"]', 'notes.md'),
         'notes.md shows in the Explorer',
       )
-      await row.click()
+      await doubleClick('the first tabs of the window', undefined, 0)
+      const row = await session.findText('[role="treeitem"]', 'notes.md')
+      await row!.click()
       await session.keys([Key.enter])
       await until(
         async () => (await activeTitle(session)) === 'notes.md',
         'the tab of notes.md is active',
       )
-      await session.run(pointerLog)
-      // Each double-click moves the pointer a little between its presses, as
-      // a hand does, and opens the next untitled tab.
-      for (const [index, move] of [
-        [1, 0],
-        [2, 2],
-      ] as const) {
+      await doubleClick('a file tab, no move')
+      await doubleClick('a file tab, a move of 2 px', undefined, 2)
+      // Two groups: the strip of the group that is not active, then of the
+      // active group.
+      await session.keys([Key.control, '\\'])
+      await until(
+        async () =>
+          (await session.run<number>(
+            "return document.querySelectorAll('.dv-groupview').length",
+          )) === 2 || undefined,
+        'Split editor right makes two groups',
+      )
+      await doubleClick('two groups, the group that is not active', 0)
+      await doubleClick('two groups, the active group')
+      // Many tabs, until little room stays in the active group.
+      for (let tab = 0; tab < 30; tab++) {
         const point = await emptyStrip(session)
-        await input(session, [
-          {
-            doubleClick: [point.x, point.y, point.x + move, point.y + move / 2],
-          },
-        ])
-        await until(
-          async () =>
-            (await titles(session)).some((title) =>
-              title.startsWith(`Untitled-${index}`),
-            ) || undefined,
-          `the double-click opens Untitled-${index}`,
-          10_000,
-        ).catch(async (thrown: unknown) => {
-          const seen = await session.run<unknown>(
-            'return { log: window.vvPointerLog, focus: document.activeElement && document.activeElement.className }',
-          )
-          throw new Error(
-            `${String(thrown)}\nThe point: ${JSON.stringify(point)}\nThe strip: ${JSON.stringify(await titles(session))}\nThe page: ${JSON.stringify(seen)}`,
-            { cause: thrown },
-          )
-        })
-        await session.run('window.vvPointerLog.length = 0')
+        if (!point || point.space < 80) break
+        await session.keys([Key.control, 'n'])
       }
+      await doubleClick('a strip with many tabs')
     } finally {
       await session.close()
     }
+    assert.ok(!failed, results.join('\n'))
+    console.log(results.join('\n'))
   },
 )
 
