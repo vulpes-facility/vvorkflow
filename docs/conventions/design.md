@@ -71,7 +71,8 @@ The app MUST conform to WCAG 2.2 Level AA.
    A tab moves with the items of its menu: move to the next or the previous group, and split right.\
    Split right moves a terminal, a browser page, Welcome or Settings to a new group, and opens a file in a new pane there, after which **Close** takes the old tab away.\
    Shift+F10 or the Menu key opens the menu of the focused tab (`useTabMenuKeys`).\
-   The side bar width changes with the menu of its header row, or with the arrow keys on the separator.
+   The side bar width changes with the menu of its header row, or with the arrow keys on the separator.\
+   A double-click on the separator gives the side bar its default width, `--vv-sidebar-w`, as **Default width** in that menu does: the panels of `react-resizable-panels` go back to their `defaultSize` at a double-click on their separator.
 7. A control that is inside a tab or a row, such as the close icon of a tab, is a pointer target only.\
    Give its action a keyboard shortcut or a menu item, so that interactive controls do not nest.\
    In a terminal on Windows and Linux, the program takes the Ctrl shortcuts, so leave the terminal first with `mod+Shift+E` (see [Terminal](#terminal)).
