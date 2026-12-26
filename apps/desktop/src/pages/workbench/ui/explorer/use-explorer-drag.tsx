@@ -151,7 +151,8 @@ export function useExplorerDrag(host: ExplorerDragHost) {
     latest.current = host
   })
   const pending = useRef<Pending | undefined>(undefined)
-  // A drag ends with no click on its row.
+  // A drag ends with no click on its row: the tree takes the next click of
+  // the mouse, and the next press forgets it.
   const ended = useRef(false)
   const [store] = useState(() => new ShownStore())
   const listeners = useRef<AbortController | undefined>(undefined)
@@ -159,13 +160,9 @@ export function useExplorerDrag(host: ExplorerDragHost) {
   function stop() {
     const drag = pending.current
     if (drag?.timer) window.clearTimeout(drag.timer)
-    if (drag?.items) {
-      // The click of the release comes in the same task, wherever it goes.
-      ended.current = true
-      window.setTimeout(() => {
-        ended.current = false
-      })
-    }
+    // The click of the release can come long after a cancel, such as a
+    // resize or Escape, which gives back the pointer before the release.
+    if (drag?.items) ended.current = true
     pending.current = undefined
     if (drag?.list?.hasPointerCapture(drag.pointer))
       drag.list.releasePointerCapture(drag.pointer)
@@ -347,9 +344,14 @@ export function useExplorerDrag(host: ExplorerDragHost) {
     onLostPointerCapture: () => {
       if (pending.current?.items) stop()
     },
-    // The click after a drag does not select or open its row.
+    // A press on the tree, also not on a row, starts a new gesture.
+    onPointerDownCapture: () => {
+      ended.current = false
+    },
+    // The click after a drag does not select or open its row. A click of the
+    // keyboard, with no press, always goes on.
     onClickCapture: (event: React.MouseEvent) => {
-      if (!ended.current) return
+      if (!ended.current || event.detail === 0) return
       ended.current = false
       event.stopPropagation()
       event.preventDefault()
