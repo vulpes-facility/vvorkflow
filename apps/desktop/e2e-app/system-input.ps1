@@ -8,6 +8,8 @@
 # thread of the script is per-monitor DPI aware, as the app is, so a display
 # with a scale other than 100% gets no virtualized coordinates:
 #   { "click": [x, y] }           a press and a release of the left button
+#   { "doubleClick": [x1, y1, x2, y2] } two close clicks of the left button
+#   { "xButton": 1 }              a click of the Back (1) or Forward (2) button
 #   { "drag": [x1, y1, x2, y2] }  a press, moves in small steps, a release
 #   { "keys": ["Control", "Tab"] } keys that go down together and then up
 param([int]$App, [double]$Scale = 1)
@@ -76,6 +78,16 @@ public static class SystemInput {
     Send(input);
   }
 
+  /// Presses or releases XBUTTON1 (Back) or XBUTTON2 (Forward).
+  public static void XButton(uint button, bool down) {
+    if (button != 1 && button != 2) throw new ArgumentOutOfRangeException("button");
+    var input = new INPUT { type = 0 };
+    input.mi.mouseData = button;
+    // MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP.
+    input.mi.dwFlags = down ? 0x80u : 0x100u;
+    Send(input);
+  }
+
   /// Presses or releases a key, with the scan code of its position.
   public static void Key(ushort code, bool up) {
     var input = new INPUT { type = 1 };
@@ -104,6 +116,15 @@ foreach ($step in ($env:VVORKFLOW_INPUT_STEPS | ConvertFrom-Json)) {
     [SystemInput]::Button($true)
     [SystemInput]::Pause(50)
     [SystemInput]::Button($false)
+  } elseif ($step.doubleClick) {
+    $points = $step.doubleClick
+    foreach ($index in 0, 2) {
+      [SystemInput]::Move((At $points[$index] $points[$index + 1]))
+      [SystemInput]::Pause(50)
+      [SystemInput]::Button($true)
+      [SystemInput]::Pause(30)
+      [SystemInput]::Button($false)
+    }
   } elseif ($step.drag) {
     $x1, $y1, $x2, $y2 = $step.drag
     [SystemInput]::Move((At $x1 $y1))
@@ -118,6 +139,10 @@ foreach ($step in ($env:VVORKFLOW_INPUT_STEPS | ConvertFrom-Json)) {
     [SystemInput]::Move((At $x2 $y2))
     [SystemInput]::Pause(50)
     [SystemInput]::Button($false)
+  } elseif ($step.xButton) {
+    [SystemInput]::XButton($step.xButton, $true)
+    [SystemInput]::Pause(50)
+    [SystemInput]::XButton($step.xButton, $false)
   } elseif ($step.keys) {
     foreach ($name in $step.keys) { [SystemInput]::Key($codes[$name], $false) }
     [SystemInput]::Pause(30)

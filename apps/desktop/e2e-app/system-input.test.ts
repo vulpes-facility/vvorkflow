@@ -58,7 +58,9 @@ after(() => {
 /** A step of `system-input.ps1`, with points in CSS pixels of the page. */
 type Step =
   | { click: [number, number] }
+  | { doubleClick: [number, number, number, number] }
   | { drag: [number, number, number, number] }
+  | { xButton: 1 | 2 }
   | { keys: string[] }
 
 /** Sends real input of the system to the window of the app. */
@@ -243,6 +245,82 @@ test(
         `Ctrl+R reloaded the page: ${JSON.stringify(afterR)}`,
       )
       await session.keys([Key.escape])
+    } finally {
+      await session.close()
+    }
+  },
+)
+
+test(
+  'the mouse side buttons navigate between files and a double-click resets the editor divider',
+  { skip: !runs, timeout: 180_000 },
+  async () => {
+    const folder = join(environment.VVORKFLOW_ROOT!, 'mouse-input')
+    mkdirSync(folder, { recursive: true })
+    const names = ['first.md', 'second.md']
+    for (const name of names)
+      writeFileSync(join(folder, name), '# ' + name + '\n')
+    const session = await Session.start(driver, app!, [folder], environment)
+    try {
+      const active = (name: string) =>
+        until(
+          async () =>
+            (await activeTitle(session)) === name &&
+            (await session.run<string>(
+              'return document.activeElement?.getAttribute("aria-label")',
+            )) === name,
+          `The editor of ${name} has the focus`,
+        )
+      for (const name of names) {
+        const row = await until(
+          () => session.findText('[role="treeitem"]', name),
+          `${name} shows in the Explorer`,
+        )
+        await row.click()
+        await active(name)
+        // Keep the preview and give the app the foreground with real input.
+        const tab = (await strip(session)).find((item) => item.title === name)!
+        await input(session, [{ doubleClick: [tab.x, tab.y, tab.x, tab.y] }])
+        await until(
+          async () =>
+            (await session.run<string>(
+              `return document.querySelector('.dv-active-group .dv-active-tab')?.getAttribute('aria-label')`,
+            )) === name,
+          `The tab of ${name} stays open`,
+        )
+      }
+      await input(session, [{ xButton: 1 }])
+      await active('first.md')
+      await input(session, [{ xButton: 2 }])
+      await active('second.md')
+
+      await session.keys([Key.control, '\\'])
+      const divider = () =>
+        session.run<{ x: number; y: number; gap: number } | null>(
+          `const groups = [...document.querySelectorAll('.dv-groupview')]
+        const box = document.querySelector('.dv-sash')?.getBoundingClientRect()
+        if (!box?.width || groups.length !== 2) return null
+        return {
+          x: box.left + box.width / 2,
+          y: box.top + box.height / 2,
+          gap: Math.abs(groups[0].clientWidth - groups[1].clientWidth),
+        }`,
+        )
+      const first = await until(divider, 'The vertical divider shows')
+      await input(session, [
+        { drag: [first.x, first.y, first.x + 80, first.y] },
+      ])
+      const moved = await until(async () => {
+        const current = await divider()
+        return current && current.gap > 80 ? current : undefined
+      }, 'The two groups have different widths')
+      await input(session, [
+        { doubleClick: [moved.x, moved.y, moved.x, moved.y] },
+      ])
+      await until(async () => {
+        const current = await divider()
+        return current && current.gap <= 1
+      }, 'The two groups have equal widths')
     } finally {
       await session.close()
     }

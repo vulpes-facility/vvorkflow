@@ -7,6 +7,7 @@ A feature stays in testing until the checks for its target platforms finish.
 
 - [Android Settings](architecture/android.md#settings) keeps the theme, text sizes, editor word wrap and update checks on the phone.
 - On Android, switching from an editor to a [terminal](architecture/android.md#terminals-and-recovery) no longer makes the soft keyboard disappear just after it opens.
+- Use the mouse buttons to [go back or forward](architecture/tools.md#editor-navigation), double-click a divider to reset a split, or double-click a regular tab to maximize or restore its group.
 
 ## Version 0.19
 

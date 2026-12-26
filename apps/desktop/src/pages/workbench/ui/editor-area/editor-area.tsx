@@ -8,6 +8,7 @@ import {
   type IDockviewPanelProps,
 } from 'dockview-react'
 import { EditorTab } from './editor-tab'
+import { resetGroupSizes } from './editor-group-sizes'
 
 const theme: DockviewTheme = {
   name: 'vvorkflow',
@@ -50,12 +51,15 @@ export function EditorArea({ components, onReady, onNewTab }: EditorAreaProps) {
         }
       }}
       onDoubleClick={(event) => {
+        if (event.button !== 0 || !(event.target instanceof Element)) return
+        const divider = event.target.closest('.dv-sash')
+        if (divider && api.current) {
+          resetGroupSizes(api.current, divider)
+          return
+        }
         // Dockview has no event for the empty part of a tab strip, after the
         // last tab: its void container.
-        const strip =
-          event.button === 0 &&
-          event.target instanceof Element &&
-          event.target.closest('.dv-void-container')
+        const strip = event.target.closest('.dv-void-container')
         if (!strip || !onNewTab) return
         const group = api.current?.groups.find((candidate) =>
           candidate.element.contains(strip),
@@ -75,6 +79,15 @@ export function EditorArea({ components, onReady, onNewTab }: EditorAreaProps) {
         defaultTabComponent={EditorTab}
         onReady={(event) => {
           api.current = event.api
+          // Dockview reduces hidden groups to zero size. Keep their controls
+          // out of the tab order and the accessibility tree until restored.
+          event.api.onDidMaximizedGroupChange(({ group, isMaximized }) => {
+            for (const other of event.api.groups) {
+              const hidden = isMaximized && group !== other
+              other.element.inert = hidden
+              other.element.ariaHidden = hidden ? 'true' : null
+            }
+          })
           onReady(event)
         }}
       />

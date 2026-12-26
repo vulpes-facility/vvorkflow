@@ -115,7 +115,16 @@ for (const { id, keys, spoken, modifier } of [
       expect(tree).toContain(spoken)
       expect(tree).not.toContain(keys[0])
       await filter.fill('pointer')
-      await expect(count).toHaveText('7 results')
+      await expect(count).toHaveText('13 results')
+      await filter.fill('pointer divider')
+      await expect(list.getByRole('term')).toHaveText([
+        'Reset the side bar width',
+        'Equalize adjacent editor groups',
+      ])
+      await filter.fill('mouse forward')
+      await expect(list.getByRole('term')).toHaveText(
+        'Go forward in the editor',
+      )
       await filter.fill('unpinned')
       await expect(list.getByRole('term')).toHaveText('Close an unpinned tab')
       await expect(list.locator('[data-slot="kbd"]')).toHaveText('Middle-click')
