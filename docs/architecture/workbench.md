@@ -441,7 +441,8 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
 ### Untitled files
 
 1. **New text file**, in the File menu and the command palette, opens an untitled tab in the active group.\
-   A double-click on the empty part of the tab strip of a group, after its last tab, opens one in that group.\
+   A double-click on the empty part of the header of a group opens one in that group, as in VS Code: each point of the header that is not a tab, an action of a tab or of the header, or the scroll bar of the tabs.\
+   That part goes on after the last tab also where the row of the tabs is wider than its tabs, because a tab cuts a long title.\
    A double-click on a tab opens none: it keeps a preview tab open ([Tabs](#tabs), rule 10).\
    **New text file** has the key of VS Code, `mod+N`, and **New project** has no default key; the user can give each of them another key in Hotkeys, and Keyboard shortcuts lists the double-click with the other pointer gestures.\
    In a terminal on Windows and Linux, `Ctrl+N` goes to the program, which reads it as the next line of its history, as in VS Code ([Terminal](../conventions/design.md#terminal)); on macOS, `Cmd+N` goes to the workbench, as each other Command key.

@@ -64,6 +64,11 @@
   max-width: min(var(--vv-tab-max-w), 100%);
 }
 
+/* The empty part of a tab strip moves no group (`EditorArea`). */
+.dockview-theme-vv .dv-tabs-and-actions-container .dv-void-container.dv-draggable {
+  cursor: default;
+}
+
 /*
  * The count of the hidden tabs keeps its width when it changes. Else a scroll
  * changes the count, the count changes the width of the row, and dockview

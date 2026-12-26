@@ -15,6 +15,19 @@ const theme: DockviewTheme = {
   className: 'dockview-theme-vv',
 }
 
+/** The parts of a group header that are no empty part of it. */
+const controls = [
+  '.dv-tab',
+  '.dv-tab-group-chip',
+  '.dv-pre-actions-container',
+  '.dv-left-actions-container',
+  '.dv-right-actions-container',
+  '.dv-tabs-overflow-container',
+  '.dv-tabs-overflow-dropdown-default',
+  '.dv-scrollbar',
+  'button',
+].join(', ')
+
 interface EditorAreaProps {
   /** The content of each panel kind, by name. */
   components: Record<string, React.FunctionComponent<IDockviewPanelProps>>
@@ -34,6 +47,19 @@ interface EditorAreaProps {
 export function EditorArea({ components, onReady, onNewTab }: EditorAreaProps) {
   const api = useRef<DockviewApi | undefined>(undefined)
   const area = useRef<HTMLElement>(null)
+  /**
+   * The group whose header has `target` in its empty part: not on a tab, a
+   * tab action, a header action or the scroll bar of the tabs. Dockview has
+   * no event for that part. It is more than its void container: the row of
+   * the tabs is as wide as their whole titles, also where a tab cuts its
+   * title, so it goes on after the last tab.
+   */
+  const groupOfEmptyHeader = (target: EventTarget | null) => {
+    if (!(target instanceof Element)) return
+    const header = target.closest('.dv-tabs-and-actions-container')
+    if (!header || target.closest(controls)) return
+    return api.current?.groups.find((group) => group.element.contains(header))
+  }
   useEffect(() => {
     if (!area.current) return
     const listeners = new AbortController()
@@ -59,30 +85,18 @@ export function EditorArea({ components, onReady, onNewTab }: EditorAreaProps) {
         }
       }}
       onPointerDownCapture={(event) => {
-        // The empty part of a tab strip starts no drag of its group, as in
-        // VS Code: each press there ends with its click, and a group moves
-        // by its tabs. The press reaches no listener of dockview there, so
-        // the group becomes active here.
-        const strip =
-          event.target instanceof Element &&
-          event.target.closest('.dv-void-container')
-        if (!strip) return
+        // The empty part of a group header starts no drag of its group, as
+        // in VS Code: each press there ends with its click, and a group
+        // moves by its tabs. The press reaches no listener of dockview
+        // there, so the group becomes active here.
+        const group = groupOfEmptyHeader(event.target)
+        if (!group) return
         event.stopPropagation()
-        api.current?.groups
-          .find((candidate) => candidate.element.contains(strip))
-          ?.api.setActive()
+        group.api.setActive()
       }}
       onDoubleClick={(event) => {
-        // Dockview has no event for the empty part of a tab strip, after the
-        // last tab: its void container.
-        const strip =
-          event.button === 0 &&
-          event.target instanceof Element &&
-          event.target.closest('.dv-void-container')
-        if (!strip || !onNewTab) return
-        const group = api.current?.groups.find((candidate) =>
-          candidate.element.contains(strip),
-        )
+        if (event.button !== 0 || !onNewTab) return
+        const group = groupOfEmptyHeader(event.target)
         if (group) onNewTab(group)
       }}
     >

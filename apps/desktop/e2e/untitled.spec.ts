@@ -50,6 +50,39 @@ test('a double-click on the empty tab strip opens an untitled tab with the focus
   await expect(first).toContainText('first notes')
 })
 
+// The row of the tabs is as wide as their whole titles, so where a tab cuts
+// a long title, the empty part after the last tab is that row and not the
+// void container of dockview.
+test('a double-click right after the last tab opens an untitled tab, also where a tab cuts its long title', async ({
+  page,
+}) => {
+  await page.goto(
+    '/iframe.html?id=screens-workbench--long-tab-names&viewMode=story&globals=a11y.manual:!true',
+  )
+  const header = page.locator('.dv-tabs-and-actions-container').first()
+  await expect(header.locator('.dv-tab').first()).toBeVisible()
+  const point = await header.evaluate((element) => {
+    const box = element.getBoundingClientRect()
+    const end = Math.max(
+      ...[...element.querySelectorAll('.dv-tab')].map(
+        (tab) => tab.getBoundingClientRect().right,
+      ),
+    )
+    const x = end + 20
+    const y = box.top + box.height / 2
+    return {
+      x,
+      y,
+      room: box.right - end,
+      under: document.elementFromPoint(x, y)?.className ?? '',
+    }
+  })
+  expect(point.room).toBeGreaterThan(40)
+  expect(point.under).toContain('dv-tabs-container')
+  await page.mouse.dblclick(point.x, point.y)
+  await expect(untitledEditor(page, 'Untitled-1')).toBeFocused()
+})
+
 test('an untitled tab with text asks before it closes, and an empty one closes with no question', async ({
   page,
 }) => {
