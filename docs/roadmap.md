@@ -7,6 +7,7 @@ A feature stays in testing until the checks for its target platforms finish.
 
 - [Android Settings](architecture/android.md#settings) keeps the theme, text sizes, editor word wrap and update checks on the phone.
 - On Android, switching from an editor to a [terminal](architecture/android.md#terminals-and-recovery) no longer makes the soft keyboard disappear just after it opens.
+- The row of the tabs of a group is as wide as its tabs, also when a tab cuts a long title, so the count of the hidden tabs and the scroll of the row are right ([Editor tabs](conventions/design.md#editor-tabs), rule 1).
 
 ## Version 0.19
 

@@ -211,6 +211,84 @@ test('a keyboard focus of a tab shows its tooltip at once', async ({
   await expect(page.getByRole('tab', { name: diffTitle })).toBeFocused()
 })
 
+/**
+ * The row of the tabs of each group: the width that it scrolls, the width
+ * of its tabs, the place after its last tab, the count of the hidden tabs
+ * and the tabs that do not show whole.
+ */
+function rows(page: Page) {
+  return page.evaluate(() =>
+    [...document.querySelectorAll('.dv-groupview')].map((group) => {
+      const row = group.querySelector<HTMLElement>('.dv-tabs-container')!
+      const box = row.getBoundingClientRect()
+      const tabs = [...row.querySelectorAll('.dv-tab')].map((tab) =>
+        tab.getBoundingClientRect(),
+      )
+      const header = group
+        .querySelector('.dv-tabs-and-actions-container')!
+        .getBoundingClientRect()
+      const last = tabs.at(-1)!
+      const after = Math.min(last.right + 8, header.right - 2)
+      return {
+        scroll: row.scrollWidth,
+        tabs: tabs.reduce((sum, tab) => sum + tab.width, 0),
+        afterLast:
+          document
+            .elementFromPoint(after, header.top + header.height / 2)
+            ?.closest('.dv-void-container') !== null,
+        room: header.right - last.right,
+        count: Number(
+          group.querySelector('.dv-tabs-overflow-dropdown-default > span')
+            ?.textContent ?? 0,
+        ),
+        // Dockview counts each tab that does not show whole in its row.
+        hidden: tabs.filter(
+          (tab) => tab.left < box.left || tab.right > box.right,
+        ).length,
+        group: group.getBoundingClientRect().right,
+        widest: Math.max(...tabs.map((tab) => tab.right)),
+      }
+    }),
+  )
+}
+
+// A tab cuts a long title at the token, and its row is as wide as the tabs
+// that it draws (docs/conventions/design.md, "Editor tabs").
+test('the row of the tabs is as wide as its tabs, with long titles, many tabs and a narrow group', async ({
+  page,
+}) => {
+  await openLongTabs(page)
+  for (const row of await rows(page)) {
+    expect(Math.abs(row.scroll - row.tabs)).toBeLessThanOrEqual(1)
+    // The empty part after the last tab is the void of the header.
+    if (row.room > 12) expect(row.afterLast).toBe(true)
+  }
+
+  await page.goto(story('many-tabs'))
+  await expect(page.getByRole('tab', { name: 'workbench.md' })).toBeAttached()
+  await page.evaluate(() => document.fonts.ready)
+  // The count follows a scroll of the row to the selected tab.
+  await expect
+    .poll(async () =>
+      (await rows(page)).every(
+        (row) =>
+          Math.abs(row.scroll - row.tabs) <= 1 && row.count === row.hidden,
+      ),
+    )
+    .toBe(true)
+  for (const row of await rows(page)) {
+    expect(Math.abs(row.scroll - row.tabs)).toBeLessThanOrEqual(1)
+    expect(row.count).toBe(row.hidden)
+  }
+
+  await page.setViewportSize({ width: 320, height: 640 })
+  await openLongTabs(page)
+  for (const row of await rows(page)) {
+    expect(row.widest).toBeLessThanOrEqual(row.group + 0.5)
+    expect(Math.abs(row.scroll - row.tabs)).toBeLessThanOrEqual(1)
+  }
+})
+
 test('the selected tab of each group and a focused tab show in their row', async ({
   page,
 }) => {

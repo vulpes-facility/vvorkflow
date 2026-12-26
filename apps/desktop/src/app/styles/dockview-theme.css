@@ -56,12 +56,20 @@
 
 /*
  * A tab is as wide as its title, up to the token, and never wider than its
- * group, so that one tab always fits in a narrow group.
+ * group, so that one tab always fits in a narrow group. The group is the
+ * header, a container of its width: a percentage would count as no limit in
+ * the width of the row, which would then be as wide as the whole titles and
+ * go on after the last tab, with a wrong count of the hidden tabs and a wrong
+ * scroll.
  */
+.dockview-theme-vv .dv-tabs-and-actions-container {
+  container-type: inline-size;
+}
+
 .dockview-theme-vv .dv-tab {
   border-right: var(--vv-hairline-w) solid var(--hairline);
   padding: 0;
-  max-width: min(var(--vv-tab-max-w), 100%);
+  max-width: min(var(--vv-tab-max-w), 100cqw);
 }
 
 /*
