@@ -18,9 +18,9 @@ Version 0.20 adds these changes to [version 0.19](https://github.com/vulpes-faci
   Each switch marks the time of each of its phases for the performance tools of the page.
 - The selected tab of each group stays in view when the row of its tabs narrows, at a resize of the window, a move of a divider or a maximize ([Editor tabs](conventions/design.md#editor-tabs), rule 5).
 - When you split an editor group above or below, or close the split, the selected [tab](conventions/design.md#editor-tabs) stays in view even if the group keeps its width.
-- Use the mouse buttons to [go back or forward](architecture/tools.md#editor-navigation), double-click a divider to reset a split, or double-click a regular tab to maximize or restore its group.
-- When you resize the window with an [editor group](architecture/workbench.md#tabs) maximized, the groups keep their proportions when you restore them.
-- In the [Explorer](conventions/design.md#explorer), you can select several files and folders to open files, copy paths, copy or move entries, or move them to the trash.
+- Use the mouse buttons to [go back or forward](architecture/tools.md#editor-navigation), double-click a divider to give its two editor groups equal sizes, or double-click a regular tab to maximize or restore its group ([Tabs](architecture/workbench.md#tabs), rule 19).
+- When you resize the window with an editor group maximized, the groups keep their proportions when you restore them ([Tabs](architecture/workbench.md#tabs), rule 19).
+- In the Explorer, you can select several files and folders to open files, copy paths, copy or move entries, or move them to the trash ([Explorer](conventions/design.md#explorer), rules 8 and 9).
 - In the Explorer, [Search](architecture/tools.md#search) and [Source Control](architecture/tools.md#source-control), Alt+click opens a file to the side, a changed path opens in a [preview tab](architecture/workbench.md#tabs), and each row has a menu; in the editor, Alt+click adds a cursor, as in VS Code.
 - A drag of [Explorer](architecture/workbench.md#explorer-drags) entries moves them into a folder, copies them with Ctrl or Option, opens files in an editor group or a new group at its edge, or pastes their paths in a terminal in the quotes of its shell; a paste or a drop asks only when a name is in use.
 - Escape closes an [Explorer menu](architecture/files.md#entries) without canceling a cut or copy, even before the menu gets the focus.

@@ -162,6 +162,12 @@ The position that Go back or Go forward shows is not a new position, and neither
 The app keeps up to 100 locations in each list in memory and skips worktrees that have closed.
 Changing workspaces resets the lists.
 The commands appear in the command palette and support custom shortcuts, and Go back and Go forward also in the View menu.
+The back and forward buttons of a mouse (`button` 3 and 4 of a `MouseEvent`) run Go back and Go forward at their release, from each part of the workbench, as in VS Code.
+The workbench MUST prevent the default action of `mousedown`, `mouseup` and `auxclick` of these buttons, so that the webview never goes back in its own history.
+It MUST NOT prevent the default action of their `pointerdown`, because WKWebView then sends no `mouseup`.
+While a page of a browser tab has the focus, the buttons run no command, so that the page keeps them for its own history; an open dialog also stops the commands, as it stops their keys.
+`mouseNavigationAction` in `apps/desktop/src/pages/workbench/model/mouse-navigation.ts` maps the buttons to the commands.
+`apps/desktop/e2e/workbench.spec.ts` checks the buttons in the browser engines, and `apps/desktop/e2e-app/system-input.test.ts` checks the real buttons in the app on Windows, only on a runner of CI.
 Go to line, Show the line history, Find, Replace and Toggle word wrap act on the main editor of the active tab, as their keys in that editor do.
 In a diff, Find and Replace act on the editable side.
 

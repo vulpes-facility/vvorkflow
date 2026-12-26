@@ -436,6 +436,8 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
     A double-click on a regular tab or **Toggle maximized editor group** maximizes or restores the group.\
     A switch to another group also restores the split.\
     If the window changed size while a group was maximized, the groups MUST keep their proportions in each split, within their minimum sizes.\
+    A double-click on the divider between two groups gives the two parts at its sides equal sizes, and the other parts of that split keep their sizes; a part that is a split of more groups changes size as one part.\
+    **Reset editor group sizes**, in the command palette, restores a maximized group, and then gives equal sizes to the parts of each split.\
     A terminal on Windows and Linux gives Ctrl+1 to Ctrl+9 to its program and Ctrl+Shift with a digit to the workbench ([Terminal](../conventions/design.md#terminal)), so the second keys focus a group from a terminal; a page of a browser tab keeps its keys.
 20. **Toggle Markdown preview** (`Ctrl+Shift+V`) MUST switch a saved Markdown file between its editor and its rendered view in the same panel.\
     The tab keeps its group, position, pin and preview tab state. The new view gets the keyboard focus.\
@@ -454,8 +456,9 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
 `EditorDocumentHub` in `apps/desktop/src/pages/workbench/model/editor-documents.ts` gives the edits of a pane to the other panes of its file, `shareDocument` in `apps/desktop/src/pages/workbench/ui/editor/shared-document.ts` joins an editor to it, and `splitTab`, `focusGroupAt` and `stepGroup` in `apps/desktop/src/pages/workbench/ui/editor-area/tabs.ts` apply the split and the group focus to dockview.\
 `replaceTarget` and `normalizeGroupPreviews` in `apps/desktop/src/pages/workbench/model/preview-tab.ts` have the rules of the preview tabs, and `openFile`, `openReview` and `keepTab` in `apps/desktop/src/pages/workbench/ui/editor-area/tabs.ts` apply them to dockview.\
 `clickOpen` in `apps/desktop/src/pages/workbench/model/row-open.ts` has the opens of a row, and `rightNeighbor` in `apps/desktop/src/pages/workbench/model/side-group.ts` the group of an open to the side.\
+`toggleGroupSize` and `resetGroupSizes` in `apps/desktop/src/pages/workbench/ui/editor-area/editor-group-sizes.ts` maximize, restore and reset the sizes of the groups.\
 `apps/desktop/e2e/preview-tabs.spec.ts` checks the preview tabs, and `apps/desktop/e2e/tab-pins.spec.ts` the pins, the batch closes, Reopen closed tab and the paths of a tab.\
-`apps/desktop/e2e/editor-groups.spec.ts` checks the split, the text of the panes, their close and the group keys.\
+`apps/desktop/e2e/editor-groups.spec.ts` checks the split, the text of the panes, their close, the group keys, the maximize and the double-click on a divider.\
 `apps/desktop/e2e/tab-switch.spec.ts` and `apps/desktop/e2e/tab-move.spec.ts` check the keys from a terminal tab and from an editor tab, the drags, and the state of the workspace.\
 `apps/desktop/e2e-app/system-input.test.ts` checks a real drag of the mouse and real keys of the keyboard in the app on Windows, only on a runner of CI.
 
@@ -555,7 +558,7 @@ Known limit: CI does not check a real drag of the system on macOS and Linux.
 ## Explorer drags
 
 1. The user can drag entries of the Explorer with the mouse, as in VS Code.\
-   A drag of a selected row takes each selected entry once, with a selected folder for its whole subtree, and a drag of a row that is not selected takes that row.\
+   A drag of a selected file or folder takes each selected file and folder once, with a selected folder for its whole subtree, and a drag of another row, such as a row that is not selected or a worktree, takes that row alone.\
    A repository row starts no drag, and a worktree row drags only to a terminal.
 2. The drag uses pointer events with a capture on the tree, as the tab drags do ([Tabs](#tabs), rule 6), and no HTML drag and drop, so the drop handler of Tauri stays for the drops of the system ([Drops from the system](#drops-from-the-system)).\
    The drag starts after the pointer moves 6 CSS pixels with the button down.\

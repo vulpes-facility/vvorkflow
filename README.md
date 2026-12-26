@@ -127,10 +127,11 @@ CI builds the debug APK for ARM64 devices and runs this check on an x86_64 emula
 - In a text editor, press `Ctrl+G` to go to a line, and `Alt+Left` on Windows, `Ctrl+Alt+-` on Linux or `Ctrl+-` on macOS to return to a previous location.\
   To change a shortcut, open **Settings** and select **Hotkeys**.\
   Search by command or key combination, then focus the hotkey field in that row and press the new keys.
-- In Explorer, select **Copy** and then **Paste…** within the same worktree.
-  You can also use `Cmd+C` and `Cmd+V` on macOS or `Ctrl+C` and `Ctrl+V` on Windows and Linux.
-  Confirm the new name to copy the saved file or folder.
-  Drag an entry to a folder and confirm **Move** to change its path.
+- In Explorer, select more entries with `Cmd+click` on macOS or `Ctrl+click` on Windows and Linux, and a range with `Shift+click`.
+  Then select **Cut** or **Copy**, and **Paste** within the same worktree.
+  You can also use `Cmd+X`, `Cmd+C` and `Cmd+V` on macOS or `Ctrl+X`, `Ctrl+C` and `Ctrl+V` on Windows and Linux.
+  The app asks for a new name only when a name is already in use.
+  Drag the entries to a folder to move them, or hold `Option` on macOS or `Ctrl` on Windows and Linux while you drag to copy them.
 - Open Search with `Cmd+Shift+F` on macOS or `Ctrl+Shift+F` on Windows and Linux.
   Use **Filters** to select a worktree or folder, include `**/*.{ts,tsx}`, exclude `**/*.test.ts`, or include Git-ignored files.
   Press `Shift+Enter` for a line break.
