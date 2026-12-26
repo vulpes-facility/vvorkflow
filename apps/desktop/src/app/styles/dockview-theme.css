@@ -66,6 +66,20 @@
   container-type: inline-size;
 }
 
+/*
+ * With the count of the hidden tabs, the row shows less than the header, and
+ * the hidden part of a tab as wide as the header would count against the
+ * size of the targets near it. Then the visible row is the nearer container,
+ * so that a tab is never wider than the row. Without the count the header
+ * stays the container, and the empty part after the last tab stays.
+ */
+.dockview-theme-vv
+  .dv-tabs-and-actions-container:has(.dv-tabs-overflow-dropdown-default)
+  > .dv-scrollable {
+  flex-basis: 100%;
+  container-type: inline-size;
+}
+
 .dockview-theme-vv .dv-tab {
   border-right: var(--vv-hairline-w) solid var(--hairline);
   padding: 0;

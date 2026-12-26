@@ -247,6 +247,8 @@ function rows(page: Page) {
         ).length,
         group: group.getBoundingClientRect().width,
         header: header.width,
+        // The part of the row that shows.
+        width: box.width,
         // A tab out of view still has its width.
         widest: Math.max(...tabs.map((tab) => tab.width)),
       }
@@ -287,6 +289,8 @@ test('the row of the tabs is as wide as its tabs, with long titles, many tabs an
   await openLongTabs(page)
   for (const row of await rows(page)) {
     expect(row.widest).toBeLessThanOrEqual(row.group + 0.5)
+    // A tab is never wider than the part of the row that shows.
+    expect(row.widest).toBeLessThanOrEqual(row.width + 0.5)
     expect(Math.abs(row.scroll - row.tabs)).toBeLessThanOrEqual(1)
   }
 
@@ -308,6 +312,7 @@ test('the row of the tabs is as wide as its tabs, with long titles, many tabs an
   expect(narrow.some((row) => row.header < widest)).toBe(true)
   for (const row of narrow) {
     expect(row.widest).toBeLessThanOrEqual(row.header + 0.5)
+    expect(row.widest).toBeLessThanOrEqual(row.width + 0.5)
     expect(Math.abs(row.scroll - row.tabs)).toBeLessThanOrEqual(1)
   }
 })
