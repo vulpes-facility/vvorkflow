@@ -251,7 +251,8 @@ test('a resize of the window during a held drag ends it, and the release changes
   await page.goto(story('files'))
   const groups = page.locator('.dv-groupview')
   await expect(groups).toHaveCount(1)
-  const tabs = page.getByRole('tab', { name: 'scratch.md', exact: true })
+  // Each tab counts, so that a stray preview shows too.
+  const tabs = page.locator('.dv-tab')
   const before = await tabs.count()
   // The pointer rests in the middle of the group, which opens there.
   await hold(page, row(page, /^scratch\.md/), groups.first(), {
@@ -303,9 +304,10 @@ test('a drag in its own row that a resize or Escape ends opens nothing at a late
       if (cancel === 'resize')
         await page.setViewportSize({ width: 1440, height: 840 })
     }
+  // One click opens a preview.
   await scratch.click()
   await expect(
-    page.getByRole('tab', { name: 'scratch.md', exact: true }),
+    page.getByRole('tab', { name: 'scratch.md, preview', exact: true }),
   ).toBeVisible()
 })
 
