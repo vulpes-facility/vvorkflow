@@ -58,6 +58,7 @@ after(() => {
 /** A step of `system-input.ps1`, with points in CSS pixels of the page. */
 type Step =
   | { click: [number, number] }
+  | { move: [number, number] }
   | { doubleClick: [number, number, number, number] }
   | { drag: [number, number, number, number] }
   | { xButton: 1 | 2 }
@@ -298,29 +299,52 @@ test(
       const divider = () =>
         session.run<{ x: number; y: number; gap: number } | null>(
           `const groups = [...document.querySelectorAll('.dv-groupview')]
-        const box = document.querySelector('.dv-sash')?.getBoundingClientRect()
-        if (!box?.width || groups.length !== 2) return null
-        return {
-          x: box.left + box.width / 2,
-          y: box.top + box.height / 2,
-          gap: Math.abs(groups[0].clientWidth - groups[1].clientWidth),
-        }`,
+           const sash = document.querySelector('.dv-horizontal > .dv-sash-container > .dv-sash')
+           const box = sash?.getBoundingClientRect()
+           if (!box?.width || !box.height || groups.length !== 2) return null
+           const x = Math.round(box.left + box.width / 2)
+           const y = Math.round(box.top + Math.min(60, box.height / 2))
+           if (document.elementFromPoint(x, y) !== sash) return null
+           return { x, y, gap: Math.abs(groups[0].clientWidth - groups[1].clientWidth) }`,
         )
-      const first = await until(divider, 'The vertical divider shows')
+      // The divider is only four CSS pixels wide. Aim with the real pointer
+      // after the split, and check what WebView2 hit before pressing.
+      await session.run(`window.vvDivider = { scale: devicePixelRatio }
+        for (const type of ['pointermove', 'pointerdown', 'pointerup', 'dblclick'])
+          window.addEventListener(type, (e) => {
+            window.vvDivider[type] = [e.clientX, e.clientY, e.target.getAttribute?.('class')]
+          }, true)`)
+      const failed = async (error: unknown): Promise<never> => {
+        const seen = await session.run('return window.vvDivider')
+        throw new Error(
+          `${String(error)}. Divider: ${JSON.stringify(await divider())}. Pointer: ${JSON.stringify(seen)}`,
+          { cause: error },
+        )
+      }
+      const first = await until(async () => {
+        const point = await divider()
+        if (!point || point.gap > 1) return
+        await input(session, [{ move: [point.x, point.y] }])
+        return (await session.run<boolean>(
+          `return !!document.querySelector('.dv-sash:hover')`,
+        ))
+          ? point
+          : undefined
+      }, 'The pointer is on the vertical divider').catch(failed)
       await input(session, [
-        { drag: [first.x, first.y, first.x + 80, first.y] },
+        { drag: [first.x, first.y, first.x - 80, first.y] },
       ])
       const moved = await until(async () => {
         const current = await divider()
         return current && current.gap > 80 ? current : undefined
-      }, 'The two groups have different widths')
+      }, 'The two groups have different widths').catch(failed)
       await input(session, [
         { doubleClick: [moved.x, moved.y, moved.x, moved.y] },
       ])
       await until(async () => {
         const current = await divider()
         return current && current.gap <= 1
-      }, 'The two groups have equal widths')
+      }, 'The two groups have equal widths').catch(failed)
     } finally {
       await session.close()
     }

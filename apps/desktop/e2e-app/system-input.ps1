@@ -8,6 +8,7 @@
 # thread of the script is per-monitor DPI aware, as the app is, so a display
 # with a scale other than 100% gets no virtualized coordinates:
 #   { "click": [x, y] }           a press and a release of the left button
+#   { "move": [x, y] }            a move without a press
 #   { "doubleClick": [x1, y1, x2, y2] } two close clicks of the left button
 #   { "xButton": 1 }              a click of the Back (1) or Forward (2) button
 #   { "drag": [x1, y1, x2, y2] }  a press, moves in small steps, a release
@@ -125,6 +126,9 @@ foreach ($step in ($env:VVORKFLOW_INPUT_STEPS | ConvertFrom-Json)) {
       [SystemInput]::Pause(30)
       [SystemInput]::Button($false)
     }
+  } elseif ($step.move) {
+    [SystemInput]::Move((At $step.move[0] $step.move[1]))
+    [SystemInput]::Pause(50)
   } elseif ($step.drag) {
     $x1, $y1, $x2, $y2 = $step.drag
     [SystemInput]::Move((At $x1 $y1))
