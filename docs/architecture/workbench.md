@@ -571,7 +571,7 @@ Known limit: CI does not check a real drag of the system on macOS and Linux.
    The badge stays in the window: near the right or the bottom edge, it goes before the pointer, and a long name ends with an ellipsis.\
    A ring on a row, a border on a terminal, and a border on the half of a group or on the whole group show where the drop goes, and the cursor tells a move, a copy, or a target that takes no drop.\
    The highlight is over the layout and never moves it ([Shell](../conventions/design.md#shell)).
-7. Escape, a blur of the window, a modal dialog, a drag of the system over the window and a cancel of the pointer end the drag with no change: the drag stops its timer, gives back the pointer, and the release then does nothing.\
+7. Escape, a blur or a resize of the window, a modal dialog, a drag of the system over the window and a cancel of the pointer end the drag with no change: the drag stops its timer, gives back the pointer, and the release then does nothing.\
    As in a drag of the system, the page gets no key during the drag apart from Escape and the copy key, so a key such as Enter or F2 opens no rename.
 8. Each drag has an action with no drag (WCAG 2.2 SC 2.5.7): **Cut**, **Copy** and **Paste** in the menu and with their keys move and copy, **Open**, **Open to the side** and **Split editor right** open and split, and **Copy path** with a paste gives a terminal the paths.
 9. A drag works in a window of a remote engine too, because the entries and the folder are in the worktrees of that engine.

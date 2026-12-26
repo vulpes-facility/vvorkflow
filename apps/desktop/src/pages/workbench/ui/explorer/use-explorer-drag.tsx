@@ -139,8 +139,8 @@ function targetAt(host: ExplorerDragHost, x: number, y: number) {
  * starts after a move of `DRAG_DISTANCE`, so a click with a modifier still
  * selects. A drop on a row moves or copies, a drop on an editor group opens
  * or splits, and a drop on a terminal pastes the paths. Escape, a blur of
- * the window, a modal dialog, a drag of the system and a cancel of the
- * pointer end it with no change. As in a drag of the system, the page gets
+ * the window, a resize of the window, a modal dialog, a drag of the system
+ * and a cancel of the pointer end it with no change. As in a drag of the system, the page gets
  * no other key during the drag.
  */
 export function useExplorerDrag(host: ExplorerDragHost) {
@@ -282,6 +282,9 @@ export function useExplorerDrag(host: ExplorerDragHost) {
     window.addEventListener('keydown', keys, { capture: true, signal })
     window.addEventListener('keyup', keys, { capture: true, signal })
     window.addEventListener('blur', stop, { signal })
+    // A resize moves the targets under a pointer that stays, so the plan and
+    // the badge would be stale: it ends the drag, as a blur does.
+    window.addEventListener('resize', stop, { signal })
     // A drag of the system over the window ends this drag.
     window.addEventListener(systemDragEvent, stop, { signal })
     // A modal dialog that opens by another way ends it too.
