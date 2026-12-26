@@ -1049,6 +1049,12 @@ pub struct SessionInfo {
     /// "Dropped paths").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shell: Option<SessionShell>,
+    /// The release of the earlier engine on the same computer that runs the
+    /// session, from the names of its files, which only the primary engine
+    /// sets in `session.list`. None for a session of the engine of the
+    /// connection (`docs/architecture/engine.md`, "Engine versions").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine_version: Option<String>,
 }
 
 /// The command language that a terminal session reads, by the program that
@@ -1269,7 +1275,7 @@ pub enum Event {
     IdeOpen(IdeOpen),
     /// A terminal session started in a watched workspace. Since protocol 15.
     #[serde(rename = "session.created")]
-    SessionCreated(SessionInfo),
+    SessionCreated(Box<SessionInfo>),
     /// Read the launch policy again. Since protocol 15.
     #[serde(rename = "agent.launchPolicyChanged")]
     LaunchPolicyChanged(LaunchPolicyChanged),
@@ -2424,7 +2430,7 @@ mod tests {
         for (event, expected) in events {
             assert_eq!(serde_json::to_value(event).unwrap(), expected);
         }
-        let created = serde_json::to_value(Event::SessionCreated(SessionInfo {
+        let created = serde_json::to_value(Event::SessionCreated(Box::new(SessionInfo {
             id: "s".into(),
             title: "zsh".into(),
             folder: "/r".into(),
@@ -2433,7 +2439,8 @@ mod tests {
             workspace: None,
             launched: None,
             shell: Some(SessionShell::Posix),
-        }))
+            engine_version: None,
+        })))
         .unwrap();
         assert_eq!(created["event"], "session.created");
         assert_eq!(created["params"]["shell"], "posix");
@@ -2465,6 +2472,7 @@ mod tests {
         .unwrap();
         assert_eq!(session.launched, None);
         assert_eq!(session.shell, None);
+        assert_eq!(session.engine_version, None);
         assert!(
             serde_json::to_value(&session)
                 .unwrap()
