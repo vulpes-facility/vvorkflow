@@ -93,6 +93,19 @@ test('Alt pressed and released alone gives the focus to the menu bar', async ({
   ).toBeFocused()
 })
 
+test('a click with Alt held, such as Alt+click to open to the side, ends Alt alone', async ({
+  page,
+}) => {
+  const welcome = page
+    .getByRole('main', { name: 'Editor' })
+    .getByRole('tab', { name: 'Welcome' })
+  await welcome.focus()
+  await page.keyboard.down('Alt')
+  await welcome.click()
+  await page.keyboard.up('Alt')
+  await expect(welcome).toBeFocused()
+})
+
 test('Alt and F10 in the menu bar with no open menu leave it and give the focus back', async ({
   page,
 }) => {

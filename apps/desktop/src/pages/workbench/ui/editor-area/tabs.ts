@@ -31,9 +31,34 @@ import {
   type CloseScope,
 } from '../../model/tab-order'
 import type { ClosedTab } from '../../model/closed-tabs'
+import { rightNeighbor } from '../../model/side-group'
 import { untitledName, type SavedFile } from '../../model/untitled'
 import { focusContent, focusTab } from './focus-tab'
 import type { EditorTabParams } from './editor-tab'
+
+/**
+ * How `openFile` and `openReview` open a tab: as a normal tab, to the side,
+ * or as the preview tab of the active group.
+ */
+export type OpenWay =
+  | {
+      preview?: false
+      /**
+       * Opens a normal tab to the side, as in VS Code: in the next group on
+       * the right of the active group, or in a new group there
+       * (`sidePosition`).
+       */
+      side?: boolean
+    }
+  | {
+      /**
+       * Opens the tab as the preview tab of the active group, in the
+       * place of its preview tab (`replaceTarget`), which the guard closes.
+       */
+      preview: true
+      guard: CloseGuard
+      side?: false
+    }
 
 /** How `openFile` opens a file. */
 export type OpenFileOptions = {
@@ -46,17 +71,7 @@ export type OpenFileOptions = {
    * tab opens by its full path, apart from the tabs of the worktrees.
    */
   loose?: string
-} & (
-  | { preview?: false }
-  | {
-      /**
-       * Opens the file tab as the preview tab of the active group, in the
-       * place of its preview tab (`replaceTarget`), which the guard closes.
-       */
-      preview: true
-      guard: CloseGuard
-    }
-)
+} & OpenWay
 
 /**
  * Opens a file in a tab of the editor area, or shows its tab when it is
@@ -71,33 +86,61 @@ export function openFile(
   options: OpenFileOptions = {},
 ) {
   const { kind = 'file', reveal, loose } = options
-  const id = filePanelId(kind, worktree, path, loose !== undefined)
-  const open = findFilePanel(api, kind, worktree, path, loose !== undefined)
+  openPane(
+    api,
+    filePanelId(kind, worktree, path, loose !== undefined),
+    // Only a file tab can be a preview tab.
+    kind === 'file' || !options.preview ? options : {},
+    (place) => addFile(api, kind, worktree, path, { reveal, loose, ...place }),
+    (open) => {
+      if (open.params?.inPlace)
+        setMarkdownView(open, path, { kind: 'file', inPlace: undefined })
+      if (reveal) open.api.updateParameters({ reveal })
+    },
+  )
+}
+
+/**
+ * Opens the pane `id` of a file or of its changes in the `way` of the open,
+ * with `add`, or shows its open pane, which `update` changes for the open.
+ * An open that is not a preview makes an open preview tab a normal tab, and
+ * a preview open never makes a normal tab a preview.
+ */
+function openPane(
+  api: DockviewApi,
+  id: string,
+  way: OpenWay,
+  add: (place: {
+    position?: AddPanelPositionOptions
+    preview?: true
+  }) => IDockviewPanel,
+  update?: (open: IDockviewPanel) => void,
+) {
+  // A maximized group hides the group on its right.
+  if (way.side && api.hasMaximizedGroup()) api.exitMaximizedGroup()
+  const side = way.side ? sidePosition(api) : undefined
+  const open = side
+    ? side.direction === 'within' && paneOf(side.referenceGroup.panels, id)
+    : findPane(api, id)
   if (open) {
-    if (open.params?.inPlace)
-      setMarkdownView(open, path, { kind: 'file', inPlace: undefined })
-    if (reveal) open.api.updateParameters({ reveal })
-    if (!options.preview) keepTab(open)
+    update?.(open)
+    if (!way.preview) keepTab(open)
     return showTab(open)
   }
   const group = api.activeGroup
-  if (!options.preview || kind !== 'file' || !group)
-    return showTab(addFile(api, kind, worktree, path, { reveal, loose }))
-  const { guard } = options
+  if (!way.preview || !group) return showTab(add({ position: side }))
   const replaced = replaceTarget(
     group.panels.map((panel) => ({
       panel,
       id: panel.id,
       preview: panel.params?.preview === true,
-      dirty: guard.has(panel.id),
+      dirty: way.guard.has(panel.id),
     })),
     id,
   )?.panel
   // The new tab goes in first, at the place of the tab that it replaces, so
   // that a group with only that tab stays.
-  const added = addFile(api, kind, worktree, path, {
-    reveal,
-    loose,
+  const added = add({
     preview: true,
     position: replaced
       ? {
@@ -107,8 +150,30 @@ export function openFile(
         }
       : undefined,
   })
-  guard.release(replaced, 'preview-replaced')
+  way.guard.release(replaced, 'preview-replaced')
   showTab(added)
+}
+
+/**
+ * The place of Open to the side, as in VS Code: the next group on the right
+ * of the active group (`rightNeighbor`), or a new group on its right.
+ */
+function sidePosition(api: DockviewApi) {
+  const active = api.activeGroup
+  if (!active) return undefined
+  const box = (group: DockviewGroupPanel) => {
+    const { left, right, top, bottom } = group.element.getBoundingClientRect()
+    return { left, right, top, bottom }
+  }
+  const right = rightNeighbor(
+    box(active),
+    api.groups
+      .filter((group) => group !== active && group.api.location.type === 'grid')
+      .map((group) => ({ group, box: box(group) })),
+  )
+  return right
+    ? { referenceGroup: right, direction: 'within' as const }
+    : { referenceGroup: active, direction: 'right' as const }
 }
 
 /**
@@ -313,7 +378,7 @@ export function splitTab(
       }),
     )
   if (kind === 'review' && worktree && path && comparison)
-    return showTab(addReview(api, worktree, path, comparison, position))
+    return showTab(addReview(api, worktree, path, comparison, { position }))
   panel.api.moveTo({ group: panel.group, position: sides[side].move })
 }
 
@@ -395,10 +460,13 @@ export function openReview(
   worktree: string,
   path: string,
   comparison: string,
+  way: OpenWay = {},
 ) {
-  showTab(
-    findFilePanel(api, 'review:' + comparison, worktree, path) ??
-      addReview(api, worktree, path, comparison),
+  openPane(
+    api,
+    filePanelId('review:' + comparison, worktree, path),
+    way,
+    (place) => addReview(api, worktree, path, comparison, place),
   )
 }
 
@@ -407,8 +475,15 @@ function addReview(
   worktree: string,
   path: string,
   comparison: string,
-  position?: AddPanelPositionOptions,
-  pinned?: boolean,
+  {
+    position,
+    pinned,
+    preview,
+  }: {
+    position?: AddPanelPositionOptions
+    pinned?: boolean
+    preview?: boolean
+  } = {},
 ) {
   const label =
     comparison === 'working'
@@ -425,6 +500,7 @@ function addReview(
     path,
     comparison,
     ...(pinned && { pinned }),
+    ...(preview && !pinned && { preview }),
   }
   return api.addPanel({
     id: paneId(api, filePanelId('review:' + comparison, worktree, path)),
@@ -477,12 +553,13 @@ export function findFilePanel(
   path: string,
   loose = false,
 ): IDockviewPanel | undefined {
-  const id = filePanelId(kind, worktree, path, loose)
-  return (
-    (api.activeGroup && paneOf(api.activeGroup.panels, id)) ??
-    paneOf(api.panels, id)
-  )
+  return findPane(api, filePanelId(kind, worktree, path, loose))
 }
+
+/** The open pane `id`: the one in the active group, or else the first one. */
+const findPane = (api: DockviewApi, id: string) =>
+  (api.activeGroup && paneOf(api.activeGroup.panels, id)) ??
+  paneOf(api.panels, id)
 
 function fileTitle(
   kind: 'file' | 'diff' | 'preview',
@@ -908,14 +985,11 @@ function addTab(
   const file = kept.kind !== 'terminal' && kept.kind !== 'browser'
   if (file && group && paneOf(group.panels, keptPanelId(kept))) return
   if (kept.kind === 'review')
-    return addReview(
-      api,
-      kept.worktree,
-      kept.path,
-      kept.comparison,
+    return addReview(api, kept.worktree, kept.path, kept.comparison, {
       position,
-      kept.pinned,
-    )
+      pinned: kept.pinned,
+      preview: kept.preview,
+    })
   if (kept.kind === 'terminal') {
     const session = sessions.find(({ id }) => id === kept.sessionId)
     if (!session || api.getPanel(terminalPanelId(session.id))) return

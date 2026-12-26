@@ -19,4 +19,13 @@ export const pointerGestures = {
     name: 'Open a new text file in a group',
     shortcut: 'Double-click the empty tab strip',
   },
+  openToSide: {
+    name: 'Open a file to the side from a side bar view',
+    shortcut: 'alt+Click',
+  },
+  addCursor: { name: 'Add a cursor in the editor', shortcut: 'alt+Click' },
+  columnSelection: {
+    name: 'Select a column of text in the editor',
+    shortcut: 'shift+alt+Drag',
+  },
 }

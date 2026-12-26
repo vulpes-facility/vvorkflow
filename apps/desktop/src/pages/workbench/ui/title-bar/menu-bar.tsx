@@ -88,19 +88,26 @@ export function MenuBar({
       if (event.key === 'F10' && !event.altKey && plain(event)) act(event)
     }
     // Each other key ends Alt alone, also a key that its handler stops before
-    // it reaches the window, such as Alt+Z in the editor.
+    // it reaches the window, such as Alt+Z in the editor, and so does a press
+    // of the pointer, such as Alt+click, which opens a file to the side or
+    // adds a cursor.
     const other = (event: KeyboardEvent) => {
       if (event.key !== 'Alt') altAlone = false
+    }
+    const press = () => {
+      altAlone = false
     }
     const up = (event: KeyboardEvent) => {
       if (event.key === 'Alt' && altAlone && plain(event)) act(event)
       altAlone = false
     }
     window.addEventListener('keydown', other, true)
+    window.addEventListener('pointerdown', press, true)
     window.addEventListener('keydown', down)
     window.addEventListener('keyup', up)
     return () => {
       window.removeEventListener('keydown', other, true)
+      window.removeEventListener('pointerdown', press, true)
       window.removeEventListener('keydown', down)
       window.removeEventListener('keyup', up)
     }

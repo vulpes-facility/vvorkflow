@@ -3,6 +3,8 @@ import { expect, test } from '@playwright/test'
 declare global {
   interface Window {
     externalBranchChange?: (tree: string, name: string) => void
+    /** The text of each write to the clipboard, in this test. */
+    copied?: string[]
   }
 }
 
@@ -262,7 +264,8 @@ test('the file menu and Source Control keep distinct diff tabs for one path', as
   await page.goto(story)
   await page.getByRole('tab', { name: 'Source Control' }).click()
   const side = page.getByRole('tabpanel', { name: 'Source Control' })
-  await side.getByRole('button', { name: 'Working diff scratch.md' }).click()
+  // A double-click keeps the diff, which a click opens in preview.
+  await side.getByRole('button', { name: 'Working diff scratch.md' }).dblclick()
   const review = page.getByRole('tab', {
     name: 'scratch.md (Working Tree)',
     exact: true,
@@ -286,6 +289,76 @@ test('the file menu and Source Control keep distinct diff tabs for one path', as
   await expect(right).toContainText('working text')
   await changes.click()
   await expect(right).toContainText('x# Job queue')
+})
+
+test('a change opens its diff in preview on a click, keeps it on a double-click, opens it to the side on Alt+click, and has a menu', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: (text: string) => {
+          ;(window.copied ??= []).push(text)
+          return Promise.resolve()
+        },
+      },
+    })
+  })
+  await page.goto(story)
+  await page.getByRole('tab', { name: 'Source Control' }).click()
+  const side = page.getByRole('tabpanel', { name: 'Source Control' })
+  const change = side.getByRole('button', { name: 'Working diff scratch.md' })
+  const tab = (name: string) => page.getByRole('tab', { name, exact: true })
+  await change.click()
+  await expect(tab('scratch.md (Working Tree), preview')).toBeVisible()
+  await change.dblclick()
+  await expect(tab('scratch.md (Working Tree)')).toBeVisible()
+  await expect(tab('scratch.md (Working Tree), preview')).toHaveCount(0)
+
+  // Alt+click opens a normal tab in a new group on the right.
+  const groups = page.locator('.dv-groupview')
+  const before = await groups.count()
+  await change.click({ modifiers: ['Alt'] })
+  await expect(groups).toHaveCount(before + 1)
+  await expect(
+    page.locator('.dv-active-group [role="tab"][aria-selected="true"]'),
+  ).toHaveAttribute('aria-label', 'scratch.md (Working Tree)')
+
+  // The menu keys open the menu of the focused change, as a right-click
+  // does, and the focus goes back to the change.
+  await change.focus()
+  await page.keyboard.press('Shift+F10')
+  const menu = page.getByRole('menu')
+  for (const item of [
+    'Open changes',
+    'Open changes to the side',
+    'Open file',
+    'Stage',
+    'Copy path',
+    'Copy relative path',
+    'Reveal in Explorer',
+  ])
+    await expect(
+      menu.getByRole('menuitem', { name: item, exact: true }),
+    ).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(change).toBeFocused()
+  await change.click({ button: 'right' })
+  await menu.getByRole('menuitem', { name: 'Copy relative path' }).click()
+  await expect
+    .poll(() => page.evaluate(() => window.copied))
+    .toEqual(['scratch.md'])
+  await change.click({ button: 'right' })
+  await menu.getByRole('menuitem', { name: 'Stage', exact: true }).click()
+  const staged = side.getByRole('button', { name: 'Staged diff scratch.md' })
+  await staged.click({ button: 'right' })
+  await expect(
+    menu.getByRole('menuitem', { name: 'Unstage', exact: true }),
+  ).toBeVisible()
+  await menu.getByRole('menuitem', { name: 'Reveal in Explorer' }).click()
+  const row = page.getByRole('treeitem', { name: /^scratch\.md/ })
+  await expect(row).toBeFocused()
+  await expect(row).toHaveAttribute('aria-selected', 'true')
 })
 
 test('line attribution follows the cursor, marks edits and never enters saved text', async ({

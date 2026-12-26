@@ -45,9 +45,8 @@ import type { EditorSnapshot, ViewerSnapshot } from '../../model/workspace-tabs'
 import { isTextFile } from '../../model/documents'
 import { TabActions, tabFile } from '../../model/tab-actions'
 import { closingTabs } from '../../model/tab-order'
-import { revealName } from '../../model/explorer'
 import { commandName } from '../../model/shortcuts'
-import { PageProps } from '../page-props'
+import { PathMenuItems } from '../path-menu-items'
 import type { Reveal } from '../editor/reveal'
 import { focusContentOnPress } from './focus-tab'
 import {
@@ -565,7 +564,6 @@ function TabMenuItems({
 }) {
   const { openChanges, openPreview, copyPath, revealInExplorer, revealInOs } =
     useContext(TabActions)
-  const platform = useContext(PageProps)?.platform ?? 'linux'
   const journal = useContext(JournalContext)
   const { worktree, path } = params
   const file = tabFile(params)
@@ -664,34 +662,7 @@ function TabMenuItems({
       {file && paths && (
         <>
           <ContextMenuSeparator />
-          {copyPath && (
-            <ContextMenuItem
-              onClick={() => copyPath(file.worktree, file.path, false)}
-            >
-              {commandName('copy-path')}
-            </ContextMenuItem>
-          )}
-          {copyPath && file.worktree !== undefined && (
-            <ContextMenuItem
-              onClick={() => copyPath(file.worktree, file.path, true)}
-            >
-              {commandName('copy-relative-path')}
-            </ContextMenuItem>
-          )}
-          {revealInExplorer && file.worktree !== undefined && (
-            <ContextMenuItem
-              onClick={() => revealInExplorer(file.worktree!, file.path)}
-            >
-              {commandName('reveal-in-explorer')}
-            </ContextMenuItem>
-          )}
-          {revealInOs && file.worktree !== undefined && (
-            <ContextMenuItem
-              onClick={() => revealInOs(file.worktree!, file.path)}
-            >
-              {revealName(platform)}
-            </ContextMenuItem>
-          )}
+          <PathMenuItems worktree={file.worktree} path={file.path} />
         </>
       )}
       {openChanges &&

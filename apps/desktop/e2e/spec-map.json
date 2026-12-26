@@ -284,6 +284,19 @@
     },
     {
       "sources": [
+        "src/pages/workbench/model/row-open.ts",
+        "src/pages/workbench/model/side-group.ts",
+        "src/pages/workbench/ui/path-menu-items.tsx"
+      ],
+      "specs": [
+        "e2e/search.spec.ts",
+        "e2e/source-control.spec.ts",
+        "e2e/preview-tabs.spec.ts",
+        "e2e/tab-pins.spec.ts"
+      ]
+    },
+    {
+      "sources": [
         "src/pages/workbench/ui/search/**",
         "src/pages/workbench/model/search.ts"
       ],

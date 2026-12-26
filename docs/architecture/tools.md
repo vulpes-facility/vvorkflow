@@ -42,6 +42,8 @@
 5. The web UI searches the open worktrees one after the other, and shows the matches in a tree, by worktree and by file, as each page comes.\
    A new search makes the answers of the last one stale, and stops it.\
    A match opens its file in a tab, with the match selected.\
+   A click opens the preview tab of the active group, a double-click keeps the tab, and a click with Alt, or Option on macOS, opens a normal tab to the side ([Tabs](workbench.md#tabs), rules 8 to 10 and 21).\
+   The menu of a file or a match, which a right-click, the Menu key or Shift+F10 opens, has **Open**, **Open to the side**, and the actions on the path of a tab of a file ([Tabs](workbench.md#tabs), rule 16).\
    Only the rows in the scroll area of the side bar, and a margin around it, render, so that a search of 2,000 matches draws with no long frame; the space of the other rows keeps the height of the tree.
    The tab stop of the tree always renders, and the keys that move to a row that did not render render it first.
    Each row tells its place among the rows of its level with `aria-posinset` and `aria-setsize`, because assistive technology does not see the rows that did not render.
@@ -105,6 +107,10 @@ It also uses `git.show` for HEAD and `file.read` for the saved working file.
 For an addition or deletion the missing side is empty.
 When both texts are the same, `git.patch` can show metadata changes.
 A file button opens the editable tab independently of the comparison.
+A click on a changed path opens its comparison as the preview tab of the active group, and a double-click keeps the tab ([Tabs](workbench.md#tabs), rules 8 to 10).
+A click with Alt, or Option on macOS, opens the comparison as a normal tab to the side ([Tabs](workbench.md#tabs), rule 21).
+The menu of a changed path, which a right-click, the Menu key or Shift+F10 opens, has **Open changes**, **Open changes to the side**, **Open file**, **Stage** or **Unstage**, and the actions on the path of a tab of a file ([Tabs](workbench.md#tabs), rule 16).
+A deleted file has no **Open file** and no reveal, because its file is not there.
 
 The same view shows up to 40 commits reachable from HEAD with `git.history`.
 Graph mode also includes local branches and remote tracking branches in topological order.
