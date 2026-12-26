@@ -164,6 +164,7 @@ fn main() {
             "focus_engine_folder",
             "focus_workspace",
             "open_workspace_window",
+            "last_workspaces",
             "list_workspaces",
             "probe_local_workspaces",
             "forget_workspace",

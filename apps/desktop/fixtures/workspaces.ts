@@ -1,10 +1,11 @@
 // Sample workspaces for the stories and the screen capture. It never goes into `src/`.
-import type {
-  SettingsLayer,
-  WelcomeWorkspace,
-  WorkspaceGroup,
-  WorkspaceList,
-  WorkspaceTabs,
+import {
+  switchToRow,
+  type SettingsLayer,
+  type WelcomeWorkspace,
+  type WorkspaceGroup,
+  type WorkspaceList,
+  type WorkspaceTabs,
 } from '../src/pages/workbench'
 import type { EngineList } from '../src/shared/api'
 import type { TerminalSession } from '../src/shared/api'
@@ -41,6 +42,11 @@ declare global {
      * in this order, as a new read of the list would.
      */
     reorderWorkspaces?: (keys: string[]) => void
+    /**
+     * Ends the refresh of a sample list that shows the last answers, as the
+     * first answer after the view opens would.
+     */
+    endWorkspaceRefresh?: () => void
   }
 }
 
@@ -59,10 +65,21 @@ export const workspaceEngines: EngineList = {
  * `window.reorderWorkspaces` changes it as a new read of the list would: the
  * local workspaces of its keys, in their order, and the others leave the
  * list. With `remote`, the window is on Build box and the local engine does
- * not run, until Start, after which the list reads its workspaces.
+ * not run, until Start, after which the list reads its workspaces. With
+ * `refreshing`, each section shows the last answer of its engine until
+ * `window.endWorkspaceRefresh`.
  */
-export function workspaceListStore(remote = false) {
-  let list = sampleWorkspaceList(remote)
+export function workspaceListStore(remote = false, refreshing = false) {
+  const sample = () => {
+    const list = sampleWorkspaceList(remote)
+    return refreshing
+      ? {
+          ...list,
+          groups: list.groups.map((group) => ({ ...group, refreshing: true })),
+        }
+      : list
+  }
+  let list = sample()
   const listeners = new Set<() => void>()
   const changed = () => {
     for (const listener of listeners) listener()
@@ -90,7 +107,14 @@ export function workspaceListStore(remote = false) {
       return () => void listeners.delete(listener)
     },
     reset: () => {
-      list = { ...sampleWorkspaceList(remote), start }
+      list = { ...sample(), start }
+      window.endWorkspaceRefresh = () => {
+        list = {
+          ...list,
+          groups: list.groups.map((group) => ({ ...group, refreshing: false })),
+        }
+        changed()
+      }
       window.reorderWorkspaces = (keys) => {
         list = {
           ...list,
@@ -215,7 +239,16 @@ export function sampleWorkspaceList(remote = false): WorkspaceList {
     refresh: () => {
       window.workspaceRefreshes = (window.workspaceRefreshes ?? 0) + 1
     },
-    switchTo: record('switch'),
+    // The steps of the app, with the sample groups as the fresh answers.
+    switchTo: (group, entry, ready = () => Promise.resolve(true)) =>
+      switchToRow(group, entry, {
+        answer: (engine) =>
+          Promise.resolve(groups.find((item) => item.engine === engine)),
+        runSwitch: (_name, run) => run(() => true),
+        ready,
+        focus: record('switch'),
+        open: (group, entry) => record('switch')(group, entry),
+      }),
     openInWindow: record('window'),
     forget: record('forget'),
     hide: record('hide'),

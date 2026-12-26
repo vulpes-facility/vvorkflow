@@ -12,6 +12,7 @@ Version 0.21 adds these changes to [version 0.20](https://github.com/vulpes-faci
   The desktop shows the update commands for an older remote engine.
 - [Pager](architecture/workbench.md#pager-view) groups and filters agents and opens each room log or agent ledger in one editor tab.
 - A window sends only the app settings that it changes, and the other windows read them again after each change, so a window with an older copy no longer brings back the approved worktrees and the agent commands of a removed engine ([Settings](architecture/workbench.md#settings), rule 2).
+- When the Workspaces view opens, each engine shows its last list at once, marked as refreshing, until its new list comes, and an action on a row of the last list waits for the new one ([Workspaces view](architecture/workbench.md#workspaces-view), rules 1 and 4).
 
 ## Version 0.20
 

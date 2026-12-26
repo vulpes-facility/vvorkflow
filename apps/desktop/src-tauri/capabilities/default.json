@@ -57,6 +57,7 @@
     "allow-focus-engine-folder",
     "allow-focus-workspace",
     "allow-open-workspace-window",
+    "allow-last-workspaces",
     "allow-list-workspaces",
     "allow-probe-local-workspaces",
     "allow-forget-workspace",

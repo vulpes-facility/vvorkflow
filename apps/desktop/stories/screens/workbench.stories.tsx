@@ -1470,6 +1470,32 @@ export const WorkspaceSwitchPalette: Story = {
   render: WorkspaceSwitch.render,
 }
 
+/** The list of the Workspaces view that opens again, which a test can end. */
+const refreshingSwitch = workspaceListStore(false, true)
+
+/**
+ * The Workspaces view that opens again: each section shows the last answer
+ * of its engine, with a spinner in its header, until the new answer.
+ */
+export const WorkspacesRefreshing: Story = {
+  beforeEach: () => refreshingSwitch.reset(),
+  render: function Render(args) {
+    const [engines] = useState(() => sampleEngines(workspaceEngines))
+    const list = useSyncExternalStore(
+      refreshingSwitch.subscribe,
+      refreshingSwitch.get,
+    )
+    return <SampleWorkbench {...args} engines={engines} workspaceList={list} />
+  },
+}
+
+/** The same view in the light theme. */
+export const WorkspacesRefreshingLight: Story = {
+  beforeEach: WorkspacesRefreshing.beforeEach,
+  render: WorkspacesRefreshing.render,
+  globals: { colorScheme: 'light' },
+}
+
 /** The list of the Workspaces stories of a window on Build box. */
 const remoteSwitch = workspaceListStore(true)
 

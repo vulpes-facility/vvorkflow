@@ -113,6 +113,8 @@ describe('the local engine in the list', () => {
     for (const local of [
       { ...running, stopped: true, entries: [] },
       { ...running, checking: true, entries: [] },
+      // The last answer: the engine may not run now.
+      { ...running, refreshing: true },
       { ...running, error: 'The engine does not answer.', entries: [] },
     ])
       expect(readsSharing(true, [local, build])).toBe(false)
