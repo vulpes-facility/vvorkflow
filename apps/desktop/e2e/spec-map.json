@@ -429,6 +429,7 @@
       "sources": [
         "src/pages/workbench/ui/engines/**",
         "src/pages/workbench/model/engines.ts",
+        "src/pages/workbench/model/server-update.ts",
         "src/pages/workbench/api/engine-connections.ts",
         "src/shared/api/access.ts",
         "src/shared/api/recovery.ts",

@@ -11,6 +11,7 @@ import { useContext, useRef, useState } from 'react'
 import { draftWarning, errorText } from '@/shared/lib'
 import { Button, DialogDescription, IconButton, Input } from '@/shared/ui'
 import { CloseGuardContext } from '../../model/close-guard'
+import { ServerUpdate } from './server-update'
 import { AccessSettings } from './access-settings'
 import { SharingSettings } from './sharing-settings'
 import { EngineDialog } from './engine-dialog'
@@ -46,10 +47,12 @@ function mailStatus(mail: AccessState['mail'], address: string) {
 
 export function EngineSettings({
   version,
+  serverUpdate,
   source,
   panel,
 }: {
   version?: string
+  serverUpdate?: boolean
   source: EngineSource
   /** The Settings tab, whose notices the status bar shows. */
   panel: string
@@ -368,11 +371,15 @@ export function EngineSettings({
                     className="grid min-w-0 gap-2 py-2 focus-visible:outline-2 focus-visible:outline-ring"
                   >
                     <div className="flex flex-wrap items-center gap-2">
-                      <Icon
-                        className="size-icon shrink-0 text-muted-foreground"
-                        strokeWidth={1.75}
-                        aria-hidden
-                      />
+                      {selected && engine.id !== null && serverUpdate ? (
+                        <ServerUpdate />
+                      ) : (
+                        <Icon
+                          className="size-icon shrink-0 text-muted-foreground"
+                          strokeWidth={1.75}
+                          aria-hidden
+                        />
+                      )}
                       <div className="grid min-w-0 flex-1 gap-0.5">
                         <span className="flex flex-wrap items-baseline gap-x-2">
                           <span className="font-medium wrap-anywhere">

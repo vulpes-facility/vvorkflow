@@ -1,3 +1,4 @@
+import { serverCommands, updateTitle } from './server-update'
 import type {
   DeviceAccess,
   EngineList,
@@ -47,17 +48,20 @@ export function engineStatus(
   name: string,
   windowVersion: string | undefined,
   terminalVersion: string | undefined,
+  serverUpdate = false,
 ): { label: string; description: string } {
-  if (terminalVersion)
-    return {
-      label: `${name} · v${terminalVersion}`,
-      description: `Engine v${terminalVersion}`,
-    }
+  const version = terminalVersion ?? windowVersion
+  const description = version ? `Engine v${version}` : 'the engine of the app'
   return {
-    label: name,
-    description: windowVersion
-      ? `Engine v${windowVersion}`
-      : 'the engine of the app',
+    label: terminalVersion ? `${name} · v${terminalVersion}` : name,
+    description: serverUpdate
+      ? [
+          description,
+          updateTitle,
+          'Linux user service',
+          ...serverCommands,
+        ].join('\n')
+      : description,
   }
 }
 

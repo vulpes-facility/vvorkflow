@@ -16,6 +16,19 @@ describe('the engine item of the status bar', () => {
     })
   })
 
+  it('keeps the active terminal release before the remote update commands', () => {
+    expect(engineStatus('Build box', '0.20.0', '0.19.0', true)).toEqual({
+      label: 'Build box · v0.19.0',
+      description: [
+        'Engine v0.19.0',
+        'Server update available',
+        'Linux user service',
+        'vvorkflow-server update check',
+        'vvorkflow-server update apply',
+      ].join('\n'),
+    })
+  })
+
   it('shows the release of the earlier engine of the active terminal', () => {
     expect(engineStatus('Local engine', '0.20.0', '0.19.0')).toEqual({
       label: 'Local engine · v0.19.0',
