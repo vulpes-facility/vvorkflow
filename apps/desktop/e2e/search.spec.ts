@@ -52,6 +52,54 @@ test('the Search view finds a text, and a match opens its file with the match se
   await expect(items.first()).toHaveAttribute('aria-expanded', 'false')
 })
 
+test('Alt+click on a match opens its file to the side, and the menu of a result opens it and shows it in the Explorer', async ({
+  page,
+}) => {
+  await searchFor(page, 'RETRY_DELAY_MS')
+  const items = page
+    .getByRole('tree', { name: 'Results' })
+    .getByRole('treeitem')
+  const match = items.nth(1)
+  await expect(match).toHaveAttribute('aria-level', '2')
+  const groups = page.locator('.dv-groupview')
+  const before = await groups.count()
+  const shown = page.locator(
+    '.dv-active-group [role="tab"][aria-selected="true"]',
+  )
+  // Alt+click opens a normal tab in a new group on the right, and a
+  // double-click with Alt opens one more group, not two.
+  await match.click({ modifiers: ['Alt'] })
+  await expect(groups).toHaveCount(before + 1)
+  await expect(shown).toHaveAttribute('aria-label', /^[^,]+$/)
+  await match.dblclick({ modifiers: ['Alt'] })
+  await expect(groups).toHaveCount(before + 2)
+  const name = (await shown.getAttribute('aria-label'))!
+
+  // The menu keys open the menu of the focused row, as a right-click does.
+  await match.focus()
+  await page.keyboard.press('Shift+F10')
+  const menu = page.getByRole('menu')
+  for (const item of [
+    'Open',
+    'Open to the side',
+    'Copy path',
+    'Copy relative path',
+    'Reveal in Explorer',
+  ])
+    await expect(
+      menu.getByRole('menuitem', { name: item, exact: true }),
+    ).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(match).toBeFocused()
+  await items.first().click({ button: 'right' })
+  await menu.getByRole('menuitem', { name: 'Reveal in Explorer' }).click()
+  const row = page.getByRole('treeitem', {
+    name: new RegExp('^' + name.replaceAll('.', '\\.')),
+  })
+  await expect(row).toBeFocused()
+  await expect(row).toHaveAttribute('aria-selected', 'true')
+})
+
 test('a match that the Search view opens in the drawer of a narrow window closes the drawer', async ({
   page,
 }) => {

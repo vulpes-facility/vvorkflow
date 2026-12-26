@@ -5,6 +5,11 @@ import { GitBranch, Minus, Plus, RefreshCw, FileCode } from 'lucide-react'
 import { FileTypeIcon } from '@/shared/file-icon'
 import {
   Button,
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
   IconButton,
   Dialog,
   DialogContent,
@@ -20,6 +25,14 @@ import {
   type GitSource,
 } from '../../model/source-control'
 import { SideBarSection } from '../side-bar/side-bar-section'
+import { localKey } from '../../model/command-input'
+import {
+  clickOpen,
+  isMenuKey,
+  openRowMenu,
+  type RowOpen,
+} from '../../model/row-open'
+import { PathMenuItems } from '../path-menu-items'
 import { History } from './history'
 
 interface Props {
@@ -27,7 +40,12 @@ interface Props {
   trees: ExplorerWorktree[]
   active?: string
   dirty: (tree: string, path: string) => boolean
-  open: (tree: string, path: string, comparison?: string) => void
+  /**
+   * Opens the changes of a file in a comparison, such as `staged` or
+   * `working`, or else the file, in the way of a row of a side bar view
+   * (`RowOpen`).
+   */
+  open: (tree: string, path: string, way: RowOpen, comparison?: string) => void
 }
 export function SourceControl({ trees, active, ...props }: Props) {
   const [choice, select] = useState<string>()
@@ -68,6 +86,12 @@ const labels = {
   stage: 'Stage',
   unstage: 'Unstage',
 }
+/** Whether a change deletes its file, which then has no file to open. */
+const isDeleted = (change: { index: string; working: string }) =>
+  change.working === 'D' || (change.index === 'D' && !change.working)
+/** The comparison of the changes of the menu. */
+const changes = ({ index }: { index: boolean }) =>
+  index ? ('staged' as const) : ('working' as const)
 function Changes({
   tree,
   source,
@@ -77,6 +101,13 @@ function Changes({
   const { git, run, busy, problem } = useSourceControl(source, tree, dirty)
   const [message, write] = useState('')
   const [review, confirm] = useState<GitCommand>()
+  // The change of the open menu, and its button, which gets the focus back.
+  const [menu, setMenu] = useState<{
+    path: string
+    index: boolean
+    deleted: boolean
+    element: HTMLElement
+  }>()
   const state = git.data
   const refresh = (
     <IconButton
@@ -103,60 +134,147 @@ function Changes({
   const staged = state.changes.filter((c) => c.index)
   const working = state.changes.filter((c) => c.working)
   const list = (index: boolean, items: typeof staged) => {
-    const group = index ? 'staged' : 'working'
+    const group = changes({ index })
     return (
       <SideBarSection
         title={index ? 'Staged Changes' : 'Changes'}
         count={items.length}
       >
-        <div className="px-3">
-          {items.map((item) => {
-            const { path } = item
-            const code = index ? item.index : item.working
-            const action = index ? 'unstage' : 'stage'
-            const deleted =
-              item.working === 'D' || (item.index === 'D' && !item.working)
-            return (
-              <div
-                key={path}
-                className="flex min-h-7 items-center gap-1 rounded-sm hover:bg-hover"
-              >
-                <span
-                  title={status[code]}
-                  className="w-4 shrink-0 text-center font-mono text-xs text-muted-foreground"
+        <ContextMenu>
+          <ContextMenuTrigger
+            className="px-3"
+            // The menu is about the change under the pointer, or the change
+            // with the focus for the keys.
+            onContextMenuCapture={(event) => {
+              const row = (event.target as Element).closest<HTMLElement>(
+                '[data-change]',
+              )
+              const item = items.find(
+                ({ path }) => path === row?.dataset.change,
+              )
+              const element = row?.querySelector<HTMLElement>('[data-open]')
+              if (!item || !element) {
+                event.stopPropagation()
+                event.preventDefault()
+                return
+              }
+              setMenu({
+                path: item.path,
+                index,
+                deleted: isDeleted(item),
+                element,
+              })
+            }}
+          >
+            {items.map((item) => {
+              const { path } = item
+              const code = index ? item.index : item.working
+              const action = index ? 'unstage' : 'stage'
+              const deleted = isDeleted(item)
+              return (
+                <div
+                  key={path}
+                  data-change={path}
+                  className="flex min-h-7 items-center gap-1 rounded-sm hover:bg-hover"
                 >
-                  {code}
-                </span>
-                <FileTypeIcon
-                  name={path.slice(path.lastIndexOf('/') + 1)}
-                  className="size-icon-sm"
-                />
-                <button
-                  type="button"
-                  className="min-h-6 min-w-6 flex-1 truncate text-left focus-visible:outline-ring"
-                  title={path}
-                  aria-label={(index ? 'Staged diff ' : 'Working diff ') + path}
-                  onClick={() => open(tree, path, group)}
-                >
-                  {path}
-                </button>
-                {!deleted && (
-                  <IconButton
-                    icon={FileCode}
-                    label={'Open file ' + path}
-                    onClick={() => open(tree, path)}
+                  <span
+                    title={status[code]}
+                    className="w-4 shrink-0 text-center font-mono text-xs text-muted-foreground"
+                  >
+                    {code}
+                  </span>
+                  <FileTypeIcon
+                    name={path.slice(path.lastIndexOf('/') + 1)}
+                    className="size-icon-sm"
                   />
+                  <button
+                    type="button"
+                    data-open
+                    className="min-h-6 min-w-6 flex-1 truncate text-left focus-visible:outline-ring"
+                    title={path}
+                    aria-label={
+                      (index ? 'Staged diff ' : 'Working diff ') + path
+                    }
+                    onClick={(event) => {
+                      const way = clickOpen(event)
+                      if (way) open(tree, path, way, group)
+                    }}
+                    onDoubleClick={(event) => {
+                      if (!event.altKey) open(tree, path, 'keep', group)
+                    }}
+                    onKeyDown={(event) => {
+                      if (
+                        !isMenuKey(event) ||
+                        !localKey(event.nativeEvent, event.key === 'F10')
+                      )
+                        return
+                      const row = event.currentTarget.closest('[data-change]')
+                      if (row) openRowMenu(row)
+                      event.preventDefault()
+                    }}
+                  >
+                    {path}
+                  </button>
+                  {!deleted && (
+                    <IconButton
+                      icon={FileCode}
+                      label={'Open file ' + path}
+                      onClick={() => open(tree, path, 'keep')}
+                    />
+                  )}
+                  <IconButton
+                    label={labels[action] + ' ' + path}
+                    icon={index ? Minus : Plus}
+                    disabled={busy}
+                    onClick={() => void run(command(action, path))}
+                  />
+                </div>
+              )
+            })}
+          </ContextMenuTrigger>
+          <ContextMenuContent
+            finalFocus={() => (menu?.element.isConnected ? menu.element : null)}
+          >
+            {menu && (
+              <>
+                <ContextMenuItem
+                  onClick={() => open(tree, menu.path, 'keep', changes(menu))}
+                >
+                  Open changes
+                </ContextMenuItem>
+                <ContextMenuItem
+                  onClick={() => open(tree, menu.path, 'side', changes(menu))}
+                >
+                  Open changes to the side
+                </ContextMenuItem>
+                {!menu.deleted && (
+                  <ContextMenuItem
+                    onClick={() => open(tree, menu.path, 'keep')}
+                  >
+                    Open file
+                  </ContextMenuItem>
                 )}
-                <IconButton
-                  label={labels[action] + ' ' + path}
-                  icon={index ? Minus : Plus}
+                <ContextMenuSeparator />
+                <ContextMenuItem
                   disabled={busy}
-                  onClick={() => void run(command(action, path))}
+                  onClick={() =>
+                    void run(
+                      command(menu.index ? 'unstage' : 'stage', menu.path),
+                    )
+                  }
+                >
+                  {labels[menu.index ? 'unstage' : 'stage']}
+                </ContextMenuItem>
+                <ContextMenuSeparator />
+                <PathMenuItems
+                  worktree={tree}
+                  path={menu.path}
+                  reveal={!menu.deleted}
                 />
-              </div>
-            )
-          })}
-        </div>
+              </>
+            )}
+          </ContextMenuContent>
+        </ContextMenu>
       </SideBarSection>
     )
   }
@@ -251,7 +369,12 @@ function Changes({
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      <History tree={tree} head={state.head} source={source} open={open} />
+      <History
+        tree={tree}
+        head={state.head}
+        source={source}
+        open={(tree, path, comparison) => open(tree, path, 'keep', comparison)}
+      />
     </>
   )
 }

@@ -76,6 +76,24 @@ describe('normalizeGroupPreviews', () => {
     ])
   })
 
+  it('keeps a preview review of changes, which is read-only, as the one preview tab', () => {
+    const review = (comparison: string, preview?: true) =>
+      ({
+        kind: 'review',
+        worktree: '/code/app',
+        path: 'a.ts',
+        comparison,
+        ...(preview && { preview }),
+      }) as WorkspaceTab
+    expect(
+      normalizeGroupPreviews([
+        review('working', true),
+        file('b.ts', { preview: true }),
+        review('staged', true),
+      ]),
+    ).toEqual([review('working', true), file('b.ts'), review('staged')])
+  })
+
   it('keeps a group with no preview tab as it is', () => {
     const tabs = [file('a.ts'), file('b.ts')]
     expect(normalizeGroupPreviews(tabs)).toEqual(tabs)

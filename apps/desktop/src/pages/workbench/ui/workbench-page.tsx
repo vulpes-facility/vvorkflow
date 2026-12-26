@@ -78,6 +78,8 @@ import {
   openFile,
   openForAgent,
   openReview,
+  openFilesTogether,
+  type OpenWay,
   showPreview,
   toggleMarkdown,
   showTab,
@@ -165,6 +167,7 @@ import { languageChoices, languageOf } from '../model/languages'
 import { isTextFile } from '../model/documents'
 import { localKey, hasModal } from '../model/command-input'
 import { LiveDocuments, TabActions, tabFile } from '../model/tab-actions'
+import type { RowOpen } from '../model/row-open'
 import {
   directoryQuery,
   entryOfNodeId,
@@ -1677,18 +1680,18 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
    * for a single click, a match of the search or Quick Open (`preview`),
    * while the setting is on, and else in a normal tab.
    */
+  /** The way of an open of a row of a side bar view, after the setting. */
+  function wayOf(open: RowOpen): OpenWay {
+    if (open === 'side') return { side: true }
+    return open === 'preview' && previewTabs ? { preview: true, guard } : {}
+  }
   function openFileTab(
     api: DockviewApi,
     worktree: string,
     path: string,
-    { preview, reveal }: { preview: boolean; reveal?: Reveal },
+    { open, reveal }: { open: RowOpen; reveal?: Reveal },
   ) {
-    openFile(
-      api,
-      worktree,
-      path,
-      preview && previewTabs ? { reveal, preview: true, guard } : { reveal },
-    )
+    openFile(api, worktree, path, { reveal, ...wayOf(open) })
   }
   // The files that the programs of the terminals name, on the engine of the
   // workspace (docs/architecture/terminals.md, "Links").
@@ -1816,11 +1819,21 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                       folderOfRow(worktree, entryOfNodeId(id)?.path, kind),
                     )
                 }}
-                onOpenFile={(id, preview) => {
+                // Open to the side shows wherever Open shows: both open tabs
+                // only with the files of the engine, and both tell each open.
+                onOpenToSide={(ids) => {
+                  const files = ids.flatMap((id) => entryOfNodeId(id) ?? [])
+                  if (props.files)
+                    openTab((api) =>
+                      openFilesTogether(api, files, { side: true }),
+                    )
+                  for (const id of ids) props.onOpenFile?.(id)
+                }}
+                onOpenFile={(id, open) => {
                   const entry = entryOfNodeId(id)
                   if (props.files && entry)
                     openTab((api) =>
-                      openFileTab(api, entry.worktree, entry.path, { preview }),
+                      openFileTab(api, entry.worktree, entry.path, { open }),
                     )
                   props.onOpenFile?.(id)
                 }}
@@ -1910,10 +1923,11 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                   guard.has(panel.id),
               )
             }
-            open={(tree, path, comparison) =>
+            open={(tree, path, way, comparison) =>
               openTab((api) => {
-                if (comparison) openReview(api, tree, path, comparison)
-                else openFile(api, tree, path)
+                if (comparison)
+                  openReview(api, tree, path, comparison, wayOf(way))
+                else openFile(api, tree, path, wayOf(way))
               })
             }
           />
@@ -1941,16 +1955,17 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                 dirty={(tree, path) =>
                   guard.hasDocument(documentKey(tree, path))
                 }
-                onOpenMatch={(
-                  worktree,
-                  { path, line, column, length },
-                  preview,
-                ) => {
+                onOpen={(worktree, path, open, match) => {
                   if (props.files)
                     openTab((api) =>
                       openFileTab(api, worktree, path, {
-                        preview,
-                        reveal: { line, column, length, at: Date.now() },
+                        open,
+                        reveal: match && {
+                          line: match.line,
+                          column: match.column,
+                          length: match.length,
+                          at: Date.now(),
+                        },
                       }),
                     )
                 }}
@@ -1973,7 +1988,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         open: (worktree, path) => {
           if (worktrees.includes(worktree))
             openTab((api) =>
-              openFileTab(api, worktree, path, { preview: true }),
+              openFileTab(api, worktree, path, { open: 'preview' }),
             )
         },
       },
@@ -2505,7 +2520,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                             .find((group) => group.element.contains(at))
                             ?.api.setActive()
                           for (const { worktree, path } of files)
-                            openFileTab(api, worktree, path, { preview: false })
+                            openFileTab(api, worktree, path, { open: 'keep' })
                         })
                       }
                       onOpenFolder={onOpenPath}

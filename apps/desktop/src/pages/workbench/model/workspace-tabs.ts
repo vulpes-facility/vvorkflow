@@ -46,6 +46,8 @@ const tab = z.union([
       .regex(
         /^(working|staged|(?:[0-9a-f]{40}|[0-9a-f]{64})(?:\.\.(?:[0-9a-f]{40}|[0-9a-f]{64}))?)$/,
       ),
+    /** The preview tab of its group: a review is read-only. */
+    preview: z.boolean().optional(),
     pinned,
   }),
   z.object({ kind: z.literal('terminal'), sessionId: z.string(), pinned }),
@@ -284,7 +286,14 @@ export function tabOf(params: TabParams | undefined): WorkspaceTab | undefined {
       ...pin,
     }
   if (kind === 'review' && worktree && path && params?.comparison)
-    return { kind, worktree, path, comparison: params.comparison, ...pin }
+    return {
+      kind,
+      worktree,
+      path,
+      comparison: params.comparison,
+      ...(params.preview && !params.pinned && { preview: true }),
+      ...pin,
+    }
   if (kind === 'terminal' && sessionId !== undefined)
     return { kind, sessionId, ...pin }
   if (

@@ -33,6 +33,7 @@ import {
 } from '../../model/explorer'
 import { ChangesContext } from '../../model/changes'
 import { nameOf } from '../../model/explorer-transfer'
+import type { RowOpen } from '../../model/row-open'
 import { NameDialog } from '../name-dialog/name-dialog'
 import { ExplorerTree, type RowActions } from './explorer-tree'
 import { TrashDialog } from './trash-dialog'
@@ -54,8 +55,10 @@ interface ExplorerViewProps {
    * repository and its current worktree open when they appear.
    */
   defaultExpanded?: string[]
-  /** Opens a file, in preview or as a normal tab (`ExplorerTree`). */
-  onOpenFile?: (id: string, preview: boolean) => void
+  /** Opens a file in the way of the open of its row (`ExplorerTree`). */
+  onOpenFile?: (id: string, open: RowOpen) => void
+  /** Opens several files to the side (`ExplorerTree`). */
+  onOpenToSide?: (ids: string[]) => void
   /** Tells the id and the kind of each row that the user selects. */
   onSelect?: (id: string, kind: TreeNode['kind']) => void
   /** Opens a folder in the external terminal, from the menu of its row. */
@@ -116,6 +119,7 @@ export function ExplorerView({
   onFindInFolder,
   defaultExpanded,
   onOpenFile,
+  onOpenToSide,
   onSelect,
   onOpenInTerminal,
   onRemoveRepository,
@@ -322,7 +326,7 @@ export function ExplorerView({
     if (asked.kind !== 'rename') open(worktree, folder)
     await readAgain()
     target.current = entryNodeId(worktree, path)
-    if (asked.kind === 'new-file') onOpenFile?.(target.current, false)
+    if (asked.kind === 'new-file') onOpenFile?.(target.current, 'keep')
   }
 
   const pending = repositories.flatMap(({ pending, project }) =>
@@ -419,6 +423,7 @@ export function ExplorerView({
           expanded={expanded}
           onExpandedChange={setExpanded}
           onOpenFile={onOpenFile}
+          onOpenToSide={onOpenToSide}
           onSelect={onSelect}
           actions={actions}
           reveal={reveal && placeNodeId(reveal.worktree, reveal.path)}

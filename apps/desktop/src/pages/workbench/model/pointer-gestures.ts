@@ -53,4 +53,13 @@ export const pointerGestures = {
     name: 'Open the menu for the Explorer selection',
     shortcut: 'Right-click',
   },
+  openToSide: {
+    name: 'Open a file to the side from a side bar view',
+    shortcut: 'alt+Click',
+  },
+  addCursor: { name: 'Add a cursor in the editor', shortcut: 'alt+Click' },
+  columnSelection: {
+    name: 'Select a column of text in the editor',
+    shortcut: 'shift+alt+Drag',
+  },
 }

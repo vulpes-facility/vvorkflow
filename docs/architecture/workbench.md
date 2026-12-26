@@ -215,6 +215,12 @@ From another place, the key goes on to its target: the menu bar, a program in a 
 On macOS, the menu of the system has the key of a command of the editor only while a code editor has the focus, because the menu takes its keys before the webview.\
 `apps/desktop/e2e/editor-commands.spec.ts` checks Replace, Toggle word wrap and Go forward, and the keys of Alt alone in the editor, the Explorer, the menu bar and a terminal.
 
+The mouse in a code editor follows VS Code with its default modifier of the cursors, Alt.\
+Alt+click, or Option+click on macOS, adds a cursor, and a drag with it adds a selection.\
+Shift+Alt with a drag selects a column, one selection on each line, in the place of the selection.\
+Ctrl+click and Command+click put one cursor, as a click does.\
+`editorExtensions` in `apps/desktop/src/pages/workbench/ui/editor/editor-kit.ts` sets these modifiers, Keyboard shortcuts lists them with the other pointer gestures, and `apps/desktop/e2e/editor-text.spec.ts` checks them.
+
 The key of [Clear terminal](terminals.md#clear-terminal) runs only with focus in a terminal.
 The default is Cmd+K on macOS and Ctrl+Shift+K on Windows.
 Linux has no default key.
@@ -368,8 +374,9 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
    Dockview ends a press on a tab, and the drag that it can start, only at a release of the same pointer.\
    So a press whose release the page does not get MUST end at a move with no button down, at a blur of the window or at Escape (`endLostPresses`), and Escape also ends a drag of a tab.
 7. The order after a move or a drag goes to the state of the workspace, as each other change of the tabs ([Workspaces](workspaces.md#workspaces)).
-8. A single click on a file in the Explorer or on a match in Search opens a preview tab in the active group.\
-   The keyboard does the same with Enter in Search and Quick Open, and with Cmd+Down on macOS or Enter on Windows and Linux in the Explorer.\
+8. A single click on a file in the Explorer, on a match in Search, or on a changed path in Source Control opens a preview tab in the active group.\
+   A changed path opens its comparison, which is read-only ([Source Control](tools.md#source-control)).\
+   The keyboard does the same with Enter in Search, Source Control and Quick Open, and with Cmd+Down on macOS or Enter on Windows and Linux in the Explorer.\
    A preview tab has an italic title, its name ends with `, preview` for assistive technology, and its tooltip says **Preview**.\
    A group has at most one preview tab.
 9. The next file that opens in preview takes the place of the preview tab of its group, at the same place in the tab strip.\
@@ -378,11 +385,11 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
    A switch to another tab keeps the preview tab.
 10. A preview tab becomes a normal tab, which the next preview does not replace, when:
     - the user edits its file in the IDE: the first unsaved edit makes it a normal tab, and a change of the file on the disk does not,
-    - the user double-clicks the tab, the row of the file in the Explorer, or a match of the Search,
+    - the user double-clicks the tab, the row of the file in the Explorer, a match of the Search, or a changed path in Source Control,
     - the user drags the tab or moves it, with the keys or with the menu of the tab,
     - the user selects **Keep open** in the menu of the tab, or **Keep tab open** (`mod+K Enter`) in the command palette,
     - an open that is not a preview, such as a file link of a terminal, opens the same file.
-11. The state of the workspace keeps the preview tab of each group for a file with no draft, including the Markdown view of that file ([Workspaces](workspaces.md#workspaces)).\
+11. The state of the workspace keeps the preview tab of each group for a file with no draft, including the Markdown view of that file, and for a comparison ([Workspaces](workspaces.md#workspaces)).\
     A state with more than one preview tab in a group keeps the first one as a preview tab, and the other ones as normal tabs.
 12. With the setting **Preview tabs** off ([Settings](#settings)), each open gives a normal tab, and each preview tab becomes a normal tab.
 13. **Pin tab** in the menu of a tab and **Toggle pin tab** in the command palette pin a tab, and **Unpin tab** and the pin on the tab unpin it.\
@@ -436,10 +443,17 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
     The workspace keeps the current view of the tab and restores it with the workspace.\
     When the editor has unsaved changes, the command opens a separate live preview. The next toggle there returns to the source tab and closes the separate preview.\
     **Open Markdown preview to the side** keeps the editor visible in its group and shows the preview in another group.
+21. A click with Alt, or Option on macOS, on a file in the Explorer, on a match in Search or on a changed path in Source Control opens a normal tab to the side, as in VS Code, and so does **Open to the side** in the menu of the row.\
+    For several selected files in the Explorer, the first file opens to the side and the other files open in its group, which stays active; a file that is open in another group gets a new pane there ([Tabs](#tabs), rule 18).\
+    The side is the next group on the right of the active group, which shares a part of its height, or else a new group on its right.\
+    A file that is open in that group shows in its tab, and becomes a normal tab.\
+    A maximized group goes back to its size first.\
+    The second click of a double-click with Alt opens nothing more, because each open to the side from the last group on the right adds a group.
 
 `adjacentTab`, `movedIndex`, `placedIndex` and `closingTabs` in `apps/desktop/src/pages/workbench/model/tab-order.ts` have the order, the pins and the batch closes, and `ClosedTabHistory` in `apps/desktop/src/pages/workbench/model/closed-tabs.ts` keeps the closed tabs.\
 `EditorDocumentHub` in `apps/desktop/src/pages/workbench/model/editor-documents.ts` gives the edits of a pane to the other panes of its file, `shareDocument` in `apps/desktop/src/pages/workbench/ui/editor/shared-document.ts` joins an editor to it, and `splitTab`, `focusGroupAt` and `stepGroup` in `apps/desktop/src/pages/workbench/ui/editor-area/tabs.ts` apply the split and the group focus to dockview.\
-`replaceTarget` and `normalizeGroupPreviews` in `apps/desktop/src/pages/workbench/model/preview-tab.ts` have the rules of the preview tabs, and `openFile` and `keepTab` in `apps/desktop/src/pages/workbench/ui/editor-area/tabs.ts` apply them to dockview.\
+`replaceTarget` and `normalizeGroupPreviews` in `apps/desktop/src/pages/workbench/model/preview-tab.ts` have the rules of the preview tabs, and `openFile`, `openReview` and `keepTab` in `apps/desktop/src/pages/workbench/ui/editor-area/tabs.ts` apply them to dockview.\
+`clickOpen` in `apps/desktop/src/pages/workbench/model/row-open.ts` has the opens of a row, and `rightNeighbor` in `apps/desktop/src/pages/workbench/model/side-group.ts` the group of an open to the side.\
 `apps/desktop/e2e/preview-tabs.spec.ts` checks the preview tabs, and `apps/desktop/e2e/tab-pins.spec.ts` the pins, the batch closes, Reopen closed tab and the paths of a tab.\
 `apps/desktop/e2e/editor-groups.spec.ts` checks the split, the text of the panes, their close and the group keys.\
 `apps/desktop/e2e/tab-switch.spec.ts` and `apps/desktop/e2e/tab-move.spec.ts` check the keys from a terminal tab and from an editor tab, the drags, and the state of the workspace.\
@@ -587,6 +601,7 @@ Known limit: CI does not check a real drag of the system on macOS and Linux.
    The edit items are the items of the system, which act on the element of the focus in the webview.
 5. On Windows and Linux, the menu bar follows the menubar pattern of the WAI-ARIA Authoring Practices: `F10`, or `Alt` pressed and released alone, gives it the focus, the arrow keys move in it, and Escape gives the focus back.\
    `Alt` with another key is not `Alt` alone, also when a command takes the other key, such as `Alt+Z` in the editor.\
+   A press of the pointer with `Alt` held is not `Alt` alone either, such as Alt+click, which opens a file to the side or adds a cursor in the editor.\
    In an open menu, `F10` and `Alt` close the menu and give the focus back to the element where the menu opened, as in the menus of Windows and GTK.\
    They do not give the focus to the menu bar.\
    In **Open Recent**, Escape closes the submenu first, then File, then the menu bar.\
