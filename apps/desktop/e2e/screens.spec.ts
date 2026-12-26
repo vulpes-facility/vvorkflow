@@ -95,6 +95,8 @@ const screens = [
   'screens-workbench--agent-actions-light',
   'screens-workbench--agent-actions-reflow-320',
   'screens-workbench--terminal-light',
+  'screens-workbench--terminal-earlier-engine',
+  'screens-workbench--terminal-earlier-engine-light',
   'screens-workbench--terminal-paste-warning',
   'screens-workbench--long-tab-names',
   'screens-workbench--long-tab-names-light',

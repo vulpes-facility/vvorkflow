@@ -366,6 +366,17 @@ export const terminals: TerminalSession[] = [
   transcript('shell-terminal-tabs', 'zsh feat/terminal-tabs', shellLines),
 ]
 
+/**
+ * A terminal that the engine of an earlier release still runs after an
+ * update of the app.
+ */
+export const earlierTerminal: TerminalSession = {
+  ...transcript('earlier-release', 'zsh feat/explorer', [
+    `${prompt('~/code/vvorkflow.explorer', 'feat/explorer')}pnpm dev`,
+  ]),
+  engineVersion: '0.19.0',
+}
+
 /** A terminal that an agent launched, which opens behind the active tab. */
 export const launchedTerminal: TerminalSession = {
   ...transcript(

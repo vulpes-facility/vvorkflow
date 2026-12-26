@@ -45,6 +45,7 @@ import { sampleBrowser } from '../../fixtures/browser'
 import { sampleUpdates } from '../../fixtures/updates'
 import {
   defaultTerminalProfile,
+  earlierTerminal,
   externalTerminals,
   findTerminal,
   linkTerminal,
@@ -1211,6 +1212,31 @@ export const Terminal: Story = {
       window.openedLinks = [...(window.openedLinks ?? []), url]
     },
   },
+}
+
+/**
+ * The active tab is a terminal that the engine of an earlier release still
+ * runs after an update of the app: the engine in the status bar shows the
+ * release of that engine.
+ */
+export const TerminalEarlierEngine: Story = {
+  args: {
+    repositories,
+    expandedPaths,
+    terminals: [...terminals, earlierTerminal],
+    engineVersion: '0.20.0',
+  },
+  render: function Render(args) {
+    const [engines] = useState(() => sampleEngines())
+    const [settings] = useState(() => sampleSettings())
+    return <SampleWorkbench {...args} engines={engines} settings={settings} />
+  },
+}
+
+/** The same terminal in the light theme. */
+export const TerminalEarlierEngineLight: Story = {
+  ...TerminalEarlierEngine,
+  globals: { colorScheme: 'light' },
 }
 
 /**

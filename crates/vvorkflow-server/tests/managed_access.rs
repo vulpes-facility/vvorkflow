@@ -742,6 +742,22 @@ async fn a_new_primary_takes_the_port_and_reaches_each_older_terminal_directly()
                 newest.session.as_str()
             ]
         );
+        // The primary names the release of each earlier engine, and none
+        // for its own session.
+        let releases: Vec<_> = live
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.get("engineVersion").and_then(|release| release.as_str()))
+            .collect();
+        assert_eq!(
+            releases,
+            [
+                old_ep.name().strip_prefix("engine-"),
+                Some("1.9.0-d12"),
+                None
+            ]
+        );
         latest.request(Request::KillSession(middle)).await.unwrap();
         retired(&mut previous).await;
         latest

@@ -1,3 +1,4 @@
+import { serverCommands, updateTitle } from './server-update'
 import type {
   DeviceAccess,
   EngineList,
@@ -35,6 +36,33 @@ export interface EngineSource {
 /** The name of the engine that the app uses. */
 export function currentEngineName(list: EngineList | undefined): string {
   return engineName(list, list?.current ?? null)
+}
+
+/**
+ * The label and the description of the engine item of the status bar
+ * (`docs/architecture/workbench.md`, "Settings", rule 5): the engine of the
+ * window with its release, or, while the active tab is a terminal of an
+ * earlier engine, the release of that engine also in the label.
+ */
+export function engineStatus(
+  name: string,
+  windowVersion: string | undefined,
+  terminalVersion: string | undefined,
+  serverUpdate = false,
+): { label: string; description: string } {
+  const version = terminalVersion ?? windowVersion
+  const description = version ? `Engine v${version}` : 'the engine of the app'
+  return {
+    label: terminalVersion ? `${name} · v${terminalVersion}` : name,
+    description: serverUpdate
+      ? [
+          description,
+          updateTitle,
+          'Linux user service',
+          ...serverCommands,
+        ].join('\n')
+      : description,
+  }
 }
 
 /** The name of an engine of the connection manager, or of the local engine. */

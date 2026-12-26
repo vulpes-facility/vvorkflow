@@ -119,11 +119,7 @@ import { SideBar } from './side-bar/side-bar'
 import { NameDialog } from './name-dialog/name-dialog'
 import { AboutDialog } from './about/about-dialog'
 import { KeyboardShortcuts } from './keyboard-shortcuts/keyboard-shortcuts'
-import {
-  serverUpdateAvailable,
-  serverCommands,
-  updateTitle,
-} from '../model/server-update'
+import { serverUpdateAvailable } from '../model/server-update'
 import { aboutQuery } from '../model/about'
 import {
   DEFAULT_SETTINGS,
@@ -143,7 +139,7 @@ import { recentMenu } from '../model/recent-menu'
 import { menusFor, type CommandEntry } from '../model/menus'
 import { mainEditor, selectedText } from './editor/main-editor'
 import { showLineHistory } from './editor/line-blame'
-import { currentEngineName, engineName } from '../model/engines'
+import { currentEngineName, engineName, engineStatus } from '../model/engines'
 import {
   choiceId,
   workspaceChoices,
@@ -450,28 +446,13 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   const openExternalTerminal = local ? props.onOpenExternalTerminal : undefined
   const remote = engineList.data?.current
   const app = useQuery({
-    ...aboutQuery(about!),
+    ...aboutQuery(about),
     enabled: !!remote && !!about && !!props.engineRelease,
   })
   const serverUpdate =
     !props.reconnecting &&
     !engineList.isError &&
     serverUpdateAvailable(remote, props.engineRelease, app.data?.version)
-  const engineItem: StatusItem[] = engines
-    ? [
-        {
-          id: 'engine',
-          label: currentEngineName(engineList.data),
-          icon: serverUpdate ? CircleArrowUp : remote ? Server : Laptop,
-          description: serverUpdate
-            ? [updateTitle, 'Linux user service', ...serverCommands].join('\n')
-            : props.engineVersion
-              ? 'Engine v' + props.engineVersion
-              : 'the engine of the app',
-          onClick: props.settings ? () => runCommand('engines') : undefined,
-        },
-      ]
-    : []
   // A switch to another workspace writes the backup of this one first, or
   // asks about the edits of a window with no workspace, as the Welcome tab
   // does before it opens a workspace. The focus of another window changes
@@ -720,6 +701,28 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     return () => subscription.dispose()
   }, [activePanel])
   const activeId = activePanel?.id
+  // The session of the active tab, when it is a terminal.
+  const activeTerminal = props.terminals?.find(
+    (session) => terminalPanelId(session.id) === activeId,
+  )
+  // The engine item names the release of the engine that runs the terminal
+  // of the active tab, when an earlier engine runs it
+  // (docs/architecture/workbench.md, "Settings", rule 5).
+  const engineItem: StatusItem[] = engines
+    ? [
+        {
+          id: 'engine',
+          ...engineStatus(
+            currentEngineName(engineList.data),
+            props.engineVersion,
+            activeTerminal?.engineVersion,
+            serverUpdate,
+          ),
+          icon: serverUpdate ? CircleArrowUp : remote ? Server : Laptop,
+          onClick: props.settings ? () => runCommand('engines') : undefined,
+        },
+      ]
+    : []
   const activeUnsaved = useSyncExternalStore(guard.subscribe, () =>
     activeId === undefined ? false : guard.has(activeId),
   )
@@ -1182,12 +1185,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
           ? () => findInTerminal(activePanel)
           : undefined,
     ),
-    ...command(
-      'terminal-clear',
-      props.terminals?.find(
-        (session) => terminalPanelId(session.id) === activeId,
-      )?.clear,
-    ),
+    ...command('terminal-clear', activeTerminal?.clear),
     ...command('replace', code ? inEditor(openReplacePanel) : undefined),
     ...command(
       'toggle-word-wrap',

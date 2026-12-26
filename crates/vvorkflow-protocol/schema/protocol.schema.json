@@ -1034,6 +1034,13 @@
                   "maximum": 65535,
                   "minimum": 0
                 },
+                "engineVersion": {
+                  "description": "The release of the earlier engine on the same computer that runs the\nsession, from the names of its files, which only the primary engine\nsets in `session.list`. None for a session of the engine of the\nconnection (`docs/architecture/engine.md`, \"Engine versions\").",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "folder": {
                   "description": "The absolute path of the folder where the shell started.",
                   "type": "string"
@@ -5732,6 +5739,13 @@
           "format": "uint16",
           "maximum": 65535,
           "minimum": 0
+        },
+        "engineVersion": {
+          "description": "The release of the earlier engine on the same computer that runs the\nsession, from the names of its files, which only the primary engine\nsets in `session.list`. None for a session of the engine of the\nconnection (`docs/architecture/engine.md`, \"Engine versions\").",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "folder": {
           "description": "The absolute path of the folder where the shell started.",

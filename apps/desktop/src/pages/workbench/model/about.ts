@@ -1,11 +1,12 @@
+import { skipToken } from '@tanstack/react-query'
 import type { AppAbout } from '@/shared/api'
 
 export type { AppAbout }
 
 /** The query of the facts of the app, which the page reads before it opens the dialog. */
-export const aboutQuery = (read: () => Promise<AppAbout>) => ({
+export const aboutQuery = (read?: () => Promise<AppAbout>) => ({
   queryKey: ['about-app'],
-  queryFn: read,
+  queryFn: read ?? skipToken,
   staleTime: Infinity,
   retry: false,
 })
