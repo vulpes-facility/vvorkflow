@@ -8,6 +8,7 @@ import {
   resizeSession,
   writeSession,
   type SessionInfo,
+  type SessionShell,
   type StreamMessage,
   type TerminalPixels,
 } from './engine'
@@ -57,6 +58,12 @@ export interface TerminalSession {
    * (`docs/architecture/workbench.md`, "IDE actions of agents").
    */
   fromAgent?: boolean
+  /**
+   * The command language of the program of the session, which the engine
+   * tells and which never changes, or none from an earlier engine
+   * (`docs/architecture/terminals.md`, "Dropped paths").
+   */
+  shell?: SessionShell
   /**
    * Sends the screen and the output of the session to `sink`, until the
    * returned function stops it.
@@ -175,6 +182,7 @@ export class SessionHub implements RecoveryPart {
         title: info.title,
         folder: info.folder,
         fromAgent: Boolean(info.launched),
+        shell: info.shell ?? undefined,
         subscribe: (sink) => {
           if (!entry.sinks.has(sink)) entry.sinks.set(sink, new Set())
           if (entry.inputError) sink.inputError?.(entry.inputError)

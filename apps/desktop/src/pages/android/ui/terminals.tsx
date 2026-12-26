@@ -11,7 +11,6 @@ import {
   Trash2,
 } from 'lucide-react'
 import { useRef, useState } from 'react'
-import { defaultTerminalFontSize } from '@/shared/text-size'
 import {
   createSession,
   killSession,
@@ -30,7 +29,7 @@ import {
   type TerminalSurfaceProps,
 } from '@/shared/ui'
 import type { Checkout } from '../api/workspace'
-import { useTextZoom } from '../model/text-zoom'
+import { useTerminalTextZoom } from '../model/text-zoom'
 import {
   BarButton,
   Failure,
@@ -228,8 +227,7 @@ export function Shell({
   const [error, setError] = useState<unknown>()
   // One font size for each terminal of this device; Text size puts its
   // controls in the place of the keys, in a bar of the same height.
-  const [base] = useState(defaultTerminalFontSize)
-  const { fontSize, zoom } = useTextZoom('vvorkflow.terminal.zoom', base)
+  const { fontSize, zoom } = useTerminalTextZoom()
   const [sizing, setSizing] = useState(false)
   const pinchArea = useRef<HTMLDivElement>(null)
   const sizer = useRef<HTMLButtonElement>(null)

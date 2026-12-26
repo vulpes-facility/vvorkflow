@@ -53,6 +53,9 @@ The notice follows the rule of the notices ([Design](../conventions/design.md), 
    This MUST NOT dismiss a notice or run its actions.\
    Dismissing a notice leaves its entry in the list.\
    Closing the window discards the list.
+4. Work that runs, such as a [switch of the workspace](workspaces.md#workspace-switches), shows in the place of the notice with an indeterminate progress mark.\
+   It is the result of the last action, so a notice that can lose edits comes first.\
+   As the wait of a chord, it has no entry in the list.
 
 ## Tray
 
@@ -212,6 +215,12 @@ From another place, the key goes on to its target: the menu bar, a program in a 
 On macOS, the menu of the system has the key of a command of the editor only while a code editor has the focus, because the menu takes its keys before the webview.\
 `apps/desktop/e2e/editor-commands.spec.ts` checks Replace, Toggle word wrap and Go forward, and the keys of Alt alone in the editor, the Explorer, the menu bar and a terminal.
 
+The mouse in a code editor follows VS Code with its default modifier of the cursors, Alt.\
+Alt+click, or Option+click on macOS, adds a cursor, and a drag with it adds a selection.\
+Shift+Alt with a drag selects a column, one selection on each line, in the place of the selection.\
+Ctrl+click and Command+click put one cursor, as a click does.\
+`editorExtensions` in `apps/desktop/src/pages/workbench/ui/editor/editor-kit.ts` sets these modifiers, Keyboard shortcuts lists them with the other pointer gestures, and `apps/desktop/e2e/editor-text.spec.ts` checks them.
+
 The key of [Clear terminal](terminals.md#clear-terminal) runs only with focus in a terminal.
 The default is Cmd+K on macOS and Ctrl+Shift+K on Windows.
 Linux has no default key.
@@ -360,9 +369,14 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
    The tab drags use the pointer events of dockview (`dndStrategy: 'pointer'`), not HTML5 drag and drop.\
    A press on a tab gives the focus to its content in the event of the press, and a webview starts no HTML5 drag after a focus that moves in that event, in Chromium and in WebKit.\
    A drag of pointer events needs no drop handler of the system, so the drop handler of Tauri stays for the files that the user drags from the system into the window ([Drops from the system](#drops-from-the-system)).
+   The empty part of a group header, after the last tab, starts no drag of its group, as in VS Code: a group moves by its tabs, and each press there ends with its click, so a double-click there opens an untitled tab ([Untitled files](#untitled-files)).\
+   A press there gives the keyboard focus to the content of the active tab of the group, as a press on a tab does, and not to the element of the group, so a composition of the IME in a terminal that has the focus stays there.\
+   Dockview ends a press on a tab, and the drag that it can start, only at a release of the same pointer.\
+   So a press whose release the page does not get MUST end at a move with no button down, at a blur of the window or at Escape (`endLostPresses`), and Escape also ends a drag of a tab.
 7. The order after a move or a drag goes to the state of the workspace, as each other change of the tabs ([Workspaces](workspaces.md#workspaces)).
-8. A single click on a file in the Explorer or on a match in Search opens a preview tab in the active group.\
-   The keyboard does the same with Enter in Search and Quick Open, and with Cmd+Down on macOS or Enter on Windows and Linux in the Explorer.\
+8. A single click on a file in the Explorer, on a match in Search, or on a changed path in Source Control opens a preview tab in the active group.\
+   A changed path opens its comparison, which is read-only ([Source Control](tools.md#source-control)).\
+   The keyboard does the same with Enter in Search, Source Control and Quick Open, and with Cmd+Down on macOS or Enter on Windows and Linux in the Explorer.\
    A preview tab has an italic title, its name ends with `, preview` for assistive technology, and its tooltip says **Preview**.\
    A group has at most one preview tab.
 9. The next file that opens in preview takes the place of the preview tab of its group, at the same place in the tab strip.\
@@ -371,11 +385,11 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
    A switch to another tab keeps the preview tab.
 10. A preview tab becomes a normal tab, which the next preview does not replace, when:
     - the user edits its file in the IDE: the first unsaved edit makes it a normal tab, and a change of the file on the disk does not,
-    - the user double-clicks the tab, the row of the file in the Explorer, or a match of the Search,
+    - the user double-clicks the tab, the row of the file in the Explorer, a match of the Search, or a changed path in Source Control,
     - the user drags the tab or moves it, with the keys or with the menu of the tab,
     - the user selects **Keep open** in the menu of the tab, or **Keep tab open** (`mod+K Enter`) in the command palette,
     - an open that is not a preview, such as a file link of a terminal, opens the same file.
-11. The state of the workspace keeps the preview tab of each group for a file with no draft, including the Markdown view of that file ([Workspaces](workspaces.md#workspaces)).\
+11. The state of the workspace keeps the preview tab of each group for a file with no draft, including the Markdown view of that file, and for a comparison ([Workspaces](workspaces.md#workspaces)).\
     A state with more than one preview tab in a group keeps the first one as a preview tab, and the other ones as normal tabs.
 12. With the setting **Preview tabs** off ([Settings](#settings)), each open gives a normal tab, and each preview tab becomes a normal tab.
 13. **Pin tab** in the menu of a tab and **Toggle pin tab** in the command palette pin a tab, and **Unpin tab** and the pin on the tab unpin it.\
@@ -419,6 +433,11 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
 19. **Focus editor group 1** to **Focus editor group 9** (`Ctrl+1` to `Ctrl+9`, and also `Ctrl+Shift+1` to `Ctrl+Shift+9`, on Windows and Linux; `Cmd+1` to `Cmd+9` on macOS) show the active tab of a group, in the order of the groups from the top, and from the left in a row.\
     The content of the tab gets the keyboard focus in the event of the key, as after Next tab, and a group that is not there changes nothing.\
     **Focus next editor group** and **Focus previous editor group**, in the View menu, go to the first group after the last one, and to the last group before the first one.\
+    A double-click on a regular tab or **Toggle maximized editor group** maximizes or restores the group.\
+    A switch to another group also restores the split.\
+    If the window changed size while a group was maximized, the groups MUST keep their proportions in each split, within their minimum sizes.\
+    A double-click on the divider between two groups gives the two parts at its sides equal sizes, and the other parts of that split keep their sizes; a part that is a split of more groups changes size as one part.\
+    **Reset editor group sizes**, in the command palette, restores a maximized group, and then gives equal sizes to the parts of each split.\
     A terminal on Windows and Linux gives Ctrl+1 to Ctrl+9 to its program and Ctrl+Shift with a digit to the workbench ([Terminal](../conventions/design.md#terminal)), so the second keys focus a group from a terminal; a page of a browser tab keeps its keys.
 20. **Toggle Markdown preview** (`Ctrl+Shift+V`) MUST switch a saved Markdown file between its editor and its rendered view in the same panel.\
     The tab keeps its group, position, pin and preview tab state. The new view gets the keyboard focus.\
@@ -426,19 +445,27 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
     The workspace keeps the current view of the tab and restores it with the workspace.\
     When the editor has unsaved changes, the command opens a separate live preview. The next toggle there returns to the source tab and closes the separate preview.\
     **Open Markdown preview to the side** keeps the editor visible in its group and shows the preview in another group.
+21. A click with Alt, or Option on macOS, on a file in the Explorer, on a match in Search or on a changed path in Source Control opens a normal tab to the side, as in VS Code, and so does **Open to the side** in the menu of the row.\
+    For several selected files in the Explorer, the first file opens to the side and the other files open in its group, which stays active; a file that is open in another group gets a new pane there ([Tabs](#tabs), rule 18).\
+    The side is the next group on the right of the active group, which shares a part of its height, or else a new group on its right.\
+    A file that is open in that group shows in its tab, and becomes a normal tab.\
+    A maximized group goes back to its size first.\
+    The second click of a double-click with Alt opens nothing more, because each open to the side from the last group on the right adds a group.
 
 `adjacentTab`, `movedIndex`, `placedIndex` and `closingTabs` in `apps/desktop/src/pages/workbench/model/tab-order.ts` have the order, the pins and the batch closes, and `ClosedTabHistory` in `apps/desktop/src/pages/workbench/model/closed-tabs.ts` keeps the closed tabs.\
 `EditorDocumentHub` in `apps/desktop/src/pages/workbench/model/editor-documents.ts` gives the edits of a pane to the other panes of its file, `shareDocument` in `apps/desktop/src/pages/workbench/ui/editor/shared-document.ts` joins an editor to it, and `splitTab`, `focusGroupAt` and `stepGroup` in `apps/desktop/src/pages/workbench/ui/editor-area/tabs.ts` apply the split and the group focus to dockview.\
-`replaceTarget` and `normalizeGroupPreviews` in `apps/desktop/src/pages/workbench/model/preview-tab.ts` have the rules of the preview tabs, and `openFile` and `keepTab` in `apps/desktop/src/pages/workbench/ui/editor-area/tabs.ts` apply them to dockview.\
+`replaceTarget` and `normalizeGroupPreviews` in `apps/desktop/src/pages/workbench/model/preview-tab.ts` have the rules of the preview tabs, and `openFile`, `openReview` and `keepTab` in `apps/desktop/src/pages/workbench/ui/editor-area/tabs.ts` apply them to dockview.\
+`clickOpen` in `apps/desktop/src/pages/workbench/model/row-open.ts` has the opens of a row, and `rightNeighbor` in `apps/desktop/src/pages/workbench/model/side-group.ts` the group of an open to the side.\
+`toggleGroupSize` and `resetGroupSizes` in `apps/desktop/src/pages/workbench/ui/editor-area/editor-group-sizes.ts` maximize, restore and reset the sizes of the groups.\
 `apps/desktop/e2e/preview-tabs.spec.ts` checks the preview tabs, and `apps/desktop/e2e/tab-pins.spec.ts` the pins, the batch closes, Reopen closed tab and the paths of a tab.\
-`apps/desktop/e2e/editor-groups.spec.ts` checks the split, the text of the panes, their close and the group keys.\
+`apps/desktop/e2e/editor-groups.spec.ts` checks the split, the text of the panes, their close, the group keys, the maximize and the double-click on a divider.\
 `apps/desktop/e2e/tab-switch.spec.ts` and `apps/desktop/e2e/tab-move.spec.ts` check the keys from a terminal tab and from an editor tab, the drags, and the state of the workspace.\
 `apps/desktop/e2e-app/system-input.test.ts` checks a real drag of the mouse and real keys of the keyboard in the app on Windows, only on a runner of CI.
 
 ### Untitled files
 
 1. **New text file**, in the File menu and the command palette, opens an untitled tab in the active group.\
-   A double-click on the empty part of the tab strip of a group, after its last tab, opens one in that group.\
+   A double-click on the empty part of the header of a group opens one in that group, as in VS Code: each point of the header that is not a tab, an action of a tab or of the header, or the scroll bar of the tabs.\
    A double-click on a tab opens none: it keeps a preview tab open ([Tabs](#tabs), rule 10).\
    **New text file** has the key of VS Code, `mod+N`, and **New project** has no default key; the user can give each of them another key in Hotkeys, and Keyboard shortcuts lists the double-click with the other pointer gestures.\
    In a terminal on Windows and Linux, `Ctrl+N` goes to the program, which reads it as the next line of its history, as in VS Code ([Terminal](../conventions/design.md#terminal)); on macOS, `Cmd+N` goes to the workbench, as each other Command key.
@@ -508,7 +535,7 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
 
    | Zone                              | Action                                                                                                                                                                                                                                                                        |
    | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-   | Terminal                          | Pastes the paths in the order of the other pastes, in double quotes on Windows and in single quotes on macOS and Linux, only when a path has a character that the shell reads.                                                                                                |
+   | Terminal                          | Pastes the paths in the quotes of the shell of the session, in the order of the other pastes ([Dropped paths](terminals.md#dropped-paths)).                                                                                                                                   |
    | Row of a worktree, folder or file | Asks one question, and then copies the files and folders into the folder of the row, or into the folder of the file.                                                                                                                                                          |
    | The rest of the Explorer          | Adds each dropped folder to the workspace, or opens the first one when the window shows no workspace. A file does nothing.                                                                                                                                                    |
    | Editor area                       | Opens each file of an open worktree in the group under the pointer. A file in no open worktree shows a notice with **Add folder**, which adds its folder to the workspace. A folder opens in the window, as **Open folder…** does, and the workspace backup keeps the drafts. |
@@ -523,10 +550,45 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
    A drop copies at most 100,000 entries, at most 64 folders deep.\
    Each folder and file of the copy comes through a handle of the target folder (`cap_std::fs::Dir`), so no path of it is read again between the check and the copy, and nothing replaces an entry.
 
-`planDrop` and `formatDroppedPaths` in `apps/desktop/src/pages/workbench/model/os-drop.ts` have the rules, with no access to the system, and `FileDrop` in `apps/desktop/src/pages/workbench/ui/file-drop/file-drop.tsx` applies them.\
+`planDrop` in `apps/desktop/src/pages/workbench/model/os-drop.ts` and `pastePaths` in `apps/desktop/src/pages/workbench/model/paste-paths.ts` have the rules, with no access to the system, and `FileDrop` in `apps/desktop/src/pages/workbench/ui/file-drop/file-drop.tsx` applies them.\
 `apps/desktop/e2e/os-drop.spec.ts` checks the zones with the drags of the stories, and the tests of `apps/desktop/src-tauri/src/dropped.rs` check the copy.\
 `apps/desktop/e2e-app/system-input.test.ts` drags a file from another program onto a row of the Explorer in the app on Windows, only on a runner of CI (`file-drag.ps1`), so a real drop checks the position in CSS pixels.\
 Known limit: CI does not check a real drag of the system on macOS and Linux.
+
+## Explorer drags
+
+1. The user can drag entries of the Explorer with the mouse, as in VS Code.\
+   A drag of a selected file or folder takes each selected file and folder once, with a selected folder for its whole subtree, and a drag of another row, such as a row that is not selected or a worktree, takes that row alone.\
+   A repository row starts no drag, and a worktree row drags only to a terminal.
+2. The drag uses pointer events with a capture on the tree, as the tab drags do ([Tabs](#tabs), rule 6), and no HTML drag and drop, so the drop handler of Tauri stays for the drops of the system ([Drops from the system](#drops-from-the-system)).\
+   The drag starts after the pointer moves 6 CSS pixels with the button down.\
+   So a click with a modifier still selects, and the click after a drag selects and opens nothing.
+3. The target under the pointer sets the action of the drop:
+
+   | Target                            | Action                                                                                                                                                                    |
+   | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | Row of a worktree, folder or file | Moves the entries into the folder of the row, or into the folder of the file. Ctrl on Windows and Linux, and Option on macOS, copy them in the place of a move.           |
+   | Editor group or its tab strip     | Opens each dragged file as a normal tab in the group. The outer quarter of each side of the group opens the files in a new group on that side.                            |
+   | Terminal                          | Pastes the paths in the quotes of the shell of the session, in the order of the other pastes, as a drop of the system does ([Dropped paths](terminals.md#dropped-paths)). |
+
+4. A move and a copy follow the rule of a paste: no question, unless a name is in use ([Files](files.md#entries), rule 6).\
+   Entries move and copy only inside one worktree, and a drop on another worktree tells why.\
+   A move into the folder of the entries and a folder into itself do nothing.
+5. A rest of 800 ms on a closed folder or worktree opens it, so a drop can reach a folder deep in the tree.
+6. The held key changes a move to a copy and back during the drag.\
+   A badge at the pointer names the entries, shows **Copy** in words for a copy of entries, and names the action of the target, such as **Move into desktop**, or the reason that the target takes no drop.\
+   A paste and an open show no **Copy**, also with the copy key held.\
+   The badge stays in the window: near the right or the bottom edge, it goes before the pointer, and a long name ends with an ellipsis.\
+   A ring on a row, a border on a terminal, and a border on the half of a group or on the whole group show where the drop goes, and the cursor tells a move, a copy, or a target that takes no drop.\
+   The highlight is over the layout and never moves it ([Shell](../conventions/design.md#shell)).
+7. Escape, a blur or a resize of the window, a modal dialog, a drag of the system over the window and a cancel of the pointer end the drag with no change: the drag stops its timer, gives back the pointer, and the release then does nothing.\
+   As in a drag of the system, the page gets no key during the drag apart from Escape and the copy key, so a key such as Enter or F2 opens no rename.
+8. Each drag has an action with no drag (WCAG 2.2 SC 2.5.7): **Cut**, **Copy** and **Paste** in the menu and with their keys move and copy, **Open**, **Open to the side** and **Split editor right** open and split, and **Copy path** with a paste gives a terminal the paths.
+9. A drag works in a window of a remote engine too, because the entries and the folder are in the worktrees of that engine.
+
+`planExplorerDrop`, `groupZone` and `isCopyDrag` in `apps/desktop/src/pages/workbench/model/explorer-drag.ts` have the rules, with no access to the page, and `useExplorerDrag` in `apps/desktop/src/pages/workbench/ui/explorer/use-explorer-drag.tsx` applies them.\
+`apps/desktop/tests/explorer-drag.test.ts` checks the rules, and `apps/desktop/e2e/explorer-drag.spec.ts` checks the drops on a folder, an editor group and a terminal with the mouse of the browser.\
+`apps/desktop/e2e-app/system-input.test.ts` drags a file with the mouse of the system in the app on Windows, with and without Ctrl, only on a runner of CI.
 
 ## Command palette
 
@@ -577,6 +639,7 @@ Known limit: CI does not check a real drag of the system on macOS and Linux.
    The edit items are the items of the system, which act on the element of the focus in the webview.
 5. On Windows and Linux, the menu bar follows the menubar pattern of the WAI-ARIA Authoring Practices: `F10`, or `Alt` pressed and released alone, gives it the focus, the arrow keys move in it, and Escape gives the focus back.\
    `Alt` with another key is not `Alt` alone, also when a command takes the other key, such as `Alt+Z` in the editor.\
+   A press of the pointer with `Alt` held is not `Alt` alone either, such as Alt+click, which opens a file to the side or adds a cursor in the editor.\
    In an open menu, `F10` and `Alt` close the menu and give the focus back to the element where the menu opened, as in the menus of Windows and GTK.\
    They do not give the focus to the menu bar.\
    In **Open Recent**, Escape closes the submenu first, then File, then the menu bar.\

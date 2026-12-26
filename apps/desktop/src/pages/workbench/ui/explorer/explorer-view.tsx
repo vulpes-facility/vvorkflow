@@ -15,7 +15,6 @@ import {
   DialogTitle,
 } from '@/shared/ui'
 import {
-  canTransfer,
   buildTree,
   directoryQuery,
   entryNodeId,
@@ -33,9 +32,16 @@ import {
   type TreeNode,
 } from '../../model/explorer'
 import { ChangesContext } from '../../model/changes'
+import { nameOf } from '../../model/explorer-transfer'
+import type { RowOpen } from '../../model/row-open'
 import { NameDialog } from '../name-dialog/name-dialog'
-import { ExplorerTree, type RowActions } from './explorer-tree'
+import {
+  ExplorerTree,
+  type ExplorerTreeProps,
+  type RowActions,
+} from './explorer-tree'
 import { TrashDialog } from './trash-dialog'
+import { useExplorerTransfer } from './use-explorer-transfer'
 import { errorText, useClipboardCopy } from '@/shared/lib'
 
 interface ExplorerViewProps {
@@ -53,8 +59,14 @@ interface ExplorerViewProps {
    * repository and its current worktree open when they appear.
    */
   defaultExpanded?: string[]
-  /** Opens a file, in preview or as a normal tab (`ExplorerTree`). */
-  onOpenFile?: (id: string, preview: boolean) => void
+  /** Opens a file in the way of the open of its row (`ExplorerTree`). */
+  onOpenFile?: (id: string, open: RowOpen) => void
+  /** Opens files that the user drags to an editor group (`ExplorerTree`). */
+  onOpenFiles?: ExplorerTreeProps['onOpenFiles']
+  /** Tells why a drop on a terminal pastes nothing (`ExplorerTree`). */
+  onDropRefused?: ExplorerTreeProps['onDropRefused']
+  /** Opens several files to the side (`ExplorerTree`). */
+  onOpenToSide?: (ids: string[]) => void
   /** Tells the id and the kind of each row that the user selects. */
   onSelect?: (id: string, kind: TreeNode['kind']) => void
   /** Opens a folder in the external terminal, from the menu of its row. */
@@ -84,12 +96,10 @@ function opened(repository: ExplorerRepository) {
 const folderKey = ({ worktree, path }: FolderToRead) => `${worktree}\0${path}`
 
 /** The question of an action of the menu of a row. */
-type Asked =
-  | { kind: 'new-file' | 'new-folder' | 'rename'; place: RowPlace }
-  | { kind: 'trash'; place: RowPlace }
-  | { kind: 'copy' | 'move'; place: RowPlace; from: RowPlace }
-
-const nameOf = (path: string) => path.split('/').at(-1) ?? path
+interface Asked {
+  kind: 'new-file' | 'new-folder' | 'rename'
+  place: RowPlace
+}
 
 /** The row of an entry, or of its worktree for an empty path. */
 const placeNodeId = (worktree: string, folder: string) =>
@@ -117,6 +127,9 @@ export function ExplorerView({
   onFindInFolder,
   defaultExpanded,
   onOpenFile,
+  onOpenFiles,
+  onDropRefused,
+  onOpenToSide,
   onSelect,
   onOpenInTerminal,
   onRemoveRepository,
@@ -231,65 +244,41 @@ export function ExplorerView({
       })
     })
   const paths = useClipboardCopy()
-  const [clipboard, setClipboard] = useState<{
-    mode: 'copy' | 'cut'
-    place: RowPlace
-  }>()
-  function clearSource(worktree: string, path: string) {
-    setClipboard((current) => {
-      const from = current?.place
-      return from?.worktree === worktree &&
-        (from.path === path || from.path.startsWith(path + '/'))
-        ? undefined
-        : current
-    })
-  }
-  const ask =
-    (kind: 'new-file' | 'new-folder' | 'rename' | 'trash') =>
-    (place: RowPlace) =>
-      setAsked({ kind, place })
+  const readAgain = () =>
+    queryClient.invalidateQueries({ queryKey: ['explorer', source.id] })
+  const open = (worktree: string, folder: string) =>
+    setExpanded(
+      (current) => new Set([...current, placeNodeId(worktree, folder)]),
+    )
+  const transfer = useExplorerTransfer(source, onMove, async (destination) => {
+    if (destination)
+      open(destination.worktree, folderOf({ ...destination, kind: 'file' }))
+    await readAgain()
+    target.current =
+      destination && entryNodeId(destination.worktree, destination.path)
+  })
+  const ask = (kind: Asked['kind']) => (place: RowPlace) =>
+    setAsked({ kind, place })
   const actions: RowActions = {
+    ...transfer.actions,
     newFile: source.createFile && ask('new-file'),
     newFolder: source.createDirectory && ask('new-folder'),
-    copy:
-      source.copyEntry && ((place) => setClipboard({ mode: 'copy', place })),
-    cut:
-      source.renameEntry && ((place) => setClipboard({ mode: 'cut', place })),
-    cutId:
-      clipboard?.mode === 'cut'
-        ? entryNodeId(clipboard.place.worktree, clipboard.place.path)
-        : undefined,
-    cancel: clipboard && (() => setClipboard(undefined)),
-    canPaste:
-      clipboard &&
-      ((place) =>
-        canTransfer(clipboard.place, place, clipboard.mode === 'cut')),
-    paste:
-      clipboard &&
-      ((place) =>
-        setAsked({
-          kind: clipboard.mode === 'cut' ? 'move' : 'copy',
-          from: clipboard.place,
-          place,
-        })),
-    copyPath: (place, relative) => {
-      target.current = placeNodeId(place.worktree, place.path)
+    copyPath: (places, relative) => {
+      target.current = undefined
       paths.copy(
-        relative
-          ? place.path
-          : displayPath(childPath(place.worktree, place.path)),
+        places
+          .map((place) =>
+            relative
+              ? place.path
+              : displayPath(childPath(place.worktree, place.path)),
+          )
+          .filter(Boolean)
+          .join('\n'),
       )
     },
     findInFolder:
       onFindInFolder && ((place) => onFindInFolder(place.worktree, place.path)),
-    move:
-      source.renameEntry &&
-      ((from, place) => {
-        if (canTransfer(from, place, true))
-          setAsked({ kind: 'move', from, place })
-      }),
     rename: source.renameEntry && ask('rename'),
-    trash: source.deleteEntry && ask('trash'),
     openInApp: external('open'),
     openWith:
       onOpenExternalEntry &&
@@ -313,8 +302,7 @@ export function ExplorerView({
         if (repository) onRemoveRepository(repository)
       }),
   }
-  const readAgain = () =>
-    queryClient.invalidateQueries({ queryKey: ['explorer', source.id] })
+
   // After an action, the focus goes to its row, or to the row with the tab
   // stop of the tree when the row is gone.
   const area = useRef<HTMLDivElement>(null)
@@ -328,12 +316,9 @@ export function ExplorerView({
       rows.find((row) => row.tabIndex === 0)
     )
   }
-  /** Shows a folder open, so that its new entry shows. */
-  const open = (worktree: string, folder: string) =>
-    setExpanded(new Set([...expanded, placeNodeId(worktree, folder)]))
-
-  async function submit(name: string) {
-    if (!asked || asked.kind === 'trash') return
+  async function submit(name: string, signal: AbortSignal) {
+    if (transfer.naming) return transfer.submit(oneName(name), signal)
+    if (!asked) return
     const { place } = asked
     const { worktree } = place
     const folder =
@@ -344,17 +329,14 @@ export function ExplorerView({
     if (asked.kind === 'new-file') await source.createFile?.(worktree, path)
     else if (asked.kind === 'new-folder')
       await source.createDirectory?.(worktree, path)
-    else if (asked.kind === 'copy')
-      await source.copyEntry?.(worktree, asked.from.path, path)
     else {
-      const from = asked.kind === 'move' ? asked.from.path : place.path
-      await (onMove ?? source.renameEntry)?.(worktree, from, path)
-      clearSource(worktree, from)
+      await (onMove ?? source.renameEntry)?.(worktree, place.path, path)
+      transfer.clearSources([place])
     }
     if (asked.kind !== 'rename') open(worktree, folder)
     await readAgain()
     target.current = entryNodeId(worktree, path)
-    if (asked.kind === 'new-file') onOpenFile?.(target.current, false)
+    if (asked.kind === 'new-file') onOpenFile?.(target.current, 'keep')
   }
 
   const pending = repositories.flatMap(({ pending, project }) =>
@@ -384,23 +366,13 @@ export function ExplorerView({
       })
   }
 
-  const naming = asked && asked.kind !== 'trash' ? asked : undefined
-  const transfer = naming && 'from' in naming ? naming : undefined
-  const original = transfer ? nameOf(transfer.from.path) : ''
-  const sameFolder =
-    transfer &&
-    folderOf({ ...transfer.from, kind: 'file' }) === folderOf(transfer.place)
-  const dot = transfer?.from.kind === 'file' ? original.lastIndexOf('.') : -1
-  const stem = dot > 0 ? dot : original.length
-  const suggestion = sameFolder
-    ? original.slice(0, stem) + ' copy' + original.slice(stem)
-    : original
+  const { naming, trash } = transfer
   const action =
-    transfer?.kind === 'copy'
+    naming?.kind === 'copy'
       ? 'Paste'
-      : transfer
+      : naming
         ? 'Move'
-        : naming?.kind === 'rename'
+        : asked?.kind === 'rename'
           ? 'Rename'
           : 'Create'
   return (
@@ -461,71 +433,86 @@ export function ExplorerView({
           expanded={expanded}
           onExpandedChange={setExpanded}
           onOpenFile={onOpenFile}
+          onOpenToSide={onOpenToSide}
           onSelect={onSelect}
           actions={actions}
+          onOpenFiles={onOpenFiles}
+          onDropRefused={onDropRefused}
           reveal={reveal && placeNodeId(reveal.worktree, reveal.path)}
           onRevealed={onRevealed}
         />
       </div>
       <Dialog
-        open={openError !== undefined || paths.failed !== undefined}
+        open={
+          openError !== undefined ||
+          paths.failed !== undefined ||
+          transfer.failure !== undefined
+        }
         onOpenChange={(next) => {
           if (!next) {
             setOpenError(undefined)
             paths.reset()
+            transfer.dismiss()
           }
         }}
       >
         <DialogContent finalFocus={() => rowFocus() ?? true}>
           <DialogHeader>
             <DialogTitle>
-              {paths.failed === undefined
-                ? 'Could not open the item'
-                : 'Could not copy the path'}
+              {transfer.failure !== undefined
+                ? 'Could not transfer the items'
+                : paths.failed === undefined
+                  ? 'Could not open the item'
+                  : 'Could not copy the path'}
             </DialogTitle>
-            <DialogDescription>{paths.failed ?? openError}</DialogDescription>
+            <DialogDescription>
+              {transfer.failure ?? paths.failed ?? openError}
+            </DialogDescription>
           </DialogHeader>
         </DialogContent>
       </Dialog>
       <NameDialog
-        open={naming !== undefined}
+        requestId={
+          naming &&
+          entryNodeId(naming.items[0]!.worktree, naming.items[0]!.path)
+        }
+        open={!!(naming || asked)}
         onOpenChange={(next) => {
-          if (!next) setAsked(undefined)
+          if (next) return
+          if (naming) transfer.closeName()
+          else setAsked(undefined)
         }}
         title={
-          transfer
+          naming
             ? action +
               ' ' +
-              nameOf(transfer.from.path) +
+              nameOf(naming.items[0]!.path) +
               ' into ' +
-              (folderOf(transfer.place) || 'worktree')
-            : naming?.kind === 'new-file'
+              (folderOf(naming.place) || 'worktree')
+            : asked?.kind === 'new-file'
               ? 'New file'
-              : naming?.kind === 'new-folder'
+              : asked?.kind === 'new-folder'
                 ? 'New folder'
-                : `Rename ${naming ? nameOf(naming.place.path) : ''}`
+                : `Rename ${asked ? nameOf(asked.place.path) : ''}`
         }
         action={action}
         initialName={
-          transfer
-            ? suggestion
-            : naming?.kind === 'rename'
-              ? nameOf(naming.place.path)
+          naming
+            ? naming.suggestion
+            : asked?.kind === 'rename'
+              ? nameOf(asked.place.path)
               : ''
         }
         onSubmit={submit}
+        onSkip={transfer.skip}
         finalFocus={rowFocus}
       />
       <TrashDialog
-        name={asked?.kind === 'trash' ? nameOf(asked.place.path) : undefined}
-        onConfirm={async () => {
-          if (asked?.kind !== 'trash') return
-          await source.deleteEntry?.(asked.place.worktree, asked.place.path)
-          clearSource(asked.place.worktree, asked.place.path)
-          target.current = undefined
-          await readAgain()
-        }}
-        onDone={() => setAsked(undefined)}
+        names={trash?.map(({ path }) =>
+          trash.length === 1 ? nameOf(path) : path,
+        )}
+        onConfirm={transfer.confirmTrash}
+        onDone={transfer.closeTrash}
         finalFocus={rowFocus}
       />
     </>

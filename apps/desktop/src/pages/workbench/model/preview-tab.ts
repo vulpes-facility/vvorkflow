@@ -3,8 +3,9 @@ import type { WorkspaceTab } from './workspace-tabs'
 /**
  * Preview tabs (docs/architecture/workbench.md, "Tabs"): a file that the
  * user opens by a single click in the Explorer, by a match of the Search or
- * by Quick Open opens in the preview tab of its group, which the next such
- * file takes the place of. A group has at most one preview tab.
+ * by Quick Open, and the changes of a file that the user opens by a single
+ * click in Source Control, open in the preview tab of its group, which the
+ * next such tab takes the place of. A group has at most one preview tab.
  */
 
 /** A tab of a group, as the rules of the preview tabs read it. */
@@ -39,7 +40,8 @@ export function paneKind({ kind, inPlace }: FileView) {
 
 /**
  * The tabs of a kept group with at most one preview tab: the first preview
- * file tab with no draft stays a preview, and each other one is a normal tab.
+ * file tab with no draft or preview review stays a preview, and each other
+ * one is a normal tab.
  */
 export function normalizeGroupPreviews(
   tabs: readonly WorkspaceTab[],
@@ -47,7 +49,9 @@ export function normalizeGroupPreviews(
   let kept = false
   return tabs.map((tab) => {
     if (!('preview' in tab) || !tab.preview) return tab
-    if (!kept && paneKind(tab) === 'file' && !tab.editor?.draft) {
+    const can =
+      tab.kind === 'review' || (paneKind(tab) === 'file' && !tab.editor?.draft)
+    if (!kept && can) {
       kept = true
       return tab
     }

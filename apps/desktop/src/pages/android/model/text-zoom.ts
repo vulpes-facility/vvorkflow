@@ -6,59 +6,37 @@ import {
   type CSSProperties,
 } from 'react'
 import { readPixelToken } from '@/shared/lib'
-import { textSize, zoomText, type ZoomStep } from '@/shared/text-size'
-import { saveZoom, savedZoom, type ZoomKey } from '../api/text-zoom'
+import {
+  defaultTerminalFontSize,
+  textSize,
+  zoomText,
+  type ZoomStep,
+} from '@/shared/text-size'
+import { androidSettings } from '../api/settings-storage'
 
-/**
- * The zooms of this device (docs/architecture/android.md, "Text size"): the
- * steps of one pixel of the desktop zoom from the default font size of a
- * view. Each view that shows a zoom follows each change of it, and the
- * device keeps it for the views that open later and after a restart.
- */
-const current = new Map<ZoomKey, number>()
-const listeners = new Map<ZoomKey, Set<() => void>>()
+type ZoomKey = 'terminalZoom' | 'textZoom'
 
-/** The steps of a zoom, as the device keeps them. */
-export function zoomSteps(key: ZoomKey) {
-  let steps = current.get(key)
-  if (steps === undefined) {
-    steps = savedZoom(key)
-    current.set(key, steps)
-  }
-  return steps
-}
-
-/** Takes `step` in a view with the font size `base`, and saves the zoom. */
+/** Read each step from the store, even for several pinch steps in one frame. */
 export function zoomView(key: ZoomKey, base: number, step: ZoomStep) {
-  const steps = zoomText(base, zoomSteps(key), step)
-  if (steps === zoomSteps(key)) return
-  current.set(key, steps)
-  saveZoom(key, steps)
-  for (const listener of listeners.get(key) ?? []) listener()
+  const size = textSize(base, androidSettings.snapshot()[key])
+  androidSettings.update({ [key]: zoomText(base, size - base, step) })
 }
 
-/** Calls `listener` after each change of a zoom. */
-export function watchZoom(key: ZoomKey, listener: () => void) {
-  const set = listeners.get(key) ?? new Set()
-  listeners.set(key, set)
-  set.add(listener)
-  return () => {
-    set.delete(listener)
-  }
-}
-
-/** The font size of a view with the font size `base`, and its zoom. */
-export function useTextZoom(key: ZoomKey, base: number) {
-  const subscribe = useCallback(
-    (listener: () => void) => watchZoom(key, listener),
-    [key],
+function useTextZoom(key: ZoomKey, base: number) {
+  const steps = useSyncExternalStore(
+    androidSettings.subscribe,
+    () => androidSettings.snapshot()[key],
   )
-  const steps = useSyncExternalStore(subscribe, () => zoomSteps(key))
   const zoom = useCallback(
     (step: ZoomStep) => zoomView(key, base, step),
     [key, base],
   )
   return { fontSize: textSize(base, steps), zoom }
+}
+
+export function useTerminalTextZoom() {
+  const [base] = useState(defaultTerminalFontSize)
+  return useTextZoom('terminalZoom', base)
 }
 
 /**
@@ -68,7 +46,7 @@ export function useTextZoom(key: ZoomKey, base: number) {
 export function useFileTextZoom() {
   const [base] = useState(() => readPixelToken('--vv-text-lg', 16))
   const [leading] = useState(() => readPixelToken('--vv-leading-lg', 24) / base)
-  const { fontSize, zoom } = useTextZoom('vvorkflow.text.zoom', base)
+  const { fontSize, zoom } = useTextZoom('textZoom', base)
   // One object for each size, so that a view measures again only on a change.
   // The line height is a ratio, so that it grows with the font size.
   const editor = useMemo(

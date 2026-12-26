@@ -56,6 +56,38 @@ for (const [name, text] of texts) {
   })
 }
 
+test('Alt+click adds a cursor, and Shift+Alt with a drag selects a column, as in VS Code', async ({
+  page,
+}) => {
+  await open(page, 'harness')
+  await setText(page, 'abc\ndef\nghi\n', '2')
+  const lines = content(page).locator('.cm-line')
+  await expect(lines.nth(2)).toHaveText('ghi')
+  const start = async (line: number) => {
+    const box = (await lines.nth(line).boundingBox())!
+    return { x: box.x + 1, y: box.y + box.height / 2 }
+  }
+  await lines.nth(0).click({ position: { x: 1, y: 4 } })
+  await lines.nth(2).click({ position: { x: 1, y: 4 }, modifiers: ['Alt'] })
+  await expect(content(page)).toBeFocused()
+  await page.keyboard.type('>')
+  await expect(lines).toHaveText(['>abc', 'def', '>ghi', ''])
+
+  // The column replaces the two cursors.
+  const top = await start(0)
+  const bottom = await start(2)
+  await page.keyboard.down('Shift')
+  await page.keyboard.down('Alt')
+  await page.mouse.move(top.x, top.y)
+  await page.mouse.down()
+  await page.mouse.move(bottom.x, bottom.y, { steps: 4 })
+  await page.mouse.up()
+  await page.keyboard.up('Alt')
+  await page.keyboard.up('Shift')
+  await page.keyboard.type('|')
+  await expect(lines).toHaveText(['|>abc', '|def', '|>ghi', ''])
+})
+
 test('a new line gets the separator of the file: CRLF in a CRLF file, LF in a mixed one', async ({
   page,
 }) => {

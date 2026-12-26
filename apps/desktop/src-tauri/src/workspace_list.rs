@@ -490,6 +490,7 @@ mod tests {
             rows: 24,
             workspace: workspace.map(str::to_owned),
             launched: None,
+            shell: None,
         }
     }
 

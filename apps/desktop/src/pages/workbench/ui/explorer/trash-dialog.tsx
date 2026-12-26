@@ -11,8 +11,8 @@ import {
 import { errorText } from '@/shared/lib'
 
 interface TrashDialogProps {
-  /** The name of the entry, or none when the dialog is closed. */
-  name: string | undefined
+  /** One name or the relative paths of a batch. */
+  names: string[] | undefined
   /** Moves the entry to the trash. When it rejects, the dialog shows why. */
   onConfirm: () => Promise<void>
   onDone: () => void
@@ -26,7 +26,7 @@ interface TrashDialogProps {
  * answer shows in it.
  */
 export function TrashDialog({
-  name,
+  names,
   onConfirm,
   onDone,
   finalFocus,
@@ -37,7 +37,7 @@ export function TrashDialog({
 
   return (
     <Dialog
-      open={name !== undefined}
+      open={!!names?.length}
       onOpenChange={(next) => {
         if (next || pending) return
         setError(undefined)
@@ -49,9 +49,21 @@ export function TrashDialog({
         finalFocus={finalFocus && (() => finalFocus() ?? true)}
       >
         <DialogHeader>
-          <DialogTitle>Move {name} to the trash?</DialogTitle>
+          <DialogTitle className="break-all">
+            Move{' '}
+            {names && names.length > 1 ? `${names.length} items` : names?.[0]}{' '}
+            to the trash?
+          </DialogTitle>
           <DialogDescription>
-            You can get it back from the trash of the machine of the engine.
+            {names && names.length > 1 && (
+              <span className="mb-2 block break-all">
+                {names.slice(0, 3).join(', ')}
+                {names.length > 3 && ` and ${names.length - 3} more`}
+              </span>
+            )}
+            You can restore{' '}
+            {names && names.length > 1 ? 'these items' : 'this item'} from the
+            trash on the computer that runs the engine.
           </DialogDescription>
         </DialogHeader>
         {error && (

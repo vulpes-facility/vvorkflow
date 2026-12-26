@@ -115,35 +115,57 @@ describe('the saved zooms of the device', () => {
     vi.resetModules()
   })
   afterEach(() => vi.unstubAllGlobals())
-  const model = () => import('../src/pages/android/model/text-zoom')
+  async function model() {
+    const { androidSettings } =
+      await import('../src/pages/android/api/settings-storage')
+    const { zoomView } = await import('../src/pages/android/model/text-zoom')
+    return { ...androidSettings, zoomView }
+  }
 
-  it('keeps the terminals and the text of the files apart, and tells each view of a change', async () => {
+  it('shares both zooms with Settings and publishes only real changes', async () => {
     stored.set('vvorkflow.terminal.zoom', '2')
-    const { zoomSteps, zoomView, watchZoom } = await model()
-    expect(zoomSteps('vvorkflow.terminal.zoom')).toBe(2)
-    expect(zoomSteps('vvorkflow.text.zoom')).toBe(0)
+    const { zoomView, snapshot, subscribe, update, reset } = await model()
+    expect(snapshot()).toMatchObject({ terminalZoom: 2, textZoom: 0 })
     const changes = vi.fn()
-    const stop = watchZoom('vvorkflow.text.zoom', changes)
-    zoomView('vvorkflow.text.zoom', 16, 1)
+    const stop = subscribe(changes)
+    zoomView('textZoom', 16, 1)
     expect(changes).toHaveBeenCalledOnce()
     expect(stored.get('vvorkflow.text.zoom')).toBe('1')
-    expect(zoomSteps('vvorkflow.terminal.zoom')).toBe(2)
+    expect(snapshot().terminalZoom).toBe(2)
+    expect(stored.has('vvorkflow.android.settings')).toBe(false)
     // Reset removes the saved zoom, and a step at the limit changes nothing.
-    zoomView('vvorkflow.text.zoom', 16, 0)
+    zoomView('textZoom', 16, 0)
     expect(stored.has('vvorkflow.text.zoom')).toBe(false)
-    zoomView('vvorkflow.terminal.zoom', 46, 1)
-    expect(zoomSteps('vvorkflow.terminal.zoom')).toBe(2)
-    stop()
-    zoomView('vvorkflow.text.zoom', 16, -1)
+    zoomView('terminalZoom', 46, 1)
+    expect(snapshot().terminalZoom).toBe(2)
     expect(changes).toHaveBeenCalledTimes(2)
+    update({ terminalZoom: 4 })
+    zoomView('terminalZoom', 13, -1)
+    zoomView('terminalZoom', 13, -1)
+    expect(stored.get('vvorkflow.terminal.zoom')).toBe('2')
+    reset()
+    expect(snapshot().terminalZoom).toBe(0)
+    expect(stored.size).toBe(0)
+    stop()
+    zoomView('textZoom', 16, -1)
+    expect(changes).toHaveBeenCalledTimes(6)
   })
 
   it('reads a saved zoom that is not a whole number as no zoom', async () => {
     stored.set('vvorkflow.text.zoom', '1.5')
     stored.set('vvorkflow.terminal.zoom', 'large')
-    const { zoomSteps } = await model()
-    expect(zoomSteps('vvorkflow.text.zoom')).toBe(0)
-    expect(zoomSteps('vvorkflow.terminal.zoom')).toBe(0)
+    const { snapshot } = await model()
+    expect(snapshot()).toMatchObject({ terminalZoom: 0, textZoom: 0 })
+  })
+
+  it('takes the next step from the visible size even after an out-of-range value', async () => {
+    stored.set('vvorkflow.text.zoom', '-90')
+    stored.set('vvorkflow.terminal.zoom', '99')
+    const { snapshot, zoomView } = await model()
+    zoomView('textZoom', 16, 1)
+    zoomView('terminalZoom', 13, -1)
+    expect(snapshot().textZoom + 16).toBe(TEXT_SIZES.min + 1)
+    expect(snapshot().terminalZoom + 13).toBe(TEXT_SIZES.max - 1)
   })
 
   it('still zooms the open views when the WebView keeps no storage', async () => {
@@ -158,9 +180,9 @@ describe('the saved zooms of the device', () => {
         throw new Error('denied')
       },
     })
-    const { zoomSteps, zoomView } = await model()
-    zoomView('vvorkflow.text.zoom', 16, 1)
-    expect(zoomSteps('vvorkflow.text.zoom')).toBe(1)
+    const { snapshot, zoomView } = await model()
+    zoomView('textZoom', 16, 1)
+    expect(snapshot().textZoom).toBe(1)
   })
 })
 

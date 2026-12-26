@@ -25,6 +25,12 @@ declare global {
     removedProjects?: string[]
     shownTerminals?: string[]
     endedTerminals?: string[]
+    /** The time that the open of a recent workspace takes, in ms. */
+    openDelay?: number
+    /** Each text of the status region of the status bar, with its time. */
+    statusTexts?: { time: number; text: string }[]
+    /** The time of the last click. */
+    clickedAt?: number
   }
 }
 
@@ -595,6 +601,62 @@ test('a problem with the workspace file shows in the status bar and leaves the e
     notice(page).getByRole('button', { name: 'Retry' }),
   ).toBeVisible()
   expect(await layout(page)).toEqual(before)
+})
+
+// A switch of the workspace shows its progress in the status bar only after
+// 300 ms (docs/architecture/workspaces.md, "Workspace switches").
+test('a slow switch shows its progress in the status bar after 300 ms until it ends, and a fast one shows nothing', async ({
+  page,
+}) => {
+  const editor = page.getByRole('main', { name: 'Editor' })
+  const status = notice(page).getByRole('status')
+  const before = await layout(page)
+  await page.evaluate(() => {
+    const texts: { time: number; text: string }[] = []
+    window.statusTexts = texts
+    const region = document.querySelector(
+      '[data-slot="status-notice"] [role="status"]',
+    )!
+    new MutationObserver(() =>
+      texts.push({ time: performance.now(), text: region.textContent ?? '' }),
+    ).observe(region, { childList: true, characterData: true, subtree: true })
+    document.addEventListener(
+      'click',
+      () => {
+        window.clickedAt = performance.now()
+      },
+      true,
+    )
+  })
+  const opening = async () => {
+    const texts = await page.evaluate(() => window.statusTexts ?? [])
+    return texts.filter(({ text }) => text.startsWith('Opening'))
+  }
+
+  // A fast switch never shows its progress.
+  await openRecent(page, 'atlas-api')
+  await expect(readme(page)).toHaveCount(0)
+  await page.waitForTimeout(600)
+  expect(await opening()).toEqual([])
+
+  await page.evaluate(() => {
+    window.openDelay = 1500
+  })
+  await openRecent(page, 'vvorkflow')
+  await expect(status).toHaveText('Opening vvorkflow…')
+  await expect(
+    notice(page).getByRole('button', { name: 'Opening vvorkflow…' }),
+  ).toBeVisible()
+  await expect(editor).toHaveAttribute('aria-busy', 'true')
+  expect(await layout(page)).toEqual(before)
+
+  await expect(readme(page)).toBeVisible()
+  await expect(status).toBeEmpty()
+  await expect(editor).not.toHaveAttribute('aria-busy')
+  const shown = await opening()
+  const clickedAt = await page.evaluate(() => window.clickedAt!)
+  expect(shown.map(({ text }) => text)).toEqual(['Opening vvorkflow…'])
+  expect(shown[0]!.time - clickedAt).toBeGreaterThanOrEqual(300)
 })
 
 // The Explorer and the Search view keep their state in the workspace while

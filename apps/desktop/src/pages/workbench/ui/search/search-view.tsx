@@ -2,6 +2,13 @@ import { displayPath, childPath } from '../../model/display-path'
 import { ChoiceButton } from '../command-palette/command-palette'
 import { localKey } from '../../model/command-input'
 import {
+  clickOpen,
+  isMenuKey,
+  openRowMenu,
+  type RowOpen,
+} from '../../model/row-open'
+import { PathMenuItems } from '../path-menu-items'
+import {
   CaseSensitive,
   ChevronRight,
   Regex,
@@ -25,6 +32,11 @@ import { cn, counted, errorText, useVirtualRows } from '@/shared/lib'
 import {
   Button,
   Checkbox,
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
   Dialog,
   DialogContent,
   DialogTitle,
@@ -83,10 +95,15 @@ interface SearchViewProps {
     options: SearchOptions,
   ) => AsyncIterable<SearchResult>
   /**
-   * Opens the file of a match, with the match selected: in preview on a
-   * click or on Enter, and as a normal tab on a double-click.
+   * Opens the file of a row, with the match of a match row selected, in the
+   * way of a row of a side bar view (`RowOpen`).
    */
-  onOpenMatch: (worktree: string, match: SearchMatch, preview: boolean) => void
+  onOpen: (
+    worktree: string,
+    path: string,
+    open: RowOpen,
+    match?: SearchMatch,
+  ) => void
 }
 
 /** One row of the tree of the results: a file, or a match in it. */
@@ -112,7 +129,7 @@ export function SearchView({
   search,
   replace,
   dirty,
-  onOpenMatch,
+  onOpen,
   findInFolder,
   onScopeApplied,
   request,
@@ -410,6 +427,13 @@ export function SearchView({
     else focus(`${fileId(after.file)}\0${after.match}`)
   }
   const several = worktrees.length > 1
+  const open = (row: Row, way: RowOpen) =>
+    onOpen(
+      row.file.worktree,
+      row.file.path,
+      way,
+      row.kind === 'match' ? row.match : undefined,
+    )
   const nameOf = (path: string) =>
     worktrees.find((worktree) => worktree.path === path)?.name ?? path
 
@@ -427,16 +451,24 @@ export function SearchView({
     else next.add(id)
     setCollapsed(next)
   }
+  // The row of the open menu, which gets the focus back when it closes.
+  const [menu, setMenu] = useState<{ row: Row; element: HTMLElement }>()
   const onKeyDown = (event: KeyboardEvent<HTMLUListElement>) => {
     // The Replace button of a row keeps its keys.
     if (
-      !localKey(event.nativeEvent) ||
+      !localKey(event.nativeEvent, event.key === 'F10') ||
       (event.target as Element).closest('button')
     )
       return
     const index = rows.findIndex((row) => row.id === tabStop)
     const row = rows[index]
     if (!row) return
+    if (isMenuKey(event)) {
+      const item = (event.target as Element).closest('[data-row-id]')
+      if (item) openRowMenu(item)
+      event.preventDefault()
+      return
+    }
     const fileOpen = !collapsed.has(fileId(row.file))
     switch (event.key) {
       case 'ArrowDown':
@@ -461,7 +493,7 @@ export function SearchView({
         break
       case 'Enter':
         if (row.kind === 'file') setOpen(row.file, !fileOpen)
-        else onOpenMatch(row.file.worktree, row.match, true)
+        else open(row, 'preview')
         break
       default:
         return
@@ -745,139 +777,183 @@ export function SearchView({
         {searchStatus(state, files, truncated)}
       </p>
       {rows.length > 0 && (
-        <ul
-          ref={list}
-          role="tree"
-          aria-label="Results"
-          onKeyDown={onKeyDown}
-          className="-mx-3"
-        >
-          {shown.map((item) => {
-            if (item.kind === 'space')
-              return (
-                <li
-                  key={item.key}
-                  role="none"
-                  aria-hidden
-                  style={{ height: item.height }}
-                />
+        <ContextMenu>
+          <ContextMenuTrigger
+            className="-mx-3"
+            // The menu is about the row under the pointer, or the row with
+            // the focus for the keys.
+            onContextMenuCapture={(event) => {
+              const element = (event.target as Element).closest<HTMLElement>(
+                '[data-row-id]',
               )
-            const row = rows[item.index]!
-            const props = {
-              'data-row-id': row.id,
-              'aria-posinset': row.position,
-              'aria-setsize': row.size,
-              tabIndex: row.id === tabStop ? 0 : -1,
-              onFocus: () => setActive(row.id),
-              className:
-                'flex min-h-6 cursor-default items-center gap-1 pr-3 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset',
-            }
-            if (row.kind === 'file') {
-              const { file } = row
-              const open = !collapsed.has(row.id)
-              const slash = file.path.lastIndexOf('/')
-              const folder = slash < 0 ? '' : file.path.slice(0, slash)
-              const worktree = several && !root ? nameOf(file.worktree) : ''
-              return (
-                <li
-                  key={row.id}
-                  role="treeitem"
-                  aria-level={1}
-                  aria-expanded={open}
-                  aria-selected={row.id === tabStop}
-                  onClick={() => setOpen(file, !open)}
-                  {...props}
-                  className={cn(
-                    props.className,
-                    'mt-2 items-start pl-2 first:mt-0',
-                  )}
-                >
-                  <ChevronRight
-                    aria-hidden
-                    className={cn(
-                      'mt-1 size-icon-sm shrink-0',
-                      open && 'rotate-90',
-                    )}
-                  />
-                  <FileTypeIcon
-                    name={file.path.slice(slash + 1)}
-                    className="mt-1 size-icon-sm"
-                  />
-                  <span
-                    className="min-w-0 flex-1 py-0.5"
-                    title={displayPath(childPath(file.worktree, file.path))}
-                  >
-                    <span className="flex items-baseline justify-between gap-2">
-                      <span className="truncate font-medium">
-                        {file.path.slice(slash + 1)}
-                      </span>
-                      <span className="shrink-0 rounded-md bg-selection px-1.5 text-xs text-foreground tabular-nums">
-                        {file.matches.length}
-                      </span>
-                    </span>
-                    {(worktree || folder) && (
-                      <span className="flex justify-between gap-2 text-xs text-muted-foreground">
-                        {worktree && (
-                          <span
-                            dir="rtl"
-                            className={cn(
-                              'truncate',
-                              folder && 'max-w-1/2 shrink-0',
-                            )}
-                          >
-                            <bdi>{worktree}</bdi>
-                          </span>
-                        )}
-                        {folder && (
-                          <span dir="rtl" className="min-w-0 truncate">
-                            <bdi>{folder}</bdi>
-                          </span>
-                        )}
-                      </span>
-                    )}
-                  </span>
-                </li>
+              const row = rows.find(
+                (each) => each.id === element?.dataset.rowId,
               )
-            }
-            const { match } = row
-            const index = row.position - 1
-            return (
-              <li
-                key={row.id}
-                role="treeitem"
-                aria-level={2}
-                aria-selected={row.id === tabStop}
-                onClick={() => onOpenMatch(row.file.worktree, match, true)}
-                onDoubleClick={() =>
-                  onOpenMatch(row.file.worktree, match, false)
+              if (!element || !row) {
+                event.stopPropagation()
+                event.preventDefault()
+                return
+              }
+              element.focus()
+              setMenu({ row, element })
+            }}
+          >
+            <ul
+              ref={list}
+              role="tree"
+              aria-label="Results"
+              onKeyDown={onKeyDown}
+            >
+              {shown.map((item) => {
+                if (item.kind === 'space')
+                  return (
+                    <li
+                      key={item.key}
+                      role="none"
+                      aria-hidden
+                      style={{ height: item.height }}
+                    />
+                  )
+                const row = rows[item.index]!
+                const props = {
+                  'data-row-id': row.id,
+                  'aria-posinset': row.position,
+                  'aria-setsize': row.size,
+                  tabIndex: row.id === tabStop ? 0 : -1,
+                  onFocus: () => setActive(row.id),
+                  className:
+                    'flex min-h-6 cursor-default items-center gap-1 pr-3 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset',
                 }
-                {...props}
-                className={cn(props.className, 'gap-2 pl-3')}
-              >
-                <span className="min-w-6 shrink-0 text-right font-mono text-xs text-muted-foreground tabular-nums">
-                  <span className="sr-only">Line </span>
-                  {match.line}
-                </span>
-                <MatchPreview match={match} className="text-xs" />
-                {replacing && replace && (
-                  // The button of the tab stop is the next tab stop.
-                  <IconButton
-                    icon={Replace}
-                    label="Replace"
-                    className="shrink-0"
-                    tabIndex={row.id === tabStop ? 0 : -1}
-                    disabled={pending || state === 'searching'}
+                if (row.kind === 'file') {
+                  const { file } = row
+                  const open = !collapsed.has(row.id)
+                  const slash = file.path.lastIndexOf('/')
+                  const folder = slash < 0 ? '' : file.path.slice(0, slash)
+                  const worktree = several && !root ? nameOf(file.worktree) : ''
+                  return (
+                    <li
+                      key={row.id}
+                      role="treeitem"
+                      aria-level={1}
+                      aria-expanded={open}
+                      aria-selected={row.id === tabStop}
+                      onClick={() => setOpen(file, !open)}
+                      {...props}
+                      className={cn(
+                        props.className,
+                        'mt-2 items-start pl-2 first:mt-0',
+                      )}
+                    >
+                      <ChevronRight
+                        aria-hidden
+                        className={cn(
+                          'mt-1 size-icon-sm shrink-0',
+                          open && 'rotate-90',
+                        )}
+                      />
+                      <FileTypeIcon
+                        name={file.path.slice(slash + 1)}
+                        className="mt-1 size-icon-sm"
+                      />
+                      <span
+                        className="min-w-0 flex-1 py-0.5"
+                        title={displayPath(childPath(file.worktree, file.path))}
+                      >
+                        <span className="flex items-baseline justify-between gap-2">
+                          <span className="truncate font-medium">
+                            {file.path.slice(slash + 1)}
+                          </span>
+                          <span className="shrink-0 rounded-md bg-selection px-1.5 text-xs text-foreground tabular-nums">
+                            {file.matches.length}
+                          </span>
+                        </span>
+                        {(worktree || folder) && (
+                          <span className="flex justify-between gap-2 text-xs text-muted-foreground">
+                            {worktree && (
+                              <span
+                                dir="rtl"
+                                className={cn(
+                                  'truncate',
+                                  folder && 'max-w-1/2 shrink-0',
+                                )}
+                              >
+                                <bdi>{worktree}</bdi>
+                              </span>
+                            )}
+                            {folder && (
+                              <span dir="rtl" className="min-w-0 truncate">
+                                <bdi>{folder}</bdi>
+                              </span>
+                            )}
+                          </span>
+                        )}
+                      </span>
+                    </li>
+                  )
+                }
+                const { match } = row
+                const index = row.position - 1
+                return (
+                  <li
+                    key={row.id}
+                    role="treeitem"
+                    aria-level={2}
+                    aria-selected={row.id === tabStop}
                     onClick={(event) => {
-                      event.stopPropagation()
-                      void replaceOne(row.file, index)
+                      const way = clickOpen(event)
+                      if (way) open(row, way)
                     }}
-                    onDoubleClick={(event) => event.stopPropagation()}
-                  />
-                )}
-              </li>
-            )
-          })}
-        </ul>
+                    onDoubleClick={(event) => {
+                      if (!event.altKey) open(row, 'keep')
+                    }}
+                    {...props}
+                    className={cn(props.className, 'gap-2 pl-3')}
+                  >
+                    <span className="min-w-6 shrink-0 text-right font-mono text-xs text-muted-foreground tabular-nums">
+                      <span className="sr-only">Line </span>
+                      {match.line}
+                    </span>
+                    <MatchPreview match={match} className="text-xs" />
+                    {replacing && replace && (
+                      // The button of the tab stop is the next tab stop.
+                      <IconButton
+                        icon={Replace}
+                        label="Replace"
+                        className="shrink-0"
+                        tabIndex={row.id === tabStop ? 0 : -1}
+                        disabled={pending || state === 'searching'}
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          void replaceOne(row.file, index)
+                        }}
+                        onDoubleClick={(event) => event.stopPropagation()}
+                      />
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
+          </ContextMenuTrigger>
+          <ContextMenuContent
+            finalFocus={() => (menu?.element.isConnected ? menu.element : null)}
+          >
+            {menu && (
+              <>
+                <ContextMenuItem onClick={() => open(menu.row, 'keep')}>
+                  Open
+                </ContextMenuItem>
+                <ContextMenuItem onClick={() => open(menu.row, 'side')}>
+                  Open to the side
+                </ContextMenuItem>
+                <ContextMenuSeparator />
+                <PathMenuItems
+                  worktree={menu.row.file.worktree}
+                  path={menu.row.file.path}
+                />
+              </>
+            )}
+          </ContextMenuContent>
+        </ContextMenu>
       )}
     </div>
   )

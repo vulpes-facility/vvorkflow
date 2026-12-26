@@ -5,6 +5,7 @@ import { currentWindowControls, isTauri, readSettings } from '@/shared/api'
 import {
   applyColorScheme,
   detectPlatform,
+  resolveColorScheme,
   useSystemColorScheme,
 } from '@/shared/lib'
 
@@ -18,7 +19,7 @@ export function App() {
     enabled: isTauri(),
   })
   const theme = settings.data?.colorTheme ?? 'system'
-  const colorScheme = theme === 'system' ? systemScheme : theme
+  const colorScheme = resolveColorScheme(theme, systemScheme)
 
   useEffect(
     () => applyColorScheme(document.documentElement, colorScheme),

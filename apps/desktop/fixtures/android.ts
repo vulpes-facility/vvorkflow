@@ -118,6 +118,11 @@ declare global {
       reply: (worktree: string) => void
       /** Presses the Back button of Android. */
       back: () => void
+      backListeners: () => number
+      /** Requests made over the PC link, including connection changes. */
+      requests: string[]
+      checks: number
+      failCheck: boolean
       /** Gives the answer of `check_release`, which waits for it. */
       publish: (answer: string | null) => void
       /** The tag of each release page that the app opened, or null for the list. */
@@ -298,6 +303,10 @@ export function phoneIPC(
       for (const handler of backs.values())
         handler.onmessage({ canGoBack: false })
     },
+    backListeners: () => backs.size,
+    requests: [] as string[],
+    checks: 0,
+    failCheck: false,
     publish: (answer: string | null) => published(answer),
     opened: [] as (string | null)[],
     refusal: undefined as string | undefined,
@@ -321,6 +330,7 @@ export function phoneIPC(
   const drafts: Record<string, number> = { studio: 3 }
   let holding: { attempt: string; finish: () => void } | undefined
   mockIPC((command, args) => {
+    if (command.startsWith('pc_')) link.requests.push(command)
     if (command === 'pc_cancel_copy') {
       if (
         holding &&
@@ -361,7 +371,11 @@ export function phoneIPC(
       if (link.refusal) throw link.refusal
       return welcome
     }
-    if (command === 'check_release') return check
+    if (command === 'check_release') {
+      link.checks++
+      if (link.failCheck) throw new Error('Offline')
+      return check
+    }
     if (command === 'plugin:app|version') return '0.19.0'
     if (command === 'third_party_notices') return androidNoticesText
     if (command === 'open_release_page') {
@@ -398,6 +412,7 @@ export function phoneIPC(
         params: { text?: string; path?: string; worktree?: string }
       }
     }
+    link.requests.push(request.method)
     switch (request.method) {
       case 'hello':
         if (link.unreachable > 0) {
@@ -415,6 +430,9 @@ export function phoneIPC(
           name,
           git: true,
         }))
+      case 'workspace.saveState':
+        link.state = (request.params as { state: unknown }).state
+        return {}
       case 'workspace.open':
         if (link.failWatch && (request.params as { watch?: boolean }).watch)
           throw {

@@ -453,6 +453,7 @@ mod tests {
             columns: 80,
             workspace: Some("alpha".into()),
             launched: None,
+            shell: vvorkflow_protocol::SessionShell::Posix,
         };
         assert!(registration.includes(&registration.cwd().unwrap(), &info));
         registration.cwd = dir.path().to_path_buf();

@@ -71,7 +71,8 @@ The app MUST conform to WCAG 2.2 Level AA.
    A tab moves with the items of its menu: move to the next or the previous group, and split right.\
    Split right moves a terminal, a browser page, Welcome or Settings to a new group, and opens a file in a new pane there, after which **Close** takes the old tab away.\
    Shift+F10 or the Menu key opens the menu of the focused tab (`useTabMenuKeys`).\
-   The side bar width changes with the menu of its header row, or with the arrow keys on the separator.
+   The side bar width changes with the menu of its header row, or with the arrow keys on the separator.\
+   A double-click on the separator gives the side bar its default width, `--vv-sidebar-w`, as **Default width** in that menu does: the panels of `react-resizable-panels` go back to their `defaultSize` at a double-click on their separator.
 7. A control that is inside a tab or a row, such as the close icon of a tab, is a pointer target only.\
    Give its action a keyboard shortcut or a menu item, so that interactive controls do not nest.\
    In a terminal on Windows and Linux, the program takes the Ctrl shortcuts, so leave the terminal first with `mod+Shift+E` (see [Terminal](#terminal)).
@@ -200,7 +201,10 @@ The shell follows value 5 of the [core values](../core-values.md).
 These rules apply to each kind of tab in each group of the editor area: a file, a diff, a review, a preview, a terminal, a browser page, Settings and Welcome.
 
 1. A tab is as wide as its title, up to `--vv-tab-max-w` (200 CSS pixels), and never wider than its group.\
-   The icon, the unsaved mark and the close icon keep their size.
+   The icon, the unsaved mark and the close icon keep their size.\
+   The row of the tabs is as wide as the tabs that it shows, also when a tab cuts a long title, so the empty part of the header starts after the last tab, and the count of the hidden tabs and the scroll of the row are right.\
+   The limit of the group is a container unit of the header (`100cqw`), because a percentage counts as no limit in the width of the row.\
+   While the header shows the count of the hidden tabs, the limit is the part of the row that shows, so that the hidden part of a tab does not count against the size of the targets near it (WCAG 2.2 SC 2.5.8).
 2. A longer title ends with an ellipsis on one line.\
    The suffix of a file tab stays, and the file name ends with the ellipsis, as in `very-long-na… (changes)`.\
    A suffix is `(changes)`, `(preview)`, `(read-only)` or the comparison of a review.\
@@ -217,6 +221,9 @@ These rules apply to each kind of tab in each group of the editor area: a file, 
    A browser page hides while a tooltip covers it, because a webview stays over the web UI; a tooltip at the side of the page, such as the tooltip of its tab above the tab, leaves it shown ([Browser panel](../architecture/workbench.md#browser-panel)).
 5. A row with more tabs than it shows scrolls on one line.\
    The selected tab of each group and the focused tab show in their row.\
+   When the row changes width, at a resize of the window, a move of a divider, a split or a maximize, it scrolls the least that shows the whole selected tab, as VS Code reveals its active tab at each layout (`keepActiveTabsInView`).\
+   When a split opens or closes and moves a group or a branch of groups, each row that moved MUST show its selected tab again, even at the same width.\
+   A change of layout MUST preserve the user's scroll position in other rows that keep their width.\
    The count of the hidden tabs keeps its width, so that a scroll does not change the width of the row.
 6. The focus ring and the accent line of the active tab follow the bounds of the tab.\
    The keyboard navigation, the tab menu, the middle button, a drag and a press on a tab do not change (see item 3 of [Accessibility](#accessibility)).
@@ -377,6 +384,35 @@ The Explorer follows value 4 of the [core values](../core-values.md).
    When an update takes away the focused row, the focus and the selection move to its next sibling, its previous sibling, or its nearest visible ancestor, in this order.
 6. A file shows the icon of its type ([File icons](#file-icons)).\
    A repository, a worktree and a folder keep their own icons.
+7. A drag of entries ([Explorer drags](../architecture/workbench.md#explorer-drags)) shows its target on one fixed layer over the layout, with no change of the layout: a ring on a row, and a border on a terminal or on the part of an editor group that the drop fills.\
+   The badge at the pointer uses `--popover`, and a copy shows the word **Copy** with an icon, so no state depends on color alone (SC 1.4.1).\
+   Each drag has an action with no drag, in the menu of the row and with the keys (SC 2.5.7).
+8. The tree selects one or more rows, as the Explorer of VS Code does, and tells the selection to screen readers (`aria-multiselectable` and `aria-selected`).\
+   A click selects only its row, and also opens a file or opens or closes a folder ([Tabs](../architecture/workbench.md#tabs), rule 8).\
+   Ctrl+click, or Command+click on macOS, adds its row to the selection or takes it out, also the last selected row, so that no row stays selected.\
+   Shift+click selects the rows from the anchor to its row, and Ctrl+Shift+click, or Command+Shift+click on macOS, adds those rows to the selection.\
+   A click with one of these modifiers MUST NOT open a file or open or close a folder.\
+   The anchor is the row of the last selection with no Shift: a click, a Ctrl+click or Command+click, a move of the focus, or Space.\
+   Shift with Up, Down, Home or End moves the focus and selects the rows from the anchor to the focus.\
+   With no modifier, a move of the focus with an arrow key, Home or End selects only the row of the focus, and so does Space.\
+   Ctrl+Space, or Command+Space on macOS, adds the row of the focus to the selection or takes it out.\
+   Ctrl+A, or Command+A on macOS, selects each row of the tree outside the closed folders, also the rows out of view.\
+   With no menu open, Escape cancels a cut or a copy first.\
+   Else, with more than one selected row, it keeps only the row of the focus selected, and with one or no selected row it does nothing.\
+   A right click on a selected row keeps the selection, and a right click on another row selects only that row, also when the row has no menu.\
+   A row that a closed folder hides, or that an update takes away, leaves the selection.\
+   `apps/desktop/src/pages/workbench/model/explorer-selection.ts` has these rules, and `apps/desktop/e2e/explorer-selection.spec.ts` checks them.
+9. The menu of a selected row and the keys act on each selected row.\
+   **Open** opens each selected file in a normal tab, in the order of the tree, and the menu has it only when a file is selected.\
+   Enter on Windows and Linux, and Command+Down on macOS, open the selected files in the same way, and open no folder, when a file or more than one row is selected.\
+   Else, when no row or only the row of the focus is selected, they select that row, and open its file or open or close its folder; with one other selected folder, they do nothing.\
+   **Open to the side** follows rule 21 of [Tabs](../architecture/workbench.md#tabs).\
+   **Cut**, **Copy** and **Move to trash** take each selected file and folder once, with a selected folder for its whole subtree, and no worktree or repository ([Entries](../architecture/files.md#entries), rules 6 and 7).\
+   A drag that starts on a selected file or folder takes the same entries; a worktree drags alone, and a repository does not drag ([Explorer drags](../architecture/workbench.md#explorer-drags), rule 1).\
+   **Paste** puts the cut or copied entries in the folder of the row of the menu, or of the row of the focus for its key: the folder itself, the folder of a file, or the root of a worktree.\
+   **Copy path** and **Copy relative path** copy the paths of the selected rows that they take ([Entries](../architecture/files.md#entries), rule 8).\
+   With more than one selected row, the menu MUST NOT show an action on one entry: **New file…**, **New folder…**, **Find in folder…**, **Rename…**, **Open in default app**, **Open in external terminal**, **Open with**, the action that shows the entry in the file manager ([External apps and file managers](../architecture/files.md#external-apps-and-file-managers)), and **Remove from workspace**.\
+   The key of Rename renames only the row of the focus.
 
 ## Search view
 

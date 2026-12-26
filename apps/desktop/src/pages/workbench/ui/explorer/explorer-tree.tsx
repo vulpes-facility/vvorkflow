@@ -1,5 +1,6 @@
 import { shortcutKey } from '../../model/shortcuts'
 import { commandKey, localKey } from '../../model/command-input'
+import { clickOpen, openRowMenu, type RowOpen } from '../../model/row-open'
 import {
   ChevronRight,
   Scissors,
@@ -23,16 +24,29 @@ import {
   ContextMenuTrigger,
 } from '@/shared/ui'
 import {
-  canTransfer,
+  entryNodeId,
   placeOf,
   revealName,
-  survivingRow,
   visibleRows,
   type RowPlace,
   type TreeNode,
 } from '../../model/explorer'
+import {
+  orderedSelectedPlaces,
+  reconcileSelection,
+  selectAll,
+  selectClick,
+  selectContextMenu,
+  selectMove,
+  selectRange,
+  selectToggle,
+  topmostSelectedPlaces,
+  type ExplorerSelectionState,
+} from '../../model/explorer-selection'
+import type { GroupZone } from '../../model/explorer-drag'
+import { useExplorerDrag } from './use-explorer-drag'
 
-interface ExplorerTreeProps {
+export interface ExplorerTreeProps {
   platform: Platform
   /** The accessible name of the tree. */
   label: string
@@ -42,10 +56,16 @@ interface ExplorerTreeProps {
   /** Gives the ids of the open nodes after the user opens or closes one. */
   onExpandedChange: (expanded: ReadonlySet<string>) => void
   /**
-   * Opens a file: in preview on a click or a keyboard open, and as a normal tab on
-   * a double-click (docs/architecture/workbench.md, "Tabs").
+   * Opens a file in the way of a row of a side bar view (`RowOpen`): a plain
+   * click opens a preview, Alt+click (Option+click on macOS) and Open to the
+   * side open it to the side, and Open and a double-click keep the file.
    */
-  onOpenFile?: (id: string, preview: boolean) => void
+  onOpenFile?: (id: string, open: RowOpen) => void
+  /**
+   * Open to the side for several files: the first file opens to the side,
+   * and the others open in its group.
+   */
+  onOpenToSide?: (ids: string[]) => void
   /** Tells the id and the kind of each row that the user selects. */
   onSelect?: (id: string, kind: TreeNode['kind']) => void
   /**
@@ -53,6 +73,13 @@ interface ExplorerTreeProps {
    * on a right click, Shift+F10, or the Menu key.
    */
   actions?: RowActions
+  /**
+   * Opens files that the user drags from the tree to an editor group, in the
+   * group of `group` or in a new group at `zone` (`useExplorerDrag`).
+   */
+  onOpenFiles?: (files: RowPlace[], group: Element, zone: GroupZone) => void
+  /** Tells why a drop of entries on a terminal pastes nothing. */
+  onDropRefused?: (message: string) => void
   /** The id of a row to select and focus as soon as it shows. */
   reveal?: string
   /** Tells that the row of `reveal` took the focus. */
@@ -63,17 +90,18 @@ interface ExplorerTreeProps {
 export interface RowActions {
   newFile?: (place: RowPlace) => void
   newFolder?: (place: RowPlace) => void
-  cutId?: string
-  cut?: (place: RowPlace) => void
+  cutIds?: ReadonlySet<string>
+  cut?: (places: RowPlace[]) => void
   cancel?: () => void
-  copyPath?: (place: RowPlace, relative: boolean) => void
+  copyPath?: (places: RowPlace[], relative: boolean) => void
   findInFolder?: (place: RowPlace) => void
   canPaste?: (place: RowPlace) => boolean
-  copy?: (place: RowPlace) => void
+  copy?: (places: RowPlace[]) => void
   paste?: (place: RowPlace) => void
-  move?: (from: RowPlace, to: RowPlace) => void
+  /** Moves or copies entries into a folder, by the rule of a paste. */
+  transfer?: (kind: 'copy' | 'move', items: RowPlace[], place: RowPlace) => void
   rename?: (place: RowPlace) => void
-  trash?: (place: RowPlace) => void
+  trash?: (places: RowPlace[]) => void
   openInApp?: (place: RowPlace) => void
   /** Opens a file with the app that the user picks in the chooser. */
   openWith?: (place: RowPlace) => FileLinkItem
@@ -97,46 +125,39 @@ export function ExplorerTree({
   expanded,
   onExpandedChange,
   onOpenFile,
+  onOpenToSide,
   onSelect,
   actions = {},
+  onOpenFiles,
+  onDropRefused,
   reveal,
   onRevealed,
 }: ExplorerTreeProps) {
-  /** The place of the row of the open menu, and the id of that row. */
-  // The row of the menu, with its place; a repository row has no place.
-  const [menu, setMenu] = useState<{ id: string; place?: RowPlace }>()
-  const [selectedId, setSelectedId] = useState<string | undefined>()
-  const [focusedId, setFocusedId] = useState<string | undefined>()
+  const [menuId, setMenuId] = useState<string>()
+  const [selection, setSelection] = useState<ExplorerSelectionState>(() => ({
+    selectedIds: new Set(),
+  }))
+  const { selectedIds, focusedId } = selection
   const items = useRef(new Map<string, HTMLLIElement>())
   // The item that has the focus, until the focus leaves the tree.
   const focusedItem = useRef<HTMLElement | null>(null)
 
   const rows = useMemo(() => visibleRows(nodes, expanded), [nodes, expanded])
-  /** Selects the row that the user chose. */
-  function select(id: string) {
-    setSelectedId(id)
-    const node = rows.find((row) => row.node.id === id)?.node
-    if (node) onSelect?.(id, node.kind)
-  }
-
-  // When an update takes away the focused row, the focus and the selection
-  // move to the nearest row that is left.
   const [previousRows, setPreviousRows] = useState(rows)
   if (rows !== previousRows) {
     setPreviousRows(rows)
-    const visible = new Set(rows.map((row) => row.node.id))
-    if (focusedId && !visible.has(focusedId)) {
-      const survivor = survivingRow(previousRows, rows, focusedId)
-      setFocusedId(survivor)
-      if (selectedId === focusedId) setSelectedId(survivor)
-    } else if (selectedId && !visible.has(selectedId)) {
-      setSelectedId(undefined)
-    }
+    setSelection(reconcileSelection(selection, previousRows, rows))
   }
-  const activeId =
-    focusedId && rows.some((row) => row.node.id === focusedId)
-      ? focusedId
-      : rows[0]?.node.id
+  const activeId = focusedId ?? rows[0]?.node.id
+  const places = useMemo(
+    () => orderedSelectedPlaces(rows, selectedIds),
+    [rows, selectedIds],
+  )
+  const entries = useMemo(
+    () => topmostSelectedPlaces(rows, selectedIds),
+    [rows, selectedIds],
+  )
+  const mac = platform === 'macos'
   // A large folder can have thousands of rows: only the rows near the scroll
   // area render, and the tab stop of the tree always does.
   const {
@@ -169,10 +190,7 @@ export function ExplorerTree({
     (!reveal || rows.some((row) => row.node.id === reveal))
   ) {
     setRevealedRow(reveal)
-    if (reveal) {
-      setFocusedId(reveal)
-      setSelectedId(reveal)
-    }
+    if (reveal) setSelection(selectClick(reveal))
   }
   useEffect(() => {
     if (!revealedRow) return
@@ -187,45 +205,83 @@ export function ExplorerTree({
     onExpandedChange(next)
   }
 
-  function focus(id: string) {
-    setFocusedId(id)
-    select(id)
+  function apply(next: ExplorerSelectionState) {
+    setSelection(next)
+    const id = next.focusedId
+    if (!id) return
+    const node = rows.find((row) => row.node.id === id)?.node
+    if (node) onSelect?.(id, node.kind)
     focusRow(id)
   }
 
-  function activate(node: TreeNode) {
-    if (node.kind === 'file') onOpenFile?.(node.id, true)
-    else if (node.expandable) toggle(node.id)
+  function click(node: TreeNode, event: React.MouseEvent) {
+    if (mac && event.ctrlKey) return
+    const mod = mac ? event.metaKey : event.ctrlKey
+    if (event.shiftKey) apply(selectRange(selection, rows, node.id, mod))
+    else if (mod) apply(selectToggle(selection, node.id))
+    else {
+      apply(selectClick(node.id))
+      if (node.kind !== 'file') {
+        if (node.expandable) toggle(node.id)
+        return
+      }
+      const way = clickOpen(event)
+      if (way) onOpenFile?.(node.id, way)
+    }
   }
 
-  const drag = useRef<
-    | { from: RowPlace; id: number; x: number; y: number; active: boolean }
-    | undefined
-  >(undefined)
-  const [hover, highlight] = useState<string>()
-  function destination(event: React.PointerEvent) {
-    const id = document
-      .elementFromPoint(event.clientX, event.clientY)
-      ?.closest<HTMLElement>('[role=treeitem]')?.dataset.nodeId
-    const row = rows.find((item) => item.node.id === id)
-    const to = row && placeOf(row.node)
-    const start = drag.current
-    if (row && start && to && canTransfer(start.from, to, true))
-      return { id, to }
+  const files = places.filter(({ kind }) => kind === 'file')
+  function open(node: TreeNode) {
+    // Toggling a row off leaves the focus there. Open the files still selected.
+    if (selectedIds.size > 1 || files.length) {
+      for (const file of files)
+        onOpenFile?.(entryNodeId(file.worktree, file.path), 'keep')
+      return
+    }
+    if (selectedIds.size && !selectedIds.has(node.id)) return
+    apply(selectClick(node.id))
+    if (node.kind === 'file') onOpenFile?.(node.id, 'keep')
+    else if (node.expandable) toggle(node.id)
   }
+  function openToSide() {
+    onOpenToSide?.(files.map((file) => entryNodeId(file.worktree, file.path)))
+  }
+
+  const drag = useExplorerDrag({
+    platform,
+    nodeOf: (id) => rows.find((row) => row.node.id === id)?.node,
+    placeOf,
+    // A drag of a selected entry takes the selection, as in VS Code.
+    itemsOf: (node) => {
+      const place = placeOf(node)
+      if (!place) return []
+      return place.path && selectedIds.has(node.id) && entries.length
+        ? entries
+        : [place]
+    },
+    closed: (node) => node.expandable && !expanded.has(node.id),
+    expand: (id) => toggle(id, true),
+    transfer: actions.transfer,
+    refuse: onDropRefused,
+    openFiles: onOpenFiles,
+  })
   // The native Edit menu of macOS can send a clipboard event to the row
   // instead of a keydown. Both routes use the same checks and never read
   // the system clipboard.
+  // Tabbing into a new tree can focus an entry before the first selection.
+  // A toggle that explicitly clears the selection must leave no batch.
+  function sources(place: RowPlace | undefined) {
+    return !selectedIds.size && !selection.anchorId && place?.path
+      ? [place]
+      : entries
+  }
   function transfer(place: RowPlace | undefined, operation: string) {
-    if (!place) return false
-    if (operation === 'cut' && place.path && actions.cut) actions.cut(place)
-    else if (operation === 'copy' && place.path && actions.copy)
-      actions.copy(place)
-    else if (
-      operation === 'paste' &&
-      actions.canPaste?.(place) &&
-      actions.paste
-    )
+    const from = sources(place)
+    if (operation === 'cut' && from.length && actions.cut) actions.cut(from)
+    else if (operation === 'copy' && from.length && actions.copy)
+      actions.copy(from)
+    // A keyboard paste can report why the destination is unavailable.
+    else if (operation === 'paste' && place && actions.paste)
       actions.paste(place)
     else return false
     return true
@@ -251,7 +307,7 @@ export function ExplorerTree({
     if (!row) return
     const { node } = row
     const place = placeOf(node)
-    const mac = platform === 'macos'
+    const from = sources(place)
     const mod = mac
       ? event.metaKey && !event.ctrlKey
       : event.ctrlKey && !event.metaKey
@@ -261,45 +317,45 @@ export function ExplorerTree({
       !event.shiftKey &&
       commandKey(event.nativeEvent)
     ) {
-      if (mac && event.key === 'ArrowDown') {
-        select(node.id)
-        activate(node)
-      } else if (
-        mac &&
-        place?.path &&
-        event.key === 'Backspace' &&
-        actions.trash
-      ) {
-        actions.trash(place)
-      } else {
-        const key = shortcutKey(event.nativeEvent, platform)
+      const key = shortcutKey(event.nativeEvent, platform)
+      if (key === 'a') apply(selectAll(selection, rows))
+      else if (event.key === ' ') apply(selectToggle(selection, node.id))
+      else if (mac && event.key === 'ArrowDown') open(node)
+      else if (mac && from.length && event.key === 'Backspace' && actions.trash)
+        actions.trash(from)
+      else {
         const operation = key && { x: 'cut', c: 'copy', v: 'paste' }[key]
         if (!operation || !transfer(place, operation)) return
       }
       event.preventDefault()
       return
     }
-    if (!localKey(event.nativeEvent, event.key === 'F10')) return
-    if (event.key === 'Escape' && (drag.current || actions.cancel)) {
-      drag.current = undefined
-      highlight(undefined)
-      actions.cancel?.()
+    const extend =
+      event.shiftKey &&
+      ['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)
+    if (!localKey(event.nativeEvent, extend || event.key === 'F10')) return
+    if (event.key === 'Escape') {
+      // The menu owns Escape from the moment it opens, even before
+      // the next frame moves the focus from the row to the menu.
+      if (item.closest('[data-slot="context-menu-trigger"][data-popup-open]'))
+        return
+      if (actions.cancel) actions.cancel()
+      else if (selectedIds.size > 1) apply(selectClick(node.id))
+      else return
       event.preventDefault()
       return
     }
-    if (place?.path) {
-      const action =
-        event.key === (mac ? 'Enter' : 'F2')
-          ? actions.rename
-          : !mac && event.key === 'Delete'
-            ? actions.trash
-            : undefined
-      if (action) {
-        event.preventDefault()
-        action(place)
-        return
-      }
+    if (place?.path && event.key === (mac ? 'Enter' : 'F2') && actions.rename) {
+      event.preventDefault()
+      actions.rename(place)
+      return
     }
+    if (!mac && event.key === 'Delete' && from.length && actions.trash) {
+      event.preventDefault()
+      actions.trash(from)
+      return
+    }
+    const focus = (id: string) => apply(selectMove(selection, rows, id, extend))
     const hasChildren = node.expandable
     const isOpen = hasChildren && expanded.has(node.id)
     let handled = true
@@ -325,11 +381,10 @@ export function ExplorerTree({
         focus(rows[rows.length - 1].node.id)
         break
       case 'Enter':
-        select(node.id)
-        activate(node)
+        open(node)
         break
       case ' ':
-        select(node.id)
+        apply(selectClick(node.id))
         break
       case 'ContextMenu':
       case 'F10': {
@@ -337,19 +392,8 @@ export function ExplorerTree({
           handled = false
           break
         }
-        // WebKit sends no contextmenu event for these keys: open the menu
-        // at the row, as a right click there would.
         const item = items.current.get(node.id)
-        if (!item) break
-        const { left, bottom } = item.getBoundingClientRect()
-        item.dispatchEvent(
-          new MouseEvent('contextmenu', {
-            bubbles: true,
-            cancelable: true,
-            clientX: left + 16,
-            clientY: bottom,
-          }),
-        )
+        if (item) openRowMenu(item)
         break
       }
       default:
@@ -360,7 +404,10 @@ export function ExplorerTree({
 
   // The rows are one flat list; aria-level, aria-setsize, and aria-posinset
   // tell the hierarchy. So each item takes its name from its own row only.
-  const place = menu?.place
+  const menu = rows.find(({ node }) => node.id === menuId)?.node
+  const target = menu && placeOf(menu)
+  const multiple = selectedIds.size > 1
+  const place = multiple ? undefined : target
   const canMake = place && (actions.newFile || actions.newFolder)
   const canChange =
     place && place.kind !== 'worktree' && (actions.rename || actions.trash)
@@ -373,44 +420,12 @@ export function ExplorerTree({
       ref={list}
       role="tree"
       aria-label={label}
+      aria-multiselectable
       onKeyDown={onKeyDown}
       onCut={onClipboard}
       onCopy={onClipboard}
       onPaste={onClipboard}
-      onPointerMove={(event) => {
-        const start = drag.current
-        if (!start || event.pointerId !== start.id || !(event.buttons & 1))
-          return
-        if (
-          !start.active &&
-          Math.hypot(event.clientX - start.x, event.clientY - start.y) > 6
-        ) {
-          event.currentTarget.setPointerCapture(event.pointerId)
-          start.active = true
-        }
-        if (start.active) highlight(destination(event)?.id)
-      }}
-      onPointerUp={(event) => {
-        const start = drag.current
-        const end = destination(event)
-        drag.current = undefined
-        highlight(undefined)
-        if (
-          start?.active &&
-          end &&
-          event.pointerId === start.id &&
-          event.button === 0
-        )
-          actions.move?.(start.from, end.to)
-      }}
-      onLostPointerCapture={() => {
-        drag.current = undefined
-        highlight(undefined)
-      }}
-      onPointerCancel={() => {
-        drag.current = undefined
-        highlight(undefined)
-      }}
+      {...drag.listProps}
       className="py-1 select-none"
     >
       {shown.map((item) => {
@@ -436,40 +451,33 @@ export function ExplorerTree({
               else items.current.delete(node.id)
             }}
             role="treeitem"
-            onPointerDown={(event) => {
-              drag.current = undefined
-              const from = placeOf(node)
-              if (
-                actions.move &&
-                from?.path &&
-                event.isPrimary &&
-                event.pointerType === 'mouse' &&
-                event.button === 0 &&
-                !event.ctrlKey &&
-                !event.metaKey &&
-                !event.altKey &&
-                !event.shiftKey
-              ) {
-                drag.current = {
-                  from,
-                  id: event.pointerId,
-                  x: event.clientX,
-                  y: event.clientY,
-                  active: false,
-                }
-              }
-            }}
+            onPointerDown={(event) => drag.press(node, event)}
             data-node-id={node.id}
             data-node-kind={node.kind}
             aria-level={level}
             aria-setsize={siblings}
             aria-posinset={position}
             aria-expanded={hasChildren ? isOpen : undefined}
-            aria-selected={node.id === selectedId}
+            aria-selected={selectedIds.has(node.id)}
             tabIndex={node.id === activeId ? 0 : -1}
+            onMouseDown={(event) => {
+              // Let the modified click use the previous selection and anchor
+              // before moving the focus to this row.
+              if (
+                event.button === 0 &&
+                (event.shiftKey || (mac ? event.metaKey : event.ctrlKey))
+              )
+                event.preventDefault()
+            }}
             onFocus={(event) => {
               focusedItem.current = event.currentTarget
-              setFocusedId(node.id)
+              setSelection((current) => {
+                // A toggle already moved the focus, even if it deselected
+                // this row. A direct focus change moves a single selection.
+                if (current.focusedId === node.id) return current
+                if (current.selectedIds.size === 1) return selectClick(node.id)
+                return { ...current, focusedId: node.id }
+              })
             }}
             onBlur={(event) => {
               // A removed item also loses the focus; only an item that is
@@ -480,28 +488,31 @@ export function ExplorerTree({
                   focusedItem.current = null
               })
             }}
-            className={cn(
-              'outline-none',
-              hover === node.id && 'bg-hover ring-1 ring-ring ring-inset',
-            )}
+            className="outline-none"
           >
             <Row
               node={node}
-              cut={node.id === actions.cutId}
+              cut={!!actions.cutIds?.has(node.id)}
               level={level}
               isOpen={isOpen}
               hasChildren={hasChildren}
-              onClick={() => {
-                focus(node.id)
-                activate(node)
-              }}
-              onDoubleClick={() => {
-                if (node.kind === 'file') onOpenFile?.(node.id, false)
+              onClick={(event) => click(node, event)}
+              onDoubleClick={(event) => {
+                // The first click of Alt+click opened the file to the side.
+                if (
+                  event.metaKey ||
+                  event.ctrlKey ||
+                  event.shiftKey ||
+                  event.altKey
+                )
+                  return
+                if (node.kind === 'file') onOpenFile?.(node.id, 'keep')
               }}
             />
           </li>
         )
       })}
+      {drag.layer}
     </ul>
   )
   if (
@@ -532,16 +543,21 @@ export function ExplorerTree({
           const node = rows.find(
             (row) => row.node.id === item?.dataset.nodeId,
           )?.node
-          const found = node && placeOf(node)
-          const repository =
-            node?.kind === 'repository' && actions.removeRepository
-          if (!node || (!found && !repository)) {
+          // Even a row without a menu takes the selection. Otherwise the next
+          // Delete can target the files selected before the right click.
+          if (node) apply(selectContextMenu(selection, node.id))
+          const available =
+            node &&
+            (multiple && selectedIds.has(node.id)
+              ? places.length > 0
+              : placeOf(node) ||
+                (node.kind === 'repository' && actions.removeRepository))
+          if (!node || !available) {
             event.stopPropagation()
             event.preventDefault()
             return
           }
-          focus(node.id)
-          setMenu({ id: node.id, place: found })
+          setMenuId(node.id)
         }}
       >
         {tree}
@@ -555,6 +571,16 @@ export function ExplorerTree({
           null
         }
       >
+        {menu && !!files.length && onOpenFile && (
+          <>
+            <ContextMenuItem onClick={() => open(menu)}>Open</ContextMenuItem>
+            {onOpenToSide && (
+              <ContextMenuItem onClick={openToSide}>
+                Open to the side
+              </ContextMenuItem>
+            )}
+          </>
+        )}
         {canMake && actions.newFile && (
           <ContextMenuItem onClick={() => actions.newFile?.(place)}>
             New file…
@@ -566,28 +592,28 @@ export function ExplorerTree({
           </ContextMenuItem>
         )}
         {canMake && canChange && <ContextMenuSeparator />}
-        {place?.path && actions.cut && (
-          <ContextMenuItem onClick={() => actions.cut?.(place)}>
+        {!!entries.length && actions.cut && (
+          <ContextMenuItem onClick={() => actions.cut?.(entries)}>
             Cut
           </ContextMenuItem>
         )}
-        {place && place.path && actions.copy && (
-          <ContextMenuItem onClick={() => actions.copy?.(place)}>
+        {!!entries.length && actions.copy && (
+          <ContextMenuItem onClick={() => actions.copy?.(entries)}>
             Copy
           </ContextMenuItem>
         )}
-        {place && actions.paste && actions.canPaste?.(place) && (
-          <ContextMenuItem onClick={() => actions.paste?.(place)}>
-            Paste…
+        {target && actions.paste && actions.canPaste?.(target) && (
+          <ContextMenuItem onClick={() => actions.paste?.(target)}>
+            Paste
           </ContextMenuItem>
         )}
-        {place && actions.copyPath && (
-          <ContextMenuItem onClick={() => actions.copyPath?.(place, false)}>
+        {!!places.length && actions.copyPath && (
+          <ContextMenuItem onClick={() => actions.copyPath?.(places, false)}>
             Copy path
           </ContextMenuItem>
         )}
-        {place?.path && actions.copyPath && (
-          <ContextMenuItem onClick={() => actions.copyPath?.(place, true)}>
+        {!!entries.length && actions.copyPath && (
+          <ContextMenuItem onClick={() => actions.copyPath?.(places, true)}>
             Copy relative path
           </ContextMenuItem>
         )}
@@ -601,8 +627,8 @@ export function ExplorerTree({
             Rename…
           </ContextMenuItem>
         )}
-        {canChange && actions.trash && (
-          <ContextMenuItem onClick={() => actions.trash?.(place)}>
+        {!!entries.length && actions.trash && (
+          <ContextMenuItem onClick={() => actions.trash?.(entries)}>
             Move to trash
           </ContextMenuItem>
         )}
@@ -624,11 +650,15 @@ export function ExplorerTree({
             {revealName(platform)}
           </ContextMenuItem>
         )}
-        {menu && !place && actions.removeRepository && (
-          <ContextMenuItem onClick={() => actions.removeRepository?.(menu.id)}>
-            Remove from workspace
-          </ContextMenuItem>
-        )}
+        {menu?.kind === 'repository' &&
+          !multiple &&
+          actions.removeRepository && (
+            <ContextMenuItem
+              onClick={() => actions.removeRepository?.(menu.id)}
+            >
+              Remove from workspace
+            </ContextMenuItem>
+          )}
       </ContextMenuContent>
     </ContextMenu>
   )
@@ -646,8 +676,8 @@ interface RowProps {
   level: number
   isOpen: boolean
   hasChildren: boolean
-  onClick: () => void
-  onDoubleClick: () => void
+  onClick: (event: React.MouseEvent) => void
+  onDoubleClick: (event: React.MouseEvent) => void
 }
 
 function Row({

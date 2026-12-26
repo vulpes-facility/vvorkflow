@@ -42,7 +42,20 @@ pub(super) struct Routes {
 
 impl Routes {
     pub(super) fn remove(&mut self, id: Uuid) -> Option<Route> {
-        let route = self.live.remove(&id)?;
+        let mut route = self.live.remove(&id)?;
+        // The other end can switch first and close this link while its
+        // roster is still in transit. Keep the last complete roster on
+        // the authenticated replacement until its own roster arrives.
+        if route.ready
+            && let Some(address) = &route.address
+            && let Some(next) = self.live.values_mut().find(|r| {
+                !r.ready && r.address.as_ref() == Some(address) && r.engine == route.engine
+            })
+        {
+            next.runs = std::mem::take(&mut route.runs);
+            next.ready = true;
+            return Some(route);
+        }
         let peer = route.peer();
         let until = Instant::now() + GRACE;
         let empty = self.lost.is_empty();
@@ -81,8 +94,16 @@ impl Routes {
         // matching run IDs settle early. Missing runs wait for the timer.
         self.lost
             .retain(|id, (seen, _)| seen.peer != peer && !runs.contains_key(id));
+        let first = !route.ready;
         route.runs = runs;
         route.ready = true;
+        // Only a link without a complete roster can replace another link.
+        // An update on the active link must not close a waiting link.
+        // This roster already settles presence for the same peer.
+        if first && let Some(address) = route.address.clone() {
+            self.live
+                .retain(|link, other| *link == id || other.address.as_ref() != Some(&address));
+        }
         Ok(())
     }
 }

@@ -33,6 +33,7 @@ import { ALargeSmall, Eye, Pencil, Undo2 } from 'lucide-react'
 import { isMarkdown } from '@/shared/markdown'
 import { MarkdownFile } from './markdown-file'
 import { Button } from '@/shared/ui'
+import { androidSettings } from '../api/settings-storage'
 import { sameFile, type DraftBook, type FileRef } from '../model/drafts'
 import { useNarrowPhone } from '../model/narrow'
 import { useFileTextZoom } from '../model/text-zoom'
@@ -88,6 +89,11 @@ function Source({
   // The version that the content of the editor comes from.
   const base = useRef(version)
   const [access] = useState(() => new Compartment())
+  const [wrapping] = useState(() => new Compartment())
+  const wrap = useSyncExternalStore(
+    androidSettings.subscribe,
+    () => androidSettings.snapshot().editorWordWrap,
+  )
   const edit = useEffectEvent(change)
   const initial = useEffectEvent(() => ({ text, version, reveal }))
   useEffect(() => {
@@ -106,7 +112,11 @@ function Source({
         keep.extension,
         access.of([]),
         lineNumbers(),
-        EditorView.lineWrapping,
+        wrapping.of(
+          androidSettings.snapshot().editorWordWrap
+            ? EditorView.lineWrapping
+            : [],
+        ),
         history(),
         keymap.of([...defaultKeymap, ...historyKeymap]),
         indentUnit.of(indentUnitText(indent)),
@@ -154,7 +164,16 @@ function Source({
       view.current = undefined
       editor.destroy()
     }
-  }, [name, access, keep])
+  }, [name, access, keep, wrapping])
+  useEffect(() => {
+    const editor = view.current
+    if (!editor) return
+    const wrapped = wrapping.get(editor.state) === EditorView.lineWrapping
+    if (wrapped === wrap) return
+    editor.dispatch({
+      effects: wrapping.reconfigure(wrap ? EditorView.lineWrapping : []),
+    })
+  }, [wrapping, wrap])
   useEffect(() => {
     view.current?.dispatch({
       effects: access.reconfigure([
@@ -184,7 +203,7 @@ function Source({
     const shownAgain = wasHidden.current && !hidden
     wasHidden.current = hidden
     if (!hidden && view.current) keep.refit(view.current, shownAgain)
-  }, [font, hidden, keep])
+  }, [font, hidden, keep, wrap])
   return (
     <div
       ref={host}

@@ -155,6 +155,8 @@ struct Route {
     address: Option<DirectAddress>,
     // Also identify a dialed loopback destination, without making it a direct route.
     destination: Option<DirectAddress>,
+    // This route has a complete roster from the current engine instance.
+    // It may have inherited that roster when the previous link closed.
     ready: bool,
     engine: Uuid,
     platform: String,
@@ -695,23 +697,26 @@ impl<'a> Link<'a> {
             }) {
                 return Err(());
             }
-            // One engine at a time listens on a saved address, so a newly
-            // authenticated link replaces every route there: a half-open
-            // socket after the peer wakes, or the runs of an instance that
-            // restarted or handed over without a close. Dropping a route
-            // drops its sender, which also ends its link.
-            routes.retain(|r| {
-                if r.address.as_ref() != Some(peer) {
-                    return true;
+            // At most one ready link and one waiting for its first roster
+            // share this address. Both belong to the same engine and keep
+            // the same history of earlier instances.
+            if let Some(current) = routes
+                .live
+                .values()
+                .find(|r| r.address.as_ref() == Some(peer))
+            {
+                replaced.clone_from(&current.replaced);
+                if current.engine != engine {
+                    replaced.push_back(current.engine);
+                    if replaced.len() > MAX_REPLACED {
+                        replaced.pop_front();
+                    }
                 }
-                replaced.append(&mut r.replaced);
-                replaced.push_back(r.engine);
-                false
-            });
-            replaced.retain(|id| *id != engine);
-            while replaced.len() > MAX_REPLACED {
-                replaced.pop_front();
             }
+            // A restart or handover invalidates the old runs at once. For
+            // the same instance, keep routing over the ready link until
+            // publish receives the complete roster on its replacement.
+            routes.retain(|r| r.address.as_ref() != Some(peer) || r.engine == engine && r.ready);
         }
         routes.live.insert(
             id,
@@ -744,11 +749,18 @@ impl<'a> Link<'a> {
         let mut roster = self.mail.peers.roster.subscribe();
         let mut parts = HashMap::new();
         channel.send_roster(self.mail.roster()).await?;
+        // A route can inherit a complete roster while this link is silent.
+        // Only a complete roster on this link cancels its first deadline.
+        let mut first_roster = Some(Instant::now() + DEADLINE);
         let mut pending = HashMap::<Uuid, Outgoing>::new();
         let changed = recovery::host_change();
         tokio::pin!(changed);
         loop {
-            let expiry = pending.values().map(|out| out.expires).min();
+            let expiry = pending
+                .values()
+                .map(|out| out.expires)
+                .chain(first_roster)
+                .min();
             tokio::select! {
                 _ = freeze.changed()=>return Err(()),
                 _ = &mut changed => return Err(()),
@@ -792,6 +804,7 @@ impl<'a> Link<'a> {
                             }
                         }
                         self.mail.peers.routes().publish(self.id, runs)?;
+                        first_roster = None;
                         self.mail.merge_descriptions(&edits);
                         self.mail.activity.changed();
                         if let Some(notify) = ready.take() {

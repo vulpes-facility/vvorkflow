@@ -45,11 +45,12 @@ import type { EditorSnapshot, ViewerSnapshot } from '../../model/workspace-tabs'
 import { isTextFile } from '../../model/documents'
 import { TabActions, tabFile } from '../../model/tab-actions'
 import { closingTabs } from '../../model/tab-order'
-import { revealName } from '../../model/explorer'
 import { commandName } from '../../model/shortcuts'
-import { PageProps } from '../page-props'
+import { PathMenuItems } from '../path-menu-items'
 import type { Reveal } from '../editor/reveal'
+import { revealTab } from './active-tab-in-view'
 import { focusContentOnPress } from './focus-tab'
+import { toggleGroupSize } from './editor-group-sizes'
 import {
   canSplit,
   closeTabs,
@@ -301,20 +302,15 @@ export function EditorTab({
   }, [api, containerApi])
   // The selected tab of a group shows in its row. Dockview scrolls to it when
   // it selects it, before the tab has its width, so scroll again when the tab
-  // changes its width. A width change of the row does not scroll, so that a
-  // scroll of the user or of a focus stays. A focus scrolls a tab into view.
+  // changes its width. A width change of the row scrolls to it too
+  // (`keepActiveTabsInView`); until then, a scroll of the user or of a focus
+  // stays. A focus scrolls a tab into view.
   useEffect(() => {
     const tab = trigger.current?.closest<HTMLElement>('[role="tab"]')
     const row = tab?.parentElement
     if (!tab || !row) return
     const reveal = () => {
-      if (tab.getAttribute('aria-selected') !== 'true') return
-      const box = tab.getBoundingClientRect()
-      const view = row.getBoundingClientRect()
-      if (box.left < view.left)
-        row.scrollLeft += Math.floor(box.left - view.left)
-      else if (box.right > view.right)
-        row.scrollLeft += Math.ceil(box.right - view.right)
+      if (tab.getAttribute('aria-selected') === 'true') revealTab(row, tab)
     }
     const sizes = new ResizeObserver(reveal)
     sizes.observe(tab)
@@ -344,9 +340,17 @@ export function EditorTab({
           // pinned tab open.
           if (event.button === 1 && !pinned) close()
         }}
-        onDoubleClick={() => {
+        onDoubleClick={(event) => {
+          if (
+            event.button !== 0 ||
+            (event.target instanceof Element &&
+              event.target.closest('[data-pointer-target]'))
+          )
+            return
           const panel = containerApi.getPanel(api.id)
-          if (panel) keepTab(panel)
+          if (!panel) return
+          if (panel.params?.preview) keepTab(panel)
+          else toggleGroupSize(containerApi, panel.group)
         }}
       >
         <Tooltip
@@ -565,7 +569,6 @@ function TabMenuItems({
 }) {
   const { openChanges, openPreview, copyPath, revealInExplorer, revealInOs } =
     useContext(TabActions)
-  const platform = useContext(PageProps)?.platform ?? 'linux'
   const journal = useContext(JournalContext)
   const { worktree, path } = params
   const file = tabFile(params)
@@ -664,34 +667,7 @@ function TabMenuItems({
       {file && paths && (
         <>
           <ContextMenuSeparator />
-          {copyPath && (
-            <ContextMenuItem
-              onClick={() => copyPath(file.worktree, file.path, false)}
-            >
-              {commandName('copy-path')}
-            </ContextMenuItem>
-          )}
-          {copyPath && file.worktree !== undefined && (
-            <ContextMenuItem
-              onClick={() => copyPath(file.worktree, file.path, true)}
-            >
-              {commandName('copy-relative-path')}
-            </ContextMenuItem>
-          )}
-          {revealInExplorer && file.worktree !== undefined && (
-            <ContextMenuItem
-              onClick={() => revealInExplorer(file.worktree!, file.path)}
-            >
-              {commandName('reveal-in-explorer')}
-            </ContextMenuItem>
-          )}
-          {revealInOs && file.worktree !== undefined && (
-            <ContextMenuItem
-              onClick={() => revealInOs(file.worktree!, file.path)}
-            >
-              {revealName(platform)}
-            </ContextMenuItem>
-          )}
+          <PathMenuItems worktree={file.worktree} path={file.path} />
         </>
       )}
       {openChanges &&

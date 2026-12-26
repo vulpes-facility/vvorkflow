@@ -1,5 +1,6 @@
 import { getVersion } from '@tauri-apps/api/app'
 import { invoke } from '@tauri-apps/api/core'
+import { releaseTag } from '../model/version-notice'
 
 /** Reserve the width of this build's version until the app core answers. */
 export { version as buildVersion } from '../../../../src-tauri/tauri.conf.json'
@@ -10,8 +11,8 @@ export function appVersion() {
 }
 
 /** The tag of a release that is newer than this app, or null. */
-export function checkRelease() {
-  return invoke<unknown>('check_release')
+export async function checkRelease() {
+  return releaseTag.parse(await invoke<unknown>('check_release'))
 }
 /** Opens the page of the release with this tag, or the list of releases. */
 export function openReleasePage(tag?: string) {

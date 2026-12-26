@@ -9,6 +9,10 @@ import {
 import { fn } from 'storybook/test'
 import { WorkbenchPage, type WorkspaceTabs } from '../../src/pages/workbench'
 import { CloseDialog } from '../../src/pages/workbench/ui/editor-area/close-dialog'
+import {
+  SwitchProgress,
+  type Switching,
+} from '../../src/pages/workbench/model/switch-progress'
 import { MacTrafficLights } from '../../fixtures/mac-traffic-lights'
 import {
   expandedPaths,
@@ -93,6 +97,8 @@ declare global {
   interface Window {
     externalEntries?: string[][]
     handlerRequests?: number
+    /** The time that the open of a recent workspace takes, in ms. */
+    openDelay?: number
   }
 }
 
@@ -454,6 +460,8 @@ export const Explorer: Story = { args: { repositories, expandedPaths } }
 
 /** A file ready to move. The screen check cuts it in the tree. */
 export const ExplorerCut: Story = { ...Explorer }
+/** The screen test selects a range of files without opening a preview. */
+export const ExplorerSelection: Story = { ...Explorer }
 
 export const OpenWithApps: Story = { ...Explorer }
 export const OpenWithWindows: Story = {
@@ -1484,6 +1492,8 @@ export const Workspaces: Story = {
     })
     const kept = useRef(workspaceStates())
     const [key, setKey] = useState(recentWorkspaces[0]!.id)
+    const [switching, setSwitching] = useState<Switching>()
+    const [progress] = useState(() => new SwitchProgress(setSwitching))
     const workspace = useMemo(
       () => ({
         key,
@@ -1504,7 +1514,16 @@ export const Workspaces: Story = {
         changes={files.changes}
         workspace={workspace}
         terminals={workspaceTerminals[key]}
-        onOpenRecentWorkspace={(next) => setKey(next.id)}
+        switching={switching}
+        // A switch with its progress, as the switches of the app make it
+        // (`WorkspaceSwitch`), which takes the time that a test sets.
+        onOpenRecentWorkspace={(next) => {
+          const end = progress.start(next.name)
+          setTimeout(() => {
+            setKey(next.id)
+            end()
+          }, window.openDelay ?? 0)
+        }}
       />
     )
   },

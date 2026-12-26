@@ -27,6 +27,7 @@ import type {
   SettingsRequest,
   SettingsSource,
 } from '../model/settings'
+import type { Switching } from '../model/switch-progress'
 import type { UpdateSource } from '../model/updates'
 import type { WorkspaceJournal } from '../model/workspace-journal'
 import type { WorkspaceView } from '../model/workspace-tabs'
@@ -42,6 +43,11 @@ export interface WorkbenchPageProps {
    * did not reach it.
    */
   reconnecting?: boolean
+  /**
+   * The switch of the workspace that runs for `PROGRESS_DELAY` or more,
+   * which the status bar shows (`SwitchProgress`).
+   */
+  switching?: Switching
   terminalProblem?: string
   /** A problem with the workspace file; `info` is a notice, not an error. */
   syncProblem?: {

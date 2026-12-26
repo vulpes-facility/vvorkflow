@@ -4,6 +4,7 @@ import {
   Dialog,
   DialogClose,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -24,6 +25,10 @@ interface NameDialogProps {
    * of its last name, after its last `/`, before its last dot is selected.
    */
   initialName?: string
+  /** A batch can ask for the next name while the dialog stays open. */
+  requestId?: string
+  /** Skip a name conflict and continue the remaining items. */
+  onSkip?: () => void
   /**
    * Does the action with this name. When it rejects, the dialog stays open
    * and shows the message of the error. The signal aborts when the dialog
@@ -52,6 +57,8 @@ export function NameDialog({
   title,
   action,
   initialName = '',
+  requestId,
+  onSkip,
   onSubmit,
   finalFocus,
 }: NameDialogProps) {
@@ -59,11 +66,17 @@ export function NameDialog({
   // opens again while the last one still fades out.
   const [opening, setOpening] = useState(() => ({
     open,
+    requestId,
     id: 0,
     closed: new AbortController(),
   }))
-  if (open && !opening.open)
-    setOpening({ open, id: opening.id + 1, closed: new AbortController() })
+  if (open && (!opening.open || requestId !== opening.requestId))
+    setOpening({
+      open,
+      requestId,
+      id: opening.id + 1,
+      closed: new AbortController(),
+    })
   if (!open && opening.open) setOpening({ ...opening, open })
 
   // The signal aborts in the same moment as the close, before the dialog
@@ -91,6 +104,7 @@ export function NameDialog({
           title={title}
           action={action}
           initialName={initialName}
+          onSkip={onSkip}
           signal={opening.closed.signal}
           onSubmit={onSubmit}
           onDone={close}
@@ -104,6 +118,7 @@ function NameForm({
   title,
   action,
   initialName,
+  onSkip,
   signal,
   onSubmit,
   onDone,
@@ -111,6 +126,7 @@ function NameForm({
   title: string
   action: string
   initialName: string
+  onSkip?: () => void
   /** Aborts when this opening of the dialog closes. */
   signal: AbortSignal
   onSubmit: (name: string, signal: AbortSignal) => Promise<void>
@@ -162,7 +178,13 @@ function NameForm({
       }}
     >
       <DialogHeader>
-        <DialogTitle>{title}</DialogTitle>
+        <DialogTitle className="wrap-anywhere">{title}</DialogTitle>
+        {onSkip && (
+          <DialogDescription>
+            This name is already in use. Choose a different name, skip this item
+            or cancel the rest.
+          </DialogDescription>
+        )}
       </DialogHeader>
       <div className="grid gap-1.5">
         <label
@@ -202,6 +224,16 @@ function NameForm({
         <DialogClose render={<Button type="button" variant="ghost" />}>
           Cancel
         </DialogClose>
+        {onSkip && (
+          <Button
+            type="button"
+            variant="outline"
+            disabled={pending}
+            onClick={onSkip}
+          >
+            Skip
+          </Button>
+        )}
         <Button type="submit" disabled={!name.trim() || pending}>
           {action}
         </Button>

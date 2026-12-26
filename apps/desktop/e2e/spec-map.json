@@ -30,6 +30,7 @@
     "src/pages/workbench/index.ts",
     "src/pages/workbench/ui/activity-bar/**",
     "src/pages/workbench/ui/editor-area/editor-area.tsx",
+    "src/pages/workbench/ui/editor-area/editor-group-sizes.ts",
     "src/pages/workbench/ui/editor-area/focus-tab.ts",
     "src/pages/workbench/ui/editor-area/panels.tsx",
     "src/pages/workbench/ui/editor-area/tabs.ts",
@@ -41,6 +42,7 @@
     "src/pages/workbench/model/command-input.ts",
     "src/pages/workbench/model/display-path.ts",
     "src/pages/workbench/model/layout.ts",
+    "src/pages/workbench/model/mouse-navigation.ts",
     "src/pages/workbench/model/navigation.ts",
     "src/pages/workbench/model/notices.ts",
     "src/pages/workbench/model/settings.ts",
@@ -228,13 +230,18 @@
       "sources": [
         "src/pages/workbench/ui/explorer/**",
         "src/pages/workbench/model/explorer.ts",
+        "src/pages/workbench/model/explorer-selection.ts",
+        "src/pages/workbench/model/explorer-transfer.ts",
+        "src/pages/workbench/model/explorer-drag.ts",
         "src/pages/workbench/api/engine-explorer.ts",
         "src/shared/api/workspace-watch.ts",
         "src/shared/api/worktrees.ts"
       ],
       "specs": [
         "e2e/android.spec.ts",
+        "e2e/explorer-drag.spec.ts",
         "e2e/explorer-menu.spec.ts",
+        "e2e/explorer-selection.spec.ts",
         "e2e/files.spec.ts",
         "e2e/linked-worktree.spec.ts",
         "e2e/os-drop.spec.ts",
@@ -255,10 +262,15 @@
       "sources": [
         "src/pages/workbench/ui/file-drop/**",
         "src/pages/workbench/model/os-drop.ts",
+        "src/pages/workbench/model/paste-paths.ts",
         "src/pages/workbench/api/file-drops.ts",
         "fixtures/file-drops.ts"
       ],
-      "specs": ["e2e/os-drop.spec.ts", "e2e/terminal-paste-rules.spec.ts"]
+      "specs": [
+        "e2e/explorer-drag.spec.ts",
+        "e2e/os-drop.spec.ts",
+        "e2e/terminal-paste-rules.spec.ts"
+      ]
     },
     {
       "sources": [
@@ -281,6 +293,19 @@
         "stories/screens/media-viewer.stories.tsx"
       ],
       "specs": ["e2e/media-viewer.spec.ts"]
+    },
+    {
+      "sources": [
+        "src/pages/workbench/model/row-open.ts",
+        "src/pages/workbench/model/side-group.ts",
+        "src/pages/workbench/ui/path-menu-items.tsx"
+      ],
+      "specs": [
+        "e2e/search.spec.ts",
+        "e2e/source-control.spec.ts",
+        "e2e/preview-tabs.spec.ts",
+        "e2e/tab-pins.spec.ts"
+      ]
     },
     {
       "sources": [
@@ -361,6 +386,17 @@
         "fixtures/browser.ts"
       ],
       "specs": ["e2e/browser.spec.ts", "e2e/tab-titles.spec.ts"]
+    },
+    {
+      "sources": [
+        "src/pages/workbench/ui/editor-area/active-tab-in-view.ts",
+        "src/pages/workbench/model/reveal-tab.ts"
+      ],
+      "specs": [
+        "e2e/active-tab.spec.ts",
+        "e2e/editor-groups.spec.ts",
+        "e2e/tab-titles.spec.ts"
+      ]
     },
     {
       "sources": [

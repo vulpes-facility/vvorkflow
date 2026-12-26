@@ -155,6 +155,7 @@ mod tests {
             rows: 24,
             workspace: workspace.map(Into::into),
             launched: None,
+            shell: None,
         })
     }
 

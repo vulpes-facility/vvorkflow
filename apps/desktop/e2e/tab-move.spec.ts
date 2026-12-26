@@ -128,6 +128,69 @@ test('a drag moves a tab in its strip and to another group', async ({
     ])
 })
 
+// The empty part of a strip starts no drag of its group, as in VS Code, and
+// a press whose release the page does not get ends at a move with no button,
+// a blur of the window or Escape (docs/architecture/workbench.md, "Tabs",
+// rule 6).
+test('the empty part of a strip moves no group, and a move with no button, Escape or a blur ends a held drag of a tab', async ({
+  page,
+  browserName,
+}) => {
+  await open(page, 'windows')
+  const before = await groups(page)
+  /** The shield of dockview, which turns off the selection during a press. */
+  const shield = () =>
+    page.evaluate(() =>
+      document.documentElement.style.getPropertyValue('user-select'),
+    )
+  const ghost = () =>
+    page.evaluate(() =>
+      [...document.body.querySelectorAll(':scope > *')].some((element) =>
+        element.textContent?.startsWith('Multiple Panels'),
+      ),
+    )
+  const empty = (await page
+    .locator('.dv-void-container')
+    .first()
+    .boundingBox())!
+  await page.mouse.move(empty.x + empty.width / 2, empty.y + empty.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(empty.x + empty.width / 2, empty.y + 200, { steps: 10 })
+  expect(await ghost()).toBe(false)
+  expect(await shield()).toBe('')
+  await page.mouse.up()
+  expect(await groups(page)).toEqual(before)
+
+  const ends = ['Escape', 'blur', 'a move with no button'] as const
+  for (const end of ends) {
+    // Only CDP gives a move with no button while the button is down.
+    if (end === 'a move with no button' && browserName !== 'chromium') break
+    const box = (await tab(page, 'claude').boundingBox())!
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(box.x + box.width / 2 + 60, box.y + 4, { steps: 8 })
+    await expect.poll(shield).toBe('none')
+    if (end === 'Escape') await page.keyboard.press('Escape')
+    else if (end === 'blur')
+      await page.evaluate(() => window.dispatchEvent(new Event('blur')))
+    else
+      await (
+        await page.context().newCDPSession(page)
+      ).send('Input.dispatchMouseEvent', {
+        type: 'mouseMoved',
+        x: box.x + box.width / 2 + 80,
+        y: box.y + 4,
+        button: 'none',
+        buttons: 0,
+      })
+    await expect.poll(shield, { message: end }).toBe('')
+    await page.mouse.up()
+    // A cancel drops nothing.
+    if (end !== 'a move with no button')
+      expect(await groups(page)).toEqual(before)
+  }
+})
+
 test('the order after a move and after a drag goes to the state of the workspace', async ({
   page,
 }) => {

@@ -11,6 +11,7 @@ import type { CommandEntry } from './menus'
 import { chordStep, type ChordStep } from './chords'
 import { dispatchCommand, type Command } from './commands'
 import { hasModal, windowKey } from './command-input'
+import { mouseNavigationAction } from './mouse-navigation'
 import {
   bindings,
   commandOf,
@@ -184,6 +185,33 @@ export function useWorkbenchCommands(
       window.removeEventListener('blur', cancel)
     }
   }, [wait])
+
+  useEffect(() => {
+    // Cancel the history of the webview on mousedown. Cancelling pointerdown
+    // instead also suppresses mouseup in WKWebView.
+    const navigate = (event: MouseEvent) => {
+      const id = mouseNavigationAction(event.button)
+      if (!id) return
+      event.preventDefault()
+      if (event.type !== 'mouseup') return
+      // A child browser page owns its own history and takes the focus away
+      // from the document of the workbench.
+      if (
+        !document.hasFocus() ||
+        document.activeElement?.matches('iframe, webview')
+      )
+        return
+      runCommand(id)
+    }
+    window.addEventListener('mousedown', navigate, true)
+    window.addEventListener('mouseup', navigate, true)
+    window.addEventListener('auxclick', navigate, true)
+    return () => {
+      window.removeEventListener('mousedown', navigate, true)
+      window.removeEventListener('mouseup', navigate, true)
+      window.removeEventListener('auxclick', navigate, true)
+    }
+  }, [runCommand])
 
   /**
    * Runs a command of a menu. While a chord waits on macOS, a command of the

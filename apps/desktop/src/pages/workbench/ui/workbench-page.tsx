@@ -78,6 +78,9 @@ import {
   openFile,
   openForAgent,
   openReview,
+  openDropped,
+  openFilesTogether,
+  type OpenWay,
   showPreview,
   toggleMarkdown,
   showTab,
@@ -101,6 +104,10 @@ import {
   focusGroupAt,
   stepGroup,
 } from './editor-area/tabs'
+import {
+  resetGroupSizes,
+  toggleGroupSize,
+} from './editor-area/editor-group-sizes'
 import { ClosedTabHistory, closedTab } from '../model/closed-tabs'
 import { documentKey, EditorDocumentHub } from '../model/editor-documents'
 import { EditorDocuments, type DocumentEdit } from './editor/shared-document'
@@ -161,6 +168,7 @@ import { languageChoices, languageOf } from '../model/languages'
 import { isTextFile } from '../model/documents'
 import { localKey, hasModal } from '../model/command-input'
 import { LiveDocuments, TabActions, tabFile } from '../model/tab-actions'
+import type { RowOpen } from '../model/row-open'
 import {
   directoryQuery,
   entryOfNodeId,
@@ -651,6 +659,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     entry(id, commandName(id), run)
   const activePanel = active?.panel
   const dock = active?.dock
+  const [split, setSplit] = useState(false)
   const activeFile = tabFile(active?.params)
   // The tabs that the user closed in the workspace of the window, for Reopen
   // closed tab; a switch to another workspace starts a new list.
@@ -723,8 +732,19 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     history.changes(previousStates.current, states)
     previousStates.current = states
   })
+  // A switch of the workspace that runs is the result of the last action
+  // until it ends. As the wait of a chord, it has no entry in the
+  // notifications.
+  const switchNotice: Notice | undefined = props.switching && {
+    source: 'Workspace',
+    message: `Opening ${props.switching.name}…`,
+    tone: 'info',
+    level: 'action',
+    busy: true,
+  }
   const notice = firstNotice([
     backupError,
+    switchNotice,
     ...activeNotices,
     actionError,
     dropNotice,
@@ -1122,6 +1142,16 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     ),
     ...command('focus-next-group', dock && (() => stepGroup(dock, 1))),
     ...command('focus-previous-group', dock && (() => stepGroup(dock, -1))),
+    ...command(
+      'reset-editor-group-sizes',
+      dock && split ? () => resetGroupSizes(dock) : undefined,
+    ),
+    ...command(
+      'toggle-editor-group-size',
+      dock && activePanel && split
+        ? () => toggleGroupSize(dock, activePanel.group)
+        : undefined,
+    ),
     ...(platform === 'macos'
       ? command('close-window', closeWindow)
       : command('exit', windowControls?.quit)),
@@ -1436,6 +1466,10 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       openNewTerminals(api)
       const panels = () => setTabIds(new Set(api.panels.map(({ id }) => id)))
       panels()
+      // The same dock can gain or lose a group without changing its active tab.
+      const groups = () => setSplit(api.groups.length > 1)
+      groups()
+      api.onDidLayoutChange(groups)
       const activate = () => {
         const panel = api.activePanel
         setPalette((current) => (current === 'language' ? undefined : current))
@@ -1647,18 +1681,18 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
    * for a single click, a match of the search or Quick Open (`preview`),
    * while the setting is on, and else in a normal tab.
    */
+  /** The way of an open of a row of a side bar view, after the setting. */
+  function wayOf(open: RowOpen): OpenWay {
+    if (open === 'side') return { side: true }
+    return open === 'preview' && previewTabs ? { preview: true, guard } : {}
+  }
   function openFileTab(
     api: DockviewApi,
     worktree: string,
     path: string,
-    { preview, reveal }: { preview: boolean; reveal?: Reveal },
+    { open, reveal }: { open: RowOpen; reveal?: Reveal },
   ) {
-    openFile(
-      api,
-      worktree,
-      path,
-      preview && previewTabs ? { reveal, preview: true, guard } : { reveal },
-    )
+    openFile(api, worktree, path, { reveal, ...wayOf(open) })
   }
   // The files that the programs of the terminals name, on the engine of the
   // workspace (docs/architecture/terminals.md, "Links").
@@ -1786,11 +1820,34 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                       folderOfRow(worktree, entryOfNodeId(id)?.path, kind),
                     )
                 }}
-                onOpenFile={(id, preview) => {
+                onOpenFiles={
+                  props.files &&
+                  ((files, at, zone) =>
+                    openTab((api) => openDropped(api, files, at, zone)))
+                }
+                onDropRefused={(message) =>
+                  reportDrop({
+                    source: 'Files',
+                    message,
+                    level: 'action',
+                    dismiss: () => reportDrop(undefined),
+                  })
+                }
+                // Open to the side shows wherever Open shows: both open tabs
+                // only with the files of the engine, and both tell each open.
+                onOpenToSide={(ids) => {
+                  const files = ids.flatMap((id) => entryOfNodeId(id) ?? [])
+                  if (props.files)
+                    openTab((api) =>
+                      openFilesTogether(api, files, { side: true }),
+                    )
+                  for (const id of ids) props.onOpenFile?.(id)
+                }}
+                onOpenFile={(id, open) => {
                   const entry = entryOfNodeId(id)
                   if (props.files && entry)
                     openTab((api) =>
-                      openFileTab(api, entry.worktree, entry.path, { preview }),
+                      openFileTab(api, entry.worktree, entry.path, { open }),
                     )
                   props.onOpenFile?.(id)
                 }}
@@ -1880,10 +1937,11 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                   guard.has(panel.id),
               )
             }
-            open={(tree, path, comparison) =>
+            open={(tree, path, way, comparison) =>
               openTab((api) => {
-                if (comparison) openReview(api, tree, path, comparison)
-                else openFile(api, tree, path)
+                if (comparison)
+                  openReview(api, tree, path, comparison, wayOf(way))
+                else openFile(api, tree, path, wayOf(way))
               })
             }
           />
@@ -1911,16 +1969,17 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                 dirty={(tree, path) =>
                   guard.hasDocument(documentKey(tree, path))
                 }
-                onOpenMatch={(
-                  worktree,
-                  { path, line, column, length },
-                  preview,
-                ) => {
+                onOpen={(worktree, path, open, match) => {
                   if (props.files)
                     openTab((api) =>
                       openFileTab(api, worktree, path, {
-                        preview,
-                        reveal: { line, column, length, at: Date.now() },
+                        open,
+                        reveal: match && {
+                          line: match.line,
+                          column: match.column,
+                          length: match.length,
+                          at: Date.now(),
+                        },
                       }),
                     )
                 }}
@@ -1943,7 +2002,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         open: (worktree, path) => {
           if (worktrees.includes(worktree))
             openTab((api) =>
-              openFileTab(api, worktree, path, { preview: true }),
+              openFileTab(api, worktree, path, { open: 'preview' }),
             )
         },
       },
@@ -2299,6 +2358,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                               <div className="min-h-0 flex-1">
                                 <PageActions.Provider value={pageActions}>
                                   <EditorArea
+                                    busy={!!props.switching}
                                     components={panelComponents}
                                     onReady={onEditorReady}
                                     onNewTab={(group) => {
@@ -2465,7 +2525,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                         local,
                         worktrees,
                         workspace: workspace !== undefined,
-                        windows: platform === 'windows',
+                        platform,
                       }}
                       onOpenFiles={(files, at) =>
                         openTab((api) => {
@@ -2474,7 +2534,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                             .find((group) => group.element.contains(at))
                             ?.api.setActive()
                           for (const { worktree, path } of files)
-                            openFileTab(api, worktree, path, { preview: false })
+                            openFileTab(api, worktree, path, { open: 'keep' })
                         })
                       }
                       onOpenFolder={onOpenPath}

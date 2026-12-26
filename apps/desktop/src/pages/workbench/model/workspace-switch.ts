@@ -1,4 +1,5 @@
 import type { Repository, SessionInfo, Workspace } from '@/shared/api'
+import { SwitchProgress, type Switching } from './switch-progress'
 import { continuedKeys } from './terminal-owner'
 import type { WorkspaceTabs } from './workspace-tabs'
 
@@ -54,7 +55,29 @@ export interface SwitchSteps {
   changed: () => void
   /** The window shows no workspace, because another window owns it. */
   leave: () => void
+  /**
+   * Shows the switch that runs, after `PROGRESS_DELAY`, or none when it
+   * ends (`SwitchProgress`).
+   */
+  progress: (switching: Switching | undefined) => void
+  /** Runs `run` after the next paint of the window. */
+  afterPaint: (run: () => void) => void
 }
+
+/** The phases of a switch, in their order. */
+const phases = [
+  'start',
+  'read',
+  'claim',
+  'open',
+  'flush',
+  'show',
+  'render',
+] as const
+
+/** The name of the User Timing mark of a phase. */
+const markName = (phase: (typeof phases)[number]) =>
+  `workspace switch: ${phase}`
 
 /**
  * The switches of the workspace of a window (`docs/architecture/workspaces.md`,
@@ -72,10 +95,20 @@ export interface SwitchSteps {
  * window shows only what it owns: when the app core refuses the workspace
  * that the window shows, the window shows none, and the owner has the focus.
  * The window watches the workspace file of the workspace that it shows, once
- * for each key.
+ * for each key. A request that switches to another workspace shows its
+ * progress until it shows the workspace, fails or a newer request replaces
+ * it.
  */
 export class WorkspaceSwitch {
   private readonly steps: SwitchSteps
+  private readonly progress: SwitchProgress
+  /** The request of the switch that runs, and the end of its progress. */
+  private switching?: { request: number; end: () => void }
+  /**
+   * The request of the last switch to another workspace, whose phases the
+   * window marks until a newer request comes.
+   */
+  private timed?: number
   private generation = 0
   /** The key of the workspace that the window shows. */
   private selected?: string
@@ -91,11 +124,43 @@ export class WorkspaceSwitch {
 
   constructor(steps: SwitchSteps) {
     this.steps = steps
+    this.progress = new SwitchProgress(steps.progress)
   }
 
-  /** Starts a request, which replaces the earlier ones. */
-  next(): number {
-    return ++this.generation
+  /**
+   * Starts a request, which replaces the earlier ones. A switch to another
+   * workspace gives the `name` of that workspace, for its progress.
+   */
+  next(name?: string): number {
+    const request = ++this.generation
+    if (name === undefined) {
+      this.switching = undefined
+      this.timed = undefined
+      this.progress.stop()
+    } else {
+      this.switching = { request, end: this.progress.start(name) }
+      this.timed = request
+      for (const phase of phases) performance.clearMarks(markName(phase))
+      this.mark(request, 'start')
+    }
+    return request
+  }
+
+  /**
+   * Marks the end of a phase of the switch of `request` for the performance
+   * tools of the page (User Timing), only while it is the last switch to
+   * another workspace and no request came after it
+   * (`docs/architecture/workspaces.md`, "Workspace switches", rule 4).
+   */
+  private mark(request: number, phase: (typeof phases)[number]) {
+    if (this.timed === request) performance.mark(markName(phase))
+  }
+
+  /** Ends the progress of the switch of `request`, such as at a failure. */
+  end(request: number): void {
+    if (this.switching?.request !== request) return
+    this.switching.end()
+    this.switching = undefined
   }
 
   /** Whether no request came after `request`. */
@@ -126,6 +191,7 @@ export class WorkspaceSwitch {
     detached?: string[],
   ): Promise<boolean> {
     if (!this.isCurrent(request)) return false
+    this.mark(request, 'read')
     const { key } = workspace
     const same = key === this.selected
     const shown = this.selected ? [this.selected, ...this.continued] : []
@@ -133,6 +199,7 @@ export class WorkspaceSwitch {
     try {
       const first = await this.claim(request, key, shown)
       if (!first) return false
+      this.mark(request, 'claim')
       const opened = await this.open(workspace, continues, request, same)
       if (!opened) return false
       // A workspace continues the last one when it takes its tabs, and the
@@ -154,6 +221,7 @@ export class WorkspaceSwitch {
       this.continued = from
       if (this.claimedBy === request) this.claimedBy = undefined
       committed = true
+      this.mark(request, 'show')
       this.steps.show({
         workspace,
         state: opened.state,
@@ -161,13 +229,19 @@ export class WorkspaceSwitch {
         from,
         detached,
       })
+      if (this.timed === request)
+        this.steps.afterPaint(() => this.mark(request, 'render'))
+      this.end(request)
       this.follow(workspace)
       // Then it lets go of the workspaces that it no longer shows.
       if (kept.length > from.length)
         await this.inOrder(() => this.take(key, from))
       return true
     } finally {
-      if (!committed) await this.giveBack(request)
+      if (!committed) {
+        this.end(request)
+        await this.giveBack(request)
+      }
     }
   }
 
@@ -207,12 +281,10 @@ export class WorkspaceSwitch {
       continues || same ? undefined : steps.tabs(workspace.state, roots),
       continues || same ? undefined : steps.sessions(),
     ])
-    if (
-      !this.isCurrent(request) ||
-      !(await steps.flush()) ||
-      !this.isCurrent(request)
-    )
-      return undefined
+    if (!this.isCurrent(request)) return undefined
+    this.mark(request, 'open')
+    if (!(await steps.flush()) || !this.isCurrent(request)) return undefined
+    this.mark(request, 'flush')
     return { state, sessions: sessions ?? [] }
   }
 

@@ -18,24 +18,48 @@ import {
 } from '@/shared/api'
 import { cn, displayPath } from '@/shared/lib'
 import { disconnect, resume, type Connection } from '../api/computers'
+import { checkRelease, openReleasePage } from '../api/release'
 import { loadProjects, openProjects, type Opened } from '../api/workspace'
 import { useSystemBack } from '../model/back'
 import { Computers } from './computers'
 import { Failure, IconAction, Note, Row, Section, TopBar } from './controls'
+import { Settings, SettingsButton, type OpenSettings } from './settings'
 import { Workspace } from './workspace'
 
 export function AndroidApp() {
   const [connection, setConnection] = useState<Connection>()
+  const [opener, setOpener] = useState<HTMLButtonElement>()
   const cache = useQueryClient()
-  if (!connection) return <Computers opened={setConnection} />
+  useEffect(() => {
+    // Android Back can run outside a React event. Restore focus after React
+    // removes hidden and inert from the screen that owns the button.
+    if (opener) return () => opener.focus({ preventScroll: true })
+  }, [opener])
   return (
-    <Connected
-      connection={connection}
-      leave={() => {
-        cache.removeQueries({ queryKey: ['pc'] })
-        setConnection(undefined)
-      }}
-    />
+    <>
+      {/* Keep the connection, its watches and the current screen while Settings is open. */}
+      <div className="h-full min-h-0" hidden={!!opener} inert={!!opener}>
+        {connection ? (
+          <Connected
+            connection={connection}
+            openSettings={setOpener}
+            leave={() => {
+              cache.removeQueries({ queryKey: ['pc'] })
+              setConnection(undefined)
+            }}
+          />
+        ) : (
+          <Computers opened={setConnection} openSettings={setOpener} />
+        )}
+      </div>
+      {opener && (
+        <Settings
+          onClose={() => setOpener(undefined)}
+          checkRelease={checkRelease}
+          openReleasePage={openReleasePage}
+        />
+      )}
+    </>
   )
 }
 
@@ -45,9 +69,11 @@ function legacyWorkspace(opened: Opened) {
 
 function Connected({
   connection,
+  openSettings,
   leave,
 }: {
   connection: Connection
+  openSettings: OpenSettings
   leave: () => void
 }) {
   const cache = useQueryClient()
@@ -133,6 +159,7 @@ function Connected({
       ) : (
         <Projects
           connection={connection}
+          openSettings={openSettings}
           open={(next) => {
             setNotice(
               legacyWorkspace(next) ? legacyWorkspaceMessage : undefined,
@@ -205,10 +232,12 @@ function ConnectionState({
 
 function Projects({
   connection,
+  openSettings,
   open,
   leave,
 }: {
   connection: Connection
+  openSettings: OpenSettings
   open: (data: Opened) => void
   leave: () => void
 }) {
@@ -260,6 +289,7 @@ function Projects({
             void projects.refetch()
           }}
         />
+        <SettingsButton open={openSettings} disabled={busy} />
         <IconAction
           label="Disconnect"
           icon={Unplug}

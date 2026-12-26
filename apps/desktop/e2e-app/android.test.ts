@@ -128,9 +128,36 @@ test(
       page.getByRole('button', { name, exact: typeof name === 'string' })
     const tap = (name: string | RegExp) => button(name).click()
     const back = () => tap('Back')
+    const theme = (name: string) => page.getByRole('radio', { name })
+    const fileSize = () => page.getByRole('group', { name: 'File text size' })
+    const wrap = () => page.getByRole('switch', { name: 'Editor word wrap' })
+    const automatic = () =>
+      page.getByRole('switch', { name: 'Automatic update checks' })
+    const resetSettings = async () => {
+      await tap('Reset settings')
+      await tap('Reset')
+      await expect(theme('System')).toBeChecked()
+      await expect(wrap()).toBeChecked()
+      await expect(automatic()).toBeChecked()
+    }
     await page
       .getByRole('heading', { name: /Your PCs|Connect to a PC/ })
       .waitFor()
+    // Back must close Settings even on the root screen, where it would
+    // otherwise leave the activity. Start from defaults on repeat runs.
+    await tap('Settings')
+    await resetSettings()
+    const dark = async () => (await page.locator('html.dark').count()) === 1
+    const wantDark = !(await dark())
+    const chosen = wantDark ? 'Dark' : 'Light'
+    await theme(chosen).check()
+    await expect.poll(dark).toBe(wantDark)
+    await fileSize().getByRole('button', { name: 'Increase' }).click()
+    await wrap().click()
+    await automatic().click()
+    await expect(automatic()).not.toBeChecked()
+    adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+    await expect(button('Settings')).toBeFocused()
     if (await button('Pair another PC').isVisible())
       await tap('Pair another PC')
 
@@ -182,6 +209,11 @@ test(
     host.stdin.write(code + '\n')
     await wait('ANDROID_CONNECTED')
     await button(/^group /).waitFor()
+    await tap('Settings')
+    await expect(fileSize()).toContainText('17px')
+    await expect(wrap()).not.toBeChecked()
+    await back()
+    await expect(button('Settings')).toBeFocused()
     await expect(page.getByText(/private-project/)).toHaveCount(0)
     await tap(/^group /)
     await page.getByText('Projects and worktrees').waitFor()
@@ -203,6 +235,8 @@ test(
     await tap('README.md')
     const readme = page.getByRole('textbox', { name: 'README.md' })
     await expect(readme).toContainText('Workflow')
+    await expect(readme).toHaveCSS('font-size', '17px')
+    await expect(readme).not.toHaveClass(/cm-lineWrapping/)
     await readme.focus()
     await page.keyboard.press('Control+Home')
     await page.keyboard.press('End')
@@ -422,11 +456,24 @@ test(
 
     // A process restart must keep both the local draft and the PC shell.
     page = await start()
+    await expect(button('Settings')).toBeVisible()
+    await expect.poll(dark).toBe(wantDark)
     await tap(new RegExp('^' + label + ' '))
+    // Reset on the connected screen must preserve this PC and its drafts.
+    await button(/^sample /).waitFor()
+    await tap('Settings')
+    await expect(theme(chosen)).toBeChecked()
+    await expect(fileSize()).toContainText('17px')
+    await expect(wrap()).not.toBeChecked()
+    await expect(automatic()).not.toBeChecked()
+    await resetSettings()
+    await expect(fileSize()).toContainText('16px')
+    await back()
     await tap(/^sample /)
     await tap(/^src\/main\.ts /)
     await conflict().waitFor()
     await expect(editor()).toContainText('const value = 123')
+    await expect(editor()).toHaveClass(/cm-lineWrapping/)
     await tap('More options')
     await tap('Discard changes')
     await tap('Cancel')

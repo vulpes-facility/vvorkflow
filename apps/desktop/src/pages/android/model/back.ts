@@ -1,45 +1,58 @@
 import { onBackButtonPress } from '@tauri-apps/api/app'
 import { useEffect, useEffectEvent } from 'react'
 
-/** The layers over the screen, such as a menu, from the oldest to the newest. */
-const layers: (() => void)[] = []
+type BackAction = () => void
+type Listen = (back: BackAction) => Promise<{ unregister(): Promise<void> }>
 
-/**
- * The current screen owns Back. At the root Android handles the gesture.
- * Back first closes the newest layer over the screen.
- */
-export function useSystemBack(action: (() => void) | undefined) {
+/** Android handles Back at the root unless a layer is open over the PCs. */
+export function createBackStack(listen: Listen) {
+  const screens: BackAction[] = []
+  const layers: BackAction[] = []
+  let listener: ReturnType<Listen> | undefined
+
+  return (kind: 'screen' | 'layer', action: BackAction) => {
+    const stack = kind === 'screen' ? screens : layers
+    const run = () => action()
+    stack.push(run)
+    if (!listener) {
+      const current = listen(() => {
+        // Cleanup can run before Android confirms the registration.
+        if (listener !== current) return
+        const back = layers.at(-1) ?? screens.at(-1)
+        back?.()
+      })
+      listener = current
+    }
+    return () => {
+      const index = stack.indexOf(run)
+      if (index === -1) return
+      stack.splice(index, 1)
+      if (screens.length || layers.length) return
+      void listener?.then((registration) => registration.unregister())
+      listener = undefined
+    }
+  }
+}
+
+const push = createBackStack(onBackButtonPress)
+
+function useBackAction(
+  kind: 'screen' | 'layer',
+  action: BackAction | undefined,
+) {
   const back = useEffectEvent(() => action?.())
   const enabled = !!action
   useEffect(() => {
-    if (!enabled) return
-    let active = true
-    const listener = onBackButtonPress(() => {
-      if (!active) return
-      const layer = layers.at(-1)
-      if (layer) layer()
-      else back()
-    })
-    return () => {
-      active = false
-      void listener.then((l) => l.unregister())
-    }
-  }, [enabled])
+    if (enabled) return push(kind, () => back())
+  }, [enabled, kind])
 }
 
-/**
- * A layer over the screen while `close` is set, such as a menu: Back closes
- * it before the screen takes Back.
- */
-export function useBackLayer(close: (() => void) | undefined) {
-  const run = useEffectEvent(() => close?.())
-  const open = !!close
-  useEffect(() => {
-    if (!open) return
-    const layer = () => run()
-    layers.push(layer)
-    return () => {
-      layers.splice(layers.indexOf(layer), 1)
-    }
-  }, [open])
+/** The most recently mounted screen takes Back after all layers close. */
+export function useSystemBack(action: BackAction | undefined) {
+  useBackAction('screen', action)
+}
+
+/** Back closes the newest layer, such as a menu, before leaving a screen. */
+export function useBackLayer(close: BackAction | undefined) {
+  useBackAction('layer', close)
 }

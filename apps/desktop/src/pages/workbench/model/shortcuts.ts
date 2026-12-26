@@ -158,6 +158,8 @@ export const assignable = {
   'focus-group-9': focusGroup(9),
   'focus-next-group': { name: 'Focus next editor group' },
   'focus-previous-group': { name: 'Focus previous editor group' },
+  'reset-editor-group-sizes': { name: 'Reset editor group sizes' },
+  'toggle-editor-group-size': { name: 'Toggle maximized editor group' },
   engines: { name: 'Engine settings' },
   settings: { name: 'Settings', keys: ['mod+,'] },
   'show-source-control': {

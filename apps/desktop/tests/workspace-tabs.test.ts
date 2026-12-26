@@ -177,6 +177,40 @@ describe('the tabs of a workspace', () => {
     expect(parseTabs(JSON.parse(JSON.stringify(snapshot)))).toEqual(snapshot)
   })
 
+  it('keeps a preview review of changes, and no preview flag on a pinned review', () => {
+    const review = {
+      params: {
+        ...readme.params,
+        kind: 'review',
+        comparison: 'working',
+        preview: true,
+      },
+    }
+    const pinned = {
+      params: { ...review.params, comparison: 'staged', pinned: true },
+    }
+    const snapshot = captureTabs([
+      { panels: [pinned, review], activePanel: review },
+    ])
+    expect(snapshot.groups[0]?.tabs).toEqual([
+      {
+        kind: 'review',
+        worktree: '/code/app',
+        path: readme.params.path,
+        comparison: 'staged',
+        pinned: true,
+      },
+      {
+        kind: 'review',
+        worktree: '/code/app',
+        path: readme.params.path,
+        comparison: 'working',
+        preview: true,
+      },
+    ])
+    expect(parseTabs(JSON.parse(JSON.stringify(snapshot)))).toEqual(snapshot)
+  })
+
   it('keeps the pinned tabs of a group first, with no preview among them', () => {
     const pin = <T extends { params: object }>(tab: T) => ({
       params: { ...tab.params, pinned: true },

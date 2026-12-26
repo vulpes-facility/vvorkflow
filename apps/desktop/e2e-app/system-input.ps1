@@ -8,8 +8,18 @@
 # thread of the script is per-monitor DPI aware, as the app is, so a display
 # with a scale other than 100% gets no virtualized coordinates:
 #   { "click": [x, y] }           a press and a release of the left button
+#   { "move": [x, y] }            a move without a press
+#   { "doubleClick": [x1, y1, x2, y2] } two close clicks of the left button
+#   { "xButton": 1 }              a click of the Back (1) or Forward (2) button
 #   { "drag": [x1, y1, x2, y2] }  a press, moves in small steps, a release
+#   { "drag": [...], "hold": ["Control"] }  the same with keys held down
 #   { "keys": ["Control", "Tab"] } keys that go down together and then up
+#   { "doubleClick": [x1, y1, x2, y2, dx, dy] } two presses of the left
+#                                   button, the second at the next point,
+#                                   within the time of a double-click; the
+#                                   first press moves by dx, dy before its
+#                                   release, as a hand can
+#   { "move": [x, y] }            moves with no button, in small steps
 param([int]$App, [double]$Scale = 1)
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
@@ -24,6 +34,7 @@ public static class SystemInput {
   [StructLayout(LayoutKind.Explicit, Size = 40)] struct INPUT { [FieldOffset(0)] public uint type; [FieldOffset(8)] public MOUSEINPUT mi; [FieldOffset(8)] public KEYBDINPUT ki; }
   [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint n, INPUT[] inputs, int size);
   [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr window, ref POINT point);
+  [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT point);
   [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
   [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
   [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint type);
@@ -55,6 +66,18 @@ public static class SystemInput {
     return point;
   }
 
+  /// A point of the screen, in device pixels.
+  public static POINT Point(double x, double y) {
+    return new POINT { X = (int)Math.Round(x), Y = (int)Math.Round(y) };
+  }
+
+  /// The point of the pointer on the screen, in device pixels.
+  public static POINT Current() {
+    POINT point;
+    GetCursorPos(out point);
+    return point;
+  }
+
   /// Moves the pointer to a point of the screen, as a mouse does.
   public static void Move(POINT point) {
     // SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN.
@@ -73,6 +96,16 @@ public static class SystemInput {
     var input = new INPUT { type = 0 };
     // MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP.
     input.mi.dwFlags = down ? 0x2u : 0x4u;
+    Send(input);
+  }
+
+  /// Presses or releases XBUTTON1 (Back) or XBUTTON2 (Forward).
+  public static void XButton(uint button, bool down) {
+    if (button != 1 && button != 2) throw new ArgumentOutOfRangeException("button");
+    var input = new INPUT { type = 0 };
+    input.mi.mouseData = button;
+    // MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP.
+    input.mi.dwFlags = down ? 0x80u : 0x100u;
     Send(input);
   }
 
@@ -104,9 +137,38 @@ foreach ($step in ($env:VVORKFLOW_INPUT_STEPS | ConvertFrom-Json)) {
     [SystemInput]::Button($true)
     [SystemInput]::Pause(50)
     [SystemInput]::Button($false)
+  } elseif ($step.doubleClick) {
+    $x1, $y1, $x2, $y2, $dx, $dy = $step.doubleClick
+    [SystemInput]::Move((At $x1 $y1))
+    [SystemInput]::Pause(50)
+    [SystemInput]::Button($true)
+    [SystemInput]::Pause(30)
+    if ($dx -or $dy) {
+      for ($n = 1; $n -le 3; $n++) {
+        [SystemInput]::Move((At ($x1 + $dx * $n / 3) ($y1 + $dy * $n / 3)))
+        [SystemInput]::Pause(10)
+      }
+    }
+    [SystemInput]::Button($false)
+    [SystemInput]::Pause(60)
+    [SystemInput]::Move((At $x2 $y2))
+    [SystemInput]::Pause(30)
+    [SystemInput]::Button($true)
+    [SystemInput]::Pause(30)
+    [SystemInput]::Button($false)
+  } elseif ($step.move) {
+    $x, $y = $step.move
+    $from = [SystemInput]::Current()
+    $to = At $x $y
+    for ($n = 1; $n -le 5; $n++) {
+      [SystemInput]::Move([SystemInput]::Point($from.X + ($to.X - $from.X) * $n / 5, $from.Y + ($to.Y - $from.Y) * $n / 5))
+      [SystemInput]::Pause(20)
+    }
+    [SystemInput]::Pause(50)
   } elseif ($step.drag) {
     $x1, $y1, $x2, $y2 = $step.drag
     [SystemInput]::Move((At $x1 $y1))
+    foreach ($name in @($step.hold | Where-Object { $_ })) { [SystemInput]::Key($codes[$name], $false) }
     [SystemInput]::Pause(50)
     [SystemInput]::Button($true)
     for ($n = 1; $n -le 20; $n++) {
@@ -118,6 +180,11 @@ foreach ($step in ($env:VVORKFLOW_INPUT_STEPS | ConvertFrom-Json)) {
     [SystemInput]::Move((At $x2 $y2))
     [SystemInput]::Pause(50)
     [SystemInput]::Button($false)
+    foreach ($name in @($step.hold | Where-Object { $_ })) { [SystemInput]::Key($codes[$name], $true) }
+  } elseif ($step.xButton) {
+    [SystemInput]::XButton($step.xButton, $true)
+    [SystemInput]::Pause(50)
+    [SystemInput]::XButton($step.xButton, $false)
   } elseif ($step.keys) {
     foreach ($name in $step.keys) { [SystemInput]::Key($codes[$name], $false) }
     [SystemInput]::Pause(30)

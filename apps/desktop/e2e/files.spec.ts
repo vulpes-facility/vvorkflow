@@ -30,15 +30,14 @@ const worktree = '~/code/vvorkflow.terminal-tabs'
 async function openScratch(page: Page) {
   await page.goto(story)
   const row = page.getByRole('treeitem', { name: /^scratch\.md/ })
-  await row.focus()
-  await page.keyboard.press('Meta+ArrowDown')
+  await row.click()
   const editor = page.getByRole('textbox', { name: 'scratch.md' })
   await expect(editor).toContainText('# Job queue')
   return editor
 }
 
 /**
- * The tab of a file. A click or Meta+ArrowDown in the Explorer opens a preview tab,
+ * The tab of a file. A click in the Explorer opens a preview tab,
  * whose name ends with `, preview` until it keeps open (preview-tabs.spec.ts).
  */
 const fileTab = (page: Page, name: string) =>
@@ -65,6 +64,9 @@ for (const action of ['click', 'dblclick', 'Meta+ArrowDown'] as const) {
 
     await open()
     await expect(editor).toBeFocused()
+    await expect(tab(page)).toHaveAccessibleName(
+      action === 'click' ? 'scratch.md, preview' : 'scratch.md',
+    )
     await editor.press('End')
     await page.keyboard.type(' draft')
     for (let i = 0; i < 5; i++) await page.keyboard.press('Shift+ArrowLeft')
@@ -1325,12 +1327,11 @@ test('a move leaves an unsaved file and its draft in place', async ({
   await editor.press('x')
   const file = page.getByRole('treeitem', { name: /^scratch\.md/ })
   await file.dragTo(page.getByRole('treeitem', { name: /^desktop\b/ }))
-  const dialog = page.getByRole('dialog')
-  await dialog.getByRole('button', { name: 'Move' }).click()
-  await expect(dialog.getByRole('textbox')).toHaveAttribute(
-    'aria-invalid',
-    'true',
-  )
+  // The move runs with no question, and its refusal shows.
+  const dialog = page.getByRole('dialog', {
+    name: 'Could not transfer the items',
+  })
+  await expect(dialog).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(editor).toContainText('x# Job queue')
   await expect(file).toHaveAttribute('aria-level', '3')

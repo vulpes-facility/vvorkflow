@@ -66,7 +66,11 @@ export function Workbench({ platform, windowControls }: WorkbenchProps) {
     recovery.reconnecting,
   )
   const workspaces = useEngineWorkspace(journal, list.refresh)
-  const workspaceList = useEngineWorkspaces(workspaces.openPath, list.sessions)
+  const workspaceList = useEngineWorkspaces(
+    workspaces.openPath,
+    list.sessions,
+    workspaces.runSwitch,
+  )
   // The Welcome tab shows the recent workspaces of this window's engine.
   const recent = workspaceList?.groups.find((group) => group.current)
   const recentWorkspaces = useMemo(
@@ -191,6 +195,7 @@ export function Workbench({ platform, windowControls }: WorkbenchProps) {
       journal={journal}
       reconnecting={reconnecting}
       syncProblem={workspaces.syncProblem}
+      switching={workspaces.switching}
       terminalProblem={problem}
       windowControls={windowControls}
       projects={projects}

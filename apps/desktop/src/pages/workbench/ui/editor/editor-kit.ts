@@ -491,7 +491,15 @@ export function editorExtensions(
     EditorState.allowMultipleSelections.of(true),
     indentOnInput(),
     bracketMatching(),
-    rectangularSelection(),
+    // As in VS Code: Alt+click (Option+click on macOS) adds a cursor, and
+    // Shift+Alt with a drag selects a column in place of the selection.
+    EditorView.clickAddsSelectionRange.of(
+      (event) => event.altKey && !event.shiftKey,
+    ),
+    rectangularSelection({
+      eventFilter: (event) =>
+        event.altKey && event.shiftKey && event.button === 0,
+    }),
     activeLine,
     ...(options.diff ? [selectionMarks] : []),
     kit.search.of(

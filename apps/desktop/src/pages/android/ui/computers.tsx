@@ -16,13 +16,16 @@ import {
 import { useSystemBack } from '../model/back'
 import { Failure, IconAction, Note, Row } from './controls'
 import { AboutRow } from './about-row'
+import { SettingsButton, type OpenSettings } from './settings'
 import { UpdateNotice } from './update-notice'
 
 const queryKey = ['computers']
 export function Computers({
   opened,
+  openSettings,
 }: {
   opened: (connection: Connection) => void
+  openSettings: OpenSettings
 }) {
   const cache = useQueryClient()
   const saved = useQuery({ queryKey, queryFn: computers })
@@ -144,9 +147,10 @@ export function Computers({
   return (
     <main className="h-full overflow-y-auto bg-background">
       <div className="mx-auto flex min-h-full w-full max-w-lg flex-col p-6">
-        <div className="flex items-center gap-2 py-2 font-semibold">
+        <div className="flex items-center gap-2 font-semibold">
           <LogoMark className="size-8" />
-          <span className="text-lg tracking-tight">vvorkflow</span>
+          <span className="flex-1 text-lg tracking-tight">vvorkflow</span>
+          <SettingsButton open={openSettings} disabled={busy} />
         </div>
         {saved.isPending ? (
           <Note>Loading saved PCs…</Note>

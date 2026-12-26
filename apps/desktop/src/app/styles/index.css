@@ -201,3 +201,18 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/*
+ * The cursor of a drag of entries of the Explorer, over each element, which
+ * tells a move, a copy and a target that takes no drop
+ * (`use-explorer-drag.tsx`).
+ */
+:root[data-explorer-drag='move'] * {
+  cursor: grabbing !important;
+}
+:root[data-explorer-drag='copy'] * {
+  cursor: copy !important;
+}
+:root[data-explorer-drag='none'] * {
+  cursor: no-drop !important;
+}

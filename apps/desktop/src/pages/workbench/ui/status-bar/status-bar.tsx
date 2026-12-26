@@ -1,5 +1,6 @@
 import {
   Info,
+  LoaderCircle,
   RefreshCw,
   TriangleAlert,
   X,
@@ -58,8 +59,9 @@ export function StatusBar({
   const [seen, markSeen] = useState(0)
   function change(show: boolean, trigger?: Element) {
     if (show) {
+      // Work that runs has no entry in the list.
       select(
-        notice && trigger?.closest('[data-notice]')
+        notice && !notice.busy && trigger?.closest('[data-notice]')
           ? history.current(notice).id
           : undefined,
       )
@@ -185,7 +187,7 @@ function hideCovered(footer: HTMLElement) {
  */
 function NoticeSlot({ notice }: { notice?: StatusNotice }) {
   const info = notice?.tone === 'info'
-  const Icon = info ? Info : TriangleAlert
+  const Icon = notice?.busy ? LoaderCircle : info ? Info : TriangleAlert
   return (
     <div
       data-slot="status-notice"
@@ -217,7 +219,12 @@ function NoticeSlot({ notice }: { notice?: StatusNotice }) {
               }
             >
               <Icon
-                className="size-icon-sm shrink-0"
+                className={cn(
+                  'size-icon-sm shrink-0',
+                  // An indeterminate progress mark, which stays still when
+                  // the user asks for less motion.
+                  notice.busy && 'motion-safe:animate-spin',
+                )}
                 strokeWidth={1.75}
                 aria-hidden
               />
