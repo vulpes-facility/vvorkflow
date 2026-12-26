@@ -57,8 +57,8 @@ const windowsFull = /^(?:[a-z]:[\\/]|\\\\)/i
 /**
  * A full path of Windows in the form of Git Bash (MSYS): `C:\a b\x.png` is
  * `/c/a b/x.png`, and `\\server\share\x` is `//server/share/x`. A device
- * path, such as `\\.\pipe\x`, and a path that is not a full path of Windows
- * have none.
+ * path, such as `\\.\pipe\x`, a UNC path whose share is not one name, and a
+ * path that is not a full path of Windows have none.
  */
 export function msysPath(path: string): string | undefined {
   const drive = /^([a-z]):[\\/](.*)$/is.exec(path)
@@ -66,10 +66,12 @@ export function msysPath(path: string): string | undefined {
     const [, letter, rest] = drive
     return `/${letter!.toLowerCase()}/${rest!.replaceAll('\\', '/')}`
   }
-  const unc = /^\\\\([^\\/?.][^\\/]*)[\\/](.+)$/s.exec(path)
+  const unc = /^\\\\([^\\/?.][^\\/]*)[\\/]([^\\/]+)([\\/].*)?$/s.exec(path)
   if (unc) {
-    const [, server, rest] = unc
-    return `//${server}/${rest!.replaceAll('\\', '/')}`
+    // The share is one name of Windows, also with no path after it.
+    const [, server, share, rest = ''] = unc
+    if (share === '.' || share === '..' || /[:?*"<>|]/.test(share!)) return
+    return `//${server}/${share}${rest.replaceAll('\\', '/')}`
   }
   return undefined
 }

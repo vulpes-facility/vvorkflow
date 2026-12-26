@@ -59,9 +59,8 @@ fn session_shell_in(program: &str, windows: bool, is_file: impl Fn(&str) -> bool
 }
 
 /// Whether `program` is in the `bin` or the `usr\bin` folder of Git for
-/// Windows: a folder with `cmd\git.exe` or `git-bash.exe`, as the profile of
-/// Git Bash finds it. The paths are paths of Windows, also in a test on
-/// another system.
+/// Windows: a folder with `cmd\git.exe` or `git-bash.exe`. The paths are
+/// paths of Windows, also in a test on another system.
 fn in_git_for_windows(program: &str, is_file: impl Fn(&str) -> bool) -> bool {
     let parts: Vec<&str> = program.split(['\\', '/']).collect();
     let folders = &parts[..parts.len().saturating_sub(1)];

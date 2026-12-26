@@ -105,6 +105,27 @@ describe('the paste of dropped paths', () => {
     expect(msysPath('C:\\')).toBe('/c/')
     expect(msysPath('Z:\\Folder\\메모.md')).toBe('/z/Folder/메모.md')
     expect(msysPath('\\\\server\\share')).toBe('//server/share')
+    expect(msysPath('\\\\server\\share\\')).toBe('//server/share/')
+    // A verbatim path takes its plain form first.
+    expect(linux('msys', ['\\\\?\\UNC\\server\\share\\x.md'])).toEqual(
+      paste(`'//server/share/x.md' `),
+    )
+  })
+
+  it('pastes nothing in Git Bash for a UNC path whose share is not one name', () => {
+    for (const path of [
+      '\\\\server\\',
+      '\\\\server\\\\docs',
+      '\\\\?\\UNC\\server\\\\docs',
+      '\\\\server\\.\\file',
+      '\\\\server\\..\\sub',
+      '\\\\?\\UNC\\server\\..\\sub',
+      '\\\\server\\sh:are\\x',
+      '\\\\server\\sh?are',
+    ])
+      expect(
+        linux('msys', ['C:\\first\\a.txt', path, 'D:\\last\\b.md']),
+      ).toEqual(refuse(gitBashPathMessage))
   })
 
   it('pastes nothing in Git Bash for a path that has no form there', () => {

@@ -204,7 +204,9 @@ The next output can move the cursor to that row, but the engine does not restore
    - on macOS, as Terminal.app, a backslash comes before each space and each other ASCII character apart from letters, digits and `_@%+=:,./-`;
    - on Linux, as GNOME Terminal, each path is in single quotes, as for `posix`.
 4. For `msys`, a path of Windows takes the form of Git Bash, which the MSYS runtime of Git for Windows reads: `C:\Users\a b\x.png` becomes `/c/Users/a b/x.png`, with the drive letter in lowercase, and the UNC path `\\server\share\x` becomes `//server/share/x`.\
-   The engine gives `msys` to a `bash.exe` or `sh.exe` in the `bin` or `usr\bin` folder of an install of Git for Windows, a folder with `cmd\git.exe` or `git-bash.exe`, as the [profile](#profiles) of Git Bash finds it.\
+   The share of a UNC path is one name that is not empty, `.` or `..`, and has no `:`, `?`, `*`, `"`, `<`, `>` or `|`; another UNC path has no form in Git Bash.\
+   The form assumes the default drive prefix of Git for Windows, `/` (`cygdrive` in its `/etc/fstab`); an install that changes it gets wrong paths.\
+   The engine gives `msys` to a `bash.exe` or `sh.exe` in the `bin` or `usr\bin` folder of an install of Git for Windows, a folder with `cmd\git.exe` or `git-bash.exe`.\
    MSYS2 and Cygwin outside Git for Windows stay `other`.
 5. The drop pastes nothing, and tells why in the status bar, when:
    - the engine does not tell `shell`, as an earlier engine on the same computer ([Engine versions](engine.md#engine-versions));
@@ -216,7 +218,8 @@ The next output can move the cursor to that row, but the engine does not restore
    One path that cannot be pasted stops the whole drop.
 
 6. `shell` is optional: an earlier engine leaves it out, and an earlier client ignores it, so the field does not change the protocol version ([Protocol](protocol.md#protocol), rule 4).
-7. Known limit: WSL and fish on Windows take no drop of paths, because the mounts of WSL (`/mnt/c/…`) depend on the `wsl.conf` of each distribution, which the engine cannot read without a start of WSL.
+7. Known limit: WSL takes no drop of paths, because its mounts (`/mnt/c/…`) depend on the `wsl.conf` of each distribution, which the engine cannot read without a start of WSL.\
+   Fish on Windows takes none either, because it runs in an environment, such as MSYS2 or Cygwin, whose paths the engine does not know.
 8. A user who starts an agent from the shell of a session gets the quotes of that shell, because the value never changes (rule 2).
 9. `session_shell` in `crates/vvorkflow-engine/src/profiles.rs` reads the language of a program, and `pastePaths` in `apps/desktop/src/pages/workbench/model/paste-paths.ts` has the rules of the paste.\
    `tests/paste-paths.test.ts` checks each shell, an agent on each system, and the paths of Git Bash, with the name `O'Brien $a & b.txt` and with each kind of control character.
