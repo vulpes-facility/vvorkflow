@@ -25,6 +25,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { compose, SYLLABLES } from './perf/app.ts'
+import { Cdp } from './perf/cdp.ts'
 import { runEnvironment, stopRun } from './profile.ts'
 import { activeTitle, newTerminal, screen, typeInTerminal } from './terminal.ts'
 import { Key, Session, startDriver, stopDriver, until } from './webdriver.ts'
@@ -466,6 +468,52 @@ test(
       )
       await mark('terminal')
       await cases('terminal')
+      // The condition of the failure on a computer: a composition of the
+      // Korean IME is active in the focused terminal at the press. CDP gives
+      // the edits of the IME, as Chromium's TSF bridge does; the IME of
+      // Windows is not on the runner.
+      const port = process.env.VVORKFLOW_WEBVIEW2_PORT
+      if (port) {
+        const cdp = await Cdp.connect(Number(port))
+        try {
+          await activate('terminal')
+          for (const [code, text] of [
+            ['KeyG', 'ㅎ'],
+            ['KeyK', '하'],
+          ] as const) {
+            await cdp.send('Input.dispatchKeyEvent', {
+              type: 'rawKeyDown',
+              windowsVirtualKeyCode: 229,
+              key: 'Process',
+              code,
+            })
+            await cdp.send('Input.imeSetComposition', {
+              text,
+              selectionStart: text.length,
+              selectionEnd: text.length,
+            })
+            await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', code })
+          }
+          await doubleClick(
+            'one group, terminal active, a Korean composition at the press',
+          )
+          await activate('terminal')
+          for (const syllable of SYLLABLES.slice(0, 2))
+            await compose(cdp, syllable)
+          await cdp.send('Input.insertText', { text: ' ' })
+          const shown = await until(async () => {
+            const text = await screen(session)
+            return text.includes('한글') ? text : undefined
+          }, '한글 shows in the terminal').catch(() => screen(session))
+          const once = shown.includes('한글') && !/하하|한한|글글/.test(shown)
+          if (!once) failed = true
+          results.push(
+            `a Korean composition at the press, then 한글: ${once ? 'each syllable once' : 'NOT ONCE'} ${JSON.stringify(shown.replace(/\s+/g, ' ').slice(-160))}`,
+          )
+        } finally {
+          cdp.close()
+        }
+      }
       const row = await session.findText('[role="treeitem"]', 'notes.md')
       await row!.click()
       await session.keys([Key.enter])
