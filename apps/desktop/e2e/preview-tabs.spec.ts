@@ -103,6 +103,32 @@ test('Alt+click on a file of the Explorer and Open to the side open a normal tab
   expect(await strip(page)).toEqual(['scratch.md', 'status-bar.tsx'])
 })
 
+test('Open to the side with several files opens each one in the new group, also a file that is open in another group', async ({
+  page,
+}) => {
+  await page.goto(story('files'))
+  await row(page, 'scratch\\.md').dblclick()
+  for (const name of ['status-bar\\.tsx', 'scratch\\.md', 'README\\.md'])
+    await row(page, name).click({ modifiers: ['Meta'] })
+  await row(page, 'README\\.md').click({ button: 'right' })
+  await page
+    .getByRole('menu')
+    .getByRole('menuitem', { name: 'Open to the side', exact: true })
+    .click()
+  await expect(page.locator('.dv-groupview')).toHaveCount(2)
+  await expect
+    .poll(() => strip(page))
+    .toEqual(['status-bar.tsx', 'scratch.md', 'README.md'])
+  // The first group keeps its tab of the file.
+  expect(
+    await page
+      .locator('.dv-groupview')
+      .first()
+      .locator('[role="tab"]')
+      .evaluateAll((tabs) => tabs.map((tab) => tab.getAttribute('aria-label'))),
+  ).toEqual(['Welcome', 'scratch.md'])
+})
+
 test('a split group with only its preview tab stays when the next preview replaces it', async ({
   page,
 }) => {

@@ -165,6 +165,29 @@ function openPane(
 }
 
 /**
+ * Opens files as normal tabs: the first one in the way `first`, such as to
+ * the side, and each other one in the group of the first one, with a new
+ * pane there for a file that is open in another group, as in VS Code.
+ */
+export function openFilesTogether(
+  api: DockviewApi,
+  files: { worktree: string; path: string }[],
+  first: OpenWay,
+) {
+  files.forEach(({ worktree, path }, index) => {
+    const group = api.activeGroup
+    openFile(
+      api,
+      worktree,
+      path,
+      index && group
+        ? { at: { referenceGroup: group, direction: 'within' } }
+        : first,
+    )
+  })
+}
+
+/**
  * Opens files that the user drops on the group of the element `at`, as
  * normal tabs: in that group, or in a new group on the side `zone` of it,
  * which takes the other files.
@@ -177,22 +200,16 @@ export function openDropped(
 ) {
   const group = api.groups.find((each) => each.element.contains(at))
   if (!group) return
-  let place: PanePlace = {
-    referenceGroup: group,
-    direction: (
-      {
-        center: 'within',
-        left: 'left',
-        right: 'right',
-        top: 'above',
-        bottom: 'below',
-      } as const
-    )[zone],
-  }
-  for (const { worktree, path } of files) {
-    openFile(api, worktree, path, { at: place })
-    place = { referenceGroup: api.activeGroup ?? group, direction: 'within' }
-  }
+  const direction = (
+    {
+      center: 'within',
+      left: 'left',
+      right: 'right',
+      top: 'above',
+      bottom: 'below',
+    } as const
+  )[zone]
+  openFilesTogether(api, files, { at: { referenceGroup: group, direction } })
 }
 
 /**
