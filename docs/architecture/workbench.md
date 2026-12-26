@@ -155,7 +155,9 @@ On Linux with no tray host, it checks that the app exits after its last window a
    The error of an action shows as a notice in the status bar.\
    An action on a row of a section that shows its last answer (rule 1) waits for the new answer of that section, with no other request, and then acts on the row of the same workspace, with the windows of now.\
    A menu that stays open while a new answer comes acts on the row of the same workspace in the new answer, and shows its items and their reasons for that row.\
-   When the workspace left the list, when the engine gives an error, or when the view closes before the answer, the action does nothing and tells it in the status bar.
+   When the workspace left the list, or the engine gives an error, the action does nothing and tells it in the status bar.\
+   An action that finds no read of the view for its section, as after the view closed, also does nothing and tells it in the status bar.\
+   A view that closes starts no other request, and an action that already waits for a read of the view can still act on its answer.
 5. The rows of a section follow the listbox pattern of the WAI-ARIA Authoring Practices, with one tab stop in each section.\
    The arrow keys, Home, and End move between the rows, as in the Explorer.\
    A section folds only as a whole ([Side bar views](../conventions/design.md#side-bar-views)).\
