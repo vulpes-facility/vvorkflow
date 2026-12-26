@@ -308,13 +308,15 @@ These rules apply to each kind of tab in each group of the editor area: a file, 
    The details button at the end opens the description and the members in a popover.
 3. The **Group agents by** menu in the **Agents** header has three radio items, **Workspace**, **Machine** and **No groups**.\
    The field above the list filters agent names without regard to case.\
+   Announce the number of matches only while the filter has text.\
+   Each group has a list of agents.\
    Group headings MUST NOT fold.\
    Put the current workspace first in **Workspace** and the **Ended** group last in all modes.\
    Omit empty groups.\
    A row shows the agent name and the first four characters of its ID above the machine and the workspace, with the icon centered across the lines.\
    The tooltip shows the full ID and the location on hover and keyboard focus.
 4. Click, Enter or Space on a row activates the [Pager tab](../architecture/workbench.md#pager-view) and focuses its named history region.\
-   The selected row has `aria-pressed`.\
+   The row that the tab shows has `aria-current="true"`.\
    In a room, **Room member** selects all members or one member.\
    The name filter in the side bar keeps the selection and the records in the tab.
 5. The tab shows the count of records the engine could not save above the records.\

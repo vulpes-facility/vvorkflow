@@ -25,14 +25,13 @@ import {
   nameOf,
   type MailHistoryTarget,
   type PagerAgent,
+  type PagerState,
   type PagerRoom,
 } from '../../model/mail'
 import { SideBarSection } from '../side-bar/side-bar-section'
 import { launchLine, identity, place, row, runPlace } from './mail-labels'
-import type { usePager } from './use-pager'
 import type { PagerAgentGrouping } from '../../model/settings'
 
-type Pager = ReturnType<typeof usePager>
 const groupingNames = {
   workspace: 'Workspace',
   machine: 'Machine',
@@ -43,7 +42,7 @@ export function PagerContent({
   pager,
   children,
 }: {
-  pager: Pager
+  pager: PagerState
   children: ReactNode
 }) {
   const { problem } = pager
@@ -73,7 +72,7 @@ export function MailView({
   onGroup,
   onOpen,
 }: {
-  pager: Pager
+  pager: PagerState
   grouping: PagerAgentGrouping
   onGroup?: (grouping: PagerAgentGrouping) => void
   onOpen: (target: MailHistoryTarget) => void
@@ -149,7 +148,7 @@ export function MailView({
             />
           </div>
           <span role="status" className="sr-only">
-            {count} {plural(count, 'agent')}
+            {filter.trim() && `${count} ${plural(count, 'agent')}`}
           </span>
           {!count && (
             <p className="px-3 text-muted-foreground">
@@ -166,22 +165,27 @@ export function MailView({
                   {group.title}
                 </h4>
               )}
-              {group.agents.map((item) => (
-                <AgentRow
-                  key={item.id}
-                  agent={item}
-                  place={placeOf(item)}
-                  launch={
-                    item.run &&
-                    launchLine(
-                      item.run,
-                      agents.find((other) => other.id === item.run?.launchedBy),
-                    )
-                  }
-                  selected={agent?.id === item.id}
-                  onSelect={() => onOpen({ kind: 'agent', id: item.id })}
-                />
-              ))}
+              <ul aria-label={group.title || 'Live agents'}>
+                {group.agents.map((item) => (
+                  <li key={item.id}>
+                    <AgentRow
+                      agent={item}
+                      place={placeOf(item)}
+                      launch={
+                        item.run &&
+                        launchLine(
+                          item.run,
+                          agents.find(
+                            (other) => other.id === item.run?.launchedBy,
+                          ),
+                        )
+                      }
+                      selected={agent?.id === item.id}
+                      onSelect={() => onOpen({ kind: 'agent', id: item.id })}
+                    />
+                  </li>
+                ))}
+              </ul>
             </div>
           ))}
         </SideBarSection>
@@ -213,7 +217,7 @@ function AgentRow({
     <Tooltip>
       <TooltipTrigger
         render={<button type="button" />}
-        aria-pressed={selected}
+        aria-current={selected || undefined}
         onClick={onSelect}
         className={`grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 px-3 py-1 text-left ${row}`}
       >
@@ -268,7 +272,7 @@ function RoomRow({
     <li className="flex items-center pr-2">
       <button
         type="button"
-        aria-pressed={selected}
+        aria-current={selected || undefined}
         onClick={onSelect}
         className={`flex min-h-6 min-w-0 flex-1 items-center gap-2 px-3 py-1 text-left ${row}`}
       >

@@ -33,6 +33,13 @@ export function pagerSettings(): SettingsSource {
   const source = sampleSettings()
   const key = 'sample.pagerGrouping'
   return {
+    subscribe(changed) {
+      const saved = (event: StorageEvent) => {
+        if (event.key === key) changed()
+      }
+      window.addEventListener('storage', saved)
+      return () => window.removeEventListener('storage', saved)
+    },
     async read() {
       const value = localStorage.getItem(key)
       const settings = { ...(await source.read()) }

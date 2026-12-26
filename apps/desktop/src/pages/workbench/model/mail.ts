@@ -26,6 +26,36 @@ export interface MailSource {
   subscribe: (changed: () => void) => () => void
 }
 
+export interface PagerRead {
+  snapshot: MailSnapshot
+  index?: MailHistory
+  /** Why the engine could not give a history index. */
+  unavailable: string
+}
+
+/** The navigation and the editor panel share one state in each window. */
+export interface PagerState {
+  scope: string
+  source?: MailSource
+  engineName: string
+  workspace?: string
+  current: string
+  read?: PagerRead
+  problem: string
+  retry: () => void
+  revision: number
+  rooms: PagerRoom[]
+  agents: PagerAgent[]
+  target?: MailHistoryTarget
+  room?: PagerRoom
+  agent?: PagerAgent
+  select: (target?: MailHistoryTarget) => void
+  filter: string
+  setFilter: (name: string) => void
+  visible: boolean
+  setVisible: (visible: boolean) => void
+}
+
 /** An agent of the Pager: a live run, a ledger in the history, or both. */
 export interface PagerAgent {
   id: string

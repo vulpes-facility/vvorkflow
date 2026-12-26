@@ -10,6 +10,7 @@ export {
   importDroppedEntries,
   inspectDroppedPaths,
   isTauri,
+  onWindowEvent,
   onWorkspaceClaims,
   readTerminalSelection,
   setWindowTitle,

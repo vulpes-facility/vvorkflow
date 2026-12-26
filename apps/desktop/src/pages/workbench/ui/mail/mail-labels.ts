@@ -12,7 +12,7 @@ export const clock = new Intl.DateTimeFormat(undefined, {
 
 /** A row of a list of the view: a button of at least 24 px, with the focus ring inside. */
 export const row =
-  'hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring aria-pressed:bg-accent aria-pressed:font-medium aria-pressed:text-accent-foreground'
+  'hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring aria-[current=true]:bg-accent aria-[current=true]:font-medium aria-[current=true]:text-accent-foreground'
 
 /** The harness and the start of the public ID of an agent. */
 export function identity(

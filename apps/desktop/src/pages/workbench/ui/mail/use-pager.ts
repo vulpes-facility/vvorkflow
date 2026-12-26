@@ -3,21 +3,13 @@ import { errorText } from '@/shared/lib'
 import {
   pagerRooms,
   pagerAgents,
-  type MailHistory,
-  type MailSnapshot,
+  type PagerRead,
+  type PagerState,
   type MailSource,
   type MailHistoryTarget,
 } from '../../model/mail'
 
-interface Read {
-  snapshot: MailSnapshot
-  index?: MailHistory
-  unavailable: string
-}
-
-export const PagerContext = createContext<
-  ReturnType<typeof usePager> | undefined
->(undefined)
+export const PagerContext = createContext<PagerState | undefined>(undefined)
 
 /** One subscription and target for the navigation and the panel of this window. */
 export function usePager(
@@ -27,14 +19,14 @@ export function usePager(
   workspace: string | undefined,
   navigation: boolean,
   open: boolean,
-) {
+): PagerState {
   const scope = JSON.stringify([engine, workspace])
   const [previous, setPrevious] = useState(scope)
   const [visible, setVisible] = useState(false)
   const enabled = !!workspace && (navigation || visible)
   const [target, select] = useState<MailHistoryTarget>()
   const [filter, setFilter] = useState('')
-  const [read, setRead] = useState<Read>()
+  const [read, setRead] = useState<PagerRead>()
   const [problem, report] = useState('')
   const [retry, refresh] = useState(0)
   // Each read of the live state reads the shown records again.

@@ -885,7 +885,7 @@ A peer engine and a remote client never reach them.
    The **Rooms** section stays visible when there are no rooms.\
    The details button of a room row opens its full description and its members in a popover.\
    **Group agents by** sets the app setting `pagerAgentGrouping` to `workspace`, `machine` or `none`.\
-   Each window reads the saved setting again when another window changes it.\
+   After a save, the app core sends `settings-changed` to each other workbench window so that it reads the saved settings again.\
    Workspace groups use the engine and the workspace label of the run.\
    The label is the last part of the workspace key, up to 128 characters, so workspaces with the same label on one engine share a group.\
    The group of the current workspace comes first.\
@@ -915,7 +915,7 @@ A peer engine and a remote client never reach them.
    A registration, membership, description or peer roster change invalidates the snapshot, and so does each change of a history shard: a delivery, a failed delivery, an acknowledgment, a room record, a clear or an expiry.\
    A read that changes no shard sends no event, so a read after the event does not start a loop.\
    The event contains no mail data.\
-   The open view reads the next snapshot after a change or reconnection without polling.
+   When the Pager side bar or the Pager tab is visible, the window reads the next snapshot after a change or reconnection without polling.
 4. `mail.history` reads the [mail history](mail.md#history) of the engine for its owner.\
    Without a target, it answers the index: each agent ledger and each room log, with no message body, and the count of its changes that the engine could not save in the last day ([History](mail.md#history), rule 5).\
    With a target, an agent or a room, it answers one page of records, newest first, and the `nextCursor` of the next page.\

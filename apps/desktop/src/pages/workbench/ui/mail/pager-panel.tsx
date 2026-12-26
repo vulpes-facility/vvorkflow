@@ -2,11 +2,11 @@ import type { IDockviewPanelProps } from 'dockview-react'
 import { useContext, useLayoutEffect, useState } from 'react'
 import { X } from 'lucide-react'
 import { IconButton } from '@/shared/ui'
-import type { MailSource } from '../../model/mail'
+import type { MailSource, PagerState } from '../../model/mail'
 import { identity } from './mail-labels'
 import { ClearHistory, HistoryRecords } from './mail-records'
 import { PagerContent } from './mail-view'
-import { PagerContext, type usePager } from './use-pager'
+import { PagerContext } from './use-pager'
 import { useMailHistory } from './use-mail-history'
 
 export function PagerPanel({ api }: IDockviewPanelProps) {
@@ -25,7 +25,9 @@ export function PagerPanel({ api }: IDockviewPanelProps) {
   if (!pager?.workspace || !pager.source)
     return (
       <p className="p-3 text-ui text-muted-foreground">
-        Open a workspace to see Pager
+        {pager?.workspace
+          ? 'Pager unavailable'
+          : 'Open a workspace to see Pager'}
       </p>
     )
   return (
@@ -40,7 +42,7 @@ function PagerHistory({
   pager,
   source,
 }: {
-  pager: ReturnType<typeof usePager>
+  pager: PagerState
   source: MailSource
 }) {
   const {

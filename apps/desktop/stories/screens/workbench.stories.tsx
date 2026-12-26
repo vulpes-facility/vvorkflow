@@ -40,7 +40,6 @@ import { sampleAbout } from '../../fixtures/about'
 import { noNotices, sampleNotices } from '../../fixtures/third-party-notices'
 import { sampleMail } from '../../fixtures/mail'
 import { sampleGit } from '../../fixtures/git'
-import { sharedSettings } from '../../src/pages/workbench/api/app-settings'
 import { pagerSettings, sampleSettings } from '../../fixtures/settings'
 import { sampleBrowser } from '../../fixtures/browser'
 import { sampleUpdates } from '../../fixtures/updates'
@@ -1013,7 +1012,7 @@ export const Pager: Story = {
     ...Files.args,
     workspace: { key: '/code/vvorkflow', save: fn() },
     mail: sampleMail(),
-    settings: sharedSettings(pagerSettings()),
+    settings: pagerSettings(),
   },
 }
 export const PagerLight: Story = {

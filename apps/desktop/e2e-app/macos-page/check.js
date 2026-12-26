@@ -292,7 +292,30 @@ async function windows(first) {
     workspace: label,
   })
   await request('session.attach', { session })
-  if (first) await invoke('new_window')
+  // The same window target as onWindowEvent. Register before the other
+  // window can save, then read the value that the app core has saved.
+  if (first) {
+    const changed = Promise.withResolvers()
+    await invoke('plugin:event|listen', {
+      event: 'settings-changed',
+      target: {
+        kind: 'Window',
+        label: window.__TAURI_INTERNALS__.metadata.currentWindow.label,
+      },
+      handler: window.__TAURI_INTERNALS__.transformCallback(
+        changed.resolve,
+        true,
+      ),
+    })
+    await invoke('new_window')
+    await changed.promise
+    const saved = await invoke('read_settings')
+    await tell('other-grouping', saved.pagerAgentGrouping)
+  } else {
+    const next = await invoke('read_settings')
+    next.pagerAgentGrouping = 'machine'
+    await invoke('write_settings', { next })
+  }
   await tell(label + '-attached', true)
   await go('second-attached')
   await request('session.write', {

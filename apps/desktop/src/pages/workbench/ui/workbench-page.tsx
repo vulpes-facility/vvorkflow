@@ -123,7 +123,6 @@ import { aboutQuery } from '../model/about'
 import {
   DEFAULT_SETTINGS,
   type Settings as AppSettings,
-  type PagerAgentGrouping,
   type SettingsRequest,
 } from '../model/settings'
 import { Agents, AgentsRefresh } from './agents/agents'
@@ -616,36 +615,35 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   const [settingsWrites] = useState(pageRequests)
   const windowZoom = settings.data?.windowZoom ?? 0
   const settingsSource = props.settings
-  function groupAgents(pagerAgentGrouping: PagerAgentGrouping) {
-    const current = queryCache.getQueryData<AppSettings>(['settings'])
-    if (
-      !settingsSource ||
-      !current ||
-      current.pagerAgentGrouping === pagerAgentGrouping
-    )
-      return
-    const next = { ...current, pagerAgentGrouping }
-    queryCache.setQueryData(['settings'], next)
-    void settingsWrites
-      .run(() => settingsSource.write(next))
-      .catch((error: unknown) => {
-        reportError('Window', error)
-        void queryCache.invalidateQueries({ queryKey: ['settings'] })
-      })
-  }
+  const patchSettings = useCallback(
+    (patch: Pick<AppSettings, 'pagerAgentGrouping' | 'windowZoom'>) => {
+      const current = queryCache.getQueryData<AppSettings>(['settings'])
+      if (!settingsSource || !current) return
+      const next = { ...current, ...patch }
+      if (
+        next.pagerAgentGrouping === current.pagerAgentGrouping &&
+        (next.windowZoom ?? 0) === (current.windowZoom ?? 0)
+      )
+        return
+      queryCache.setQueryData(['settings'], next)
+      void settingsWrites
+        .run(() => settingsSource.write(next))
+        .catch((error: unknown) => {
+          reportError('Window', error)
+          void queryCache.invalidateQueries({ queryKey: ['settings'] })
+        })
+    },
+    [queryCache, reportError, settingsSource, settingsWrites],
+  )
   const zoomWindows = useCallback(
     (step: ZoomStep) => {
       const current = queryCache.getQueryData<AppSettings>(['settings'])
-      if (!settingsSource || !current) return
-      const level = zoomWindow(current.windowZoom ?? 0, step)
-      if (level === (current.windowZoom ?? 0)) return
-      const next = { ...current, windowZoom: level || null }
-      queryCache.setQueryData(['settings'], next)
-      settingsWrites
-        .run(() => settingsSource.write(next))
-        .catch(() => queryCache.invalidateQueries({ queryKey: ['settings'] }))
+      if (current)
+        patchSettings({
+          windowZoom: zoomWindow(current.windowZoom ?? 0, step) || null,
+        })
     },
-    [queryCache, settingsSource, settingsWrites],
+    [patchSettings, queryCache],
   )
   const zoom = useCallback(
     (step: ZoomStep) => {
@@ -1922,7 +1920,11 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
               settings.data?.pagerAgentGrouping ??
               DEFAULT_SETTINGS.pagerAgentGrouping
             }
-            onGroup={settingsSource && settings.data ? groupAgents : undefined}
+            onGroup={
+              settingsSource && settings.data
+                ? (pagerAgentGrouping) => patchSettings({ pagerAgentGrouping })
+                : undefined
+            }
             onOpen={(target) =>
               openTab((api) => {
                 pager.select(target)

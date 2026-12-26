@@ -22,7 +22,10 @@ const layout = (page: Page) =>
   )
 /** The rows of the agents, which select their records. */
 const agents = (page: Page) =>
-  page.getByRole('region', { name: 'Agents' }).locator('button[aria-pressed]')
+  page
+    .getByRole('region', { name: 'Agents' })
+    .getByRole('listitem')
+    .getByRole('button')
 const agent = (page: Page, name: RegExp) =>
   page.getByRole('region', { name: 'Agents' }).getByRole('button', { name })
 const records = (page: Page) =>
@@ -121,7 +124,7 @@ test('an agent shows its ledger, older pages on request, and each delivery inlin
 }) => {
   const codex = agent(page, /^Codex/)
   await codex.click()
-  await expect(codex).toHaveAttribute('aria-pressed', 'true')
+  await expect(codex).toHaveAttribute('aria-current', 'true')
   await expect(records(page)).toHaveCount(3)
   await page.getByRole('button', { name: 'Show older' }).click()
   await expect(records(page)).toHaveCount(5)
@@ -217,13 +220,20 @@ test('the header groups live agents and the filter keeps the selected history', 
     .toBe('none')
   await agent(page, /^Codex/).press('Enter')
   const filter = page.getByRole('textbox', { name: 'Filter agents by name' })
+  const results = page
+    .getByRole('region', { name: 'Agents' })
+    .getByRole('status')
+  await expect(results).toBeEmpty()
   await filter.fill('cLAu')
+  await expect(results).toHaveText('2 agents')
   await expect(agents(page)).toHaveCount(2)
   await filter.fill('missing')
+  await expect(results).toHaveText('0 agents')
   await expect(page.getByText('No matching agents')).toBeVisible()
   await expect(records(page)).toHaveCount(3)
   await filter.clear()
-  await expect(agent(page, /^Codex/)).toHaveAttribute('aria-pressed', 'true')
+  await expect(results).toBeEmpty()
+  await expect(agent(page, /^Codex/)).toHaveAttribute('aria-current', 'true')
 })
 
 test('selecting a target reuses the same tab and closing it clears the selection', async ({
@@ -238,14 +248,14 @@ test('selecting a target reuses the same tab and closing it clears the selection
   await codex.click()
   await expect(records(page)).toHaveCount(3)
   await room(page, 'release 2 members').click()
-  await expect(codex).toHaveAttribute('aria-pressed', 'false')
+  await expect(codex).not.toHaveAttribute('aria-current', 'true')
   await expect(
     page.locator('.dv-tabs-container').getByText('Pager', { exact: true }),
   ).toHaveCount(1)
   await page.keyboard.press('Meta+w')
-  await expect(room(page, 'release 2 members')).toHaveAttribute(
-    'aria-pressed',
-    'false',
+  await expect(room(page, 'release 2 members')).not.toHaveAttribute(
+    'aria-current',
+    'true',
   )
 })
 
@@ -285,7 +295,7 @@ test('a room shows its room log, its members, and the records of one member', as
 }) => {
   const win = room(page, 'win-tests 2 members')
   await win.click()
-  await expect(win).toHaveAttribute('aria-pressed', 'true')
+  await expect(win).toHaveAttribute('aria-current', 'true')
   await expect(agents(page)).toHaveCount(4)
   await expect(records(page)).toHaveCount(3)
   await expect(
@@ -307,7 +317,7 @@ test('a room shows its room log, its members, and the records of one member', as
   await member.selectOption({ label: 'All members' })
   await expect(records(page)).toHaveCount(5)
   await room(page, 'release 2 members').press('Space')
-  await expect(win).toHaveAttribute('aria-pressed', 'false')
+  await expect(win).not.toHaveAttribute('aria-current', 'true')
   await expect(records(page)).toHaveCount(3)
   await expect(page.getByText('Broadcast', { exact: true })).toBeVisible()
   await room(page, 'old-plan Ended').click()
@@ -479,12 +489,12 @@ test('a room that ends ends its selection, so that a new room of its name starts
   const standup = room(page, 'standup 1 member')
   await toggle()
   await standup.click()
-  await expect(standup).toHaveAttribute('aria-pressed', 'true')
+  await expect(standup).toHaveAttribute('aria-current', 'true')
   await expect(agents(page)).toHaveCount(4)
   await toggle()
   await expect(standup).toHaveCount(0)
   await toggle()
-  await expect(standup).toHaveAttribute('aria-pressed', 'false')
+  await expect(standup).not.toHaveAttribute('aria-current', 'true')
   await expect(agents(page)).toHaveCount(4)
 })
 
