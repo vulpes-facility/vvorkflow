@@ -228,10 +228,12 @@ test('Escape before the menu takes focus closes only the menu and keeps the copy
   await page.clock.resume()
   await expect(menu).toHaveCount(0)
   await expect(file).toBeFocused()
+  // The copy stays, so the paste copies, with no question for a free name.
   await desktop(page).press('Meta+v')
-  await expect(page.getByRole('dialog')).toHaveAccessibleName(
-    'Paste scratch.md into apps/desktop',
-  )
+  await expect(
+    page.getByRole('treeitem', { name: /^scratch\.md/ }),
+  ).toHaveCount(2)
+  await expect(page.getByRole('dialog')).toHaveCount(0)
 })
 
 test('Escape cancels the cut before it collapses the selection', async ({
