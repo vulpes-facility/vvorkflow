@@ -39,7 +39,7 @@ impl IdeEvent {
         Self {
             workspace: info.workspace.clone(),
             terminal: true,
-            event: Event::SessionCreated(info),
+            event: Event::SessionCreated(Box::new(info)),
         }
     }
 }
@@ -156,6 +156,7 @@ mod tests {
             workspace: workspace.map(Into::into),
             launched: None,
             shell: None,
+            engine_version: None,
         })
     }
 
