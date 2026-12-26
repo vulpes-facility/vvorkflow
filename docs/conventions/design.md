@@ -217,6 +217,7 @@ These rules apply to each kind of tab in each group of the editor area: a file, 
    A browser page hides while a tooltip covers it, because a webview stays over the web UI; a tooltip at the side of the page, such as the tooltip of its tab above the tab, leaves it shown ([Browser panel](../architecture/workbench.md#browser-panel)).
 5. A row with more tabs than it shows scrolls on one line.\
    The selected tab of each group and the focused tab show in their row.\
+   When the row changes width, at a resize of the window, a move of a divider, a split or a maximize, it scrolls the least that shows the whole selected tab, as VS Code reveals its active tab at each layout (`keepActiveTabsInView`).\
    The count of the hidden tabs keeps its width, so that a scroll does not change the width of the row.
 6. The focus ring and the accent line of the active tab follow the bounds of the tab.\
    The keyboard navigation, the tab menu, the middle button, a drag and a press on a tab do not change (see item 3 of [Accessibility](#accessibility)).

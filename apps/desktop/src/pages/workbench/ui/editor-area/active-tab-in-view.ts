@@ -1,0 +1,52 @@
+import type { DockviewApi, DockviewGroupPanel } from 'dockview-react'
+import { revealOffset } from '../../model/reveal-tab'
+
+/** Scrolls the row of tabs `row` the least that shows its active tab whole. */
+function revealActiveTab(row: Element) {
+  const tab = row.querySelector('.dv-active-tab')
+  if (!tab) return
+  const box = row.getBoundingClientRect()
+  const tabBox = tab.getBoundingClientRect()
+  const start = tabBox.left - box.left - row.clientLeft + row.scrollLeft
+  const next = revealOffset(
+    { start, size: tabBox.width },
+    { start: row.scrollLeft, size: row.clientWidth },
+  )
+  if (Math.abs(next - row.scrollLeft) >= 1) row.scrollLeft = next
+}
+
+/**
+ * Keeps the active tab of each group of `api` in view when the row of its
+ * tabs changes width: a resize of the window, a split, a move of a divider
+ * or a maximize (docs/conventions/design.md, "Editor tabs", rule 5). Dockview
+ * scrolls the row only when a tab becomes active, and at a resize it keeps
+ * the old scroll, which can leave the active tab out of the row. The scroll
+ * of the row goes to the scroll bar of dockview through its scroll event.
+ *
+ * @returns The end of the watch.
+ */
+export function keepActiveTabsInView(api: DockviewApi): () => void {
+  const rows = new Map<string, Element>()
+  const resized = new ResizeObserver((entries) => {
+    for (const { target } of entries) revealActiveTab(target)
+  })
+  const watch = (group: DockviewGroupPanel) => {
+    const row = group.element.querySelector('.dv-tabs-container')
+    if (!row || rows.has(group.id)) return
+    rows.set(group.id, row)
+    resized.observe(row)
+  }
+  const unwatch = (group: DockviewGroupPanel) => {
+    const row = rows.get(group.id)
+    if (row) resized.unobserve(row)
+    rows.delete(group.id)
+  }
+  for (const group of api.groups) watch(group)
+  const added = api.onDidAddGroup(watch)
+  const removed = api.onDidRemoveGroup(unwatch)
+  return () => {
+    added.dispose()
+    removed.dispose()
+    resized.disconnect()
+  }
+}
