@@ -123,8 +123,11 @@ import { KeyboardShortcuts } from './keyboard-shortcuts/keyboard-shortcuts'
 import { serverUpdateAvailable } from '../model/server-update'
 import { aboutQuery } from '../model/about'
 import {
+  applySettingsPatch,
   DEFAULT_SETTINGS,
+  settingsPatch,
   type Settings as AppSettings,
+  type SettingsPatch,
   type SettingsRequest,
 } from '../model/settings'
 import { Agents, AgentsRefresh } from './agents/agents'
@@ -613,19 +616,18 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   const [settingsWrites] = useState(pageRequests)
   const windowZoom = settings.data?.windowZoom ?? 0
   const settingsSource = props.settings
+  // The window sends only what it changes, which the app core applies to
+  // the settings of now (docs/architecture/workbench.md, "Settings", rule 2).
   const patchSettings = useCallback(
-    (patch: Pick<AppSettings, 'pagerAgentGrouping' | 'windowZoom'>) => {
+    (patch: SettingsPatch) => {
       const current = queryCache.getQueryData<AppSettings>(['settings'])
       if (!settingsSource || !current) return
-      const next = { ...current, ...patch }
-      if (
-        next.pagerAgentGrouping === current.pagerAgentGrouping &&
-        (next.windowZoom ?? 0) === (current.windowZoom ?? 0)
-      )
-        return
+      const next = applySettingsPatch(current, patch)
+      const change = settingsPatch(current, next)
+      if (Object.keys(change).length === 0) return
       queryCache.setQueryData(['settings'], next)
       void settingsWrites
-        .run(() => settingsSource.write(next))
+        .run(() => settingsSource.write(change))
         .catch((error: unknown) => {
           reportError('Window', error)
           void queryCache.invalidateQueries({ queryKey: ['settings'] })

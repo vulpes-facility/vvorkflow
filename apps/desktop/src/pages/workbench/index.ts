@@ -33,11 +33,13 @@ export type {
 export type { ChangeSource } from './model/changes'
 export type { Bounds, BrowserSource } from './model/browser'
 export type { UpdateSource } from './model/updates'
+export { applySettingsPatch } from './model/settings'
 export type {
   ColorTheme,
   ExternalTerminalApp,
   Settings,
   SettingsLayer,
+  SettingsPatch,
   SettingsSource,
 } from './model/settings'
 export type { SearchMatch, SearchOptions, SearchResult } from './model/search'

@@ -224,10 +224,59 @@ impl Settings {
     }
 }
 
+fn invalid(message: &str) -> EngineError {
+    EngineError {
+        code: ErrorCode::InvalidArgument,
+        message: message.to_owned(),
+    }
+}
+
+/// Who changed the settings: the window with this label, which has the new
+/// settings already, or the app core itself (`None`).
+pub type Writer<'a> = Option<&'a str>;
+
+/// Tells the windows that the settings changed. The app sets it, so that
+/// this module knows no windows.
+type Notice = Box<dyn Fn(Writer<'_>) + Send + Sync>;
+
 /// The settings, and the file that keeps them.
 pub struct SettingsFile {
     file: PathBuf,
     current: Mutex<Settings>,
+    notice: Option<Notice>,
+}
+
+/// A change of the approved worktrees: each entry to take away, then each
+/// entry to add. The array has the entries of all engines, so a window
+/// changes only its entries and keeps the others as they are now.
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct ApprovalChange {
+    add: Vec<WorktreeApproval>,
+    remove: Vec<WorktreeApproval>,
+}
+
+/// Merges `patch` into `target` by JSON Merge Patch (RFC 7396): an object
+/// merges each of its members, `null` takes the member away, and each other
+/// value takes the place of the one before.
+fn merge(target: &mut serde_json::Value, patch: serde_json::Value) {
+    let serde_json::Value::Object(members) = patch else {
+        *target = patch;
+        return;
+    };
+    if !target.is_object() {
+        *target = serde_json::Value::Object(Default::default());
+    }
+    let serde_json::Value::Object(fields) = target else {
+        return;
+    };
+    for (key, value) in members {
+        if value.is_null() {
+            fields.remove(&key);
+        } else {
+            merge(fields.entry(key).or_insert(serde_json::Value::Null), value);
+        }
+    }
 }
 
 impl SettingsFile {
@@ -241,7 +290,14 @@ impl SettingsFile {
         SettingsFile {
             file,
             current: Mutex::new(current),
+            notice: None,
         }
+    }
+
+    /// Calls `notice` after each change of the settings, with no lock held.
+    pub fn with_notice(mut self, notice: impl Fn(Writer<'_>) + Send + Sync + 'static) -> Self {
+        self.notice = Some(Box::new(notice));
+        self
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Settings> {
@@ -259,13 +315,116 @@ impl SettingsFile {
         self.lock().zoom_factor()
     }
 
+    /// Applies the patch of a window to the settings of now, so that a
+    /// window with an older copy changes only the settings that it changed
+    /// (`docs/architecture/workbench.md`, "Settings", rule 2). The patch is
+    /// a JSON Merge Patch of the settings, except `approvedWorktrees`, which
+    /// takes an [`ApprovalChange`]. Refuses a member that the settings do
+    /// not have (`invalidArgument`).
+    pub fn update(
+        &self,
+        patch: serde_json::Value,
+        writer: Writer<'_>,
+    ) -> Result<Settings, EngineError> {
+        let serde_json::Value::Object(mut members) = patch else {
+            return Err(invalid("Send the changes of the settings as an object."));
+        };
+        // An array, also an empty one, would replace the approvals of all
+        // engines, so only an object of changes passes.
+        let approvals = members
+            .remove("approvedWorktrees")
+            .map(|value| {
+                value
+                    .is_object()
+                    .then(|| serde_json::from_value::<ApprovalChange>(value).ok())
+                    .flatten()
+                    .ok_or_else(|| invalid("Add or remove approved worktrees one by one."))
+            })
+            .transpose()?;
+        self.change(writer, |settings| {
+            let mut value =
+                serde_json::to_value(&*settings).map_err(|e| invalid(&e.to_string()))?;
+            if let Some(key) = members.keys().find(|key| {
+                !value
+                    .as_object()
+                    .is_some_and(|fields| fields.contains_key(*key))
+            }) {
+                return Err(invalid(&format!("The settings have no {key}.")));
+            }
+            merge(&mut value, serde_json::Value::Object(members));
+            *settings = serde_json::from_value(value).map_err(|e| invalid(&e.to_string()))?;
+            if let Some(change) = approvals {
+                let approved = &mut settings.approved_worktrees;
+                approved.retain(|entry| !change.remove.contains(entry));
+                for entry in change.add {
+                    if !approved.contains(&entry) {
+                        approved.push(entry);
+                    }
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// Forgets the settings that only a removed engine uses: the worktrees
+    /// that the user approved on it and its agent commands.
+    pub fn forget_engine(&self, id: &str) -> Result<(), EngineError> {
+        let prefix = format!("{id}:");
+        self.change(None, |settings| {
+            settings
+                .approved_worktrees
+                .retain(|entry| entry.engine.as_deref() != Some(id));
+            settings
+                .agent_commands
+                .retain(|key, _| !key.starts_with(&prefix));
+            Ok(())
+        })
+        .map(drop)
+    }
+
+    /// Puts `settings` in the place of the settings, as a whole.
+    #[cfg(test)]
+    pub fn write(&self, settings: Settings) -> Result<Settings, EngineError> {
+        self.change(None, |current| {
+            *current = settings;
+            Ok(())
+        })
+    }
+
+    /// The one way to change the settings: `edit` changes a copy of the
+    /// settings of now under the lock, and the file keeps the result. A
+    /// change tells the windows after the lock ends; an edit that changes
+    /// nothing writes nothing and tells nobody.
+    fn change(
+        &self,
+        writer: Writer<'_>,
+        edit: impl FnOnce(&mut Settings) -> Result<(), EngineError>,
+    ) -> Result<Settings, EngineError> {
+        let kept = {
+            let mut current = self.lock();
+            let mut next = current.clone();
+            edit(&mut next)?;
+            if next == *current {
+                return Ok(next);
+            }
+            self.keep(&mut current, next)?
+        };
+        if let Some(notice) = &self.notice {
+            notice(writer);
+        }
+        Ok(kept)
+    }
+
     /// Keeps new settings: it writes a new file, and then puts it in the
     /// place of the file, so that a stop of the app leaves the old settings
     /// or the new ones. Fails when the app cannot write it
     /// (`failedPrecondition`), and then keeps the old settings.
-    pub fn write(&self, mut settings: Settings) -> Result<Settings, EngineError> {
+    fn keep(
+        &self,
+        current: &mut Settings,
+        mut settings: Settings,
+    ) -> Result<Settings, EngineError> {
         settings.validate()?;
-        let mut current = self.lock();
         let failed = |message: std::io::Error| EngineError {
             code: ErrorCode::FailedPrecondition,
             message: format!(
@@ -299,24 +458,6 @@ impl SettingsFile {
         *current = settings.clone();
         Ok(settings)
     }
-
-    /// Forgets the settings that only a removed engine uses: the worktrees
-    /// that the user approved on it and its agent commands.
-    pub fn forget_engine(&self, id: &str) -> Result<(), EngineError> {
-        let current = self.read();
-        let mut settings = current.clone();
-        settings
-            .approved_worktrees
-            .retain(|entry| entry.engine.as_deref() != Some(id));
-        let prefix = format!("{id}:");
-        settings
-            .agent_commands
-            .retain(|key, _| !key.starts_with(&prefix));
-        if settings == current {
-            return Ok(());
-        }
-        self.write(settings).map(drop)
-    }
 }
 
 #[cfg(test)]
@@ -326,6 +467,164 @@ mod tests {
     use super::{
         AgentArguments, AgentCommand, ColorTheme, Settings, SettingsFile, WorktreeApproval,
     };
+    use serde_json::json;
+    use vvorkflow_protocol::ErrorCode;
+
+    fn approval(engine: &str, path: &str) -> WorktreeApproval {
+        WorktreeApproval {
+            engine: Some(engine.into()),
+            project: "/code/app".into(),
+            path: path.into(),
+        }
+    }
+
+    fn command(program: &str) -> AgentCommand {
+        AgentCommand {
+            program: program.into(),
+            args: AgentArguments::List(vec![]),
+        }
+    }
+
+    // A window keeps an older copy of the settings while the app core
+    // forgets an engine. Each later change of that window leaves the engine
+    // forgotten (docs/architecture/workbench.md, "Settings", rule 2).
+    #[test]
+    fn a_window_with_an_older_copy_cannot_write_back_a_forgotten_engine() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("settings.json");
+        let file = SettingsFile::load(path.clone());
+        file.write(Settings {
+            approved_worktrees: vec![approval("a", "/code/app-a"), approval("b", "/code/app-b")],
+            agent_commands: [
+                ("a:codex".to_owned(), command("codex")),
+                ("b:codex".to_owned(), command("codex")),
+            ]
+            .into(),
+            ..Settings::default()
+        })
+        .unwrap();
+        let old = serde_json::to_value(file.read()).unwrap();
+        file.forget_engine("a").unwrap();
+
+        file.update(
+            json!({"pagerAgentGrouping": "machine"}),
+            Some("workbench-2"),
+        )
+        .unwrap();
+        file.update(
+            json!({"agentCommands": {"b:codex": {"program": "/usr/bin/codex", "args": []}}}),
+            Some("workbench-2"),
+        )
+        .unwrap();
+        file.update(
+            json!({"approvedWorktrees": {"add": [approval("b", "/code/app-fix")]}}),
+            Some("workbench-2"),
+        )
+        .unwrap();
+        // The whole list of the older copy is no change that a window can send.
+        let whole = file.update(
+            json!({"approvedWorktrees": old["approvedWorktrees"]}),
+            Some("workbench-2"),
+        );
+        assert_eq!(whole.unwrap_err().code, ErrorCode::InvalidArgument);
+
+        for settings in [file.read(), SettingsFile::load(path.clone()).read()] {
+            assert_eq!(
+                settings.approved_worktrees,
+                [approval("b", "/code/app-b"), approval("b", "/code/app-fix")]
+            );
+            assert_eq!(
+                settings.agent_commands,
+                [("b:codex".to_owned(), command("/usr/bin/codex"))].into()
+            );
+            assert_eq!(
+                settings.pager_agent_grouping,
+                super::PagerAgentGrouping::Machine
+            );
+        }
+    }
+
+    #[test]
+    fn a_patch_changes_only_its_members_and_refuses_what_the_settings_do_not_have() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = SettingsFile::load(folder.path().join("settings.json"));
+        file.write(Settings {
+            terminal_profile: Some("bash".into()),
+            preview_tabs: false,
+            hotkeys: [("a".into(), "x".into()), ("b".into(), "y".into())].into(),
+            approved_worktrees: vec![approval("a", "/code/app-a")],
+            ..Settings::default()
+        })
+        .unwrap();
+        // `null` gives a setting its default and takes a map entry away.
+        let kept = file
+            .update(
+                json!({"terminalProfile": null, "previewTabs": null, "hotkeys": {"a": null, "c": "z"}}),
+                None,
+            )
+            .unwrap();
+        assert_eq!(kept.terminal_profile, None);
+        assert!(kept.preview_tabs);
+        assert_eq!(
+            kept.hotkeys,
+            [("b".into(), "y".into()), ("c".into(), "z".into())].into()
+        );
+        // An approval goes away or comes once.
+        let added = approval("b", "/code/app-b");
+        let kept = file
+            .update(
+                json!({"approvedWorktrees": {"remove": [approval("a", "/code/app-a")], "add": [added, added]}}),
+                None,
+            )
+            .unwrap();
+        assert_eq!(kept.approved_worktrees, std::slice::from_ref(&added));
+
+        for refused in [
+            json!({"previewTab": true}),
+            json!({"approvedWorktrees": []}),
+            json!({"approvedWorktrees": {"replace": []}}),
+            json!({"windowZoom": 9}),
+            json!({"colorTheme": "sepia"}),
+            json!(["previewTabs"]),
+        ] {
+            assert_eq!(
+                file.update(refused, None).unwrap_err().code,
+                ErrorCode::InvalidArgument
+            );
+            assert_eq!(file.read(), kept);
+        }
+    }
+
+    #[test]
+    fn each_change_tells_the_windows_once_and_no_change_tells_nobody() {
+        let folder = tempfile::tempdir().unwrap();
+        let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let file = SettingsFile::load(folder.path().join("settings.json")).with_notice({
+            let heard = heard.clone();
+            move |writer| heard.lock().unwrap().push(writer.map(str::to_owned))
+        });
+        file.update(json!({"previewTabs": false}), Some("workbench-1"))
+            .unwrap();
+        file.update(json!({"previewTabs": false}), Some("workbench-1"))
+            .unwrap();
+        file.update(json!({"windowZoom": 9}), Some("workbench-1"))
+            .unwrap_err();
+        file.forget_engine("a").unwrap();
+        file.update(
+            json!({"agentCommands": {"a:codex": {"program": "codex", "args": []}}}),
+            Some("workbench-2"),
+        )
+        .unwrap();
+        file.forget_engine("a").unwrap();
+        assert_eq!(
+            *heard.lock().unwrap(),
+            [
+                Some("workbench-1".to_owned()),
+                Some("workbench-2".to_owned()),
+                None
+            ]
+        );
+    }
 
     #[test]
     fn a_removed_engine_takes_its_approved_worktrees_and_agent_commands_with_it() {

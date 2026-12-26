@@ -12,7 +12,6 @@ import {
   listDirectory,
   listEngines,
   locateEntry,
-  readSettings,
   writeSettings,
   openFolder,
   readStatus,
@@ -33,24 +32,12 @@ import { worktreeWatch } from './engine-stream'
  */
 const engineSource: ExplorerSource = {
   id: 'engine',
+  // The app core adds the approval once, and keeps the approvals of the
+  // other engines as they are now.
   async approveWorktree(project, path) {
-    const [{ current: engine }, settings] = await Promise.all([
-      listEngines(),
-      readSettings(),
-    ])
-    const previous = settings.approvedWorktrees ?? []
-    if (
-      previous.some(
-        (entry) =>
-          entry.engine === engine &&
-          entry.project === project &&
-          entry.path === path,
-      )
-    )
-      return
+    const { current: engine } = await listEngines()
     await writeSettings({
-      ...settings,
-      approvedWorktrees: [...previous, { engine, project, path }],
+      approvedWorktrees: { add: [{ engine, project, path }] },
     })
   },
   listDirectory,

@@ -894,18 +894,17 @@ fn read_settings(settings: State<'_, SettingsFile>) -> Settings {
     settings.read()
 }
 
-/// Keeps new settings of the app. See [`SettingsFile::write`]. A new window
-/// zoom zooms each workbench window.
+/// Applies the changes of the settings that a window sends. See
+/// [`SettingsFile::update`]. A new window zoom zooms each workbench window.
 #[tauri::command]
 fn write_settings(
     app: AppHandle,
     window: Window,
     settings: State<'_, SettingsFile>,
-    next: Settings,
+    patch: serde_json::Value,
 ) -> Result<Settings, EngineError> {
     let zoom = settings.zoom_factor();
-    let kept = settings.write(next)?;
-    workbenches::settings_changed(&app, window.label());
+    let kept = settings.update(patch, Some(window.label()))?;
     if kept.zoom_factor() != zoom {
         workbenches::zoom(&app, kept.zoom_factor());
     }
@@ -1123,7 +1122,11 @@ pub fn run() {
             {
                 engine_file::clean(&folder);
             }
-            app.manage(SettingsFile::load(config.join("settings.json")));
+            let windows = app.handle().clone();
+            app.manage(
+                SettingsFile::load(config.join("settings.json"))
+                    .with_notice(move |writer| workbenches::settings_changed(&windows, writer)),
+            );
             let engines = Engines::load(config.join("engines.json"), Box::new(SystemSecrets));
             app.manage(engine_client(None, config.join("settings.json")));
             app.manage(Workbenches::new(config.join("settings.json")));
