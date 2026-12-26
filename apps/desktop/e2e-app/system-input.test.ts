@@ -1,7 +1,8 @@
 // Real input of the system in the app on Windows: a drag of a tab with the
 // mouse, the keys of the tabs from the keyboard of the system
-// (docs/architecture/workbench.md, "Tabs"), and a drag of a file from
-// another program ("Drops from the system"), the keys of the browser that
+// (docs/architecture/workbench.md, "Tabs"), a drag of a file from
+// another program ("Drops from the system"), a drag of an entry of the
+// Explorer with and without Ctrl ("Explorer drags"), the keys of the browser that
 // the workbench does not have ("Commands and input"), and Alt+V and a paste
 // of an image in a terminal (docs/architecture/terminals.md, "Paste
 // warnings").
@@ -66,7 +67,7 @@ type Step =
         | [number, number, number, number, number, number]
     }
   | { move: [number, number] }
-  | { drag: [number, number, number, number] }
+  | { drag: [number, number, number, number]; hold?: string[] }
   | { xButton: 1 | 2 }
   | { keys: string[] }
 
@@ -967,6 +968,92 @@ test(
          }).then(() => done('allowed'), error => done(error.code))`,
       )
       assert.equal(again, 'permissionDenied')
+    } finally {
+      await session.close()
+    }
+  },
+)
+
+test(
+  'a drag of an entry of the Explorer with the mouse of the system moves it, Ctrl copies it, and a drop splits a group or pastes in a terminal',
+  { skip: !runs, timeout: 300_000 },
+  async () => {
+    const folder = join(environment.VVORKFLOW_ROOT!, 'drag-input')
+    mkdirSync(join(folder, 'inbox'), { recursive: true })
+    writeFileSync(join(folder, 'notes.md'), '# notes\n')
+    writeFileSync(join(folder, 'todo.md'), '# todo\n')
+    const session = await Session.start(driver, app!, [folder], environment)
+    /** The start of the name of a row of the Explorer, in CSS pixels. */
+    const rowAt = (name: string) =>
+      until(
+        () =>
+          session.run<{ x: number; y: number } | null>(
+            `const row = [...document.querySelectorAll('[role="treeitem"]')].find((item) => item.textContent.trim().startsWith(${JSON.stringify(name)}))
+             if (!row) return null
+             const box = row.getBoundingClientRect()
+             return { x: box.left + Math.min(60, box.width / 2), y: box.top + box.height / 2 }`,
+          ),
+        `${name} shows in the Explorer`,
+      )
+    const drag = async (
+      from: string,
+      to: { x: number; y: number },
+      hold?: string[],
+    ) => {
+      const start = await rowAt(from)
+      await input(session, [{ drag: [start.x, start.y, to.x, to.y], hold }])
+    }
+    try {
+      // A move asks nothing.
+      await drag('notes.md', await rowAt('inbox'))
+      await until(
+        async () =>
+          (existsSync(join(folder, 'inbox', 'notes.md')) &&
+            !existsSync(join(folder, 'notes.md'))) ||
+          undefined,
+        'notes.md moves into inbox',
+      )
+      // Ctrl copies, and the file stays in its folder.
+      await drag('todo.md', await rowAt('inbox'), ['Control'])
+      await until(
+        async () =>
+          (existsSync(join(folder, 'inbox', 'todo.md')) &&
+            existsSync(join(folder, 'todo.md'))) ||
+          undefined,
+        'todo.md copies into inbox',
+      )
+      assert.equal(await session.find('[role="dialog"]'), undefined)
+      // The right edge of the editor group opens the file in a new group.
+      const edge = await session.run<{ x: number; y: number }>(
+        `const box = document.querySelector('[data-drop-zone="editor"] .dv-groupview').getBoundingClientRect()
+         return { x: box.right - 16, y: box.top + box.height / 2 }`,
+      )
+      await drag('todo.md', edge)
+      await until(
+        async () =>
+          (await session.run<number>(
+            `return document.querySelectorAll('.dv-groupview').length`,
+          )) === 2 || undefined,
+        'the drop splits the editor group',
+      )
+      assert.equal(await activeTitle(session), 'todo.md')
+      // A drop on a terminal pastes the path at its prompt.
+      await newTerminal(session)
+      const terminal = await until(
+        () =>
+          session.run<{ x: number; y: number } | null>(
+            `const zone = document.querySelector('.dv-active-group [data-drop-zone="terminal"]')
+             if (!zone?.querySelector('.xterm-screen')) return null
+             const box = zone.getBoundingClientRect()
+             return { x: box.left + box.width / 2, y: box.top + box.height / 2 }`,
+          ),
+        'the terminal shows',
+      )
+      await drag('todo.md', terminal)
+      await until(
+        async () => (await screen(session)).includes('todo.md') || undefined,
+        'the path of todo.md reaches the prompt',
+      )
     } finally {
       await session.close()
     }

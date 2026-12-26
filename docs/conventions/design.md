@@ -380,6 +380,9 @@ The Explorer follows value 4 of the [core values](../core-values.md).
    When an update takes away the focused row, the focus and the selection move to its next sibling, its previous sibling, or its nearest visible ancestor, in this order.
 6. A file shows the icon of its type ([File icons](#file-icons)).\
    A repository, a worktree and a folder keep their own icons.
+7. A drag of entries ([Explorer drags](../architecture/workbench.md#explorer-drags)) shows its target on one fixed layer over the layout, with no change of the layout: a ring on a row, and a border on a terminal or on the part of an editor group that the drop fills.\
+   The badge at the pointer uses `--popover`, and a copy shows the word **Copy** with an icon, so no state depends on color alone (SC 1.4.1).\
+   Each drag has an action with no drag, in the menu of the row and with the keys (SC 2.5.7).
 
 ## Search view
 

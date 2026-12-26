@@ -126,6 +126,7 @@ export {
   type Repository,
   type SessionFrame,
   type SessionInfo,
+  type SessionShell,
   type TerminalProfile,
   type Workspace,
   type WorkspaceSettings,

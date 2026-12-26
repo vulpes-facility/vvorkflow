@@ -173,7 +173,9 @@ test('below the rows of the Explorer, a dropped folder opens or joins the worksp
     .toEqual(['/home/kim/designs'])
 })
 
-test('a drop on a terminal pastes the quoted paths', async ({ page }) => {
+test('a drop on a terminal pastes the paths in the quotes of its shell', async ({
+  page,
+}) => {
   await page.goto(story('terminal'))
   const terminal = page.locator('[data-drop-zone="terminal"]').first()
   await terminal.locator('.xterm-screen').waitFor()
@@ -183,8 +185,24 @@ test('a drop on a terminal pastes the quoted paths', async ({ page }) => {
   await drag(page, terminal, ['/home/kim/my notes.txt', '/home/kim/a.md'])
   await expect
     .poll(async () => (await recorded(page)).terminalInput?.join(''))
-    .toContain(`'/home/kim/my notes.txt' /home/kim/a.md `)
+    .toContain(`'/home/kim/my notes.txt' '/home/kim/a.md' `)
   expect((await recorded(page)).inspectedDrops).toEqual([
     { paths: ['/home/kim/my notes.txt', '/home/kim/a.md'], forCopy: false },
   ])
+})
+
+test('a drop on an agent pastes the paths as Terminal.app drops them', async ({
+  page,
+}) => {
+  await page.goto(story('terminal'))
+  await page.getByRole('tab', { name: /^codex/ }).click()
+  const terminal = page.locator('[data-drop-zone="terminal"]:visible')
+  await terminal.locator('.xterm-screen').waitFor()
+  await page.evaluate(() => {
+    ;(window as unknown as Recorded).terminalInput = []
+  })
+  await drag(page, terminal, ['/home/kim/my notes.txt', '/home/kim/a.md'])
+  await expect
+    .poll(async () => (await recorded(page)).terminalInput?.join(''))
+    .toContain('/home/kim/my\\ notes.txt /home/kim/a.md ')
 })

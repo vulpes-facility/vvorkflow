@@ -1,3 +1,5 @@
+import type { Platform } from '@/shared/lib'
+
 /** The terminal link notice and Keyboard shortcuts use the same gestures. */
 export const pointerGestures = {
   openLink: { name: 'Open a terminal link', shortcut: 'mod+Click' },
@@ -62,4 +64,23 @@ export const pointerGestures = {
     name: 'Select a column of text in the editor',
     shortcut: 'shift+alt+Drag',
   },
+  dragEntries: {
+    name: 'Move Explorer entries, open files in a group or paste their paths',
+    shortcut: 'Drag an entry',
+  },
+  copyEntries: {
+    name: 'Copy Explorer entries into a folder',
+    shortcut: { macos: 'alt+Drag', other: 'ctrl+Drag' },
+  },
 }
+
+/** The shortcut of a gesture on `platform`. */
+export const gestureShortcut = (
+  shortcut: string | { macos: string; other: string },
+  platform: Platform,
+) =>
+  typeof shortcut === 'string'
+    ? shortcut
+    : platform === 'macos'
+      ? shortcut.macos
+      : shortcut.other

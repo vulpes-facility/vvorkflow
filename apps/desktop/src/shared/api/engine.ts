@@ -161,6 +161,8 @@ export type ChangedPath = z.infer<typeof types.changed_path>
 export type FileText = z.infer<typeof types.file_text>
 export type EngineErrorCode = z.infer<typeof types.engine_error>['code']
 export type SessionInfo = z.infer<typeof types.session_info>
+/** The command language of a session, which a paste of paths quotes for. */
+export type SessionShell = NonNullable<SessionInfo['shell']>
 export type TerminalPixels = NonNullable<
   z.infer<typeof types.resize_session>['pixels']
 >

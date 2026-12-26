@@ -174,7 +174,10 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
    With the focus on a row and no menu open, Escape cancels the cut or copy.
    After a successful paste with `mod+V` or the menu, a cut entry moves and the cut ends.
    A copied entry stays available for another paste.
-   Pasting and dragging into a folder MUST ask for the destination name before changing files.
+   A paste and a drag into a folder run with no question ([Explorer drags](workbench.md#explorer-drags)).
+   Only a name that is in use MUST ask for a new name, also for a copy into the folder of its entry, with a free name such as `name copy.ext` as the suggestion.
+   The engine never replaces an entry.
+   Entries move and copy only inside one worktree, and a paste into another worktree tells why.
    A move MUST stop if a source tab has unsaved edits.
 7. On a file or folder, Enter on macOS and F2 on Windows and Linux ask for a new name.
    Cmd+Backspace on macOS and Delete on Windows and Linux MUST ask before they move an entry to the trash.

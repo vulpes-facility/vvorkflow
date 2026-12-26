@@ -78,6 +78,7 @@ import {
   openFile,
   openForAgent,
   openReview,
+  openDropped,
   openFilesTogether,
   type OpenWay,
   showPreview,
@@ -1819,6 +1820,19 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                       folderOfRow(worktree, entryOfNodeId(id)?.path, kind),
                     )
                 }}
+                onOpenFiles={
+                  props.files &&
+                  ((files, at, zone) =>
+                    openTab((api) => openDropped(api, files, at, zone)))
+                }
+                onDropRefused={(message) =>
+                  reportDrop({
+                    source: 'Files',
+                    message,
+                    level: 'action',
+                    dismiss: () => reportDrop(undefined),
+                  })
+                }
                 // Open to the side shows wherever Open shows: both open tabs
                 // only with the files of the engine, and both tell each open.
                 onOpenToSide={(ids) => {
@@ -2511,7 +2525,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                         local,
                         worktrees,
                         workspace: workspace !== undefined,
-                        windows: platform === 'windows',
+                        platform,
                       }}
                       onOpenFiles={(files, at) =>
                         openTab((api) => {

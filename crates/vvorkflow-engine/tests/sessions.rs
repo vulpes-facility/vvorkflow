@@ -212,6 +212,15 @@ fn a_session_starts_the_shell_of_a_profile() {
             workspace: None,
         })
         .unwrap();
+    // The session tells the command language of its program, which a paste
+    // of paths quotes for.
+    assert_eq!(
+        info.shell,
+        Some(vvorkflow_engine::session_shell(
+            &last.program,
+            cfg!(windows)
+        ))
+    );
     let session = engine.sessions().get(&info.id).unwrap();
     session.attach(1, waker()).unwrap();
     session.write(b"echo vvorkflow-profile\r").unwrap();
