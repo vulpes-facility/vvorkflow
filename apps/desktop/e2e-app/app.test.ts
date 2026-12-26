@@ -954,6 +954,93 @@ test(
   },
 )
 
+/** The phases of a switch of the workspace, in their order. */
+const phases = ['start', 'read', 'claim', 'open', 'flush', 'show', 'render']
+
+/**
+ * Switches to the recent workspace `name` with Switch workspace, and waits
+ * for the first paint after the window shows it.
+ *
+ * @returns The time of each phase of the switch, in ms, from its marks.
+ */
+async function switchWorkspace(session: Session, name: string) {
+  await session.keys([Key.control, 'r'])
+  const choices = await session.wait(
+    '[role="combobox"][aria-label="Switch workspace"]',
+  )
+  await choices.type(name)
+  await until(
+    async () =>
+      (
+        await session.run<string>(
+          `return document.querySelector('[role="listbox"] [role="option"]')?.textContent ?? ''`,
+        )
+      ).startsWith(name) || undefined,
+    `${name} is the first choice`,
+  )
+  await choices.type(Key.return)
+  const at = await until(async () => {
+    const marks = await session.run<Record<string, number>>(
+      `return Object.fromEntries(performance.getEntriesByType('mark')
+         .filter((mark) => mark.name.startsWith('workspace switch: '))
+         .map((mark) => [mark.name.slice('workspace switch: '.length), mark.startTime]))`,
+    )
+    return marks.render! > marks.start! ? marks : undefined
+  }, `the first paint after the switch to ${name}`)
+  for (const [index, phase] of phases.entries())
+    if (index > 0)
+      assert.ok(at[phase]! >= at[phases[index - 1]!]!, JSON.stringify(at))
+  return Object.fromEntries(
+    phases
+      .slice(1)
+      .map((phase, index) => [
+        phase,
+        Math.round((at[phase]! - at[phases[index]!]!) * 10) / 10,
+      ]),
+  )
+}
+
+// Each switch of the workspace marks the end of each of its phases (User
+// Timing), so that the log of a run gives their times
+// (docs/architecture/workspaces.md, "Workspace switches", rule 4).
+test(
+  'a switch of the workspace marks its phases, and its progress goes when it ends',
+  { skip: !app, timeout },
+  async () => {
+    const from = project('switch-from')
+    const to = project('switch-to')
+    // The first start makes the target a recent workspace.
+    let session = await Session.start(driver, app!, [to], environment())
+    try {
+      await opened(session, 'switch-to')
+    } finally {
+      await session.close()
+    }
+    session = await Session.start(driver, app!, [from], environment())
+    try {
+      await opened(session, 'switch-from')
+      for (const name of ['switch-to', 'switch-from']) {
+        const times = await switchWorkspace(session, name)
+        await opened(session, name)
+        console.log(
+          `The phases of the switch to ${name}, in ms: ${JSON.stringify(times)}`,
+        )
+      }
+      assert.deepEqual(
+        await session.run<unknown>(
+          `return {
+             status: document.querySelector('[data-slot="status-notice"] [role="status"]')?.textContent ?? null,
+             busy: document.querySelector('main[aria-label="Editor"]')?.getAttribute('aria-busy') ?? null,
+           }`,
+        ),
+        { status: '', busy: null },
+      )
+    } finally {
+      await session.close()
+    }
+  },
+)
+
 /** The titles of the tabs of the active group, in the order of the strip. */
 const strip = (session: Session) =>
   session.run<string[]>(
