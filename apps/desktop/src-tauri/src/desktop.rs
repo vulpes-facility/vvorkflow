@@ -1005,6 +1005,7 @@ pub fn run() {
         })
         .manage(StartupFolders(folders))
         .manage(access::Pairing::default())
+        .manage(workspace_list::LastAnswers::default())
         .invoke_handler(tauri::generate_handler![
             request,
             stream,
@@ -1048,6 +1049,7 @@ pub fn run() {
             focus_workspace,
             open_workspace_window,
             workspace_list::list_workspaces,
+            workspace_list::last_workspaces,
             workspace_list::probe_local_workspaces,
             workspace_list::forget_workspace,
             remove_engine,

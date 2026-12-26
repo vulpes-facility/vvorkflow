@@ -58,6 +58,7 @@ export {
   type MailHistoryTarget,
   listProfiles,
   listRecentWorkspaces,
+  lastWorkspaces,
   listWorkspaces,
   switchWorkspace,
   startLocalEngine,
