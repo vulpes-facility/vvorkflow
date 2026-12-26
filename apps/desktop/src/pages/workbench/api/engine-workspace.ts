@@ -3,8 +3,13 @@ import { workspaceWatch } from './engine-stream'
 import { useQueryClient } from '@tanstack/react-query'
 import { open, save } from '@tauri-apps/plugin-dialog'
 import { useCallback, useEffect, useState } from 'react'
+import {
+  WORKSPACE_EXTENSION as EXTENSION,
+  workspaceName,
+  type Switching,
+} from '../model/switch-progress'
 import type { WorkspaceJournal } from '../model/workspace-journal'
-import { WorkspaceSwitch } from '../model/workspace-switch'
+import { markSwitch, WorkspaceSwitch } from '../model/workspace-switch'
 import { parseTabs, type WorkspaceTabs } from '../model/workspace-tabs'
 import { errorText } from '@/shared/lib'
 import {
@@ -26,8 +31,6 @@ import {
   type WorkspaceSettings,
 } from '@/shared/api'
 
-/** The end of the name of a workspace file. */
-const EXTENSION = '.vvorkflow-workspace'
 const WORKSPACE_FILTER = [
   { name: 'Workspace', extensions: ['vvorkflow-workspace'] },
 ]
@@ -131,11 +134,13 @@ async function existingTabs(
  * @returns The current workspace with the state of its tabs, whether it
  *   continues the last one and the keys of the workspaces that it
  *   continues, the recent workspaces, the paths that did not
- *   open, and the actions: open a path, open a folder or a workspace file
- *   that the user picks, add a project that the user picks, remove a
- *   project of a workspace file, write the settings of a workspace file,
- *   keep the state of the tabs, and hold the current workspace while a
- *   terminal starts. Outside Tauri, no workspace and no action.
+ *   open, the switch that runs for `PROGRESS_DELAY` or more, and the
+ *   actions: open a path, run a switch that moves the window, open a
+ *   folder or a workspace file that the user picks, add a project that the
+ *   user picks, remove a project of a workspace file, write the settings of
+ *   a workspace file, keep the state of the tabs, and hold the current
+ *   workspace while a terminal starts. Outside Tauri, no workspace and no
+ *   action.
  */
 export function useEngineWorkspace(
   journal: WorkspaceJournal,
@@ -156,6 +161,8 @@ export function useEngineWorkspace(
     from: string[]
   }>()
   const [starting, setStarting] = useState(tauri)
+  /** The switch that runs for `PROGRESS_DELAY` or more. */
+  const [switching, setSwitching] = useState<Switching>()
   const [openError, setOpenError] = useState<OpenError>()
   /** The failure of the reopen of the last workspace at start. */
   const [reopenError, setReopenError] = useState<string>()
@@ -209,6 +216,7 @@ export function useEngineWorkspace(
           }),
         changed: workspaceWatch.changed,
         leave: () => setCurrent(undefined),
+        progress: setSwitching,
         show: ({ workspace, state, keeps, from, detached }) => {
           const kept = keeps ? journal.snapshot() : undefined
           const keptDetached = detached ?? [...journal.detached]
@@ -231,6 +239,8 @@ export function useEngineWorkspace(
           void queryClient.invalidateQueries({
             queryKey: ['engine', 'workspaces'],
           })
+          // After the next paint of the window.
+          requestAnimationFrame(() => setTimeout(() => markSwitch('render')))
         },
       }),
   )
@@ -244,7 +254,7 @@ export function useEngineWorkspace(
    */
   const openPath = useCallback(
     async (path: string, restore = false) => {
-      const request = switcher.next()
+      const request = switcher.next(workspaceName(path))
       await Promise.resolve()
         .then(() => openWorkspace(path, !restore))
         .then((next) => switcher.show(next, false, request))
@@ -255,6 +265,23 @@ export function useEngineWorkspace(
               message: workspaceFailure(path, thrown),
             })
         })
+        .finally(() => switcher.end(request))
+    },
+    [switcher],
+  )
+
+  /**
+   * Runs a switch that moves the window, such as to a workspace of another
+   * engine, with the progress of a switch to the workspace `name`.
+   */
+  const runSwitch = useCallback(
+    async (name: string, run: () => Promise<void>) => {
+      const request = switcher.next(name)
+      try {
+        await run()
+      } finally {
+        switcher.end(request)
+      }
     },
     [switcher],
   )
@@ -444,6 +471,8 @@ export function useEngineWorkspace(
     ? {
         syncProblem: syncProblem(),
         starting: starting && !current,
+        switching,
+        runSwitch,
         workspace: current?.workspace,
         continues: current?.continues ?? false,
         from: current?.from,
@@ -461,6 +490,8 @@ export function useEngineWorkspace(
     : {
         syncProblem: undefined,
         starting: false,
+        switching: undefined,
+        runSwitch,
         workspace: undefined,
         continues: false,
         from: undefined,

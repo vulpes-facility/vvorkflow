@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Workspace } from '@/shared/api'
+import type { Switching } from '../src/pages/workbench/model/switch-progress'
 import {
   WorkspaceSwitch,
   type SwitchSteps,
@@ -92,6 +93,7 @@ function windowOf(
     changed: () => {},
     // The window shows no workspace.
     leave: () => void shown.push(''),
+    progress: () => {},
     ...steps,
   })
   /** Shows `target` with a new request, and lets each answer go. */
@@ -295,5 +297,113 @@ describe('the switch of the workspace of a window', () => {
     expect(core.owned.get('main')).toEqual([])
     expect(core.focused).toContain('other')
     expectEachOwnsWhatItShows(core, { main, other })
+  })
+})
+
+describe('the progress of a switch of the workspace of a window', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  /**
+   * A window whose app core answers at once and whose projects open when
+   * the test lets them, with the progress that it shows.
+   */
+  function slowWindow(flush = async () => true) {
+    vi.useFakeTimers()
+    let gate = deferred()
+    const progress: (string | undefined)[] = []
+    const shown: string[] = []
+    const switcher = new WorkspaceSwitch({
+      open: async () => {
+        await gate.promise
+        return undefined
+      },
+      tabs: async () => undefined,
+      sessions: async () => [],
+      flush,
+      claim: async (_key, continues) => [...continues],
+      show: ({ workspace }) => void shown.push(workspace.key),
+      watch: () => () => {},
+      changed: () => {},
+      leave: () => {},
+      progress: (switching?: Switching) => void progress.push(switching?.name),
+    })
+    /** Starts a switch to `key`, whose projects wait for `open`. */
+    function start(key: string) {
+      gate = deferred()
+      const request = switcher.next(key)
+      const opening = gate
+      return {
+        request,
+        showing: switcher.show(workspace(key), false, request),
+        open: async () => {
+          opening.resolve()
+          await vi.advanceTimersByTimeAsync(0)
+        },
+      }
+    }
+    return { switcher, progress, shown, start }
+  }
+
+  it('shows a slow switch after 300 ms, until the window shows its workspace', async () => {
+    const window = slowWindow()
+    const toB = window.start('b')
+    await vi.advanceTimersByTimeAsync(299)
+    expect(window.progress).toEqual([])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(window.progress).toEqual(['b'])
+
+    await toB.open()
+    expect(await toB.showing).toBe(true)
+    expect(window.shown).toEqual(['b'])
+    expect(window.progress).toEqual(['b', undefined])
+  })
+
+  it('shows nothing for a switch that ends within 300 ms', async () => {
+    const window = slowWindow()
+    const toB = window.start('b')
+    await vi.advanceTimersByTimeAsync(200)
+    await toB.open()
+    await vi.advanceTimersByTimeAsync(1000)
+
+    expect(await toB.showing).toBe(true)
+    expect(window.progress).toEqual([])
+  })
+
+  it('stops at a failure, and at a newer request that is not a switch', async () => {
+    let fail = true
+    const window = slowWindow(async () => !fail)
+    const toB = window.start('b')
+    await vi.advanceTimersByTimeAsync(300)
+    await toB.open()
+    expect(await toB.showing).toBe(false)
+    expect(window.progress).toEqual(['b', undefined])
+
+    // A write of the settings replaces a switch that runs.
+    fail = false
+    window.start('c')
+    await vi.advanceTimersByTimeAsync(300)
+    window.switcher.next()
+    await vi.advanceTimersByTimeAsync(300)
+    expect(window.progress).toEqual(['b', undefined, 'c', undefined])
+  })
+
+  it('shows a newer switch at once in the place of a shown one, and the end of the older one changes nothing', async () => {
+    const window = slowWindow()
+    const toB = window.start('b')
+    await vi.advanceTimersByTimeAsync(300)
+    const toC = window.start('c')
+    expect(window.progress).toEqual(['b', 'c'])
+
+    window.switcher.end(toB.request)
+    await toB.open()
+    expect(await toB.showing).toBe(false)
+    expect(window.progress).toEqual(['b', 'c'])
+
+    await toC.open()
+    expect(await toC.showing).toBe(true)
+    expect(window.shown).toEqual(['c'])
+    expect(window.progress).toEqual(['b', 'c', undefined])
   })
 })
