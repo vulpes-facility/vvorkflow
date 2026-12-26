@@ -169,20 +169,26 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
    It builds a temporary copy and publishes it with the same operation as a rename.
    A destination that already exists MUST remain unchanged.
 6. The Explorer keeps the cut or copied entries while the view is open.
-   On a file or folder, `mod+X` cuts and `mod+C` copies.
+   On a file or folder, `mod+X` cuts and `mod+C` copies the selected entries ([Explorer](../conventions/design.md#explorer), rule 9).
    While the menu of a row is open, Escape MUST close only the menu, even before the menu gets the focus.
    With the focus on a row and no menu open, Escape cancels the cut or copy.
    After a successful paste with `mod+V` or the menu, a cut entry moves and the cut ends.
    A copied entry stays available for another paste.
    A paste and a drag into a folder run with no question ([Explorer drags](workbench.md#explorer-drags)).
    Only a name that is in use MUST ask for a new name, also for a copy into the folder of its entry, with a free name such as `name copy.ext` as the suggestion.
+   In that question, **Skip** leaves that entry and goes on with the next one, and **Cancel** stops the entries that remain.
+   The entries move or copy one after another, in the order of the tree, and another error stops the entries that remain.
    The engine never replaces an entry.
    Entries move and copy only inside one worktree, and a paste into another worktree tells why.
    A move MUST stop if a source tab has unsaved edits.
-7. On a file or folder, Enter on macOS and F2 on Windows and Linux ask for a new name.
-   Cmd+Backspace on macOS and Delete on Windows and Linux MUST ask before they move an entry to the trash.
+7. On a file or folder, Enter on macOS and F2 on Windows and Linux ask for a new name of the entry of the focus, also when more entries are selected.
+   The menu has **Rename…** only for one selected row.
+   **Move to trash**, Cmd+Backspace on macOS and Delete on Windows and Linux MUST ask once before they move the selected entries to the trash.
+   The question names one entry, or gives the count of the entries and their first three paths.
+   When the trash refuses an entry, the question stays open with the error and the entries that are not in the trash yet.
 8. **Copy path** copies the path as the app shows it.
    **Copy relative path** copies the path from the worktree with slash separators.
+   For more than one selected row, both actions copy one path on each line, in the order of the tree.
    **Find in folder** opens Search with the worktree and folder of the row and selects the query.
 
 Status: `file.read`, `file.write`, and `git.show` are done (M5), in `crates/vvorkflow-engine/src/files.rs`, with the three error codes and the messages of 32 MiB.\
@@ -190,7 +196,7 @@ The web UI opens a text file of the Explorer in a tab, saves it with `mod+S` fro
 Open changes in the menu of a tab of a text file opens its diff with the text of `HEAD` (Text, rule 10); a media file and a document have no Open changes, because they do not open in the text editor.\
 Open preview opens the preview of a Markdown file, with its local images.\
 `file.readRange` and the scheme `vvfile` are done (Ranges, rules 1 to 6): an image, a video, or a sound of the Explorer opens in the media viewer.\
-`directory.create`, `entry.copy`, `entry.rename`, and `entry.delete` are done (Entries), in `crates/vvorkflow-engine/src/entries.rs`: the menu of a row of the Explorer makes a file or a folder, renames an entry, and moves it to the trash, after a question.\
+`directory.create`, `entry.copy`, `entry.rename`, and `entry.delete` are done (Entries), in `crates/vvorkflow-engine/src/entries.rs`: the menu of a row of the Explorer makes a file or a folder and renames an entry, and a cut, a copy, a paste, a drag and a move to the trash act on the selected entries, the move to the trash after a question ([Explorer](../conventions/design.md#explorer), rule 9).\
 The watch is done (Changes): the engine watches in `crates/vvorkflow-engine/src/watch.rs`, the connection sends `worktree.changed`, and the web UI watches each worktree before its first read, in `apps/desktop/src/shared/api/worktrees.ts`, and reads again after each change, in `apps/desktop/src/pages/workbench/model/changes.ts`.\
 A link of the Markdown preview with the scheme `http`, `https`, or `mailto` opens outside the app, through the command `open_link` of the app core, which checks the link again (`apps/desktop/src-tauri/src/links.rs`); the web UI has no permission of the opener plugin.\
 The listener of rule 7 of Ranges is done for WebKitGTK, in `apps/desktop/src-tauri/src/media_listener.rs`, and the `app` job of CI checks an image, a video of one part, and a video of more than one part in the real app on Linux.\
@@ -232,7 +238,8 @@ The [roadmap](../roadmap.md#roadmap) includes these actions in the Explorer menu
 
 The actions open each type of local file as the operating system does.\
 The app core MUST check that the entry belongs to an open local worktree, or that the token of a loose file holds, before it asks the operating system to open or show it.\
-The Explorer MUST hide the actions for remote worktrees.
+The Explorer MUST hide the actions for remote worktrees.\
+The Explorer menu MUST show the actions only for one selected row: with more selected rows, it shows none of them, because each action opens or shows one entry ([Explorer](../conventions/design.md#explorer), rule 9).
 
 The app core sends `entry.resolve` (protocol 6) to the local engine, or `entry.resolveLoose` (protocol 19) with the token of a loose file of a terminal link.\
 The engine answers `entry.resolveLoose` only for a client on its computer, on the connection that got the token, while the token holds and the connection is open ([Links](terminals.md#links), rule 15).\

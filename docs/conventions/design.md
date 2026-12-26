@@ -384,6 +384,29 @@ The Explorer follows value 4 of the [core values](../core-values.md).
 7. A drag of entries ([Explorer drags](../architecture/workbench.md#explorer-drags)) shows its target on one fixed layer over the layout, with no change of the layout: a ring on a row, and a border on a terminal or on the part of an editor group that the drop fills.\
    The badge at the pointer uses `--popover`, and a copy shows the word **Copy** with an icon, so no state depends on color alone (SC 1.4.1).\
    Each drag has an action with no drag, in the menu of the row and with the keys (SC 2.5.7).
+8. The tree selects one or more rows, as the Explorer of VS Code does, and tells the selection to screen readers (`aria-multiselectable` and `aria-selected`).\
+   A click selects only its row, and also opens a file or opens or closes a folder ([Tabs](../architecture/workbench.md#tabs), rule 8).\
+   Ctrl+click, or Command+click on macOS, adds its row to the selection or takes it out.\
+   Shift+click selects the rows from the anchor to its row, and Ctrl+Shift+click, or Command+Shift+click on macOS, adds those rows to the selection.\
+   A click with one of these modifiers MUST NOT open a file or open or close a folder.\
+   The anchor is the row of the last selection with no Shift: a click, a Ctrl+click or Command+click, a move of the focus, or Space.\
+   Shift with Up, Down, Home or End moves the focus and selects the rows from the anchor to the focus.\
+   With no modifier, a move of the focus with an arrow key, Home or End selects only the row of the focus, and so does Space.\
+   Ctrl+Space, or Command+Space on macOS, adds the row of the focus to the selection or takes it out.\
+   Ctrl+A, or Command+A on macOS, selects each row of the tree outside the closed folders, also the rows out of view.\
+   Escape cancels a cut or a copy first, and else keeps only the row of the focus in the selection.\
+   A right click on a selected row keeps the selection, and a right click on another row selects only that row, also when the row has no menu.\
+   A row that a closed folder hides, or that an update takes away, leaves the selection.\
+   `apps/desktop/src/pages/workbench/model/explorer-selection.ts` has these rules, and `apps/desktop/e2e/explorer-selection.spec.ts` checks them.
+9. The menu of a selected row and the keys act on each selected row.\
+   **Open**, Enter on Windows and Linux, and Command+Down on macOS open each selected file in a normal tab, in the order of the tree.\
+   A selection of more rows opens no folder, and one selected folder opens or closes.\
+   **Open to the side** follows rule 21 of [Tabs](../architecture/workbench.md#tabs).\
+   **Cut**, **Copy**, **Move to trash** and a drag of a selected row take each selected file and folder once, with a selected folder for its whole subtree ([Entries](../architecture/files.md#entries), rules 6 and 7).\
+   **Paste** puts the cut or copied entries in the folder of the row of the menu, or of the row of the focus for its key: the folder itself, the folder of a file, or the root of a worktree.\
+   **Copy path** and **Copy relative path** copy the path of each selected row ([Entries](../architecture/files.md#entries), rule 8).\
+   With more than one selected row, the menu MUST NOT show an action on one entry: **New file…**, **New folder…**, **Find in folder…**, **Rename…**, **Open in default app**, **Open in external terminal**, **Open with**, the action that shows the entry in the file manager ([External apps and file managers](../architecture/files.md#external-apps-and-file-managers)), and **Remove from workspace**.\
+   The key of Rename renames only the row of the focus.
 
 ## Search view
 
