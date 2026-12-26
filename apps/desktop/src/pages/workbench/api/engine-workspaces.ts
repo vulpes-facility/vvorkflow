@@ -27,6 +27,7 @@ import {
 } from '@/shared/api'
 import { errorText } from '@/shared/lib'
 import { useLayout } from '../model/layout'
+import { workspaceName } from '../model/switch-progress'
 import {
   readsSharing,
   withLocal,
@@ -113,10 +114,13 @@ function withSharing(local: WorkspaceGroup, sharing: SharingState) {
  * keeps its idle stop.
  *
  * @param openPath - Opens a path of this window's engine in this window.
+ * @param runSwitch - Runs a switch that moves this window to another engine,
+ *   with the progress of a switch to the workspace of the name.
  */
 export function useEngineWorkspaces(
   openPath: (path: string) => void,
   sessions: unknown,
+  runSwitch: (name: string, run: () => Promise<void>) => Promise<void>,
 ): WorkspaceList | undefined {
   const tauri = isTauri()
   const queryClient = useQueryClient()
@@ -232,7 +236,9 @@ export function useEngineWorkspaces(
                 return
               }
               if (group.current) return openPath(entry.path)
-              await switchWorkspace(group.engine, entry.key, entry.path)
+              await runSwitch(entry.name, () =>
+                switchWorkspace(group.engine, entry.key, entry.path),
+              )
             },
             openInWindow: async (group, entry) => {
               await openWorkspaceWindow(group.engine, entry.key, entry.path)
@@ -256,10 +262,22 @@ export function useEngineWorkspaces(
             focusFolder: (group, path) => focusEngineFolder(group.engine, path),
             openFolder: async (group, path) => {
               if (group.current) return openPath(path)
-              await openEngineFolder(group.engine, path)
+              await runSwitch(workspaceName(path), () =>
+                openEngineFolder(group.engine, path),
+              )
             },
           }
         : undefined,
-    [tauri, groups, shared, refresh, reread, openPath, change, queryClient],
+    [
+      tauri,
+      groups,
+      shared,
+      refresh,
+      reread,
+      openPath,
+      runSwitch,
+      change,
+      queryClient,
+    ],
   )
 }
