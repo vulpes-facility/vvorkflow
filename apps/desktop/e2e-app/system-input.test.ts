@@ -58,7 +58,12 @@ after(() => {
 /** A step of `system-input.ps1`, with points in CSS pixels of the page. */
 type Step =
   | { click: [number, number] }
-  | { doubleClick: [number, number, number, number] }
+  | {
+      doubleClick:
+        | [number, number, number, number]
+        | [number, number, number, number, number, number]
+    }
+  | { move: [number, number] }
   | { drag: [number, number, number, number] }
   | { keys: string[] }
 
@@ -260,17 +265,25 @@ const pointerLog = `
     ? element.tagName.toLowerCase() + (element.className && typeof element.className === 'string' ? '.' + element.className.trim().split(/\\s+/).join('.') : '')
     : String(element)
   const log = (window.vvPointerLog = [])
-  for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'focusin'])
-    window.addEventListener(type, (event) => {
-      log.push({
-        type,
-        target: name(event.target),
-        detail: event.detail,
-        x: Math.round(event.clientX),
-        y: Math.round(event.clientY),
-        prevented: event.defaultPrevented,
-      })
-    }, true)
+  const entry = (type, event) => ({
+    type,
+    target: name(event.target),
+    detail: event.detail,
+    x: Math.round(event.clientX),
+    y: Math.round(event.clientY),
+    buttons: event.buttons,
+    prevented: event.defaultPrevented,
+  })
+  for (const type of ['pointerdown', 'pointerup', 'pointercancel', 'mousedown', 'mouseup', 'click', 'dblclick', 'focusin', 'lostpointercapture'])
+    window.addEventListener(type, (event) => log.push(entry(type, event)), true)
+  // The listeners of dockview on the window come after each other listener:
+  // an event that stops on its way never reaches them.
+  for (const type of ['pointerup', 'pointercancel'])
+    window.addEventListener(type, (event) => log.push(entry(type + ' at the end', event)))
+  let moves = 0
+  window.addEventListener('pointermove', (event) => {
+    if (event.buttons && moves++ < 8) log.push(entry('pointermove', event))
+  }, true)
 `
 
 /**
@@ -359,9 +372,15 @@ test(
      */
     async function doubleClick(
       layout: string,
-      place: { group?: number; fromRight?: number; move?: number } = {},
+      place: {
+        group?: number
+        fromRight?: number
+        move?: number
+        jitter?: number
+      } = {},
     ) {
       const move = place.move ?? 0
+      const jitter = place.jitter ?? 0
       const point = await stripPoint(session, place.group, place.fromRight)
       if (!point) {
         results.push(`${layout}: no empty part`)
@@ -372,7 +391,14 @@ test(
       await session.run(pointerLog)
       await input(session, [
         {
-          doubleClick: [point.x, point.y, point.x + move, point.y + move / 2],
+          doubleClick: [
+            point.x,
+            point.y,
+            point.x + move,
+            point.y + move / 2,
+            jitter,
+            jitter / 2,
+          ],
         },
       ])
       const added = await until(
@@ -385,11 +411,18 @@ test(
         'a new untitled tab',
         3_000,
       ).catch(() => [] as string[])
-      const log = await session.run<unknown>('return window.vvPointerLog')
-      if (!added.length) failed = true
-      results.push(
-        `${layout}: ${added.length ? 'opened' : 'NOT OPENED'} ${JSON.stringify({ point, focus, after: await focused(session), strip: await titles(session), log })}`,
+      // A group drag that did not end follows the pointer with its ghost.
+      await input(session, [{ move: [point.x - 40, point.y + 4] }])
+      const ghost = await session.run<boolean>(
+        `return [...document.body.querySelectorAll(':scope > *')].some((element) => element.textContent?.startsWith('Multiple Panels'))`,
       )
+      const log = await session.run<unknown>('return window.vvPointerLog')
+      if (!added.length || ghost) failed = true
+      results.push(
+        `${layout}: ${added.length ? 'opened' : 'NOT OPENED'}${ghost ? ', A GROUP DRAG STAYS' : ''} ${JSON.stringify({ point, focus, after: await focused(session), strip: await titles(session), log })}`,
+      )
+      // A click ends a drag that stays, so that the next case starts clean.
+      if (ghost) await input(session, [{ click: [point.x, point.y] }])
       if (added.length)
         await session.run(
           `for (const tab of document.querySelectorAll('[role="tab"]'))
@@ -403,6 +436,10 @@ test(
       for (const [label, place] of [
         ['60 px after the last tab, no move', {}],
         ['60 px after the last tab, a move of 2 px', { move: 2 }],
+        [
+          '60 px after the last tab, a move of 6 px in the first press',
+          { jitter: 6 },
+        ],
         ['12 px left of the right end', { fromRight: 12 }],
         ['6 px left of the right end', { fromRight: 6 }],
         ['2 px left of the right end', { fromRight: 2 }],

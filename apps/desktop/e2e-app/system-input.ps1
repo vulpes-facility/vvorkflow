@@ -10,9 +10,12 @@
 #   { "click": [x, y] }           a press and a release of the left button
 #   { "drag": [x1, y1, x2, y2] }  a press, moves in small steps, a release
 #   { "keys": ["Control", "Tab"] } keys that go down together and then up
-#   { "doubleClick": [x1, y1, x2, y2] } two presses of the left button, the
-#                                   second at the next point, within the
-#                                   time of a double-click
+#   { "doubleClick": [x1, y1, x2, y2, dx, dy] } two presses of the left
+#                                   button, the second at the next point,
+#                                   within the time of a double-click; the
+#                                   first press moves by dx, dy before its
+#                                   release, as a hand can
+#   { "move": [x, y] }            moves with no button, in small steps
 param([int]$App, [double]$Scale = 1)
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
@@ -27,6 +30,7 @@ public static class SystemInput {
   [StructLayout(LayoutKind.Explicit, Size = 40)] struct INPUT { [FieldOffset(0)] public uint type; [FieldOffset(8)] public MOUSEINPUT mi; [FieldOffset(8)] public KEYBDINPUT ki; }
   [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint n, INPUT[] inputs, int size);
   [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr window, ref POINT point);
+  [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT point);
   [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
   [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
   [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint type);
@@ -55,6 +59,18 @@ public static class SystemInput {
   public static POINT Screen(IntPtr window, double x, double y) {
     var point = new POINT { X = (int)Math.Round(x), Y = (int)Math.Round(y) };
     ClientToScreen(window, ref point);
+    return point;
+  }
+
+  /// A point of the screen, in device pixels.
+  public static POINT Point(double x, double y) {
+    return new POINT { X = (int)Math.Round(x), Y = (int)Math.Round(y) };
+  }
+
+  /// The point of the pointer on the screen, in device pixels.
+  public static POINT Current() {
+    POINT point;
+    GetCursorPos(out point);
     return point;
   }
 
@@ -108,11 +124,17 @@ foreach ($step in ($env:VVORKFLOW_INPUT_STEPS | ConvertFrom-Json)) {
     [SystemInput]::Pause(50)
     [SystemInput]::Button($false)
   } elseif ($step.doubleClick) {
-    $x1, $y1, $x2, $y2 = $step.doubleClick
+    $x1, $y1, $x2, $y2, $dx, $dy = $step.doubleClick
     [SystemInput]::Move((At $x1 $y1))
     [SystemInput]::Pause(50)
     [SystemInput]::Button($true)
     [SystemInput]::Pause(30)
+    if ($dx -or $dy) {
+      for ($n = 1; $n -le 3; $n++) {
+        [SystemInput]::Move((At ($x1 + $dx * $n / 3) ($y1 + $dy * $n / 3)))
+        [SystemInput]::Pause(10)
+      }
+    }
     [SystemInput]::Button($false)
     [SystemInput]::Pause(60)
     [SystemInput]::Move((At $x2 $y2))
@@ -120,6 +142,14 @@ foreach ($step in ($env:VVORKFLOW_INPUT_STEPS | ConvertFrom-Json)) {
     [SystemInput]::Button($true)
     [SystemInput]::Pause(30)
     [SystemInput]::Button($false)
+  } elseif ($step.move) {
+    $x, $y = $step.move
+    $from = [SystemInput]::Current()
+    $to = At $x $y
+    for ($n = 1; $n -le 5; $n++) {
+      [SystemInput]::Move([SystemInput]::Point($from.X + ($to.X - $from.X) * $n / 5, $from.Y + ($to.Y - $from.Y) * $n / 5))
+      [SystemInput]::Pause(20)
+    }
   } elseif ($step.drag) {
     $x1, $y1, $x2, $y2 = $step.drag
     [SystemInput]::Move((At $x1 $y1))
