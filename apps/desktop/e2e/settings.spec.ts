@@ -336,6 +336,13 @@ test('Hotkeys shows the name of each command as the palette shows it', async ({
   const terminal = await namesInPalette()
   expect(terminal).toContain('Clear terminal')
 
+  // The group size commands need a split.
+  await page.goto(story('split-file'))
+  await expect(page.getByRole('textbox', { name: 'scratch.md' })).toHaveCount(2)
+  const split = await namesInPalette()
+  expect(split).toContain('Reset editor group sizes')
+  expect(split).toContain('Toggle maximized editor group')
+
   await page.goto(story('all-commands'))
   const readme = page.getByRole('treeitem', { name: /^README\.md/ }).first()
   const editor = page.getByRole('textbox', { name: 'README.md' })
@@ -352,7 +359,7 @@ test('Hotkeys shows the name of each command as the palette shows it', async ({
   ).toHaveAttribute('aria-selected', 'true')
   const markdown = await namesInPalette()
   expect(markdown).not.toContain('Clear terminal')
-  const palette = new Set([...markdown, ...terminal])
+  const palette = new Set([...markdown, ...terminal, ...split])
 
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   await page.getByRole('button', { name: 'Hotkeys' }).click()
