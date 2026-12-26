@@ -8,6 +8,7 @@ import {
   type IDockviewPanelProps,
 } from 'dockview-react'
 import { EditorTab } from './editor-tab'
+import { resetGroupSizes } from './editor-group-sizes'
 
 const theme: DockviewTheme = {
   name: 'vvorkflow',
@@ -58,12 +59,15 @@ export function EditorArea({
         }
       }}
       onDoubleClick={(event) => {
+        if (event.button !== 0 || !(event.target instanceof Element)) return
+        const divider = event.target.closest('.dv-sash')
+        if (divider && api.current) {
+          resetGroupSizes(api.current, divider)
+          return
+        }
         // Dockview has no event for the empty part of a tab strip, after the
         // last tab: its void container.
-        const strip =
-          event.button === 0 &&
-          event.target instanceof Element &&
-          event.target.closest('.dv-void-container')
+        const strip = event.target.closest('.dv-void-container')
         if (!strip || !onNewTab) return
         const group = api.current?.groups.find((candidate) =>
           candidate.element.contains(strip),
@@ -83,6 +87,26 @@ export function EditorArea({
         defaultTabComponent={EditorTab}
         onReady={(event) => {
           api.current = event.api
+          // Dockview reduces hidden groups to zero size. Keep their controls
+          // out of the tab order and the accessibility tree until restored.
+          const syncGroups = () => {
+            const groups = event.api.groups
+            const maximized = event.api.hasMaximizedGroup()
+              ? groups.find((group) => group.api.isMaximized())
+              : undefined
+            for (const group of groups) {
+              const hidden = !!maximized && group !== maximized
+              const { element } = group
+              if (element.inert !== hidden) element.inert = hidden
+              const ariaHidden = hidden ? 'true' : null
+              if (element.ariaHidden !== ariaHidden)
+                element.ariaHidden = ariaHidden
+            }
+          }
+          // Closing the last tab of a maximized group can remove the group.
+          // The surviving controls must follow the current layout too.
+          event.api.onDidMaximizedGroupChange(syncGroups)
+          event.api.onDidLayoutChange(syncGroups)
           onReady(event)
         }}
       />
