@@ -558,7 +558,7 @@ Known limit: CI does not check a real drag of the system on macOS and Linux.
 ## Explorer drags
 
 1. The user can drag entries of the Explorer with the mouse, as in VS Code.\
-   A drag of a selected row takes each selected entry once, with a selected folder for its whole subtree, and a drag of a row that is not selected takes that row.\
+   A drag of a selected file or folder takes each selected file and folder once, with a selected folder for its whole subtree, and a drag of another row, such as a row that is not selected or a worktree, takes that row alone.\
    A repository row starts no drag, and a worktree row drags only to a terminal.
 2. The drag uses pointer events with a capture on the tree, as the tab drags do ([Tabs](#tabs), rule 6), and no HTML drag and drop, so the drop handler of Tauri stays for the drops of the system ([Drops from the system](#drops-from-the-system)).\
    The drag starts after the pointer moves 6 CSS pixels with the button down.\

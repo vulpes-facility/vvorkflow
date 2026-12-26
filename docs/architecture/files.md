@@ -186,9 +186,10 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
    **Move to trash**, Cmd+Backspace on macOS and Delete on Windows and Linux MUST ask once before they move the selected entries to the trash.
    The question names one entry, or gives the count of the entries and their first three paths.
    When the trash refuses an entry, the question stays open with the error and the entries that are not in the trash yet.
-8. **Copy path** copies the path as the app shows it.
-   **Copy relative path** copies the path from the worktree with slash separators.
-   For more than one selected row, both actions copy one path on each line, in the order of the tree.
+8. **Copy path** copies the path of each selected worktree, folder and file, as the app shows it.
+   **Copy relative path** copies the path of each selected folder and file from its worktree, with slash separators, and the menu has it only when a folder or a file is selected.
+   Neither action copies a repository.
+   More than one path goes on more lines, one path on each line, in the order of the tree.
    **Find in folder** opens Search with the worktree and folder of the row and selects the query.
 
 Status: `file.read`, `file.write`, and `git.show` are done (M5), in `crates/vvorkflow-engine/src/files.rs`, with the three error codes and the messages of 32 MiB.\
