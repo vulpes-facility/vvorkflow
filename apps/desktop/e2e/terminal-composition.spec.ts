@@ -192,7 +192,7 @@ for (const state of [
     await input.focus()
     if (state === 'a held drag of a tab') {
       const box = (await page
-        .getByRole('tab', { selected: true })
+        .locator('.dv-active-group [role="tab"][aria-selected="true"]')
         .boundingBox())!
       const x = box.x + box.width / 2
       const y = box.y + box.height / 2
