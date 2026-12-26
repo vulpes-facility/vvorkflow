@@ -1,5 +1,72 @@
 # Changelog
 
+## [0.20.0](https://github.com/vulpes-facility/vvorkflow/compare/v0.19.0...v0.20.0) (2026-12-26)
+
+
+### Features
+
+* **desktop:** add settings for the Android app ([a8c468f](https://github.com/vulpes-facility/vvorkflow/commit/a8c468ff2a8a686f2de46f96cc817531cfd7268c))
+* **desktop:** add settings for the Android app ([#427](https://github.com/vulpes-facility/vvorkflow/issues/427)) ([9b2ddcc](https://github.com/vulpes-facility/vvorkflow/commit/9b2ddcc993d75cfe36b5e5cc44d74d9ca4bd81d5))
+* **desktop:** drag entries of the Explorer to a folder, an editor group or a terminal ([81d0be9](https://github.com/vulpes-facility/vvorkflow/commit/81d0be918d3197755a14aba716b330cde34f42c4))
+* **desktop:** drag entries of the Explorer to a folder, an editor group or a terminal ([#435](https://github.com/vulpes-facility/vvorkflow/issues/435)) ([3df5e0a](https://github.com/vulpes-facility/vvorkflow/commit/3df5e0aac08d5661c309a21adec0c587ef8e551a))
+* **desktop:** keep Android display and update preferences on the phone ([20c4e37](https://github.com/vulpes-facility/vvorkflow/commit/20c4e3780c8402bac14a7626943bfc1c2104fccc))
+* **desktop:** keep Android display and update preferences on the phone ([#425](https://github.com/vulpes-facility/vvorkflow/issues/425)) ([4605a5c](https://github.com/vulpes-facility/vvorkflow/commit/4605a5c7fbbc0f3d06b9bc7ab2935479c8c441a7))
+* **desktop:** navigate and resize the workbench with the mouse ([72b68e9](https://github.com/vulpes-facility/vvorkflow/commit/72b68e99c5de989b5bee3928935a6478ba462458))
+* **desktop:** navigate and resize the workbench with the mouse ([#431](https://github.com/vulpes-facility/vvorkflow/issues/431)) ([d020314](https://github.com/vulpes-facility/vvorkflow/commit/d02031425880068b665b62ef0594de23389a0a22))
+* **desktop:** open a file of the Explorer to the side with Alt+click and its menu ([c25724c](https://github.com/vulpes-facility/vvorkflow/commit/c25724c190708a20ebe54c701f5c9c5b720ad054))
+* **desktop:** open to the side, preview diffs and row menus in Search and Source Control ([61e844b](https://github.com/vulpes-facility/vvorkflow/commit/61e844b71a6c642a5749dc7893001b0a3660b8aa))
+* **desktop:** open to the side, preview diffs and row menus in Search and Source Control ([#432](https://github.com/vulpes-facility/vvorkflow/issues/432)) ([99923af](https://github.com/vulpes-facility/vvorkflow/commit/99923af7d3382cbe7ddceb7d17bdbaa27626ec72))
+* **desktop:** paste dropped paths in a Git Bash terminal in the form of Git Bash ([ad07a92](https://github.com/vulpes-facility/vvorkflow/commit/ad07a927cd2584a86456a42ca9ecbd06a88d897d))
+* **desktop:** paste dropped paths in a Git Bash terminal in the form of Git Bash ([#438](https://github.com/vulpes-facility/vvorkflow/issues/438)) ([aa3264c](https://github.com/vulpes-facility/vvorkflow/commit/aa3264c70a4f5f8dc0bf9e59adf08f5b0ee1208e))
+* **desktop:** select multiple files and folders in the Explorer ([b32cf41](https://github.com/vulpes-facility/vvorkflow/commit/b32cf41cfedf9cd706f22d0cbd55e0828e66d942))
+* **desktop:** select multiple files and folders in the Explorer ([#429](https://github.com/vulpes-facility/vvorkflow/issues/429)) ([a1883bd](https://github.com/vulpes-facility/vvorkflow/commit/a1883bd8513ae327095b9027fe584e734b1a405c))
+* **desktop:** show the progress of a workspace switch in the status bar ([3db4120](https://github.com/vulpes-facility/vvorkflow/commit/3db412063a3f26c08e2a6925ac08bae33362a113))
+* **desktop:** show the progress of a workspace switch in the status bar ([#426](https://github.com/vulpes-facility/vvorkflow/issues/426)) ([4941854](https://github.com/vulpes-facility/vvorkflow/commit/4941854ea06de79b9b0b1e568d937d36540194d1))
+* **global:** tell a launched agent apart from other programs in the session shell ([b85746e](https://github.com/vulpes-facility/vvorkflow/commit/b85746ec0b9ef4cde4ff04f945d2c39789ad7dd1))
+* **global:** tell the bash of Git for Windows as its own session shell ([0b4a31a](https://github.com/vulpes-facility/vvorkflow/commit/0b4a31a3eda2b154f2dad3a4215f2db03c8361b4))
+* **global:** tell the command language of each terminal session ([5d1eba5](https://github.com/vulpes-facility/vvorkflow/commit/5d1eba5fb3a618f5b2f0bf855166bacf8bf644b5))
+
+
+### Bug Fixes
+
+* **desktop:** end a switch that moves the window on its promise ([f43f418](https://github.com/vulpes-facility/vvorkflow/commit/f43f41890cc534868ac3254d6be2b8a0a51db446))
+* **desktop:** end an Explorer drag when the window resizes ([287133c](https://github.com/vulpes-facility/vvorkflow/commit/287133c8ce36b80d44e21ae7a03102f6a72af761))
+* **desktop:** give the drag badge a width token and clamp it to the window in code ([dff784f](https://github.com/vulpes-facility/vvorkflow/commit/dff784f8b5b45f8e7a7e756ce53094a377167cd8))
+* **desktop:** keep editor group proportions after a window resize ([23199c0](https://github.com/vulpes-facility/vvorkflow/commit/23199c02c89c9bcd72eced3a95ac01114cae1a60))
+* **desktop:** keep editor group proportions after a window resize ([#436](https://github.com/vulpes-facility/vvorkflow/issues/436)) ([8620c8a](https://github.com/vulpes-facility/vvorkflow/commit/8620c8a8a0197f311fd5b94aa2bed2e9200ce208))
+* **desktop:** keep the Android keyboard open when switching to a terminal ([9c3ed51](https://github.com/vulpes-facility/vvorkflow/commit/9c3ed5116aee375129467a9162926365618c3a04))
+* **desktop:** keep the Android keyboard open when switching to a terminal ([#428](https://github.com/vulpes-facility/vvorkflow/issues/428)) ([0815257](https://github.com/vulpes-facility/vvorkflow/commit/08152572ec119a85c737319d42e2b447f10eb4c3))
+* **desktop:** keep the click after a cancelled Explorer drag from opening its row ([fbbf112](https://github.com/vulpes-facility/vvorkflow/commit/fbbf1126b8e6253759a9f6d0aa49930a42f3ca40))
+* **desktop:** keep the click after an Explorer drag to the task of its release ([ea00829](https://github.com/vulpes-facility/vvorkflow/commit/ea0082903b2f592633f80968e51f4a9f7ddda760))
+* **desktop:** keep the Explorer copy when Escape closes a menu ([29b6f8b](https://github.com/vulpes-facility/vvorkflow/commit/29b6f8b3bf9d6666f93fc08f60973181dff94644))
+* **desktop:** keep the Explorer copy when Escape closes a menu ([#434](https://github.com/vulpes-facility/vvorkflow/issues/434)) ([c2bc741](https://github.com/vulpes-facility/vvorkflow/commit/c2bc741ebd7ce930bd393d0c858d01c1c5a63e16))
+* **desktop:** keep the focus in the active tab at a press on the empty header ([83a838c](https://github.com/vulpes-facility/vvorkflow/commit/83a838c90fb6fc6a2d765a2552665d3fb9f621f6))
+* **desktop:** keep the selected tab in view when editor groups move ([f9ec556](https://github.com/vulpes-facility/vvorkflow/commit/f9ec556ccb20271945f88d936afcdcb4121a0d11))
+* **desktop:** keep the selected tab in view when editor groups move ([#439](https://github.com/vulpes-facility/vvorkflow/issues/439)) ([6b72e57](https://github.com/vulpes-facility/vvorkflow/commit/6b72e571d4d6180cb7d0ced305cbdd4db1ca5860))
+* **desktop:** keep the selected tab of each group in view when its tab row narrows ([#437](https://github.com/vulpes-facility/vvorkflow/issues/437)) ([a09adc9](https://github.com/vulpes-facility/vvorkflow/commit/a09adc99c0df0b276fd38363c73ce659196c2818))
+* **desktop:** limit a tab to the visible row while the header counts hidden tabs ([00805ce](https://github.com/vulpes-facility/vvorkflow/commit/00805ce54f34b07694ec057f90df985ce1ecaeca))
+* **desktop:** make the row of the tabs as wide as the tabs that it shows ([41d756c](https://github.com/vulpes-facility/vvorkflow/commit/41d756c53f498fbaad8b72287a05745bf63ecf80))
+* **desktop:** make the row of the tabs as wide as the tabs that it shows ([#430](https://github.com/vulpes-facility/vvorkflow/issues/430)) ([8aaa3a0](https://github.com/vulpes-facility/vvorkflow/commit/8aaa3a0c258feaa66dc5a82763d3c1d25f694407))
+* **desktop:** mark the phases of a workspace switch only while it is the last request ([9742628](https://github.com/vulpes-facility/vvorkflow/commit/9742628ca0bd0a739e6f715d37c8dd97457df43f))
+* **desktop:** move a single Explorer selection with direct focus ([a541eba](https://github.com/vulpes-facility/vvorkflow/commit/a541ebadf62dfe71cd6654663604372b2d6e662a))
+* **desktop:** open an untitled tab on a double-click of the empty tab strip ([#424](https://github.com/vulpes-facility/vvorkflow/issues/424)) ([ade0e0c](https://github.com/vulpes-facility/vvorkflow/commit/ade0e0c6ef839d527bb797ff3cf175e35179c5a1))
+* **desktop:** open an untitled tab on each empty point of a group header ([c18e403](https://github.com/vulpes-facility/vvorkflow/commit/c18e403bbb50bc7aee9de38645c3a516b740ed05))
+* **desktop:** open several Explorer files to the side in the group of the first one ([2a3f0aa](https://github.com/vulpes-facility/vvorkflow/commit/2a3f0aa2b2045b7bed9212b3297f2f416c4dfbdb))
+* **desktop:** paste dropped paths for an agent as the terminal of the system drops them ([54f95cc](https://github.com/vulpes-facility/vvorkflow/commit/54f95ccdd9133e509a3f1ea92312e5ce58fcad0c))
+* **desktop:** preserve the scroll of other rows during a split ([95a97d0](https://github.com/vulpes-facility/vvorkflow/commit/95a97d0daf918bf931f0913b73220d1d959518b5))
+* **desktop:** quote dropped paths for the shell of the session and end a drag at a dialog ([8ec6c46](https://github.com/vulpes-facility/vvorkflow/commit/8ec6c46d85f094587b76c19e5d1c44c0d0152d28))
+* **desktop:** restore editor input when a maximized group closes ([4ac64f7](https://github.com/vulpes-facility/vvorkflow/commit/4ac64f72aaf8d6eed0572476a33f136d5853ee64))
+* **desktop:** reveal the active tab of each group when its tab row changes width ([e0d121b](https://github.com/vulpes-facility/vvorkflow/commit/e0d121b2d4c0ced989f4863a78057b81063590d0))
+* **desktop:** reveal the active tab only when the width of its tab row changes ([fc6ad34](https://github.com/vulpes-facility/vvorkflow/commit/fc6ad347845d3bd0b973c61004327295f8bf0acb))
+* **desktop:** scroll a tab row to the whole pixel past the edge that its active tab needs ([ccac9f9](https://github.com/vulpes-facility/vvorkflow/commit/ccac9f9e981cac1858cd1de5cec79884ae9a1ef6))
+* **desktop:** show Open to the side wherever Open shows in the Explorer menu ([f654e46](https://github.com/vulpes-facility/vvorkflow/commit/f654e46f49b9ca1efc875f09918b26a3510b3e7a))
+* **desktop:** start no group drag from the empty tab strip, and end a press that lost its release ([fe9b28d](https://github.com/vulpes-facility/vvorkflow/commit/fe9b28d4455666197e9753b09f8eba2324ee1523))
+* **desktop:** take the share of a UNC path for Git Bash only as one name ([bab6327](https://github.com/vulpes-facility/vvorkflow/commit/bab63275a7e753751600838f596f5aa6228a07e7))
+* **global:** bound the wait for the first mail roster ([9c578ea](https://github.com/vulpes-facility/vvorkflow/commit/9c578ea27d8929a20098bf1d065a16e056293beb))
+* **global:** keep mail available when the peer switches links first ([6c0159f](https://github.com/vulpes-facility/vvorkflow/commit/6c0159f7ad982db187270335a1d97866ec5751a8))
+* **global:** keep the mail route until the replacement roster arrives ([186124d](https://github.com/vulpes-facility/vvorkflow/commit/186124d5d24e3ecab481b85fe593e247b853c3cb))
+* **global:** keep the mail route until the replacement roster arrives ([#433](https://github.com/vulpes-facility/vvorkflow/issues/433)) ([6d915e1](https://github.com/vulpes-facility/vvorkflow/commit/6d915e1b81a71fc06485aa33243710f6dec0111d))
+
 ## [0.19.0](https://github.com/vulpes-facility/vvorkflow/compare/v0.18.0...v0.19.0) (2026-12-25)
 
 
