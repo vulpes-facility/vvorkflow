@@ -7,7 +7,11 @@ import { expect, test, type Page } from '@playwright/test'
 const story = (id: string) =>
   `/iframe.html?id=screens-workbench--${id}&viewMode=story&globals=a11y.manual:!true`
 
-/** The CSS pixels of the selected tab of each group that are out of its row. */
+/**
+ * The whole CSS pixels of the selected tab of each group that are out of its
+ * row. A part under 1 px is a remainder of the layout, which a scroll in
+ * whole pixels cannot remove, as `keepActiveTabsInView` skips it.
+ */
 const hidden = (page: Page) =>
   page.locator('.dv-groupview:visible .dv-tabs-container').evaluateAll((rows) =>
     rows.map((row) => {
@@ -15,7 +19,7 @@ const hidden = (page: Page) =>
       if (!tab) return 0
       const box = row.getBoundingClientRect()
       const shown = tab.getBoundingClientRect()
-      return Math.round(
+      return Math.floor(
         Math.max(0, box.left - shown.left, shown.right - box.right),
       )
     }),
@@ -63,4 +67,28 @@ test('the selected tab of a group stays in view when a divider narrows the group
       .evaluate((group) => group.getBoundingClientRect().width),
   ).toBeLessThan(500)
   await expect.poll(() => hidden(page)).toEqual([0, 0])
+})
+
+test('a scroll of the user stays after a while, and after a change of the height of the window', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto(story('many-tabs'))
+  const row = page.locator('.dv-groupview:visible .dv-tabs-container').first()
+  await expect
+    .poll(() => row.evaluate((el) => el.scrollWidth - el.clientWidth))
+    .toBeGreaterThan(300)
+  // The selected tab is the last one, so the row shows its end.
+  const offset = () => row.evaluate((el) => el.scrollLeft)
+  const end = await offset()
+  await row.hover()
+  await page.mouse.wheel(0, -300)
+  await expect.poll(offset).toBeLessThan(end - 100)
+  const scrolled = await offset()
+  await page.waitForTimeout(1000)
+  expect(await offset()).toBe(scrolled)
+  // The width of the row stays the same, so its scroll stays.
+  await page.setViewportSize({ width: 1440, height: 700 })
+  await page.waitForTimeout(500)
+  expect(await offset()).toBe(scrolled)
 })

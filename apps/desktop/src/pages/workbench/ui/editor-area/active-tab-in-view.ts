@@ -22,13 +22,21 @@ function revealActiveTab(row: Element) {
  * scrolls the row only when a tab becomes active, and at a resize it keeps
  * the old scroll, which can leave the active tab out of the row. The scroll
  * of the row goes to the scroll bar of dockview through its scroll event.
+ * Only a change of the width scrolls: a change of the height, or a
+ * notification with the same width, keeps a scroll of the user.
  *
  * @returns The end of the watch.
  */
 export function keepActiveTabsInView(api: DockviewApi): () => void {
   const rows = new Map<string, Element>()
+  // The last width of each row, also zero for a hidden group.
+  const widths = new WeakMap<Element, number>()
   const resized = new ResizeObserver((entries) => {
-    for (const { target } of entries) revealActiveTab(target)
+    for (const { target, contentRect } of entries) {
+      if (widths.get(target) === contentRect.width) continue
+      widths.set(target, contentRect.width)
+      revealActiveTab(target)
+    }
   })
   const watch = (group: DockviewGroupPanel) => {
     const row = group.element.querySelector('.dv-tabs-container')

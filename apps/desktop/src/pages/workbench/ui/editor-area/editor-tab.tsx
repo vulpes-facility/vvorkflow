@@ -302,8 +302,9 @@ export function EditorTab({
   }, [api, containerApi])
   // The selected tab of a group shows in its row. Dockview scrolls to it when
   // it selects it, before the tab has its width, so scroll again when the tab
-  // changes its width. A width change of the row does not scroll, so that a
-  // scroll of the user or of a focus stays. A focus scrolls a tab into view.
+  // changes its width. A width change of the row scrolls to it too
+  // (`keepActiveTabsInView`); until then, a scroll of the user or of a focus
+  // stays. A focus scrolls a tab into view.
   useEffect(() => {
     const tab = trigger.current?.closest<HTMLElement>('[role="tab"]')
     const row = tab?.parentElement
