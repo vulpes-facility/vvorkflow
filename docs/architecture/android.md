@@ -28,11 +28,40 @@ For a specific release, Rust and the Android plugin MUST accept only a tag with 
 The plugin adds `/tag/<tag>` to the fixed address and sends `ACTION_VIEW` to Android.\
 The WebView cannot supply a URL.
 
+## Settings
+
+Open **Settings** from the top bar of the list of PCs or of **Workspaces**.\
+The screen below stays open, hidden and inactive, with its PC connection, watches and drafts.\
+Back or Escape closes Settings and returns focus to the button that opened it.\
+The screen uses the [window insets](#window-insets) of the activity.
+
+1. **Color theme** starts at **System**, which follows the phone.\
+   **Light** and **Dark** keep one theme when the system changes.\
+   The app reads this choice before it draws the first screen.
+2. **Terminal text size** and **File text size** use the same [sizes](#text-size) as a pinch and **Text size**.\
+   A step changes the size by one pixel, from 8 to 48 pixels.\
+   Press the number to restore the default for that size.
+3. **Editor word wrap** starts on.\
+   It controls long lines in the code editor.\
+   The diff keeps horizontal scrolling and the Markdown preview wraps its prose.\
+   The phone still reads the indentation and line endings from the file.
+4. **Automatic update checks** starts on.\
+   Turn it off to skip automatic requests for the [update notice](#update-notice).\
+   A connection failure still shows which side has the older protocol.\
+   **Check now** asks for the latest release even after **Dismiss notice**.\
+   **Open release** opens the newer release, and **Releases** opens the list, at the [fixed address](#release-apk).
+5. The WebView keeps the theme, wrapping and automatic checks in `vvorkflow.android.settings` and the two sizes in the existing [zoom keys](#text-size).\
+   A missing or invalid field takes its default.\
+   If storage is unavailable, the choices last until the app stops.
+6. **Reset settings** asks for confirmation before it clears these three keys.\
+   It MUST keep paired PCs, device keys, certificates, unsaved drafts and dismissed notices.\
+   Settings on the phone MUST NOT write PC settings, change permissions or send requests to a PC.
+
 ## Update notice
 
 The screen of the PCs shows one update notice or none.
 
-1. The app core reads `android.json` of the latest release until one read succeeds in each start of the app.\
+1. With [automatic checks](#settings) on, the app core reads `android.json` of the latest release until one read succeeds in each start of the app.\
    The release workflow adds this manifest only after the APK, so a release without an APK, or before its APK, shows no notice.\
    The app does not read `latest.json` of the desktop updater, which comes before the APK.\
    It uses HTTPS with the root certificates of the Mozilla program that the app includes, because the certificate verifier of the platform needs a Kotlin part on Android.\
@@ -193,7 +222,7 @@ Tables and code blocks scroll horizontally inside the preview.
 
 ## Text size
 
-The terminals and the text views zoom their text with a pinch and with **Text size**.\
+The terminals and the text views zoom their text with a pinch, with **Text size** or in [Settings](#settings).\
 The text views are the editor, the Markdown preview and the read-only diff.\
 The app has no image viewer: a copy of an image opens in another app, which zooms it, and a preview shows no image ([Markdown preview](#markdown-preview)).
 
@@ -300,6 +329,7 @@ The app has no image viewer: a copy of an image opens in another app, which zoom
 CI runs the Android job in the full suite and for each change that reaches the Android app ([CI selection](../conventions/git.md#ci-selection)).\
 The job runs clippy on the app core for ARM64 Android and builds the debug APK for ARM64 devices.\
 It then builds a debug APK for x86_64, starts an emulator of Android 17 (API 37.2) with KVM on the Linux runner, and runs `apps/desktop/e2e-app/android.test.ts` there with a disposable loopback PC engine.\
+The check opens [Settings](#settings) from both screens, restarts the app and resets its preferences with a draft and a terminal on that connection.\
 The emulator uses the image for automated tests (`aosp_atd`), because SurfaceFlinger of the images with the Google APIs restarts again and again in emulator 37.3 on the runner.\
 With `VVORKFLOW_ANDROID_RELEASE_CHECK=1`, the check also calls `check_release` and requires a tag or none, which tests the HTTPS path of the app core on Android.\
 CI does not set the variable, so its result does not depend on GitHub.\
