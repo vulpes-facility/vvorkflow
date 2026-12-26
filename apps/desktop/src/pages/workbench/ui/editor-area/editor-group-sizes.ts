@@ -34,6 +34,25 @@ export function toggleGroupSize(dock: DockviewApi, group: DockviewGroupPanel) {
       height: height / dock.height,
     })
   }
+  // Dockview restores the hidden views in pixels. If the window changed
+  // size, restore the proportions of each split, from the outside in.
+  const { width, height } = dock
+  const splits =
+    group.element
+      .closest('.dv-grid-view')
+      ?.querySelectorAll('.dv-split-view-container') ?? []
+  const saved = new Map<Element, number>()
+  for (const split of splits) {
+    const { axis, views } = partsOf(split)
+    for (const view of views)
+      saved.set(view, view.getBoundingClientRect()[axis])
+  }
+  const restore = dock.onDidMaximizedGroupChange(({ isMaximized }) => {
+    if (isMaximized) return
+    restore.dispose()
+    if (width === dock.width && height === dock.height) return
+    for (const split of splits) resizeSplit(dock, split, { saved })
+  })
   group.api.maximize()
 }
 
@@ -59,11 +78,25 @@ function moveDivider(
 }
 
 /** Dockview places its dividers and views in two parallel lists. */
-function equalize(dock: DockviewApi, split: Element, divider?: Element) {
-  const axis = split.classList.contains('dv-horizontal') ? 'width' : 'height'
+function partsOf(split: Element) {
+  const axis: 'width' | 'height' = split.classList.contains('dv-horizontal')
+    ? 'width'
+    : 'height'
   const views = Array.from(
     split.querySelectorAll(':scope > .dv-view-container > .dv-view'),
   )
+  return { axis, views }
+}
+
+function resizeSplit(
+  dock: DockviewApi,
+  split: Element,
+  {
+    divider,
+    saved,
+  }: { divider?: Element; saved?: ReadonlyMap<Element, number> } = {},
+) {
+  const { axis, views } = partsOf(split)
   const start = divider
     ? Array.from(divider.parentElement!.children).indexOf(divider)
     : 0
@@ -80,9 +113,17 @@ function equalize(dock: DockviewApi, split: Element, divider?: Element) {
     return { group, size: view.getBoundingClientRect()[axis] }
   })
   const total = sizes.reduce((sum, item) => sum + item.size, 0)
-  const share = total / sizes.length
-  const targetAt = (index: number) =>
-    Math.round((index + 1) * share) - Math.round(index * share)
+  const weights = parts.map((view) => (saved ? (saved.get(view) ?? 0) : 1))
+  // A changed layout may contain a view that did not belong to this split.
+  if (weights.some((weight) => !weight)) return
+  const sum = weights.reduce((a, b) => a + b, 0)
+  // Round the boundaries so the widths or heights still add up to the total.
+  let offset = 0
+  const targets = weights.map((weight) => {
+    const start = Math.round((offset * total) / sum)
+    offset += weight
+    return Math.round((offset * total) / sum) - start
+  })
   if (sizes.some(({ group }) => !group)) {
     const dividers = split.querySelectorAll(
       ':scope > .dv-sash-container > .dv-sash',
@@ -90,32 +131,36 @@ function equalize(dock: DockviewApi, split: Element, divider?: Element) {
     // Each divider changes the starting size of the next view.
     for (let i = 0; i < parts.length - 1; i++) {
       const handle = dividers[start + i]
-      const delta = targetAt(i) - parts[i]!.getBoundingClientRect()[axis]
+      const delta = targets[i]! - parts[i]!.getBoundingClientRect()[axis]
       if (handle && delta) moveDivider(handle, axis, delta)
     }
     return
   }
-  const changes = sizes.map(({ group, size }, index) => {
-    const target = targetAt(index)
-    return { group, target, delta: target - size }
-  })
-  // Free the space before asking another group to grow. This also leaves
-  // other siblings at their old sizes when only one divider resets.
-  for (const { group, target, delta } of changes.sort(
-    (a, b) => a.delta - b.delta,
-  )) {
-    if (delta) group?.api.setSize({ [axis]: target })
+  // Dockview takes space from the last view first. Size a whole split in
+  // order, leaving the rest for its last view. For just one divider, free
+  // the space first so that the other siblings keep their sizes.
+  const sizeView = (index: number) => {
+    const target = targets[index]!
+    if (parts[index]!.getBoundingClientRect()[axis] !== target)
+      sizes[index]!.group?.api.setSize({ [axis]: target })
+  }
+  if (divider) {
+    const shrink = sizes[0]!.size > targets[0]! ? 0 : 1
+    sizeView(shrink)
+    sizeView(1 - shrink)
+  } else {
+    for (let i = 0; i < parts.length - 1; i++) sizeView(i)
   }
 }
 
 export function resetGroupSizes(dock: DockviewApi, divider?: Element) {
   if (divider) {
     const split = divider.closest('.dv-split-view-container')
-    if (split) equalize(dock, split, divider)
+    if (split) resizeSplit(dock, split, { divider })
     return
   }
   if (dock.hasMaximizedGroup()) dock.exitMaximizedGroup()
   const grid = dock.activeGroup?.element.closest('.dv-grid-view')
   for (const split of grid?.querySelectorAll('.dv-split-view-container') ?? [])
-    equalize(dock, split)
+    resizeSplit(dock, split)
 }

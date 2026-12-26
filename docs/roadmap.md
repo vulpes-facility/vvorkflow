@@ -7,12 +7,16 @@ A feature stays in testing until the checks for its target platforms finish.
 
 Version 0.20 adds these changes to [version 0.19](https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.19.0):
 
+- The empty part of a tab strip starts no drag of its group, as in VS Code, so a double-click there always opens an untitled tab ([Tabs](architecture/workbench.md#tabs), rule 6).\
+  A press whose release the window does not get ends at the next move of the pointer, at a blur of the window or at Escape, so no drag of a tab stays.
 - [Android Settings](architecture/android.md#settings) keeps the theme, text sizes, editor word wrap and update checks on the phone.
+- The row of the tabs of a group is as wide as its tabs, also when a tab cuts a long title, so the count of the hidden tabs and the scroll of the row are right ([Editor tabs](conventions/design.md#editor-tabs), rule 1).
 - On Android, switching from an editor to a [terminal](architecture/android.md#terminals-and-recovery) no longer makes the soft keyboard disappear just after it opens.
 - When two engines connect to each other at the same time, [Pager](architecture/mail.md#pager-between-engines) keeps the other engine's agents in the list and available for messages while it switches links.
 - While a switch of the workspace runs for more than 300 ms, the status bar shows "Opening" and the name of the workspace with a progress mark ([Workspace switches](architecture/workspaces.md#workspace-switches)).\
   Each switch marks the time of each of its phases for the performance tools of the page.
 - Use the mouse buttons to [go back or forward](architecture/tools.md#editor-navigation), double-click a divider to reset a split, or double-click a regular tab to maximize or restore its group.
+- When you resize the window with an [editor group](architecture/workbench.md#tabs) maximized, the groups keep their proportions when you restore them.
 - In the [Explorer](conventions/design.md#explorer), you can select several files and folders to open files, copy paths, copy or move entries, or move them to the trash.
 - In the Explorer, [Search](architecture/tools.md#search) and [Source Control](architecture/tools.md#source-control), Alt+click opens a file to the side, a changed path opens in a [preview tab](architecture/workbench.md#tabs), and each row has a menu; in the editor, Alt+click adds a cursor, as in VS Code.
 - A drag of [Explorer](architecture/workbench.md#explorer-drags) entries moves them into a folder, copies them with Ctrl or Option, opens files in an editor group or a new group at its edge, or pastes their paths in a terminal in the quotes of its shell; a paste or a drop asks only when a name is in use.

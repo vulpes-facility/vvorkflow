@@ -26,6 +26,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { compose, SYLLABLES } from './perf/app.ts'
+import { Cdp } from './perf/cdp.ts'
 import { runEnvironment, stopRun } from './profile.ts'
 import { activeTitle, newTerminal, screen, typeInTerminal } from './terminal.ts'
 import { Key, Session, startDriver, stopDriver, until } from './webdriver.ts'
@@ -59,8 +61,12 @@ after(() => {
 /** A step of `system-input.ps1`, with points in CSS pixels of the page. */
 type Step =
   | { click: [number, number] }
+  | {
+      doubleClick:
+        | [number, number, number, number]
+        | [number, number, number, number, number, number]
+    }
   | { move: [number, number] }
-  | { doubleClick: [number, number, number, number] }
   | { drag: [number, number, number, number]; hold?: string[] }
   | { xButton: 1 | 2 }
   | { keys: string[] }
@@ -349,6 +355,301 @@ test(
     } finally {
       await session.close()
     }
+  },
+)
+
+/**
+ * A script of the page that keeps the pointer and the mouse events of the
+ * window in `window.vvPointerLog`, with the element of each, so that a test
+ * can tell where a press went.
+ */
+const pointerLog = `
+  const name = (element) => element instanceof Element
+    ? element.tagName.toLowerCase() + (element.className && typeof element.className === 'string' ? '.' + element.className.trim().split(/\\s+/).join('.') : '')
+    : String(element)
+  const log = (window.vvPointerLog = [])
+  const entry = (type, event) => ({
+    type,
+    target: name(event.target),
+    detail: event.detail,
+    x: Math.round(event.clientX),
+    y: Math.round(event.clientY),
+    buttons: event.buttons,
+    prevented: event.defaultPrevented,
+  })
+  for (const type of ['pointerdown', 'pointerup', 'pointercancel', 'mousedown', 'mouseup', 'click', 'dblclick', 'focusin', 'lostpointercapture'])
+    window.addEventListener(type, (event) => log.push(entry(type, event)), true)
+  // The listeners of dockview on the window come after each other listener:
+  // an event that stops on its way never reaches them.
+  for (const type of ['pointerup', 'pointercancel'])
+    window.addEventListener(type, (event) => log.push(entry(type + ' at the end', event)))
+  let moves = 0
+  window.addEventListener('pointermove', (event) => {
+    if (event.buttons && moves++ < 8) log.push(entry('pointermove', event))
+  }, true)
+`
+
+/**
+ * A point of the tab strip of a group, the active group by default, on the
+ * middle of its height: 60 px after the last tab, or `fromRight` px left of
+ * the right edge of the strip. Also the elements there, from the top, the
+ * room after the last tab, and the edges of the strip and of the window. No
+ * point after the last tab when the tabs fill the strip.
+ */
+const stripPoint = (session: Session, group?: number, fromRight?: number) =>
+  session.run<{
+    x: number
+    y: number
+    under: string[]
+    space: number
+    stripRight: number
+    windowWidth: number
+  } | null>(
+    `const [index, fromRight] = arguments
+     const groups = [...document.querySelectorAll('.dv-groupview')]
+     const group = index === null ? document.querySelector('.dv-active-group') : groups[index]
+     const header = group.querySelector('.dv-tabs-and-actions-container').getBoundingClientRect()
+     const tabs = [...group.querySelectorAll('.dv-tab')].map((tab) => tab.getBoundingClientRect()).filter((box) => box.width > 0)
+     const end = Math.max(header.left, ...tabs.map((box) => box.right))
+     const right = group.querySelector('.dv-right-actions-container').getBoundingClientRect()
+     const limit = right.width > 0 ? right.left : header.right
+     const space = Math.round(limit - end)
+     if (fromRight === null && space < 12) return null
+     const x = Math.round(fromRight === null ? end + Math.min(60, space / 2) : header.right - fromRight)
+     const y = Math.round(header.top + header.height / 2)
+     const under = document.elementsFromPoint(x, y).slice(0, 4).map((element) =>
+       element.tagName.toLowerCase() + '.' + [...element.classList].join('.'))
+     return { x, y, under, space, stripRight: Math.round(header.right), windowWidth: innerWidth }`,
+    group ?? null,
+    fromRight ?? null,
+  )
+
+/** The names of the untitled tabs of the window. */
+const untitled = (session: Session) =>
+  session.run<string[]>(
+    `return [...document.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent.trim().match(/^Untitled-\\d+/)?.[0]).filter(Boolean)`,
+  )
+
+/** The element with the keyboard focus. */
+const focused = (session: Session) =>
+  session.run<string>(
+    `const element = document.activeElement
+     return element ? element.tagName.toLowerCase() + '.' + [...element.classList].join('.') + (element.getAttribute('aria-label') ? '[' + element.getAttribute('aria-label') + ']' : '') : 'none'`,
+  )
+
+test(
+  'a double-click of the mouse of the system on the empty part of a tab strip opens an untitled tab',
+  { skip: !runs, timeout: 600_000 },
+  async () => {
+    const folder = join(environment.VVORKFLOW_ROOT!, 'strip-input')
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(join(folder, 'notes.md'), '# strip-input\n')
+    const session = await Session.start(driver, app!, [folder], environment)
+    // Each case gives its result, and the test fails at the end with all of
+    // them, so one run tells each case.
+    const results: string[] = []
+    let failed = false
+    /** Marks the active tab, which `activate` makes active again. */
+    const mark = (name: string) =>
+      session.run(
+        `document.querySelector('.dv-active-group .dv-tab.dv-active-tab').setAttribute('data-vv-target', arguments[0])`,
+        name,
+      )
+    /** Makes the marked tab active, with the keyboard focus in its content. */
+    async function activate(name: string) {
+      const tab = await session.find(`[data-vv-target="${name}"]`)
+      await tab!.click()
+      if (name === 'terminal')
+        await until(
+          async () =>
+            (await session.run<boolean>(
+              `return document.activeElement?.matches('.dv-active-group textarea[aria-label="Terminal input"]') ?? false`,
+            )) || undefined,
+          'the terminal has the keyboard focus',
+        )
+    }
+    /**
+     * Double-clicks a point of the strip of a group, checks a new untitled
+     * tab, and closes it with the middle button, so that the strip keeps its
+     * tabs.
+     */
+    async function doubleClick(
+      layout: string,
+      place: {
+        group?: number
+        fromRight?: number
+        move?: number
+        jitter?: number
+      } = {},
+    ) {
+      const move = place.move ?? 0
+      const jitter = place.jitter ?? 0
+      const point = await stripPoint(session, place.group, place.fromRight)
+      if (!point) {
+        results.push(`${layout}: no empty part`)
+        return
+      }
+      const before = await untitled(session)
+      const focus = await focused(session)
+      await session.run(pointerLog)
+      await input(session, [
+        {
+          doubleClick: [
+            point.x,
+            point.y,
+            point.x + move,
+            point.y + move / 2,
+            jitter,
+            jitter / 2,
+          ],
+        },
+      ])
+      const added = await until(
+        async () => {
+          const names = (await untitled(session)).filter(
+            (name) => !before.includes(name),
+          )
+          return names.length ? names : undefined
+        },
+        'a new untitled tab',
+        3_000,
+      ).catch(() => [] as string[])
+      // A group drag that did not end follows the pointer with its ghost.
+      await input(session, [{ move: [point.x - 40, point.y + 4] }])
+      const ghost = await session.run<boolean>(
+        `return [...document.body.querySelectorAll(':scope > *')].some((element) => element.textContent?.startsWith('Multiple Panels'))`,
+      )
+      const log = await session.run<unknown>('return window.vvPointerLog')
+      // A first press that moves past the area of a double-click of the
+      // system makes the second press a new single click (detail 1), as in
+      // each app: it opens nothing, and it must leave no drag.
+      const expected = !jitter
+      const opened = added.length > 0
+      if (opened !== expected || ghost) failed = true
+      results.push(
+        `${layout}: ${added.length ? 'opened' : 'nothing opened'}${opened !== expected ? ' (NOT AS EXPECTED)' : ''}${ghost ? ', A GROUP DRAG STAYS' : ''} ${JSON.stringify({ point, focus, after: await focused(session), strip: await titles(session), log })}`,
+      )
+      // A click ends a drag that stays, so that the next case starts clean.
+      if (ghost) await input(session, [{ click: [point.x, point.y] }])
+      if (added.length)
+        await session.run(
+          `for (const tab of document.querySelectorAll('[role="tab"]'))
+             if (arguments[0].includes(tab.textContent.trim().match(/^Untitled-\\d+/)?.[0]))
+               tab.querySelector('.group')?.dispatchEvent(new MouseEvent('auxclick', { button: 1, bubbles: true }))`,
+          added,
+        )
+    }
+    /** The cases of one active tab in one group, near the tabs and at the right end. */
+    async function cases(name: string) {
+      for (const [label, place] of [
+        ['60 px after the last tab, no move', {}],
+        ['60 px after the last tab, a move of 2 px', { move: 2 }],
+        [
+          '60 px after the last tab, a move of 6 px in the first press',
+          { jitter: 6 },
+        ],
+        ['12 px left of the right end', { fromRight: 12 }],
+        ['6 px left of the right end', { fromRight: 6 }],
+        ['2 px left of the right end', { fromRight: 2 }],
+      ] as const) {
+        await activate(name)
+        await doubleClick(`one group, ${name} active, ${label}`, place)
+      }
+    }
+    try {
+      await until(
+        () => session.findText('[role="treeitem"]', 'notes.md'),
+        'notes.md shows in the Explorer',
+      )
+      await doubleClick('one group, the Welcome tab only')
+      // The layout of the failure: one group whose active tab is a
+      // terminal with the keyboard focus.
+      await newTerminal(session)
+      await until(
+        async () =>
+          (await session.run<boolean>(
+            `return document.activeElement?.matches('.dv-active-group textarea[aria-label="Terminal input"]') ?? false`,
+          )) || undefined,
+        'the new terminal has the keyboard focus',
+      )
+      await mark('terminal')
+      await cases('terminal')
+      // The condition of the failure on a computer: a composition of the
+      // Korean IME is active in the focused terminal at the press. CDP gives
+      // the edits of the IME, as Chromium's TSF bridge does; the IME of
+      // Windows is not on the runner.
+      const port = process.env.VVORKFLOW_WEBVIEW2_PORT
+      if (port) {
+        const cdp = await Cdp.connect(Number(port))
+        try {
+          await activate('terminal')
+          for (const [code, text] of [
+            ['KeyG', 'ㅎ'],
+            ['KeyK', '하'],
+          ] as const) {
+            await cdp.send('Input.dispatchKeyEvent', {
+              type: 'rawKeyDown',
+              windowsVirtualKeyCode: 229,
+              key: 'Process',
+              code,
+            })
+            await cdp.send('Input.imeSetComposition', {
+              text,
+              selectionStart: text.length,
+              selectionEnd: text.length,
+            })
+            await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', code })
+          }
+          await doubleClick(
+            'one group, terminal active, a Korean composition at the press',
+          )
+          await activate('terminal')
+          for (const syllable of SYLLABLES.slice(0, 2))
+            await compose(cdp, syllable)
+          await cdp.send('Input.insertText', { text: ' ' })
+          const shown = await until(async () => {
+            const text = await screen(session)
+            return text.includes('한글') ? text : undefined
+          }, '한글 shows in the terminal').catch(() => screen(session))
+          const once = shown.includes('한글') && !/하하|한한|글글/.test(shown)
+          if (!once) failed = true
+          results.push(
+            `a Korean composition at the press, then 한글: ${once ? 'each syllable once' : 'NOT ONCE'} ${JSON.stringify(shown.replace(/\s+/g, ' ').slice(-160))}`,
+          )
+        } finally {
+          cdp.close()
+        }
+      }
+      const row = await session.findText('[role="treeitem"]', 'notes.md')
+      await row!.click()
+      await session.keys([Key.enter])
+      await until(
+        async () => (await activeTitle(session)) === 'notes.md',
+        'the tab of notes.md is active',
+      )
+      await mark('file')
+      await cases('file')
+      // Two groups: the first press on the strip of the group that is not
+      // active makes it active.
+      await session.keys([Key.control, '\\'])
+      await until(
+        async () =>
+          (await session.run<number>(
+            "return document.querySelectorAll('.dv-groupview').length",
+          )) === 2 || undefined,
+        'Split editor right makes two groups',
+      )
+      await doubleClick('two groups, the left group that is not active', {
+        group: 0,
+      })
+      await doubleClick('two groups, the right group that is not active', {
+        group: 1,
+      })
+    } finally {
+      await session.close()
+    }
+    assert.ok(!failed, results.join('\n'))
+    console.log(results.join('\n'))
   },
 )
 
