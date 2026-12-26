@@ -24,17 +24,25 @@ interface EditorAreaProps {
    * of its tab strip (`docs/architecture/workbench.md`, "Untitled files").
    */
   onNewTab?: (group: DockviewGroupPanel) => void
+  /** A switch of the workspace runs, which changes the tabs (`aria-busy`). */
+  busy?: boolean
 }
 
 /**
  * The editor area: groups of tabs that the user can split and dock. Code,
  * terminals, and the Welcome page are all tabs here.
  */
-export function EditorArea({ components, onReady, onNewTab }: EditorAreaProps) {
+export function EditorArea({
+  components,
+  onReady,
+  onNewTab,
+  busy,
+}: EditorAreaProps) {
   const api = useRef<DockviewApi | undefined>(undefined)
   return (
     <main
       aria-label="Editor"
+      aria-busy={busy || undefined}
       data-drop-zone="editor"
       className="h-full min-h-0 min-w-0"
       onKeyDownCapture={(event) => {

@@ -27,6 +27,11 @@ export interface Notice extends NoticeText {
   action?: { label: string; run: (trigger: HTMLButtonElement) => void }
   retry?: () => void
   dismiss?: () => void
+  /**
+   * Work that runs, such as a switch of the workspace: its icon is an
+   * indeterminate progress mark.
+   */
+  busy?: boolean
 }
 
 const levels: Notice['level'][] = ['edits', 'action', 'state']
