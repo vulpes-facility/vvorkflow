@@ -15,6 +15,7 @@ const shells: readonly SessionShell[] = [
   'fish',
   'powershell',
   'cmd',
+  'msys',
   'agent',
   'other',
 ]
@@ -36,6 +37,9 @@ export const controlCharacterMessage =
 export const commandPromptMessage =
   'Command Prompt cannot take a path with %, ! or ", so no paths are pasted.'
 
+export const gitBashPathMessage =
+  'A path has no form in Git Bash, so no paths are pasted.'
+
 export const notFullPathMessage =
   'A path is not a full path of the computer of this terminal, so no paths are pasted.'
 
@@ -49,6 +53,26 @@ function hasControl(path: string): boolean {
 
 const unixFull = /^\//
 const windowsFull = /^(?:[a-z]:[\\/]|\\\\)/i
+
+/**
+ * A full path of Windows in the form of Git Bash (MSYS): `C:\a b\x.png` is
+ * `/c/a b/x.png`, and `\\server\share\x` is `//server/share/x`. A device
+ * path, such as `\\.\pipe\x`, and a path that is not a full path of Windows
+ * have none.
+ */
+export function msysPath(path: string): string | undefined {
+  const drive = /^([a-z]):[\\/](.*)$/is.exec(path)
+  if (drive) {
+    const [, letter, rest] = drive
+    return `/${letter!.toLowerCase()}/${rest!.replaceAll('\\', '/')}`
+  }
+  const unc = /^\\\\([^\\/?.][^\\/]*)[\\/](.+)$/s.exec(path)
+  if (unc) {
+    const [, server, rest] = unc
+    return `//${server}/${rest!.replaceAll('\\', '/')}`
+  }
+  return undefined
+}
 
 /** A path in single quotes of a POSIX shell, as GNOME Terminal drops it. */
 const singleQuoted = (path: string) => `'${path.replaceAll("'", `'\\''`)}'`
@@ -102,6 +126,13 @@ function quote(
       if (!full.windows) return { message: notFullPathMessage }
       if (/[%!"]/.test(path)) return { message: commandPromptMessage }
       return { text: `"${path}"` }
+    case 'msys': {
+      // Git Bash reads the paths of Windows in its own form, in the quotes
+      // of a POSIX shell.
+      const mapped = msysPath(path)
+      if (mapped === undefined) return { message: gitBashPathMessage }
+      return { text: singleQuoted(mapped) }
+    }
     case 'agent':
       if (!full.unix && !full.windows) return { message: notFullPathMessage }
       return { text: dropped(path, platform) }

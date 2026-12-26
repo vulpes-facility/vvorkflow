@@ -3,6 +3,8 @@ import {
   commandPromptMessage,
   controlCharacterMessage,
   earlierEngineMessage,
+  gitBashPathMessage,
+  msysPath,
   notFullPathMessage,
   otherProgramMessage,
   pastePaths,
@@ -87,6 +89,40 @@ describe('the paste of dropped paths', () => {
     )
   })
 
+  it('maps each path of Windows to the form of Git Bash, in the quotes of a POSIX shell', () => {
+    expect(
+      linux('msys', [
+        "C:\\Users\\Kim O'Brien\\a b.png",
+        'd:/work/$a & b.txt',
+        '\\\\?\\C:\\Users\\kim\\x.md',
+        '\\\\server\\share\\docs\\x.md',
+      ]),
+    ).toEqual(
+      paste(
+        `'/c/Users/Kim O'\\''Brien/a b.png' '/d/work/$a & b.txt' '/c/Users/kim/x.md' '//server/share/docs/x.md' `,
+      ),
+    )
+    expect(msysPath('C:\\')).toBe('/c/')
+    expect(msysPath('Z:\\Folder\\메모.md')).toBe('/z/Folder/메모.md')
+    expect(msysPath('\\\\server\\share')).toBe('//server/share')
+  })
+
+  it('pastes nothing in Git Bash for a path that has no form there', () => {
+    for (const path of [
+      '\\\\.\\pipe\\x',
+      '\\\\server',
+      '/home/kim/a.txt',
+      'C:relative.txt',
+      'docs\\a.md',
+    ])
+      expect(linux('msys', ['C:\\a.txt', path])).toEqual(
+        refuse(gitBashPathMessage),
+      )
+    expect(linux('msys', ['C:\\a\nb.txt'])).toEqual(
+      refuse(controlCharacterMessage),
+    )
+  })
+
   it('joins the paths with one space, ends with a space, and has no line break', () => {
     expect(linux('posix', ['/a', '/b c', '/d'])).toEqual(
       paste(`'/a' '/b c' '/d' `),
@@ -140,6 +176,7 @@ describe('the paste of dropped paths', () => {
   it('reads only a known shell from the words of a drop zone', () => {
     expect(shellOf('posix')).toBe('posix')
     expect(shellOf('agent')).toBe('agent')
+    expect(shellOf('msys')).toBe('msys')
     expect(shellOf('bash')).toBeUndefined()
     expect(shellOf(undefined)).toBeUndefined()
   })
