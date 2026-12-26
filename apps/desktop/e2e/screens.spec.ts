@@ -69,6 +69,7 @@ const screens = [
   'screens-workbench--reflow-320',
   'screens-workbench--explorer',
   'screens-workbench--explorer-cut',
+  'screens-workbench--explorer-selection',
   'screens-workbench--open-with-apps',
   'screens-workbench--open-with-windows',
   'screens-workbench--open-with-unavailable',
@@ -1084,6 +1085,15 @@ for (const id of screens) {
       const file = page.getByRole('treeitem', { name: /^scratch\.md/ })
       await file.press('Meta+x')
       await expect(file).toHaveAccessibleName(/, cut/)
+    }
+    if (id === 'screens-workbench--explorer-selection') {
+      const first = page.getByRole('treeitem', { name: /^terminal-tab\.tsx/ })
+      await first.press('Space')
+      await first.press('Shift+ArrowDown')
+      await page.keyboard.press('Shift+ArrowDown')
+      await expect(page.getByRole('treeitem', { selected: true })).toHaveCount(
+        3,
+      )
     }
     if (id === 'screens-workbench--source-control') {
       await page
