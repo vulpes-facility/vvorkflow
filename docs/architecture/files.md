@@ -168,9 +168,10 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
    The engine MUST refuse links, special files, Git data, nested worktrees, and a destination inside the source folder.
    It builds a temporary copy and publishes it with the same operation as a rename.
    A destination that already exists MUST remain unchanged.
-6. The Explorer keeps one cut or copied entry while the view is open.
+6. The Explorer keeps the cut or copied entries while the view is open.
    On a file or folder, `mod+X` cuts and `mod+C` copies.
-   Escape cancels either action.
+   While the menu of a row is open, Escape MUST close only the menu, even before the menu gets the focus.
+   With the focus on a row and no menu open, Escape cancels the cut or copy.
    After a successful paste with `mod+V` or the menu, a cut entry moves and the cut ends.
    A copied entry stays available for another paste.
    A paste and a drag into a folder run with no question ([Explorer drags](workbench.md#explorer-drags)).

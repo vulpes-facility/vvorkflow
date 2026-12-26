@@ -14,6 +14,7 @@ Version 0.20 adds these changes to [version 0.19](https://github.com/vulpes-faci
 - In the [Explorer](conventions/design.md#explorer), you can select several files and folders to open files, copy paths, copy or move entries, or move them to the trash.
 - In the Explorer, [Search](architecture/tools.md#search) and [Source Control](architecture/tools.md#source-control), Alt+click opens a file to the side, a changed path opens in a [preview tab](architecture/workbench.md#tabs), and each row has a menu; in the editor, Alt+click adds a cursor, as in VS Code.
 - A drag of [Explorer](architecture/workbench.md#explorer-drags) entries moves them into a folder, copies them with Ctrl or Option, opens files in an editor group or a new group at its edge, or pastes their paths in a terminal; a paste or a drop asks only when a name is in use.
+- Escape closes an [Explorer menu](architecture/files.md#entries) without canceling a cut or copy, even before the menu gets the focus.
 
 ## Version 0.19
 
