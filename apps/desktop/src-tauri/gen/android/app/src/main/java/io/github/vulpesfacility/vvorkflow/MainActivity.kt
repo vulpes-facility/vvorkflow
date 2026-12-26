@@ -57,14 +57,21 @@ class MainActivity : TauriActivity() {
                 override fun onProgress(
                     insets: WindowInsetsCompat,
                     runningAnimations: MutableList<WindowInsetsAnimationCompat>,
-                ) = insets
+                ): WindowInsetsCompat {
+                    // The layout can still report a hidden keyboard on the last
+                    // frame of a successful show. If Back interrupted the show,
+                    // the final animation frame must also be hidden.
+                    if (!keyboardVisible && !insets.isVisible(ime) &&
+                        runningAnimations.any { it === opening && it.fraction == 1f }
+                    ) {
+                        opening = null
+                        keyboardClosed()
+                    }
+                    return insets
+                }
 
                 override fun onEnd(animation: WindowInsetsAnimationCompat) {
-                    if (opening !== animation) return
-                    opening = null
-                    // Back can cancel a show before its first visible frame.
-                    // Only the completed hide counts, not the cancelled show.
-                    if (animation.fraction == 1f && !keyboardVisible) keyboardClosed()
+                    if (opening === animation) opening = null
                 }
             },
         )

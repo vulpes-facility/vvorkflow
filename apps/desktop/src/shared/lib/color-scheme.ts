@@ -3,6 +3,13 @@ import { useSyncExternalStore } from 'react'
 /** The two color schemes of the design tokens. */
 export type ColorScheme = 'light' | 'dark'
 
+/** The app can follow the system or keep a specific color scheme. */
+export type ColorTheme = 'system' | ColorScheme
+
+export function resolveColorScheme(theme: ColorTheme, system: ColorScheme) {
+  return theme === 'system' ? system : theme
+}
+
 const query = '(prefers-color-scheme: dark)'
 
 function subscribe(onChange: () => void) {

@@ -7,6 +7,8 @@ A feature stays in testing until the checks for its target platforms finish.
 
 Version 0.20 adds these changes to [version 0.19](https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.19.0):
 
+- [Android Settings](architecture/android.md#settings) keeps the theme, text sizes, editor word wrap and update checks on the phone.
+- On Android, switching from an editor to a [terminal](architecture/android.md#terminals-and-recovery) no longer makes the soft keyboard disappear just after it opens.
 - While a switch of the workspace runs for more than 300 ms, the status bar shows "Opening" and the name of the workspace with a progress mark ([Workspace switches](architecture/workspaces.md#workspace-switches)).\
   Each switch marks the time of each of its phases for the performance tools of the page.
 

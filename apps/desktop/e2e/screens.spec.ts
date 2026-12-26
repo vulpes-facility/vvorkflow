@@ -24,6 +24,7 @@ async function tooltipShown(page: Page) {
 const screens = [
   'screens-android--pair',
   'screens-android--computers',
+  'screens-android--settings',
   'screens-android--computers-forget',
   'screens-android--computers-update',
   'screens-android--computers-licenses',
@@ -45,6 +46,7 @@ const screens = [
   'screens-android--terminal-text-size',
   'screens-android--pair-landscape',
   'screens-android--computers-landscape',
+  'screens-android--settings-landscape',
   'screens-android--computers-forget-landscape',
   'screens-android--computers-update-landscape',
   'screens-android--computers-licenses-landscape',
@@ -266,6 +268,7 @@ const screens = [
 const viewports: Record<string, { width: number; height: number }> = {
   'screens-android--pair': { width: 320, height: 640 },
   'screens-android--computers': { width: 390, height: 844 },
+  'screens-android--settings': { width: 320, height: 640 },
   'screens-android--computers-forget': { width: 320, height: 640 },
   'screens-android--computers-update': { width: 320, height: 640 },
   'screens-android--computers-licenses': { width: 320, height: 640 },
@@ -289,6 +292,7 @@ const viewports: Record<string, { width: number; height: number }> = {
   // The same screens on a phone on its side.
   'screens-android--pair-landscape': { width: 640, height: 320 },
   'screens-android--computers-landscape': { width: 844, height: 390 },
+  'screens-android--settings-landscape': { width: 640, height: 320 },
   'screens-android--computers-forget-landscape': { width: 640, height: 320 },
   'screens-android--computers-update-landscape': { width: 640, height: 320 },
   'screens-android--computers-licenses-landscape': { width: 640, height: 320 },
@@ -407,6 +411,7 @@ for (const id of screens) {
         // A landscape story waits for the text of the same screen.
         pair: 'Connect to a PC',
         computers: 'Your PCs',
+        settings: 'Color theme',
         'computers-forget':
           'This also deletes 3 unsaved drafts that this device keeps for this PC.',
         'computers-update': 'Update available',

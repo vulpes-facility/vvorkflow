@@ -6,6 +6,7 @@ import {
   ErrorMark,
   IconButton,
   Input,
+  SettingsSwitch,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
@@ -34,7 +35,6 @@ import {
   ChoiceButton,
   CommandPalette,
 } from '../command-palette/command-palette'
-import { SettingsSwitch } from './settings-switch'
 
 const clock = new Intl.DateTimeFormat(undefined, {
   dateStyle: 'medium',
