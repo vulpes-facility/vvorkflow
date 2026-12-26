@@ -344,10 +344,12 @@ test('Hotkeys shows the name of each command as the palette shows it', async ({
   await expect(editor).toBeFocused()
   await page.keyboard.press('Meta+w')
   await expect(editor).toHaveCount(0)
-  // A Markdown file makes the commands of the editor and of the preview
-  // available.
-  await readme.press('Meta+ArrowDown')
+  // A single click opens a preview so that Keep tab open is available.
+  await readme.click()
   await expect(editor).toBeFocused()
+  await expect(
+    page.getByRole('tab', { name: 'README.md, preview', exact: true }),
+  ).toHaveAttribute('aria-selected', 'true')
   const markdown = await namesInPalette()
   expect(markdown).not.toContain('Clear terminal')
   const palette = new Set([...markdown, ...terminal])
