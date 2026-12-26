@@ -1,5 +1,6 @@
 export { Button, buttonVariants } from './button'
 export { Checkbox } from './checkbox'
+export { SettingsSwitch } from './switch'
 export {
   ContextMenu,
   ContextMenuContent,
