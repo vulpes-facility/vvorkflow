@@ -155,6 +155,8 @@ struct Route {
     address: Option<DirectAddress>,
     // Also identify a dialed loopback destination, without making it a direct route.
     destination: Option<DirectAddress>,
+    // This route has a complete roster from the current engine instance.
+    // It may have inherited that roster when the previous link closed.
     ready: bool,
     engine: Uuid,
     platform: String,

@@ -894,19 +894,139 @@ async fn a_second_link_to_the_same_engine_keeps_the_first_until_its_roster_is_co
 }
 
 #[tokio::test]
+async fn both_engines_can_send_when_only_one_has_the_replacement_roster() {
+    let a = Mail::default();
+    let b = Mail::default();
+    // Both engines prefer the dial from the lower instance ID.
+    let (a, b) = if a.peers.instance < b.peers.instance {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    let (alice, left, _) = a.join("first".into(), Agent::Claude);
+    let (bob, right, _) = b.join("other".into(), Agent::Codex);
+    let worker = |mail: &Mail, address: &str| {
+        let saved: DirectAddress = address.parse().unwrap();
+        let id = Uuid::new_v4();
+        mail.peers.workers.lock().unwrap().insert(
+            saved.clone(),
+            Worker {
+                id,
+                key: MailKey::Direct(String::new()),
+                ready: watch::channel(false).1,
+                _stop: oneshot::channel().0,
+            },
+        );
+        (id, saved)
+    };
+    let (dial_a, to_b) = worker(&a, "127.0.0.1:7879");
+    let (dial_b, to_a) = worker(&b, "127.0.0.1:7880");
+    // Relay only the bytes from A to B. After the greeting we can hold
+    // back A's roster without stopping B from sending its own.
+    let connect = async |a_dials: bool| {
+        let (socket, peer) = tokio::io::duplex(65536);
+        let (mut from_a, back) = tokio::io::split(peer);
+        let (input, mut forward) = tokio::io::duplex(65536);
+        let (role_a, role_b) = if a_dials {
+            (Role::Client, Role::Server)
+        } else {
+            (Role::Server, Role::Client)
+        };
+        let first = WebSocketStream::from_raw_socket(socket, role_a, None).await;
+        let second =
+            WebSocketStream::from_raw_socket(tokio::io::join(input, back), role_b, None).await;
+        let mut relay = Box::pin(async move { tokio::io::copy(&mut from_a, &mut forward).await });
+        let (first, second) = tokio::select! {
+            _ = &mut relay => panic!("closed during greeting"),
+            pair = async { tokio::join!(
+                Link::open(&a, first, &[1; 32], a_dials.then_some(dial_a), Some(to_b.clone())),
+                Link::open(&b, second, &[1; 32], (!a_dials).then_some(dial_b), Some(to_a.clone())),
+            ) } => pair,
+        };
+        (first.unwrap(), second.unwrap(), relay)
+    };
+    let ((first, tx), (second, rx), relay) = connect(false).await;
+    let (one, mut sent) = watch::channel(false);
+    let (two, mut received) = watch::channel(false);
+    let original = async {
+        let _ = tokio::join!(
+            first.exchange(tx, Some(&one)),
+            second.exchange(rx, Some(&two)),
+            relay
+        );
+    };
+    tokio::pin!(original);
+    tokio::select! {
+        _ = &mut original => panic!("first link closed"),
+        _ = tokio::time::sleep(DEADLINE) => panic!("first link did not start"),
+        () = async {
+            sent.changed().await.unwrap();
+            received.changed().await.unwrap();
+        } => {}
+    }
+    let ((outgoing, tx), (incoming, rx), relay) = connect(true).await;
+    let (ready, complete) = watch::channel(false);
+    let send = |mail: &Mail, access, to: Uuid| {
+        let Answer::Once(list) = mail.call(access, Command::List).unwrap() else {
+            panic!("missing agent list")
+        };
+        assert_eq!(list["peers"][0]["id"], json!(to));
+        let command = Command::Send {
+            target: Target::Agent(to.to_string()),
+            key: "during".into(),
+            body: "hello".into(),
+        };
+        let Answer::Forward(receipt) = mail.call(access, command).unwrap() else {
+            panic!("missing delivery")
+        };
+        receipt
+    };
+    tokio::select! {
+        _ = outgoing.exchange(tx, None) => panic!("outgoing link closed"),
+        _ = incoming.exchange(rx, Some(&ready)) => panic!("incoming link closed"),
+        _ = tokio::time::sleep(DEADLINE) => panic!("mail did not arrive"),
+        () = async {
+            original.await;
+            assert!(!*complete.borrow());
+            let receipts = [send(&a, left, bob), send(&b, right, alice)];
+            assert_eq!(b.connection_status(false).await.connected, [format!("wss://{to_a}")]);
+            tokio::select! {
+                _ = relay => panic!("relay closed"),
+                () = async {
+                    for receipt in receipts {
+                        assert_eq!(receipt.await.unwrap().unwrap()["duplicate"], false);
+                    }
+                    assert!(*complete.borrow());
+                    assert_eq!(a.members()[&alice].pending.len(), 1);
+                    assert_eq!(b.members()[&bob].pending.len(), 1);
+                } => {}
+            }
+        } => {}
+    }
+}
+
+#[tokio::test]
 async fn a_pending_link_cannot_restore_a_revoked_or_restarted_peer() {
     for revoke in [true, false] {
         let mail = Arc::new(Mail::default());
         let peer = Mail::default();
-        let (run, _, _) = peer.join("remote".into(), Agent::Codex);
+        let (inherited, _, _) = peer.join("initial".into(), Agent::Codex);
         let saved = "127.0.0.1:7879".parse().unwrap();
         let engine = peer.peers.instance;
+        let (first, _, _) = accept_engine(&mail, engine, saved).await;
+        publish(&first, peer.roster());
         let (old, _, _) = accept_engine(&mail, engine, saved).await;
-        publish(&old, peer.roster());
+        drop(first);
+        // Another dial must not discard the roster this link inherited.
         let (pending, _, _) = accept_engine(&mail, engine, saved).await;
-        // An update on the original link keeps the new one pending.
+        assert!(mail.peers.describe(inherited).is_some());
+        // Its own first roster replaces the inherited runs and keeps
+        // the third link pending.
+        peer.unregister(&mut peer.members(), inherited);
+        let (run, _, _) = peer.join("remote".into(), Agent::Codex);
         publish(&old, peer.roster());
         assert!(!pending.outgoing.is_closed());
+        assert!(mail.peers.describe(inherited).is_none());
         assert!(mail.peers.describe(run).is_some());
 
         let _new = if revoke {

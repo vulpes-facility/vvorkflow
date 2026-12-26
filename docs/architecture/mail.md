@@ -440,9 +440,10 @@ The history survives a restart, a handover, an update and a reboot within a day.
    The desktop engine that holds the listener of the device handles its mail links ([Engine versions](engine.md#engine-versions)).\
    A handover turns mail off on the previous engine before the new engine opens the listener.\
    Thus the engines use one route for each saved address.\
-   If a second link connects the same two engine instances, the receiver MUST keep the first route until the second link has a complete roster.\
-   It MUST switch the route and its runs together.\
-   If the first link closes or either owner revokes access, the receiver MUST remove the route at once.\
+   When the same two engine instances open a second link, each receiver MUST keep the first link in use until it closes or the second link has a complete roster.\
+   If the first link closes earlier, the receiver MUST move its last complete roster to the second link at the same saved address.\
+   It MUST replace that roster as soon as it receives the complete roster on the second link.\
+   If either owner revokes access, the receiver MUST remove both links at once.\
    This also applies when a different engine instance authenticates for that address after a restart, an update or a handover.\
    The previous engine can leave a half-open connection without a close.\
    Thus a public agent ID MUST NOT resolve to a run of the previous engine.\
@@ -465,7 +466,7 @@ The history survives a restart, a handover, an update and a reboot within a day.
    The connection carries mail in both directions and cannot issue app or terminal commands.
 4. Registration, exit and room events update the roster.\
    The receiver MUST wait for all parts of a large roster before it replaces the previous roster.\
-   When a route ends or a new link replaces it, its runs MUST leave the agent list and the delivery routes immediately.\
+   When the last link to an engine instance ends, its runs MUST leave the agent list and the delivery routes immediately.\
    Only for agent notices, the engine keeps these runs present for up to 60 seconds.\
    The first complete roster from the same address ends the wait.\
    A run that remains present gives no notice. A missing run gives one `agent.offline` notice.\
