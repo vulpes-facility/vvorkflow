@@ -498,13 +498,24 @@ export function ExplorerTree({
             aria-expanded={hasChildren ? isOpen : undefined}
             aria-selected={selectedIds.has(node.id)}
             tabIndex={node.id === activeId ? 0 : -1}
+            onMouseDown={(event) => {
+              // Let the modified click use the previous selection and anchor
+              // before moving the focus to this row.
+              if (
+                event.button === 0 &&
+                (event.shiftKey || (mac ? event.metaKey : event.ctrlKey))
+              )
+                event.preventDefault()
+            }}
             onFocus={(event) => {
               focusedItem.current = event.currentTarget
-              setSelection((current) =>
-                current.focusedId === node.id
-                  ? current
-                  : { ...current, focusedId: node.id },
-              )
+              setSelection((current) => {
+                // A toggle already moved the focus, even if it deselected
+                // this row. A direct focus change moves a single selection.
+                if (current.focusedId === node.id) return current
+                if (current.selectedIds.size === 1) return selectClick(node.id)
+                return { ...current, focusedId: node.id }
+              })
             }}
             onBlur={(event) => {
               // A removed item also loses the focus; only an item that is
