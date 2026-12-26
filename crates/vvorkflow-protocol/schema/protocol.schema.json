@@ -1140,6 +1140,7 @@
                     "fish",
                     "powershell",
                     "cmd",
+                    "msys",
                     "agent",
                     "other",
                     null
@@ -5838,6 +5839,7 @@
             "fish",
             "powershell",
             "cmd",
+            "msys",
             "agent",
             "other",
             null

@@ -28,10 +28,16 @@ pub fn profiles() -> Vec<TerminalProfile> {
 }
 
 /// The command language of a session whose program is `program`, by the
-/// name of its file (`docs/architecture/terminals.md`, "Dropped paths"). A
-/// POSIX shell or fish on Windows, such as Git Bash or WSL, reads other paths
-/// than those of the engine, so it is [`SessionShell::Other`].
+/// name of its file (`docs/architecture/terminals.md`, "Dropped paths"). The
+/// bash of Git for Windows is [`SessionShell::Msys`]. Another POSIX shell or
+/// fish on Windows, such as WSL, reads other paths than those of the engine,
+/// so it is [`SessionShell::Other`].
 pub fn session_shell(program: &str, windows: bool) -> SessionShell {
+    session_shell_in(program, windows, |file| Path::new(file).is_file())
+}
+
+/// [`session_shell`], with `is_file` for the files of the computer.
+fn session_shell_in(program: &str, windows: bool, is_file: impl Fn(&str) -> bool) -> SessionShell {
     let name = program
         .rsplit(['/', '\\'])
         .next()
@@ -45,10 +51,34 @@ pub fn session_shell(program: &str, windows: bool) -> SessionShell {
     match (name, windows) {
         ("pwsh" | "powershell", _) => SessionShell::PowerShell,
         ("cmd", true) => SessionShell::Cmd,
+        ("bash" | "sh", true) if in_git_for_windows(program, &is_file) => SessionShell::Msys,
         ("sh" | "bash" | "zsh" | "dash" | "ksh" | "mksh" | "ash", false) => SessionShell::Posix,
         ("fish", false) => SessionShell::Fish,
         _ => SessionShell::Other,
     }
+}
+
+/// Whether `program` is in the `bin` or the `usr\bin` folder of Git for
+/// Windows: a folder with `cmd\git.exe` or `git-bash.exe`, as the profile of
+/// Git Bash finds it. The paths are paths of Windows, also in a test on
+/// another system.
+fn in_git_for_windows(program: &str, is_file: impl Fn(&str) -> bool) -> bool {
+    let parts: Vec<&str> = program.split(['\\', '/']).collect();
+    let folders = &parts[..parts.len().saturating_sub(1)];
+    let root = match folders {
+        [root @ .., usr, bin]
+            if usr.eq_ignore_ascii_case("usr") && bin.eq_ignore_ascii_case("bin") =>
+        {
+            root
+        }
+        [root @ .., bin] if bin.eq_ignore_ascii_case("bin") => root,
+        _ => return false,
+    };
+    if root.is_empty() {
+        return false;
+    }
+    let root = root.join("\\");
+    is_file(&format!(r"{root}\cmd\git.exe")) || is_file(&format!(r"{root}\git-bash.exe"))
 }
 
 const AGENT_NAMES: [&str; 3] = ["claude", "codex", "agy"];
@@ -178,13 +208,44 @@ mod tests {
                 r"C:\Program Files\PowerShell\7\pwsh.exe",
                 SessionShell::PowerShell,
             ),
-            (r"C:\Program Files\Git\bin\bash.exe", SessionShell::Other),
             (r"C:\Windows\System32\wsl.exe", SessionShell::Other),
             (r"C:\tools\fish.exe", SessionShell::Other),
         ];
         for (program, kind) in windows {
             assert_eq!(session_shell(program, true), kind, "{program}");
         }
+    }
+
+    #[test]
+    fn the_bash_of_git_for_windows_reads_the_paths_of_msys() {
+        let git = |file: &str| {
+            [
+                r"C:\Program Files\Git\cmd\git.exe",
+                r"D:\tools\PortableGit\git-bash.exe",
+            ]
+            .contains(&file)
+        };
+        let kinds = [
+            (r"C:\Program Files\Git\bin\bash.exe", SessionShell::Msys),
+            (r"C:\Program Files\Git\usr\bin\bash.exe", SessionShell::Msys),
+            (r"C:\Program Files\Git\bin\sh.exe", SessionShell::Msys),
+            (r"C:/Program Files/Git/BIN/BASH.EXE", SessionShell::Msys),
+            (r"D:\tools\PortableGit\bin\bash.exe", SessionShell::Msys),
+            // Not under Git for Windows: MSYS2, Cygwin and the bash of WSL.
+            (r"C:\msys64\usr\bin\bash.exe", SessionShell::Other),
+            (r"C:\cygwin64\bin\bash.exe", SessionShell::Other),
+            (r"C:\Windows\System32\bash.exe", SessionShell::Other),
+            (r"C:\Program Files\Git\bin\zsh.exe", SessionShell::Other),
+            (r"bin\bash.exe", SessionShell::Other),
+        ];
+        for (program, kind) in kinds {
+            assert_eq!(session_shell_in(program, true, git), kind, "{program}");
+        }
+        // On macOS and Linux, a bash is a POSIX shell.
+        assert_eq!(
+            session_shell_in("/usr/bin/bash", false, git),
+            SessionShell::Posix
+        );
     }
 
     fn names(profiles: &[TerminalProfile]) -> Vec<&str> {
