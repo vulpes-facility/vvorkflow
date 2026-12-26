@@ -112,9 +112,21 @@ pub(super) trait Manager {
     }
 
     async fn disable_schedule(&self, layout: &super::Layout) -> Result<(), String> {
-        if layout.schedule_files(false)? {
-            self.schedule(layout).await?;
+        // Disabling must still work after a local edit or an override.
+        // Only enabling and running require the known unit contents.
+        if layout.unit_path(TIMER).try_exists().map_err(error)? {
             self.control(&["disable", "--now", TIMER]).await?;
+        } else if layout.timer_link()? {
+            // systemctl disable refuses a deleted fragment, even when the
+            // manager has the timer in memory and its wants link remains.
+            let state = self
+                .control(&["show", TIMER, "--property=ActiveState"])
+                .await?;
+            if field(&state, "ActiveState") != Some("inactive") {
+                self.control(&["stop", TIMER]).await?;
+            }
+            layout.remove_timer_link()?;
+            self.control(&["daemon-reload"]).await?;
         }
         Ok(())
     }

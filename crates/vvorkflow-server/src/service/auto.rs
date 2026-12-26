@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::io::{self, Read};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-use time::OffsetDateTime;
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 pub(super) const DEBIAN: &str =
     "Debian packages require manual installation. Run vvorkflow-server update apply.";
@@ -161,8 +161,11 @@ pub(super) async fn tick(
     result
 }
 
-fn when(seconds: i64) -> Result<OffsetDateTime, String> {
-    OffsetDateTime::from_unix_timestamp(seconds).map_err(error)
+fn when(seconds: i64) -> Result<String, String> {
+    OffsetDateTime::from_unix_timestamp(seconds)
+        .map_err(error)?
+        .format(&Rfc3339)
+        .map_err(error)
 }
 
 pub(super) async fn status(
@@ -239,6 +242,8 @@ pub(super) mod tests {
         async fn control(&self, args: &[&str]) -> Result<String, String> {
             match args {
                 ["daemon-reload"] => {}
+                ["show", TIMER, "--property=ActiveState"] => return Ok("ActiveState=active".into()),
+                ["stop", TIMER] => self.enabled.set(false),
                 ["enable", "--now", TIMER] => self.enabled.set(true),
                 ["disable", "--now", TIMER] => self.enabled.set(false),
                 _ => panic!("unexpected service change: {args:?}"),
@@ -250,7 +255,10 @@ pub(super) mod tests {
             Ok(())
         }
 
-        async fn schedule(&self, _: &Layout) -> Result<Schedule, String> {
+        async fn schedule(&self, layout: &Layout) -> Result<Schedule, String> {
+            if layout.unit_path(&format!("{TIMER}.d")).exists() {
+                return Err("Unexpected timer override.".into());
+            }
             let enabled = self.enabled.get();
             Ok(Schedule {
                 enabled,
@@ -329,6 +337,51 @@ pub(super) mod tests {
         assert!(!host.enabled.get());
         assert!(layout.binary(ENGINE_VERSION, false).exists());
         off(&host, layout).await.unwrap();
+    }
+
+    #[test]
+    fn scheduled_times_use_utc() {
+        assert_eq!(when(0).unwrap(), "1970-01-01T00:00:00Z");
+    }
+
+    #[tokio::test]
+    async fn disable_or_uninstall_even_after_an_edit_or_missing_fragment() {
+        for change in ["timer", "override", "missing service", "missing timer"] {
+            for uninstall in [false, true] {
+                let host = Host::new();
+                let layout = &host.layout;
+                on(&host, &host.profile, layout).await.unwrap();
+                let timer = layout.unit_path(TIMER);
+                let wants = layout.unit_path("timers.target.wants").join(TIMER);
+                match change {
+                    "timer" => fs::write(&timer, "edited").unwrap(),
+                    "override" => {
+                        let dir = layout.unit_path(&format!("{TIMER}.d"));
+                        fs::create_dir(&dir).unwrap();
+                        fs::write(dir.join("override.conf"), "[Timer]\nAccuracySec=1min").unwrap();
+                    }
+                    "missing service" => fs::remove_file(layout.unit_path(UPDATER)).unwrap(),
+                    _ => {
+                        fs::create_dir_all(wants.parent().unwrap()).unwrap();
+                        std::os::unix::fs::symlink(&timer, &wants).unwrap();
+                        fs::remove_file(&timer).unwrap();
+                    }
+                }
+                assert!(tick(&host, &host.profile, layout, host.uid).await.is_err());
+                if uninstall {
+                    unlink(&host, layout).await.unwrap();
+                    assert!(!layout.selected_archive().unwrap());
+                } else {
+                    off(&host, layout).await.unwrap();
+                    assert!(layout.selected_archive().unwrap());
+                }
+                assert!(!host.enabled.get());
+                assert!(fs::symlink_metadata(wants).is_err());
+                if change == "timer" {
+                    assert_eq!(fs::read_to_string(timer).unwrap(), "edited");
+                }
+            }
+        }
     }
 
     #[tokio::test]

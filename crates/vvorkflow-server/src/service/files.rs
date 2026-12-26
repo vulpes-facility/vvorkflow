@@ -298,6 +298,27 @@ impl Layout {
         Ok(present == units.len())
     }
 
+    fn timer_wants(&self) -> PathBuf {
+        self.units
+            .join("timers.target.wants")
+            .join(super::systemd::TIMER)
+    }
+
+    pub fn timer_link(&self) -> Result<bool, String> {
+        match fs::read_link(self.timer_wants()) {
+            Ok(target) if target == self.unit_path(super::systemd::TIMER) => Ok(true),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            _ => Err("Preserved an unknown link in timers.target.wants.".into()),
+        }
+    }
+
+    pub fn remove_timer_link(&self) -> Result<(), String> {
+        if self.timer_link()? {
+            fs::remove_file(self.timer_wants()).map_err(error)?;
+        }
+        Ok(())
+    }
+
     pub fn unit_path(&self, name: &str) -> PathBuf {
         self.units.join(name)
     }
