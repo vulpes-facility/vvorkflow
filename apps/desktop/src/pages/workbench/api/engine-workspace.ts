@@ -277,11 +277,7 @@ export function useEngineWorkspace(
   const runSwitch = useCallback(
     async (name: string, run: () => Promise<void>) => {
       const request = switcher.next(name)
-      try {
-        await run()
-      } finally {
-        switcher.end(request)
-      }
+      await run().finally(() => switcher.end(request))
     },
     [switcher],
   )
