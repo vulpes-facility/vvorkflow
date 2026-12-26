@@ -348,6 +348,22 @@ export const EnginesLight: Story = {
   globals: { colorScheme: 'light' },
 }
 
+/** A remote engine older than this desktop. The label is display only. */
+export const EnginesUpdate: Story = {
+  ...Engines,
+  args: {
+    engines: sampleEngines({ ...sampleEngineList, current: '1' }),
+    engineRelease: '0.9.0',
+    engineVersion: '0.9.0-dev.3+abc1234',
+    about: sampleAbout,
+  },
+}
+export const EnginesUpdateLight: Story = {
+  ...EnginesUpdate,
+  globals: { colorScheme: 'light' },
+}
+export const EnginesUpdateReflow320: Story = { ...EnginesUpdate }
+
 /**
  * Engine settings with the shared workspaces of the local engine: shared,
  * hidden and not shared ones, each with the action that changes it.

@@ -237,6 +237,30 @@ Its supported range MUST include the protocol of every host, including those wit
    The candidate acquires the service lock again and verifies the pending record, its own release, protocols, file and the running hosts.
    It runs the same [service switch](#linux-user-service) under this lock and clears the pending record only after success.
 
+### Automatic Linux engine updates
+
+1. The [automatic update commands](../../README.md#automatic-updates-of-the-linux-user-service) MUST default to off.\
+   Only the selected user archive with a managed, enabled engine instance and the same private projects root configuration can enable the timer.\
+   The CLI MUST refuse root, a preview profile, an unmanaged command or unit, and a Debian installation.\
+   For Debian, the status MUST explain the manual update.
+2. The CLI installs the shared [timer](../../crates/vvorkflow-server/vvorkflow-engine-update.timer) and [service](../../crates/vvorkflow-server/vvorkflow-engine-update.service) in `%E/systemd/user`.\
+   The systemd adapter checks their paths and overrides.\
+   The persistent timer runs daily with a random delay of up to four hours.\
+   The service reads the same `engine.env` and calls `~/.local/bin/vvorkflow-server update auto run` without a shell.\
+   The link follows the selected release after both readiness checks.\
+   Removing the selected service or switching to Debian disables the timer.\
+   Removing a retired instance MUST leave the timer of the selected service alone.
+3. Each run MUST try the same installation lock as a manual update and skip a busy installation.\
+   The [signed installer](#linux-engine-updates) repeats the checks before the switch.\
+   An incompatible protocol MUST prevent publication.\
+   The next scheduled run can resume the same verified pending release.\
+   There is no immediate retry or automatic removal of old releases.\
+   The earlier engine keeps its sessions until they end.
+4. The CLI writes the start and end times, versions and result of the last automatic attempt to `%E/vvorkflow/engine-auto-update.json` by atomic replacement with mode 0600.\
+   An unfinished record indicates an interruption when the service is no longer running.\
+   The status reads the record and the timer state without a release request.\
+   Detailed errors go to the user journal.
+
 ## Child processes
 
 1. The app and the engine start each program through one module, `vvorkflow_engine::process` (`crates/vvorkflow-engine/src/process.rs`).\

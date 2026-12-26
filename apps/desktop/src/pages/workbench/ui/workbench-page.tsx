@@ -14,6 +14,7 @@ import type {
 } from 'dockview-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  CircleArrowUp,
   Download,
   FolderOpen,
   GitBranch,
@@ -118,6 +119,11 @@ import { SideBar } from './side-bar/side-bar'
 import { NameDialog } from './name-dialog/name-dialog'
 import { AboutDialog } from './about/about-dialog'
 import { KeyboardShortcuts } from './keyboard-shortcuts/keyboard-shortcuts'
+import {
+  serverUpdateAvailable,
+  serverCommands,
+  updateTitle,
+} from '../model/server-update'
 import { aboutQuery } from '../model/about'
 import {
   DEFAULT_SETTINGS,
@@ -442,15 +448,26 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     [agentUsage, engine, queryCache],
   )
   const openExternalTerminal = local ? props.onOpenExternalTerminal : undefined
+  const remote = engineList.data?.current
+  const app = useQuery({
+    ...aboutQuery(about!),
+    enabled: !!remote && !!about && !!props.engineRelease,
+  })
+  const serverUpdate =
+    !props.reconnecting &&
+    !engineList.isError &&
+    serverUpdateAvailable(remote, props.engineRelease, app.data?.version)
   const engineItem: StatusItem[] = engines
     ? [
         {
           id: 'engine',
           label: currentEngineName(engineList.data),
-          icon: engineList.data?.current ? Server : Laptop,
-          description: props.engineVersion
-            ? 'Engine v' + props.engineVersion
-            : 'the engine of the app',
+          icon: serverUpdate ? CircleArrowUp : remote ? Server : Laptop,
+          description: serverUpdate
+            ? [updateTitle, 'Linux user service', ...serverCommands].join('\n')
+            : props.engineVersion
+              ? 'Engine v' + props.engineVersion
+              : 'the engine of the app',
           onClick: props.settings ? () => runCommand('engines') : undefined,
         },
       ]
@@ -2190,6 +2207,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         projects: props.projects,
         engineError: props.engineError,
         engineVersion: props.engineVersion,
+        serverUpdate,
         engines,
         repositories,
         files: props.files,

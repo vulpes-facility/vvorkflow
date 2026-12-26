@@ -931,6 +931,9 @@ A peer engine and a remote client never reach them.
 5. The Settings tab is a tab of the editor area, which `mod+,` and the Settings button of the activity bar open.\
    The tab groups settings by category and lets the user [search across categories](../conventions/design.md#settings).\
    The engine button in the status bar and **Engine settings** open the same tab at [Engine](peers.md#connection-manager).\
+   For an older remote engine, an up arrow replaces the engine icon without moving the label.\
+   The tooltip and accessible name give **Server update available** and the Linux user service commands.\
+   The [connection manager](peers.md#connection-manager) lets the user copy each command.\
    The tab clears the search and reveals the connection controls.\
    Leaving the connection controls cancels a pending pairing and discards temporary credentials.\
    Each setting has a name, a description, and controls for the layers that it supports.

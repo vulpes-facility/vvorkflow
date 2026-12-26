@@ -722,7 +722,7 @@ vvorkflow-server update apply
 
 The first command checks the signed release and compares its protocol range with each running engine.
 It does not change the installation.
-The engine never checks for updates in the background.\
+Automatic updates are off until you turn them on for a user archive.\
 The second command installs the release and switches the service after its readiness checks.
 Live terminals stay on the earlier engine until they end.
 Keep its files in place.
@@ -734,6 +734,37 @@ If an update stops, check the service status and journal.
 Repeat `update apply` with the same account, projects root and installation format to resume the signed release.
 After the switch, `vvorkflow-server` points to the new release.
 Use the matching desktop release.
+
+#### Automatic updates of the Linux user service
+
+For a service that you installed from the `tar.gz` archive, use the login account and projects root of that service.\
+To turn on automatic updates and check the timer, run these commands.
+
+```sh
+vvorkflow-server update auto on
+vvorkflow-server update auto status
+```
+
+The systemd user timer checks once a day, up to four hours after midnight.\
+If the user manager missed a check, the timer can run it after the manager starts again.\
+The timer uses the same signed update and service checks as `update apply`.\
+If another installation holds the lock, the timer skips this check.\
+After a failure, it tries again at the next daily check.\
+If a running engine uses an incompatible protocol, let its sessions finish before you try again.
+
+The status shows the last automatic check and its result.\
+For details, run `journalctl --user -u vvorkflow-engine-update.service`.\
+Run `vvorkflow-server update auto off` to disable the timer.\
+This does not stop the engine.\
+Debian packages require the manual steps above.
+
+The updater keeps the earlier release folders.\
+Before you remove an old user archive, check that its service has stopped and no session uses it.\
+Keep the selected release and all files of a pending switch.
+
+When the connected remote engine is older than the app, the status bar shows an up arrow in the place of the engine icon.\
+Select the engine and then **Server update available** in its row to copy the Linux commands.\
+The app does not run them on the server.
 
 ### Pair two computers
 

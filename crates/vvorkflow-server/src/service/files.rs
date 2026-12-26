@@ -112,6 +112,12 @@ impl Layout {
     }
 
     pub fn lock(&self) -> Result<File, String> {
+        self.try_lock()?.ok_or_else(|| {
+            "Cannot lock the service installation. Another operation is in progress.".into()
+        })
+    }
+
+    pub fn try_lock(&self) -> Result<Option<File>, String> {
         fs::create_dir_all(&self.data).map_err(error)?;
         let file = OpenOptions::new()
             .write(true)
@@ -121,9 +127,11 @@ impl Layout {
             .custom_flags(libc::O_NOFOLLOW)
             .open(self.data.join("update.lock"))
             .map_err(error)?;
-        file.try_lock()
-            .map_err(|e| format!("Cannot lock the service installation: {e}"))?;
-        Ok(file)
+        match file.try_lock() {
+            Ok(()) => Ok(Some(file)),
+            Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+            Err(e) => Err(format!("Cannot lock the service installation: {e}")),
+        }
     }
 
     fn override_path(&self, version: &str) -> PathBuf {
@@ -248,6 +256,50 @@ impl Layout {
             install(&path, OVERRIDE)?;
         }
         Ok(())
+    }
+
+    pub fn archive_only(&self) -> Result<(), String> {
+        if self.candidate()? || read(&self.override_path(ENGINE_VERSION))?.is_some() {
+            return Err(super::auto::DEBIAN.into());
+        }
+        if !self.selected_archive()? {
+            return Err("Run service install to select the user archive first.".into());
+        }
+        Ok(())
+    }
+
+    pub fn schedule_files(&self, create: bool) -> Result<bool, String> {
+        use super::systemd::{TIMER, UPDATER};
+        let units = [
+            (
+                UPDATER,
+                include_str!("../../vvorkflow-engine-update.service"),
+            ),
+            (TIMER, include_str!("../../vvorkflow-engine-update.timer")),
+        ];
+        let mut present = 0;
+        for (name, contents) in units {
+            let path = self.units.join(name);
+            match read(&path)? {
+                Some(text) if text == contents => present += 1,
+                Some(_) => return Err(format!("Preserved changed unit {}.", path.display())),
+                None => {}
+            }
+        }
+        if create {
+            for (name, contents) in units {
+                install(&self.units.join(name), contents)?;
+            }
+            return Ok(true);
+        }
+        if present == 1 {
+            return Err("Incomplete update units. Run update auto on to repair them.".into());
+        }
+        Ok(present == units.len())
+    }
+
+    pub fn unit_path(&self, name: &str) -> PathBuf {
+        self.units.join(name)
     }
 
     pub fn remove_override(&self) -> Result<(), String> {

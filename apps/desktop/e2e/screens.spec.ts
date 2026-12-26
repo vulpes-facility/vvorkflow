@@ -210,6 +210,9 @@ const screens = [
   'screens-workbench--files-in-workspace',
   'screens-workbench--engines',
   'screens-workbench--engines-light',
+  'screens-workbench--engines-update',
+  'screens-workbench--engines-update-light',
+  'screens-workbench--engines-update-reflow-320',
   'screens-workbench--engines-remove',
   'screens-workbench--engines-remove-light',
   'screens-workbench--engines-remove-reflow-320',
@@ -360,6 +363,7 @@ const viewports: Record<string, { width: number; height: number }> = {
     width: 320,
     height: 640,
   },
+  'screens-workbench--engines-update-reflow-320': { width: 320, height: 640 },
   'screens-workbench--engines-remove-reflow-320': { width: 320, height: 560 },
   'screens-workbench--engines-permissions-reflow-320': {
     width: 320,
@@ -1190,7 +1194,23 @@ for (const id of screens) {
       await page.getByRole('tree', { name: 'Results' }).waitFor()
     }
     if (id.startsWith('screens-workbench--engines')) {
-      await page.getByRole('button', { name: /^Local engine/ }).click()
+      const update = id.includes('engines-update')
+      await page
+        .getByRole('button', {
+          name: update
+            ? /^Build box.*Server update available/
+            : /^Local engine/,
+        })
+        .click()
+      if (update) {
+        await page
+          .getByRole('button', { name: 'Server update available', exact: true })
+          .click()
+        await page
+          .getByRole('dialog', { name: 'Server update available' })
+          .waitFor()
+        await page.mouse.move(0, 0)
+      }
       if (id.endsWith('-waiting')) {
         await page.getByText(/retrying automatically/i).waitFor()
       } else {

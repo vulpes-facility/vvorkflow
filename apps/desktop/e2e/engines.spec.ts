@@ -710,3 +710,47 @@ test('a list of hidden workspaces that cannot be read resets from the status bar
     before,
   )
 })
+
+test('the server update commands copy separately without moving the engine or the status bar', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: async (text: string) => {
+          document.documentElement.dataset.copied = text
+        },
+      },
+    })
+  })
+  await page.goto(story.replace('--engines', '--engines-update'))
+  const item = page.getByRole('button', {
+    name: /^Build box.*Server update available/,
+  })
+  await expect(item).toHaveAttribute('title', /vvorkflow-server update check/)
+  await item.click()
+  const trigger = page.getByRole('button', {
+    name: 'Server update available',
+    exact: true,
+  })
+  const row = page.getByRole('listitem').filter({ has: trigger })
+  await expect(row).toContainText('v0.9.0-dev.3+abc1234')
+  const before = [await item.boundingBox(), await row.boundingBox()]
+  await trigger.click()
+  const popup = page.getByRole('dialog', { name: 'Server update available' })
+  for (const subcommand of ['check', 'apply']) {
+    const command = 'vvorkflow-server update ' + subcommand
+    await popup.getByRole('button', { name: 'Copy ' + command }).click()
+    await expect(page.locator('html')).toHaveAttribute('data-copied', command)
+  }
+  expect([await item.boundingBox(), await row.boundingBox()]).toEqual(before)
+  await page.keyboard.press('Escape')
+  await expect(trigger).toBeFocused()
+  await page.evaluate(() =>
+    window.dispatchEvent(new CustomEvent('sample-engine', { detail: null })),
+  )
+  await expect(trigger).toHaveCount(0)
+  await expect(
+    page.getByRole('button', { name: /^Local engine/ }),
+  ).toBeVisible()
+})

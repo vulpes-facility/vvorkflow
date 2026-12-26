@@ -1,4 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useSyncExternalStore } from 'react'
+import { greeting } from './engine-stream'
 import type { WelcomeProject } from '../ui/welcome/welcome'
 import {
   createProject,
@@ -21,12 +23,15 @@ export function useEngineProjects(): {
   projects: WelcomeProject[]
   engineError?: string
   engineVersion?: string
+  engineRelease?: string
   engineProtocol?: number
   createProject?: (name: string) => Promise<Project>
 } {
   const queryClient = useQueryClient()
+  const generation = useSyncExternalStore(greeting.subscribe, greeting.current)
   const welcome = useQuery({
-    queryKey: ['engine', 'hello'],
+    queryKey: ['engine', 'hello', generation],
+    gcTime: 0,
     queryFn: hello,
     enabled: isTauri(),
     staleTime: Infinity,
@@ -44,6 +49,9 @@ export function useEngineProjects(): {
       git,
     })),
     engineError: error?.message,
+    engineRelease: welcome.isSuccess
+      ? (welcome.data.engineVersion ?? undefined)
+      : undefined,
     engineVersion:
       welcome.data?.buildLabel ?? welcome.data?.engineVersion ?? undefined,
     engineProtocol: welcome.data?.protocol,

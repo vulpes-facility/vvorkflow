@@ -75,6 +75,16 @@ impl Layout {
         }
     }
 
+    /// The timer follows only the link of the selected user archive.
+    pub fn selected_archive(&self) -> Result<bool, String> {
+        let Some(bin) = self.user_bin(false)? else {
+            return Ok(false);
+        };
+        Ok(matches!(self.command(&bin)?, Command::Managed(path)
+            if path == self.binary(ENGINE_VERSION, false)
+                || path == Path::new("../lib/vvorkflow").join(ENGINE_VERSION).join(SERVER)))
+    }
+
     pub fn check_command(&self) -> Result<(), String> {
         if let Some(bin) = self.user_bin(false)?
             && matches!(self.command(&bin)?, Command::Foreign)

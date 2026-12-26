@@ -81,6 +81,14 @@ jobs:
       - name: Exercise the release label without a release or signing key
         run: echo "VVORKFLOW_RELEASE_TAG=v$(jq -er .version apps/desktop/src-tauri/tauri.conf.json)" >> "$GITHUB_ENV"
       - uses: ./.github/actions/engine
+      - name: Check the user timer and the offline service updater
+        run: |
+          home=$(mktemp -d)
+          mkdir -p "$home/.local/bin"
+          ln -s "$PWD/target/$ENGINE_TARGET/release/vvorkflow-server" "$home/.local/bin/vvorkflow-server"
+          HOME="$home" XDG_RUNTIME_DIR="$home" systemd-analyze --user --man=no verify \
+            crates/vvorkflow-server/vvorkflow-engine-update.{timer,service}
+          cargo test --locked -p vvorkflow-server --bin vvorkflow-server service::
       - run: python3 -B -m unittest discover -s .github/scripts -p 'test_engine_packages.py'
 
   checks:
