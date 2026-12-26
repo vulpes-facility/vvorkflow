@@ -212,6 +212,27 @@ End terminals ends each terminal of the project, also after one that fails, and 
 The Welcome tab lists the terminals that the user kept.\
 A failed terminal close shows the error and leaves the tab available.
 
+### Workspace switches
+
+A switch shows another workspace in the window.\
+Each way to open a workspace or a folder in a window is a switch: **Switch workspace**, **File > Open Recent**, the Welcome tab, the Workspaces view, **Open folder**, a drop of a folder, the command line and the reopen of the last workspace at start.\
+A switch to a workspace or a folder of another engine moves the window to that engine, and it is also a switch.
+
+1. The switcher of the window (`WorkspaceSwitch`) MUST keep one state of the switch that runs: the name of its workspace and the time of its start.\
+   The name is the name of the workspace file without the extension, or the name of the folder.\
+   A newer request of the window replaces the state, also a request that is not a switch, such as a write of the settings.\
+   The state ends when the window shows the workspace, when the switch fails and when another window that owns the workspace gets the focus.
+2. While a switch runs, the status bar MUST show "Opening" and the name of the workspace, with an indeterminate progress mark (`SwitchProgress`).\
+   It shows only after the switch runs for 300 ms, so that a fast switch shows nothing.\
+   A switch that replaces a shown switch shows at once, so that the progress does not blink.\
+   The progress shows in the place of the status notice, with no layout shift, and has no entry in the notifications ([Status bar notices](workbench.md#status-bar-notices), rule 4).\
+   The mark stays still when the user asks for less motion (WCAG 2.2 SC 2.3.3).
+3. While the progress shows, the editor area has `aria-busy`, and the status region of the status bar reads the text once (WCAG 2.2 SC 4.1.3).\
+   A failure shows as before: the Explorer shows the path that did not open with the message of the engine.
+4. Each switch marks the end of each of its phases for the performance tools of the page (User Timing, `markSwitch`): `start`, `read` (the engine read the workspace), `claim` (the app core gave the workspace to the window), `open` (the engine opened the projects, and the window read the saved tabs and the sessions), `flush` (the last [backup](#workspace-backups) write ended), `show` (the window shows the workspace) and `render` (the first paint after it).\
+   The window keeps only the last mark of each phase.\
+   An app test writes the time of each phase in the log of each run on Windows and Linux.
+
 ### Terminals of a workspace
 
 1. A session belongs to the workspace in which the user starts it, and a session that an agent launches belongs to the workspace of that agent.\
