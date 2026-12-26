@@ -54,6 +54,16 @@ fn json_file(path: &Path) -> Option<Value> {
     serde_json::from_str(&text(path)?).ok()
 }
 
+/// The names of the fields of an answer, for a failure. A failure of this
+/// test shows no values of files, answers or terminals, which can hold a
+/// prompt or the environment: only fixed labels, names and counts.
+fn fields(value: &Value) -> String {
+    value
+        .as_object()
+        .map(|object| object.keys().cloned().collect::<Vec<_>>().join(", "))
+        .unwrap_or_else(|| "no object".into())
+}
+
 /// A program of the test that runs `lines` in the shell of the system.
 fn script(root: &Path, name: &str, lines: &[String]) -> PathBuf {
     #[cfg(windows)]
@@ -215,14 +225,22 @@ async fn a_launched_agent_registers_wakes_by_pager_and_frees_its_place() {
         .request(Request::SetLaunchPolicy(conflict))
         .await
         .unwrap();
-    assert_eq!(refused["policy"]["enabled"], false, "{refused}");
-    assert_eq!(refused["problems"][0]["profile"], "codex", "{refused}");
-    assert_eq!(refused["problems"][0]["field"], "models", "{refused}");
+    assert!(
+        refused["policy"]["enabled"] == false
+            && refused["problems"][0]["profile"] == "codex"
+            && refused["problems"][0]["field"] == "models",
+        "the conflicting policy was not refused for the models of codex (fields: {})",
+        fields(&refused)
+    );
     let saved = client
         .request(Request::SetLaunchPolicy(policy))
         .await
         .unwrap();
-    assert_eq!(saved["problems"], json!([]), "{saved}");
+    assert!(
+        saved["problems"] == json!([]),
+        "the policy has {} problems",
+        saved["problems"].as_array().map_or(0, Vec::len)
+    );
 
     // The terminal of the parent, in its open workspace.
     let project_path = project.to_str().unwrap().to_owned();
@@ -289,13 +307,23 @@ async fn a_launched_agent_registers_wakes_by_pager_and_frees_its_place() {
         json_file(&root.join("launch-1.json"))
     })
     .await;
-    assert_eq!(launch["launched"], true, "{launch}");
-    assert_eq!(launch["model"], "sonnet[1m]");
+    assert!(
+        launch["launched"] == true,
+        "the first launch did not start (fields: {})",
+        fields(&launch)
+    );
+    assert!(
+        launch["model"] == "sonnet[1m]",
+        "the first launch has another model"
+    );
     let child_session = launch["session"].as_str().unwrap().to_owned();
     // The session names the program of the agent that launched it, for the
     // notice of the workbench.
     let origin = engine.sessions().get(&child_session).unwrap();
-    assert_eq!(origin.info().title, "claude");
+    assert!(
+        origin.info().title == "claude",
+        "the child session has another title"
+    );
     assert_eq!(
         origin.launched().and_then(|l| l.prompt_bytes),
         Some(prompt.len())
@@ -350,8 +378,16 @@ async fn a_launched_agent_registers_wakes_by_pager_and_frees_its_place() {
         .iter()
         .find(|row| row["launch"]["session"] == child_session)
         .unwrap();
-    assert_eq!(record["launch"]["profile"], "claude");
-    assert_eq!(record["launch"]["prompt"], prompt);
+    assert!(
+        record["launch"]["profile"] == "claude",
+        "the history record has another profile"
+    );
+    assert!(
+        record["launch"]["prompt"] == prompt,
+        "the history record has another prompt ({} bytes, not {})",
+        record["launch"]["prompt"].as_str().map_or(0, str::len),
+        prompt.len()
+    );
     let env = text(&root.join("child-env.txt")).unwrap();
     // The environment can hold secrets of the computer, so a failure tells
     // only its size.
@@ -365,7 +401,8 @@ async fn a_launched_agent_registers_wakes_by_pager_and_frees_its_place() {
     let args = text(&root.join("child-args.txt")).unwrap();
     assert!(
         args.contains("sonnet[1m]") && args.contains("high") && args.contains(prompt),
-        "{args}"
+        "child-args.txt ({} bytes) lacks the model, the effort or the prompt",
+        args.len()
     );
 
     // The one place is taken.
@@ -385,14 +422,21 @@ async fn a_launched_agent_registers_wakes_by_pager_and_frees_its_place() {
         .iter()
         .find(|entry| entry["id"] == child_session)
         .unwrap();
-    assert_eq!(launched["profile"], "claude");
-    assert_eq!(launched["promptBytes"], prompt.len());
+    assert!(
+        launched["profile"] == "claude",
+        "the launched terminal has another profile"
+    );
+    assert_eq!(launched["promptBytes"].as_u64(), Some(prompt.len() as u64));
     write(cli(&root, "ide launch shell", None, "launch-2.json"));
     let refused = until(&root, "the refused launch", || {
         text(&root.join("launch-2.json.err"))
     })
     .await;
-    assert!(refused.contains("At most 1"), "{refused}");
+    assert!(
+        refused.contains("At most 1"),
+        "the refusal ({} bytes) does not name the limit",
+        refused.len()
+    );
 
     // A Pager message wakes the child, which exits and frees its place.
     write(cli(
@@ -415,7 +459,11 @@ async fn a_launched_agent_registers_wakes_by_pager_and_frees_its_place() {
         json_file(&root.join("launch-3.json"))
     })
     .await;
-    assert_eq!(again["launched"], true, "{again}");
+    assert!(
+        again["launched"] == true,
+        "the launch after the end did not start (fields: {})",
+        fields(&again)
+    );
     assert!(!parent_id.is_empty());
 
     let open = again["session"].as_str().unwrap();
@@ -473,7 +521,11 @@ async fn check_arguments(
         }))
         .await
         .unwrap();
-    assert_eq!(saved["problems"], json!([]), "{saved}");
+    assert!(
+        saved["problems"] == json!([]),
+        "the policy has {} problems",
+        saved["problems"].as_array().map_or(0, Vec::len)
+    );
     let profiles = engine.list_profiles(vvorkflow_protocol::ListProfiles {});
     let shells: Vec<_> = profiles
         .iter()
@@ -488,10 +540,14 @@ async fn check_arguments(
             }
         })
         .collect();
-    assert!(!shells.is_empty(), "{profiles:?}");
+    assert!(
+        !shells.is_empty(),
+        "no shell to check among {} profiles",
+        profiles.len()
+    );
     #[cfg(windows)]
     if std::env::var_os("CI").is_some() {
-        assert_eq!(shells.len(), 3, "{profiles:?}");
+        assert_eq!(shells.len(), 3, "{} profiles", profiles.len());
     }
 
     // The command line sees none of these characters. Include a literal
@@ -537,10 +593,13 @@ async fn check_arguments(
         } else {
             "--"
         };
-        assert_eq!(
-            String::from_utf8(bytes).unwrap(),
-            ["--verbose", flag, prompt].join("\0"),
-            "{launch}"
+        let expected = ["--verbose", flag, prompt].join("\0");
+        assert!(
+            bytes == expected.as_bytes(),
+            "{launch}: the agent got {} bytes in {} arguments, not {} bytes in 3",
+            bytes.len(),
+            bytes.split(|byte| *byte == 0).count(),
+            expected.len()
         );
         // A Ctrl+C reaches the agent, which handles it. The helper and the
         // shell keep the terminal until the agent exits, with its status.
@@ -624,7 +683,8 @@ async fn check_arguments(
         let refused = until(root, launch, || text(&root.join("long.json.err"))).await;
         assert!(
             refused.contains("codex.cmd is a Windows batch file") && !refused.contains("%%"),
-            "{refused}"
+            "the refusal ({} bytes) does not name the batch file or shows the prompt",
+            refused.len()
         );
         assert_eq!(engine.sessions().count_launched(), 0);
     }
