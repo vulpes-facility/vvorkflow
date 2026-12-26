@@ -749,11 +749,18 @@ impl<'a> Link<'a> {
         let mut roster = self.mail.peers.roster.subscribe();
         let mut parts = HashMap::new();
         channel.send_roster(self.mail.roster()).await?;
+        // A route can inherit a complete roster while this link is silent.
+        // Only a complete roster on this link cancels its first deadline.
+        let mut first_roster = Some(Instant::now() + DEADLINE);
         let mut pending = HashMap::<Uuid, Outgoing>::new();
         let changed = recovery::host_change();
         tokio::pin!(changed);
         loop {
-            let expiry = pending.values().map(|out| out.expires).min();
+            let expiry = pending
+                .values()
+                .map(|out| out.expires)
+                .chain(first_roster)
+                .min();
             tokio::select! {
                 _ = freeze.changed()=>return Err(()),
                 _ = &mut changed => return Err(()),
@@ -797,6 +804,7 @@ impl<'a> Link<'a> {
                             }
                         }
                         self.mail.peers.routes().publish(self.id, runs)?;
+                        first_roster = None;
                         self.mail.merge_descriptions(&edits);
                         self.mail.activity.changed();
                         if let Some(notify) = ready.take() {

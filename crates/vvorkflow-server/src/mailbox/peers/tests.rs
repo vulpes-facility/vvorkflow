@@ -1005,6 +1005,69 @@ async fn both_engines_can_send_when_only_one_has_the_replacement_roster() {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_replacement_must_complete_its_own_roster_before_the_deadline() {
+    let mail = Mail::default();
+    let (_, access, _) = mail.join("local".into(), Agent::Claude);
+    let remote = Mail::default();
+    let (run, _, _) = remote.join("remote".into(), Agent::Codex);
+    let engine = remote.peers.instance;
+    let saved = "127.0.0.1:7879".parse().unwrap();
+    let (old, channel, mut peer) = accept_engine(&mail, engine, saved).await;
+    let (ready, mut complete) = watch::channel(false);
+    let original = old.exchange(channel, Some(&ready));
+    tokio::pin!(original);
+    let ((next, channel, mut other), receipt) = tokio::select! {
+        biased;
+        _ = &mut original => panic!("an idle link with a roster must stay open"),
+        result = async {
+            peer.send_roster(remote.roster()).await.unwrap();
+            complete.changed().await.unwrap();
+            tokio::time::advance(DEADLINE * 2).await;
+            let send = Command::Send {
+                target: Target::Agent(run.to_string()),
+                key: "unanswered".into(),
+                body: "hello".into(),
+            };
+            let Answer::Forward(receipt) = mail.call(access, send).unwrap() else {
+                panic!("missing delivery")
+            };
+            while !matches!(peer.read().await.unwrap(), Packet::Deliver { .. }) {}
+            // The replacement opens halfway through the wait for a receipt.
+            tokio::time::advance(DEADLINE / 2).await;
+            (accept_engine(&mail, engine, saved).await, receipt)
+        } => result,
+    };
+    let replacement = next.exchange(channel, None);
+    tokio::pin!(replacement);
+    tokio::select! {
+        biased;
+        _ = &mut replacement => panic!("replacement closed early"),
+        () = async {
+            assert!(matches!(other.read().await.unwrap(), Packet::Roster(_)));
+            assert!(timeout(DEADLINE, original).await.unwrap().is_err());
+            assert!(receipt.await.is_err());
+            assert!(mail.peers.describe(run).is_some());
+            assert_eq!(mail.connection_status(false).await.connected.len(), 1);
+            // A partial roster cannot extend the deadline.
+            other.send(&Packet::RosterPart(remote.roster())).await.unwrap();
+        } => {}
+    }
+    assert!(
+        timeout(DEADLINE * 3 / 4, &mut replacement)
+            .await
+            .unwrap()
+            .is_err()
+    );
+    assert!(mail.peers.visible_runs().is_empty());
+    assert!(mail.connection_status(false).await.connected.is_empty());
+    assert!(
+        mail.peers
+            .visit_presence(|_, _, _| unreachable!())
+            .contains(&run)
+    );
+}
+
 #[tokio::test]
 async fn a_pending_link_cannot_restore_a_revoked_or_restarted_peer() {
     for revoke in [true, false] {

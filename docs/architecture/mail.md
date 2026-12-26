@@ -443,6 +443,8 @@ The history survives a restart, a handover, an update and a reboot within a day.
    When the same two engine instances open a second link, each receiver MUST keep the first link in use until it closes or the second link has a complete roster.\
    If the first link closes earlier, the receiver MUST move its last complete roster to the second link at the same saved address.\
    It MUST replace that roster as soon as it receives the complete roster on the second link.\
+   On each new link, the receiver MUST get the first complete roster within 10 seconds after it sends its own roster.\
+   Otherwise it MUST close the link, even if it inherited a roster.\
    If either owner revokes access, the receiver MUST remove both links at once.\
    This also applies when a different engine instance authenticates for that address after a restart, an update or a handover.\
    The previous engine can leave a half-open connection without a close.\
