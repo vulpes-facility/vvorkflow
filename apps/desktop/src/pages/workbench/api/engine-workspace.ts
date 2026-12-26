@@ -9,7 +9,7 @@ import {
   type Switching,
 } from '../model/switch-progress'
 import type { WorkspaceJournal } from '../model/workspace-journal'
-import { markSwitch, WorkspaceSwitch } from '../model/workspace-switch'
+import { WorkspaceSwitch } from '../model/workspace-switch'
 import { parseTabs, type WorkspaceTabs } from '../model/workspace-tabs'
 import { errorText } from '@/shared/lib'
 import {
@@ -217,6 +217,7 @@ export function useEngineWorkspace(
         changed: workspaceWatch.changed,
         leave: () => setCurrent(undefined),
         progress: setSwitching,
+        afterPaint: (run) => requestAnimationFrame(() => setTimeout(run)),
         show: ({ workspace, state, keeps, from, detached }) => {
           const kept = keeps ? journal.snapshot() : undefined
           const keptDetached = detached ?? [...journal.detached]
@@ -239,8 +240,6 @@ export function useEngineWorkspace(
           void queryClient.invalidateQueries({
             queryKey: ['engine', 'workspaces'],
           })
-          // After the next paint of the window.
-          requestAnimationFrame(() => setTimeout(() => markSwitch('render')))
         },
       }),
   )

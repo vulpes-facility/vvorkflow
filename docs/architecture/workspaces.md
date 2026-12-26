@@ -230,7 +230,7 @@ A switch to a workspace or a folder of another engine moves the window to that e
 3. While the progress shows, the editor area has `aria-busy`, and the status region of the status bar reads the text once (WCAG 2.2 SC 4.1.3).\
    A failure shows as before: the Explorer shows the path that did not open with the message of the engine.
 4. Each switch marks the end of each of its phases for the performance tools of the page (User Timing, `markSwitch`): `start`, `read` (the engine read the workspace), `claim` (the app core gave the workspace to the window), `open` (the engine opened the projects, and the window read the saved tabs and the sessions), `flush` (the last [backup](#workspace-backups) write ended), `show` (the window shows the workspace) and `render` (the first paint after it).\
-   The window keeps only the last mark of each phase.\
+   A switch clears the marks of the last switch at its start, and a newer request, also one that is not a switch, ends the marks of the older one, so a late paint of a replaced switch marks nothing.\
    An app test writes the time of each phase in the log of each run on Windows and Linux.
 
 ### Terminals of a workspace

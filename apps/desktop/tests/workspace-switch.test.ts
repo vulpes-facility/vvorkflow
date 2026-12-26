@@ -94,11 +94,16 @@ function windowOf(
     // The window shows no workspace.
     leave: () => void shown.push(''),
     progress: () => {},
+    afterPaint: (run) => run(),
     ...steps,
   })
-  /** Shows `target` with a new request, and lets each answer go. */
-  async function open(target: Workspace, continues = false) {
-    const showing = switcher.show(target, continues, switcher.next())
+  /** Shows `target` with a request, a new one by default, and lets each answer go. */
+  async function open(
+    target: Workspace,
+    continues = false,
+    request = switcher.next(),
+  ) {
+    const showing = switcher.show(target, continues, request)
     await core.answerAll()
     return showing
   }
@@ -328,6 +333,7 @@ describe('the progress of a switch of the workspace of a window', () => {
       changed: () => {},
       leave: () => {},
       progress: (switching?: Switching) => void progress.push(switching?.name),
+      afterPaint: (run) => run(),
     })
     /** Starts a switch to `key`, whose projects wait for `open`. */
     function start(key: string) {
@@ -405,5 +411,48 @@ describe('the progress of a switch of the workspace of a window', () => {
     expect(await toC.showing).toBe(true)
     expect(window.shown).toEqual(['c'])
     expect(window.progress).toEqual(['b', 'c', undefined])
+  })
+})
+
+describe('the phase marks of a switch of the workspace', () => {
+  const marks = () =>
+    performance
+      .getEntriesByType('mark')
+      .filter(({ name }) => name.startsWith('workspace switch: '))
+      .map(({ name }) => name.slice('workspace switch: '.length))
+
+  it('marks each phase of a switch in its order, the first paint last', async () => {
+    performance.clearMarks()
+    const main = windowOf(appCore(), 'main')
+    const request = main.switcher.next('a')
+    await main.open(workspace('a'), false, request)
+    expect(marks()).toEqual([
+      'start',
+      'read',
+      'claim',
+      'open',
+      'flush',
+      'show',
+      'render',
+    ])
+  })
+
+  it('leaves the marks of a newer switch to it, also at a late paint of the older one', async () => {
+    performance.clearMarks()
+    const paints: (() => void)[] = []
+    const main = windowOf(appCore(), 'main', {
+      afterPaint: (run) => void paints.push(run),
+    })
+    await main.open(workspace('a'), false, main.switcher.next('a'))
+    main.switcher.next('b')
+    paints.shift()?.()
+    expect(marks()).toEqual(['start'])
+  })
+
+  it('marks nothing for a request that is not a switch, such as a write of the settings', async () => {
+    performance.clearMarks()
+    const main = windowOf(appCore(), 'main')
+    await main.open(workspace('a'), true, main.switcher.next())
+    expect(marks()).toEqual([])
   })
 })

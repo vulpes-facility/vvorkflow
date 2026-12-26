@@ -60,20 +60,24 @@ export interface SwitchSteps {
    * ends (`SwitchProgress`).
    */
   progress: (switching: Switching | undefined) => void
+  /** Runs `run` after the next paint of the window. */
+  afterPaint: (run: () => void) => void
 }
 
-/**
- * Marks the end of a phase of a switch for the performance tools of the
- * page (User Timing), and keeps only the last mark of each phase
- * (`docs/architecture/workspaces.md`, "Workspace switches", rule 4).
- */
-export function markSwitch(
-  phase: 'start' | 'read' | 'claim' | 'open' | 'flush' | 'show' | 'render',
-) {
-  const name = `workspace switch: ${phase}`
-  performance.clearMarks(name)
-  performance.mark(name)
-}
+/** The phases of a switch, in their order. */
+const phases = [
+  'start',
+  'read',
+  'claim',
+  'open',
+  'flush',
+  'show',
+  'render',
+] as const
+
+/** The name of the User Timing mark of a phase. */
+const markName = (phase: (typeof phases)[number]) =>
+  `workspace switch: ${phase}`
 
 /**
  * The switches of the workspace of a window (`docs/architecture/workspaces.md`,
@@ -100,6 +104,11 @@ export class WorkspaceSwitch {
   private readonly progress: SwitchProgress
   /** The request of the switch that runs, and the end of its progress. */
   private switching?: { request: number; end: () => void }
+  /**
+   * The request of the last switch to another workspace, whose phases the
+   * window marks until a newer request comes.
+   */
+  private timed?: number
   private generation = 0
   /** The key of the workspace that the window shows. */
   private selected?: string
@@ -126,12 +135,25 @@ export class WorkspaceSwitch {
     const request = ++this.generation
     if (name === undefined) {
       this.switching = undefined
+      this.timed = undefined
       this.progress.stop()
     } else {
       this.switching = { request, end: this.progress.start(name) }
-      markSwitch('start')
+      this.timed = request
+      for (const phase of phases) performance.clearMarks(markName(phase))
+      this.mark(request, 'start')
     }
     return request
+  }
+
+  /**
+   * Marks the end of a phase of the switch of `request` for the performance
+   * tools of the page (User Timing), only while it is the last switch to
+   * another workspace and no request came after it
+   * (`docs/architecture/workspaces.md`, "Workspace switches", rule 4).
+   */
+  private mark(request: number, phase: (typeof phases)[number]) {
+    if (this.timed === request) performance.mark(markName(phase))
   }
 
   /** Ends the progress of the switch of `request`, such as at a failure. */
@@ -169,7 +191,7 @@ export class WorkspaceSwitch {
     detached?: string[],
   ): Promise<boolean> {
     if (!this.isCurrent(request)) return false
-    markSwitch('read')
+    this.mark(request, 'read')
     const { key } = workspace
     const same = key === this.selected
     const shown = this.selected ? [this.selected, ...this.continued] : []
@@ -177,7 +199,7 @@ export class WorkspaceSwitch {
     try {
       const first = await this.claim(request, key, shown)
       if (!first) return false
-      markSwitch('claim')
+      this.mark(request, 'claim')
       const opened = await this.open(workspace, continues, request, same)
       if (!opened) return false
       // A workspace continues the last one when it takes its tabs, and the
@@ -199,7 +221,7 @@ export class WorkspaceSwitch {
       this.continued = from
       if (this.claimedBy === request) this.claimedBy = undefined
       committed = true
-      markSwitch('show')
+      this.mark(request, 'show')
       this.steps.show({
         workspace,
         state: opened.state,
@@ -207,6 +229,8 @@ export class WorkspaceSwitch {
         from,
         detached,
       })
+      if (this.timed === request)
+        this.steps.afterPaint(() => this.mark(request, 'render'))
       this.end(request)
       this.follow(workspace)
       // Then it lets go of the workspaces that it no longer shows.
@@ -258,9 +282,9 @@ export class WorkspaceSwitch {
       continues || same ? undefined : steps.sessions(),
     ])
     if (!this.isCurrent(request)) return undefined
-    markSwitch('open')
+    this.mark(request, 'open')
     if (!(await steps.flush()) || !this.isCurrent(request)) return undefined
-    markSwitch('flush')
+    this.mark(request, 'flush')
     return { state, sessions: sessions ?? [] }
   }
 
