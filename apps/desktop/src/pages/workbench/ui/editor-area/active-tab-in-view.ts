@@ -38,6 +38,19 @@ function branchOf(group: DockviewGroupPanel) {
   return branch
 }
 
+/** The position of a row before dockview changes the splits. */
+function positionOf(group: DockviewGroupPanel, row: Element) {
+  const active = group.activePanel
+  return {
+    branch: branchOf(group),
+    active,
+    index: active ? group.panels.indexOf(active) : -1,
+    count: group.size,
+    width: row.clientWidth,
+    scroll: row.scrollLeft,
+  }
+}
+
 /**
  * Keeps the active tab of each group of `api` in view when its row changes
  * width or the group changes branch (docs/conventions/design.md,
@@ -46,10 +59,7 @@ function branchOf(group: DockviewGroupPanel) {
  * @returns The end of the watch.
  */
 export function keepActiveTabsInView(api: DockviewApi): () => void {
-  const rows = new Map<
-    DockviewGroupPanel,
-    { row: Element; branch: Element[] }
-  >()
+  const rows = new Map<DockviewGroupPanel, Element>()
   // The last width of each row, also zero for a hidden group.
   const widths = new WeakMap<Element, number>()
   const resized = new ResizeObserver((entries) => {
@@ -62,34 +72,50 @@ export function keepActiveTabsInView(api: DockviewApi): () => void {
   const watch = (group: DockviewGroupPanel) => {
     const row = group.element.querySelector('.dv-tabs-container')
     if (!row || rows.has(group)) return
-    rows.set(group, { row, branch: branchOf(group) })
+    rows.set(group, row)
     resized.observe(row)
   }
   const unwatch = (group: DockviewGroupPanel) => {
-    const watched = rows.get(group)
-    if (watched) resized.unobserve(watched.row)
+    const row = rows.get(group)
+    if (row) resized.unobserve(row)
     rows.delete(group)
   }
   for (const group of api.groups) watch(group)
   const added = api.onDidAddGroup(watch)
   const removed = api.onDidRemoveGroup(unwatch)
-  // When dockview moves a group to a new branch, the browser resets the
-  // scroll even at the same width. Other groups keep the user's scroll.
-  const moved = api.onDidLayoutChange(({ reasons }) => {
-    if (!reasons.has('structure')) return
-    for (const [group, watched] of rows) {
+  // During a split, dockview removes a group before it puts it back.
+  // Its sibling can briefly fill the space and lose part of its scroll.
+  const before = new Map<Element, ReturnType<typeof positionOf>>()
+  const moving = api.onWillMutateLayout(({ kind }) => {
+    if (kind !== 'add' && kind !== 'remove' && kind !== 'move') return
+    for (const [group, row] of rows) before.set(row, positionOf(group, row))
+  })
+  const moved = api.onDidMutateLayout(() => {
+    for (const [group, row] of rows) {
+      const saved = before.get(row)
+      if (!saved) continue
       const branch = branchOf(group)
-      const previous = watched.branch
       if (
-        branch.length === previous.length &&
-        branch.every((view, index) => view === previous[index])
-      )
-        continue
-      watched.branch = branch
-      revealActiveTab(watched.row)
+        branch.length !== saved.branch.length ||
+        branch.some((view, index) => view !== saved.branch[index])
+      ) {
+        revealActiveTab(row)
+      } else if (
+        // The same tab can move to another place in its own row.
+        saved.active &&
+        group.activePanel === saved.active &&
+        group.panels[saved.index] === saved.active &&
+        group.size === saved.count &&
+        row.clientWidth === saved.width &&
+        row.scrollLeft < saved.scroll
+      ) {
+        row.scrollLeft = saved.scroll
+      }
     }
+    before.clear()
   })
   return () => {
+    moving.dispose()
     moved.dispose()
     added.dispose()
     removed.dispose()

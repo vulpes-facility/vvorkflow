@@ -176,6 +176,42 @@ test('a drop below an editor reveals its selected tab and keeps the scroll of th
   expect(await offset()).toBe(scrolled)
 })
 
+test('moving the selected tab to the start of its row lets the row scroll back', async ({
+  page,
+}) => {
+  const groups = await manyTabs(page)
+  const tabs = groups.first().getByRole('tab')
+  await tabs.last().click()
+  const count = await tabs.count()
+  for (let step = 1; step < count; step++)
+    await page.keyboard.press('Control+Shift+PageUp')
+  await expect(tabs.first()).toHaveAccessibleName('workbench.md')
+  await expect(tabs.first()).toHaveAttribute('aria-selected', 'true')
+  await expect.poll(() => hidden(page)).toEqual([0, 0])
+})
+
+test('splitting the left group keeps the scroll of the previously active right group', async ({
+  page,
+}) => {
+  const groups = await manyTabs(page)
+  const right = groups.last()
+  // Dockview can measure the header while this group fills both columns.
+  await right.locator('.dv-active-tab').click()
+  const row = right.locator('.dv-tabs-container')
+  const offset = () => row.evaluate((el) => el.scrollLeft)
+  await row.evaluate((el) => (el.scrollLeft = 60))
+  expect(await offset()).toBe(60)
+  const file = page.getByRole('treeitem', { name: /^README\.md/ }).first()
+  await holdAtBottom(page, file, groups.first())
+  await expect(page.getByText('Split down', { exact: true })).toBeVisible()
+  await page.mouse.up()
+  await expect(groups).toHaveCount(3)
+  await expect
+    .poll(async () => (await hidden(page)).slice(0, 2))
+    .toEqual([0, 0])
+  expect(await offset()).toBe(60)
+})
+
 test('a scroll of the user stays after a while, and after a change of the height of the window', async ({
   page,
 }) => {
