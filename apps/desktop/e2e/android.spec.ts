@@ -30,6 +30,10 @@ declare global {
       statusHeld: string[]
       reply: (worktree: string) => void
       back: () => void
+      backListeners: () => number
+      requests: string[]
+      checks: number
+      failCheck: boolean
       publish: (answer: string | null) => void
       opened: (string | null)[]
       refusal?: string
@@ -40,6 +44,266 @@ declare global {
 // The PCs of the Android app (docs/architecture/android.md, "Drafts").
 const story =
   '/iframe.html?id=screens-android--computers&viewMode=story&globals=a11y.manual:!true'
+
+test.describe('Android Settings', () => {
+  test.use({ viewport: { width: 320, height: 640 } })
+  const button = (page: Page, name: string) =>
+    page.getByRole('button', { name, exact: true })
+  const settings = (page: Page) => page.getByRole('main', { name: 'Settings' })
+  const size = (page: Page, label: string) =>
+    page.getByRole('group', { name: label, exact: true })
+  const back = (page: Page) => page.evaluate(() => window.phoneLink!.back())
+  const requests = (page: Page) =>
+    page.evaluate(() => window.phoneLink!.requests)
+  const listeners = (page: Page) =>
+    page.evaluate(() => window.phoneLink!.backListeners())
+  const update = (page: Page) =>
+    page.getByRole('switch', { name: 'Automatic update checks' })
+  const wrap = (page: Page) =>
+    page.getByRole('switch', { name: 'Editor word wrap' })
+
+  test('one Back handler covers the root and its layers and returns focus to Settings', async ({
+    page,
+  }) => {
+    await page.goto(story)
+    await expect(page.getByText('Your PCs')).toBeVisible()
+    const entry = button(page, 'Settings')
+    const before = await requests(page)
+    expect(await listeners(page)).toBe(0)
+    await entry.click()
+    await expect(settings(page)).toBeVisible()
+    await expect(page.getByText('Your PCs')).toBeHidden()
+    await expect.poll(() => listeners(page)).toBe(1)
+    await back(page)
+    await expect(entry).toBeFocused()
+    await expect.poll(() => listeners(page)).toBe(0)
+    await entry.click()
+    await page.keyboard.press('Escape')
+    await expect(entry).toBeFocused()
+    await expect(button(page, 'Third-party licenses')).toBeVisible()
+    expect(await requests(page)).toEqual(before)
+    await button(page, 'Forget Studio Mac').click()
+    const question = page.getByText(/3 unsaved drafts/)
+    await expect(question).toBeVisible()
+    await entry.click()
+    await expect(settings(page)).toBeVisible()
+    expect(await listeners(page)).toBe(1)
+    await back(page)
+    await expect(entry).toBeFocused()
+    await expect(question).toBeVisible()
+    await back(page)
+    await expect(question).toBeHidden()
+  })
+
+  test('the controls fit 320 px, honor the size limits and keep their places across changes', async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem('vvorkflow.terminal.zoom', '34')
+      localStorage.setItem('vvorkflow.text.zoom', '-7')
+    })
+    await page.goto(story)
+    await button(page, 'Settings').click()
+    const view = settings(page)
+    const places = () =>
+      view.locator('button, input[type="radio"]').evaluateAll((controls) =>
+        controls.map((control) => {
+          const rect = control.getBoundingClientRect()
+          return [
+            rect.x,
+            (control as HTMLElement).offsetTop,
+            rect.width,
+            rect.height,
+          ]
+        }),
+      )
+    const before = await places()
+    expect(before.length).toBeGreaterThanOrEqual(15)
+    for (const [x, , width, height] of before) {
+      expect(width).toBeGreaterThanOrEqual(48)
+      expect(height).toBeGreaterThanOrEqual(48)
+      expect(x).toBeGreaterThanOrEqual(0)
+      expect(x + width).toBeLessThanOrEqual(320)
+    }
+    const terminal = size(page, 'Terminal text size')
+    const file = size(page, 'File text size')
+    await terminal.getByRole('button', { name: 'Increase' }).click()
+    await expect(
+      terminal.getByRole('button', { name: 'Increase' }),
+    ).toBeDisabled()
+    await file.getByRole('button', { name: 'Decrease' }).click()
+    await expect(file.getByRole('button', { name: 'Decrease' })).toBeDisabled()
+    await expect(terminal).toContainText('48px')
+    await expect(file).toContainText('8px')
+    await terminal.getByRole('button', { name: /Reset size/ }).click()
+    await file.getByRole('button', { name: /Reset size/ }).click()
+    await expect(terminal).toContainText('13px')
+    await expect(file).toContainText('16px')
+    await page.getByRole('radio', { name: 'System' }).focus()
+    await page.keyboard.press('ArrowRight')
+    await expect(page.getByRole('radio', { name: 'Light' })).toBeChecked()
+    await wrap(page).click()
+    await button(page, 'Check now').click()
+    await expect(page.getByText('Checking for updates…')).toBeVisible()
+    await page.evaluate(() => window.phoneLink!.publish('v0.21.0'))
+    await expect(page.getByText('vvorkflow 0.21.0 is available.')).toBeVisible()
+    expect(await places()).toEqual(before)
+    expect(await view.evaluate((view) => view.scrollWidth)).toBe(320)
+    expect(
+      await page.evaluate(() => document.documentElement.scrollHeight),
+    ).toBe(640)
+  })
+
+  test('manual checks retry and open the release even after dismissal and with automatic checks off', async ({
+    page,
+  }) => {
+    await page.goto(story)
+    await expect(page.getByText('Your PCs')).toBeVisible()
+    await page.evaluate(() => window.phoneLink!.publish('v0.21.0'))
+    await button(page, 'Dismiss notice').click()
+    await button(page, 'Settings').click()
+    await update(page).click()
+    await expect(update(page)).not.toBeChecked()
+    await page.evaluate(() => {
+      window.phoneLink!.failCheck = true
+    })
+    await button(page, 'Check now').click()
+    await expect(page.getByText('Could not check for updates.')).toBeVisible()
+    await page.evaluate(() => {
+      window.phoneLink!.failCheck = false
+    })
+    await button(page, 'Check now').click()
+    await expect(page.getByText('vvorkflow 0.21.0 is available.')).toBeVisible()
+    await button(page, 'Open release').click()
+    expect(await page.evaluate(() => window.phoneLink!.opened)).toEqual([
+      'v0.21.0',
+    ])
+    expect(await page.evaluate(() => window.phoneLink!.checks)).toBe(3)
+    await button(page, 'Back').click()
+    await expect(page.getByText('Update available')).toBeHidden()
+    await page.reload()
+    const pc = page.getByRole('button', { name: /^Studio Mac / })
+    await expect(pc).toBeVisible()
+    expect(await page.evaluate(() => window.phoneLink!.checks)).toBe(0)
+    for (const [version, title] of [
+      [21, 'Update this app'],
+      [19, 'Update the PC'],
+    ] as const) {
+      await page.evaluate((engine) => {
+        window.phoneLink!.refusal = `The protocols differ: client 20, engine ${engine}. Update the older one.`
+      }, version)
+      await pc.click()
+      await page.getByText(title, { exact: true }).click()
+    }
+    expect(await page.evaluate(() => window.phoneLink!.opened)).toEqual([
+      null,
+      null,
+    ])
+    expect(await page.evaluate(() => window.phoneLink!.checks)).toBe(0)
+    await button(page, 'Settings').click()
+    await update(page).click()
+    await expect
+      .poll(() => page.evaluate(() => window.phoneLink!.checks))
+      .toBe(1)
+    await page.evaluate(() => window.phoneLink!.publish(null))
+    await button(page, 'Check now').click()
+    await expect(page.getByText('This app is up to date.')).toBeVisible()
+  })
+
+  test('PC and workspace entry share settings without requests, losing a connection or clearing a draft', async ({
+    page,
+  }) => {
+    await page.goto(story)
+    const entry = button(page, 'Settings')
+    const pc = page.getByRole('button', { name: /^Studio Mac / })
+    await expect(pc).toBeVisible()
+    const before = await requests(page)
+    await entry.click()
+    await page.getByRole('radio', { name: 'Dark' }).check()
+    await size(page, 'Terminal text size')
+      .getByRole('button', { name: 'Decrease' })
+      .click()
+    await size(page, 'File text size')
+      .getByRole('button', { name: 'Increase' })
+      .click()
+    await wrap(page).click()
+    await update(page).click()
+    await button(page, 'Back').click()
+    await expect(entry).toBeFocused()
+    expect(await requests(page)).toEqual(before)
+
+    await page.reload()
+    await pc.click()
+    const workspace = page.getByRole('button', { name: /^atlas-api/ }).first()
+    await expect(workspace).toBeVisible()
+    const connected = await requests(page)
+    await entry.click()
+    await expect(page.getByRole('radio', { name: 'Dark' })).toBeChecked()
+    await expect(size(page, 'Terminal text size')).toContainText('12px')
+    await expect(size(page, 'File text size')).toContainText('17px')
+    await expect(wrap(page)).not.toBeChecked()
+    await expect(update(page)).not.toBeChecked()
+    expect(await listeners(page)).toBe(1)
+    await back(page)
+    await expect(entry).toBeFocused()
+    await expect(workspace).toBeVisible()
+    expect(await requests(page)).toEqual(connected)
+
+    await workspace.click()
+    await page.getByText('README.md', { exact: true }).click()
+    const editor = page.getByRole('textbox', { name: 'README.md' })
+    await expect(editor).toHaveCSS('font-size', '17px')
+    await expect(editor).not.toHaveClass(/cm-lineWrapping/)
+    await editor.focus()
+    await page.keyboard.insertText('kept draft ')
+    await button(page, 'More options').click()
+    await button(page, 'Text size').click()
+    await button(page, 'Zoom in').click()
+    await expect(editor).toHaveCSS('font-size', '18px')
+    await button(page, 'Back').click()
+    await button(page, 'Back').click()
+    await expect(workspace).toBeVisible()
+    const draft = await page.evaluate(() => window.phoneLink!.state)
+    expect(JSON.stringify(draft)).toContain('kept draft')
+    const afterEdit = await requests(page)
+    await entry.click()
+    await expect(size(page, 'File text size')).toContainText('18px')
+    await button(page, 'Reset settings').click()
+    await button(page, 'Cancel').click()
+    await expect(size(page, 'File text size')).toContainText('18px')
+    await button(page, 'Reset settings').click()
+    await button(page, 'Reset').click()
+    await expect(button(page, 'Reset settings')).toBeFocused()
+    await expect(page.getByRole('radio', { name: 'System' })).toBeChecked()
+    await expect(size(page, 'Terminal text size')).toContainText('13px')
+    await expect(size(page, 'File text size')).toContainText('16px')
+    await expect(wrap(page)).toBeChecked()
+    await expect(update(page)).toBeChecked()
+    expect(
+      await page.evaluate(() =>
+        [
+          'vvorkflow.android.settings',
+          'vvorkflow.terminal.zoom',
+          'vvorkflow.text.zoom',
+        ].map((key) => localStorage.getItem(key)),
+      ),
+    ).toEqual([null, null, null])
+    await page.keyboard.press('Escape')
+    await expect(entry).toBeFocused()
+    expect(await requests(page)).toEqual(afterEdit)
+    expect(await page.evaluate(() => window.phoneLink!.state)).toEqual(draft)
+
+    await workspace.click()
+    await page.getByRole('button', { name: /^README\.md.*atlas-api/ }).click()
+    await expect(editor).toContainText('kept draft')
+    await expect(editor).toHaveCSS('font-size', '16px')
+    await expect(editor).toHaveClass(/cm-lineWrapping/)
+    await button(page, 'Back').click()
+    await button(page, 'Back').click()
+    await button(page, 'Disconnect').click()
+    await expect(pc).toBeVisible()
+  })
+})
 
 test('forgetting a PC says how many unsaved drafts go with it, and Cancel keeps both', async ({
   page,
@@ -937,6 +1201,7 @@ test.describe('a terminal on a touch screen', () => {
       browserName !== 'chromium',
       'The touch points of the DevTools protocol are only in Chromium.',
     )
+    await page.setViewportSize({ width: 320, height: 640 })
     await page.goto(files)
     const nav = page.getByRole('navigation', { name: 'Workspace' })
     await nav.getByRole('button', { name: 'Terminal', exact: true }).click()
@@ -1010,8 +1275,19 @@ test.describe('a terminal on a touch screen', () => {
     await page.waitForTimeout(300)
     expect(await inputs()).toBe(sent)
     await expect(page.getByRole('dialog')).toHaveCount(0)
+    await checkPinchInSettings(page, 'Terminal text size', await fontSize())
   })
 })
+
+/** Back from a terminal or a file in src, its list, then the workspace. */
+async function checkPinchInSettings(page: Page, label: string, size: number) {
+  for (let step = 0; step < 3; step++)
+    await page.getByRole('button', { name: 'Back', exact: true }).click()
+  await page.getByRole('button', { name: 'Settings' }).click()
+  await expect(page.getByRole('group', { name: label })).toContainText(
+    size + 'px',
+  )
+}
 
 test.describe('a file on a touch screen', () => {
   test.use({ hasTouch: true })
@@ -1024,7 +1300,7 @@ test.describe('a file on a touch screen', () => {
       browserName !== 'chromium',
       'The touch points of the DevTools protocol are only in Chromium.',
     )
-    await page.setViewportSize({ width: 390, height: 400 })
+    await page.setViewportSize({ width: 320, height: 400 })
     await page.goto(files)
     await page.getByText('src', { exact: true }).click()
     await page.getByText('job-queue.ts', { exact: true }).click()
@@ -1080,6 +1356,7 @@ test.describe('a file on a touch screen', () => {
       await touch('touchMove', [{ x, y: y - d }])
     await touch('touchEnd', [])
     await expect.poll(scrolled).toBeGreaterThan(before)
+    await checkPinchInSettings(page, 'File text size', await fontSize())
   })
 })
 

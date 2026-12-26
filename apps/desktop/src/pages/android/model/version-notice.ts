@@ -18,7 +18,7 @@ export type VersionNotice =
     }
 
 // The answer of `check_release`: the tag of a newer release, or null.
-const newer = z
+export const releaseTag = z
   .string()
   .regex(/^v\d+\.\d+\.\d+$/)
   .nullable()
@@ -37,7 +37,7 @@ export function versionNotice({
   /** The key of the notice that the user dismissed. */
   dismissed?: string
 }): VersionNotice {
-  const checked = newer.safeParse(release)
+  const checked = releaseTag.safeParse(release)
   const tag = (checked.success && checked.data) || undefined
   const [, client = 0, engine = 0] = (differ.exec(failure ?? '') ?? []).map(
     Number,

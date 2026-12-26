@@ -112,7 +112,11 @@ function Source({
         keep.extension,
         access.of([]),
         lineNumbers(),
-        wrapping.of([]),
+        wrapping.of(
+          androidSettings.snapshot().editorWordWrap
+            ? EditorView.lineWrapping
+            : [],
+        ),
         history(),
         keymap.of([...defaultKeymap, ...historyKeymap]),
         indentUnit.of(indentUnitText(indent)),
@@ -162,10 +166,14 @@ function Source({
     }
   }, [name, access, keep, wrapping])
   useEffect(() => {
-    view.current?.dispatch({
+    const editor = view.current
+    if (!editor) return
+    const wrapped = wrapping.get(editor.state) === EditorView.lineWrapping
+    if (wrapped === wrap) return
+    editor.dispatch({
       effects: wrapping.reconfigure(wrap ? EditorView.lineWrapping : []),
     })
-  }, [name, wrapping, wrap])
+  }, [wrapping, wrap])
   useEffect(() => {
     view.current?.dispatch({
       effects: access.reconfigure([
