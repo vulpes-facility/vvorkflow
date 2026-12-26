@@ -825,3 +825,79 @@ test('the Workspaces view hides, shows and shares a workspace of this computer',
       ['share', null, '~/code/atlas-web'],
     ])
 })
+
+test('double-clicking the side bar divider restores its default width', async ({
+  page,
+}) => {
+  const panel = page.getByRole('tabpanel', { name: 'Explorer' })
+  const width = async () => (await panel.boundingBox())?.width
+  const divider = page.locator('[data-slot="resizable-handle"]')
+  const original = await width()
+  expect(original).toBe(300)
+  await panel
+    .getByRole('heading', { name: 'Explorer' })
+    .click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Wide' }).click()
+  await expect.poll(width).toBe(420)
+  await divider.dblclick()
+  await expect.poll(width).toBe(original)
+})
+
+for (const platform of ['macos', 'linux', 'windows']) {
+  test(`the mouse side buttons navigate on release and leave dialogs and child pages alone on ${platform}`, async ({
+    page,
+  }) => {
+    await page.goto(
+      `/iframe.html?id=screens-workbench--files&viewMode=story&globals=a11y.manual:!true&args=platform:${platform}`,
+    )
+    const open = platform === 'macos' ? 'Meta+ArrowDown' : 'Enter'
+    const editor = page.getByRole('textbox', { name: 'scratch.md' })
+    const readme = page.getByRole('textbox', { name: 'README.md' })
+    await page.getByRole('treeitem', { name: /^scratch\.md/ }).press(open)
+    await expect(editor).toBeFocused()
+    await page.keyboard.insertText('draft text')
+    await page
+      .getByRole('treeitem', { name: /^README\.md/ })
+      .first()
+      .press(open)
+    await expect(readme).toBeFocused()
+    const mouse = (type: string, button: number) =>
+      page.evaluate(
+        ({ type, button }) =>
+          !document.activeElement!.dispatchEvent(
+            new MouseEvent(type, { button, bubbles: true, cancelable: true }),
+          ),
+        { type, button },
+      )
+    expect(await mouse('mousedown', 3)).toBe(true)
+    await expect(readme).toBeFocused()
+    expect(await mouse('mouseup', 3)).toBe(true)
+    await expect(editor).toBeFocused()
+    await expect(editor).toContainText('draft text')
+    expect(await mouse('auxclick', 3)).toBe(true)
+    await expect(editor).toBeFocused()
+    await page.keyboard.press('F1')
+    const palette = page.getByRole('combobox', { name: 'Command' })
+    await expect(palette).toBeFocused()
+    await mouse('mousedown', 4)
+    await mouse('mouseup', 4)
+    await expect(palette).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(editor).toBeFocused()
+    await page.evaluate(() => {
+      const child = document.createElement('iframe')
+      document.body.append(child)
+      child.focus()
+    })
+    await expect(page.locator('body > iframe')).toBeFocused()
+    await mouse('mousedown', 4)
+    await mouse('mouseup', 4)
+    await page.locator('body > iframe').evaluate((child) => child.remove())
+    await expect(editor).toBeVisible()
+    await editor.focus()
+    expect(await mouse('mousedown', 4)).toBe(true)
+    await expect(editor).toBeFocused()
+    expect(await mouse('mouseup', 4)).toBe(true)
+    await expect(readme).toBeFocused()
+  })
+}

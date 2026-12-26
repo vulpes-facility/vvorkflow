@@ -67,6 +67,7 @@ type Step =
     }
   | { move: [number, number] }
   | { drag: [number, number, number, number] }
+  | { xButton: 1 | 2 }
   | { keys: string[] }
 
 /** Sends real input of the system to the window of the app. */
@@ -251,6 +252,105 @@ test(
         `Ctrl+R reloaded the page: ${JSON.stringify(afterR)}`,
       )
       await session.keys([Key.escape])
+    } finally {
+      await session.close()
+    }
+  },
+)
+
+test(
+  'the mouse side buttons navigate between files and a double-click resets the editor divider',
+  { skip: !runs, timeout: 180_000 },
+  async () => {
+    const folder = join(environment.VVORKFLOW_ROOT!, 'mouse-input')
+    mkdirSync(folder, { recursive: true })
+    const names = ['first.md', 'second.md']
+    for (const name of names)
+      writeFileSync(join(folder, name), '# ' + name + '\n')
+    const session = await Session.start(driver, app!, [folder], environment)
+    try {
+      const active = (name: string) =>
+        until(
+          async () =>
+            (await activeTitle(session)) === name &&
+            (await session.run<string>(
+              'return document.activeElement?.getAttribute("aria-label")',
+            )) === name,
+          `The editor of ${name} has the focus`,
+        )
+      for (const name of names) {
+        const row = await until(
+          () => session.findText('[role="treeitem"]', name),
+          `${name} shows in the Explorer`,
+        )
+        await row.click()
+        await active(name)
+        // Keep the preview and give the app the foreground with real input.
+        const tab = (await strip(session)).find((item) => item.title === name)!
+        await input(session, [{ doubleClick: [tab.x, tab.y, tab.x, tab.y] }])
+        await until(
+          async () =>
+            (await session.run<string>(
+              `return document.querySelector('.dv-active-group .dv-active-tab')?.getAttribute('aria-label')`,
+            )) === name,
+          `The tab of ${name} stays open`,
+        )
+      }
+      await input(session, [{ xButton: 1 }])
+      await active('first.md')
+      await input(session, [{ xButton: 2 }])
+      await active('second.md')
+
+      await session.keys([Key.control, '\\'])
+      const divider = () =>
+        session.run<{ x: number; y: number; gap: number } | null>(
+          `const groups = [...document.querySelectorAll('.dv-groupview')]
+           const sash = document.querySelector('.dv-horizontal > .dv-sash-container > .dv-sash')
+           const box = sash?.getBoundingClientRect()
+           if (!box?.width || !box.height || groups.length !== 2) return null
+           const x = Math.round(box.left + box.width / 2)
+           const y = Math.round(box.top + Math.min(60, box.height / 2))
+           if (document.elementFromPoint(x, y) !== sash) return null
+           return { x, y, gap: Math.abs(groups[0].clientWidth - groups[1].clientWidth) }`,
+        )
+      // The divider is only four CSS pixels wide. Aim with the real pointer
+      // after the split, and check what WebView2 hit before pressing.
+      await session.run(`window.vvDivider = { scale: devicePixelRatio }
+        for (const type of ['pointermove', 'pointerdown', 'pointerup', 'dblclick'])
+          window.addEventListener(type, (e) => {
+            window.vvDivider[type] = [e.clientX, e.clientY, e.target.getAttribute?.('class')]
+          }, true)`)
+      const failed = async (error: unknown): Promise<never> => {
+        const seen = await session.run('return window.vvDivider')
+        throw new Error(
+          `${String(error)}. Divider: ${JSON.stringify(await divider())}. Pointer: ${JSON.stringify(seen)}`,
+          { cause: error },
+        )
+      }
+      const first = await until(async () => {
+        const point = await divider()
+        if (!point || point.gap > 1) return
+        await input(session, [{ move: [point.x, point.y] }])
+        return (await session.run<boolean>(
+          `return !!document.querySelector('.dv-sash:hover')`,
+        ))
+          ? point
+          : undefined
+      }, 'The pointer is on the vertical divider').catch(failed)
+      await input(session, [
+        { drag: [first.x, first.y, first.x - 80, first.y] },
+      ])
+      const moved = await until(async () => {
+        const current = await divider()
+        return current && current.gap > 80 ? current : undefined
+      }, 'The two groups have different widths').catch(failed)
+      await input(session, [
+        { doubleClick: [moved.x, moved.y, moved.x, moved.y] },
+      ])
+      await until(async () => {
+        const current = await divider()
+        return current && current.gap <= 1
+      }, 'The two groups have equal widths').catch(failed)
     } finally {
       await session.close()
     }

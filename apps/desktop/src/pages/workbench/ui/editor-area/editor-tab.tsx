@@ -50,6 +50,7 @@ import { commandName } from '../../model/shortcuts'
 import { PageProps } from '../page-props'
 import type { Reveal } from '../editor/reveal'
 import { focusContentOnPress } from './focus-tab'
+import { toggleGroupSize } from './editor-group-sizes'
 import {
   canSplit,
   closeTabs,
@@ -344,9 +345,17 @@ export function EditorTab({
           // pinned tab open.
           if (event.button === 1 && !pinned) close()
         }}
-        onDoubleClick={() => {
+        onDoubleClick={(event) => {
+          if (
+            event.button !== 0 ||
+            (event.target instanceof Element &&
+              event.target.closest('[data-pointer-target]'))
+          )
+            return
           const panel = containerApi.getPanel(api.id)
-          if (panel) keepTab(panel)
+          if (!panel) return
+          if (panel.params?.preview) keepTab(panel)
+          else toggleGroupSize(containerApi, panel.group)
         }}
       >
         <Tooltip

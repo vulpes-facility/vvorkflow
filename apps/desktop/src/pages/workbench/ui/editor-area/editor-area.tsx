@@ -8,6 +8,7 @@ import {
   type IDockviewPanelProps,
 } from 'dockview-react'
 import { EditorTab } from './editor-tab'
+import { resetGroupSizes } from './editor-group-sizes'
 import { focusContent } from './focus-tab'
 import { endLostPresses } from './lost-presses'
 
@@ -113,7 +114,13 @@ export function EditorArea({
         if (group.activePanel) focusContent(group.activePanel)
       }}
       onDoubleClick={(event) => {
-        if (event.button !== 0 || !onNewTab) return
+        if (event.button !== 0 || !(event.target instanceof Element)) return
+        const divider = event.target.closest('.dv-sash')
+        if (divider && api.current) {
+          resetGroupSizes(api.current, divider)
+          return
+        }
+        if (!onNewTab) return
         const group = groupOfEmptyHeader(event.target)
         if (group) onNewTab(group)
       }}
@@ -130,6 +137,26 @@ export function EditorArea({
         defaultTabComponent={EditorTab}
         onReady={(event) => {
           api.current = event.api
+          // Dockview reduces hidden groups to zero size. Keep their controls
+          // out of the tab order and the accessibility tree until restored.
+          const syncGroups = () => {
+            const groups = event.api.groups
+            const maximized = event.api.hasMaximizedGroup()
+              ? groups.find((group) => group.api.isMaximized())
+              : undefined
+            for (const group of groups) {
+              const hidden = !!maximized && group !== maximized
+              const { element } = group
+              if (element.inert !== hidden) element.inert = hidden
+              const ariaHidden = hidden ? 'true' : null
+              if (element.ariaHidden !== ariaHidden)
+                element.ariaHidden = ariaHidden
+            }
+          }
+          // Closing the last tab of a maximized group can remove the group.
+          // The surviving controls must follow the current layout too.
+          event.api.onDidMaximizedGroupChange(syncGroups)
+          event.api.onDidLayoutChange(syncGroups)
           onReady(event)
         }}
       />
