@@ -384,6 +384,27 @@ test('a regular tab maximizes and restores its group without changing the saved 
   await expect(panes.last()).toBeFocused()
 })
 
+test('closing the last tab of a maximized group leaves the other editor usable', async ({
+  page,
+}) => {
+  await page.goto(split)
+  await expect(editors(page)).toHaveCount(2)
+  const groups = page.locator('.dv-groupview')
+  // Only the right group has a single tab.
+  await scratchTabs(page).last().dblclick()
+  await expect(groups.first()).toHaveAttribute('aria-hidden', 'true')
+  await expect(groups.first()).toHaveJSProperty('inert', true)
+  await expect(editors(page)).toBeFocused()
+  await page.keyboard.press('Meta+w')
+  await expect(groups).toHaveCount(1)
+  await expect(groups).toHaveJSProperty('inert', false)
+  await expect(groups).not.toHaveAttribute('aria-hidden')
+  await editors(page).click()
+  await expect(editors(page)).toBeFocused()
+  await page.keyboard.type('Still editable.')
+  await expect(editors(page)).toContainText('Still editable.')
+})
+
 test('double-clicking a preview keeps it without maximizing either group', async ({
   page,
 }) => {

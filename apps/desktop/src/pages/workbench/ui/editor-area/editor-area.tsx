@@ -81,13 +81,24 @@ export function EditorArea({ components, onReady, onNewTab }: EditorAreaProps) {
           api.current = event.api
           // Dockview reduces hidden groups to zero size. Keep their controls
           // out of the tab order and the accessibility tree until restored.
-          event.api.onDidMaximizedGroupChange(({ group, isMaximized }) => {
-            for (const other of event.api.groups) {
-              const hidden = isMaximized && group !== other
-              other.element.inert = hidden
-              other.element.ariaHidden = hidden ? 'true' : null
+          const syncGroups = () => {
+            const groups = event.api.groups
+            const maximized = event.api.hasMaximizedGroup()
+              ? groups.find((group) => group.api.isMaximized())
+              : undefined
+            for (const group of groups) {
+              const hidden = !!maximized && group !== maximized
+              const { element } = group
+              if (element.inert !== hidden) element.inert = hidden
+              const ariaHidden = hidden ? 'true' : null
+              if (element.ariaHidden !== ariaHidden)
+                element.ariaHidden = ariaHidden
             }
-          })
+          }
+          // Closing the last tab of a maximized group can remove the group.
+          // The surviving controls must follow the current layout too.
+          event.api.onDidMaximizedGroupChange(syncGroups)
+          event.api.onDidLayoutChange(syncGroups)
           onReady(event)
         }}
       />
