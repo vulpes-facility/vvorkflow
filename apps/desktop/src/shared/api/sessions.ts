@@ -168,10 +168,19 @@ export class SessionHub implements RecoveryPart {
     }
   }
 
-  /** The terminal session of `info`: the same object for the same id. */
+  /**
+   * The terminal session of `info`: the same object for the same id, so that
+   * its terminals and its attachment stay. Each new list gives it the
+   * release of the earlier engine that runs it, or none, as after a handover
+   * of the primary engine. The list is the state of the page, and the page
+   * calls this as it renders, so each render reads the release of its list.
+   */
   session(info: SessionInfo): TerminalSession {
     const known = this.entries.get(info.id)
-    if (known) return known.session
+    if (known) {
+      known.session.engineVersion = info.engineVersion ?? undefined
+      return known.session
+    }
     const id = info.id
     const entry: Entry = {
       sinks: new Map(),
