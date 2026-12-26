@@ -53,6 +53,9 @@ The notice follows the rule of the notices ([Design](../conventions/design.md), 
    This MUST NOT dismiss a notice or run its actions.\
    Dismissing a notice leaves its entry in the list.\
    Closing the window discards the list.
+4. Work that runs, such as a [switch of the workspace](workspaces.md#workspace-switches), shows in the place of the notice with an indeterminate progress mark.\
+   It is the result of the last action, so a notice that can lose edits comes first.\
+   As the wait of a chord, it has no entry in the list.
 
 ## Tray
 

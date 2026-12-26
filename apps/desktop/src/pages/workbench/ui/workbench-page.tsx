@@ -725,8 +725,19 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     history.changes(previousStates.current, states)
     previousStates.current = states
   })
+  // A switch of the workspace that runs is the result of the last action
+  // until it ends. As the wait of a chord, it has no entry in the
+  // notifications.
+  const switchNotice: Notice | undefined = props.switching && {
+    source: 'Workspace',
+    message: `Opening ${props.switching.name}…`,
+    tone: 'info',
+    level: 'action',
+    busy: true,
+  }
   const notice = firstNotice([
     backupError,
+    switchNotice,
     ...activeNotices,
     actionError,
     dropNotice,
@@ -2305,6 +2316,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                               <div className="min-h-0 flex-1">
                                 <PageActions.Provider value={pageActions}>
                                   <EditorArea
+                                    busy={!!props.switching}
                                     components={panelComponents}
                                     onReady={onEditorReady}
                                     onNewTab={(group) => {
