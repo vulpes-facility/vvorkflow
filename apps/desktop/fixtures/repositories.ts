@@ -272,7 +272,9 @@ export function sampleSource(
     const entries = entriesOf(path, parent)
     if (!entries) throw new Error(`${parent} does not exist.`)
     if (entries.some((entry) => entry.name === name))
-      throw new Error(`${relative} is there already.`)
+      throw Object.assign(new Error(`${relative} is there already.`), {
+        code: 'conflict',
+      })
     return { entries, name }
   }
   const take = (path: string, relative: string) => {
