@@ -9,10 +9,11 @@ Version 0.20 adds these changes to [version 0.19](https://github.com/vulpes-faci
 
 - [Android Settings](architecture/android.md#settings) keeps the theme, text sizes, editor word wrap and update checks on the phone.
 - On Android, switching from an editor to a [terminal](architecture/android.md#terminals-and-recovery) no longer makes the soft keyboard disappear just after it opens.
+- When two engines connect to each other at the same time, [Pager](architecture/mail.md#pager-between-engines) keeps the other engine's agents in the list and available for messages while it switches links.
 - While a switch of the workspace runs for more than 300 ms, the status bar shows "Opening" and the name of the workspace with a progress mark ([Workspace switches](architecture/workspaces.md#workspace-switches)).\
   Each switch marks the time of each of its phases for the performance tools of the page.
 - In the [Explorer](conventions/design.md#explorer), you can select several files and folders to open files, copy paths, copy or move entries, or move them to the trash.
-- When two engines connect to each other at the same time, [Pager](architecture/mail.md#pager-between-engines) keeps the other engine's agents in the list and available for messages while it switches links.
+- Escape closes an [Explorer menu](architecture/files.md#entries) without canceling a cut or copy, even before the menu gets the focus.
 
 ## Version 0.19
 
