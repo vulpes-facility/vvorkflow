@@ -7,7 +7,7 @@ import {
 } from '@/shared/lib'
 import { matchCommands } from './commands'
 import { editShortcut, menusFor, type CommandEntry } from './menus'
-import { pointerGestures } from './pointer-gestures'
+import { gestureShortcut, pointerGestures } from './pointer-gestures'
 import { nativeShortcuts } from './shortcuts'
 
 interface Row {
@@ -77,7 +77,13 @@ export function shortcutGroups(
   }))
   groups.push(
     { label: 'Other commands', items: [...remaining.values()] },
-    { label: 'Pointer gestures', items: Object.values(pointerGestures) },
+    {
+      label: 'Pointer gestures',
+      items: Object.values(pointerGestures).map(({ name, shortcut }) => ({
+        name,
+        shortcut: gestureShortcut(shortcut, platform),
+      })),
+    },
   )
 
   // A chord such as Ctrl+P or ⌘, includes literal punctuation. A word

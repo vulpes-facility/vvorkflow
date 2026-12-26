@@ -12,6 +12,7 @@
 #   { "doubleClick": [x1, y1, x2, y2] } two close clicks of the left button
 #   { "xButton": 1 }              a click of the Back (1) or Forward (2) button
 #   { "drag": [x1, y1, x2, y2] }  a press, moves in small steps, a release
+#   { "drag": [...], "hold": ["Control"] }  the same with keys held down
 #   { "keys": ["Control", "Tab"] } keys that go down together and then up
 #   { "doubleClick": [x1, y1, x2, y2, dx, dy] } two presses of the left
 #                                   button, the second at the next point,
@@ -167,6 +168,7 @@ foreach ($step in ($env:VVORKFLOW_INPUT_STEPS | ConvertFrom-Json)) {
   } elseif ($step.drag) {
     $x1, $y1, $x2, $y2 = $step.drag
     [SystemInput]::Move((At $x1 $y1))
+    foreach ($name in @($step.hold | Where-Object { $_ })) { [SystemInput]::Key($codes[$name], $false) }
     [SystemInput]::Pause(50)
     [SystemInput]::Button($true)
     for ($n = 1; $n -le 20; $n++) {
@@ -178,6 +180,7 @@ foreach ($step in ($env:VVORKFLOW_INPUT_STEPS | ConvertFrom-Json)) {
     [SystemInput]::Move((At $x2 $y2))
     [SystemInput]::Pause(50)
     [SystemInput]::Button($false)
+    foreach ($name in @($step.hold | Where-Object { $_ })) { [SystemInput]::Key($codes[$name], $true) }
   } elseif ($step.xButton) {
     [SystemInput]::XButton($step.xButton, $true)
     [SystemInput]::Pause(50)

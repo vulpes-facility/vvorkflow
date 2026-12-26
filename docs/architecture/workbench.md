@@ -532,7 +532,7 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
 
    | Zone                              | Action                                                                                                                                                                                                                                                                        |
    | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-   | Terminal                          | Pastes the paths in the order of the other pastes, in double quotes on Windows and in single quotes on macOS and Linux, only when a path has a character that the shell reads.                                                                                                |
+   | Terminal                          | Pastes the paths in the quotes of the shell of the session, in the order of the other pastes ([Dropped paths](terminals.md#dropped-paths)).                                                                                                                                   |
    | Row of a worktree, folder or file | Asks one question, and then copies the files and folders into the folder of the row, or into the folder of the file.                                                                                                                                                          |
    | The rest of the Explorer          | Adds each dropped folder to the workspace, or opens the first one when the window shows no workspace. A file does nothing.                                                                                                                                                    |
    | Editor area                       | Opens each file of an open worktree in the group under the pointer. A file in no open worktree shows a notice with **Add folder**, which adds its folder to the workspace. A folder opens in the window, as **Open folder…** does, and the workspace backup keeps the drafts. |
@@ -547,10 +547,45 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
    A drop copies at most 100,000 entries, at most 64 folders deep.\
    Each folder and file of the copy comes through a handle of the target folder (`cap_std::fs::Dir`), so no path of it is read again between the check and the copy, and nothing replaces an entry.
 
-`planDrop` and `formatDroppedPaths` in `apps/desktop/src/pages/workbench/model/os-drop.ts` have the rules, with no access to the system, and `FileDrop` in `apps/desktop/src/pages/workbench/ui/file-drop/file-drop.tsx` applies them.\
+`planDrop` in `apps/desktop/src/pages/workbench/model/os-drop.ts` and `pastePaths` in `apps/desktop/src/pages/workbench/model/paste-paths.ts` have the rules, with no access to the system, and `FileDrop` in `apps/desktop/src/pages/workbench/ui/file-drop/file-drop.tsx` applies them.\
 `apps/desktop/e2e/os-drop.spec.ts` checks the zones with the drags of the stories, and the tests of `apps/desktop/src-tauri/src/dropped.rs` check the copy.\
 `apps/desktop/e2e-app/system-input.test.ts` drags a file from another program onto a row of the Explorer in the app on Windows, only on a runner of CI (`file-drag.ps1`), so a real drop checks the position in CSS pixels.\
 Known limit: CI does not check a real drag of the system on macOS and Linux.
+
+## Explorer drags
+
+1. The user can drag entries of the Explorer with the mouse, as in VS Code.\
+   A drag of a selected row takes each selected entry once, with a selected folder for its whole subtree, and a drag of a row that is not selected takes that row.\
+   A repository row starts no drag, and a worktree row drags only to a terminal.
+2. The drag uses pointer events with a capture on the tree, as the tab drags do ([Tabs](#tabs), rule 6), and no HTML drag and drop, so the drop handler of Tauri stays for the drops of the system ([Drops from the system](#drops-from-the-system)).\
+   The drag starts after the pointer moves 6 CSS pixels with the button down.\
+   So a click with a modifier still selects, and the click after a drag selects and opens nothing.
+3. The target under the pointer sets the action of the drop:
+
+   | Target                            | Action                                                                                                                                                                    |
+   | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | Row of a worktree, folder or file | Moves the entries into the folder of the row, or into the folder of the file. Ctrl on Windows and Linux, and Option on macOS, copy them in the place of a move.           |
+   | Editor group or its tab strip     | Opens each dragged file as a normal tab in the group. The outer quarter of each side of the group opens the files in a new group on that side.                            |
+   | Terminal                          | Pastes the paths in the quotes of the shell of the session, in the order of the other pastes, as a drop of the system does ([Dropped paths](terminals.md#dropped-paths)). |
+
+4. A move and a copy follow the rule of a paste: no question, unless a name is in use ([Files](files.md#entries), rule 6).\
+   Entries move and copy only inside one worktree, and a drop on another worktree tells why.\
+   A move into the folder of the entries and a folder into itself do nothing.
+5. A rest of 800 ms on a closed folder or worktree opens it, so a drop can reach a folder deep in the tree.
+6. The held key changes a move to a copy and back during the drag.\
+   A badge at the pointer names the entries, shows **Copy** in words for a copy of entries, and names the action of the target, such as **Move into desktop**, or the reason that the target takes no drop.\
+   A paste and an open show no **Copy**, also with the copy key held.\
+   The badge stays in the window: near the right or the bottom edge, it goes before the pointer, and a long name ends with an ellipsis.\
+   A ring on a row, a border on a terminal, and a border on the half of a group or on the whole group show where the drop goes, and the cursor tells a move, a copy, or a target that takes no drop.\
+   The highlight is over the layout and never moves it ([Shell](../conventions/design.md#shell)).
+7. Escape, a blur or a resize of the window, a modal dialog, a drag of the system over the window and a cancel of the pointer end the drag with no change: the drag stops its timer, gives back the pointer, and the release then does nothing.\
+   As in a drag of the system, the page gets no key during the drag apart from Escape and the copy key, so a key such as Enter or F2 opens no rename.
+8. Each drag has an action with no drag (WCAG 2.2 SC 2.5.7): **Cut**, **Copy** and **Paste** in the menu and with their keys move and copy, **Open**, **Open to the side** and **Split editor right** open and split, and **Copy path** with a paste gives a terminal the paths.
+9. A drag works in a window of a remote engine too, because the entries and the folder are in the worktrees of that engine.
+
+`planExplorerDrop`, `groupZone` and `isCopyDrag` in `apps/desktop/src/pages/workbench/model/explorer-drag.ts` have the rules, with no access to the page, and `useExplorerDrag` in `apps/desktop/src/pages/workbench/ui/explorer/use-explorer-drag.tsx` applies them.\
+`apps/desktop/tests/explorer-drag.test.ts` checks the rules, and `apps/desktop/e2e/explorer-drag.spec.ts` checks the drops on a folder, an editor group and a terminal with the mouse of the browser.\
+`apps/desktop/e2e-app/system-input.test.ts` drags a file with the mouse of the system in the app on Windows, with and without Ctrl, only on a runner of CI.
 
 ## Command palette
 

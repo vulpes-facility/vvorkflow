@@ -56,6 +56,7 @@ pub use files::TEXT_LIMIT;
 pub use profiles::agents as detected_agents;
 #[cfg(windows)]
 pub use profiles::profiles as terminal_profiles;
+pub use profiles::session_shell;
 pub use workspaces::WorkspaceWatch;
 
 use crate::session::Sessions;
@@ -1914,6 +1915,7 @@ pub fn session_info(info: session::Info) -> SessionInfo {
                 depth: session::LaunchOrigin::DEPTH,
                 launched_ms: origin.launched_ms,
             }),
+        shell: Some(info.shell),
     }
 }
 

@@ -33,6 +33,7 @@ import {
 } from '../../model/tab-order'
 import type { ClosedTab } from '../../model/closed-tabs'
 import { rightNeighbor } from '../../model/side-group'
+import type { GroupZone } from '../../model/explorer-drag'
 import { untitledName, type SavedFile } from '../../model/untitled'
 import { focusContent, focusTab } from './focus-tab'
 import type { EditorTabParams } from './editor-tab'
@@ -185,6 +186,31 @@ export function openFilesTogether(
         : first,
     )
   })
+}
+
+/**
+ * Opens files that the user drops on the group of the element `at`, as
+ * normal tabs: in that group, or in a new group on the side `zone` of it,
+ * which takes the other files.
+ */
+export function openDropped(
+  api: DockviewApi,
+  files: { worktree: string; path: string }[],
+  at: Element,
+  zone: GroupZone,
+) {
+  const group = api.groups.find((each) => each.element.contains(at))
+  if (!group) return
+  const direction = (
+    {
+      center: 'within',
+      left: 'left',
+      right: 'right',
+      top: 'above',
+      bottom: 'below',
+    } as const
+  )[zone]
+  openFilesTogether(api, files, { at: { referenceGroup: group, direction } })
 }
 
 /**

@@ -16,6 +16,7 @@ import {
   type ExplorerTransfer,
   type ExplorerTransferPort,
 } from '../../model/explorer-transfer'
+import { otherWorktreeMessage } from '../../model/explorer-drag'
 import type { RowActions } from './explorer-tree'
 
 interface TransferDialog extends ExplorerTransfer {
@@ -136,26 +137,16 @@ export function useExplorerTransfer(
       })
   }
 
-  function start(batch: ExplorerTransfer, ask: boolean) {
+  /**
+   * One rule for a paste, a move and a drop: the transfer runs with no
+   * question, and only a name that is in use asks for a new name, with a
+   * free name as the suggestion. A copy into the folder of its item asks so.
+   */
+  function start(batch: ExplorerTransfer) {
     if (!batch.items.length || running.current) return
     if (!canTransferAll(batch)) {
       if (batch.items.some(({ worktree }) => batch.place.worktree !== worktree))
-        setFailure(
-          'All items and the destination must be in the same worktree.',
-        )
-      return
-    }
-    if (ask) {
-      const first = batch.items[0]!
-      const sameFolder =
-        folderOf({ ...first, kind: 'file' }) === folderOf(batch.place)
-      setNaming({
-        ...batch,
-        suggestion: sameFolder
-          ? suggestName(first, new Set())
-          : nameOf(first.path),
-        conflict: false,
-      })
+        setFailure(otherWorktreeMessage)
       return
     }
     void run(batch)
@@ -176,12 +167,12 @@ export function useExplorerTransfer(
     canPaste:
       clipboard &&
       ((place) => !busy && canTransferAll({ ...clipboard, place })),
-    paste:
-      clipboard &&
-      ((place) => start({ ...clipboard, place }, clipboard.items.length === 1)),
-    move:
-      port.move &&
-      ((from, place) => start({ kind: 'move', items: [from], place }, true)),
+    paste: clipboard && ((place) => start({ ...clipboard, place })),
+    transfer:
+      (port.move || port.copy) &&
+      ((kind, items, place) => {
+        if (port[kind]) start({ kind, items, place })
+      }),
     trash: !busy && port.trash ? setTrash : undefined,
   }
   return {
@@ -198,7 +189,7 @@ export function useExplorerTransfer(
     skip: naming?.conflict
       ? () => {
           setNaming(undefined)
-          start({ ...naming, items: naming.items.slice(1) }, false)
+          start({ ...naming, items: naming.items.slice(1) })
         }
       : undefined,
     confirmTrash: () => run({ kind: 'trash', items: trash ?? [] }),

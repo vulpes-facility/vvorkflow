@@ -154,6 +154,8 @@
   --vv-dialog-inset: 16px;
   /* The height of the dialog of the third-party licenses, in a high window. */
   --vv-licenses-dialog-h: 40rem;
+  /* The widest badge at the pointer of an Explorer drag; a longer name ends with an ellipsis. */
+  --vv-drag-badge-max-w: 28rem;
   --vv-radius-none: 0px;
   --vv-space-none: 0px;
   /* The Explorer tree: the inset of the first level, and the step of each level after it. */

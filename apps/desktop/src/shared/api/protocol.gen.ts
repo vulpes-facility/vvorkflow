@@ -732,6 +732,20 @@ export const protocol = z.object({
                   )
                   .optional(),
                 rows: z.number().int().gte(0).lte(65535),
+                shell: z
+                  .union([
+                    z.literal('posix'),
+                    z.literal('fish'),
+                    z.literal('powershell'),
+                    z.literal('cmd'),
+                    z.literal('agent'),
+                    z.literal('other'),
+                    z.literal(null),
+                  ])
+                  .describe(
+                    'The command language of the program that started the session, which\nnever changes, for a paste of paths. Earlier engines leave it out, and\na client then pastes no paths (`docs/architecture/terminals.md`,\n"Dropped paths").',
+                  )
+                  .optional(),
                 title: z
                   .string()
                   .describe(
@@ -3904,6 +3918,20 @@ export const protocol = z.object({
         )
         .optional(),
       rows: z.number().int().gte(0).lte(65535),
+      shell: z
+        .union([
+          z.literal('posix'),
+          z.literal('fish'),
+          z.literal('powershell'),
+          z.literal('cmd'),
+          z.literal('agent'),
+          z.literal('other'),
+          z.literal(null),
+        ])
+        .describe(
+          'The command language of the program that started the session, which\nnever changes, for a paste of paths. Earlier engines leave it out, and\na client then pastes no paths (`docs/architecture/terminals.md`,\n"Dropped paths").',
+        )
+        .optional(),
       title: z
         .string()
         .describe(

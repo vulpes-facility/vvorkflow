@@ -22,7 +22,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
-use vvorkflow_protocol::{EngineError, ErrorCode, TerminalPixels, TerminalProfile};
+use vvorkflow_protocol::{EngineError, ErrorCode, SessionShell, TerminalPixels, TerminalProfile};
 
 use crate::RealPath;
 use crate::terminal::{COLUMNS, ROWS, Terminal};
@@ -104,6 +104,8 @@ pub struct Info {
     pub workspace: Option<String>,
     /// The launch of an agent that started the session.
     pub launched: Option<LaunchOrigin>,
+    /// The command language of the program that started the session.
+    pub shell: SessionShell,
 }
 
 /// How an agent launched a session. The session keeps it, never its
@@ -597,6 +599,8 @@ pub struct Session {
     id: String,
     folder: RealPath,
     shell: String,
+    /// The command language of the program, from the start of the session.
+    language: SessionShell,
     workspace: Option<String>,
     launched: Option<LaunchOrigin>,
     state: Turns<State>,
@@ -661,6 +665,15 @@ impl<T> Turns<T> {
     }
 }
 
+/// The command language of a session that runs `program`. An agent reads no
+/// commands of a shell, also when a shell starts it.
+fn language(program: &str, launch: Option<&LaunchOrigin>) -> SessionShell {
+    match launch {
+        Some(origin) if origin.profile != "shell" => SessionShell::Agent,
+        _ => crate::profiles::session_shell(program, cfg!(windows)),
+    }
+}
+
 /// Checks a size in columns and rows.
 pub fn check_size(columns: u16, rows: u16) -> Result<(), EngineError> {
     if COLUMNS.contains(&columns) && ROWS.contains(&rows) {
@@ -704,6 +717,7 @@ impl Session {
             rows: state.terminal.rows(),
             workspace: self.workspace.clone(),
             launched: self.launched.clone(),
+            shell: self.language,
         }
     }
 
@@ -1280,6 +1294,7 @@ impl Sessions {
             }
         };
 
+        let language = language(program, launch.as_ref().map(|launch| &launch.origin));
         // A launched session has the name of its profile until its program
         // sets a title.
         let name = match &launch {
@@ -1293,6 +1308,7 @@ impl Sessions {
             id,
             folder,
             shell: name,
+            language,
             workspace,
             launched: launch.as_ref().map(|launch| launch.origin.clone()),
             ended: Condvar::new(),
@@ -2229,5 +2245,35 @@ mod tests {
         turns.lock_part().push("next part");
         other.join().unwrap();
         assert_eq!(*turns.lock(), ["other", "next part"]);
+    }
+}
+
+#[test]
+fn a_launched_agent_reads_no_commands_of_its_shell() {
+    let program = if cfg!(windows) {
+        r"C:\Windows\System32\cmd.exe"
+    } else {
+        "/bin/zsh"
+    };
+    let shell = if cfg!(windows) {
+        SessionShell::Cmd
+    } else {
+        SessionShell::Posix
+    };
+    let origin = |profile: &str| LaunchOrigin {
+        id: "l".into(),
+        parent: "parent".into(),
+        parent_agent: None,
+        parent_program: None,
+        profile: profile.into(),
+        model: None,
+        effort: None,
+        prompt_bytes: None,
+        launched_ms: 1,
+    };
+    assert_eq!(language(program, None), shell);
+    assert_eq!(language(program, Some(&origin("shell"))), shell);
+    for agent in ["claude", "codex", "agy"] {
+        assert_eq!(language(program, Some(&origin(agent))), SessionShell::Agent);
     }
 }
