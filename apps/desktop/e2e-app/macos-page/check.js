@@ -312,9 +312,9 @@ async function windows(first) {
     const saved = await invoke('read_settings')
     await tell('other-grouping', saved.pagerAgentGrouping)
   } else {
-    const next = await invoke('read_settings')
-    next.pagerAgentGrouping = 'machine'
-    await invoke('write_settings', { next })
+    await invoke('write_settings', {
+      patch: { pagerAgentGrouping: 'machine' },
+    })
   }
   await tell(label + '-attached', true)
   await go('second-attached')

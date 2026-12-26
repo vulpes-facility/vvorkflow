@@ -26,6 +26,7 @@ import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import {
   DEFAULT_SETTINGS,
+  settingsPatch,
   type ColorTheme,
   type ExternalTerminalApp,
   type Settings,
@@ -243,8 +244,13 @@ export function SettingsView({
     setProblem(undefined)
     setChanged(next)
     queryClient.setQueryData(['settings'], next)
+    // Only what changed goes to the app core, which keeps the other
+    // settings as they are now, also the ones of another window.
     const save = async () => {
-      queryClient.setQueryData(['settings'], await source.write(next))
+      queryClient.setQueryData(
+        ['settings'],
+        await source.write(settingsPatch(settings, next)),
+      )
       setChanged(undefined)
       if (
         next.worktreeRoot !== settings.worktreeRoot ||

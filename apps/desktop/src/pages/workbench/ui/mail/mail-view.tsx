@@ -1,4 +1,4 @@
-import { type ReactNode } from 'react'
+import { useId, type ReactNode } from 'react'
 import { Bot, BotOff, Globe, Hash, Info, Check, ListFilter } from 'lucide-react'
 import {
   Button,
@@ -79,6 +79,7 @@ export function MailView({
 }) {
   const { current, workspace, agents, rooms, room, agent, filter, setFilter } =
     pager
+  const groupId = useId()
   if (!workspace) return null
   const placeOf = (item: PagerAgent) =>
     item.run
@@ -155,17 +156,24 @@ export function MailView({
               {filter.trim() ? 'No matching agents' : 'No agents registered'}
             </p>
           )}
-          {groups.map((group) => (
+          {groups.map((group, index) => (
             <div key={group.key}>
               {group.title && (
                 <h4
+                  id={`${groupId}-${index}`}
                   className="truncate px-3 py-1 text-xs font-medium text-muted-foreground"
                   title={group.title}
                 >
                   {group.title}
                 </h4>
               )}
-              <ul aria-label={group.title || 'Live agents'}>
+              {/* A list with a heading takes its name from the heading. */}
+              <ul
+                aria-labelledby={
+                  group.title ? `${groupId}-${index}` : undefined
+                }
+                aria-label={group.title ? undefined : 'Live agents'}
+              >
                 {group.agents.map((item) => (
                   <li key={item.id}>
                     <AgentRow

@@ -363,13 +363,17 @@ export function readSettings(): Promise<AppSettings> {
 }
 
 /**
- * Keeps new settings of the app, and gives them back.
+ * Applies a change of the settings of the app, a JSON Merge Patch with the
+ * approvals to add or remove, to the settings of now, and gives them back.
  *
- * @throws {EngineRequestError} `failedPrecondition` when the app cannot
- *   write them; the old settings then stay.
+ * @throws {EngineRequestError} `invalidArgument` for a setting that the app
+ *   does not have or a value out of its range, and `failedPrecondition` when
+ *   the app cannot write them; the old settings then stay.
  */
-export function writeSettings(next: AppSettings): Promise<AppSettings> {
-  return command('write_settings', { next }, appSettings)
+export function writeSettings(
+  patch: Record<string, unknown>,
+): Promise<AppSettings> {
+  return command('write_settings', { patch }, appSettings)
 }
 
 const externalTerminal = z.object({

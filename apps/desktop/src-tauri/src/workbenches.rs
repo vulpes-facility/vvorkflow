@@ -317,13 +317,14 @@ impl Workbenches {
         Ok(Claim::Owned(kept))
     }
 
-    /// Only the other workbenches need to read the saved settings again.
-    fn settings_recipients(&self, writer: &str) -> Vec<String> {
+    /// The workbenches that read the saved settings again: each one but the
+    /// window that changed them, or each one after a change of the app core.
+    fn settings_recipients(&self, writer: Option<&str>) -> Vec<String> {
         self.views
             .lock()
             .unwrap()
             .keys()
-            .filter(|label| label.as_str() != writer)
+            .filter(|label| Some(label.as_str()) != writer)
             .cloned()
             .collect()
     }
@@ -334,8 +335,11 @@ impl Workbenches {
 }
 
 /// Send no settings data. Release the views lock before emitting an event.
-pub fn settings_changed(app: &AppHandle, writer: &str) {
-    for label in app.state::<Workbenches>().settings_recipients(writer) {
+pub fn settings_changed(app: &AppHandle, writer: Option<&str>) {
+    let Some(views) = app.try_state::<Workbenches>() else {
+        return;
+    };
+    for label in views.settings_recipients(writer) {
         let _ = app.emit_to(label.as_str(), "settings-changed", ());
     }
 }
@@ -623,15 +627,23 @@ mod tests {
     }
 
     #[test]
-    fn a_settings_save_notifies_other_open_workbenches_on_all_engines() {
+    fn a_settings_change_notifies_each_window_but_the_one_that_made_it() {
         let views = three_windows();
-        let mut labels = views.settings_recipients("workbench-1");
+        let mut labels = views.settings_recipients(Some("workbench-1"));
         labels.sort();
         assert_eq!(labels, ["main", "workbench-2"]);
+        // A change of the app core itself, such as the removal of an
+        // engine, goes to each window.
+        let mut labels = views.settings_recipients(None);
+        labels.sort();
+        assert_eq!(labels, ["main", "workbench-1", "workbench-2"]);
         views.remove("main");
-        assert_eq!(views.settings_recipients("workbench-2"), ["workbench-1"]);
+        assert_eq!(
+            views.settings_recipients(Some("workbench-2")),
+            ["workbench-1"]
+        );
         views.remove("workbench-1");
-        assert!(views.settings_recipients("workbench-2").is_empty());
+        assert!(views.settings_recipients(Some("workbench-2")).is_empty());
     }
 
     // Start on a saved engine whose credential the app could not read, then

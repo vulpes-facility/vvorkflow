@@ -202,6 +202,10 @@ test('the header groups live agents and the filter keeps the selected history', 
     'desktop-tests',
     'Ended',
   ])
+  // Each group is a list with the name of its heading.
+  const lists = page.getByRole('region', { name: 'Agents' }).getByRole('list')
+  await expect(lists.first()).toHaveAccessibleName('vvorkflow')
+  await expect(lists.last()).toHaveAccessibleName('Ended')
   const menu = page.getByRole('button', { name: 'Group agents by' })
   await menu.press('Enter')
   await expect(
@@ -215,6 +219,7 @@ test('the header groups live agents and the filter keeps the selected history', 
   await menu.click()
   await page.getByRole('menuitemradio', { name: 'No groups' }).click()
   await expect(titles).toHaveText(['Ended'])
+  await expect(lists.first()).toHaveAccessibleName('Live agents')
   await expect
     .poll(() => page.evaluate(() => window.keptSettings?.pagerAgentGrouping))
     .toBe('none')
