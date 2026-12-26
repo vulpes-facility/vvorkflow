@@ -277,9 +277,43 @@ fn unknown_member(sent: &serde_json::Value, kept: &serde_json::Value) -> Option<
     }
 }
 
+/// The first member that `patch` names and the settings do not have, with
+/// its path. `kept` is the settings after the patch, read into their type
+/// and back. The check reads the patch itself, so it also finds a member
+/// with `null`, which the merge takes away. The entries of a map, such as
+/// `agentCommands`, have names of their own, and `null` takes an entry away,
+/// also one that is not there; only the members of each entry count.
+fn unknown_in_patch(patch: &serde_json::Value, kept: &serde_json::Value) -> Option<String> {
+    let serde_json::Value::Object(members) = patch else {
+        return None;
+    };
+    // A map takes an empty object as its default, and a setting of another
+    // kind never does.
+    let defaults = serde_json::to_value(Settings::default()).ok()?;
+    members.iter().find_map(|(key, value)| {
+        let Some(known) = kept.get(key) else {
+            return Some(key.clone());
+        };
+        let map = defaults
+            .get(key)
+            .and_then(serde_json::Value::as_object)
+            .is_some_and(serde_json::Map::is_empty);
+        if !map {
+            return unknown_member(value, known).map(|inner| format!("{key}.{inner}"));
+        }
+        let serde_json::Value::Object(entries) = value else {
+            return None;
+        };
+        entries.iter().find_map(|(name, entry)| {
+            let inner = unknown_member(entry, known.get(name)?)?;
+            Some(format!("{key}.{name}.{inner}"))
+        })
+    })
+}
+
 /// Reads `value` into `T`, and refuses a member that `T` does not have,
-/// also inside a map entry or an approval. A settings file keeps its own
-/// read, which drops such members (`Settings::from_file`).
+/// also one with `null` or one inside an approval. A settings file keeps
+/// its own read, which drops such members (`Settings::from_file`).
 fn exact<T: Serialize + serde::de::DeserializeOwned>(
     value: serde_json::Value,
     prefix: &str,
@@ -379,8 +413,15 @@ impl SettingsFile {
         self.change(writer, |settings| {
             let mut value =
                 serde_json::to_value(&*settings).map_err(|e| invalid(&e.to_string()))?;
-            merge(&mut value, serde_json::Value::Object(members));
-            *settings = exact(value, "")?;
+            let patch = serde_json::Value::Object(members);
+            merge(&mut value, patch.clone());
+            let next: Settings =
+                serde_json::from_value(value).map_err(|e| invalid(&e.to_string()))?;
+            let kept = serde_json::to_value(&next).map_err(|e| invalid(&e.to_string()))?;
+            if let Some(path) = unknown_in_patch(&patch, &kept) {
+                return Err(invalid(&format!("The settings have no {path}.")));
+            }
+            *settings = next;
             if let Some(change) = approvals {
                 let approved = &mut settings.approved_worktrees;
                 approved.retain(|entry| !change.remove.contains(entry));
@@ -671,6 +712,71 @@ mod tests {
         let kept = file.update(json!({"previewTabs": false}), None).unwrap();
         assert!(!kept.preview_tabs);
         assert_eq!(kept.approved_worktrees, loaded.approved_worktrees);
+    }
+
+    // A member with `null` is gone after the merge, so the check reads the
+    // patch itself: a patch with such a member changes nothing, also its
+    // other members. `null` for an entry of a map stays a deletion.
+    #[test]
+    fn a_patch_with_an_unknown_member_set_to_null_changes_nothing() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("settings.json");
+        let heard = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let file = SettingsFile::load(path.clone()).with_notice({
+            let heard = heard.clone();
+            move |_| {
+                heard.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        });
+        let start = file
+            .update(
+                json!({"agentCommands": {"b:codex": {"program": "codex", "args": []}}}),
+                Some("workbench-1"),
+            )
+            .unwrap();
+        let disk = std::fs::read(&path).unwrap();
+        let count = || heard.load(std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(count(), 1);
+
+        for (refused, member) in [
+            (json!({"previewTab": null}), "previewTab"),
+            (
+                json!({"previewTab": null, "previewTabs": false}),
+                "previewTab",
+            ),
+            (
+                json!({"agentCommands": {"b:codex": {"argz": null, "program": "changed"}}}),
+                "agentCommands.b:codex.argz",
+            ),
+            (
+                json!({"approvedWorktrees": {"add": [{"engine": "b", "project": "/code/app", "path": "/code/app-b", "note": null}]}}),
+                "approvedWorktrees.add.note",
+            ),
+        ] {
+            let error = file.update(refused, Some("workbench-1")).unwrap_err();
+            assert_eq!(error.code, ErrorCode::InvalidArgument);
+            assert_eq!(error.message, format!("The settings have no {member}."));
+            assert_eq!(file.read(), start);
+            assert_eq!(std::fs::read(&path).unwrap(), disk);
+            assert_eq!(count(), 1);
+        }
+
+        // An entry that is not there any more is no change, and one that is
+        // there goes away.
+        file.update(
+            json!({"agentCommands": {"gone:codex": null}}),
+            Some("workbench-1"),
+        )
+        .unwrap();
+        assert_eq!(count(), 1);
+        let kept = file
+            .update(
+                json!({"agentCommands": {"b:codex": null}}),
+                Some("workbench-1"),
+            )
+            .unwrap();
+        assert!(kept.agent_commands.is_empty());
+        assert_eq!(count(), 2);
     }
 
     // The settings compare as the file keeps them: the same folder of the
