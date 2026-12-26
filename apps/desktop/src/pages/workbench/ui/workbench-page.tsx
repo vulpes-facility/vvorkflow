@@ -104,6 +104,10 @@ import {
   focusGroupAt,
   stepGroup,
 } from './editor-area/tabs'
+import {
+  resetGroupSizes,
+  toggleGroupSize,
+} from './editor-area/editor-group-sizes'
 import { ClosedTabHistory, closedTab } from '../model/closed-tabs'
 import { documentKey, EditorDocumentHub } from '../model/editor-documents'
 import { EditorDocuments, type DocumentEdit } from './editor/shared-document'
@@ -655,6 +659,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     entry(id, commandName(id), run)
   const activePanel = active?.panel
   const dock = active?.dock
+  const [split, setSplit] = useState(false)
   const activeFile = tabFile(active?.params)
   // The tabs that the user closed in the workspace of the window, for Reopen
   // closed tab; a switch to another workspace starts a new list.
@@ -1137,6 +1142,16 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     ),
     ...command('focus-next-group', dock && (() => stepGroup(dock, 1))),
     ...command('focus-previous-group', dock && (() => stepGroup(dock, -1))),
+    ...command(
+      'reset-editor-group-sizes',
+      dock && split ? () => resetGroupSizes(dock) : undefined,
+    ),
+    ...command(
+      'toggle-editor-group-size',
+      dock && activePanel && split
+        ? () => toggleGroupSize(dock, activePanel.group)
+        : undefined,
+    ),
     ...(platform === 'macos'
       ? command('close-window', closeWindow)
       : command('exit', windowControls?.quit)),
@@ -1451,6 +1466,10 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       openNewTerminals(api)
       const panels = () => setTabIds(new Set(api.panels.map(({ id }) => id)))
       panels()
+      // The same dock can gain or lose a group without changing its active tab.
+      const groups = () => setSplit(api.groups.length > 1)
+      groups()
+      api.onDidLayoutChange(groups)
       const activate = () => {
         const panel = api.activePanel
         setPalette((current) => (current === 'language' ? undefined : current))
@@ -1814,16 +1833,16 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                     dismiss: () => reportDrop(undefined),
                   })
                 }
-                onOpenToSide={
-                  props.files &&
-                  ((ids) => {
-                    const files = ids.flatMap((id) => entryOfNodeId(id) ?? [])
+                // Open to the side shows wherever Open shows: both open tabs
+                // only with the files of the engine, and both tell each open.
+                onOpenToSide={(ids) => {
+                  const files = ids.flatMap((id) => entryOfNodeId(id) ?? [])
+                  if (props.files)
                     openTab((api) =>
                       openFilesTogether(api, files, { side: true }),
                     )
-                    for (const id of ids) props.onOpenFile?.(id)
-                  })
-                }
+                  for (const id of ids) props.onOpenFile?.(id)
+                }}
                 onOpenFile={(id, open) => {
                   const entry = entryOfNodeId(id)
                   if (props.files && entry)

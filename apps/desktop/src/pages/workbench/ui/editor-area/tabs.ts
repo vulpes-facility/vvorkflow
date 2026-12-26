@@ -6,6 +6,7 @@ import type {
   IDockviewPanel,
 } from 'dockview-react'
 import type { IdeOpen, TerminalSession } from '@/shared/api'
+import { groupRect } from './editor-group-sizes'
 import { isMarkdown } from '@/shared/markdown'
 import { hostOf } from '../../model/browser'
 import type { CloseGuard } from '../../model/close-guard'
@@ -358,8 +359,8 @@ export function closeTabs(
  */
 export function orderedGroups(api: DockviewApi): DockviewGroupPanel[] {
   return [...api.groups].sort((a, b) => {
-    const left = a.element.getBoundingClientRect()
-    const right = b.element.getBoundingClientRect()
+    const left = groupRect(api, a)
+    const right = groupRect(api, b)
     return left.top - right.top || left.left - right.left
   })
 }
@@ -929,7 +930,7 @@ export function workspaceState(
   const groups = orderedGroups(api).filter((group) =>
     group.panels.some((panel) => tabOf(panel.params)),
   )
-  const rects = groups.map((group) => group.element.getBoundingClientRect())
+  const rects = groups.map((group) => groupRect(api, group))
   const state = captureTabs(
     groups.map((group) => {
       const panels = group.panels.map((panel) => {

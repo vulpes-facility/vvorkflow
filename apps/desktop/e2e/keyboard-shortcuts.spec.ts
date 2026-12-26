@@ -115,7 +115,16 @@ for (const { id, keys, spoken, modifier } of [
       expect(tree).toContain(spoken)
       expect(tree).not.toContain(keys[0])
       await filter.fill('pointer')
-      await expect(count).toHaveText('16 results')
+      await expect(count).toHaveText('22 results')
+      await filter.fill('pointer divider')
+      await expect(list.getByRole('term')).toHaveText([
+        'Reset the side bar width',
+        'Equalize adjacent editor groups',
+      ])
+      await filter.fill('mouse forward')
+      await expect(list.getByRole('term')).toHaveText(
+        'Go forward in the editor',
+      )
       await filter.fill('explorer range')
       await expect(list.getByRole('term')).toHaveText([
         'Select a range in Explorer',
