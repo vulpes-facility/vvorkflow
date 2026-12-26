@@ -249,11 +249,47 @@ pub struct SettingsFile {
 /// A change of the approved worktrees: each entry to take away, then each
 /// entry to add. The array has the entries of all engines, so a window
 /// changes only its entries and keeps the others as they are now.
-#[derive(Default, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct ApprovalChange {
     add: Vec<WorktreeApproval>,
     remove: Vec<WorktreeApproval>,
+}
+
+/// The first member of `sent` that `kept` does not have, with its path,
+/// where `kept` is the same value after a read into its type and back. A
+/// read drops a member that its type does not have, such as `engin` in
+/// place of `engine`, so this finds the members that a patch would lose.
+fn unknown_member(sent: &serde_json::Value, kept: &serde_json::Value) -> Option<String> {
+    use serde_json::Value;
+    match (sent, kept) {
+        (Value::Object(sent), Value::Object(kept)) => {
+            sent.iter().find_map(|(key, value)| match kept.get(key) {
+                None => Some(key.clone()),
+                Some(known) => unknown_member(value, known).map(|inner| format!("{key}.{inner}")),
+            })
+        }
+        (Value::Array(sent), Value::Array(kept)) => sent
+            .iter()
+            .zip(kept)
+            .find_map(|(value, known)| unknown_member(value, known)),
+        _ => None,
+    }
+}
+
+/// Reads `value` into `T`, and refuses a member that `T` does not have,
+/// also inside a map entry or an approval. A settings file keeps its own
+/// read, which drops such members (`Settings::from_file`).
+fn exact<T: Serialize + serde::de::DeserializeOwned>(
+    value: serde_json::Value,
+    prefix: &str,
+) -> Result<T, EngineError> {
+    let read: T = serde_json::from_value(value.clone()).map_err(|e| invalid(&e.to_string()))?;
+    let kept = serde_json::to_value(&read).map_err(|e| invalid(&e.to_string()))?;
+    match unknown_member(&value, &kept) {
+        Some(path) => Err(invalid(&format!("The settings have no {prefix}{path}."))),
+        None => Ok(read),
+    }
 }
 
 /// Merges `patch` into `target` by JSON Merge Patch (RFC 7396): an object
@@ -334,25 +370,17 @@ impl SettingsFile {
         let approvals = members
             .remove("approvedWorktrees")
             .map(|value| {
-                value
-                    .is_object()
-                    .then(|| serde_json::from_value::<ApprovalChange>(value).ok())
-                    .flatten()
-                    .ok_or_else(|| invalid("Add or remove approved worktrees one by one."))
+                if !value.is_object() {
+                    return Err(invalid("Add or remove approved worktrees one by one."));
+                }
+                exact::<ApprovalChange>(value, "approvedWorktrees.")
             })
             .transpose()?;
         self.change(writer, |settings| {
             let mut value =
                 serde_json::to_value(&*settings).map_err(|e| invalid(&e.to_string()))?;
-            if let Some(key) = members.keys().find(|key| {
-                !value
-                    .as_object()
-                    .is_some_and(|fields| fields.contains_key(*key))
-            }) {
-                return Err(invalid(&format!("The settings have no {key}.")));
-            }
             merge(&mut value, serde_json::Value::Object(members));
-            *settings = serde_json::from_value(value).map_err(|e| invalid(&e.to_string()))?;
+            *settings = exact(value, "")?;
             if let Some(change) = approvals {
                 let approved = &mut settings.approved_worktrees;
                 approved.retain(|entry| !change.remove.contains(entry));
@@ -404,6 +432,10 @@ impl SettingsFile {
             let mut current = self.lock();
             let mut next = current.clone();
             edit(&mut next)?;
+            next.validate()?;
+            self.resolve_root(&current, &mut next)?;
+            // Compare the settings as the file would keep them, so that the
+            // same folder in another form writes nothing and tells nobody.
             if next == *current {
                 return Ok(next);
             }
@@ -415,37 +447,37 @@ impl SettingsFile {
         Ok(kept)
     }
 
-    /// Keeps new settings: it writes a new file, and then puts it in the
-    /// place of the file, so that a stop of the app leaves the old settings
-    /// or the new ones. Fails when the app cannot write it
-    /// (`failedPrecondition`), and then keeps the old settings.
-    fn keep(
-        &self,
-        current: &mut Settings,
-        mut settings: Settings,
-    ) -> Result<Settings, EngineError> {
-        settings.validate()?;
-        let failed = |message: std::io::Error| EngineError {
+    fn failed(&self, message: std::io::Error) -> EngineError {
+        EngineError {
             code: ErrorCode::FailedPrecondition,
             message: format!(
                 "The app cannot keep the settings in {}: {message}.",
                 self.file.display()
             ),
-        };
+        }
+    }
+
+    /// Gives a new folder of the linked worktrees as the real path that the
+    /// engine reads back with no call to the file system.
+    fn resolve_root(&self, current: &Settings, settings: &mut Settings) -> Result<(), EngineError> {
         if current.worktree_root != settings.worktree_root
             && let Some(base) = &mut settings.worktree_root
         {
-            // The engine reads this text back as a real path, with no
-            // call to the file system.
-            let path = vvorkflow_engine::RealPath::resolve(&*base).map_err(failed)?;
+            let path = vvorkflow_engine::RealPath::resolve(&*base).map_err(|e| self.failed(e))?;
             if !path.as_path().is_dir() {
-                return Err(EngineError {
-                    code: ErrorCode::InvalidArgument,
-                    message: "Select a folder for linked worktrees.".into(),
-                });
+                return Err(invalid("Select a folder for linked worktrees."));
             }
             *base = path.as_str().to_owned();
         }
+        Ok(())
+    }
+
+    /// Keeps new settings: it writes a new file, and then puts it in the
+    /// place of the file, so that a stop of the app leaves the old settings
+    /// or the new ones. Fails when the app cannot write it
+    /// (`failedPrecondition`), and then keeps the old settings.
+    fn keep(&self, current: &mut Settings, settings: Settings) -> Result<Settings, EngineError> {
+        let failed = |message| self.failed(message);
         if let Some(folder) = self.file.parent() {
             std::fs::create_dir_all(folder).map_err(failed)?;
         }
@@ -593,6 +625,92 @@ mod tests {
             );
             assert_eq!(file.read(), kept);
         }
+    }
+
+    // A read into the type of an entry drops a member that the type does
+    // not have, such as `engin`, so the patch refuses it before the merge.
+    // The read of a settings file still drops such members of an old file.
+    #[test]
+    fn a_patch_refuses_a_member_that_an_entry_does_not_have_and_an_old_file_still_loads() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("settings.json");
+        std::fs::write(
+            &path,
+            r#"{"colorTheme":"dark","unknownSetting":1,"agentCommands":{"b:codex":{"program":"codex","args":[],"extra":true}},"approvedWorktrees":[{"engine":"b","project":"/code/app","path":"/code/app-b","note":"x"}]}"#,
+        )
+        .unwrap();
+        let file = SettingsFile::load(path);
+        let loaded = file.read();
+        assert_eq!(loaded.color_theme, ColorTheme::Dark);
+        assert_eq!(
+            loaded.agent_commands,
+            [("b:codex".to_owned(), command("codex"))].into()
+        );
+        assert_eq!(loaded.approved_worktrees, [approval("b", "/code/app-b")]);
+
+        for (refused, member) in [
+            (
+                json!({"approvedWorktrees": {"add": [{"engin": "remote", "project": "p", "path": "t"}]}}),
+                "approvedWorktrees.add.engin",
+            ),
+            (
+                json!({"approvedWorktrees": {"remove": [{"engine": "b", "project": "/code/app", "path": "/code/app-b", "note": "x"}]}}),
+                "approvedWorktrees.remove.note",
+            ),
+            (
+                json!({"agentCommands": {"b:codex": {"program": "x", "args": [], "argz": []}}}),
+                "agentCommands.b:codex.argz",
+            ),
+            (json!({"previewTab": false}), "previewTab"),
+        ] {
+            let error = file.update(refused, None).unwrap_err();
+            assert_eq!(error.code, ErrorCode::InvalidArgument);
+            assert_eq!(error.message, format!("The settings have no {member}."));
+            assert_eq!(file.read(), loaded);
+        }
+        let kept = file.update(json!({"previewTabs": false}), None).unwrap();
+        assert!(!kept.preview_tabs);
+        assert_eq!(kept.approved_worktrees, loaded.approved_worktrees);
+    }
+
+    // The settings compare as the file keeps them: the same folder of the
+    // linked worktrees in another form changes nothing.
+    #[test]
+    fn the_same_worktree_folder_in_another_form_writes_nothing_and_tells_nobody() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path().join("worktrees");
+        std::fs::create_dir(&root).unwrap();
+        let path = folder.path().join("config").join("settings.json");
+        let heard = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let file = SettingsFile::load(path.clone()).with_notice({
+            let heard = heard.clone();
+            move |_| {
+                heard.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        });
+        let kept = file
+            .update(
+                json!({"worktreeRoot": root.to_str().unwrap()}),
+                Some("workbench-1"),
+            )
+            .unwrap();
+        let resolved = kept.worktree_root.clone().unwrap();
+        let written = std::fs::read(&path).unwrap();
+        std::fs::write(&path, "the file that a second write would replace").unwrap();
+        let same = std::path::Path::new(&resolved).join(".");
+        let again = file
+            .update(
+                json!({"worktreeRoot": same.to_str().unwrap()}),
+                Some("workbench-1"),
+            )
+            .unwrap();
+        assert_eq!(again, kept);
+        assert_eq!(heard.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "the file that a second write would replace"
+        );
+        assert!(!written.is_empty());
     }
 
     #[test]
