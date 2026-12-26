@@ -357,17 +357,8 @@ test(
         'notes.md shows in the Explorer',
       )
       await doubleClick('the first tabs of the window', undefined, 0)
-      const row = await session.findText('[role="treeitem"]', 'notes.md')
-      await row!.click()
-      await session.keys([Key.enter])
-      await until(
-        async () => (await activeTitle(session)) === 'notes.md',
-        'the tab of notes.md is active',
-      )
-      await doubleClick('a file tab, no move')
-      await doubleClick('a file tab, a move of 2 px', undefined, 2)
-      // Two groups: the strip of the group that is not active, then of the
-      // active group.
+      // Two groups, before they fill: the first press on the strip of the
+      // group that is not active makes it active.
       await session.keys([Key.control, '\\'])
       await until(
         async () =>
@@ -376,8 +367,43 @@ test(
           )) === 2 || undefined,
         'Split editor right makes two groups',
       )
-      await doubleClick('two groups, the group that is not active', 0)
+      await doubleClick('two groups, the left group that is not active', 0)
+      await doubleClick('two groups, the right group that is not active', 1)
       await doubleClick('two groups, the active group')
+      // A terminal with the keyboard focus is the active tab of its group.
+      await newTerminal(session)
+      await until(
+        async () =>
+          (await session.run<boolean>(
+            `return document.activeElement?.matches('.dv-active-group textarea[aria-label="Terminal input"]') ?? false`,
+          )) || undefined,
+        'the new terminal has the keyboard focus',
+      )
+      await doubleClick('a terminal with the keyboard focus, its own group')
+      await newTerminal(session)
+      await until(
+        async () =>
+          (await session.run<boolean>(
+            `return document.activeElement?.matches('textarea[aria-label="Terminal input"]') ?? false`,
+          )) || undefined,
+        'a terminal has the keyboard focus again',
+      )
+      const other = await session.run<number>(
+        `return [...document.querySelectorAll('.dv-groupview')].findIndex((group) => !group.classList.contains('dv-active-group'))`,
+      )
+      await doubleClick(
+        'a terminal with the keyboard focus, the other group',
+        other,
+      )
+      const row = await session.findText('[role="treeitem"]', 'notes.md')
+      await row!.click()
+      await session.keys([Key.enter])
+      await until(
+        async () => (await activeTitle(session)) === 'notes.md',
+        'the tab of notes.md is active',
+      )
+      await doubleClick('a file tab, no move', undefined, 0)
+      await doubleClick('a file tab, a move of 2 px')
       // Many tabs, until little room stays in the active group.
       for (let tab = 0; tab < 30; tab++) {
         const point = await emptyStrip(session)
