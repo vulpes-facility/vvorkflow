@@ -12,6 +12,7 @@ Version 0.20 adds these changes to [version 0.19](https://github.com/vulpes-faci
 - [Android Settings](architecture/android.md#settings) keeps the theme, text sizes, editor word wrap and update checks on the phone.
 - The row of the tabs of a group is as wide as its tabs, also when a tab cuts a long title, so the count of the hidden tabs and the scroll of the row are right ([Editor tabs](conventions/design.md#editor-tabs), rule 1).
 - On Android, switching from an editor to a [terminal](architecture/android.md#terminals-and-recovery) no longer makes the soft keyboard disappear just after it opens.
+- A drop of files on a Git Bash terminal pastes their paths in the form of Git Bash, such as `/c/Users/…` ([Dropped paths](architecture/terminals.md#dropped-paths)).
 - When two engines connect to each other at the same time, [Pager](architecture/mail.md#pager-between-engines) keeps the other engine's agents in the list and available for messages while it switches links.
 - While a switch of the workspace runs for more than 300 ms, the status bar shows "Opening" and the name of the workspace with a progress mark ([Workspace switches](architecture/workspaces.md#workspace-switches)).\
   Each switch marks the time of each of its phases for the performance tools of the page.
