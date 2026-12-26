@@ -695,23 +695,26 @@ impl<'a> Link<'a> {
             }) {
                 return Err(());
             }
-            // One engine at a time listens on a saved address, so a newly
-            // authenticated link replaces every route there: a half-open
-            // socket after the peer wakes, or the runs of an instance that
-            // restarted or handed over without a close. Dropping a route
-            // drops its sender, which also ends its link.
-            routes.retain(|r| {
-                if r.address.as_ref() != Some(peer) {
-                    return true;
+            // At most one ready link and one waiting for its first roster
+            // share this address. Both belong to the same engine and keep
+            // the same history of earlier instances.
+            if let Some(current) = routes
+                .live
+                .values()
+                .find(|r| r.address.as_ref() == Some(peer))
+            {
+                replaced.clone_from(&current.replaced);
+                if current.engine != engine {
+                    replaced.push_back(current.engine);
+                    if replaced.len() > MAX_REPLACED {
+                        replaced.pop_front();
+                    }
                 }
-                replaced.append(&mut r.replaced);
-                replaced.push_back(r.engine);
-                false
-            });
-            replaced.retain(|id| *id != engine);
-            while replaced.len() > MAX_REPLACED {
-                replaced.pop_front();
             }
+            // A restart or handover invalidates the old runs at once. For
+            // the same instance, keep routing over the ready link until
+            // publish receives the complete roster on its replacement.
+            routes.retain(|r| r.address.as_ref() != Some(peer) || r.engine == engine && r.ready);
         }
         routes.live.insert(
             id,

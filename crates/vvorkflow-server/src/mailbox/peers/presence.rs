@@ -81,8 +81,16 @@ impl Routes {
         // matching run IDs settle early. Missing runs wait for the timer.
         self.lost
             .retain(|id, (seen, _)| seen.peer != peer && !runs.contains_key(id));
+        let first = !route.ready;
         route.runs = runs;
         route.ready = true;
+        // Only the first complete roster switches the link. Updates on the
+        // old link must not close its replacement while it is still waiting.
+        // This roster already settles presence for the same peer.
+        if first && let Some(address) = route.address.clone() {
+            self.live
+                .retain(|link, other| *link == id || other.address.as_ref() != Some(&address));
+        }
         Ok(())
     }
 }

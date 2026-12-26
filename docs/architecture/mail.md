@@ -439,9 +439,11 @@ The history survives a restart, a handover, an update and a reboot within a day.
    The accepting engine reads the address from the grant of the authenticated device certificate.\
    The desktop engine that holds the listener of the device handles its mail links ([Engine versions](engine.md#engine-versions)).\
    A handover turns mail off on the previous engine before the new engine opens the listener.\
-   Thus the engines keep one route for each saved address.\
-   A new authenticated link for an address MUST replace the previous route and its runs at once.\
-   This also applies to a new engine instance after a restart, an update or a handover.\
+   Thus the engines use one route for each saved address.\
+   If a second link connects the same two engine instances, the receiver MUST keep the first route until the second link has a complete roster.\
+   It MUST switch the route and its runs together.\
+   If the first link closes or either owner revokes access, the receiver MUST remove the route at once.\
+   This also applies when a different engine instance authenticates for that address after a restart, an update or a handover.\
    The previous engine can leave a half-open connection without a close.\
    Thus a public agent ID MUST NOT resolve to a run of the previous engine.\
    An engine outside app management can run next to the desktop engine with the same device identity.\

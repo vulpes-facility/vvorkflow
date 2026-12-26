@@ -847,6 +847,86 @@ async fn a_half_open_link_and_a_local_handover_preserve_the_runs_for_notices() {
 }
 
 #[tokio::test]
+async fn a_second_link_to_the_same_engine_keeps_the_first_until_its_roster_is_complete() {
+    let mail = Mail::default();
+    let (_, access, _) = mail.join("local".into(), Agent::Claude);
+    let remote = Mail::default();
+    let (first, _, _) = remote.join("first".into(), Agent::Codex);
+    let saved = "127.0.0.1:7879".parse().unwrap();
+    let engine = remote.peers.instance;
+    let (mut old, _, _) = accept_engine(&mail, engine, saved).await;
+    publish(&old, remote.roster());
+    let (link, channel, mut peer) = accept_engine(&mail, engine, saved).await;
+    let (ready, mut complete) = watch::channel(false);
+    tokio::select! {
+        biased;
+        result = link.exchange(channel, Some(&ready)) => panic!("{result:?}"),
+        () = async {
+            remote.unregister(&mut remote.members(), first);
+            let (second, _, _) = remote.join("second".into(), Agent::Codex);
+            peer.send(&Packet::RosterPart(remote.roster())).await.unwrap();
+            tokio::task::yield_now().await;
+            let Answer::Once(list) = mail.call(access, Command::List).unwrap() else {
+                panic!("missing agent list")
+            };
+            assert_eq!(list["peers"][0]["id"], json!(first));
+            assert!(mail.peers.describe(second).is_none());
+            let send = Command::Send {
+                target: Target::Agent(first.to_string()),
+                key: "before".into(),
+                body: "hello".into(),
+            };
+            let Answer::Forward(receipt) = mail.call(access, send).unwrap() else {
+                panic!("missing delivery")
+            };
+            let out = delivery(old.outgoing.try_recv().ok());
+            assert_eq!(out.to, first);
+            old.finish(out, Delivery::Accepted);
+            assert!(receipt.await.unwrap().is_ok());
+
+            peer.send(&Packet::Roster(HashMap::new())).await.unwrap();
+            complete.changed().await.unwrap();
+            assert!(old.outgoing.is_closed());
+            assert!(mail.peers.describe(first).is_none());
+            assert!(mail.peers.describe(second).is_some());
+        } => {}
+    }
+}
+
+#[tokio::test]
+async fn a_pending_link_cannot_restore_a_revoked_or_restarted_peer() {
+    for revoke in [true, false] {
+        let mail = Arc::new(Mail::default());
+        let peer = Mail::default();
+        let (run, _, _) = peer.join("remote".into(), Agent::Codex);
+        let saved = "127.0.0.1:7879".parse().unwrap();
+        let engine = peer.peers.instance;
+        let (old, _, _) = accept_engine(&mail, engine, saved).await;
+        publish(&old, peer.roster());
+        let (pending, _, _) = accept_engine(&mail, engine, saved).await;
+        // An update on the original link keeps the new one pending.
+        publish(&old, peer.roster());
+        assert!(!pending.outgoing.is_closed());
+        assert!(mail.peers.describe(run).is_some());
+
+        let _new = if revoke {
+            mail.set_peers(false, Vec::new());
+            None
+        } else {
+            Some(accept_engine(&mail, Uuid::new_v4(), saved).await)
+        };
+        assert!(old.outgoing.is_closed());
+        assert!(mail.peers.describe(run).is_none());
+        assert!(
+            mail.peers
+                .routes()
+                .publish(pending.id, peer.roster())
+                .is_err()
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_restarted_engine_replaces_the_runs_of_its_previous_instance() {
     let mail = Mail::default();
     let (_, access, _) = mail.join("local".into(), Agent::Claude);
