@@ -479,6 +479,43 @@ test('a terminal keeps its output while another tab is open', async ({
   )
 })
 
+test('the status bar shows the release of the earlier engine of the active terminal', async ({
+  page,
+}) => {
+  await page.goto(
+    '/iframe.html?id=screens-workbench--terminal-earlier-engine&viewMode=story&globals=a11y.manual:!true',
+  )
+  await page
+    .locator('.xterm-screen')
+    .filter({ visible: true })
+    .first()
+    .waitFor()
+  const status = page.getByRole('contentinfo', { name: 'Status' })
+  const engine = status.getByRole('button', { name: /^Local engine/ })
+  const literal = (text: string) => text.replaceAll('.', '\\.')
+  const shows = async (label: string, release: string) => {
+    await expect(engine.getByText(label, { exact: true })).toBeVisible()
+    await expect(engine).toHaveAttribute('title', `Engine v${release}`)
+    // The visible label starts the name, and the description follows it.
+    await expect(engine).toHaveAccessibleName(
+      new RegExp(`^${literal(label)}\\W+Engine v${literal(release)}$`),
+    )
+  }
+
+  // The engine of an earlier release runs the terminal of the active tab.
+  await shows('Local engine · v0.19.0', '0.19.0')
+  const before = await status.boundingBox()
+
+  // A terminal of the engine of the window shows that engine as before.
+  await page.getByRole('tab', { name: /^zsh feat\/terminal-tabs/ }).click()
+  await shows('Local engine', '0.20.0')
+  // The label is not a notice: the status bar keeps its place and height.
+  expect(await status.boundingBox()).toEqual(before)
+
+  await page.getByRole('tab', { name: /^zsh feat\/explorer/ }).click()
+  await shows('Local engine · v0.19.0', '0.19.0')
+})
+
 test('a terminal tells its session when it stops and starts to show', async ({
   page,
 }) => {

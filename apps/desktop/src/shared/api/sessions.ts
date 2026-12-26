@@ -65,6 +65,12 @@ export interface TerminalSession {
    */
   shell?: SessionShell
   /**
+   * The release of the earlier engine on the same computer that runs the
+   * session, or none for a session of the engine of the window
+   * (`docs/architecture/engine.md`, "Engine versions").
+   */
+  engineVersion?: string
+  /**
    * Sends the screen and the output of the session to `sink`, until the
    * returned function stops it.
    */
@@ -183,6 +189,7 @@ export class SessionHub implements RecoveryPart {
         folder: info.folder,
         fromAgent: Boolean(info.launched),
         shell: info.shell ?? undefined,
+        engineVersion: info.engineVersion ?? undefined,
         subscribe: (sink) => {
           if (!entry.sinks.has(sink)) entry.sinks.set(sink, new Set())
           if (entry.inputError) sink.inputError?.(entry.inputError)

@@ -37,6 +37,30 @@ export function currentEngineName(list: EngineList | undefined): string {
   return engineName(list, list?.current ?? null)
 }
 
+/**
+ * The label and the description of the engine item of the status bar
+ * (`docs/architecture/workbench.md`, "Settings", rule 5): the engine of the
+ * window with its release, or, while the active tab is a terminal of an
+ * earlier engine, the release of that engine also in the label.
+ */
+export function engineStatus(
+  name: string,
+  windowVersion: string | undefined,
+  terminalVersion: string | undefined,
+): { label: string; description: string } {
+  if (terminalVersion)
+    return {
+      label: `${name} · v${terminalVersion}`,
+      description: `Engine v${terminalVersion}`,
+    }
+  return {
+    label: name,
+    description: windowVersion
+      ? `Engine v${windowVersion}`
+      : 'the engine of the app',
+  }
+}
+
 /** The name of an engine of the connection manager, or of the local engine. */
 export function engineName(
   list: EngineList | undefined,

@@ -63,6 +63,8 @@ import {
 const app = process.env.VVORKFLOW_APP
 /** The app of the last release, with its engine next to it. */
 const earlierApp = process.env.VVORKFLOW_EARLIER_APP
+/** The release of that app, such as `0.19.0`. */
+const earlierVersion = process.env.VVORKFLOW_EARLIER_VERSION
 /** A video of more than one part of 1 MiB. */
 const video = process.env.VVORKFLOW_LONG_VIDEO
 const driver = 'http://127.0.0.1:4444'
@@ -259,6 +261,20 @@ test(
         async () => (await screen(session)).includes('42-old'),
         'its screen comes back',
       )
+      // The engine of the last release runs the terminal of the active tab,
+      // so the engine in the status bar shows its release
+      // (docs/architecture/workbench.md, "Settings", rule 5).
+      if (earlierVersion) {
+        const label = await until(
+          () =>
+            session.run<string | null>(
+              'return [...document.querySelectorAll("[data-status-item]")].find((item) => item.title === arguments[0])?.textContent ?? null',
+              `Engine v${earlierVersion}`,
+            ),
+          'the engine in the status bar names the last release',
+        )
+        assert.ok(label.includes(`· v${earlierVersion}`), label)
+      }
     } finally {
       await session.close()
     }

@@ -137,7 +137,7 @@ import { recentMenu } from '../model/recent-menu'
 import { menusFor, type CommandEntry } from '../model/menus'
 import { mainEditor, selectedText } from './editor/main-editor'
 import { showLineHistory } from './editor/line-blame'
-import { currentEngineName, engineName } from '../model/engines'
+import { currentEngineName, engineName, engineStatus } from '../model/engines'
 import {
   choiceId,
   workspaceChoices,
@@ -442,19 +442,6 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     [agentUsage, engine, queryCache],
   )
   const openExternalTerminal = local ? props.onOpenExternalTerminal : undefined
-  const engineItem: StatusItem[] = engines
-    ? [
-        {
-          id: 'engine',
-          label: currentEngineName(engineList.data),
-          icon: engineList.data?.current ? Server : Laptop,
-          description: props.engineVersion
-            ? 'Engine v' + props.engineVersion
-            : 'the engine of the app',
-          onClick: props.settings ? () => runCommand('engines') : undefined,
-        },
-      ]
-    : []
   // A switch to another workspace writes the backup of this one first, or
   // asks about the edits of a window with no workspace, as the Welcome tab
   // does before it opens a workspace. The focus of another window changes
@@ -703,6 +690,27 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     return () => subscription.dispose()
   }, [activePanel])
   const activeId = activePanel?.id
+  // The session of the active tab, when it is a terminal.
+  const activeTerminal = props.terminals?.find(
+    (session) => terminalPanelId(session.id) === activeId,
+  )
+  // The engine item names the release of the engine that runs the terminal
+  // of the active tab, when an earlier engine runs it
+  // (docs/architecture/workbench.md, "Settings", rule 5).
+  const engineItem: StatusItem[] = engines
+    ? [
+        {
+          id: 'engine',
+          ...engineStatus(
+            currentEngineName(engineList.data),
+            props.engineVersion,
+            activeTerminal?.engineVersion,
+          ),
+          icon: engineList.data?.current ? Server : Laptop,
+          onClick: props.settings ? () => runCommand('engines') : undefined,
+        },
+      ]
+    : []
   const activeUnsaved = useSyncExternalStore(guard.subscribe, () =>
     activeId === undefined ? false : guard.has(activeId),
   )
@@ -1165,12 +1173,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
           ? () => findInTerminal(activePanel)
           : undefined,
     ),
-    ...command(
-      'terminal-clear',
-      props.terminals?.find(
-        (session) => terminalPanelId(session.id) === activeId,
-      )?.clear,
-    ),
+    ...command('terminal-clear', activeTerminal?.clear),
     ...command('replace', code ? inEditor(openReplacePanel) : undefined),
     ...command(
       'toggle-word-wrap',
