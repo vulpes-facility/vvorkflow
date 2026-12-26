@@ -78,6 +78,8 @@ export interface ExplorerTreeProps {
    * group of `group` or in a new group at `zone` (`useExplorerDrag`).
    */
   onOpenFiles?: (files: RowPlace[], group: Element, zone: GroupZone) => void
+  /** Tells why a drop of entries on a terminal pastes nothing. */
+  onDropRefused?: (message: string) => void
   /** The id of a row to select and focus as soon as it shows. */
   reveal?: string
   /** Tells that the row of `reveal` took the focus. */
@@ -127,6 +129,7 @@ export function ExplorerTree({
   onSelect,
   actions = {},
   onOpenFiles,
+  onDropRefused,
   reveal,
   onRevealed,
 }: ExplorerTreeProps) {
@@ -259,6 +262,7 @@ export function ExplorerTree({
     closed: (node) => node.expandable && !expanded.has(node.id),
     expand: (id) => toggle(id, true),
     transfer: actions.transfer,
+    refuse: onDropRefused,
     openFiles: onOpenFiles,
   })
   // The native Edit menu of macOS can send a clipboard event to the row

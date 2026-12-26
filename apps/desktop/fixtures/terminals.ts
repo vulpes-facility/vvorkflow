@@ -1,5 +1,6 @@
 import {
   SessionHub,
+  type SessionShell,
   type TerminalSession,
   type TerminalSink,
 } from '../src/shared/api'
@@ -80,18 +81,20 @@ declare global {
 
 /**
  * A session that writes a fixed transcript, as a running process would, and
- * ends at the line `exit`, as a shell does.
+ * ends at the line `exit`, as a shell does. Its engine tells `shell`.
  */
 function transcript(
   id: string,
   title: string,
   lines: string[],
+  shell: SessionShell = 'posix',
 ): TerminalSession {
   const sinks = new Set<TerminalSink>()
   let line = ''
   return {
     id,
     title,
+    shell,
     subscribe(sink) {
       sinks.add(sink)
       sink.output(lines.join('\r\n'), () => {})
@@ -186,6 +189,7 @@ export const lateSizeTerminal: TerminalSession = (() => {
     folder: '/code',
     columns: 80,
     rows: 24,
+    shell: 'posix',
   })
   return {
     ...session,
@@ -231,6 +235,7 @@ export const windowsTerminal: TerminalSession = (() => {
     folder: 'C:\\code',
     columns: 80,
     rows: 24,
+    shell: 'powershell',
   })
   return {
     ...session,
@@ -290,6 +295,7 @@ export const longTitleTerminal: TerminalSession = transcript(
   [
     `${prompt('~/code/vvorkflow.terminal-tabs', 'feat/workbench-tab-maximum-width')}claude`,
   ],
+  'other',
 )
 
 /** Twenty shells, more than the 16 WebGL contexts of a Chromium page. */
@@ -318,41 +324,57 @@ export function linkTerminal(windows: boolean): TerminalSession {
   const url = (relative: string) =>
     `file://${windows ? '/' : ''}${root.replaceAll('\\', '/')}/${relative}`
   return {
-    ...liveTranscript('file-links', windows ? 'pwsh' : 'zsh', [
-      `${windows ? '> ' : prompt(root, 'feat/terminal-tabs')}pnpm test`,
-      path('apps/desktop/src/pages/workbench/editor-area.tsx:3:5'),
-      link(url('scratch.md'), 'scratch.md'),
-      `${root}${path('/apps/desktop/src')}`,
-      link(
-        windows ? 'file:///C:/Windows/win.ini' : 'file:///etc/hosts',
-        'hosts',
-      ),
-      path('apps/desktop/src/gone.tsx:1'),
-      'https://en.wikipedia.org/wiki/Rust_(programming_language).',
-      'https://user:secret@example.com',
-      link('https://user@example.com', 'Private report'),
-      link('http:foo', 'Missing slashes'),
-      link('HTTPS://Example.com/a b', 'Public report'),
-      link('HTTPS://bücher.example:443/a b?part=1#top', 'https://good.example'),
-      // Longer than a row of the terminal, so it wraps.
-      `https://example.com/${'a'.repeat(300)}/end`,
-    ]),
+    ...liveTranscript(
+      'file-links',
+      windows ? 'pwsh' : 'zsh',
+      [
+        `${windows ? '> ' : prompt(root, 'feat/terminal-tabs')}pnpm test`,
+        path('apps/desktop/src/pages/workbench/editor-area.tsx:3:5'),
+        link(url('scratch.md'), 'scratch.md'),
+        `${root}${path('/apps/desktop/src')}`,
+        link(
+          windows ? 'file:///C:/Windows/win.ini' : 'file:///etc/hosts',
+          'hosts',
+        ),
+        path('apps/desktop/src/gone.tsx:1'),
+        'https://en.wikipedia.org/wiki/Rust_(programming_language).',
+        'https://user:secret@example.com',
+        link('https://user@example.com', 'Private report'),
+        link('http:foo', 'Missing slashes'),
+        link('HTTPS://Example.com/a b', 'Public report'),
+        link(
+          'HTTPS://bücher.example:443/a b?part=1#top',
+          'https://good.example',
+        ),
+        // Longer than a row of the terminal, so it wraps.
+        `https://example.com/${'a'.repeat(300)}/end`,
+      ],
+      windows ? 'powershell' : 'posix',
+    ),
     folder: root,
   }
 }
 
 /** Two terminal sessions; the last one is the active tab. */
 export const terminals: TerminalSession[] = [
-  transcript('agent-explorer', 'codex feat/explorer', [
-    `${prompt('~/code/vvorkflow.explorer', 'feat/explorer')}codex`,
-  ]),
+  transcript(
+    'agent-explorer',
+    'codex feat/explorer',
+    [`${prompt('~/code/vvorkflow.explorer', 'feat/explorer')}codex`],
+    'other',
+  ),
   transcript('shell-terminal-tabs', 'zsh feat/terminal-tabs', shellLines),
 ]
 
 /** A terminal that an agent launched, which opens behind the active tab. */
 export const launchedTerminal: TerminalSession = {
-  ...transcript('launched-claude', 'claude', [
-    `${prompt('~/code/vvorkflow.terminal-tabs', 'feat/terminal-tabs')}claude --model sonnet`,
-  ]),
+  ...transcript(
+    'launched-claude',
+    'claude',
+    [
+      `${prompt('~/code/vvorkflow.terminal-tabs', 'feat/terminal-tabs')}claude --model sonnet`,
+    ],
+    'other',
+  ),
   fromAgent: true,
 }

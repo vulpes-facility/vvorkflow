@@ -5,6 +5,7 @@ import type { RowPlace, TreeNode } from '../../model/explorer'
 import {
   DRAG_DISTANCE,
   EXPAND_DELAY,
+  copies,
   dragLabel,
   dropLabel,
   groupZone,
@@ -14,7 +15,8 @@ import {
   type ExplorerDropTarget,
   type GroupZone,
 } from '../../model/explorer-drag'
-import { pastePathsEvent } from '../../model/os-drop'
+import { pastePathsEvent, systemDragEvent } from '../../model/os-drop'
+import { shellOf } from '../../model/paste-paths'
 import { ExplorerDragLayer } from './explorer-drag-layer'
 
 /** What a drag of entries of the Explorer asks of the tree and the page. */
@@ -34,6 +36,8 @@ export interface ExplorerDragHost {
   transfer?: (kind: 'copy' | 'move', items: RowPlace[], place: RowPlace) => void
   /** Opens files in the editor group of `group`, or splits it at `zone`. */
   openFiles?: (files: RowPlace[], group: Element, zone: GroupZone) => void
+  /** Tells why a drop on a terminal pastes nothing. */
+  refuse?: (message: string) => void
 }
 
 interface Found {
@@ -44,6 +48,8 @@ interface Found {
 
 interface Pending {
   pointer: number
+  /** The tree that has the capture of the pointer during the drag. */
+  list?: Element
   x: number
   y: number
   node: TreeNode
@@ -109,9 +115,12 @@ function targetAt(host: ExplorerDragHost, x: number, y: number) {
   const place = node && host.placeOf(node)
   if (row && node && place)
     return { target: { kind: 'explorer', place }, element: row, node } as Found
-  const terminal = under.closest('[data-drop-zone="terminal"]')
+  const terminal = under.closest<HTMLElement>('[data-drop-zone="terminal"]')
   if (terminal)
-    return { target: { kind: 'terminal' }, element: terminal } as Found
+    return {
+      target: { kind: 'terminal', shell: shellOf(terminal.dataset.shell) },
+      element: terminal,
+    } as Found
   const group =
     under.closest('[data-drop-zone="editor"]') && under.closest('.dv-groupview')
   if (!group) return
@@ -130,8 +139,9 @@ function targetAt(host: ExplorerDragHost, x: number, y: number) {
  * starts after a move of `DRAG_DISTANCE`, so a click with a modifier still
  * selects. A drop on a row moves or copies, a drop on an editor group opens
  * or splits, and a drop on a terminal pastes the paths. Escape, a blur of
- * the window, a modal dialog and a cancel of the pointer end it with no
- * change.
+ * the window, a modal dialog, a drag of the system and a cancel of the
+ * pointer end it with no change. As in a drag of the system, the page gets
+ * no other key during the drag.
  */
 export function useExplorerDrag(host: ExplorerDragHost) {
   // The handlers of the window and the timer read the host of the last
@@ -157,6 +167,8 @@ export function useExplorerDrag(host: ExplorerDragHost) {
       })
     }
     pending.current = undefined
+    if (drag?.list?.hasPointerCapture(drag.pointer))
+      drag.list.releasePointerCapture(drag.pointer)
     listeners.current?.abort()
     listeners.current = undefined
     delete document.documentElement.dataset.explorerDrag
@@ -188,14 +200,20 @@ export function useExplorerDrag(host: ExplorerDragHost) {
       if (drag.timer) window.clearTimeout(drag.timer)
       drag.hover = hover
       drag.timer = hover
-        ? window.setTimeout(() => latest.current.expand(hover), EXPAND_DELAY)
+        ? window.setTimeout(() => {
+            if (pending.current !== drag) return
+            if (hasModal()) return stop()
+            latest.current.expand(hover)
+          }, EXPAND_DELAY)
         : undefined
     }
     const rect = found?.element.getBoundingClientRect()
     // A refused target shows its reason and no highlight.
     const ok = plan && plan.kind !== 'refuse'
+    // Only a move or a copy of entries copies: a paste or an open does not.
+    const copy = copies(plan)
     document.documentElement.dataset.explorerDrag = ok
-      ? drag.copy
+      ? copy
         ? 'copy'
         : 'move'
       : 'none'
@@ -203,7 +221,7 @@ export function useExplorerDrag(host: ExplorerDragHost) {
       x,
       y,
       label: dragLabel(drag.items),
-      copy: drag.copy,
+      copy,
       box:
         rect && ok
           ? plan.kind === 'open'
@@ -227,6 +245,7 @@ export function useExplorerDrag(host: ExplorerDragHost) {
     // A refusal of the Explorer tells its reason, as a paste does.
     if (target.kind === 'explorer')
       host.transfer?.(copy ? 'copy' : 'move', items, target.place)
+    else if (plan.kind === 'refuse') host.refuse?.(plan.message)
     else if (plan.kind === 'paste')
       element.dispatchEvent(
         new CustomEvent(pastePathsEvent, { detail: plan.text }),
@@ -241,16 +260,16 @@ export function useExplorerDrag(host: ExplorerDragHost) {
     drag.items = latest.current.itemsOf(drag.node)
     if (!drag.items.length) return stop()
     list.setPointerCapture(pointer)
+    drag.list = list
     const controller = new AbortController()
     listeners.current = controller
     const { signal } = controller
-    // The held keys change a move to a copy and back during the drag.
+    // The held keys change a move to a copy and back during the drag, and
+    // no other key reaches the page, so no key opens a dialog or a rename.
     const keys = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        event.stopPropagation()
-        return stop()
-      }
+      event.preventDefault()
+      event.stopPropagation()
+      if (event.key === 'Escape') return stop()
       const current = pending.current
       if (!current?.at) return
       const copy = isCopyDrag(event, latest.current.platform)
@@ -261,6 +280,18 @@ export function useExplorerDrag(host: ExplorerDragHost) {
     window.addEventListener('keydown', keys, { capture: true, signal })
     window.addEventListener('keyup', keys, { capture: true, signal })
     window.addEventListener('blur', stop, { signal })
+    // A drag of the system over the window ends this drag.
+    window.addEventListener(systemDragEvent, stop, { signal })
+    // A modal dialog that opens by another way ends it too.
+    const dialogs = new MutationObserver(() => {
+      if (hasModal()) stop()
+    })
+    dialogs.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributeFilter: ['open', 'hidden', 'data-closed'],
+    })
+    signal.addEventListener('abort', () => dialogs.disconnect())
   }
 
   /** Arms a drag at a press on a row. */
@@ -302,7 +333,7 @@ export function useExplorerDrag(host: ExplorerDragHost) {
     onPointerUp: (event: React.PointerEvent) => {
       const drag = pending.current
       if (!drag || event.pointerId !== drag.pointer) return
-      if (!drag.items || event.button !== 0) return stop()
+      if (!drag.items || event.button !== 0 || hasModal()) return stop()
       drag.copy = isCopyDrag(event, latest.current.platform)
       update(event.clientX, event.clientY)
       drop()

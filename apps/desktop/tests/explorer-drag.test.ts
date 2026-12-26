@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
+  badgeStart,
+  copies,
   dragLabel,
   dropLabel,
   groupZone,
@@ -8,6 +10,7 @@ import {
   planExplorerDrop,
 } from '../src/pages/workbench/model/explorer-drag.ts'
 import type { RowPlace } from '../src/pages/workbench/model/explorer.ts'
+import { otherProgramMessage } from '../src/pages/workbench/model/paste-paths.ts'
 
 // Drags of entries of the Explorer (docs/architecture/workbench.md,
 // "Explorer drags").
@@ -121,21 +124,33 @@ describe('planExplorerDrop', () => {
     ).toBeUndefined()
   })
 
-  it('pastes quoted paths in a terminal, for the shell of the engine', () => {
+  it('pastes quoted paths in a terminal, for the shell that its engine tells', () => {
     expect(
-      planExplorerDrop([file('a b.ts'), root], { kind: 'terminal' }, false),
-    ).toEqual({ kind: 'paste', text: "'/code/app/a b.ts' /code/app " })
+      planExplorerDrop(
+        [file('a b.ts'), root],
+        { kind: 'terminal', shell: 'posix' },
+        false,
+      ),
+    ).toEqual({ kind: 'paste', text: "'/code/app/a b.ts' '/code/app' " })
     const windows = 'C:\\code\\app'
     expect(
       planExplorerDrop(
         [file('a b.ts', windows), file('c.ts', windows)],
-        { kind: 'terminal' },
+        { kind: 'terminal', shell: 'cmd' },
         false,
       ),
     ).toEqual({
       kind: 'paste',
-      text: '"C:\\code\\app\\a b.ts" C:\\code\\app\\c.ts ',
+      text: '"C:\\code\\app\\a b.ts" "C:\\code\\app\\c.ts" ',
     })
+    // The worktree never chooses the quotes: an agent takes no paste.
+    expect(
+      planExplorerDrop(
+        [file('a.ts')],
+        { kind: 'terminal', shell: 'other' },
+        true,
+      ),
+    ).toEqual({ kind: 'refuse', message: otherProgramMessage })
   })
 })
 
@@ -158,5 +173,26 @@ describe('the labels of a drag', () => {
     )
     expect(dragLabel([file('src/a.ts')])).toBe('a.ts')
     expect(dragLabel([file('a.ts'), folder('src')])).toBe('2 items')
+  })
+
+  it('shows Copy only for a copy of entries, not for a paste or an open', () => {
+    const place = folder('src')
+    expect(
+      copies({ kind: 'transfer', transfer: 'copy', items: [], place }),
+    ).toBe(true)
+    expect(
+      copies({ kind: 'transfer', transfer: 'move', items: [], place }),
+    ).toBe(false)
+    expect(copies({ kind: 'paste', text: "'/a' " })).toBe(false)
+    expect(copies({ kind: 'open', files: [], zone: 'right' })).toBe(false)
+    expect(copies(undefined)).toBe(false)
+  })
+
+  it('puts the badge after the pointer, or before it at the edge of the window', () => {
+    expect(badgeStart(100, 200, 1440)).toBe(114)
+    // At x = 1430 of 1440, the badge goes to the left of the pointer.
+    expect(badgeStart(1430, 200, 1440)).toBe(1216)
+    // A badge wider than the room before the pointer starts at the edge.
+    expect(badgeStart(100, 1400, 1440)).toBe(4)
   })
 })

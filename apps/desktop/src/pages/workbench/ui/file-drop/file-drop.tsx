@@ -12,12 +12,14 @@ import {
 import { folderOf, placeOf, type TreeNode } from '../../model/explorer'
 import type { Notice } from '../../model/notices'
 import { hasModal } from '../../model/command-input'
+import { shellOf } from '../../model/paste-paths'
 import {
   dropHint,
   parentFolder,
   pastePathsEvent,
   planDrop,
   remoteDropMessage,
+  systemDragEvent,
   type DropContext,
   type DropPlan,
   type DropZone,
@@ -58,8 +60,13 @@ function zoneAt(
   const element = target?.closest<HTMLElement>('[data-drop-zone]')
   if (!target || !element) return
   const kind = element.dataset.dropZone
-  if (kind === 'terminal' || kind === 'editor')
-    return { zone: { kind }, element, target }
+  if (kind === 'terminal')
+    return {
+      zone: { kind, shell: shellOf(element.dataset.shell) },
+      element,
+      target,
+    }
+  if (kind === 'editor') return { zone: { kind }, element, target }
   if (kind !== 'explorer') return
   const row = target.closest<HTMLElement>('[role="treeitem"][data-node-id]')
   const place =
@@ -161,6 +168,7 @@ export function FileDrop({
   }
 
   const onDrag = useEffectEvent((drag: FileDrag) => {
+    window.dispatchEvent(new Event(systemDragEvent))
     // A modal dialog, such as the question before a copy, takes no drop.
     if (drag.type === 'leave' || hasModal()) return setHover(undefined)
     const found = zoneAt(drag.x, drag.y)

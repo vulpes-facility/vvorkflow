@@ -1,7 +1,8 @@
-import { childPath, isWindowsPath, type Platform } from '@/shared/lib'
+import type { SessionShell } from '@/shared/api'
+import { childPath, type Platform } from '@/shared/lib'
 import { canTransfer, folderOf, type RowPlace } from './explorer'
-import { formatDroppedPaths } from './os-drop'
 import { worktreeName } from './display-path'
+import { pastePaths } from './paste-paths'
 
 /**
  * A drag of entries of the Explorer with the mouse
@@ -56,7 +57,8 @@ export type ExplorerDropTarget =
   | { kind: 'explorer'; place: RowPlace }
   /** An editor group, or its tab strip, which opens the files in it. */
   | { kind: 'editor'; zone: GroupZone }
-  | { kind: 'terminal' }
+  /** A terminal, and the shell that the engine tells for its session. */
+  | { kind: 'terminal'; shell?: SessionShell }
 
 /** What a drop of entries of the Explorer does at its target. */
 export type ExplorerDropPlan =
@@ -86,14 +88,11 @@ export function planExplorerDrop(
   if (!items.length) return
   switch (target.kind) {
     case 'terminal':
-      return {
-        kind: 'paste',
-        // The shell of a terminal runs on the engine of the worktree.
-        text: formatDroppedPaths(
-          items.map(({ worktree, path }) => childPath(worktree, path)),
-          isWindowsPath(items[0]!.worktree),
-        ),
-      }
+      // The shell of a terminal runs on the engine of the worktree.
+      return pastePaths(
+        items.map(({ worktree, path }) => childPath(worktree, path)),
+        target.shell,
+      )
     case 'editor': {
       const files = items.filter(({ kind }) => kind === 'file')
       return files.length
@@ -140,6 +139,25 @@ export function dropLabel(plan: ExplorerDropPlan): string {
     case 'refuse':
       return plan.message
   }
+}
+
+/** Whether a plan copies, so that its badge shows **Copy**. */
+export function copies(plan: ExplorerDropPlan | undefined): boolean {
+  return plan?.kind === 'transfer' && plan.transfer === 'copy'
+}
+
+/** The gap between the pointer and its badge, and the least room at an edge. */
+const BADGE_GAP = 14
+const BADGE_EDGE = 4
+
+/**
+ * The start of the badge on one axis: after the pointer, or before it when
+ * the badge does not fit there, and never out of the window.
+ */
+export function badgeStart(point: number, size: number, room: number): number {
+  const after = point + BADGE_GAP
+  if (after + size <= room - BADGE_EDGE) return after
+  return Math.max(BADGE_EDGE, point - BADGE_GAP - size)
 }
 
 /** The words of the dragged items, for the badge next to the pointer. */

@@ -485,7 +485,9 @@ test('Explorer clipboard keys follow the layout when a letter changes position',
     code: 'Period',
     ctrlKey: true,
   })
-  await expect(page.getByRole('dialog')).toHaveAccessibleName(
-    'Paste scratch.md into apps/desktop',
-  )
+  // A paste copies with no question when the name is free.
+  await expect(
+    page.getByRole('treeitem', { name: /^scratch\.md/ }),
+  ).toHaveCount(2)
+  await expect(page.getByRole('dialog')).toHaveCount(0)
 })

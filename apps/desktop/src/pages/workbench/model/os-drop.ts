@@ -1,4 +1,6 @@
-import { displayPath, isWindowsPath } from '@/shared/lib'
+import type { SessionShell } from '@/shared/api'
+import { isWindowsPath } from '@/shared/lib'
+import { pastePaths } from './paste-paths'
 import { worktreeName } from './display-path'
 
 /**
@@ -41,7 +43,8 @@ export interface FileDropSource {
 
 /** The part of the window under the pointer. */
 export type DropZone =
-  | { kind: 'terminal' }
+  /** A terminal, and the shell that the engine tells for its session. */
+  | { kind: 'terminal'; shell?: SessionShell }
   /** The Explorer, and the folder of the row under the pointer, if any. */
   | { kind: 'explorer'; folder?: { worktree: string; path: string } }
   | { kind: 'editor' }
@@ -75,8 +78,6 @@ export interface DropContext {
   worktrees: readonly string[]
   /** Whether the window shows a workspace. */
   workspace: boolean
-  /** Whether the shells of the terminals are shells of Windows. */
-  windows: boolean
 }
 
 /**
@@ -89,19 +90,11 @@ export const remoteDropMessage =
   'Local files cannot be dropped into a remote engine.'
 
 /**
- * The paths for a shell, each one quoted as the terminals of the system
- * quote a dropped file: in double quotes on Windows, in single quotes
- * elsewhere, only when the path has a character that the shell reads. The
- * text ends with a space, so that the next word stays apart.
+ * The event of each drag of the system over the window, on `window`. A drag
+ * of entries of the Explorer ends at once with no change, so that only one
+ * drag shows and drops.
  */
-export function formatDroppedPaths(paths: string[], windows: boolean): string {
-  const quoted = paths.map((dropped) => {
-    const path = displayPath(dropped)
-    if (/^[\w@%+=:,./\\-]+$/.test(path)) return path
-    return windows ? `"${path}"` : `'${path.replaceAll("'", `'\\''`)}'`
-  })
-  return `${quoted.join(' ')} `
-}
+export const systemDragEvent = 'vvorkflow:system-drag'
 
 /**
  * The folder of a path of this computer: `/` and `C:\` for an entry at the
@@ -164,13 +157,10 @@ export function planDrop(
   const folders = items.filter((item) => item.kind === 'folder')
   switch (zone.kind) {
     case 'terminal':
-      return {
-        kind: 'paste',
-        text: formatDroppedPaths(
-          items.map((item) => item.path),
-          context.windows,
-        ),
-      }
+      return pastePaths(
+        items.map((item) => item.path),
+        zone.shell,
+      )
     case 'explorer': {
       const { folder } = zone
       if (folder) {

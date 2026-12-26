@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
   dropHint,
-  formatDroppedPaths,
   inWorktree,
   parentFolder,
   planDrop,
@@ -9,6 +8,7 @@ import {
   type DropContext,
   type DroppedItem,
 } from '../src/pages/workbench/model/os-drop.ts'
+import { earlierEngineMessage } from '../src/pages/workbench/model/paste-paths.ts'
 
 const file = (real: string, path = real): DroppedItem => ({
   path,
@@ -19,20 +19,6 @@ const folder = (real: string, path = real): DroppedItem => ({
   path,
   real,
   kind: 'folder',
-})
-
-describe('the paths of a drop on a terminal', () => {
-  it('quote a path with a character of the shell, as the terminals of each system do', () => {
-    expect(
-      formatDroppedPaths(['/code/app/a.txt', "/tmp/it's here.md"], false),
-    ).toBe(`/code/app/a.txt '/tmp/it'\\''s here.md' `)
-    expect(
-      formatDroppedPaths(
-        ['C:\\code\\a.txt', '\\\\?\\C:\\Users\\Kim Lee\\b $x.txt'],
-        true,
-      ),
-    ).toBe(`C:\\code\\a.txt "C:\\Users\\Kim Lee\\b $x.txt" `)
-  })
 })
 
 describe('the folder of a dropped file', () => {
@@ -69,7 +55,6 @@ describe('the plan of a drop', () => {
     local: true,
     worktrees: ['/code/app'],
     workspace: true,
-    windows: false,
   }
   const items = [file('/code/app/a.md'), folder('/tmp/docs')]
 
@@ -102,10 +87,13 @@ describe('the plan of a drop', () => {
     ).toEqual({ kind: 'refuse', message: remoteDropMessage })
   })
 
-  it('pastes the paths in a terminal', () => {
+  it('pastes the paths in a terminal, in the quotes of the shell that its engine tells', () => {
+    expect(
+      planDrop({ kind: 'terminal', shell: 'posix' }, items, context),
+    ).toEqual({ kind: 'paste', text: `'/code/app/a.md' '/tmp/docs' ` })
     expect(planDrop({ kind: 'terminal' }, items, context)).toEqual({
-      kind: 'paste',
-      text: '/code/app/a.md /tmp/docs ',
+      kind: 'refuse',
+      message: earlierEngineMessage,
     })
   })
 

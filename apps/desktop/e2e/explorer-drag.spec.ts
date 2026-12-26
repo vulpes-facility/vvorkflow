@@ -6,6 +6,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 declare global {
   interface Window {
     terminalInput?: string[]
+    dragFiles?: (drag: object) => void
   }
 }
 
@@ -14,6 +15,33 @@ const story = (id: string, platform = 'macos') =>
 
 const row = (page: Page, name: RegExp) =>
   page.getByRole('treeitem', { name }).first()
+
+const status = (page: Page) => page.locator('footer[aria-label="Status"]')
+
+/**
+ * Presses the mouse on `from` and moves it to a point of `to`, with `keys`
+ * held after the press: Control before a press opens the menu on macOS.
+ */
+async function hold(
+  page: Page,
+  from: Locator,
+  to: Locator,
+  { keys = [], at }: { keys?: string[]; at?: (box: Box) => Point } = {},
+) {
+  // A dialog that closes can still take the press until it is gone.
+  await from.hover({ trial: true })
+  const source = (await from.boundingBox())!
+  await page.mouse.move(source.x + 20, source.y + source.height / 2)
+  await page.mouse.down()
+  for (const key of keys) await page.keyboard.down(key)
+  const box = (await to.boundingBox())!
+  const point = at?.(box) ?? {
+    x: box.x + Math.min(40, box.width / 2),
+    y: box.y + box.height / 2,
+  }
+  await page.mouse.move(point.x, point.y, { steps: 8 })
+  return point
+}
 
 /**
  * Drags `from` to a point of `to` with the mouse, with `keys` held, and
@@ -29,16 +57,7 @@ async function drag(
     at,
   }: { keys?: string[]; rest?: number; at?: (box: Box) => Point } = {},
 ) {
-  const source = (await from.boundingBox())!
-  await page.mouse.move(source.x + 20, source.y + source.height / 2)
-  for (const key of keys) await page.keyboard.down(key)
-  await page.mouse.down()
-  const box = (await to.boundingBox())!
-  const point = at?.(box) ?? {
-    x: box.x + Math.min(40, box.width / 2),
-    y: box.y + box.height / 2,
-  }
-  await page.mouse.move(point.x, point.y, { steps: 8 })
+  await hold(page, from, to, { keys, at })
   if (rest) await page.waitForTimeout(rest)
   await page.mouse.up()
   for (const key of keys) await page.keyboard.up(key)
@@ -54,16 +73,9 @@ test('a drag moves into a folder, Ctrl or Option copies, and a name in use asks 
     ['macos', 'Alt'],
   ] as const) {
     await page.goto(story('explorer', platform))
-    const scratch = row(page, /^scratch\.md/)
-    const desktop = row(page, /^desktop\b/)
     // The badge at the pointer tells a copy in words.
-    const source = (await scratch.boundingBox())!
-    await page.mouse.move(source.x + 20, source.y + source.height / 2)
-    await page.keyboard.down(key)
-    await page.mouse.down()
-    const target = (await desktop.boundingBox())!
-    await page.mouse.move(target.x + 30, target.y + target.height / 2, {
-      steps: 8,
+    await hold(page, row(page, /^scratch\.md/), row(page, /^desktop\b/), {
+      keys: [key],
     })
     await expect(page.getByText('Copy into desktop')).toBeVisible()
     await expect(page.getByText('Copy', { exact: true })).toBeVisible()
@@ -75,10 +87,14 @@ test('a drag moves into a folder, Ctrl or Option copies, and a name in use asks 
     ).toHaveCount(2)
   }
 
-  // A copy into the folder of its file asks for a free name.
-  await drag(page, row(page, /^README\.md/), row(page, /^scratch\.md/), {
-    keys: ['Alt'],
-  })
+  // A copy into the folder of its file asks for a free name. The last
+  // scratch.md is the one beside README.md; the copy is in desktop.
+  await drag(
+    page,
+    row(page, /^README\.md/),
+    page.getByRole('treeitem', { name: /^scratch\.md/ }).last(),
+    { keys: ['Alt'] },
+  )
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByRole('textbox', { name: 'Name' })).toHaveValue(
     'README copy.md',
@@ -95,6 +111,8 @@ test('a drag moves into a folder, Ctrl or Option copies, and a name in use asks 
 test('a drag that rests on a closed folder opens it', async ({ page }) => {
   await page.goto(story('explorer'))
   const dist = row(page, /^dist\b/)
+  // The story shows dist open.
+  await dist.click()
   await expect(dist).toHaveAttribute('aria-expanded', 'false')
   await drag(page, row(page, /^scratch\.md/), dist, { rest: 1200 })
   await expect(dist).toHaveAttribute('aria-expanded', 'true')
@@ -106,9 +124,13 @@ test('a drag to another worktree tells why it does not move', async ({
 }) => {
   await page.goto(story('explorer'))
   await drag(page, row(page, /^scratch\.md/), row(page, /^main\b/))
-  await expect(
-    page.getByRole('dialog', { name: 'Could not transfer the items' }),
-  ).toContainText('same worktree')
+  const dialog = page.getByRole('dialog', {
+    name: 'Could not transfer the items',
+  })
+  await expect(dialog).toContainText('same worktree')
+  // The tree behind the dialog is hidden from the accessibility tree.
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
   await expect(row(page, /^scratch\.md/)).toHaveAttribute('aria-level', '3')
 })
 
@@ -138,20 +160,104 @@ test('a drag of files to an editor group opens them there, or splits the group a
   await expect(row(page, /^scratch\.md/)).toHaveAttribute('aria-level', '3')
 })
 
-test('a drag to a terminal pastes the quoted path for its shell', async ({
+for (const [platform, text] of [
+  ['macos', `'/code/vvorkflow.terminal-tabs/scratch.md' `],
+  ['windows', `'C:\\code\\vvorkflow.terminal-tabs\\scratch.md' `],
+] as const)
+  test(`on ${platform}, a drag to a terminal pastes the path in the quotes of the shell that its engine tells`, async ({
+    page,
+  }) => {
+    // The story has absolute paths, and a zsh or a PowerShell.
+    await page.goto(story('terminal-links', platform))
+    const terminal = page.locator('[data-drop-zone="terminal"]').first()
+    await terminal.locator('.xterm-screen').waitFor()
+    await page.evaluate(() => {
+      window.terminalInput = []
+    })
+    await drag(page, row(page, /^scratch\.md/), terminal, {
+      at: (box) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 }),
+    })
+    await expect
+      .poll(() => page.evaluate(() => window.terminalInput?.join('')))
+      .toContain(text)
+    await expect(row(page, /^scratch\.md/)).toHaveAttribute('aria-level', '3')
+  })
+
+test('a drag to an agent pastes nothing and tells why, and a copy key shows no Copy there', async ({
   page,
 }) => {
   await page.goto(story('terminal'))
-  const terminal = page.locator('[data-drop-zone="terminal"]').first()
+  await page.getByRole('tab', { name: /^codex/ }).click()
+  const terminal = page.locator('[data-drop-zone="terminal"]:visible')
   await terminal.locator('.xterm-screen').waitFor()
   await page.evaluate(() => {
     window.terminalInput = []
   })
-  await drag(page, row(page, /^scratch\.md/), terminal, {
+  await hold(page, row(page, /^scratch\.md/), terminal, {
+    keys: ['Alt'],
     at: (box) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 }),
   })
-  await expect
-    .poll(() => page.evaluate(() => window.terminalInput?.join('')))
-    .toContain(`'~/code/vvorkflow.terminal-tabs/scratch.md' `)
-  await expect(row(page, /^scratch\.md/)).toHaveAttribute('aria-level', '3')
+  const reason = /not a shell whose quotes vvorkflow knows/
+  await expect(page.getByText(reason)).toBeVisible()
+  await expect(page.getByText('Copy', { exact: true })).toHaveCount(0)
+  await page.mouse.up()
+  await page.keyboard.up('Alt')
+  await expect(status(page)).toContainText(reason)
+  expect(await page.evaluate(() => window.terminalInput)).toEqual([])
+})
+
+test('during a drag, Enter opens no rename, and a modal dialog or a drag of the system ends the drag with no change', async ({
+  page,
+}) => {
+  await page.goto(story('explorer'))
+  const scratch = row(page, /^scratch\.md/)
+  const desktop = row(page, /^desktop\b/)
+  // The page gets no key but Escape and the copy key during a drag.
+  await hold(page, scratch, desktop)
+  await expect(page.getByText('Move into desktop')).toBeVisible()
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('F2')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByText('Move into desktop')).toBeVisible()
+
+  // A dialog that opens by another way ends the drag.
+  await page.evaluate(() => {
+    const dialog = document.createElement('div')
+    dialog.setAttribute('role', 'dialog')
+    dialog.id = 'probe-dialog'
+    document.body.append(dialog)
+  })
+  await expect(page.getByText('Move into desktop')).toHaveCount(0)
+  await page.evaluate(() => document.getElementById('probe-dialog')?.remove())
+  await page.mouse.up()
+  await expect(scratch).toHaveAttribute('aria-level', '3')
+
+  // A drag of the system over the window ends it too, so one layer shows.
+  const point = await hold(page, scratch, desktop)
+  await page.evaluate(
+    ({ x, y }) => window.dragFiles?.({ type: 'enter', paths: [], x, y }),
+    point,
+  )
+  await expect(page.getByText('Move into desktop')).toHaveCount(0)
+  await page.evaluate(() => window.dragFiles?.({ type: 'leave' }))
+  await page.mouse.up()
+  await expect(scratch).toHaveAttribute('aria-level', '3')
+})
+
+test('the badge stays in the window at its right edge, and cuts a long name', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto(story('files'))
+  const group = page.locator('.dv-groupview').first()
+  await hold(page, row(page, /^scratch\.md/), group, {
+    at: (box) => ({ x: box.x + box.width - 10, y: box.y + box.height / 2 }),
+  })
+  const hint = page.getByText('Split right', { exact: true })
+  await expect(hint).toBeVisible()
+  const badge = (await hint.locator('..').boundingBox())!
+  expect(badge.x).toBeGreaterThanOrEqual(0)
+  expect(badge.x + badge.width).toBeLessThanOrEqual(1440)
+  await page.keyboard.press('Escape')
+  await page.mouse.up()
 })

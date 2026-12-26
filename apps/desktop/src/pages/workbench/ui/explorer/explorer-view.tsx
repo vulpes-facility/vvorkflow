@@ -63,6 +63,8 @@ interface ExplorerViewProps {
   onOpenFile?: (id: string, open: RowOpen) => void
   /** Opens files that the user drags to an editor group (`ExplorerTree`). */
   onOpenFiles?: ExplorerTreeProps['onOpenFiles']
+  /** Tells why a drop on a terminal pastes nothing (`ExplorerTree`). */
+  onDropRefused?: ExplorerTreeProps['onDropRefused']
   /** Opens several files to the side (`ExplorerTree`). */
   onOpenToSide?: (ids: string[]) => void
   /** Tells the id and the kind of each row that the user selects. */
@@ -126,6 +128,7 @@ export function ExplorerView({
   defaultExpanded,
   onOpenFile,
   onOpenFiles,
+  onDropRefused,
   onOpenToSide,
   onSelect,
   onOpenInTerminal,
@@ -434,6 +437,7 @@ export function ExplorerView({
           onSelect={onSelect}
           actions={actions}
           onOpenFiles={onOpenFiles}
+          onDropRefused={onDropRefused}
           reveal={reveal && placeNodeId(reveal.worktree, reveal.path)}
           onRevealed={onRevealed}
         />

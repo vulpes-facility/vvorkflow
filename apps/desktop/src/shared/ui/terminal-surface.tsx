@@ -772,6 +772,8 @@ export function TerminalSurface({
     <div
       data-terminal
       data-drop-zone="terminal"
+      // A drop of paths quotes them for the shell that the engine tells.
+      data-shell={session.shell}
       className="relative h-full min-h-0 bg-terminal py-1 pl-3 font-mono"
     >
       <div ref={host} className="h-full" />

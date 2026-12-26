@@ -1806,6 +1806,14 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                   ((files, at, zone) =>
                     openTab((api) => openDropped(api, files, at, zone)))
                 }
+                onDropRefused={(message) =>
+                  reportDrop({
+                    source: 'Files',
+                    message,
+                    level: 'action',
+                    dismiss: () => reportDrop(undefined),
+                  })
+                }
                 onOpenToSide={
                   props.files &&
                   ((ids) => {
@@ -2498,7 +2506,6 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                         local,
                         worktrees,
                         workspace: workspace !== undefined,
-                        windows: platform === 'windows',
                       }}
                       onOpenFiles={(files, at) =>
                         openTab((api) => {
