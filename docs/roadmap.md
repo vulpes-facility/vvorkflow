@@ -11,6 +11,7 @@ Version 0.21 adds these changes to [version 0.20](https://github.com/vulpes-faci
 - The [Linux user service](architecture/engine.md#automatic-linux-engine-updates) can install signed updates daily when the user turns them on for an archive installation.\
   The desktop shows the update commands for an older remote engine.
 - [Pager](architecture/workbench.md#pager-view) groups and filters agents and opens each room log or agent ledger in one editor tab.
+- When the Workspaces view opens, each engine shows its last list at once, marked as refreshing, until its new list comes, and an action on a row of the last list waits for the new one ([Workspaces view](architecture/workbench.md#workspaces-view), rules 1 and 4).
 
 ## Version 0.20
 

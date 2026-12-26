@@ -4,9 +4,10 @@
 //! their running terminals and of their unsaved drafts, and the window of
 //! this app that shows each one. The shown Workspaces view also reads the
 //! local engine that no window uses, only when it runs: nothing here starts
-//! it.
+//! it. The last answer of each engine stays in memory, so that the view
+//! shows it at once when it opens, while it asks again.
 use std::collections::{BTreeMap, HashMap};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use serde::Serialize;
@@ -49,12 +50,30 @@ pub struct WorkspaceSection {
     current: bool,
     /// Whether the local engine does not run, which the list never starts.
     stopped: bool,
+    /// Whether the engine gave no answer yet, so that the view checks it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    checking: bool,
     /// Why the engine gave no list.
     error: Option<String>,
     /// Whether the fix of the error is in Settings > Engine: a credential
     /// that the app cannot read, or an access that the engine turned off.
     settings: bool,
     workspaces: Vec<WorkspaceRow>,
+}
+
+impl WorkspaceSection {
+    /// The section of an engine with no rows, no error and no state yet.
+    fn new(engine: Option<String>, current: bool) -> Self {
+        Self {
+            engine,
+            current,
+            stopped: false,
+            checking: false,
+            error: None,
+            settings: false,
+            workspaces: Vec::new(),
+        }
+    }
 }
 
 /// One recent workspace of an engine.
@@ -84,7 +103,7 @@ enum Source {
 }
 
 /// Why an engine gave no list, and whether its fix is in Settings > Engine.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Unlisted {
     message: String,
     settings: bool,
@@ -133,18 +152,150 @@ pub async fn list_workspaces(
     window: Window,
     views: State<'_, Workbenches>,
     engines: State<'_, Engines>,
+    answers: State<'_, LastAnswers>,
     include_saved: bool,
 ) -> Result<Vec<WorkspaceSection>, EngineError> {
-    let saved = if include_saved && vvorkflow_server::access::configured(&views.settings) {
-        engines.catalog().engines
-    } else {
-        Vec::new()
-    };
-    sections(&views, window.label(), saved, |source, drafts| {
+    let saved = saved_engines(&views, &engines, include_saved);
+    let listed = sections(&views, window.label(), saved, &answers, |source, drafts| {
         let app = app.clone();
         listing(source, drafts, move |engine| saved_router(app, engine))
     })
-    .await
+    .await?;
+    // The list of the view names each engine of the app: the last answers
+    // keep only these and the local engine.
+    if include_saved {
+        let engines: Vec<_> = listed
+            .iter()
+            .map(|section| section.engine.clone())
+            .collect();
+        answers.retain(&engines);
+    }
+    Ok(listed)
+}
+
+/// The saved remote engines that the list asks: only for the view, and only
+/// while remote connections are on.
+fn saved_engines(views: &Workbenches, engines: &Engines, include_saved: bool) -> Vec<RemoteEngine> {
+    if include_saved && vvorkflow_server::access::configured(&views.settings) {
+        engines.catalog().engines
+    } else {
+        Vec::new()
+    }
+}
+
+/// The last answer of each engine to the list, the local engine for none,
+/// which the Workspaces view shows at once when it opens, while it asks
+/// again (`docs/architecture/workbench.md`, "Workspaces view", rule 1).
+/// It stays in memory only, until the app ends.
+#[derive(Default)]
+pub struct LastAnswers(Mutex<HashMap<Option<String>, Listing>>);
+
+impl LastAnswers {
+    fn answers(&self) -> MutexGuard<'_, HashMap<Option<String>, Listing>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Keeps the answer of an engine, a list or an error, in the place of
+    /// the one before.
+    fn keep(&self, engine: Option<String>, answer: &Listing) {
+        self.answers().insert(engine, answer.clone());
+    }
+
+    fn last(&self, engine: &Option<String>) -> Option<Listing> {
+        self.answers().get(engine).cloned()
+    }
+
+    /// Keeps only the answers of these engines and of the local engine, so
+    /// that an engine that left the app, or a saved engine while remote
+    /// connections are off, never shows again.
+    fn retain(&self, engines: &[Option<String>]) {
+        self.answers()
+            .retain(|engine, _| engine.is_none() || engines.contains(engine));
+    }
+
+    /// Takes a workspace that Remove from recent took out of its engine out
+    /// of the last answer of that engine.
+    fn forget(&self, engine: &Option<String>, key: &str) {
+        if let Some(Ok(Some((recent, _)))) = self.answers().get_mut(engine) {
+            recent.retain(|workspace| workspace.key != key);
+        }
+    }
+}
+
+/// What the Workspaces view shows at once when it opens: the last answer of
+/// each engine of the list, and of the local engine that no window uses.
+#[derive(Debug, Serialize)]
+pub struct LastWorkspaces {
+    /// The engines of the list, in its order: an engine with no answer yet
+    /// checks.
+    sections: Vec<WorkspaceSection>,
+    /// The local engine that no window uses, when it answered before.
+    local: Option<WorkspaceSection>,
+}
+
+/// The last answers for the view that opens, with the windows of now. It
+/// asks no engine and reads no credential. It runs off the main thread,
+/// because the list of the saved engines reads files.
+#[tauri::command]
+pub async fn last_workspaces(
+    window: Window,
+    views: State<'_, Workbenches>,
+    engines: State<'_, Engines>,
+    answers: State<'_, LastAnswers>,
+    include_saved: bool,
+) -> Result<LastWorkspaces, EngineError> {
+    let mut listed: Vec<_> = views.engines().into_iter().map(|(id, _)| id).collect();
+    for engine in saved_engines(&views, &engines, include_saved) {
+        let id = Some(engine.id);
+        if !listed.contains(&id) {
+            listed.push(id);
+        }
+    }
+    Ok(last_sections(
+        listed,
+        views.current(window.label()),
+        include_saved,
+        |engine| views.owners(engine),
+        window.label(),
+        &answers,
+    ))
+}
+
+/// The sections of the last answers of `engines`, in the order of the list,
+/// each with the windows that `owners` gives now; with `local`, also the
+/// last answer of the local engine when no window uses it.
+fn last_sections(
+    mut engines: Vec<Option<String>>,
+    used: Option<String>,
+    local: bool,
+    owners: impl Fn(Option<&str>) -> HashMap<String, Owner>,
+    asking: &str,
+    answers: &LastAnswers,
+) -> LastWorkspaces {
+    let shown = |engine: Option<String>, answer: Listing| {
+        let current = engine == used;
+        let owners = owners(engine.as_deref());
+        section(engine, current, answer, &owners, asking)
+    };
+    let local = (local && !engines.contains(&None))
+        .then(|| answers.last(&None).map(|answer| shown(None, answer)))
+        .flatten();
+    // The order of the list (`sections`).
+    engines.sort();
+    let sections = engines
+        .into_iter()
+        .map(|engine| match answers.last(&engine) {
+            Some(answer) => shown(engine, answer),
+            None => {
+                let current = engine == used;
+                WorkspaceSection {
+                    checking: true,
+                    ..WorkspaceSection::new(engine, current)
+                }
+            }
+        })
+        .collect();
+    LastWorkspaces { sections, local }
 }
 
 /// The list of one engine, through the connection of a window or a
@@ -187,6 +338,7 @@ type Listing = Result<Option<(Vec<RecentWorkspace>, Vec<SessionInfo>)>, Unlisted
 pub async fn probe_local_workspaces(
     window: Window,
     views: State<'_, Workbenches>,
+    answers: State<'_, LastAnswers>,
 ) -> Result<Option<WorkspaceSection>, EngineError> {
     if views.engines().iter().any(|(engine, _)| engine.is_none()) {
         return Ok(None);
@@ -194,6 +346,7 @@ pub async fn probe_local_workspaces(
     let answer = tokio::time::timeout(ANSWER_TIME, local_listing())
         .await
         .unwrap_or_else(|_| Err(browser_error("The engine does not answer.".into()).into()));
+    answers.keep(None, &answer);
     Ok(Some(section(
         None,
         false,
@@ -252,10 +405,13 @@ where
     }
 }
 
+/// The section of each engine of the windows and of `saved`, which asks
+/// them at the same time, and keeps each answer in `answers`.
 async fn sections<F: Future<Output = Listing> + Send + 'static>(
     views: &Workbenches,
     asking: &str,
     saved: Vec<RemoteEngine>,
+    answers: &LastAnswers,
     list: impl Fn(Source, Option<Drafts>) -> F,
 ) -> Result<Vec<WorkspaceSection>, EngineError> {
     let used = views.current(asking);
@@ -271,10 +427,7 @@ async fn sections<F: Future<Output = Listing> + Send + 'static>(
     }
     let mut reads = tokio::task::JoinSet::new();
     for (index, (engine, source)) in engines.into_iter().enumerate() {
-        let owners = views.owners(engine.as_deref());
         let drafts = engine.clone().map(|id| drafts_of(views, id));
-        let current = engine == used;
-        let asking = asking.to_owned();
         let answer = list(source, drafts);
         reads.spawn(async move {
             let answer = tokio::time::timeout(ANSWER_TIME, answer)
@@ -282,15 +435,24 @@ async fn sections<F: Future<Output = Listing> + Send + 'static>(
                 .unwrap_or_else(
                     |_| Err(browser_error("The engine does not answer.".into()).into()),
                 );
-            (index, section(engine, current, answer, &owners, &asking))
+            (index, engine, answer)
         });
     }
-    let mut sections: Vec<(usize, WorkspaceSection)> = Vec::new();
+    let mut listed: Vec<(usize, Option<String>, Listing)> = Vec::new();
     while let Some(done) = reads.join_next().await {
-        sections.push(done.map_err(|error| browser_error(error.to_string()))?);
+        listed.push(done.map_err(|error| browser_error(error.to_string()))?);
     }
-    sections.sort_by_key(|(index, _)| *index);
-    Ok(sections.into_iter().map(|(_, section)| section).collect())
+    listed.sort_by_key(|(index, ..)| *index);
+    Ok(listed
+        .into_iter()
+        .map(|(_, engine, answer)| {
+            answers.keep(engine.clone(), &answer);
+            // The windows of now, after the reads.
+            let owners = views.owners(engine.as_deref());
+            let current = engine == used;
+            section(engine, current, answer, &owners, asking)
+        })
+        .collect())
 }
 
 /// The section of an engine from its answer.
@@ -301,14 +463,7 @@ fn section(
     owners: &HashMap<String, Owner>,
     asking: &str,
 ) -> WorkspaceSection {
-    let mut section = WorkspaceSection {
-        engine,
-        current,
-        stopped: false,
-        error: None,
-        settings: false,
-        workspaces: Vec::new(),
-    };
+    let mut section = WorkspaceSection::new(engine, current);
     match answer {
         Ok(Some((recent, sessions))) => {
             section.workspaces = rows(recent, &sessions, owners, asking);
@@ -352,6 +507,7 @@ async fn read<F: Future<Output = Result<serde_json::Value, EngineError>>>(
 pub async fn forget_workspace(
     app: AppHandle,
     views: State<'_, Workbenches>,
+    answers: State<'_, LastAnswers>,
     engine: Option<String>,
     key: String,
 ) -> Result<(), EngineError> {
@@ -361,6 +517,7 @@ pub async fn forget_workspace(
         vvorkflow_server::access::configured(&views.settings),
     )?;
     let temporary = !matches!(via, Via::Window(_));
+    let forgotten = (engine.clone(), key.clone());
     let operation = async {
         let asker = match via {
             Via::Window(router) => Asker::Router(router?),
@@ -387,7 +544,10 @@ pub async fn forget_workspace(
         within_deadline(operation).await
     } else {
         operation.await
-    }
+    }?;
+    // The next opening of the view shows the last answer without it.
+    answers.forget(&forgotten.0, &forgotten.1);
+    Ok(())
 }
 
 /// How Remove from recent reaches the engine of a workspace.
@@ -555,7 +715,8 @@ mod tests {
             });
         // No request can answer until each distinct engine has a request.
         let ready = Arc::new(tokio::sync::Barrier::new(5));
-        let sections = sections(&views, "main", saved.into(), |source, drafts| {
+        let answers = LastAnswers::default();
+        let sections = sections(&views, "main", saved.into(), &answers, |source, drafts| {
             let ready = ready.clone();
             async move {
                 let Source::Saved(engine) = source else {
@@ -636,6 +797,141 @@ mod tests {
         assert_eq!(row.key, "/runner");
         assert_eq!(row.terminals, 0);
         assert_eq!(row.window, None);
+        // Each answer stays for the next opening of the view, an error too.
+        assert!(matches!(
+            answers.last(&Some("read".into())),
+            Some(Ok(Some(_)))
+        ));
+        assert!(matches!(answers.last(&Some("slow".into())), Some(Err(_))));
+    }
+
+    fn listed(keys: &[&str]) -> Listing {
+        Ok(Some((
+            keys.iter().map(|key| recent(key, None)).collect(),
+            vec![session("a", Some(keys[0]))],
+        )))
+    }
+
+    // The view that opens shows the last answer of each engine at once, with
+    // the windows of now, and checks an engine with no answer yet; it asks
+    // no engine.
+    #[test]
+    fn the_last_answers_show_with_the_windows_of_now() {
+        let answers = LastAnswers::default();
+        answers.keep(Some("build".into()), &listed(&["/runner", "/deploy"]));
+        answers.keep(
+            Some("lab".into()),
+            &Err(Unlisted {
+                message: "Offline.".into(),
+                settings: false,
+            }),
+        );
+        // A window of this app shows /runner since that answer.
+        let owners = |engine: Option<&str>| {
+            let mut owners = HashMap::new();
+            if engine == Some("build") {
+                let owner = Owner {
+                    label: "main".into(),
+                    shows: true,
+                };
+                owners.insert("/runner".to_owned(), owner);
+            }
+            owners
+        };
+        let engines = vec![Some("lab".into()), Some("new".into()), Some("build".into())];
+        let last = last_sections(
+            engines,
+            Some("build".into()),
+            false,
+            owners,
+            "main",
+            &answers,
+        );
+        let facts: Vec<_> = last
+            .sections
+            .iter()
+            .map(|s| {
+                let rows: Vec<_> = s
+                    .workspaces
+                    .iter()
+                    .map(|row| (row.key.as_str(), row.terminals, row.window))
+                    .collect();
+                (
+                    s.engine.as_deref(),
+                    s.current,
+                    s.checking,
+                    s.error.as_deref(),
+                    rows,
+                )
+            })
+            .collect();
+        assert_eq!(
+            facts,
+            [
+                (
+                    Some("build"),
+                    true,
+                    false,
+                    None,
+                    vec![("/runner", 1, Some("this")), ("/deploy", 0, None)]
+                ),
+                (Some("lab"), false, false, Some("Offline."), vec![]),
+                (Some("new"), false, true, None, vec![]),
+            ]
+        );
+        assert!(last.local.is_none());
+    }
+
+    // The last answer of the local engine that no window uses shows only for
+    // the view, and only while no window uses that engine.
+    #[test]
+    fn the_last_answer_of_the_local_engine_shows_while_no_window_uses_it() {
+        let answers = LastAnswers::default();
+        let none = |_: Option<&str>| HashMap::new();
+        assert!(
+            last_sections(vec![], None, true, none, "main", &answers)
+                .local
+                .is_none()
+        );
+        answers.keep(None, &Ok(None));
+        let local = last_sections(vec![], None, true, none, "main", &answers).local;
+        assert!(local.is_some_and(|section| section.stopped && !section.checking));
+        assert!(
+            last_sections(vec![], None, false, none, "main", &answers)
+                .local
+                .is_none()
+        );
+        let windowed = last_sections(vec![None], None, true, none, "main", &answers);
+        assert!(windowed.local.is_none());
+        assert!(windowed.sections[0].stopped);
+    }
+
+    // A refusal replaces the rows of an engine, Remove from recent takes a
+    // row out, and an engine that left the list never shows again.
+    #[test]
+    fn the_last_answers_follow_refusals_removals_and_the_engines_of_the_app() {
+        let answers = LastAnswers::default();
+        let build = Some("build".to_owned());
+        answers.keep(build.clone(), &listed(&["/runner", "/deploy"]));
+        answers.keep(None, &listed(&["/app"]));
+        answers.forget(&build, "/runner");
+        let Some(Ok(Some((kept, _)))) = answers.last(&build) else {
+            panic!("Build box keeps its rows");
+        };
+        assert_eq!(kept, [recent("/deploy", None)]);
+        answers.keep(
+            build.clone(),
+            &Err(Unlisted {
+                message: "Workspace access is off for this device.".into(),
+                settings: true,
+            }),
+        );
+        assert!(matches!(answers.last(&build), Some(Err(unlisted)) if unlisted.settings));
+        answers.keep(Some("lab".into()), &listed(&["/lab"]));
+        answers.retain(&[Some("lab".into())]);
+        assert!(answers.last(&build).is_none());
+        assert!(answers.last(&Some("lab".into())).is_some());
+        assert!(answers.last(&None).is_some());
     }
 
     // A window that has no connection, as for a credential that the app

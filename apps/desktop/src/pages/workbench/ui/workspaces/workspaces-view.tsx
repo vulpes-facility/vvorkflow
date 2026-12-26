@@ -84,6 +84,8 @@ function EngineGroup({
 }) {
   const box = useRef<HTMLDivElement>(null)
   const rescue = useRef(false)
+  // The workspace of the row that has the keyboard focus.
+  const focusedRow = useRef<string>(undefined)
   const stopped = group.stopped === true
   useLayoutEffect(() => {
     if (stopped || !rescue.current) return
@@ -96,12 +98,30 @@ function EngineGroup({
       ) ?? box.current?.querySelector<HTMLElement>('h3 button')
     target?.focus()
   }, [stopped])
+  // A new answer can take the focused row away, also with all the rows of
+  // its section: the focus goes to the first row, or to the header, and not
+  // to the page.
+  useLayoutEffect(() => {
+    const key = focusedRow.current
+    if (key === undefined) return
+    const rows = group.error || stopped ? [] : group.entries
+    if (rows.some((entry) => entry.key === key)) return
+    focusedRow.current = undefined
+    const focused = document.activeElement
+    if (focused && focused !== document.body) return
+    const target =
+      box.current?.querySelector<HTMLElement>(
+        '[role="option"][tabindex="0"]',
+      ) ?? box.current?.querySelector<HTMLElement>('h3 button')
+    target?.focus()
+  })
   const answers = !stopped && !group.checking && !group.error
   return (
     <div ref={box} className="contents">
       <SideBarSection
         title={name}
         count={answers ? group.entries.length : undefined}
+        busy={group.refreshing}
         actions={
           answers && (
             <span className="flex items-center gap-0.5">
@@ -159,6 +179,7 @@ function EngineGroup({
             label={name}
             list={list}
             onError={onError}
+            onRowFocus={(key) => (focusedRow.current = key)}
           />
         ) : (
           <p className="px-3 py-1 text-ui text-muted-foreground">
@@ -216,11 +237,14 @@ function WorkspaceRows({
   label,
   list,
   onError,
+  onRowFocus,
 }: {
   group: WorkspaceGroup
   label: string
   list: WorkspaceList
   onError: (message: string) => void
+  /** Hears the workspace of the row that gets the focus, or none. */
+  onRowFocus: (key: string | undefined) => void
 }) {
   const { entries } = group
   // The active row is a workspace, not a place in the list, so that it
@@ -284,7 +308,17 @@ function WorkspaceRows({
     }
     event.preventDefault()
   }
-  const blocked = menu && forgetBlocked(menu)
+  // A menu that stays open while a new answer comes acts on the row of the
+  // same workspace now, with its window and its facts, or refuses one that
+  // left the list.
+  const latest = menu && entries.find((entry) => entry.key === menu.key)
+  const target = latest ?? menu
+  function act(action: WorkspaceAction) {
+    if (!menu) return
+    if (!latest) onError(`${menu.name} is no longer a recent workspace.`)
+    else run(action, latest)
+  }
+  const blocked = target && forgetBlocked(target)
   return (
     <ContextMenu>
       <ContextMenuTrigger
@@ -307,6 +341,8 @@ function WorkspaceRows({
         <ul
           role="listbox"
           aria-label={label}
+          // The rows of the last answer, until the fresh one replaces them.
+          aria-busy={group.refreshing || undefined}
           onKeyDown={onKeyDown}
           className="select-none"
         >
@@ -325,7 +361,15 @@ function WorkspaceRows({
                 aria-selected={index === current}
                 aria-current={entry.window === 'this' || undefined}
                 tabIndex={index === current ? 0 : -1}
-                onFocus={() => setActive(entry.key)}
+                onFocus={() => {
+                  setActive(entry.key)
+                  onRowFocus(entry.key)
+                }}
+                // A row that a new answer takes away gives no blur with a
+                // new target: its section then moves the focus.
+                onBlur={(event) => {
+                  if (event.relatedTarget) onRowFocus(undefined)
+                }}
                 onClick={() => {
                   focus(index)
                   run(list.switchTo, entry)
@@ -374,38 +418,38 @@ function WorkspaceRows({
           null
         }
       >
-        {menu && (
+        {target && (
           <>
             <ContextMenuItem
-              disabled={menu.window === 'this'}
-              onClick={() => run(list.switchTo, menu)}
+              disabled={target.window === 'this'}
+              onClick={() => act(list.switchTo)}
             >
               Switch to workspace
             </ContextMenuItem>
             <ContextMenuItem
-              disabled={menu.window === 'this'}
-              onClick={() => run(list.openInWindow, menu)}
+              disabled={target.window === 'this'}
+              onClick={() => act(list.openInWindow)}
             >
               Open in new window
             </ContextMenuItem>
-            {menu.sharing === 'shared' && list.hide && (
-              <ContextMenuItem onClick={() => run(list.hide!, menu)}>
+            {target.sharing === 'shared' && list.hide && (
+              <ContextMenuItem onClick={() => act(list.hide!)}>
                 Hide from other devices
               </ContextMenuItem>
             )}
-            {menu.sharing === 'hidden' && list.show && (
-              <ContextMenuItem onClick={() => run(list.show!, menu)}>
+            {target.sharing === 'hidden' && list.show && (
+              <ContextMenuItem onClick={() => act(list.show!)}>
                 Show to other devices
               </ContextMenuItem>
             )}
-            {menu.sharing === 'notShared' && list.share && (
-              <ContextMenuItem onClick={() => run(list.share!, menu)}>
+            {target.sharing === 'notShared' && list.share && (
+              <ContextMenuItem onClick={() => act(list.share!)}>
                 Share with other devices
               </ContextMenuItem>
             )}
             <ContextMenuItem
               disabled={blocked !== undefined}
-              onClick={() => run(list.forget, menu)}
+              onClick={() => act(list.forget)}
               className={cn(blocked && 'h-auto flex-col items-start py-1')}
             >
               Remove from recent

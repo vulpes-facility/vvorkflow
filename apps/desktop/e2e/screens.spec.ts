@@ -82,6 +82,8 @@ const screens = [
   'screens-workbench--workspace-switch-menu',
   'screens-workbench--workspace-switch-reflow-320',
   'screens-workbench--workspace-switch-palette',
+  'screens-workbench--workspaces-refreshing',
+  'screens-workbench--workspaces-refreshing-light',
   'screens-workbench--workspace-switch-remote',
   'screens-workbench--workspace-switch-remote-light',
   'screens-workbench--workspace-switch-remote-reflow-320',
@@ -1027,6 +1029,15 @@ for (const id of screens) {
         .getByRole('textbox', { name: 'scratch.md' })
         .all())
         await expect(editor).toContainText('# Job queue')
+    }
+    // The spinner of a section that refreshes turns until the answer, so
+    // this view waits for its rows and for no animation.
+    if (id.startsWith('screens-workbench--workspaces-refreshing')) {
+      await page.getByRole('tab', { name: 'Workspaces' }).click()
+      await page
+        .getByRole('listbox', { name: 'Local engine' })
+        .getByRole('option', { name: /^atlas-api/ })
+        .waitFor()
     }
     if (id.startsWith('screens-workbench--workspace-switch-remote')) {
       await page.getByRole('tab', { name: 'Workspaces' }).click()

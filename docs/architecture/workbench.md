@@ -115,7 +115,7 @@ On Linux with no tray host, it checks that the app exits after its last window a
    In the view, the local engine always has a section, so the sections do not move when a window leaves it.\
    When no window uses the local engine, the view asks the app core about it when the view opens, at **Retry**, and after **Start**, and at no other time.\
    The app core then reads the lock of the engine, and asks it only when it runs, through one connection that never starts an engine and ends with the read, so the engine keeps its idle stop.\
-   Until the answer, the section shows **Checking…**.\
+   Until the answer, the section shows the last answer of that engine, or **Checking…** when the app has none.\
    A local engine that does not run, also one that stops while it answers, shows **Not running** and **Start** (rule 9).\
    The view reads what the other devices see of the workspaces of the local engine only while that engine answers, and that read never starts the engine.\
    When the view opens or becomes visible, the app core asks the engines of open windows and, when remote connections are on, each saved remote engine at the same time.\
@@ -124,6 +124,12 @@ On Linux with no tray host, it checks that the app exits after its last window a
    If it refuses access, its section shows the reason.\
    The app MUST NOT poll the engines or connect to additional engines while the view is hidden.\
    An engine that does not answer in 3 seconds shows its error in its section, and the other sections stay.\
+   The app core keeps the last answer of each engine, a list or an error, in memory until the app ends, and never on the disk.\
+   When the view opens, each section shows the last answer of its engine at once, with the windows of now, until the new answer replaces it.\
+   Before the last answers come, also in a window that opens with the view shown, the sections of the engines of the windows wait in the same way.\
+   While it waits, the header of the section shows a spinner in the place of its count, its name ends with **Refreshing** for assistive technology, and its list is busy (`aria-busy`), so that no section, row or header moves.\
+   A section of an engine with no last answer shows **Checking…**, and an error in the new answer replaces the rows of the last answer.\
+   The last answers have only the engines of the list: an engine that the user removed, or a saved engine while remote connections are off, does not show.\
    A section with an error has no count and no actions in its header, and shows **Retry**, or **Engine settings** when the fix is in Settings > Engine: a credential that the app cannot read, also for the engine of a window, or an access that the engine turned off.
 2. A row shows the name and the path of a workspace.\
    Under them, the row tells in words the running terminals of the workspace, the unsaved edits of its last backup, and the window that shows it: this window or another window of the app.\
@@ -135,7 +141,9 @@ On Linux with no tray host, it checks that the app exits after its last window a
    When another window shows the workspace, that window gets the focus, and this window stays as it is, with no backup before.\
    Else this window writes its backup and opens the workspace; the workspace before keeps its running terminals, and its backup keeps its tabs and its edits.\
    For a workspace of another engine, the app core releases the claims of this window, moves the window to that engine, and loads the window again, which then opens the workspace.\
-   When the app core cannot reach that engine, the window stays on its engine with its workspace.
+   When the app core cannot reach that engine, the window stays on its engine with its workspace.\
+   A row of a section that shows its last answer waits for the new answer first (rule 4), in the progress of the switch ([Workspace switches](workspaces.md#workspace-switches)).\
+   The wait, the backup, and the open are one switch: a newer switch replaces it, and an answer that comes after that starts nothing.
 4. The menu of a row opens with a right click, the Menu key, or Shift+F10.\
    It has **Switch to workspace**, **Open in new window**, and **Remove from recent**.\
    For a workspace of the local engine, it also has the action that changes what the other devices see of it: **Hide from other devices** for a shared workspace, **Show to other devices** for a hidden one, and **Share with other devices** for one that is not shared ([Shared workspaces](peers.md#shared-workspaces), rule 13).\
@@ -144,10 +152,16 @@ On Linux with no tray host, it checks that the app exits after its last window a
    **Remove from recent** takes the workspace out of the recent workspaces of its engine, and the engine keeps its state ([Workspace](workspaces.md#workspace), rule 11).\
    When this action uses a temporary connection, the app waits up to 3 seconds for the answer.\
    While a window shows the workspace, while a terminal of it runs, or while it has unsaved edits, that item is disabled and tells the reason.\
-   The error of an action shows as a notice in the status bar.
+   The error of an action shows as a notice in the status bar.\
+   An action on a row of a section that shows its last answer (rule 1) waits for the new answer of that section, with no other request, and then acts on the row of the same workspace, with the windows of now.\
+   A menu that stays open while a new answer comes acts on the row of the same workspace in the new answer, and shows its items and their reasons for that row.\
+   When the workspace left the list, or the engine gives an error, the action does nothing and tells it in the status bar.\
+   An action that finds no read of the view for its section, as after the view closed, also does nothing and tells it in the status bar.\
+   A view that closes starts no other request, and an action that already waits for a read of the view can still act on its answer.
 5. The rows of a section follow the listbox pattern of the WAI-ARIA Authoring Practices, with one tab stop in each section.\
    The arrow keys, Home, and End move between the rows, as in the Explorer.\
-   A section folds only as a whole ([Side bar views](../conventions/design.md#side-bar-views)).
+   A section folds only as a whole ([Side bar views](../conventions/design.md#side-bar-views)).\
+   When a new answer takes away the row with the focus, the focus goes to the first row of its section, or to the header of the section when no row stays.
 6. **Switch workspace…** (`Ctrl+R`, also on macOS, the key of **Open Recent** of VS Code) in the command palette and **File → Open Recent → More…** open the same list in the palette.\
    Each choice tells its engine when the app uses more than one engine, and its window.\
    The workspace item of the status bar shows the name of the workspace of the window, or **No workspace**, and opens the same list.\

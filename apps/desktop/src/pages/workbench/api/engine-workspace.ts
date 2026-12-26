@@ -9,6 +9,7 @@ import {
   type Switching,
 } from '../model/switch-progress'
 import type { WorkspaceJournal } from '../model/workspace-journal'
+import type { RunSwitch } from '../model/workspace-list'
 import { WorkspaceSwitch } from '../model/workspace-switch'
 import { parseTabs, type WorkspaceTabs } from '../model/workspace-tabs'
 import { errorText } from '@/shared/lib'
@@ -271,12 +272,15 @@ export function useEngineWorkspace(
 
   /**
    * Runs a switch that moves the window, such as to a workspace of another
-   * engine, with the progress of a switch to the workspace `name`.
+   * engine, with the progress of a switch to the workspace `name`. Its
+   * `current` tells whether no newer switch started since.
    */
-  const runSwitch = useCallback(
-    async (name: string, run: () => Promise<void>) => {
+  const runSwitch: RunSwitch = useCallback(
+    async <T>(name: string, run: (current: () => boolean) => Promise<T>) => {
       const request = switcher.next(name)
-      await run().finally(() => switcher.end(request))
+      return run(() => switcher.isCurrent(request)).finally(() =>
+        switcher.end(request),
+      )
     },
     [switcher],
   )

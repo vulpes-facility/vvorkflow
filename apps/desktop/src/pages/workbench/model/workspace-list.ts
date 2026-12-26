@@ -37,8 +37,14 @@ export interface WorkspaceGroup {
   current: boolean
   /** Whether the local engine does not run: the list never starts it. */
   stopped?: boolean
-  /** Whether the shown view still asks the local engine whether it runs. */
+  /** Whether the shown view still asks the engine for its first answer. */
   checking?: boolean
+  /**
+   * Whether the group shows the last answer of its engine while the view
+   * that opens asks again (`docs/architecture/workbench.md`, "Workspaces
+   * view", rule 1).
+   */
+  refreshing?: boolean
   entries: WorkspaceEntry[]
   /** Why the engine gave no list. */
   error?: string
@@ -58,6 +64,21 @@ export type WorkspaceAction = (
   entry: WorkspaceEntry,
 ) => Promise<void>
 
+/** A group and one of its rows, as an action gets them. */
+export interface WorkspaceRow {
+  group: WorkspaceGroup
+  entry: WorkspaceEntry
+}
+
+/**
+ * Runs `run` as one switch of the workspace of the window, with its
+ * progress; `current` tells whether no newer switch started since.
+ */
+export type RunSwitch = <T>(
+  name: string,
+  run: (current: () => boolean) => Promise<T>,
+) => Promise<T>
+
 /** The workspace sections and the actions on their rows. */
 export interface WorkspaceList {
   /** The local engine first. */
@@ -71,11 +92,15 @@ export interface WorkspaceList {
   /**
    * Shows the workspace in this window, with no question: the workspace
    * before keeps its terminals, and its backup keeps its edits. A workspace
-   * of another engine loads the window again on that engine, so the caller
-   * writes the backup before. A workspace of another window gives the focus
-   * to that window, with no backup.
+   * of another engine loads the window again on that engine, after `ready`
+   * writes the backup. A workspace of another window gives the focus to that
+   * window, with no backup.
    */
-  switchTo: WorkspaceAction
+  switchTo: (
+    group: WorkspaceGroup,
+    entry: WorkspaceEntry,
+    ready?: () => Promise<boolean>,
+  ) => Promise<void>
   /** Opens the workspace in a new window, or focuses the window that shows it. */
   openInWindow: WorkspaceAction
   /** Takes the workspace out of the recent workspaces of its engine. */
@@ -142,8 +167,80 @@ export function readsSharing(shown: boolean, groups: WorkspaceGroup[]) {
         group.engine === null &&
         !group.error &&
         !group.stopped &&
-        !group.checking,
+        !group.checking &&
+        !group.refreshing,
     )
+  )
+}
+
+/**
+ * The group and the row of the workspace of `entry` for an action on it:
+ * the row of the same workspace in `group`, also for an entry of an older
+ * list, as a menu that stayed open keeps; or, while the group shows the last
+ * answer of its engine, the ones of the fresh `answer` of that engine, with
+ * the windows of now (`docs/architecture/workbench.md`, "Workspaces view",
+ * rule 4). Rejects with the error of the engine, or when the workspace left
+ * its list.
+ */
+export async function freshEntry(
+  group: WorkspaceGroup,
+  entry: WorkspaceEntry,
+  answer: (engine: string | null) => Promise<WorkspaceGroup | undefined>,
+): Promise<WorkspaceRow> {
+  const fresh = group.refreshing ? await answer(group.engine) : group
+  if (fresh?.error) throw new Error(fresh.error)
+  if (fresh?.stopped) throw new Error('The engine does not run.')
+  const found = fresh?.entries.find((item) => item.key === entry.key)
+  if (!fresh || !found)
+    throw new Error(`${entry.name} is no longer a recent workspace.`)
+  return {
+    group: fresh,
+    entry: found.sharing ? found : { ...found, sharing: entry.sharing },
+  }
+}
+
+/** The steps of a switch of the window to a workspace, which the app gives. */
+export interface SwitchSteps {
+  /** The fresh answer of an engine, which `freshEntry` waits for. */
+  answer: (engine: string | null) => Promise<WorkspaceGroup | undefined>
+  /** Runs one switch with its progress. */
+  runSwitch: RunSwitch
+  /** Gives the focus to the window that shows the workspace. */
+  focus: WorkspaceAction
+  /**
+   * Writes the backup of this window, or asks about its edits; false stops
+   * the switch.
+   */
+  ready: () => Promise<boolean>
+  /** Shows the workspace in this window, in the switch that `run` runs. */
+  open: (
+    group: WorkspaceGroup,
+    entry: WorkspaceEntry,
+    run: RunSwitch,
+  ) => Promise<void>
+}
+
+/**
+ * Switches the window to the workspace of `row`, with the window of now. A
+ * row of the last answer of its engine makes one switch of the wait for the
+ * fresh answer, the backup and the open, so that a newer switch replaces it
+ * and a late answer starts nothing
+ * (`docs/architecture/workbench.md`, "Workspaces view", rule 4).
+ */
+export async function switchToRow(
+  shown: WorkspaceGroup,
+  row: WorkspaceEntry,
+  steps: SwitchSteps,
+): Promise<void> {
+  const go = async (current: () => boolean, run: RunSwitch) => {
+    const { group, entry } = await freshEntry(shown, row, steps.answer)
+    if (!current() || entry.window === 'this') return
+    if (entry.window === 'other') return steps.focus(group, entry)
+    if ((await steps.ready()) && current()) await steps.open(group, entry, run)
+  }
+  if (!shown.refreshing) return go(() => true, steps.runSwitch)
+  await steps.runSwitch(row.name, (current) =>
+    go(current, (_name, step) => step(current)),
   )
 }
 

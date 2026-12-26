@@ -473,11 +473,8 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     () =>
       shownList && {
         ...shownList,
-        switchTo: async (group, entry) => {
-          if (entry.window === 'this') return
-          if (entry.window === 'other' || (await guard.confirmAll()))
-            await shownList.switchTo(group, entry)
-        },
+        switchTo: (group, entry) =>
+          shownList.switchTo(group, entry, () => guard.confirmAll()),
       },
     [shownList, guard],
   )
