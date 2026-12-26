@@ -244,6 +244,31 @@ test('during a drag, Enter opens no rename, and a modal dialog or a drag of the 
   await expect(scratch).toHaveAttribute('aria-level', '3')
 })
 
+test('a resize of the window during a held drag ends it, and the release changes nothing', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 840 })
+  await page.goto(story('files'))
+  const groups = page.locator('.dv-groupview')
+  await expect(groups).toHaveCount(1)
+  const tabs = page.getByRole('tab', { name: 'scratch.md', exact: true })
+  const before = await tabs.count()
+  // The pointer rests in the middle of the group, which opens there.
+  await hold(page, row(page, /^scratch\.md/), groups.first(), {
+    at: (box) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 }),
+  })
+  await expect(page.getByText('Open in this group')).toBeVisible()
+  // A narrower window puts the right edge of the group under the pointer.
+  await page.setViewportSize({ width: 800, height: 840 })
+  await expect(page.getByText('Open in this group')).toHaveCount(0)
+  await expect(page.getByText('Split right')).toHaveCount(0)
+  await page.waitForTimeout(800)
+  await page.mouse.up()
+  await expect(groups).toHaveCount(1)
+  await expect(tabs).toHaveCount(before)
+  await expect(row(page, /^scratch\.md/)).toHaveAttribute('aria-level', '3')
+})
+
 test('the badge stays in the window at its right edge, and cuts a long name', async ({
   page,
 }) => {

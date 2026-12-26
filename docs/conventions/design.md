@@ -200,7 +200,10 @@ The shell follows value 5 of the [core values](../core-values.md).
 These rules apply to each kind of tab in each group of the editor area: a file, a diff, a review, a preview, a terminal, a browser page, Settings and Welcome.
 
 1. A tab is as wide as its title, up to `--vv-tab-max-w` (200 CSS pixels), and never wider than its group.\
-   The icon, the unsaved mark and the close icon keep their size.
+   The icon, the unsaved mark and the close icon keep their size.\
+   The row of the tabs is as wide as the tabs that it shows, also when a tab cuts a long title, so the empty part of the header starts after the last tab, and the count of the hidden tabs and the scroll of the row are right.\
+   The limit of the group is a container unit of the header (`100cqw`), because a percentage counts as no limit in the width of the row.\
+   While the header shows the count of the hidden tabs, the limit is the part of the row that shows, so that the hidden part of a tab does not count against the size of the targets near it (WCAG 2.2 SC 2.5.8).
 2. A longer title ends with an ellipsis on one line.\
    The suffix of a file tab stays, and the file name ends with the ellipsis, as in `very-long-na… (changes)`.\
    A suffix is `(changes)`, `(preview)`, `(read-only)` or the comparison of a review.\

@@ -2,18 +2,19 @@ import { useLayoutEffect, useRef, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { Plus } from 'lucide-react'
 import { cn } from '@/shared/lib'
-import { badgeStart } from '../../model/explorer-drag'
+import { badgeRoom, badgeStart } from '../../model/explorer-drag'
 import type { ShownStore } from './use-explorer-drag'
 
 /** The layer of a drag: fixed and never a target, so the layout never moves. */
 export function ExplorerDragLayer({ store }: { store: ShownStore }) {
   const shown = useSyncExternalStore(store.subscribe, store.get)
   const badge = useRef<HTMLDivElement>(null)
-  // The badge stays in the window: before the pointer near the right or the
-  // bottom edge, and after it elsewhere.
+  // The badge stays in the window: no wider than its room, before the
+  // pointer near the right or the bottom edge, and after it elsewhere.
   useLayoutEffect(() => {
     const element = badge.current
     if (!element || !shown) return
+    element.style.maxWidth = `min(var(--vv-drag-badge-max-w), ${badgeRoom(window.innerWidth)}px)`
     const { width, height } = element.getBoundingClientRect()
     element.style.left = `${badgeStart(shown.x, width, window.innerWidth)}px`
     element.style.top = `${badgeStart(shown.y, height, window.innerHeight)}px`
@@ -34,7 +35,7 @@ export function ExplorerDragLayer({ store }: { store: ShownStore }) {
       )}
       <div
         ref={badge}
-        className="fixed flex max-w-[min(28rem,calc(100vw-8px))] flex-wrap items-center gap-x-1 rounded-md border border-border bg-popover px-2 py-0.5 text-xs text-popover-foreground shadow-overlay"
+        className="fixed flex flex-wrap items-center gap-x-1 rounded-md border border-border bg-popover px-2 py-0.5 text-xs text-popover-foreground shadow-overlay"
       >
         {/* A long name ends with an ellipsis, so the action stays in view. */}
         <span className="max-w-full min-w-0 truncate">{shown.label}</span>

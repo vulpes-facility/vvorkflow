@@ -1,4 +1,4 @@
-import { useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import {
   DockviewReact,
   type DockviewApi,
@@ -9,11 +9,26 @@ import {
 } from 'dockview-react'
 import { EditorTab } from './editor-tab'
 import { resetGroupSizes } from './editor-group-sizes'
+import { focusContent } from './focus-tab'
+import { endLostPresses } from './lost-presses'
 
 const theme: DockviewTheme = {
   name: 'vvorkflow',
   className: 'dockview-theme-vv',
 }
+
+/** The parts of a group header that are no empty part of it. */
+const controls = [
+  '.dv-tab',
+  '.dv-tab-group-chip',
+  '.dv-pre-actions-container',
+  '.dv-left-actions-container',
+  '.dv-right-actions-container',
+  '.dv-tabs-overflow-container',
+  '.dv-tabs-overflow-dropdown-default',
+  '.dv-scrollbar',
+  'button',
+].join(', ')
 
 interface EditorAreaProps {
   /** The content of each panel kind, by name. */
@@ -40,8 +55,27 @@ export function EditorArea({
   busy,
 }: EditorAreaProps) {
   const api = useRef<DockviewApi | undefined>(undefined)
+  const area = useRef<HTMLElement>(null)
+  /**
+   * The group whose header has `target` in its empty part: not on a tab, a
+   * tab action, a header action or the scroll bar of the tabs. Dockview has
+   * no event for that part, which can be more than its void container.
+   */
+  const groupOfEmptyHeader = (target: EventTarget | null) => {
+    if (!(target instanceof Element)) return
+    const header = target.closest('.dv-tabs-and-actions-container')
+    if (!header || target.closest(controls)) return
+    return api.current?.groups.find((group) => group.element.contains(header))
+  }
+  useEffect(() => {
+    if (!area.current) return
+    const listeners = new AbortController()
+    endLostPresses(area.current, listeners.signal)
+    return () => listeners.abort()
+  }, [])
   return (
     <main
+      ref={area}
       aria-label="Editor"
       aria-busy={busy || undefined}
       data-drop-zone="editor"
@@ -58,6 +92,27 @@ export function EditorArea({
           event.stopPropagation()
         }
       }}
+      onPointerDownCapture={(event) => {
+        // The empty part of a group header starts no drag of its group, as
+        // in VS Code: each press there ends with its click, and a group
+        // moves by its tabs. The press reaches no listener of dockview
+        // there, so the group becomes active here.
+        const group = groupOfEmptyHeader(event.target)
+        if (!group) return
+        event.stopPropagation()
+        group.api.setActive()
+      }}
+      onMouseDownCapture={(event) => {
+        // The press gives the keyboard focus to the content of the active
+        // tab of the group, as a press on a tab does, and not to the element
+        // of the group: a composition of the IME in the input that has the
+        // focus stays there, and the keys after the press go through the
+        // IME (`focusContentOnPress`).
+        const group = groupOfEmptyHeader(event.target)
+        if (!group) return
+        event.preventDefault()
+        if (group.activePanel) focusContent(group.activePanel)
+      }}
       onDoubleClick={(event) => {
         if (event.button !== 0 || !(event.target instanceof Element)) return
         const divider = event.target.closest('.dv-sash')
@@ -65,13 +120,8 @@ export function EditorArea({
           resetGroupSizes(api.current, divider)
           return
         }
-        // Dockview has no event for the empty part of a tab strip, after the
-        // last tab: its void container.
-        const strip = event.target.closest('.dv-void-container')
-        if (!strip || !onNewTab) return
-        const group = api.current?.groups.find((candidate) =>
-          candidate.element.contains(strip),
-        )
+        if (!onNewTab) return
+        const group = groupOfEmptyHeader(event.target)
         if (group) onNewTab(group)
       }}
     >

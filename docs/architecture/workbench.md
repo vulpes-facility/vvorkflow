@@ -369,6 +369,10 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
    The tab drags use the pointer events of dockview (`dndStrategy: 'pointer'`), not HTML5 drag and drop.\
    A press on a tab gives the focus to its content in the event of the press, and a webview starts no HTML5 drag after a focus that moves in that event, in Chromium and in WebKit.\
    A drag of pointer events needs no drop handler of the system, so the drop handler of Tauri stays for the files that the user drags from the system into the window ([Drops from the system](#drops-from-the-system)).
+   The empty part of a group header, after the last tab, starts no drag of its group, as in VS Code: a group moves by its tabs, and each press there ends with its click, so a double-click there opens an untitled tab ([Untitled files](#untitled-files)).\
+   A press there gives the keyboard focus to the content of the active tab of the group, as a press on a tab does, and not to the element of the group, so a composition of the IME in a terminal that has the focus stays there.\
+   Dockview ends a press on a tab, and the drag that it can start, only at a release of the same pointer.\
+   So a press whose release the page does not get MUST end at a move with no button down, at a blur of the window or at Escape (`endLostPresses`), and Escape also ends a drag of a tab.
 7. The order after a move or a drag goes to the state of the workspace, as each other change of the tabs ([Workspaces](workspaces.md#workspaces)).
 8. A single click on a file in the Explorer, on a match in Search, or on a changed path in Source Control opens a preview tab in the active group.\
    A changed path opens its comparison, which is read-only ([Source Control](tools.md#source-control)).\
@@ -429,6 +433,9 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
 19. **Focus editor group 1** to **Focus editor group 9** (`Ctrl+1` to `Ctrl+9`, and also `Ctrl+Shift+1` to `Ctrl+Shift+9`, on Windows and Linux; `Cmd+1` to `Cmd+9` on macOS) show the active tab of a group, in the order of the groups from the top, and from the left in a row.\
     The content of the tab gets the keyboard focus in the event of the key, as after Next tab, and a group that is not there changes nothing.\
     **Focus next editor group** and **Focus previous editor group**, in the View menu, go to the first group after the last one, and to the last group before the first one.\
+    A double-click on a regular tab or **Toggle maximized editor group** maximizes or restores the group.\
+    A switch to another group also restores the split.\
+    If the window changed size while a group was maximized, the groups MUST keep their proportions in each split, within their minimum sizes.\
     A terminal on Windows and Linux gives Ctrl+1 to Ctrl+9 to its program and Ctrl+Shift with a digit to the workbench ([Terminal](../conventions/design.md#terminal)), so the second keys focus a group from a terminal; a page of a browser tab keeps its keys.
 20. **Toggle Markdown preview** (`Ctrl+Shift+V`) MUST switch a saved Markdown file between its editor and its rendered view in the same panel.\
     The tab keeps its group, position, pin and preview tab state. The new view gets the keyboard focus.\
@@ -455,7 +462,7 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
 ### Untitled files
 
 1. **New text file**, in the File menu and the command palette, opens an untitled tab in the active group.\
-   A double-click on the empty part of the tab strip of a group, after its last tab, opens one in that group.\
+   A double-click on the empty part of the header of a group opens one in that group, as in VS Code: each point of the header that is not a tab, an action of a tab or of the header, or the scroll bar of the tabs.\
    A double-click on a tab opens none: it keeps a preview tab open ([Tabs](#tabs), rule 10).\
    **New text file** has the key of VS Code, `mod+N`, and **New project** has no default key; the user can give each of them another key in Hotkeys, and Keyboard shortcuts lists the double-click with the other pointer gestures.\
    In a terminal on Windows and Linux, `Ctrl+N` goes to the program, which reads it as the next line of its history, as in VS Code ([Terminal](../conventions/design.md#terminal)); on macOS, `Cmd+N` goes to the workbench, as each other Command key.
@@ -571,7 +578,7 @@ Known limit: CI does not check a real drag of the system on macOS and Linux.
    The badge stays in the window: near the right or the bottom edge, it goes before the pointer, and a long name ends with an ellipsis.\
    A ring on a row, a border on a terminal, and a border on the half of a group or on the whole group show where the drop goes, and the cursor tells a move, a copy, or a target that takes no drop.\
    The highlight is over the layout and never moves it ([Shell](../conventions/design.md#shell)).
-7. Escape, a blur of the window, a modal dialog, a drag of the system over the window and a cancel of the pointer end the drag with no change: the drag stops its timer, gives back the pointer, and the release then does nothing.\
+7. Escape, a blur or a resize of the window, a modal dialog, a drag of the system over the window and a cancel of the pointer end the drag with no change: the drag stops its timer, gives back the pointer, and the release then does nothing.\
    As in a drag of the system, the page gets no key during the drag apart from Escape and the copy key, so a key such as Enter or F2 opens no rename.
 8. Each drag has an action with no drag (WCAG 2.2 SC 2.5.7): **Cut**, **Copy** and **Paste** in the menu and with their keys move and copy, **Open**, **Open to the side** and **Split editor right** open and split, and **Copy path** with a paste gives a terminal the paths.
 9. A drag works in a window of a remote engine too, because the entries and the folder are in the worktrees of that engine.

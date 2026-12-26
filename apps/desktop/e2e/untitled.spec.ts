@@ -50,6 +50,39 @@ test('a double-click on the empty tab strip opens an untitled tab with the focus
   await expect(first).toContainText('first notes')
 })
 
+// Each point of a group header that is not a tab or a control opens an
+// untitled tab, also right after a tab that cuts a long title, and at the
+// right end of the header.
+test('a double-click right after the last tab and at the right end of the header opens an untitled tab', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 2160, height: 900 })
+  await page.goto(
+    '/iframe.html?id=screens-workbench--long-tab-names&viewMode=story&globals=a11y.manual:!true',
+  )
+  const header = page.locator('.dv-tabs-and-actions-container').first()
+  await expect(header.locator('.dv-tab').first()).toBeVisible()
+  const points = await header.evaluate((element) => {
+    const box = element.getBoundingClientRect()
+    const end = Math.max(
+      ...[...element.querySelectorAll('.dv-tab')].map(
+        (tab) => tab.getBoundingClientRect().right,
+      ),
+    )
+    const y = box.top + box.height / 2
+    return {
+      room: box.right - end,
+      after: [end + 20, y],
+      right: [box.right - 4, y],
+    }
+  })
+  expect(points.room).toBeGreaterThan(40)
+  await page.mouse.dblclick(points.after[0]!, points.after[1]!)
+  await expect(untitledEditor(page, 'Untitled-1')).toBeFocused()
+  await page.mouse.dblclick(points.right[0]!, points.right[1]!)
+  await expect(untitledEditor(page, 'Untitled-2')).toBeFocused()
+})
+
 test('an untitled tab with text asks before it closes, and an empty one closes with no question', async ({
   page,
 }) => {

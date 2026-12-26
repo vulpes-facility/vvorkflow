@@ -153,6 +153,11 @@ export function copies(plan: ExplorerDropPlan | undefined): boolean {
 const BADGE_GAP = 14
 const BADGE_EDGE = 4
 
+/** The room of the badge on one axis of the window, apart from its edges. */
+export function badgeRoom(room: number): number {
+  return Math.max(0, room - 2 * BADGE_EDGE)
+}
+
 /**
  * The start of the badge on one axis: after the pointer, or before it when
  * the badge does not fit there, and never out of the window.
