@@ -107,8 +107,9 @@ test('Open to the side with several files opens each one in the new group, also 
   page,
 }) => {
   await page.goto(story('files'))
+  // The double-click selects scratch.md, so Command adds the two others.
   await row(page, 'scratch\\.md').dblclick()
-  for (const name of ['status-bar\\.tsx', 'scratch\\.md', 'README\\.md'])
+  for (const name of ['status-bar\\.tsx', 'README\\.md'])
     await row(page, name).click({ modifiers: ['Meta'] })
   await row(page, 'README\\.md').click({ button: 'right' })
   await page

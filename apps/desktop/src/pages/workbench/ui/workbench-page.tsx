@@ -1800,16 +1800,16 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                       folderOfRow(worktree, entryOfNodeId(id)?.path, kind),
                     )
                 }}
-                onOpenToSide={
-                  props.files &&
-                  ((ids) => {
-                    const files = ids.flatMap((id) => entryOfNodeId(id) ?? [])
+                // Open to the side shows wherever Open shows: both open tabs
+                // only with the files of the engine, and both tell each open.
+                onOpenToSide={(ids) => {
+                  const files = ids.flatMap((id) => entryOfNodeId(id) ?? [])
+                  if (props.files)
                     openTab((api) =>
                       openFilesTogether(api, files, { side: true }),
                     )
-                    for (const id of ids) props.onOpenFile?.(id)
-                  })
-                }
+                  for (const id of ids) props.onOpenFile?.(id)
+                }}
                 onOpenFile={(id, open) => {
                   const entry = entryOfNodeId(id)
                   if (props.files && entry)
