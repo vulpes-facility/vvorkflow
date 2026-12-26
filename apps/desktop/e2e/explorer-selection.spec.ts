@@ -166,6 +166,7 @@ test('a menu preserves the selection inside, copies paths in tree order and repl
   const menu = page.getByRole('menu')
   await expect(menu.getByRole('menuitem')).toHaveText([
     'Open',
+    'Open to the side',
     'Cut',
     'Copy',
     'Copy path',

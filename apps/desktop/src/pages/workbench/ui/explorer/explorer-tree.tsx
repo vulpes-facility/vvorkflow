@@ -1,5 +1,6 @@
 import { shortcutKey } from '../../model/shortcuts'
 import { commandKey, localKey } from '../../model/command-input'
+import { clickOpen, openRowMenu, type RowOpen } from '../../model/row-open'
 import {
   ChevronRight,
   Scissors,
@@ -54,9 +55,11 @@ interface ExplorerTreeProps {
   /** Gives the ids of the open nodes after the user opens or closes one. */
   onExpandedChange: (expanded: ReadonlySet<string>) => void
   /**
-   * A plain click opens a preview. Open and a double-click keep the file.
+   * Opens a file in the way of a row of a side bar view (`RowOpen`): a plain
+   * click opens a preview, Alt+click (Option+click on macOS) and Open to the
+   * side open it to the side, and Open and a double-click keep the file.
    */
-  onOpenFile?: (id: string, preview: boolean) => void
+  onOpenFile?: (id: string, open: RowOpen) => void
   /** Tells the id and the kind of each row that the user selects. */
   onSelect?: (id: string, kind: TreeNode['kind']) => void
   /**
@@ -201,8 +204,12 @@ export function ExplorerTree({
     else if (mod) apply(selectToggle(selection, node.id))
     else {
       apply(selectClick(node.id))
-      if (node.kind === 'file') onOpenFile?.(node.id, true)
-      else if (node.expandable) toggle(node.id)
+      if (node.kind !== 'file') {
+        if (node.expandable) toggle(node.id)
+        return
+      }
+      const way = clickOpen(event)
+      if (way) onOpenFile?.(node.id, way)
     }
   }
 
@@ -211,13 +218,22 @@ export function ExplorerTree({
     // Toggling a row off leaves the focus there. Open the files still selected.
     if (selectedIds.size > 1 || files.length) {
       for (const file of files)
-        onOpenFile?.(entryNodeId(file.worktree, file.path), false)
+        onOpenFile?.(entryNodeId(file.worktree, file.path), 'keep')
       return
     }
     if (selectedIds.size && !selectedIds.has(node.id)) return
     apply(selectClick(node.id))
-    if (node.kind === 'file') onOpenFile?.(node.id, false)
+    if (node.kind === 'file') onOpenFile?.(node.id, 'keep')
     else if (node.expandable) toggle(node.id)
+  }
+  // The first file opens to the side, and the others open in its group.
+  function openToSide() {
+    files.forEach((file, index) =>
+      onOpenFile?.(
+        entryNodeId(file.worktree, file.path),
+        index ? 'keep' : 'side',
+      ),
+    )
   }
 
   const drag = useRef<
@@ -364,19 +380,8 @@ export function ExplorerTree({
           handled = false
           break
         }
-        // WebKit sends no contextmenu event for these keys: open the menu
-        // at the row, as a right click there would.
         const item = items.current.get(node.id)
-        if (!item) break
-        const { left, bottom } = item.getBoundingClientRect()
-        item.dispatchEvent(
-          new MouseEvent('contextmenu', {
-            bubbles: true,
-            cancelable: true,
-            clientX: left + 16,
-            clientY: bottom,
-          }),
-        )
+        if (item) openRowMenu(item)
         break
       }
       default:
@@ -539,8 +544,15 @@ export function ExplorerTree({
               hasChildren={hasChildren}
               onClick={(event) => click(node, event)}
               onDoubleClick={(event) => {
-                if (event.metaKey || event.ctrlKey || event.shiftKey) return
-                if (node.kind === 'file') onOpenFile?.(node.id, false)
+                // The first click of Alt+click opened the file to the side.
+                if (
+                  event.metaKey ||
+                  event.ctrlKey ||
+                  event.shiftKey ||
+                  event.altKey
+                )
+                  return
+                if (node.kind === 'file') onOpenFile?.(node.id, 'keep')
               }}
             />
           </li>
@@ -605,7 +617,12 @@ export function ExplorerTree({
         }
       >
         {menu && !!files.length && onOpenFile && (
-          <ContextMenuItem onClick={() => open(menu)}>Open</ContextMenuItem>
+          <>
+            <ContextMenuItem onClick={() => open(menu)}>Open</ContextMenuItem>
+            <ContextMenuItem onClick={openToSide}>
+              Open to the side
+            </ContextMenuItem>
+          </>
         )}
         {canMake && actions.newFile && (
           <ContextMenuItem onClick={() => actions.newFile?.(place)}>

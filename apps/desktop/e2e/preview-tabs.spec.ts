@@ -78,6 +78,31 @@ test('a click opens a preview tab, which the next click replaces in its place', 
   expect(await strip(page)).toHaveLength(3)
 })
 
+test('Alt+click on a file of the Explorer and Open to the side open a normal tab in the group on the right', async ({
+  page,
+}) => {
+  await page.goto(story('files'))
+  const groups = page.locator('.dv-groupview')
+  await expect(groups).toHaveCount(1)
+  await row(page, 'scratch\\.md').click({ modifiers: ['Alt'] })
+  await expect(groups).toHaveCount(2)
+  expect(await strip(page)).toEqual(['scratch.md'])
+  // From the last group on the right, an Alt double-click adds one group.
+  await row(page, 'README\\.md').dblclick({ modifiers: ['Alt'] })
+  await expect(groups).toHaveCount(3)
+  expect(await strip(page)).toEqual(['README.md'])
+
+  // From the first group, Open to the side uses the group on its right.
+  await tab(page, 'Welcome').click()
+  await row(page, 'status-bar\\.tsx').click({ button: 'right' })
+  await page
+    .getByRole('menu')
+    .getByRole('menuitem', { name: 'Open to the side', exact: true })
+    .click()
+  await expect(groups).toHaveCount(3)
+  expect(await strip(page)).toEqual(['scratch.md', 'status-bar.tsx'])
+})
+
 test('a split group with only its preview tab stays when the next preview replaces it', async ({
   page,
 }) => {

@@ -46,6 +46,7 @@ test('a right click on a file opens its menu, which renames the file', async ({
   const menu = page.getByRole('menu')
   await expect(menu.getByRole('menuitem')).toHaveText([
     'Open',
+    'Open to the side',
     'New file…',
     'New folder…',
     'Cut',
@@ -169,6 +170,7 @@ test('on Windows, Open with… sends a file to the chooser, and a folder has no 
     menu.getByRole('menuitem').filter({ hasText: /^Open|^Show/ }),
   ).toHaveText([
     'Open',
+    'Open to the side',
     'Open in default app',
     'Open with…',
     'Show in File Explorer',
@@ -214,6 +216,7 @@ test('a remote Explorer has no local actions', async ({ page }) => {
   const menu = await menuOf(page, /^scratch\.md/)
   await expect(menu.getByRole('menuitem')).toHaveText([
     'Open',
+    'Open to the side',
     'New file…',
     'New folder…',
     'Cut',

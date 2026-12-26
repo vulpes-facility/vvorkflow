@@ -436,7 +436,8 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
     The workspace keeps the current view of the tab and restores it with the workspace.\
     When the editor has unsaved changes, the command opens a separate live preview. The next toggle there returns to the source tab and closes the separate preview.\
     **Open Markdown preview to the side** keeps the editor visible in its group and shows the preview in another group.
-21. A click with Alt, or Option on macOS, on a match in Search or on a changed path in Source Control opens a normal tab to the side, as in VS Code, and so does **Open to the side** in the menu of the row.\
+21. A click with Alt, or Option on macOS, on a file in the Explorer, on a match in Search or on a changed path in Source Control opens a normal tab to the side, as in VS Code, and so does **Open to the side** in the menu of the row.\
+    For several selected files in the Explorer, the first file opens to the side and the other files open in its group.\
     The side is the next group on the right of the active group, which shares a part of its height, or else a new group on its right.\
     A file that is open in that group shows in its tab, and becomes a normal tab.\
     A maximized group goes back to its size first.\

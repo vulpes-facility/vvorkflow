@@ -1799,13 +1799,11 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                       folderOfRow(worktree, entryOfNodeId(id)?.path, kind),
                     )
                 }}
-                onOpenFile={(id, preview) => {
+                onOpenFile={(id, open) => {
                   const entry = entryOfNodeId(id)
                   if (props.files && entry)
                     openTab((api) =>
-                      openFileTab(api, entry.worktree, entry.path, {
-                        open: preview ? 'preview' : 'keep',
-                      }),
+                      openFileTab(api, entry.worktree, entry.path, { open }),
                     )
                   props.onOpenFile?.(id)
                 }}
