@@ -56,12 +56,34 @@
 
 /*
  * A tab is as wide as its title, up to the token, and never wider than its
- * group, so that one tab always fits in a narrow group.
+ * group, so that one tab always fits in a narrow group. The group is the
+ * header, a container of its width: a percentage would count as no limit in
+ * the width of the row, which would then be as wide as the whole titles and
+ * go on after the last tab, with a wrong count of the hidden tabs and a wrong
+ * scroll.
  */
+.dockview-theme-vv .dv-tabs-and-actions-container {
+  container-type: inline-size;
+}
+
+/*
+ * With the count of the hidden tabs, the row shows less than the header, and
+ * the hidden part of a tab as wide as the header would count against the
+ * size of the targets near it. Then the visible row is the nearer container,
+ * so that a tab is never wider than the row. Without the count the header
+ * stays the container, and the empty part after the last tab stays.
+ */
+.dockview-theme-vv
+  .dv-tabs-and-actions-container:has(.dv-tabs-overflow-dropdown-default)
+  > .dv-scrollable {
+  flex-basis: 100%;
+  container-type: inline-size;
+}
+
 .dockview-theme-vv .dv-tab {
   border-right: var(--vv-hairline-w) solid var(--hairline);
   padding: 0;
-  max-width: min(var(--vv-tab-max-w), 100%);
+  max-width: min(var(--vv-tab-max-w), 100cqw);
 }
 
 /*
