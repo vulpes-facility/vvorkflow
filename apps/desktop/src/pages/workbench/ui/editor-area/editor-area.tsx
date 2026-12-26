@@ -51,9 +51,7 @@ export function EditorArea({ components, onReady, onNewTab }: EditorAreaProps) {
   /**
    * The group whose header has `target` in its empty part: not on a tab, a
    * tab action, a header action or the scroll bar of the tabs. Dockview has
-   * no event for that part. It is more than its void container: the row of
-   * the tabs is as wide as their whole titles, also where a tab cuts its
-   * title, so it goes on after the last tab.
+   * no event for that part, which can be more than its void container.
    */
   const groupOfEmptyHeader = (target: EventTarget | null) => {
     if (!(target instanceof Element)) return
