@@ -5,7 +5,7 @@
 //! its place for the next launch.
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use vvorkflow_engine::Engine;
@@ -423,6 +423,31 @@ async fn a_launched_agent_registers_wakes_by_pager_and_frees_its_place() {
     server.abort();
 }
 
+/// The screen of a session that did not end, for a failure. Only then does
+/// the test attach for output: an attached client answers the queries of the
+/// program in place of the engine, and this one never answers.
+fn screen_of(session: &vvorkflow_engine::session::Session) -> String {
+    use vvorkflow_engine::session::Delivery;
+
+    if session
+        .attach_with_options(u64::MAX, Arc::new(|| {}), true)
+        .is_err()
+    {
+        return "(The session ended after the deadline.)".into();
+    }
+    let mut screen = String::new();
+    for item in session.take(u64::MAX) {
+        match item {
+            Delivery::Screen { bytes, .. } | Delivery::Output { bytes, .. } => {
+                screen += &String::from_utf8_lossy(&bytes);
+            }
+            Delivery::Ended(exit) => screen += &format!("\n(The session ended: {exit:?}.)"),
+            _ => {}
+        }
+    }
+    screen
+}
+
 /// Build a native receiver for the platform's real argument parser. Run
 /// each agent form through the actual CLI, policy, chosen shell and helper.
 async fn check_arguments(
@@ -540,14 +565,12 @@ async fn check_arguments(
         // shell keep the terminal until the agent exits, with its status.
         // A batch file is left out: after a Ctrl+C, cmd.exe asks whether to
         // end the batch job when its program exits, as in any terminal.
-        let mut screen = Vec::new();
+        // The end watch takes no output, so a failure takes the screen.
         let mut ended = None;
-        let collect = |items: Vec<Delivery>, screen: &mut Vec<u8>, ended: &mut Option<Exit>| {
+        let collect = |items: Vec<Delivery>, ended: &mut Option<Exit>| {
             for item in items {
-                match item {
-                    Delivery::Output { bytes, .. } => screen.extend(bytes),
-                    Delivery::Ended(exit) => *ended = Some(exit),
-                    _ => {}
+                if let Delivery::Ended(exit) = item {
+                    *ended = Some(exit);
                 }
             }
         };
@@ -560,28 +583,35 @@ async fn check_arguments(
             })
             .await;
             tokio::time::sleep(Duration::from_millis(500)).await;
-            collect(session.take(u64::MAX), &mut screen, &mut ended);
-            assert!(
-                ended.is_none(),
-                "{launch} ended after Ctrl+C: {ended:?}\n{}",
-                String::from_utf8_lossy(&screen)
-            );
+            collect(session.take(u64::MAX), &mut ended);
+            assert!(ended.is_none(), "{launch} ended after Ctrl+C: {ended:?}");
             std::fs::remove_file(mark).unwrap();
         }
         std::fs::remove_file(result).unwrap();
-        for _ in 0..100 {
-            collect(session.take(u64::MAX), &mut screen, &mut ended);
-            if ended.is_some() {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            collect(session.take(u64::MAX), &mut ended);
+            if ended.is_some() || Instant::now() >= deadline {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
+        let exited = bin.join("argv.exit");
+        let agent_exited = exited.exists();
         let exit = ended.unwrap_or_else(|| {
+            let held = if agent_exited {
+                "the agent exited, and the helper or the shell kept the terminal"
+            } else {
+                "the agent did not exit"
+            };
             panic!(
-                "{launch} did not end:\n{}",
-                String::from_utf8_lossy(&screen)
+                "{launch} did not end in 10 s: {held}\n{}",
+                screen_of(&session)
             )
         });
+        if agent_exited {
+            std::fs::remove_file(exited).unwrap();
+        }
         assert_eq!(exit.code, Some(23), "{launch}");
         eprintln!("Checked {agent} argv and exit through {shell} ({path:?})");
     }
