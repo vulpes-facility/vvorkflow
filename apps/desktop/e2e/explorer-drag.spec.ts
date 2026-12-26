@@ -269,6 +269,46 @@ test('a resize of the window during a held drag ends it, and the release changes
   await expect(row(page, /^scratch\.md/)).toHaveAttribute('aria-level', '3')
 })
 
+test('a drag in its own row that a resize or Escape ends opens nothing at a late release, and the next click opens', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 840 })
+  await page.goto(story('files'))
+  const groups = page.locator('.dv-groupview')
+  await expect(groups).toHaveCount(1)
+  const tabs = page.locator('.dv-tab')
+  const count = await tabs.count()
+  const scratch = row(page, /^scratch\.md/)
+  const dragging = page.locator('html[data-explorer-drag]')
+  for (const cancel of ['resize', 'Escape'] as const)
+    for (const keys of [[], ['Alt']]) {
+      // The drag starts after 6 px and stays in the row of the file.
+      const box = (await scratch.boundingBox())!
+      const y = box.y + box.height / 2
+      await page.mouse.move(box.x + 22, y)
+      await page.mouse.down()
+      for (const key of keys) await page.keyboard.down(key)
+      await page.mouse.move(box.x + 31, y, { steps: 3 })
+      await expect(dragging).toHaveCount(1)
+      if (cancel === 'resize')
+        await page.setViewportSize({ width: 1280, height: 840 })
+      else await page.keyboard.press('Escape')
+      await expect(dragging).toHaveCount(0)
+      await page.waitForTimeout(400)
+      await page.mouse.up()
+      for (const key of keys) await page.keyboard.up(key)
+      // Alt with a click would open the file to the side.
+      await expect(groups).toHaveCount(1)
+      await expect(tabs).toHaveCount(count)
+      if (cancel === 'resize')
+        await page.setViewportSize({ width: 1440, height: 840 })
+    }
+  await scratch.click()
+  await expect(
+    page.getByRole('tab', { name: 'scratch.md', exact: true }),
+  ).toBeVisible()
+})
+
 test('the badge stays in the window at its right edge, and cuts a long name', async ({
   page,
 }) => {
