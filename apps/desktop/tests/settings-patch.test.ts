@@ -103,3 +103,42 @@ describe('the change of the settings that a window sends', () => {
     expect(kept.approvedWorktrees).toEqual(base.approvedWorktrees)
   })
 })
+
+describe('the same settings in another order', () => {
+  // The app core compares an approval by its engine, project and path.
+  it('gives no change and no second approval for the same approval', () => {
+    const reordered = {
+      path: '/code/app-b',
+      project: '/code/app',
+      engine: 'b',
+    }
+    const shown = {
+      ...base,
+      approvedWorktrees: [approval('a', '/code/app-a'), reordered],
+      agentCommands: {
+        'a:codex': { args: [], program: 'codex' },
+        'b:codex': command('codex'),
+      },
+    }
+    expect(settingsPatch(base, shown)).toEqual({})
+    expect(
+      applySettingsPatch(base, { approvedWorktrees: { add: [reordered] } })
+        .approvedWorktrees,
+    ).toEqual(base.approvedWorktrees)
+    expect(
+      applySettingsPatch(base, { approvedWorktrees: { remove: [reordered] } })
+        .approvedWorktrees,
+    ).toEqual([approval('a', '/code/app-a')])
+  })
+
+  it('gives an empty map for a map that the patch takes away, as the app core does', () => {
+    const kept = applySettingsPatch(base, {
+      hotkeys: null,
+      agentCommands: null,
+      associations: null,
+    })
+    expect(kept.hotkeys).toEqual({})
+    expect(kept.agentCommands).toEqual({})
+    expect(kept.associations).toEqual({})
+  })
+})
