@@ -8,6 +8,7 @@ import {
   isCopyDrag,
   otherWorktreeMessage,
   planExplorerDrop,
+  type ExplorerDropTarget,
 } from '../src/pages/workbench/model/explorer-drag.ts'
 import type { RowPlace } from '../src/pages/workbench/model/explorer.ts'
 import { otherProgramMessage } from '../src/pages/workbench/model/paste-paths.ts'
@@ -16,6 +17,12 @@ import { otherProgramMessage } from '../src/pages/workbench/model/paste-paths.ts
 // "Explorer drags").
 
 const tree = '/code/app'
+/** The plan of a drop in an app on Linux. */
+const plan = (
+  items: readonly RowPlace[],
+  target: ExplorerDropTarget,
+  copy: boolean,
+) => planExplorerDrop(items, target, copy, 'linux')
 const file = (path: string, worktree = tree): RowPlace => ({
   kind: 'file',
   worktree,
@@ -56,11 +63,7 @@ describe('groupZone', () => {
 describe('planExplorerDrop', () => {
   it('moves or copies into a folder, and a file row stands for its folder', () => {
     expect(
-      planExplorerDrop(
-        [file('a.ts')],
-        { kind: 'explorer', place: folder('src') },
-        false,
-      ),
+      plan([file('a.ts')], { kind: 'explorer', place: folder('src') }, false),
     ).toEqual({
       kind: 'transfer',
       transfer: 'move',
@@ -68,73 +71,56 @@ describe('planExplorerDrop', () => {
       place: folder('src'),
     })
     expect(
-      planExplorerDrop(
-        [file('a.ts')],
-        { kind: 'explorer', place: file('src/b.ts') },
-        true,
-      ),
+      plan([file('a.ts')], { kind: 'explorer', place: file('src/b.ts') }, true),
     ).toMatchObject({ transfer: 'copy', place: folder('src') })
   })
 
   it('does nothing for a move into the same folder or a folder into itself', () => {
     const into = (place: RowPlace) => ({ kind: 'explorer' as const, place })
+    expect(plan([file('src/a.ts')], into(folder('src')), false)).toBeUndefined()
     expect(
-      planExplorerDrop([file('src/a.ts')], into(folder('src')), false),
-    ).toBeUndefined()
-    expect(
-      planExplorerDrop([folder('src')], into(folder('src/lib')), false),
+      plan([folder('src')], into(folder('src/lib')), false),
     ).toBeUndefined()
     // A copy into the same folder asks for a new name later.
-    expect(
-      planExplorerDrop([file('src/a.ts')], into(folder('src')), true),
-    ).toMatchObject({ kind: 'transfer', transfer: 'copy' })
+    expect(plan([file('src/a.ts')], into(folder('src')), true)).toMatchObject({
+      kind: 'transfer',
+      transfer: 'copy',
+    })
   })
 
   it('refuses another worktree with a reason, and moves no worktree', () => {
     expect(
-      planExplorerDrop(
+      plan(
         [file('a.ts')],
         { kind: 'explorer', place: folder('src', '/code/other') },
         false,
       ),
     ).toEqual({ kind: 'refuse', message: otherWorktreeMessage })
     expect(
-      planExplorerDrop(
-        [root],
-        { kind: 'explorer', place: folder('src') },
-        false,
-      ),
+      plan([root], { kind: 'explorer', place: folder('src') }, false),
     ).toBeUndefined()
   })
 
   it('opens only the files in an editor group', () => {
     expect(
-      planExplorerDrop(
+      plan(
         [folder('src'), file('a.ts')],
         { kind: 'editor', zone: 'left' },
         false,
       ),
     ).toEqual({ kind: 'open', files: [file('a.ts')], zone: 'left' })
     expect(
-      planExplorerDrop(
-        [folder('src')],
-        { kind: 'editor', zone: 'center' },
-        false,
-      ),
+      plan([folder('src')], { kind: 'editor', zone: 'center' }, false),
     ).toBeUndefined()
   })
 
   it('pastes quoted paths in a terminal, for the shell that its engine tells', () => {
     expect(
-      planExplorerDrop(
-        [file('a b.ts'), root],
-        { kind: 'terminal', shell: 'posix' },
-        false,
-      ),
+      plan([file('a b.ts'), root], { kind: 'terminal', shell: 'posix' }, false),
     ).toEqual({ kind: 'paste', text: "'/code/app/a b.ts' '/code/app' " })
     const windows = 'C:\\code\\app'
     expect(
-      planExplorerDrop(
+      plan(
         [file('a b.ts', windows), file('c.ts', windows)],
         { kind: 'terminal', shell: 'cmd' },
         false,
@@ -143,13 +129,9 @@ describe('planExplorerDrop', () => {
       kind: 'paste',
       text: '"C:\\code\\app\\a b.ts" "C:\\code\\app\\c.ts" ',
     })
-    // The worktree never chooses the quotes: an agent takes no paste.
+    // The worktree never chooses the quotes: an unknown program takes no paste.
     expect(
-      planExplorerDrop(
-        [file('a.ts')],
-        { kind: 'terminal', shell: 'other' },
-        true,
-      ),
+      plan([file('a.ts')], { kind: 'terminal', shell: 'other' }, true),
     ).toEqual({ kind: 'refuse', message: otherProgramMessage })
   })
 })

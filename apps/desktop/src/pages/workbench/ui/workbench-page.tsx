@@ -2506,6 +2506,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                         local,
                         worktrees,
                         workspace: workspace !== undefined,
+                        platform,
                       }}
                       onOpenFiles={(files, at) =>
                         openTab((api) => {

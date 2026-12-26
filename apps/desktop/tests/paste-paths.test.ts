@@ -8,113 +8,138 @@ import {
   pastePaths,
   shellOf,
 } from '../src/pages/workbench/model/paste-paths.ts'
+import type { SessionShell } from '../src/shared/api/index.ts'
 
 // The paste of dropped paths in a terminal (docs/architecture/terminals.md,
 // "Dropped paths").
 
 const paste = (text: string) => ({ kind: 'paste', text })
 const refuse = (message: string) => ({ kind: 'refuse', message })
+/** The paste in an app on Linux, where the system changes only an agent. */
+const linux = (shell: SessionShell | undefined, paths: string[]) =>
+  pastePaths(shell, 'linux', paths)
 
 describe('the paste of dropped paths', () => {
   it("quotes O'Brien $a & b.txt for each shell, so that the shell reads it as one word", () => {
-    expect(pastePaths(["/demo/O'Brien $a & b.txt"], 'posix')).toEqual(
+    expect(linux('posix', ["/demo/O'Brien $a & b.txt"])).toEqual(
       paste(`'/demo/O'\\''Brien $a & b.txt' `),
     )
-    expect(pastePaths(["/demo/O'Brien $a & b.txt"], 'fish')).toEqual(
+    expect(linux('fish', ["/demo/O'Brien $a & b.txt"])).toEqual(
       paste(`'/demo/O\\'Brien $a & b.txt' `),
     )
-    expect(pastePaths(["C:\\demo\\O'Brien $a & b.txt"], 'powershell')).toEqual(
+    expect(linux('powershell', ["C:\\demo\\O'Brien $a & b.txt"])).toEqual(
       paste(`'C:\\demo\\O''Brien $a & b.txt' `),
     )
-    expect(pastePaths(["C:\\demo\\O'Brien $a & b.txt"], 'cmd')).toEqual(
+    expect(linux('cmd', ["C:\\demo\\O'Brien $a & b.txt"])).toEqual(
       paste(`"C:\\demo\\O'Brien $a & b.txt" `),
     )
   })
 
+  it('quotes the same for a shell in an app on each system', () => {
+    for (const platform of ['macos', 'windows', 'linux'] as const)
+      expect(pastePaths('posix', platform, ['/demo/a b.txt'])).toEqual(
+        paste(`'/demo/a b.txt' `),
+      )
+  })
+
   it('keeps each other character of the shell inside the quotes', () => {
     const name = '/demo/a;b|c"d`e(f)g*h?[i]~j#k{l}m<n>o\\p'
-    expect(pastePaths([name], 'posix')).toEqual(paste(`'${name}' `))
+    expect(linux('posix', [name])).toEqual(paste(`'${name}' `))
     // fish reads a backslash in single quotes, so it gets two.
-    expect(pastePaths(['/demo/a\\b'], 'fish')).toEqual(paste(`'/demo/a\\\\b' `))
-    expect(pastePaths(['/demo/-x'], 'posix')).toEqual(paste(`'/demo/-x' `))
+    expect(linux('fish', ['/demo/a\\b'])).toEqual(paste(`'/demo/a\\\\b' `))
+    expect(linux('posix', ['/demo/-x'])).toEqual(paste(`'/demo/-x' `))
   })
 
   it('doubles each single quote for PowerShell, also the curved ones', () => {
     expect(
-      pastePaths(
-        ['C:\\demo\\it\u2019s \u2018a\u2019 \u201ab\u201b.txt'],
-        'powershell',
-      ),
+      linux('powershell', [
+        'C:\\demo\\it\u2019s \u2018a\u2019 \u201ab\u201b.txt',
+      ]),
     ).toEqual(
       paste(
         `'C:\\demo\\it\u2019\u2019s \u2018\u2018a\u2019\u2019 \u201a\u201ab\u201b\u201b.txt' `,
       ),
     )
     // PowerShell on macOS and Linux reads the paths of those systems.
-    expect(pastePaths(['/home/kim/a b.txt'], 'powershell')).toEqual(
+    expect(linux('powershell', ['/home/kim/a b.txt'])).toEqual(
       paste(`'/home/kim/a b.txt' `),
     )
   })
 
-  it('joins the paths with one space, ends with a space, and has no line break', () => {
-    expect(pastePaths(['/a', '/b c', '/d'], 'posix')).toEqual(
-      paste(`'/a' '/b c' '/d' `),
+  it('pastes for an agent as the standard terminal of the system drops a file', () => {
+    const paths = ['/demo/a b.png', "/demo/O'Brien $a & b.txt", '/demo/메모.md']
+    // Windows Terminal puts a path in double quotes only when it has a space.
+    expect(pastePaths('agent', 'windows', paths)).toEqual(
+      paste(`"/demo/a b.png" "/demo/O'Brien $a & b.txt" /demo/메모.md `),
     )
-    expect(
-      pastePaths(['\\\\?\\C:\\Users\\Kim Lee\\b.txt', 'D:\\x'], 'cmd'),
-    ).toEqual(paste(`"C:\\Users\\Kim Lee\\b.txt" "D:\\x" `))
+    expect(pastePaths('agent', 'windows', ['C:\\demo\\a.png'])).toEqual(
+      paste('C:\\demo\\a.png '),
+    )
+    // Terminal.app puts a backslash before each character that a shell reads.
+    expect(pastePaths('agent', 'macos', paths)).toEqual(
+      paste(
+        `/demo/a\\ b.png /demo/O\\'Brien\\ \\$a\\ \\&\\ b.txt /demo/메모.md `,
+      ),
+    )
+    // GNOME Terminal puts each path in single quotes.
+    expect(pastePaths('agent', 'linux', paths)).toEqual(
+      paste(`'/demo/a b.png' '/demo/O'\\''Brien $a & b.txt' '/demo/메모.md' `),
+    )
   })
 
-  it('pastes nothing when one path has a control character', () => {
-    for (const control of [
-      '\n',
-      '\r',
-      '\t',
-      '\u001b',
-      '\u0000',
-      '\u007f',
-      '\u0085',
-    ])
-      for (const shell of ['posix', 'fish', 'powershell'] as const)
-        expect(
-          pastePaths(['/demo/a.txt', `/demo/b${control}c.txt`], shell),
-        ).toEqual(refuse(controlCharacterMessage))
+  it('joins the paths with one space, ends with a space, and has no line break', () => {
+    expect(linux('posix', ['/a', '/b c', '/d'])).toEqual(
+      paste(`'/a' '/b c' '/d' `),
+    )
+    expect(linux('cmd', ['\\\\?\\C:\\Users\\Kim Lee\\b.txt', 'D:\\x'])).toEqual(
+      paste(`"C:\\Users\\Kim Lee\\b.txt" "D:\\x" `),
+    )
+  })
+
+  it('pastes nothing when one path has a control character, also for an agent', () => {
+    const controls = ['\n', '\r', '\t', '\u001b', '\u0000', '\u007f', '\u0085']
+    for (const control of controls)
+      for (const shell of ['posix', 'fish', 'powershell', 'agent'] as const)
+        for (const platform of ['macos', 'windows', 'linux'] as const)
+          expect(
+            pastePaths(shell, platform, [
+              '/demo/a.txt',
+              `/demo/b${control}c.txt`,
+            ]),
+          ).toEqual(refuse(controlCharacterMessage))
   })
 
   it('pastes nothing in Command Prompt for a path with %, ! or a double quote', () => {
     for (const mark of ['%', '!', '"'])
-      expect(pastePaths(['C:\\a.txt', `C:\\b${mark}c.txt`], 'cmd')).toEqual(
+      expect(linux('cmd', ['C:\\a.txt', `C:\\b${mark}c.txt`])).toEqual(
         refuse(commandPromptMessage),
       )
   })
 
   it('pastes nothing for a path that is not a full path of the shell', () => {
-    expect(pastePaths(['C:\\demo\\a.txt'], 'posix')).toEqual(
+    expect(linux('posix', ['C:\\demo\\a.txt'])).toEqual(
       refuse(notFullPathMessage),
     )
-    expect(pastePaths(['~/demo/a.txt'], 'fish')).toEqual(
+    expect(linux('fish', ['~/demo/a.txt'])).toEqual(refuse(notFullPathMessage))
+    expect(linux('cmd', ['/demo/a.txt'])).toEqual(refuse(notFullPathMessage))
+    expect(linux('powershell', ['demo\\a.txt'])).toEqual(
       refuse(notFullPathMessage),
     )
-    expect(pastePaths(['/demo/a.txt'], 'cmd')).toEqual(
-      refuse(notFullPathMessage),
-    )
-    expect(pastePaths(['demo\\a.txt'], 'powershell')).toEqual(
+    expect(pastePaths('agent', 'macos', ['~/a.png'])).toEqual(
       refuse(notFullPathMessage),
     )
   })
 
-  it('pastes nothing in an agent or another program, nor with an earlier engine', () => {
-    expect(pastePaths(['/demo/a.txt'], 'other')).toEqual(
-      refuse(otherProgramMessage),
-    )
-    expect(pastePaths(['/demo/a.txt'], undefined)).toEqual(
+  it('pastes nothing in another program, nor with an earlier engine', () => {
+    expect(linux('other', ['/demo/a.txt'])).toEqual(refuse(otherProgramMessage))
+    expect(linux(undefined, ['/demo/a.txt'])).toEqual(
       refuse(earlierEngineMessage),
     )
   })
 
   it('reads only a known shell from the words of a drop zone', () => {
     expect(shellOf('posix')).toBe('posix')
-    expect(shellOf('powershell')).toBe('powershell')
+    expect(shellOf('agent')).toBe('agent')
     expect(shellOf('bash')).toBeUndefined()
     expect(shellOf(undefined)).toBeUndefined()
   })

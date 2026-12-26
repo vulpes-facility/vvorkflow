@@ -191,7 +191,9 @@ export function useExplorerDrag(host: ExplorerDragHost) {
     const host = latest.current
     drag.at = { x, y }
     const found = targetAt(host, x, y)
-    const plan = found && planExplorerDrop(drag.items, found.target, drag.copy)
+    const plan =
+      found &&
+      planExplorerDrop(drag.items, found.target, drag.copy, host.platform)
     drag.found = found && { ...found, plan }
     // A closed folder under the drag opens after a while.
     const node = found?.node

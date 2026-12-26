@@ -190,3 +190,19 @@ test('a drop on a terminal pastes the paths in the quotes of its shell', async (
     { paths: ['/home/kim/my notes.txt', '/home/kim/a.md'], forCopy: false },
   ])
 })
+
+test('a drop on an agent pastes the paths as Terminal.app drops them', async ({
+  page,
+}) => {
+  await page.goto(story('terminal'))
+  await page.getByRole('tab', { name: /^codex/ }).click()
+  const terminal = page.locator('[data-drop-zone="terminal"]:visible')
+  await terminal.locator('.xterm-screen').waitFor()
+  await page.evaluate(() => {
+    ;(window as unknown as Recorded).terminalInput = []
+  })
+  await drag(page, terminal, ['/home/kim/my notes.txt', '/home/kim/a.md'])
+  await expect
+    .poll(async () => (await recorded(page)).terminalInput?.join(''))
+    .toContain('/home/kim/my\\ notes.txt /home/kim/a.md ')
+})

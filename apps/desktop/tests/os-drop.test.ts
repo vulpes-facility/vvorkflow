@@ -55,6 +55,7 @@ describe('the plan of a drop', () => {
     local: true,
     worktrees: ['/code/app'],
     workspace: true,
+    platform: 'linux',
   }
   const items = [file('/code/app/a.md'), folder('/tmp/docs')]
 

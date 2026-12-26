@@ -183,11 +183,11 @@ for (const [platform, text] of [
     await expect(row(page, /^scratch\.md/)).toHaveAttribute('aria-level', '3')
   })
 
-test('a drag to an agent pastes nothing and tells why, and a copy key shows no Copy there', async ({
+test('a drag to a terminal that cannot take the paths pastes nothing and tells why, and a copy key shows no Copy there', async ({
   page,
 }) => {
+  // The sample worktrees start with ~, which is not a full path for a shell.
   await page.goto(story('terminal'))
-  await page.getByRole('tab', { name: /^codex/ }).click()
   const terminal = page.locator('[data-drop-zone="terminal"]:visible')
   await terminal.locator('.xterm-screen').waitFor()
   await page.evaluate(() => {
@@ -197,7 +197,7 @@ test('a drag to an agent pastes nothing and tells why, and a copy key shows no C
     keys: ['Alt'],
     at: (box) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 }),
   })
-  const reason = /not a shell whose quotes vvorkflow knows/
+  const reason = 'A path is not a full path of the computer of this terminal'
   await expect(page.getByText(reason)).toBeVisible()
   await expect(page.getByText('Copy', { exact: true })).toHaveCount(0)
   await page.mouse.up()

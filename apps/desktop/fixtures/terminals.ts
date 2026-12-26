@@ -295,7 +295,7 @@ export const longTitleTerminal: TerminalSession = transcript(
   [
     `${prompt('~/code/vvorkflow.terminal-tabs', 'feat/workbench-tab-maximum-width')}claude`,
   ],
-  'other',
+  'agent',
 )
 
 /** Twenty shells, more than the 16 WebGL contexts of a Chromium page. */
@@ -361,7 +361,7 @@ export const terminals: TerminalSession[] = [
     'agent-explorer',
     'codex feat/explorer',
     [`${prompt('~/code/vvorkflow.explorer', 'feat/explorer')}codex`],
-    'other',
+    'agent',
   ),
   transcript('shell-terminal-tabs', 'zsh feat/terminal-tabs', shellLines),
 ]
@@ -374,7 +374,7 @@ export const launchedTerminal: TerminalSession = {
     [
       `${prompt('~/code/vvorkflow.terminal-tabs', 'feat/terminal-tabs')}claude --model sonnet`,
     ],
-    'other',
+    'agent',
   ),
   fromAgent: true,
 }

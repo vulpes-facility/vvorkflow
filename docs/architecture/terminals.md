@@ -183,32 +183,39 @@ The next output can move the cursor to that row, but the engine does not restore
 ### Dropped paths
 
 1. A drop of paths on a terminal, from the system ([Drops from the system](workbench.md#drops-from-the-system)) or from the Explorer ([Explorer drags](workbench.md#explorer-drags)), pastes each path in the quotes of the shell of the session, in the order of the other pastes.\
+   For an agent, it pastes each path as the standard terminal of the system of the app drops a file, because the user often drops an image or a file into Claude Code or Codex, as in the terminals of the [Paste filter](#paste-filter).\
    Each path is a full path with one space after it, and the text has no line break.
 2. The engine tells the command language of a session, `shell`, in each answer of `session.create`, `session.list` and `session.attach`, and in the event `session.created`.\
-   It reads the language from the file name of the program of the profile when the session starts, and the value never changes, also when the user starts another shell in the session.\
-   The title, the launch profile, the system of the client and the default profile never choose the quotes.
+   It reads the language from the file name of the program of the profile when the session starts, or gives `agent` to a launch of an agent, and the value never changes, also when the user starts another shell in the session.\
+   The title of the session, the folder of the worktree and the default profile never choose the quotes.
 
-   | `shell`      | Program                                                                              | Quotes                                                                       |
-   | ------------ | ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
-   | `posix`      | sh, bash, zsh, dash, ksh, mksh or ash on macOS and Linux                             | `'…'`, and each `'` becomes `'\''`                                           |
-   | `fish`       | fish on macOS and Linux                                                              | `'…'`, and each `\` becomes `\\` before each `'` becomes `\'`                |
-   | `powershell` | pwsh or powershell                                                                   | `'…'`, and each single quote, also `‘`, `’`, `‚` and `‛`, is there two times |
-   | `cmd`        | cmd.exe on Windows                                                                   | `"…"`                                                                        |
-   | `other`      | An agent that a launch started, another program, or a POSIX shell or fish on Windows | None                                                                         |
+   | `shell`      | Program                                                  | Quotes                                                                       |
+   | ------------ | -------------------------------------------------------- | ---------------------------------------------------------------------------- |
+   | `posix`      | sh, bash, zsh, dash, ksh, mksh or ash on macOS and Linux | `'…'`, and each `'` becomes `'\''`                                           |
+   | `fish`       | fish on macOS and Linux                                  | `'…'`, and each `\` becomes `\\` before each `'` becomes `\'`                |
+   | `powershell` | pwsh or powershell                                       | `'…'`, and each single quote, also `‘`, `’`, `‚` and `‛`, is there two times |
+   | `cmd`        | cmd.exe on Windows                                       | `"…"`                                                                        |
+   | `agent`      | An agent that a launch started                           | As the standard terminal of the system of the app drops a file (rule 3)      |
+   | `other`      | Another program, or a POSIX shell or fish on Windows     | None                                                                         |
 
-3. The drop pastes nothing, and tells why in the status bar, when:
+3. For `agent`, the standard terminal of the system of the app sets the paste:
+   - on Windows, as Windows Terminal, a path with a space is in double quotes, and another path has no quotes;
+   - on macOS, as Terminal.app, a backslash comes before each space and each other ASCII character apart from letters, digits and `_@%+=:,./-`;
+   - on Linux, as GNOME Terminal, each path is in single quotes, as for `posix`.
+4. The drop pastes nothing, and tells why in the status bar, when:
    - the engine does not tell `shell`, as an earlier engine on the same computer ([Engine versions](engine.md#engine-versions));
    - `shell` is `other`;
    - a path has a control character: a C0 control, such as LF, CR, a tab or ESC, DEL, or a C1 control, because xterm.js turns an LF into CR, and the shell runs the line;
-   - a path is not a full path for that shell: a path that starts with `/` for `posix` and `fish`, a drive or a UNC name for `cmd`, and either one for `powershell`, which also runs on macOS and Linux;
+   - a path is not a full path for that shell: a path that starts with `/` for `posix` and `fish`, a drive or a UNC name for `cmd`, and either one for `powershell`, which also runs on macOS and Linux, and for `agent`;
    - a path for `cmd` has `%`, `!` or `"`, because `%` and `!` expand variables in double quotes.
 
    One path that cannot be pasted stops the whole drop.
 
-4. `shell` is optional: an earlier engine leaves it out, and an earlier client ignores it, so the field does not change the protocol version ([Protocol](protocol.md#protocol), rule 4).
-5. Known limit: the engine does not change the paths of Windows to the paths of Git Bash (`/c/…`) or WSL (`/mnt/c/…`), so those sessions take no drop of paths.
-6. `session_shell` in `crates/vvorkflow-engine/src/profiles.rs` reads the language of a program, and `pastePaths` in `apps/desktop/src/pages/workbench/model/paste-paths.ts` has the rules of the paste.\
-   `tests/paste-paths.test.ts` checks each shell with the name `O'Brien $a & b.txt` and with each kind of control character.
+5. `shell` is optional: an earlier engine leaves it out, and an earlier client ignores it, so the field does not change the protocol version ([Protocol](protocol.md#protocol), rule 4).
+6. Known limit: the engine does not change the paths of Windows to the paths of Git Bash (`/c/…`) or WSL (`/mnt/c/…`), so those sessions take no drop of paths.
+7. A user who starts an agent from the shell of a session gets the quotes of that shell, because the value never changes (rule 2).
+8. `session_shell` in `crates/vvorkflow-engine/src/profiles.rs` reads the language of a program, and `pastePaths` in `apps/desktop/src/pages/workbench/model/paste-paths.ts` has the rules of the paste.\
+   `tests/paste-paths.test.ts` checks each shell, and an agent on each system, with the name `O'Brien $a & b.txt` and with each kind of control character.
 
 ### Links
 

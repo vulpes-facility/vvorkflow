@@ -1,5 +1,5 @@
 import type { SessionShell } from '@/shared/api'
-import { isWindowsPath } from '@/shared/lib'
+import { isWindowsPath, type Platform } from '@/shared/lib'
 import { pastePaths } from './paste-paths'
 import { worktreeName } from './display-path'
 
@@ -78,6 +78,8 @@ export interface DropContext {
   worktrees: readonly string[]
   /** Whether the window shows a workspace. */
   workspace: boolean
+  /** The system of the app, whose standard terminal sets a paste for an agent. */
+  platform: Platform
 }
 
 /**
@@ -158,8 +160,9 @@ export function planDrop(
   switch (zone.kind) {
     case 'terminal':
       return pastePaths(
-        items.map((item) => item.path),
         zone.shell,
+        context.platform,
+        items.map((item) => item.path),
       )
     case 'explorer': {
       const { folder } = zone

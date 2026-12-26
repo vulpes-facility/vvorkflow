@@ -738,6 +738,7 @@ export const protocol = z.object({
                     z.literal('fish'),
                     z.literal('powershell'),
                     z.literal('cmd'),
+                    z.literal('agent'),
                     z.literal('other'),
                     z.literal(null),
                   ])
@@ -3923,6 +3924,7 @@ export const protocol = z.object({
           z.literal('fish'),
           z.literal('powershell'),
           z.literal('cmd'),
+          z.literal('agent'),
           z.literal('other'),
           z.literal(null),
         ])

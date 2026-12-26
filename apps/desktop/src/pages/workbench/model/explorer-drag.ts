@@ -76,22 +76,25 @@ export const otherWorktreeMessage =
   'All items and the destination must be in the same worktree.'
 
 /**
- * The plan of a drop of `items` at `target`, or none when the drop does
- * nothing there, such as a move into the folder of the items. A worktree
- * moves to no folder, and a drop on an editor group takes only the files.
+ * The plan of a drop of `items` at `target`, in an app on `platform`, or
+ * none when the drop does nothing there, such as a move into the folder of
+ * the items. A worktree moves to no folder, and a drop on an editor group
+ * takes only the files.
  */
 export function planExplorerDrop(
   items: readonly RowPlace[],
   target: ExplorerDropTarget,
   copy: boolean,
+  platform: Platform,
 ): ExplorerDropPlan | undefined {
   if (!items.length) return
   switch (target.kind) {
     case 'terminal':
       // The shell of a terminal runs on the engine of the worktree.
       return pastePaths(
-        items.map(({ worktree, path }) => childPath(worktree, path)),
         target.shell,
+        platform,
+        items.map(({ worktree, path }) => childPath(worktree, path)),
       )
     case 'editor': {
       const files = items.filter(({ kind }) => kind === 'file')
