@@ -260,7 +260,7 @@ const pointerLog = `
     ? element.tagName.toLowerCase() + (element.className && typeof element.className === 'string' ? '.' + element.className.trim().split(/\\s+/).join('.') : '')
     : String(element)
   const log = (window.vvPointerLog = [])
-  for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick'])
+  for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'focusin'])
     window.addEventListener(type, (event) => {
       log.push({
         type,
@@ -274,103 +274,151 @@ const pointerLog = `
 `
 
 /**
- * A point of the empty part of the tab strip of a group, the active group
- * by default, after its last tab; the elements there, from the top; and the
- * width of the void container of dockview. No point when the tabs fill the
- * strip.
+ * A point of the tab strip of a group, the active group by default, on the
+ * middle of its height: 60 px after the last tab, or `fromRight` px left of
+ * the right edge of the strip. Also the elements there, from the top, the
+ * room after the last tab, and the edges of the strip and of the window. No
+ * point after the last tab when the tabs fill the strip.
  */
-const emptyStrip = (session: Session, group?: number) =>
+const stripPoint = (session: Session, group?: number, fromRight?: number) =>
   session.run<{
     x: number
     y: number
     under: string[]
     space: number
-    voidWidth: number
+    stripRight: number
+    windowWidth: number
   } | null>(
-    `const groups = [...document.querySelectorAll('.dv-groupview')]
-     const group = arguments[0] === null ? document.querySelector('.dv-active-group') : groups[arguments[0]]
+    `const [index, fromRight] = arguments
+     const groups = [...document.querySelectorAll('.dv-groupview')]
+     const group = index === null ? document.querySelector('.dv-active-group') : groups[index]
      const header = group.querySelector('.dv-tabs-and-actions-container').getBoundingClientRect()
      const tabs = [...group.querySelectorAll('.dv-tab')].map((tab) => tab.getBoundingClientRect()).filter((box) => box.width > 0)
      const end = Math.max(header.left, ...tabs.map((box) => box.right))
      const right = group.querySelector('.dv-right-actions-container').getBoundingClientRect()
      const limit = right.width > 0 ? right.left : header.right
      const space = Math.round(limit - end)
-     const voidWidth = Math.round(group.querySelector('.dv-void-container').getBoundingClientRect().width)
-     if (space < 12) return null
-     const x = Math.round(end + Math.min(60, space / 2))
+     if (fromRight === null && space < 12) return null
+     const x = Math.round(fromRight === null ? end + Math.min(60, space / 2) : header.right - fromRight)
      const y = Math.round(header.top + header.height / 2)
      const under = document.elementsFromPoint(x, y).slice(0, 4).map((element) =>
        element.tagName.toLowerCase() + '.' + [...element.classList].join('.'))
-     return { x, y, under, space, voidWidth }`,
+     return { x, y, under, space, stripRight: Math.round(header.right), windowWidth: innerWidth }`,
     group ?? null,
+    fromRight ?? null,
   )
 
-/** The number of untitled tabs of the window. */
+/** The names of the untitled tabs of the window. */
 const untitled = (session: Session) =>
-  session.run<number>(
-    `return [...document.querySelectorAll('[role="tab"]')].filter((tab) => tab.textContent.trim().startsWith('Untitled-')).length`,
+  session.run<string[]>(
+    `return [...document.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent.trim().match(/^Untitled-\\d+/)?.[0]).filter(Boolean)`,
+  )
+
+/** The element with the keyboard focus. */
+const focused = (session: Session) =>
+  session.run<string>(
+    `const element = document.activeElement
+     return element ? element.tagName.toLowerCase() + '.' + [...element.classList].join('.') + (element.getAttribute('aria-label') ? '[' + element.getAttribute('aria-label') + ']' : '') : 'none'`,
   )
 
 test(
   'a double-click of the mouse of the system on the empty part of a tab strip opens an untitled tab',
-  { skip: !runs, timeout: 300_000 },
+  { skip: !runs, timeout: 600_000 },
   async () => {
     const folder = join(environment.VVORKFLOW_ROOT!, 'strip-input')
     mkdirSync(folder, { recursive: true })
     writeFileSync(join(folder, 'notes.md'), '# strip-input\n')
     const session = await Session.start(driver, app!, [folder], environment)
-    // Each layout gives its result, and the test fails at the end with all
-    // of them, so one run tells each layout.
+    // Each case gives its result, and the test fails at the end with all of
+    // them, so one run tells each case.
     const results: string[] = []
     let failed = false
-    /** Double-clicks the empty strip of a group, and checks a new tab. */
-    async function doubleClick(layout: string, group?: number, move = 2) {
-      const point = await emptyStrip(session, group)
+    /** Marks the active tab, which `activate` makes active again. */
+    const mark = (name: string) =>
+      session.run(
+        `document.querySelector('.dv-active-group .dv-tab.dv-active-tab').setAttribute('data-vv-target', arguments[0])`,
+        name,
+      )
+    /** Makes the marked tab active, with the keyboard focus in its content. */
+    async function activate(name: string) {
+      const tab = await session.find(`[data-vv-target="${name}"]`)
+      await tab!.click()
+      if (name === 'terminal')
+        await until(
+          async () =>
+            (await session.run<boolean>(
+              `return document.activeElement?.matches('.dv-active-group textarea[aria-label="Terminal input"]') ?? false`,
+            )) || undefined,
+          'the terminal has the keyboard focus',
+        )
+    }
+    /**
+     * Double-clicks a point of the strip of a group, checks a new untitled
+     * tab, and closes it with the middle button, so that the strip keeps its
+     * tabs.
+     */
+    async function doubleClick(
+      layout: string,
+      place: { group?: number; fromRight?: number; move?: number } = {},
+    ) {
+      const move = place.move ?? 0
+      const point = await stripPoint(session, place.group, place.fromRight)
       if (!point) {
         results.push(`${layout}: no empty part`)
         return
       }
       const before = await untitled(session)
+      const focus = await focused(session)
       await session.run(pointerLog)
       await input(session, [
         {
           doubleClick: [point.x, point.y, point.x + move, point.y + move / 2],
         },
       ])
-      const opened = await until(
-        async () => (await untitled(session)) > before || undefined,
+      const added = await until(
+        async () => {
+          const names = (await untitled(session)).filter(
+            (name) => !before.includes(name),
+          )
+          return names.length ? names : undefined
+        },
         'a new untitled tab',
-        5_000,
-      ).then(
-        () => true,
-        () => false,
-      )
+        3_000,
+      ).catch(() => [] as string[])
       const log = await session.run<unknown>('return window.vvPointerLog')
-      if (!opened) failed = true
+      if (!added.length) failed = true
       results.push(
-        `${layout}: ${opened ? 'opened' : 'NOT OPENED'} ${JSON.stringify({ point, strip: await titles(session), log })}`,
+        `${layout}: ${added.length ? 'opened' : 'NOT OPENED'} ${JSON.stringify({ point, focus, after: await focused(session), strip: await titles(session), log })}`,
       )
+      if (added.length)
+        await session.run(
+          `for (const tab of document.querySelectorAll('[role="tab"]'))
+             if (arguments[0].includes(tab.textContent.trim().match(/^Untitled-\\d+/)?.[0]))
+               tab.querySelector('.group')?.dispatchEvent(new MouseEvent('auxclick', { button: 1, bubbles: true }))`,
+          added,
+        )
+    }
+    /** The cases of one active tab in one group, near the tabs and at the right end. */
+    async function cases(name: string) {
+      for (const [label, place] of [
+        ['60 px after the last tab, no move', {}],
+        ['60 px after the last tab, a move of 2 px', { move: 2 }],
+        ['12 px left of the right end', { fromRight: 12 }],
+        ['6 px left of the right end', { fromRight: 6 }],
+        ['2 px left of the right end', { fromRight: 2 }],
+      ] as const) {
+        await activate(name)
+        await doubleClick(`one group, ${name} active, ${label}`, place)
+      }
     }
     try {
       await until(
         () => session.findText('[role="treeitem"]', 'notes.md'),
         'notes.md shows in the Explorer',
       )
-      await doubleClick('the first tabs of the window', undefined, 0)
-      // Two groups, before they fill: the first press on the strip of the
-      // group that is not active makes it active.
-      await session.keys([Key.control, '\\'])
-      await until(
-        async () =>
-          (await session.run<number>(
-            "return document.querySelectorAll('.dv-groupview').length",
-          )) === 2 || undefined,
-        'Split editor right makes two groups',
-      )
-      await doubleClick('two groups, the left group that is not active', 0)
-      await doubleClick('two groups, the right group that is not active', 1)
-      await doubleClick('two groups, the active group')
-      // A terminal with the keyboard focus is the active tab of its group.
+      await doubleClick('one group, the Welcome tab only')
+      // The layout of the failure: one group whose active tab is a
+      // terminal with the keyboard focus.
       await newTerminal(session)
       await until(
         async () =>
@@ -379,22 +427,8 @@ test(
           )) || undefined,
         'the new terminal has the keyboard focus',
       )
-      await doubleClick('a terminal with the keyboard focus, its own group')
-      await newTerminal(session)
-      await until(
-        async () =>
-          (await session.run<boolean>(
-            `return document.activeElement?.matches('textarea[aria-label="Terminal input"]') ?? false`,
-          )) || undefined,
-        'a terminal has the keyboard focus again',
-      )
-      const other = await session.run<number>(
-        `return [...document.querySelectorAll('.dv-groupview')].findIndex((group) => !group.classList.contains('dv-active-group'))`,
-      )
-      await doubleClick(
-        'a terminal with the keyboard focus, the other group',
-        other,
-      )
+      await mark('terminal')
+      await cases('terminal')
       const row = await session.findText('[role="treeitem"]', 'notes.md')
       await row!.click()
       await session.keys([Key.enter])
@@ -402,15 +436,24 @@ test(
         async () => (await activeTitle(session)) === 'notes.md',
         'the tab of notes.md is active',
       )
-      await doubleClick('a file tab, no move', undefined, 0)
-      await doubleClick('a file tab, a move of 2 px')
-      // Many tabs, until little room stays in the active group.
-      for (let tab = 0; tab < 30; tab++) {
-        const point = await emptyStrip(session)
-        if (!point || point.space < 80) break
-        await session.keys([Key.control, 'n'])
-      }
-      await doubleClick('a strip with many tabs')
+      await mark('file')
+      await cases('file')
+      // Two groups: the first press on the strip of the group that is not
+      // active makes it active.
+      await session.keys([Key.control, '\\'])
+      await until(
+        async () =>
+          (await session.run<number>(
+            "return document.querySelectorAll('.dv-groupview').length",
+          )) === 2 || undefined,
+        'Split editor right makes two groups',
+      )
+      await doubleClick('two groups, the left group that is not active', {
+        group: 0,
+      })
+      await doubleClick('two groups, the right group that is not active', {
+        group: 1,
+      })
     } finally {
       await session.close()
     }
