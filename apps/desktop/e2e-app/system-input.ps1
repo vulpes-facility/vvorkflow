@@ -9,6 +9,7 @@
 # with a scale other than 100% gets no virtualized coordinates:
 #   { "click": [x, y] }           a press and a release of the left button
 #   { "drag": [x1, y1, x2, y2] }  a press, moves in small steps, a release
+#   { "drag": [...], "hold": ["Control"] }  the same with keys held down
 #   { "keys": ["Control", "Tab"] } keys that go down together and then up
 param([int]$App, [double]$Scale = 1)
 $ErrorActionPreference = 'Stop'
@@ -107,6 +108,7 @@ foreach ($step in ($env:VVORKFLOW_INPUT_STEPS | ConvertFrom-Json)) {
   } elseif ($step.drag) {
     $x1, $y1, $x2, $y2 = $step.drag
     [SystemInput]::Move((At $x1 $y1))
+    foreach ($name in @($step.hold | Where-Object { $_ })) { [SystemInput]::Key($codes[$name], $false) }
     [SystemInput]::Pause(50)
     [SystemInput]::Button($true)
     for ($n = 1; $n -le 20; $n++) {
@@ -118,6 +120,7 @@ foreach ($step in ($env:VVORKFLOW_INPUT_STEPS | ConvertFrom-Json)) {
     [SystemInput]::Move((At $x2 $y2))
     [SystemInput]::Pause(50)
     [SystemInput]::Button($false)
+    foreach ($name in @($step.hold | Where-Object { $_ })) { [SystemInput]::Key($codes[$name], $true) }
   } elseif ($step.keys) {
     foreach ($name in $step.keys) { [SystemInput]::Key($codes[$name], $false) }
     [SystemInput]::Pause(30)

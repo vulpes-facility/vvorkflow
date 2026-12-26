@@ -1327,12 +1327,11 @@ test('a move leaves an unsaved file and its draft in place', async ({
   await editor.press('x')
   const file = page.getByRole('treeitem', { name: /^scratch\.md/ })
   await file.dragTo(page.getByRole('treeitem', { name: /^desktop\b/ }))
-  const dialog = page.getByRole('dialog')
-  await dialog.getByRole('button', { name: 'Move' }).click()
-  await expect(dialog.getByRole('textbox')).toHaveAttribute(
-    'aria-invalid',
-    'true',
-  )
+  // The move runs with no question, and its refusal shows.
+  const dialog = page.getByRole('dialog', {
+    name: 'Could not transfer the items',
+  })
+  await expect(dialog).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(editor).toContainText('x# Job queue')
   await expect(file).toHaveAttribute('aria-level', '3')

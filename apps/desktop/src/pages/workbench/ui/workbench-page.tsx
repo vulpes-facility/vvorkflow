@@ -78,6 +78,7 @@ import {
   openFile,
   openForAgent,
   openReview,
+  openDropped,
   type OpenWay,
   showPreview,
   toggleMarkdown,
@@ -1799,6 +1800,11 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                       folderOfRow(worktree, entryOfNodeId(id)?.path, kind),
                     )
                 }}
+                onOpenFiles={
+                  props.files &&
+                  ((files, at, zone) =>
+                    openTab((api) => openDropped(api, files, at, zone)))
+                }
                 onOpenFile={(id, open) => {
                   const entry = entryOfNodeId(id)
                   if (props.files && entry)

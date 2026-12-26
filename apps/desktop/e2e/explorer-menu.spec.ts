@@ -345,26 +345,28 @@ test('Explorer copy and paste require a new name and preserve the original', asy
   await expect(file).toBeVisible()
 })
 
-test('dragging to a folder waits for a confirmed move', async ({ page }) => {
+test('a drag to a folder moves the file with no question, and Escape cancels it', async ({
+  page,
+}) => {
   await page.goto(story('explorer'))
   const file = row(page, /^scratch\.md/)
   const folder = row(page, /^desktop\b/)
-  await file.dragTo(folder)
-  const dialog = page.getByRole('dialog', {
-    name: 'Move scratch.md into apps/desktop',
-  })
-  await expect(dialog).toBeVisible()
+  const box = (await folder.boundingBox())!
+  await file.hover()
+  await page.mouse.down()
+  await page.mouse.move(box.x + 20, box.y + box.height / 2, { steps: 5 })
   await page.keyboard.press('Escape')
-  await expect(dialog).not.toBeVisible()
+  await page.mouse.up()
   await expect(file).toHaveAttribute('aria-level', '3')
   await file.dragTo(folder)
-  await dialog.getByRole('button', { name: 'Move' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(file).toHaveAttribute('aria-level', '5')
 })
 
 for (const platform of ['macos', 'windows', 'linux']) {
   test(
-    'Explorer keys ask before a rename, trash or move on ' + platform,
+    'Explorer keys ask before a rename or a trash, and a paste moves on ' +
+      platform,
     async ({ page }) => {
       await page.goto(story('explorer') + '&args=platform:' + platform)
       const mac = platform === 'macos'
@@ -386,13 +388,10 @@ for (const platform of ['macos', 'windows', 'linux']) {
       await expect(file).not.toHaveAccessibleName(/, cut/)
       await chooseAndReturn(page, /^scratch\.md/, 'Cut')
       await expect(file).toHaveAccessibleName(/, cut/)
+      // A paste with no name conflict moves with no question.
       await folder.press(mod + '+v')
-      await expect(dialog).toHaveAccessibleName(
-        'Move scratch.md into apps/desktop',
-      )
-      await expect(dialog.getByRole('textbox')).toHaveValue('scratch.md')
-      await dialog.getByRole('button', { name: 'Move' }).click()
       await expect(file).toHaveAttribute('aria-level', '5')
+      await expect(dialog).toBeHidden()
       await expect(file).not.toHaveAccessibleName(/, cut/)
       await row(page, /^feat\/terminal-tabs/).press(mod + '+v')
       await expect(dialog).toBeHidden()
@@ -463,9 +462,8 @@ test('the native Edit menu delivers clipboard events to the focused Explorer row
   await expect(file).toHaveAccessibleName(/, cut/)
   await folder.focus()
   await folder.dispatchEvent('paste')
-  await expect(page.getByRole('dialog')).toHaveAccessibleName(
-    'Move scratch.md into apps/desktop',
-  )
+  await expect(file).toHaveAttribute('aria-level', '5')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
 })
 
 test('Explorer clipboard keys follow the layout when a letter changes position', async ({

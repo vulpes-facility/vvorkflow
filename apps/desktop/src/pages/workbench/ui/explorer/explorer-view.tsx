@@ -35,7 +35,11 @@ import { ChangesContext } from '../../model/changes'
 import { nameOf } from '../../model/explorer-transfer'
 import type { RowOpen } from '../../model/row-open'
 import { NameDialog } from '../name-dialog/name-dialog'
-import { ExplorerTree, type RowActions } from './explorer-tree'
+import {
+  ExplorerTree,
+  type ExplorerTreeProps,
+  type RowActions,
+} from './explorer-tree'
 import { TrashDialog } from './trash-dialog'
 import { useExplorerTransfer } from './use-explorer-transfer'
 import { errorText, useClipboardCopy } from '@/shared/lib'
@@ -57,6 +61,8 @@ interface ExplorerViewProps {
   defaultExpanded?: string[]
   /** Opens a file in the way of the open of its row (`ExplorerTree`). */
   onOpenFile?: (id: string, open: RowOpen) => void
+  /** Opens files that the user drags to an editor group (`ExplorerTree`). */
+  onOpenFiles?: ExplorerTreeProps['onOpenFiles']
   /** Tells the id and the kind of each row that the user selects. */
   onSelect?: (id: string, kind: TreeNode['kind']) => void
   /** Opens a folder in the external terminal, from the menu of its row. */
@@ -117,6 +123,7 @@ export function ExplorerView({
   onFindInFolder,
   defaultExpanded,
   onOpenFile,
+  onOpenFiles,
   onSelect,
   onOpenInTerminal,
   onRemoveRepository,
@@ -422,6 +429,7 @@ export function ExplorerView({
           onOpenFile={onOpenFile}
           onSelect={onSelect}
           actions={actions}
+          onOpenFiles={onOpenFiles}
           reveal={reveal && placeNodeId(reveal.worktree, reveal.path)}
           onRevealed={onRevealed}
         />

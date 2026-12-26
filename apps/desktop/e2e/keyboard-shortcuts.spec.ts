@@ -115,7 +115,7 @@ for (const { id, keys, spoken, modifier } of [
       expect(tree).toContain(spoken)
       expect(tree).not.toContain(keys[0])
       await filter.fill('pointer')
-      await expect(count).toHaveText('14 results')
+      await expect(count).toHaveText('16 results')
       await filter.fill('explorer range')
       await expect(list.getByRole('term')).toHaveText([
         'Select a range in Explorer',

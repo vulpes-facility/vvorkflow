@@ -245,10 +245,11 @@ test('skipping a cut conflict moves the remaining item and leaves only the skipp
   await page.goto(story())
   await scratch(page).press('Space')
   await page.keyboard.press('Meta+c')
+  // A paste with no name conflict asks nothing.
   await desktop(page).press('Meta+v')
   const dialog = page.getByRole('dialog')
-  await dialog.getByRole('button', { name: 'Paste', exact: true }).click()
   await expect(scratch(page)).toHaveCount(2)
+  await expect(dialog).toHaveCount(0)
 
   const original = page.getByRole('treeitem', {
     name: /^scratch\.md/,
@@ -317,7 +318,7 @@ test('paste refuses the whole selection across worktrees or into a selected subt
   ] as const) {
     await target.click({ button: 'right' })
     await expect(page.getByRole('menu')).toBeVisible()
-    await expect(menuItem(page, 'Paste…')).toHaveCount(0)
+    await expect(menuItem(page, 'Paste')).toHaveCount(0)
     await page.keyboard.press('Escape')
     await expect(target).toBeFocused()
     await target.press('Meta+v')

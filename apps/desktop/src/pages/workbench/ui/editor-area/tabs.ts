@@ -32,13 +32,20 @@ import {
 } from '../../model/tab-order'
 import type { ClosedTab } from '../../model/closed-tabs'
 import { rightNeighbor } from '../../model/side-group'
+import type { GroupZone } from '../../model/explorer-drag'
 import { untitledName, type SavedFile } from '../../model/untitled'
 import { focusContent, focusTab } from './focus-tab'
 import type { EditorTabParams } from './editor-tab'
 
+/** A group, or a new group on a side of it. */
+interface PanePlace {
+  referenceGroup: DockviewGroupPanel
+  direction: 'within' | 'left' | 'right' | 'above' | 'below'
+}
+
 /**
  * How `openFile` and `openReview` open a tab: as a normal tab, to the side,
- * or as the preview tab of the active group.
+ * at a place, or as the preview tab of the active group.
  */
 export type OpenWay =
   | {
@@ -49,6 +56,8 @@ export type OpenWay =
        * (`sidePosition`).
        */
       side?: boolean
+      /** Opens a normal tab at a place, such as the place of a drop. */
+      at?: PanePlace
     }
   | {
       /**
@@ -58,6 +67,7 @@ export type OpenWay =
       preview: true
       guard: CloseGuard
       side?: false
+      at?: undefined
     }
 
 /** How `openFile` opens a file. */
@@ -118,7 +128,7 @@ function openPane(
 ) {
   // A maximized group hides the group on its right.
   if (way.side && api.hasMaximizedGroup()) api.exitMaximizedGroup()
-  const side = way.side ? sidePosition(api) : undefined
+  const side = way.side ? sidePosition(api) : way.at
   const open = side
     ? side.direction === 'within' && paneOf(side.referenceGroup.panels, id)
     : findPane(api, id)
@@ -152,6 +162,37 @@ function openPane(
   })
   way.guard.release(replaced, 'preview-replaced')
   showTab(added)
+}
+
+/**
+ * Opens files that the user drops on the group of the element `at`, as
+ * normal tabs: in that group, or in a new group on the side `zone` of it,
+ * which takes the other files.
+ */
+export function openDropped(
+  api: DockviewApi,
+  files: { worktree: string; path: string }[],
+  at: Element,
+  zone: GroupZone,
+) {
+  const group = api.groups.find((each) => each.element.contains(at))
+  if (!group) return
+  let place: PanePlace = {
+    referenceGroup: group,
+    direction: (
+      {
+        center: 'within',
+        left: 'left',
+        right: 'right',
+        top: 'above',
+        bottom: 'below',
+      } as const
+    )[zone],
+  }
+  for (const { worktree, path } of files) {
+    openFile(api, worktree, path, { at: place })
+    place = { referenceGroup: api.activeGroup ?? group, direction: 'within' }
+  }
 }
 
 /**

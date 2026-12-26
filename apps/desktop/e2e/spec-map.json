@@ -230,12 +230,14 @@
         "src/pages/workbench/model/explorer.ts",
         "src/pages/workbench/model/explorer-selection.ts",
         "src/pages/workbench/model/explorer-transfer.ts",
+        "src/pages/workbench/model/explorer-drag.ts",
         "src/pages/workbench/api/engine-explorer.ts",
         "src/shared/api/workspace-watch.ts",
         "src/shared/api/worktrees.ts"
       ],
       "specs": [
         "e2e/android.spec.ts",
+        "e2e/explorer-drag.spec.ts",
         "e2e/explorer-menu.spec.ts",
         "e2e/explorer-selection.spec.ts",
         "e2e/files.spec.ts",

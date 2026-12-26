@@ -24,7 +24,6 @@ import {
   ContextMenuTrigger,
 } from '@/shared/ui'
 import {
-  canTransfer,
   entryNodeId,
   placeOf,
   revealName,
@@ -44,8 +43,10 @@ import {
   topmostSelectedPlaces,
   type ExplorerSelectionState,
 } from '../../model/explorer-selection'
+import type { GroupZone } from '../../model/explorer-drag'
+import { useExplorerDrag } from './use-explorer-drag'
 
-interface ExplorerTreeProps {
+export interface ExplorerTreeProps {
   platform: Platform
   /** The accessible name of the tree. */
   label: string
@@ -67,6 +68,11 @@ interface ExplorerTreeProps {
    * on a right click, Shift+F10, or the Menu key.
    */
   actions?: RowActions
+  /**
+   * Opens files that the user drags from the tree to an editor group, in the
+   * group of `group` or in a new group at `zone` (`useExplorerDrag`).
+   */
+  onOpenFiles?: (files: RowPlace[], group: Element, zone: GroupZone) => void
   /** The id of a row to select and focus as soon as it shows. */
   reveal?: string
   /** Tells that the row of `reveal` took the focus. */
@@ -85,7 +91,8 @@ export interface RowActions {
   canPaste?: (place: RowPlace) => boolean
   copy?: (places: RowPlace[]) => void
   paste?: (place: RowPlace) => void
-  move?: (from: RowPlace, to: RowPlace) => void
+  /** Moves or copies entries into a folder, by the rule of a paste. */
+  transfer?: (kind: 'copy' | 'move', items: RowPlace[], place: RowPlace) => void
   rename?: (place: RowPlace) => void
   trash?: (places: RowPlace[]) => void
   openInApp?: (place: RowPlace) => void
@@ -113,6 +120,7 @@ export function ExplorerTree({
   onOpenFile,
   onSelect,
   actions = {},
+  onOpenFiles,
   reveal,
   onRevealed,
 }: ExplorerTreeProps) {
@@ -236,21 +244,23 @@ export function ExplorerTree({
     )
   }
 
-  const drag = useRef<
-    | { from: RowPlace; id: number; x: number; y: number; active: boolean }
-    | undefined
-  >(undefined)
-  const [hover, highlight] = useState<string>()
-  function destination(event: React.PointerEvent) {
-    const id = document
-      .elementFromPoint(event.clientX, event.clientY)
-      ?.closest<HTMLElement>('[role=treeitem]')?.dataset.nodeId
-    const row = rows.find((item) => item.node.id === id)
-    const to = row && placeOf(row.node)
-    const start = drag.current
-    if (row && start && to && canTransfer(start.from, to, true))
-      return { id, to }
-  }
+  const drag = useExplorerDrag({
+    platform,
+    nodeOf: (id) => rows.find((row) => row.node.id === id)?.node,
+    placeOf,
+    // A drag of a selected entry takes the selection, as in VS Code.
+    itemsOf: (node) => {
+      const place = placeOf(node)
+      if (!place) return []
+      return place.path && selectedIds.has(node.id) && entries.length
+        ? entries
+        : [place]
+    },
+    closed: (node) => node.expandable && !expanded.has(node.id),
+    expand: (id) => toggle(id, true),
+    transfer: actions.transfer,
+    openFiles: onOpenFiles,
+  })
   // The native Edit menu of macOS can send a clipboard event to the row
   // instead of a keydown. Both routes use the same checks and never read
   // the system clipboard.
@@ -321,13 +331,7 @@ export function ExplorerTree({
       ['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)
     if (!localKey(event.nativeEvent, extend || event.key === 'F10')) return
     if (event.key === 'Escape') {
-      if (drag.current) {
-        const { id } = drag.current
-        drag.current = undefined
-        if (event.currentTarget.hasPointerCapture(id))
-          event.currentTarget.releasePointerCapture(id)
-        highlight(undefined)
-      } else if (actions.cancel) actions.cancel()
+      if (actions.cancel) actions.cancel()
       else if (selectedIds.size > 1) apply(selectClick(node.id))
       else return
       event.preventDefault()
@@ -413,40 +417,7 @@ export function ExplorerTree({
       onCut={onClipboard}
       onCopy={onClipboard}
       onPaste={onClipboard}
-      onPointerMove={(event) => {
-        const start = drag.current
-        if (!start || event.pointerId !== start.id || !(event.buttons & 1))
-          return
-        if (
-          !start.active &&
-          Math.hypot(event.clientX - start.x, event.clientY - start.y) > 6
-        ) {
-          event.currentTarget.setPointerCapture(event.pointerId)
-          start.active = true
-        }
-        if (start.active) highlight(destination(event)?.id)
-      }}
-      onPointerUp={(event) => {
-        const start = drag.current
-        const end = destination(event)
-        drag.current = undefined
-        highlight(undefined)
-        if (
-          start?.active &&
-          end &&
-          event.pointerId === start.id &&
-          event.button === 0
-        )
-          actions.move?.(start.from, end.to)
-      }}
-      onLostPointerCapture={() => {
-        drag.current = undefined
-        highlight(undefined)
-      }}
-      onPointerCancel={() => {
-        drag.current = undefined
-        highlight(undefined)
-      }}
+      {...drag.listProps}
       className="py-1 select-none"
     >
       {shown.map((item) => {
@@ -472,29 +443,7 @@ export function ExplorerTree({
               else items.current.delete(node.id)
             }}
             role="treeitem"
-            onPointerDown={(event) => {
-              drag.current = undefined
-              const from = placeOf(node)
-              if (
-                actions.move &&
-                from?.path &&
-                event.isPrimary &&
-                event.pointerType === 'mouse' &&
-                event.button === 0 &&
-                !event.ctrlKey &&
-                !event.metaKey &&
-                !event.altKey &&
-                !event.shiftKey
-              ) {
-                drag.current = {
-                  from,
-                  id: event.pointerId,
-                  x: event.clientX,
-                  y: event.clientY,
-                  active: false,
-                }
-              }
-            }}
+            onPointerDown={(event) => drag.press(node, event)}
             data-node-id={node.id}
             data-node-kind={node.kind}
             aria-level={level}
@@ -531,10 +480,7 @@ export function ExplorerTree({
                   focusedItem.current = null
               })
             }}
-            className={cn(
-              'outline-none',
-              hover === node.id && 'bg-hover ring-1 ring-ring ring-inset',
-            )}
+            className="outline-none"
           >
             <Row
               node={node}
@@ -558,6 +504,7 @@ export function ExplorerTree({
           </li>
         )
       })}
+      {drag.layer}
     </ul>
   )
   if (
@@ -647,7 +594,7 @@ export function ExplorerTree({
         )}
         {target && actions.paste && actions.canPaste?.(target) && (
           <ContextMenuItem onClick={() => actions.paste?.(target)}>
-            Paste…
+            Paste
           </ContextMenuItem>
         )}
         {!!places.length && actions.copyPath && (
