@@ -1043,6 +1043,30 @@ pub struct SessionInfo {
     /// terminal of the user. Since protocol 15.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launched: Option<SessionLaunch>,
+    /// The command language of the program that started the session, which
+    /// never changes, for a paste of paths. Earlier engines leave it out, and
+    /// a client then pastes no paths (`docs/architecture/terminals.md`,
+    /// "Dropped paths").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell: Option<SessionShell>,
+}
+
+/// The command language that a terminal session reads, by the program that
+/// started it (`docs/architecture/terminals.md`, "Dropped paths"): `posix`
+/// for a POSIX shell, such as sh, bash, zsh, dash or ksh, on a system with
+/// paths that start with `/`, `fish`, `powershell` for PowerShell or Windows
+/// PowerShell, `cmd` for the Command Prompt of Windows, and `other` for an
+/// agent, another program, or a POSIX shell on Windows, such as Git Bash or
+/// WSL, which reads other paths than those of the engine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum SessionShell {
+    Posix,
+    Fish,
+    #[serde(rename = "powershell")]
+    PowerShell,
+    Cmd,
+    Other,
 }
 
 /// How an agent launched a terminal session (`docs/architecture/terminals.md`).
@@ -2404,9 +2428,25 @@ mod tests {
             rows: 24,
             workspace: None,
             launched: None,
+            shell: Some(SessionShell::Posix),
         }))
         .unwrap();
         assert_eq!(created["event"], "session.created");
+        assert_eq!(created["params"]["shell"], "posix");
+    }
+
+    #[test]
+    fn each_shell_kind_has_one_lowercase_word() {
+        let kinds = [
+            (SessionShell::Posix, "posix"),
+            (SessionShell::Fish, "fish"),
+            (SessionShell::PowerShell, "powershell"),
+            (SessionShell::Cmd, "cmd"),
+            (SessionShell::Other, "other"),
+        ];
+        for (kind, word) in kinds {
+            assert_eq!(serde_json::to_value(kind).unwrap(), word);
+        }
     }
 
     // The new fields are optional, so a client of protocol 4 to 14 reads the
@@ -2418,6 +2458,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(session.launched, None);
+        assert_eq!(session.shell, None);
         assert!(
             serde_json::to_value(&session)
                 .unwrap()

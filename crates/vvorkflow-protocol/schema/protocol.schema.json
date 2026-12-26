@@ -1129,6 +1129,21 @@
                   "maximum": 65535,
                   "minimum": 0
                 },
+                "shell": {
+                  "description": "The command language of the program that started the session, which\nnever changes, for a paste of paths. Earlier engines leave it out, and\na client then pastes no paths (`docs/architecture/terminals.md`,\n\"Dropped paths\").",
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "enum": [
+                    "posix",
+                    "fish",
+                    "powershell",
+                    "cmd",
+                    "other",
+                    null
+                  ]
+                },
                 "title": {
                   "description": "The last title that the program set, or the name of the shell program,\nor the launch profile of a session that an agent launched.",
                   "type": "string"
@@ -5810,6 +5825,21 @@
           "format": "uint16",
           "maximum": 65535,
           "minimum": 0
+        },
+        "shell": {
+          "description": "The command language of the program that started the session, which\nnever changes, for a paste of paths. Earlier engines leave it out, and\na client then pastes no paths (`docs/architecture/terminals.md`,\n\"Dropped paths\").",
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "posix",
+            "fish",
+            "powershell",
+            "cmd",
+            "other",
+            null
+          ]
         },
         "title": {
           "description": "The last title that the program set, or the name of the shell program,\nor the launch profile of a session that an agent launched.",

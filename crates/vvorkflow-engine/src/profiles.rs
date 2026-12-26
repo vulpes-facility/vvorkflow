@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use vvorkflow_protocol::TerminalProfile;
+use vvorkflow_protocol::{SessionShell, TerminalProfile};
 
 #[cfg(any(unix, test))]
 mod unix;
@@ -24,6 +24,30 @@ pub fn profiles() -> Vec<TerminalProfile> {
     #[cfg(windows)]
     {
         windows::profiles(windows_profiles())
+    }
+}
+
+/// The command language of a session whose program is `program`, by the
+/// name of its file (`docs/architecture/terminals.md`, "Dropped paths"). A
+/// POSIX shell or fish on Windows, such as Git Bash or WSL, reads other paths
+/// than those of the engine, so it is [`SessionShell::Other`].
+pub fn session_shell(program: &str, windows: bool) -> SessionShell {
+    let name = program
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(program)
+        .to_ascii_lowercase();
+    let name = if windows {
+        name.strip_suffix(".exe").unwrap_or(&name)
+    } else {
+        &name
+    };
+    match (name, windows) {
+        ("pwsh" | "powershell", _) => SessionShell::PowerShell,
+        ("cmd", true) => SessionShell::Cmd,
+        ("sh" | "bash" | "zsh" | "dash" | "ksh" | "mksh" | "ash", false) => SessionShell::Posix,
+        ("fish", false) => SessionShell::Fish,
+        _ => SessionShell::Other,
     }
 }
 
@@ -125,6 +149,41 @@ mod tests {
                 .iter()
                 .any(|file| file == path)
                 .then(|| PathBuf::from(real))
+        }
+    }
+
+    #[test]
+    fn a_session_reads_the_command_language_of_the_file_of_its_program() {
+        let unix = [
+            ("/bin/zsh", SessionShell::Posix),
+            ("/usr/bin/bash", SessionShell::Posix),
+            ("/bin/sh", SessionShell::Posix),
+            ("/opt/homebrew/bin/fish", SessionShell::Fish),
+            ("/usr/local/bin/pwsh", SessionShell::PowerShell),
+            ("/usr/bin/nu", SessionShell::Other),
+            ("/usr/bin/cmd", SessionShell::Other),
+            ("/usr/bin/bash.exe", SessionShell::Other),
+        ];
+        for (program, kind) in unix {
+            assert_eq!(session_shell(program, false), kind, "{program}");
+        }
+        let windows = [
+            (r"C:\Windows\System32\cmd.exe", SessionShell::Cmd),
+            (r"C:\Windows\System32\CMD.EXE", SessionShell::Cmd),
+            (
+                r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+                SessionShell::PowerShell,
+            ),
+            (
+                r"C:\Program Files\PowerShell\7\pwsh.exe",
+                SessionShell::PowerShell,
+            ),
+            (r"C:\Program Files\Git\bin\bash.exe", SessionShell::Other),
+            (r"C:\Windows\System32\wsl.exe", SessionShell::Other),
+            (r"C:\tools\fish.exe", SessionShell::Other),
+        ];
+        for (program, kind) in windows {
+            assert_eq!(session_shell(program, true), kind, "{program}");
         }
     }
 
