@@ -10,6 +10,9 @@
 #   { "click": [x, y] }           a press and a release of the left button
 #   { "drag": [x1, y1, x2, y2] }  a press, moves in small steps, a release
 #   { "keys": ["Control", "Tab"] } keys that go down together and then up
+#   { "doubleClick": [x1, y1, x2, y2] } two presses of the left button, the
+#                                   second at the next point, within the
+#                                   time of a double-click
 param([int]$App, [double]$Scale = 1)
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
@@ -103,6 +106,19 @@ foreach ($step in ($env:VVORKFLOW_INPUT_STEPS | ConvertFrom-Json)) {
     [SystemInput]::Pause(50)
     [SystemInput]::Button($true)
     [SystemInput]::Pause(50)
+    [SystemInput]::Button($false)
+  } elseif ($step.doubleClick) {
+    $x1, $y1, $x2, $y2 = $step.doubleClick
+    [SystemInput]::Move((At $x1 $y1))
+    [SystemInput]::Pause(50)
+    [SystemInput]::Button($true)
+    [SystemInput]::Pause(30)
+    [SystemInput]::Button($false)
+    [SystemInput]::Pause(60)
+    [SystemInput]::Move((At $x2 $y2))
+    [SystemInput]::Pause(30)
+    [SystemInput]::Button($true)
+    [SystemInput]::Pause(30)
     [SystemInput]::Button($false)
   } elseif ($step.drag) {
     $x1, $y1, $x2, $y2 = $step.drag

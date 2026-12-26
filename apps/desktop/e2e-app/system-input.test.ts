@@ -58,6 +58,7 @@ after(() => {
 /** A step of `system-input.ps1`, with points in CSS pixels of the page. */
 type Step =
   | { click: [number, number] }
+  | { doubleClick: [number, number, number, number] }
   | { drag: [number, number, number, number] }
   | { keys: string[] }
 
@@ -243,6 +244,101 @@ test(
         `Ctrl+R reloaded the page: ${JSON.stringify(afterR)}`,
       )
       await session.keys([Key.escape])
+    } finally {
+      await session.close()
+    }
+  },
+)
+
+/**
+ * A script of the page that keeps the pointer and the mouse events of the
+ * window in `window.vvPointerLog`, with the element of each, so that a test
+ * can tell where a press went.
+ */
+const pointerLog = `
+  const name = (element) => element instanceof Element
+    ? element.tagName.toLowerCase() + (element.className && typeof element.className === 'string' ? '.' + element.className.trim().split(/\\s+/).join('.') : '')
+    : String(element)
+  const log = (window.vvPointerLog = [])
+  for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick'])
+    window.addEventListener(type, (event) => {
+      log.push({
+        type,
+        target: name(event.target),
+        detail: event.detail,
+        x: Math.round(event.clientX),
+        y: Math.round(event.clientY),
+        prevented: event.defaultPrevented,
+      })
+    }, true)
+`
+
+/**
+ * A point of the empty part of the tab strip of the active group, after its
+ * last tab, and the elements there, from the top.
+ */
+const emptyStrip = (session: Session) =>
+  session.run<{ x: number; y: number; under: string[] }>(
+    `const group = document.querySelector('.dv-active-group')
+     const header = group.querySelector('.dv-tabs-and-actions-container').getBoundingClientRect()
+     const last = [...group.querySelectorAll('.dv-tab')].at(-1).getBoundingClientRect()
+     const x = Math.round(Math.min(last.right + 60, header.right - 40))
+     const y = Math.round(header.top + header.height / 2)
+     const under = document.elementsFromPoint(x, y).slice(0, 4).map((element) =>
+       element.tagName.toLowerCase() + '.' + [...element.classList].join('.'))
+     return { x, y, under }`,
+  )
+
+test(
+  'a double-click of the mouse of the system on the empty part of a tab strip opens an untitled tab',
+  { skip: !runs, timeout: 180_000 },
+  async () => {
+    const folder = join(environment.VVORKFLOW_ROOT!, 'strip-input')
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(join(folder, 'notes.md'), '# strip-input\n')
+    const session = await Session.start(driver, app!, [folder], environment)
+    try {
+      const row = await until(
+        () => session.findText('[role="treeitem"]', 'notes.md'),
+        'notes.md shows in the Explorer',
+      )
+      await row.click()
+      await session.keys([Key.enter])
+      await until(
+        async () => (await activeTitle(session)) === 'notes.md',
+        'the tab of notes.md is active',
+      )
+      await session.run(pointerLog)
+      // Each double-click moves the pointer a little between its presses, as
+      // a hand does, and opens the next untitled tab.
+      for (const [index, move] of [
+        [1, 0],
+        [2, 2],
+      ] as const) {
+        const point = await emptyStrip(session)
+        await input(session, [
+          {
+            doubleClick: [point.x, point.y, point.x + move, point.y + move / 2],
+          },
+        ])
+        await until(
+          async () =>
+            (await titles(session)).some((title) =>
+              title.startsWith(`Untitled-${index}`),
+            ) || undefined,
+          `the double-click opens Untitled-${index}`,
+          10_000,
+        ).catch(async (thrown: unknown) => {
+          const seen = await session.run<unknown>(
+            'return { log: window.vvPointerLog, focus: document.activeElement && document.activeElement.className }',
+          )
+          throw new Error(
+            `${String(thrown)}\nThe point: ${JSON.stringify(point)}\nThe strip: ${JSON.stringify(await titles(session))}\nThe page: ${JSON.stringify(seen)}`,
+            { cause: thrown },
+          )
+        })
+        await session.run('window.vvPointerLog.length = 0')
+      }
     } finally {
       await session.close()
     }
