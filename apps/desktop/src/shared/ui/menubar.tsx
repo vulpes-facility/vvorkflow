@@ -162,6 +162,17 @@ function MenubarItem({ className, ...props }: MenuPrimitive.Item.Props) {
   )
 }
 
+function MenubarRadioItem({
+  className,
+  ...props
+}: MenuPrimitive.RadioItem.Props) {
+  return (
+    <MenuPrimitive.RadioItem className={cn(itemClass, className)} {...props} />
+  )
+}
+
+const MenubarRadioGroup = MenuPrimitive.RadioGroup
+
 function MenubarSeparator({
   className,
   ...props
@@ -180,6 +191,8 @@ export {
   MenubarContent,
   MenubarItem,
   MenubarMenu,
+  MenubarRadioItem,
+  MenubarRadioGroup,
   MenubarSeparator,
   MenubarSubmenu,
   MenubarTrigger,

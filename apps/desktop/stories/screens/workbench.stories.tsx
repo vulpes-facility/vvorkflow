@@ -40,7 +40,7 @@ import { sampleAbout } from '../../fixtures/about'
 import { noNotices, sampleNotices } from '../../fixtures/third-party-notices'
 import { sampleMail } from '../../fixtures/mail'
 import { sampleGit } from '../../fixtures/git'
-import { sampleSettings } from '../../fixtures/settings'
+import { pagerSettings, sampleSettings } from '../../fixtures/settings'
 import { sampleBrowser } from '../../fixtures/browser'
 import { sampleUpdates } from '../../fixtures/updates'
 import {
@@ -1029,6 +1029,7 @@ export const Pager: Story = {
     ...Files.args,
     workspace: { key: '/code/vvorkflow', save: fn() },
     mail: sampleMail(),
+    settings: pagerSettings(),
   },
 }
 export const PagerLight: Story = {
@@ -1037,7 +1038,9 @@ export const PagerLight: Story = {
 }
 /** The screen test opens the details of a room. */
 export const PagerRoom: Story = { ...Pager }
-/** The screen test opens a message. */
+/** The screen test selects a room and filters its log by a member. */
+export const PagerLog: Story = { ...Pager }
+/** The screen test opens a ledger. */
 export const PagerMessage: Story = { ...PagerLight }
 /** A launch with a first prompt, which older entries do not have. */
 export const PagerLaunch: Story = {
@@ -1520,6 +1523,7 @@ export const WorkspaceSwitchRemoteFolders: Story = {
  */
 export const Workspaces: Story = {
   args: {
+    mail: sampleMail(),
     repositories: fileRepositories,
     expandedPaths,
     recentWorkspaces,

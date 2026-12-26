@@ -317,8 +317,26 @@ impl Workbenches {
         Ok(Claim::Owned(kept))
     }
 
+    /// Only the other workbenches need to read the saved settings again.
+    fn settings_recipients(&self, writer: &str) -> Vec<String> {
+        self.views
+            .lock()
+            .unwrap()
+            .keys()
+            .filter(|label| label.as_str() != writer)
+            .cloned()
+            .collect()
+    }
+
     pub fn remove(&self, label: &str) {
         self.views.lock().unwrap().remove(label);
+    }
+}
+
+/// Send no settings data. Release the views lock before emitting an event.
+pub fn settings_changed(app: &AppHandle, writer: &str) {
+    for label in app.state::<Workbenches>().settings_recipients(writer) {
+        let _ = app.emit_to(label.as_str(), "settings-changed", ());
     }
 }
 
@@ -602,6 +620,18 @@ mod tests {
             );
         }
         views
+    }
+
+    #[test]
+    fn a_settings_save_notifies_other_open_workbenches_on_all_engines() {
+        let views = three_windows();
+        let mut labels = views.settings_recipients("workbench-1");
+        labels.sort();
+        assert_eq!(labels, ["main", "workbench-2"]);
+        views.remove("main");
+        assert_eq!(views.settings_recipients("workbench-2"), ["workbench-1"]);
+        views.remove("workbench-1");
+        assert!(views.settings_recipients("workbench-2").is_empty());
     }
 
     // Start on a saved engine whose credential the app could not read, then

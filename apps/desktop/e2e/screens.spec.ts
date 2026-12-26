@@ -193,6 +193,7 @@ const screens = [
   'screens-workbench--pager',
   'screens-workbench--pager-light',
   'screens-workbench--pager-room',
+  'screens-workbench--pager-log',
   'screens-workbench--pager-message',
   'screens-workbench--pager-launch',
   'screens-workbench--pager-launch-reflow-320',
@@ -917,14 +918,13 @@ for (const id of screens) {
     if (id.startsWith('screens-workbench--pager')) {
       await page.getByRole('tab', { name: 'Pager' }).click()
       await page
-        .getByText('Select a room or an agent to see its messages')
+        .getByRole('textbox', { name: 'Filter agents by name' })
         .waitFor()
       if (id.startsWith('screens-workbench--pager-launch')) {
         await page
           .getByRole('region', { name: 'Agents' })
           .getByRole('button', { name: /Ended/ })
           .click()
-        await page.getByRole('button', { name: /launched claude,/ }).click()
         await page.getByRole('textbox', { name: 'First prompt' }).waitFor()
       } else if (id.endsWith('-room') || id.endsWith('-reflow-320')) {
         await page.getByRole('button', { name: 'win-tests details' }).click()
@@ -935,10 +935,14 @@ for (const id of screens) {
           .getByRole('region', { name: 'Agents' })
           .getByRole('button', { name: /^Codex/ })
           .click()
-        await page.getByRole('button', { name: /All 18 checks/ }).click()
+        await page.getByText(/All 18 checks/).waitFor()
+      }
+      if (id.endsWith('-log')) {
+        await page.getByRole('button', { name: 'win-tests 2 members' }).click()
         await page
-          .getByRole('dialog', { name: /Antigravity to Codex/ })
-          .waitFor()
+          .getByRole('combobox', { name: 'Room member' })
+          .selectOption({ label: 'Codex 843de0c5' })
+        await page.getByText(/All 18 checks/).waitFor()
       }
       await page.mouse.move(0, 0)
       await expect(page.locator('[data-slot="tooltip-content"]')).toHaveCount(0)

@@ -198,6 +198,7 @@
         "e2e/editor-groups.spec.ts",
         "e2e/editor-lifecycle.spec.ts",
         "e2e/preview-tabs.spec.ts",
+        "e2e/pager.spec.ts",
         "e2e/untitled.spec.ts",
         "e2e/workbench.spec.ts"
       ]
@@ -337,6 +338,7 @@
       ],
       "specs": [
         "e2e/settings.spec.ts",
+        "e2e/pager.spec.ts",
         "e2e/agent-launches.spec.ts",
         "e2e/editor-settings.spec.ts"
       ]

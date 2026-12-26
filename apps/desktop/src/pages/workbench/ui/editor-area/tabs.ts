@@ -1083,6 +1083,20 @@ function addTab(
   })
 }
 
+/** One Pager per window, even when the editor has several groups. */
+export function openPager(api: DockviewApi) {
+  const params: EditorTabParams = { kind: 'pager' }
+  showTab(
+    api.getPanel('pager') ??
+      api.addPanel({
+        id: 'pager',
+        component: 'pager',
+        title: 'Pager',
+        params,
+      }),
+  )
+}
+
 /** Opens the Settings tab, or shows the one that is open. */
 export function openSettings(api: DockviewApi) {
   const params: EditorTabParams = { kind: 'settings' }
