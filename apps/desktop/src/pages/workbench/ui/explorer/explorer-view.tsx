@@ -57,6 +57,8 @@ interface ExplorerViewProps {
   defaultExpanded?: string[]
   /** Opens a file in the way of the open of its row (`ExplorerTree`). */
   onOpenFile?: (id: string, open: RowOpen) => void
+  /** Opens several files to the side (`ExplorerTree`). */
+  onOpenToSide?: (ids: string[]) => void
   /** Tells the id and the kind of each row that the user selects. */
   onSelect?: (id: string, kind: TreeNode['kind']) => void
   /** Opens a folder in the external terminal, from the menu of its row. */
@@ -117,6 +119,7 @@ export function ExplorerView({
   onFindInFolder,
   defaultExpanded,
   onOpenFile,
+  onOpenToSide,
   onSelect,
   onOpenInTerminal,
   onRemoveRepository,
@@ -420,6 +423,7 @@ export function ExplorerView({
           expanded={expanded}
           onExpandedChange={setExpanded}
           onOpenFile={onOpenFile}
+          onOpenToSide={onOpenToSide}
           onSelect={onSelect}
           actions={actions}
           reveal={reveal && placeNodeId(reveal.worktree, reveal.path)}

@@ -60,6 +60,11 @@ interface ExplorerTreeProps {
    * side open it to the side, and Open and a double-click keep the file.
    */
   onOpenFile?: (id: string, open: RowOpen) => void
+  /**
+   * Open to the side for several files: the first file opens to the side,
+   * and the others open in its group.
+   */
+  onOpenToSide?: (ids: string[]) => void
   /** Tells the id and the kind of each row that the user selects. */
   onSelect?: (id: string, kind: TreeNode['kind']) => void
   /**
@@ -111,6 +116,7 @@ export function ExplorerTree({
   expanded,
   onExpandedChange,
   onOpenFile,
+  onOpenToSide,
   onSelect,
   actions = {},
   reveal,
@@ -226,14 +232,8 @@ export function ExplorerTree({
     if (node.kind === 'file') onOpenFile?.(node.id, 'keep')
     else if (node.expandable) toggle(node.id)
   }
-  // The first file opens to the side, and the others open in its group.
   function openToSide() {
-    files.forEach((file, index) =>
-      onOpenFile?.(
-        entryNodeId(file.worktree, file.path),
-        index ? 'keep' : 'side',
-      ),
-    )
+    onOpenToSide?.(files.map((file) => entryNodeId(file.worktree, file.path)))
   }
 
   const drag = useRef<
@@ -619,9 +619,11 @@ export function ExplorerTree({
         {menu && !!files.length && onOpenFile && (
           <>
             <ContextMenuItem onClick={() => open(menu)}>Open</ContextMenuItem>
-            <ContextMenuItem onClick={openToSide}>
-              Open to the side
-            </ContextMenuItem>
+            {onOpenToSide && (
+              <ContextMenuItem onClick={openToSide}>
+                Open to the side
+              </ContextMenuItem>
+            )}
           </>
         )}
         {canMake && actions.newFile && (

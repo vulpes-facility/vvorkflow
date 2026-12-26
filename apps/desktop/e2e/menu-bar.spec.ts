@@ -104,7 +104,11 @@ test('a click with Alt held, such as Alt+click to open to the side, ends Alt alo
   await page.keyboard.down('Alt')
   await welcome.click()
   await page.keyboard.up('Alt')
-  await expect(page.getByRole('region', { name: 'Welcome' })).toBeFocused()
+  await expect(
+    page
+      .getByRole('tabpanel', { name: 'Welcome' })
+      .getByRole('region', { name: 'Welcome' }),
+  ).toBeFocused()
 })
 
 test('Alt and F10 in the menu bar with no open menu leave it and give the focus back', async ({

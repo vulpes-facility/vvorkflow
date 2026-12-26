@@ -78,6 +78,7 @@ import {
   openFile,
   openForAgent,
   openReview,
+  openFilesTogether,
   type OpenWay,
   showPreview,
   toggleMarkdown,
@@ -1799,6 +1800,16 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                       folderOfRow(worktree, entryOfNodeId(id)?.path, kind),
                     )
                 }}
+                onOpenToSide={
+                  props.files &&
+                  ((ids) => {
+                    const files = ids.flatMap((id) => entryOfNodeId(id) ?? [])
+                    openTab((api) =>
+                      openFilesTogether(api, files, { side: true }),
+                    )
+                    for (const id of ids) props.onOpenFile?.(id)
+                  })
+                }
                 onOpenFile={(id, open) => {
                   const entry = entryOfNodeId(id)
                   if (props.files && entry)
