@@ -3,6 +3,13 @@
 See the [architecture](architecture.md) for the design and [core values](core-values.md) for owner decisions.\
 A feature stays in testing until the checks for its target platforms finish.
 
+## Version 0.20
+
+Version 0.20 adds these changes to [version 0.19](https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.19.0):
+
+- The empty part of a tab strip starts no drag of its group, as in VS Code, so a double-click there always opens an untitled tab ([Tabs](architecture/workbench.md#tabs), rule 6).\
+  A press whose release the window does not get ends at the next move of the pointer, at a blur of the window or at Escape, so no drag of a tab stays.
+
 ## Version 0.19
 
 Version 0.19 adds these changes to [version 0.18](https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.18.0):

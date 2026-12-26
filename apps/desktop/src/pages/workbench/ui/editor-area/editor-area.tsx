@@ -1,4 +1,4 @@
-import { useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import {
   DockviewReact,
   type DockviewApi,
@@ -8,6 +8,7 @@ import {
   type IDockviewPanelProps,
 } from 'dockview-react'
 import { EditorTab } from './editor-tab'
+import { endLostPresses } from './lost-presses'
 
 const theme: DockviewTheme = {
   name: 'vvorkflow',
@@ -32,8 +33,16 @@ interface EditorAreaProps {
  */
 export function EditorArea({ components, onReady, onNewTab }: EditorAreaProps) {
   const api = useRef<DockviewApi | undefined>(undefined)
+  const area = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (!area.current) return
+    const listeners = new AbortController()
+    endLostPresses(area.current, listeners.signal)
+    return () => listeners.abort()
+  }, [])
   return (
     <main
+      ref={area}
       aria-label="Editor"
       data-drop-zone="editor"
       className="h-full min-h-0 min-w-0"
@@ -48,6 +57,20 @@ export function EditorArea({ components, onReady, onNewTab }: EditorAreaProps) {
           event.preventDefault()
           event.stopPropagation()
         }
+      }}
+      onPointerDownCapture={(event) => {
+        // The empty part of a tab strip starts no drag of its group, as in
+        // VS Code: each press there ends with its click, and a group moves
+        // by its tabs. The press reaches no listener of dockview there, so
+        // the group becomes active here.
+        const strip =
+          event.target instanceof Element &&
+          event.target.closest('.dv-void-container')
+        if (!strip) return
+        event.stopPropagation()
+        api.current?.groups
+          .find((candidate) => candidate.element.contains(strip))
+          ?.api.setActive()
       }}
       onDoubleClick={(event) => {
         // Dockview has no event for the empty part of a tab strip, after the
