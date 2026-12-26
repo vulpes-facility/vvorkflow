@@ -67,6 +67,15 @@ export const Pair: Story = {
   globals: { colorScheme: 'light' },
 }
 export const Computers: Story = {}
+export const Settings: Story = {
+  parameters: { release: 'v0.20.0' },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(
+      await canvas.findByRole('button', { name: 'Settings' }),
+    )
+    await canvas.findByRole('radiogroup', { name: 'Color theme' })
+  },
+}
 /** The question before Studio Mac goes, with its unsaved drafts. */
 export const ComputersForget: Story = {
   play: async ({ canvas, userEvent }) => {
@@ -275,6 +284,10 @@ export const TerminalWindows: Story = {
 // which the screen capture shows at the size of a phone on its side.
 export const PairLandscape: Story = { ...Pair }
 export const ComputersLandscape: Story = { ...Computers }
+export const SettingsLandscape: Story = {
+  ...Settings,
+  globals: { colorScheme: 'light' },
+}
 export const ComputersForgetLandscape: Story = { ...ComputersForget }
 export const ComputersUpdateLandscape: Story = { ...ComputersUpdate }
 export const ComputersLicensesLandscape: Story = { ...ComputersLicenses }
