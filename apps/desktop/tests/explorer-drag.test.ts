@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  badgeRoom,
   badgeStart,
   copies,
   dragLabel,
@@ -176,5 +177,8 @@ describe('the labels of a drag', () => {
     expect(badgeStart(1430, 200, 1440)).toBe(1216)
     // A badge wider than the room before the pointer starts at the edge.
     expect(badgeStart(100, 1400, 1440)).toBe(4)
+    // The badge is never wider than the window, apart from its edges.
+    expect(badgeRoom(320)).toBe(312)
+    expect(badgeRoom(6)).toBe(0)
   })
 })
