@@ -1,4 +1,9 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  keepPreviousData,
+  queryOptions,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
 import { useSyncExternalStore } from 'react'
 import { greeting } from './engine-stream'
 import type { WelcomeProject } from '../ui/welcome/welcome'
@@ -9,6 +14,18 @@ import {
   listProjects,
   type Project,
 } from '@/shared/api'
+
+/** Keep the open project dialog and version label while a new connection
+ * answers. Only the new greeting can trigger an update notice. */
+export function greetingQuery(generation: number) {
+  return queryOptions({
+    queryKey: ['engine', 'hello', generation],
+    queryFn: hello,
+    placeholderData: keepPreviousData,
+    gcTime: 0,
+    staleTime: Infinity,
+  })
+}
 
 /**
  * The projects of the engine: it starts the connection with `hello`, then
@@ -30,11 +47,8 @@ export function useEngineProjects(): {
   const queryClient = useQueryClient()
   const generation = useSyncExternalStore(greeting.subscribe, greeting.current)
   const welcome = useQuery({
-    queryKey: ['engine', 'hello', generation],
-    gcTime: 0,
-    queryFn: hello,
+    ...greetingQuery(generation),
     enabled: isTauri(),
-    staleTime: Infinity,
   })
   const listed = useQuery({
     queryKey: ['engine', 'projects'],
@@ -49,9 +63,10 @@ export function useEngineProjects(): {
       git,
     })),
     engineError: error?.message,
-    engineRelease: welcome.isSuccess
-      ? (welcome.data.engineVersion ?? undefined)
-      : undefined,
+    engineRelease:
+      welcome.isSuccess && !welcome.isPlaceholderData
+        ? (welcome.data.engineVersion ?? undefined)
+        : undefined,
     engineVersion:
       welcome.data?.buildLabel ?? welcome.data?.engineVersion ?? undefined,
     engineProtocol: welcome.data?.protocol,

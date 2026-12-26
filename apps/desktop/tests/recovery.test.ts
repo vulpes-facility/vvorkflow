@@ -37,6 +37,7 @@ function appCore() {
   const sent: Sent[] = []
   const state = {
     up: true,
+    greeting: Promise.resolve('0.19.0'),
     sessions: [shell('5f0c2a9e41b7d386')],
     /** The methods that the engine refuses, as a peer with no permission. */
     refused: new Set<string>(),
@@ -57,6 +58,12 @@ function appCore() {
       }
     if (state.refused.has(method))
       throw { code: 'permissionDenied', message: 'Refused.' }
+    if (method === 'hello')
+      return {
+        protocol: params.protocol,
+        root: '/code',
+        engineVersion: await state.greeting,
+      }
     if (method === 'session.list') return state.sessions
     if (method === 'session.attach')
       return state.sessions.find((each) => each.id === params.session)
@@ -121,6 +128,42 @@ afterEach(() => {
 })
 
 describe('the restore after a loss of the connection', () => {
+  it('keeps the project commands and old label until the next greeting after recovery', async () => {
+    const core = appCore()
+    const { greeting, openEngineStream } = await desktop()
+    const { greetingQuery } =
+      await import('@/pages/workbench/api/engine-projects')
+    await openEngineStream()
+    const client = new QueryClient()
+    const query = new QueryObserver(client, greetingQuery(greeting.current()))
+    const stop = query.subscribe(() => {})
+    const unsubscribe = greeting.subscribe(() =>
+      query.setOptions(greetingQuery(greeting.current())),
+    )
+    await advance(0)
+    expect(query.getCurrentResult().data?.engineVersion).toBe('0.19.0')
+    const next = deferred()
+    core.state.greeting = next.promise.then(() => '0.20.0')
+    core.close()
+    await advance(0)
+    expect(core.of('hello')).toHaveLength(2)
+    expect(query.getCurrentResult()).toMatchObject({
+      isSuccess: true,
+      isPlaceholderData: true,
+      data: { engineVersion: '0.19.0' },
+    })
+    next.resolve()
+    await advance(0)
+    expect(query.getCurrentResult()).toMatchObject({
+      isSuccess: true,
+      isPlaceholderData: false,
+      data: { engineVersion: '0.20.0' },
+    })
+    unsubscribe()
+    stop()
+    client.clear()
+  })
+
   it('opens the project folders before watching and reading a cold engine', async () => {
     const core = appCore()
     const { openEngineStream, worktreeWatch } = await desktop()
