@@ -422,6 +422,9 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
 19. **Focus editor group 1** to **Focus editor group 9** (`Ctrl+1` to `Ctrl+9`, and also `Ctrl+Shift+1` to `Ctrl+Shift+9`, on Windows and Linux; `Cmd+1` to `Cmd+9` on macOS) show the active tab of a group, in the order of the groups from the top, and from the left in a row.\
     The content of the tab gets the keyboard focus in the event of the key, as after Next tab, and a group that is not there changes nothing.\
     **Focus next editor group** and **Focus previous editor group**, in the View menu, go to the first group after the last one, and to the last group before the first one.\
+    A double-click on a regular tab or **Toggle maximized editor group** maximizes or restores the group.\
+    A switch to another group also restores the split.\
+    If the window changed size while a group was maximized, the groups MUST keep their proportions in each split, within their minimum sizes.\
     A terminal on Windows and Linux gives Ctrl+1 to Ctrl+9 to its program and Ctrl+Shift with a digit to the workbench ([Terminal](../conventions/design.md#terminal)), so the second keys focus a group from a terminal; a page of a browser tab keeps its keys.
 20. **Toggle Markdown preview** (`Ctrl+Shift+V`) MUST switch a saved Markdown file between its editor and its rendered view in the same panel.\
     The tab keeps its group, position, pin and preview tab state. The new view gets the keyboard focus.\

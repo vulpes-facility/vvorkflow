@@ -14,6 +14,7 @@ Version 0.20 adds these changes to [version 0.19](https://github.com/vulpes-faci
 - While a switch of the workspace runs for more than 300 ms, the status bar shows "Opening" and the name of the workspace with a progress mark ([Workspace switches](architecture/workspaces.md#workspace-switches)).\
   Each switch marks the time of each of its phases for the performance tools of the page.
 - Use the mouse buttons to [go back or forward](architecture/tools.md#editor-navigation), double-click a divider to reset a split, or double-click a regular tab to maximize or restore its group.
+- When you resize the window with an [editor group](architecture/workbench.md#tabs) maximized, the groups keep their proportions when you restore them.
 - In the [Explorer](conventions/design.md#explorer), you can select several files and folders to open files, copy paths, copy or move entries, or move them to the trash.
 - Escape closes an [Explorer menu](architecture/files.md#entries) without canceling a cut or copy, even before the menu gets the focus.
 

@@ -232,6 +232,15 @@ async function dragDivider(page: Page, axis: 'width' | 'height', index = 0) {
   return divider
 }
 
+async function expectEqualWidths(page: Page) {
+  await expect
+    .poll(async () => {
+      const sizes = await groupSizes(page)
+      return Math.max(...sizes) - Math.min(...sizes)
+    })
+    .toBeLessThanOrEqual(1)
+}
+
 for (const axis of ['width', 'height'] as const) {
   test(`double-clicking an editor divider equalizes its two groups by ${axis}`, async ({
     page,
@@ -279,12 +288,7 @@ test('resetting one divider leaves a third group alone and the palette resets al
   expect(after[2]).toBe(sizes[2])
   expect(Math.abs(after[0]! - after[1]!)).toBeLessThanOrEqual(1)
   await runCommand(page, 'Reset editor group sizes')
-  await expect
-    .poll(async () => {
-      const equal = await groupSizes(page)
-      return Math.max(...equal) - Math.min(...equal)
-    })
-    .toBeLessThanOrEqual(1)
+  await expectEqualWidths(page)
 })
 
 test('an outer divider resizes nested splits as a unit', async ({ page }) => {
@@ -325,12 +329,7 @@ test('an outer divider resizes nested splits as a unit', async ({ page }) => {
   await expect.poll(gap).toBeLessThanOrEqual(1)
   await dragDivider(page, 'width')
   await runCommand(page, 'Reset editor group sizes')
-  await expect
-    .poll(async () => {
-      const sizes = await groupSizes(page)
-      return Math.max(...sizes) - Math.min(...sizes)
-    })
-    .toBeLessThanOrEqual(1)
+  await expectEqualWidths(page)
   await expect(editors(page)).toHaveCount(8)
 })
 
@@ -383,6 +382,47 @@ test('a regular tab maximizes and restores its group without changing the saved 
   await expect(panes).toHaveCount(2)
   await expect(panes.last()).toBeFocused()
 })
+
+for (const count of [2, 3]) {
+  test(`restoring a maximized group after a resize keeps the proportions of ${count} groups`, async ({
+    page,
+  }) => {
+    await page.goto(split)
+    await expect(editors(page)).toHaveCount(2)
+    if (count === 3) {
+      await page.keyboard.press('Meta+2')
+      await page.keyboard.press('Meta+Backslash')
+      await expect(editors(page)).toHaveCount(3)
+      await runCommand(page, 'Reset editor group sizes')
+      await expectEqualWidths(page)
+    } else {
+      // Restoring must also keep a split that the user has moved.
+      await dragDivider(page, 'width')
+    }
+    const before = await groupSizes(page)
+    const total = (sizes: number[]) => sizes.reduce((a, b) => a + b, 0)
+    if (count === 2)
+      expect(Math.abs(before[0]! - before[1]!)).toBeGreaterThan(80)
+    const first = scratchTabs(page).first()
+    await first.dblclick()
+    await expect(editors(page)).toHaveCount(1)
+    const width = count === 2 ? 1750 : 1111
+    await page.setViewportSize({ width, height: 740 })
+    const resized = expect.poll(async () => total(await groupSizes(page)))
+    if (count === 2) await resized.toBeGreaterThan(total(before))
+    else await resized.toBeLessThan(total(before))
+    const available = total(await groupSizes(page))
+    if (count === 2) await first.dblclick()
+    else await page.keyboard.press('Meta+3')
+    await expect(editors(page)).toHaveCount(count)
+    const after = await groupSizes(page)
+    expect(total(after)).toBe(available)
+    for (const [index, size] of before.entries()) {
+      const expected = (size * available) / total(before)
+      expect(Math.abs(after[index]! - expected)).toBeLessThanOrEqual(1)
+    }
+  })
+}
 
 test('closing the last tab of a maximized group leaves the other editor usable', async ({
   page,
