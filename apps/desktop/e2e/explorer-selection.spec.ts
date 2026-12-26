@@ -208,6 +208,31 @@ test('the rename key only renames the focused entry', async ({ page }) => {
   await expect(readme(page)).toBeVisible()
 })
 
+test('Escape before the menu takes focus closes only the menu and keeps the copy', async ({
+  page,
+}) => {
+  await page.clock.install()
+  await page.goto(story())
+  const file = scratch(page)
+  await file.press('Space')
+  await page.keyboard.press('Meta+c')
+  // Hold the frame that moves focus from the row to the menu.
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000)
+  await page.keyboard.press('Shift+F10')
+  const menu = page.getByRole('menu')
+  await expect(menu).toBeVisible()
+  // The open menu hides the tree from assistive technology.
+  await expect(page.locator('[role="treeitem"]:focus')).toHaveCount(1)
+  await page.keyboard.press('Escape')
+  await page.clock.resume()
+  await expect(menu).toHaveCount(0)
+  await expect(file).toBeFocused()
+  await desktop(page).press('Meta+v')
+  await expect(page.getByRole('dialog')).toHaveAccessibleName(
+    'Paste scratch.md into apps/desktop',
+  )
+})
+
 test('Escape cancels the cut before it collapses the selection', async ({
   page,
 }) => {
