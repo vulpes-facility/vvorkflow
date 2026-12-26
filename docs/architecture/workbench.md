@@ -360,7 +360,8 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
    The tab drags use the pointer events of dockview (`dndStrategy: 'pointer'`), not HTML5 drag and drop.\
    A press on a tab gives the focus to its content in the event of the press, and a webview starts no HTML5 drag after a focus that moves in that event, in Chromium and in WebKit.\
    A drag of pointer events needs no drop handler of the system, so the drop handler of Tauri stays for the files that the user drags from the system into the window ([Drops from the system](#drops-from-the-system)).
-   The empty part of a tab strip, after the last tab, starts no drag of its group, as in VS Code: a group moves by its tabs, and each press there ends with its click, so a double-click there opens an untitled tab ([Untitled files](#untitled-files)).\
+   The empty part of a group header, after the last tab, starts no drag of its group, as in VS Code: a group moves by its tabs, and each press there ends with its click, so a double-click there opens an untitled tab ([Untitled files](#untitled-files)).\
+   A press there gives the keyboard focus to the content of the active tab of the group, as a press on a tab does, and not to the element of the group, so a composition of the IME in a terminal that has the focus stays there.\
    Dockview ends a press on a tab, and the drag that it can start, only at a release of the same pointer.\
    So a press whose release the page does not get MUST end at a move with no button down, at a blur of the window or at Escape (`endLostPresses`), and Escape also ends a drag of a tab.
 7. The order after a move or a drag goes to the state of the workspace, as each other change of the tabs ([Workspaces](workspaces.md#workspaces)).

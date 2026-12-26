@@ -229,6 +229,38 @@ for (const state of [
   })
 }
 
+// A press on the empty part of the tab strip gives the focus to the content
+// of the active tab, as a press on a tab does: the terminal that has the
+// focus keeps it, and with it the composition of the IME
+// (docs/architecture/workbench.md, "Untitled files").
+test('a press on the empty part of the tab strip keeps a composition of the IME in the terminal', async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== 'chromium', 'CDP requires Chromium.')
+  await page.goto(
+    '/iframe.html?id=screens-workbench--terminal&viewMode=story&globals=a11y.manual:!true&args=platform:windows',
+  )
+  const input = page.getByRole('textbox', { name: 'Terminal input' })
+  await input.focus()
+  const client = await page.context().newCDPSession(page)
+  await imeKey(client, 'KeyG', 'ㅎ')
+  await imeKey(client, 'KeyK', '하')
+  const empty = (await page
+    .locator('.dv-active-group .dv-void-container')
+    .boundingBox())!
+  await page.mouse.click(empty.x + empty.width / 2, empty.y + empty.height / 2)
+  await expect(input).toBeFocused()
+  await imeKey(client, 'KeyS', '한')
+  await imeKey(client, 'KeyR', { commit: '한' }, 'ㄱ')
+  await imeKey(client, 'KeyM', '그')
+  await imeKey(client, 'KeyF', '글')
+  await client.send('Input.insertText', { text: '글' })
+  await expect
+    .poll(() => page.evaluate(() => (window.terminalInput ?? []).join('')))
+    .toBe('한글')
+})
+
 test('an insert of the IME after a focus loss that took the keyup reaches the program once', async ({
   page,
   browserName,

@@ -8,6 +8,7 @@ import {
   type IDockviewPanelProps,
 } from 'dockview-react'
 import { EditorTab } from './editor-tab'
+import { focusContent } from './focus-tab'
 import { endLostPresses } from './lost-presses'
 
 const theme: DockviewTheme = {
@@ -93,6 +94,17 @@ export function EditorArea({ components, onReady, onNewTab }: EditorAreaProps) {
         if (!group) return
         event.stopPropagation()
         group.api.setActive()
+      }}
+      onMouseDownCapture={(event) => {
+        // The press gives the keyboard focus to the content of the active
+        // tab of the group, as a press on a tab does, and not to the element
+        // of the group: a composition of the IME in the input that has the
+        // focus stays there, and the keys after the press go through the
+        // IME (`focusContentOnPress`).
+        const group = groupOfEmptyHeader(event.target)
+        if (!group) return
+        event.preventDefault()
+        if (group.activePanel) focusContent(group.activePanel)
       }}
       onDoubleClick={(event) => {
         if (event.button !== 0 || !onNewTab) return
