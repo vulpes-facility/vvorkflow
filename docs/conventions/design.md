@@ -174,6 +174,7 @@ The shell follows value 5 of the [core values](../core-values.md).
 1. A view of the side bar MUST NOT fold out an item in its content.\
    Only these parts fold: a whole section, the Explorer tree, the file groups of the Search results, which are a tree, and the Replace and Filters rows of the Search view, which are tools of the view and fold in their row.\
    Each section that folds as a whole uses `SideBarSection` (`src/pages/workbench/ui/side-bar/side-bar-section.tsx`): one header with the title, an optional count, and optional controls at its end.\
+   While a section reads its items again (`busy`), a spinner takes the place of its count, and the name of its header ends with **Refreshing**.\
    A section is open each time its view opens, and the app MUST NOT keep its state.
 2. Details MUST open with no change of the layout.\
    A summary and a direct link stay in the row.\

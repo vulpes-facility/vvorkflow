@@ -84,6 +84,8 @@ function EngineGroup({
 }) {
   const box = useRef<HTMLDivElement>(null)
   const rescue = useRef(false)
+  // The workspace of the row that has the keyboard focus.
+  const focusedRow = useRef<string>(undefined)
   const stopped = group.stopped === true
   useLayoutEffect(() => {
     if (stopped || !rescue.current) return
@@ -96,12 +98,30 @@ function EngineGroup({
       ) ?? box.current?.querySelector<HTMLElement>('h3 button')
     target?.focus()
   }, [stopped])
+  // A new answer can take the focused row away, also with all the rows of
+  // its section: the focus goes to the first row, or to the header, and not
+  // to the page.
+  useLayoutEffect(() => {
+    const key = focusedRow.current
+    if (key === undefined) return
+    const rows = group.error || stopped ? [] : group.entries
+    if (rows.some((entry) => entry.key === key)) return
+    focusedRow.current = undefined
+    const focused = document.activeElement
+    if (focused && focused !== document.body) return
+    const target =
+      box.current?.querySelector<HTMLElement>(
+        '[role="option"][tabindex="0"]',
+      ) ?? box.current?.querySelector<HTMLElement>('h3 button')
+    target?.focus()
+  })
   const answers = !stopped && !group.checking && !group.error
   return (
     <div ref={box} className="contents">
       <SideBarSection
         title={name}
         count={answers ? group.entries.length : undefined}
+        busy={group.refreshing}
         actions={
           answers && (
             <span className="flex items-center gap-0.5">
@@ -159,6 +179,7 @@ function EngineGroup({
             label={name}
             list={list}
             onError={onError}
+            onRowFocus={(key) => (focusedRow.current = key)}
           />
         ) : (
           <p className="px-3 py-1 text-ui text-muted-foreground">
@@ -216,11 +237,14 @@ function WorkspaceRows({
   label,
   list,
   onError,
+  onRowFocus,
 }: {
   group: WorkspaceGroup
   label: string
   list: WorkspaceList
   onError: (message: string) => void
+  /** Hears the workspace of the row that gets the focus, or none. */
+  onRowFocus: (key: string | undefined) => void
 }) {
   const { entries } = group
   // The active row is a workspace, not a place in the list, so that it
@@ -307,6 +331,8 @@ function WorkspaceRows({
         <ul
           role="listbox"
           aria-label={label}
+          // The rows of the last answer, until the fresh one replaces them.
+          aria-busy={group.refreshing || undefined}
           onKeyDown={onKeyDown}
           className="select-none"
         >
@@ -325,7 +351,15 @@ function WorkspaceRows({
                 aria-selected={index === current}
                 aria-current={entry.window === 'this' || undefined}
                 tabIndex={index === current ? 0 : -1}
-                onFocus={() => setActive(entry.key)}
+                onFocus={() => {
+                  setActive(entry.key)
+                  onRowFocus(entry.key)
+                }}
+                // A row that a new answer takes away gives no blur with a
+                // new target: its section then moves the focus.
+                onBlur={(event) => {
+                  if (event.relatedTarget) onRowFocus(undefined)
+                }}
                 onClick={() => {
                   focus(index)
                   run(list.switchTo, entry)

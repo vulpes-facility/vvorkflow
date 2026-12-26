@@ -41,6 +41,11 @@ declare global {
      * in this order, as a new read of the list would.
      */
     reorderWorkspaces?: (keys: string[]) => void
+    /**
+     * Ends the refresh of a sample list that shows the last answers, as the
+     * first answer after the view opens would.
+     */
+    endWorkspaceRefresh?: () => void
   }
 }
 
@@ -59,10 +64,21 @@ export const workspaceEngines: EngineList = {
  * `window.reorderWorkspaces` changes it as a new read of the list would: the
  * local workspaces of its keys, in their order, and the others leave the
  * list. With `remote`, the window is on Build box and the local engine does
- * not run, until Start, after which the list reads its workspaces.
+ * not run, until Start, after which the list reads its workspaces. With
+ * `refreshing`, each section shows the last answer of its engine until
+ * `window.endWorkspaceRefresh`.
  */
-export function workspaceListStore(remote = false) {
-  let list = sampleWorkspaceList(remote)
+export function workspaceListStore(remote = false, refreshing = false) {
+  const sample = () => {
+    const list = sampleWorkspaceList(remote)
+    return refreshing
+      ? {
+          ...list,
+          groups: list.groups.map((group) => ({ ...group, refreshing: true })),
+        }
+      : list
+  }
+  let list = sample()
   const listeners = new Set<() => void>()
   const changed = () => {
     for (const listener of listeners) listener()
@@ -90,7 +106,14 @@ export function workspaceListStore(remote = false) {
       return () => void listeners.delete(listener)
     },
     reset: () => {
-      list = { ...sampleWorkspaceList(remote), start }
+      list = { ...sample(), start }
+      window.endWorkspaceRefresh = () => {
+        list = {
+          ...list,
+          groups: list.groups.map((group) => ({ ...group, refreshing: false })),
+        }
+        changed()
+      }
       window.reorderWorkspaces = (keys) => {
         list = {
           ...list,

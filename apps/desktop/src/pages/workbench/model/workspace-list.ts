@@ -37,8 +37,14 @@ export interface WorkspaceGroup {
   current: boolean
   /** Whether the local engine does not run: the list never starts it. */
   stopped?: boolean
-  /** Whether the shown view still asks the local engine whether it runs. */
+  /** Whether the shown view still asks the engine for its first answer. */
   checking?: boolean
+  /**
+   * Whether the group shows the last answer of its engine while the view
+   * that opens asks again (`docs/architecture/workbench.md`, "Workspaces
+   * view", rule 1).
+   */
+  refreshing?: boolean
   entries: WorkspaceEntry[]
   /** Why the engine gave no list. */
   error?: string
@@ -142,9 +148,32 @@ export function readsSharing(shown: boolean, groups: WorkspaceGroup[]) {
         group.engine === null &&
         !group.error &&
         !group.stopped &&
-        !group.checking,
+        !group.checking &&
+        !group.refreshing,
     )
   )
+}
+
+/**
+ * The group and the row of `entry` for an action on it: the same ones, or,
+ * while the group shows the last answer of its engine, the ones of the fresh
+ * `answer` of that engine, with the windows of now
+ * (`docs/architecture/workbench.md`, "Workspaces view", rule 4). Rejects
+ * with the error of the engine, or when the workspace left its list.
+ */
+export async function freshEntry(
+  group: WorkspaceGroup,
+  entry: WorkspaceEntry,
+  answer: (engine: string | null) => Promise<WorkspaceGroup | undefined>,
+): Promise<{ group: WorkspaceGroup; entry: WorkspaceEntry }> {
+  if (!group.refreshing) return { group, entry }
+  const fresh = await answer(group.engine)
+  if (fresh?.error) throw new Error(fresh.error)
+  if (fresh?.stopped) throw new Error('The engine does not run.')
+  const found = fresh?.entries.find((item) => item.key === entry.key)
+  if (!fresh || !found)
+    throw new Error(`${entry.name} is no longer a recent workspace.`)
+  return { group: fresh, entry: { ...found, sharing: entry.sharing } }
 }
 
 /** The facts of a workspace in words, in the order of its row. */

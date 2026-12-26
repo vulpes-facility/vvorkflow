@@ -3,6 +3,12 @@
 See the [architecture](architecture.md) for the design and [core values](core-values.md) for owner decisions.\
 A feature stays in testing until the checks for its target platforms finish.
 
+## Version 0.21
+
+Version 0.21 adds these changes to [version 0.20](https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.20.0):
+
+- When the Workspaces view opens, each engine shows its last list at once, marked as refreshing, until its new list comes, and an action on a row of the last list waits for the new one ([Workspaces view](architecture/workbench.md#workspaces-view), rules 1 and 4).
+
 ## Version 0.20
 
 Version 0.20 adds these changes to [version 0.19](https://github.com/vulpes-facility/vvorkflow/releases/tag/v0.19.0):

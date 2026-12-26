@@ -5,6 +5,7 @@ declare global {
     /** Each action of the Workspaces view (`fixtures/workspaces.ts`). */
     workspaceActions?: [string, string | null, string][]
     reorderWorkspaces?: (keys: string[]) => void
+    endWorkspaceRefresh?: () => void
     refuseEngineStart?: string
     noEngineFolders?: boolean
   }
@@ -431,7 +432,8 @@ test('Open folder of the local engine picks a folder of this computer', async ({
 
 // A new read of the list can move the rows, as when another window opens a
 // workspace: the focused workspace stays the active row, and Enter acts on
-// it. A workspace that leaves the list gives the tab stop to the first row.
+// it. A workspace that leaves the list gives the tab stop and the focus to
+// the first row.
 test('a new order of the Workspaces view keeps the focused workspace active', async ({
   page,
 }) => {
@@ -472,6 +474,43 @@ test('a new order of the Workspaces view keeps the focused workspace active', as
   await expect(rows).toHaveCount(2)
   await expect(rows.first()).toHaveAttribute('tabindex', '0')
   await expect(rows.first()).toHaveAttribute('aria-selected', 'true')
+  await expect(rows.first()).toBeFocused()
+})
+
+// The view that opens again shows the last answer of each engine at once,
+// with a spinner in the place of the count, until the new answer; nothing
+// moves (docs/architecture/workbench.md, "Workspaces view", rule 1).
+test('a Workspaces view that opens again shows the last answers until the new ones, and nothing moves', async ({
+  page,
+}) => {
+  await page.goto(
+    '/iframe.html?id=screens-workbench--workspaces-refreshing&viewMode=story&globals=a11y.manual:!true',
+  )
+  await page.getByRole('tab', { name: 'Workspaces' }).click()
+  const section = (name: string) => page.getByRole('region', { name })
+  const header = (name: string) =>
+    section(name).getByRole('button', { name: new RegExp(`^${name}`) })
+  const local = page.getByRole('listbox', { name: 'Local engine' })
+  await expect(local.getByRole('option', { name: /^atlas-api/ })).toBeVisible()
+  await expect(header('Local engine')).toHaveAccessibleName(/Refreshing$/)
+  await expect(local).toHaveAttribute('aria-busy', 'true')
+  // The last answer of an engine that did not answer keeps its error.
+  await expect(header('Lab server')).toHaveAccessibleName(/Refreshing$/)
+  const boxes = () =>
+    page.locator('[data-slot="side-bar-section"] h3').evaluateAll((headers) =>
+      headers.map((h3) => {
+        const { top, height } = h3.getBoundingClientRect()
+        return [top, height]
+      }),
+    )
+  const before = await boxes()
+
+  await page.evaluate(() => window.endWorkspaceRefresh!())
+  await expect(header('Local engine')).not.toHaveAccessibleName(/Refreshing/)
+  await expect(header('Local engine')).toHaveAccessibleName(/\d$/)
+  await expect(local).not.toHaveAttribute('aria-busy', 'true')
+  await expect(header('Lab server')).not.toHaveAccessibleName(/Refreshing/)
+  expect(await boxes()).toEqual(before)
 })
 
 // A folder of 2,000 entries renders only the rows near the scroll area, so
