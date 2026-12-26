@@ -190,6 +190,12 @@ The update preserves the device identity, permissions and routes.
    A link is connected after authentication and the first roster exchange, even if the remote roster is empty.\
    Older engines can omit the snapshot.\
    The manager MUST distinguish missing status from a disconnected link.
+7. For the current remote connection, compare the stable `engineVersion` from the authenticated greeting with the release of the app.\
+   If the engine is older, **Server update available** takes the place of the engine icon and opens the [Linux update commands](../../README.md#update-the-linux-user-service) over the list.\
+   Each command has its own copy button.\
+   The app MUST NOT use a display label for the comparison, query a release feed for this notice or run a command on the server.\
+   A local engine, a missing or invalid version and a connection that is recovering have no notice.\
+   Read the greeting again after recovery.
 
 Status: done (M6): the remote engine in `crates/vvorkflow-server/src/remote.rs`, the remote client in `crates/vvorkflow-server/src/client.rs`, the engines and their tokens in `apps/desktop/src-tauri/src/engines.rs`, and the connection manager, which the engine in the status bar opens, in `apps/desktop/src/pages/workbench/ui/engines/`.\
 CI checks the credential store of macOS, Windows, and Linux with gnome-keyring (`apps/desktop/src-tauri/src/engines.rs`), and a remote engine through a real SSH tunnel to the `sshd` of a Linux runner (`crates/vvorkflow-server/tests/ssh_tunnel.rs`).\

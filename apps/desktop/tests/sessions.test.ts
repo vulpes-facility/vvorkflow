@@ -344,6 +344,27 @@ describe('the session hub', () => {
     expect(sent).toHaveLength(2)
   })
 
+  it('takes the release of the engine of a session from each new list, and keeps its object and attachment', async () => {
+    const { requests, sent } = recorder()
+    const hub = new SessionHub(requests)
+    const session = hub.session(info)
+    const shown = terminal()
+    session.subscribe(shown.sink)
+    expect(session.engineVersion).toBeUndefined()
+    // After a handover of the primary engine, an earlier engine runs it.
+    hub.closed()
+    const relisted = { ...info, engineVersion: '0.20.0' }
+    hub.restored([relisted])
+    expect(hub.session(relisted)).toBe(session)
+    expect(session.engineVersion).toBe('0.20.0')
+    // A list with no release clears it.
+    expect(hub.session(info)).toBe(session)
+    expect(session.engineVersion).toBeUndefined()
+    await flush()
+    // The terminal stays attached: the restore attached it once more.
+    expect(sent).toEqual([`attach ${info.id}`, `attach ${info.id}`])
+  })
+
   it('hides the session while none of its terminals shows, and attaches again when one shows', async () => {
     const { requests, sent } = recorder()
     const hub = new SessionHub(requests)

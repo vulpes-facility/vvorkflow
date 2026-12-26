@@ -130,7 +130,8 @@ open another one ──► its tabs take the place of the last tabs; the termina
 
 ### Tabs
 
-1. The Welcome tab and the Settings tab belong to no workspace: they stay when the current workspace changes.
+1. Welcome, Settings and Pager belong to the window and stay open when the workspace changes.\
+   The workspace state MUST NOT restore these tabs or a Pager selection after a restart.
 2. Each other tab belongs to the workspace that is current when the tab opens: a file tab with the text, the diff, the Markdown preview, or the media viewer, an [untitled tab](workbench.md#untitled-files), a terminal tab, and a browser tab.\
    Only the tabs of the current workspace show.\
    A tab of a [file outside the worktrees](files.md#files-outside-the-worktrees) closes with its workspace, and the state of the workspace does not keep it.

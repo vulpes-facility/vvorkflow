@@ -383,6 +383,7 @@ test(
         'two native windows receive output',
         40_000,
       )
+      assert.equal(reports.get('other-grouping'), 'machine')
       for (const end of ['first', 'second'])
         assert.equal(reports.get(end + '-received'), true)
 

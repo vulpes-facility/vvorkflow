@@ -109,7 +109,7 @@ The owner confirmed these decisions on 2026-12-11.
 - **Workspaces:** A workspace is a group of projects, as a workspace of VS Code or a solution of Visual Studio.\
   A project that the user opens alone is a workspace of one project.\
   The window shows one workspace at a time.\
-  Each tab and each terminal belongs to a workspace, except the Welcome tab and the Settings tab, and comes back when its workspace opens again.
+  Each tab and each terminal belongs to a workspace, except the Welcome, Settings and Pager tabs, and comes back when its workspace opens again.
 - **Workspace files:** A workspace file keeps the projects and the settings of a workspace, and the user saves it where they like, as a `.code-workspace` file of VS Code.\
   The engine keeps the tabs of each workspace in the projects root, so that they are the same on each computer that connects to the engine.
 - **Settings:** The settings come from three layers: the app, the workspace, and the project.\

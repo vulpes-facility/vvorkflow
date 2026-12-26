@@ -220,21 +220,26 @@ Each agent row shows the agent and its short ID above the machine and workspace.
 Hover over a row for the complete ID.\
 Select the details button of a room to see its description and members.
 
-Select a room or an agent to see its messages in **Messages**.\
-A room also shows its joins, leaves and description changes.\
-An agent shows the messages that it sent and received on this engine.\
-Select an agent in a selected room to see only its records in that room.\
-Select **Show older** for earlier records.\
-Select a message to read the full text with the sender, the time, the message ID, the reply reference, and the delivery and acknowledgment of each recipient.
+Use **Group agents by** in the **Agents** header to group live agents by workspace or machine, or select **No groups**.\
+Type part of an agent name in the filter to find it.
+
+Select a room or an agent to open its history in the **Pager** tab.\
+A room log includes joins, leaves and description changes.\
+Use **Room member** in the tab to see only the records of one member.\
+Select an agent in the side bar for its full ledger on this engine.\
+Each message shows the full text, the sender, the time, the message ID, the reply reference and the delivery and acknowledgment of each recipient.\
+A launch shows its details and its first prompt if it has one.\
+Select **Show older** for earlier records.
 
 The engine keeps this [history](docs/architecture/mail.md#history) for a day.\
 Each engine keeps only the messages that crossed it.\
 The view is read-only.\
-Opening a message does not acknowledge it or change the agent's notifications.\
+Reading the history does not acknowledge it or change the agent's notifications.\
 The agent CLI cannot read this history.
 
-To clear the history, select **Clear history** in the header of **Messages** and confirm.\
-It clears the selected room or agent, or the whole history of the engine when nothing is selected.\
+To clear one history, select **Clear history** in the **Pager** tab and confirm.\
+For a room, this clears the room log even when you selected one member.\
+To clear the whole history of the engine, use **Clear selection** before **Clear history**.\
 Messages that a recipient has not acknowledged stay.
 
 ## Send messages between agents
@@ -722,7 +727,7 @@ vvorkflow-server update apply
 
 The first command checks the signed release and compares its protocol range with each running engine.
 It does not change the installation.
-The engine never checks for updates in the background.\
+Automatic updates are off until you turn them on for a user archive.\
 The second command installs the release and switches the service after its readiness checks.
 Live terminals stay on the earlier engine until they end.
 Keep its files in place.
@@ -734,6 +739,37 @@ If an update stops, check the service status and journal.
 Repeat `update apply` with the same account, projects root and installation format to resume the signed release.
 After the switch, `vvorkflow-server` points to the new release.
 Use the matching desktop release.
+
+#### Automatic updates of the Linux user service
+
+For a service that you installed from the `tar.gz` archive, use the login account and projects root of that service.\
+To turn on automatic updates and check the timer, run these commands.
+
+```sh
+vvorkflow-server update auto on
+vvorkflow-server update auto status
+```
+
+The systemd user timer checks once a day, up to four hours after midnight.\
+If the user manager missed a check, the timer can run it after the manager starts again.\
+The timer uses the same signed update and service checks as `update apply`.\
+If another installation holds the lock, the timer skips this check.\
+After a failure, it tries again at the next daily check.\
+If a running engine uses an incompatible protocol, let its sessions finish before you try again.
+
+The status shows the last automatic check and its result.\
+For details, run `journalctl --user -u vvorkflow-engine-update.service`.\
+Run `vvorkflow-server update auto off` to disable the timer.\
+This does not stop the engine.\
+Debian packages require the manual steps above.
+
+The updater keeps the earlier release folders.\
+Before you remove an old user archive, check that its service has stopped and no session uses it.\
+Keep the selected release and all files of a pending switch.
+
+When the connected remote engine is older than the app, the status bar shows an up arrow in the place of the engine icon.\
+Select the engine and then **Server update available** in its row to copy the Linux commands.\
+The app does not run them on the server.
 
 ### Pair two computers
 

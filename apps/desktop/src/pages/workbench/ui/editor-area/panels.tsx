@@ -354,6 +354,7 @@ export function SettingsPanel({ api }: IDockviewPanelProps) {
       startTerminal={props.workspace ? actions.onNewTerminalWith : undefined}
       engines={visible ? props.engines : undefined}
       engineVersion={props.engineVersion}
+      serverUpdate={props.serverUpdate}
       profiles={props.terminalProfiles}
       defaultProfile={props.defaultTerminalProfile}
       terminalApps={props.externalTerminals}

@@ -27,3 +27,29 @@ export function sampleSettings(
     },
   }
 }
+
+/** Two story windows share one saved grouping, as windows of the desktop share a settings file. */
+export function pagerSettings(): SettingsSource {
+  const source = sampleSettings()
+  const key = 'sample.pagerGrouping'
+  return {
+    subscribe(changed) {
+      const saved = (event: StorageEvent) => {
+        if (event.key === key) changed()
+      }
+      window.addEventListener('storage', saved)
+      return () => window.removeEventListener('storage', saved)
+    },
+    async read() {
+      const value = localStorage.getItem(key)
+      const settings = { ...(await source.read()) }
+      if (value === 'workspace' || value === 'machine' || value === 'none')
+        settings.pagerAgentGrouping = value
+      return settings
+    },
+    async write(next) {
+      localStorage.setItem(key, next.pagerAgentGrouping ?? 'workspace')
+      return source.write(next)
+    },
+  }
+}

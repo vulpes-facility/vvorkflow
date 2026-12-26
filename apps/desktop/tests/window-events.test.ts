@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { appSettings } from '../src/pages/workbench/api/app-settings.ts'
 import { deviceAccess } from '../src/shared/api/access.ts'
 import { onPageNavigated } from '../src/shared/api/browser.ts'
 import { onMenuCommand } from '../src/shared/api/menu.ts'
@@ -9,7 +10,7 @@ import {
 } from '../src/shared/api/window.ts'
 
 // The events that the app core sends to one window (`menu.rs`, `browser.rs`,
-// `access.rs`). A fake of the event system of Tauri 2 delivers them as
+// `access.rs`, `workbenches.rs`). A fake of the event system of Tauri 2 delivers them as
 // `emit_to` with a label does: to each listener whose target is `Any`, and
 // to each listener whose target has that label.
 interface Target {
@@ -104,6 +105,12 @@ describe('an event of the app core to one window', () => {
       payload: { id: 'b-1', url: 'https://example.com/' },
       subscribe: (heard: unknown[]) =>
         onPageNavigated((id, url) => heard.push([id, url])),
+    },
+    {
+      name: 'settings-changed',
+      payload: null,
+      subscribe: (heard: unknown[]) =>
+        appSettings.subscribe!(() => heard.push('changed')),
     },
     {
       name: 'peers-changed',

@@ -97,6 +97,8 @@ const screens = [
   'screens-workbench--agent-actions-light',
   'screens-workbench--agent-actions-reflow-320',
   'screens-workbench--terminal-light',
+  'screens-workbench--terminal-earlier-engine',
+  'screens-workbench--terminal-earlier-engine-light',
   'screens-workbench--terminal-paste-warning',
   'screens-workbench--long-tab-names',
   'screens-workbench--long-tab-names-light',
@@ -193,6 +195,7 @@ const screens = [
   'screens-workbench--pager',
   'screens-workbench--pager-light',
   'screens-workbench--pager-room',
+  'screens-workbench--pager-log',
   'screens-workbench--pager-message',
   'screens-workbench--pager-launch',
   'screens-workbench--pager-launch-reflow-320',
@@ -212,6 +215,9 @@ const screens = [
   'screens-workbench--files-in-workspace',
   'screens-workbench--engines',
   'screens-workbench--engines-light',
+  'screens-workbench--engines-update',
+  'screens-workbench--engines-update-light',
+  'screens-workbench--engines-update-reflow-320',
   'screens-workbench--engines-remove',
   'screens-workbench--engines-remove-light',
   'screens-workbench--engines-remove-reflow-320',
@@ -362,6 +368,7 @@ const viewports: Record<string, { width: number; height: number }> = {
     width: 320,
     height: 640,
   },
+  'screens-workbench--engines-update-reflow-320': { width: 320, height: 640 },
   'screens-workbench--engines-remove-reflow-320': { width: 320, height: 560 },
   'screens-workbench--engines-permissions-reflow-320': {
     width: 320,
@@ -913,14 +920,13 @@ for (const id of screens) {
     if (id.startsWith('screens-workbench--pager')) {
       await page.getByRole('tab', { name: 'Pager' }).click()
       await page
-        .getByText('Select a room or an agent to see its messages')
+        .getByRole('textbox', { name: 'Filter agents by name' })
         .waitFor()
       if (id.startsWith('screens-workbench--pager-launch')) {
         await page
           .getByRole('region', { name: 'Agents' })
           .getByRole('button', { name: /Ended/ })
           .click()
-        await page.getByRole('button', { name: /launched claude,/ }).click()
         await page.getByRole('textbox', { name: 'First prompt' }).waitFor()
       } else if (id.endsWith('-room') || id.endsWith('-reflow-320')) {
         await page.getByRole('button', { name: 'win-tests details' }).click()
@@ -931,10 +937,14 @@ for (const id of screens) {
           .getByRole('region', { name: 'Agents' })
           .getByRole('button', { name: /^Codex/ })
           .click()
-        await page.getByRole('button', { name: /All 18 checks/ }).click()
+        await page.getByText(/All 18 checks/).waitFor()
+      }
+      if (id.endsWith('-log')) {
+        await page.getByRole('button', { name: 'win-tests 2 members' }).click()
         await page
-          .getByRole('dialog', { name: /Antigravity to Codex/ })
-          .waitFor()
+          .getByRole('combobox', { name: 'Room member' })
+          .selectOption({ label: 'Codex 843de0c5' })
+        await page.getByText(/All 18 checks/).waitFor()
       }
       await page.mouse.move(0, 0)
       await expect(page.locator('[data-slot="tooltip-content"]')).toHaveCount(0)
@@ -1201,7 +1211,23 @@ for (const id of screens) {
       await page.getByRole('tree', { name: 'Results' }).waitFor()
     }
     if (id.startsWith('screens-workbench--engines')) {
-      await page.getByRole('button', { name: /^Local engine/ }).click()
+      const update = id.includes('engines-update')
+      await page
+        .getByRole('button', {
+          name: update
+            ? /^Build box.*Server update available/
+            : /^Local engine/,
+        })
+        .click()
+      if (update) {
+        await page
+          .getByRole('button', { name: 'Server update available', exact: true })
+          .click()
+        await page
+          .getByRole('dialog', { name: 'Server update available' })
+          .waitFor()
+        await page.mouse.move(0, 0)
+      }
       if (id.endsWith('-waiting')) {
         await page.getByText(/retrying automatically/i).waitFor()
       } else {

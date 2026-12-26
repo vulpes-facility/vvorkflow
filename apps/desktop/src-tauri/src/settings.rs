@@ -7,6 +7,16 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 use vvorkflow_protocol::{EditorWhitespace, EngineError, ErrorCode};
 
+/// How Pager groups the live agents in the side bar.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PagerAgentGrouping {
+    #[default]
+    Workspace,
+    Machine,
+    None,
+}
+
 /// The color theme of the app.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -71,6 +81,7 @@ pub struct Settings {
     /// Whether a file that a single click, a match of the search or Quick
     /// Open opens shows in the preview tab of its group.
     pub preview_tabs: bool,
+    pub pager_agent_grouping: PagerAgentGrouping,
     /// Whether the terminals keep a text for screen readers.
     pub terminal_screen_reader: bool,
     pub editor_font_family: Option<String>,
@@ -106,6 +117,7 @@ impl Default for Settings {
             color_theme: ColorTheme::default(),
             stop_engine_when_idle: false,
             preview_tabs: true,
+            pager_agent_grouping: PagerAgentGrouping::default(),
             terminal_screen_reader: false,
             editor_font_family: None,
             editor_font_size: None,
@@ -462,6 +474,7 @@ mod tests {
             color_theme: ColorTheme::Light,
             stop_engine_when_idle: true,
             preview_tabs: false,
+            pager_agent_grouping: super::PagerAgentGrouping::Machine,
             terminal_screen_reader: true,
             terminal_profile: Some("bash".to_owned()),
             external_terminal: Some("com.googlecode.iterm2".to_owned()),
@@ -491,6 +504,10 @@ mod tests {
         assert_eq!(partial.color_theme, ColorTheme::Dark);
         assert!(!partial.stop_engine_when_idle);
         assert!(partial.preview_tabs);
+        assert_eq!(
+            partial.pager_agent_grouping,
+            super::PagerAgentGrouping::Workspace
+        );
         assert!(!partial.terminal_screen_reader);
         assert_eq!(partial.terminal_profile, None);
         std::fs::write(&file, "not json").unwrap();

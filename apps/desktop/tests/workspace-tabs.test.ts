@@ -8,6 +8,7 @@ import {
 } from '../src/pages/workbench/model/workspace-tabs.ts'
 
 const welcome = { params: { kind: 'welcome' } }
+const pager = { params: { kind: 'pager', pinned: true } }
 const settings = { params: { kind: 'settings' } }
 const readme = {
   params: { kind: 'file', worktree: '/code/app', path: 'README.md' },
@@ -108,7 +109,10 @@ describe('the tabs of a workspace', () => {
       },
     }
     const groups: TabGroup[] = [
-      { panels: [welcome, settings, instruction], activePanel: instruction },
+      {
+        panels: [welcome, settings, pager, instruction],
+        activePanel: instruction,
+      },
       { panels: [readme, instruction, outside], activePanel: outside },
     ]
     expect(captureTabs(groups)).toEqual({

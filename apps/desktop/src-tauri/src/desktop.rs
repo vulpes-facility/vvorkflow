@@ -899,11 +899,13 @@ fn read_settings(settings: State<'_, SettingsFile>) -> Settings {
 #[tauri::command]
 fn write_settings(
     app: AppHandle,
+    window: Window,
     settings: State<'_, SettingsFile>,
     next: Settings,
 ) -> Result<Settings, EngineError> {
     let zoom = settings.zoom_factor();
     let kept = settings.write(next)?;
+    workbenches::settings_changed(&app, window.label());
     if kept.zoom_factor() != zoom {
         workbenches::zoom(&app, kept.zoom_factor());
     }

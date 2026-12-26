@@ -18,16 +18,11 @@ import {
   DialogTitle,
   DialogTrigger,
   IconButton,
-  Popover,
-  PopoverContent,
-  PopoverDescription,
-  PopoverHeader,
-  PopoverTitle,
-  PopoverTrigger,
 } from '@/shared/ui'
 import { counted, displayPath, errorText, plural } from '@/shared/lib'
 import {
   deliveryState,
+  nameOf,
   type DeliveryState,
   type MailHistoryTarget,
   type MailRecord,
@@ -36,9 +31,7 @@ import {
   clock,
   identity,
   launchedWith,
-  nameOf,
   partyPlace,
-  row,
   shortName,
 } from './mail-labels'
 
@@ -83,7 +76,7 @@ function Time({ ms }: { ms: number }) {
  * The records of the selected agent or room, newest first
  * (docs/conventions/design.md, "Pager").
  */
-export function MessagesSection({
+export function HistoryRecords({
   records,
   problem,
   hint,
@@ -126,7 +119,10 @@ export function MessagesSection({
           {hint ?? empty}
         </div>
       ) : records ? (
-        <ol>
+        <ol
+          aria-label="Records"
+          className="divide-y divide-hairline select-text"
+        >
           {records.map((record) =>
             record.kind === 'message' ? (
               <MessageRow key={record.id} record={record} current={current} />
@@ -165,11 +161,6 @@ function parties(record: MailRecord) {
   return { sender: label(record.from), recipient }
 }
 
-/**
- * A message: the row shows the sender, the recipient, the time, the state of
- * the delivery and a preview, and opens the full text and each delivery in a
- * modal.
- */
 function MessageRow({
   record,
   current,
@@ -181,70 +172,51 @@ function MessageRow({
   const state = states[deliveryState(record)]
   const Mark = state.icon
   return (
-    <li>
-      <Dialog>
-        <DialogTrigger
-          className={`grid w-full gap-1 px-3 py-2 text-left ${row}`}
-        >
-          <span className="flex items-start justify-between gap-2 text-xs text-muted-foreground">
-            <span className="flex flex-wrap items-center gap-x-1">
-              <span>{sender}</span>
-              <span className="flex items-center gap-1">
-                <ArrowRight aria-hidden className="size-icon-sm" />
-                <span className="sr-only">to</span>
-                {recipient}
+    <li className="grid min-w-0 gap-3 py-3 first:pt-1">
+      <h3 className="flex flex-wrap items-center gap-2 font-medium">
+        {sender}
+        <ArrowRight aria-hidden className="size-icon-sm" />
+        <span className="sr-only">to</span>
+        {recipient}
+        <span className="ml-auto flex items-center gap-1 text-xs font-normal text-muted-foreground">
+          <Mark
+            aria-hidden
+            className={`size-icon-sm ${state.className ?? ''}`}
+          />
+          <span className="sr-only">{state.label}</span>
+          <Time ms={record.timeMs} />
+        </span>
+      </h3>
+      <p className="whitespace-pre-wrap select-text">{record.body}</p>
+      <div className="@container">
+        <div className="grid items-start gap-3 @2xl:grid-cols-2">
+          <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2 text-xs text-muted-foreground select-text">
+            <dt>From</dt>
+            <dd>
+              <span className="block text-foreground">
+                {identity(record.from.agent, record.from.id)}
               </span>
-            </span>
-            <span className="flex items-center gap-1">
-              <Mark
-                aria-hidden
-                className={`size-icon-sm ${state.className ?? ''}`}
-              />
-              <span className="sr-only">{state.label}</span>
-              <Time ms={record.timeMs} />
-            </span>
-          </span>
-          <span className="line-clamp-2 wrap-anywhere">{record.body}</span>
-        </DialogTrigger>
-        <DialogContent className="sm:max-w-lg">
-          <DialogTitle className="pr-6">
-            {sender} to {recipient}
-          </DialogTitle>
-          <p className="whitespace-pre-wrap select-text">{record.body}</p>
-          <section className="grid gap-2">
-            <h3 className="text-xs font-medium text-muted-foreground">
-              Delivery details
-            </h3>
-            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2 text-xs text-muted-foreground select-text">
-              <dt>From</dt>
-              <dd>
-                <span className="block text-foreground">
-                  {identity(record.from.agent, record.from.id)}
-                </span>
-                {partyPlace(record.from, current)}
-              </dd>
-              {record.room && (
-                <>
-                  <dt>{record.broadcast ? 'Broadcast' : 'Room'}</dt>
-                  <dd>{record.room}</dd>
-                </>
-              )}
-              <dt>Sent</dt>
-              <dd>{new Date(record.timeMs).toLocaleString()}</dd>
-              <dt>Message ID</dt>
-              <dd className="font-mono">{record.id}</dd>
-              {record.replyTo && (
-                <>
-                  <dt>In reply to</dt>
-                  <dd className="font-mono">{record.replyTo}</dd>
-                </>
-              )}
-            </dl>
-          </section>
-          <section className="grid gap-2">
-            <h3 className="text-xs font-medium text-muted-foreground">
-              Recipients
-            </h3>
+              {partyPlace(record.from, current)}
+            </dd>
+            {record.room && (
+              <>
+                <dt>{record.broadcast ? 'Broadcast' : 'Room'}</dt>
+                <dd>{record.room}</dd>
+              </>
+            )}
+            <dt>Sent</dt>
+            <dd>{new Date(record.timeMs).toLocaleString()}</dd>
+            <dt>Message ID</dt>
+            <dd className="font-mono">{record.id}</dd>
+            {record.replyTo && (
+              <>
+                <dt>In reply to</dt>
+                <dd className="font-mono">{record.replyTo}</dd>
+              </>
+            )}
+          </dl>
+          <div className="grid gap-1">
+            <h4 className="text-xs font-medium">Recipients</h4>
             <ul
               aria-label="Recipients"
               className="grid gap-2 text-xs text-muted-foreground select-text"
@@ -252,7 +224,7 @@ function MessageRow({
               {record.to.map((to) => (
                 <li
                   key={to.message ?? to.party.id}
-                  className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3"
+                  className="flex flex-wrap justify-between gap-x-3"
                 >
                   <span className="min-w-0">
                     <span className="block text-foreground">
@@ -274,57 +246,39 @@ function MessageRow({
                 </li>
               ))}
             </ul>
-          </section>
-        </DialogContent>
-      </Dialog>
+          </div>
+        </div>
+      </div>
     </li>
   )
 }
 
-/**
- * A join, a leave or a new description of a room. A new description opens
- * in a popover.
- */
 function ChangeRow({ record }: { record: MailRecord }) {
   const who = shortName(record.from.agent, record.from.id)
-  const line = 'flex items-center justify-between gap-2 px-3 py-1 text-xs'
   if (record.kind === 'launch' && record.launch)
     return <LaunchRow record={record} launch={record.launch} who={who} />
-  if (record.kind !== 'describe')
-    return (
-      <li className={`${line} text-muted-foreground`}>
-        <span className="truncate">
-          {who} {record.kind === 'join' ? 'joined' : 'left'}
+  return (
+    <li className="py-2 text-muted-foreground">
+      <div className="flex flex-wrap justify-between gap-2 text-xs">
+        <span>
+          {who}{' '}
+          {record.kind === 'describe'
+            ? 'changed the description'
+            : record.kind === 'join'
+              ? 'joined'
+              : 'left'}
         </span>
         <Time ms={record.timeMs} />
-      </li>
-    )
-  return (
-    <li>
-      <Popover>
-        <PopoverTrigger
-          className={`${line} w-full text-left text-muted-foreground ${row}`}
-        >
-          <span className="truncate">{who} changed the description</span>
-          <Time ms={record.timeMs} />
-        </PopoverTrigger>
-        <PopoverContent align="start">
-          <PopoverHeader>
-            <PopoverTitle>New description</PopoverTitle>
-            <PopoverDescription className="wrap-anywhere whitespace-pre-wrap select-text">
-              {record.description || 'No description'}
-            </PopoverDescription>
-          </PopoverHeader>
-        </PopoverContent>
-      </Popover>
+      </div>
+      {record.kind === 'describe' && (
+        <p className="mt-1 whitespace-pre-wrap text-foreground">
+          {record.description || 'No description'}
+        </p>
+      )}
     </li>
   )
 }
 
-/**
- * A terminal that the agent of a ledger launched. Its folder, its terminal
- * and the agent in it open in a popover.
- */
 function LaunchRow({
   record,
   launch,
@@ -343,44 +297,35 @@ function LaunchRow({
     ['Agent', launch.child],
   ]
   return (
-    <li>
-      <Popover>
-        <PopoverTrigger
-          className={`flex w-full items-center justify-between gap-2 px-3 py-1 text-left text-xs text-muted-foreground ${row}`}
-        >
-          <span className="truncate">
-            {who} launched {launchedWith(launch)}
-          </span>
-          <Time ms={record.timeMs} />
-        </PopoverTrigger>
-        <PopoverContent align="start">
-          <PopoverHeader>
-            <PopoverTitle>Launch</PopoverTitle>
-          </PopoverHeader>
-          <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
-            {details.map(
-              ([label, value]) =>
-                value && (
-                  <div key={label} className="contents">
-                    <dt className="text-muted-foreground">{label}</dt>
-                    <dd className="wrap-anywhere select-text">{value}</dd>
-                  </div>
-                ),
-            )}
-          </dl>
-          {launch.prompt && (
-            <label className="grid min-w-0 shrink-0 gap-1 text-xs text-muted-foreground">
-              First prompt
-              <textarea
-                readOnly
-                rows={3}
-                value={launch.prompt}
-                className="field-sizing-content max-h-32 min-h-6 w-full min-w-0 resize-none overflow-y-auto rounded-sm bg-secondary px-2 py-1 wrap-anywhere whitespace-pre-wrap text-foreground outline-none select-text focus-visible:ring-2 focus-visible:ring-ring"
-              />
-            </label>
-          )}
-        </PopoverContent>
-      </Popover>
+    <li className="grid min-w-0 gap-3 py-3">
+      <h3 className="flex flex-wrap justify-between gap-2 font-medium">
+        <span>
+          {who} launched {launchedWith(launch)}
+        </span>
+        <Time ms={record.timeMs} />
+      </h3>
+      <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
+        {details.map(
+          ([label, value]) =>
+            value && (
+              <div key={label} className="contents">
+                <dt className="text-muted-foreground">{label}</dt>
+                <dd className="wrap-anywhere select-text">{value}</dd>
+              </div>
+            ),
+        )}
+      </dl>
+      {launch.prompt && (
+        <label className="grid min-w-0 shrink-0 gap-1 text-xs text-muted-foreground">
+          First prompt
+          <textarea
+            readOnly
+            rows={3}
+            value={launch.prompt}
+            className="field-sizing-content max-h-32 min-h-6 w-full min-w-0 resize-none overflow-y-auto rounded-sm bg-secondary px-2 py-1 wrap-anywhere whitespace-pre-wrap text-foreground outline-none select-text focus-visible:ring-2 focus-visible:ring-ring"
+          />
+        </label>
+      )}
     </li>
   )
 }
@@ -399,7 +344,7 @@ const sameScope = (a: ClearScope, b: ClearScope) =>
   a.target?.id === b.target?.id
 
 /**
- * "Clear history" in the header of Messages, and its confirmation. The
+ * "Clear history" in the Pager tab, and its confirmation. The
  * confirmation binds the scope that it names when it opens, clears only
  * that scope, and closes when the selection or the engine no longer has it
  * (docs/conventions/design.md, "Side bar views").

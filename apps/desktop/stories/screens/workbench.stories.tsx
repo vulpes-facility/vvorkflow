@@ -40,11 +40,12 @@ import { sampleAbout } from '../../fixtures/about'
 import { noNotices, sampleNotices } from '../../fixtures/third-party-notices'
 import { sampleMail } from '../../fixtures/mail'
 import { sampleGit } from '../../fixtures/git'
-import { sampleSettings } from '../../fixtures/settings'
+import { pagerSettings, sampleSettings } from '../../fixtures/settings'
 import { sampleBrowser } from '../../fixtures/browser'
 import { sampleUpdates } from '../../fixtures/updates'
 import {
   defaultTerminalProfile,
+  earlierTerminal,
   externalTerminals,
   findTerminal,
   linkTerminal,
@@ -347,6 +348,22 @@ export const EnginesLight: Story = {
   render: Engines.render,
   globals: { colorScheme: 'light' },
 }
+
+/** A remote engine older than this desktop. The label is display only. */
+export const EnginesUpdate: Story = {
+  ...Engines,
+  args: {
+    engines: sampleEngines({ ...sampleEngineList, current: '1' }),
+    engineRelease: '0.9.0',
+    engineVersion: '0.9.0-dev.3+abc1234',
+    about: sampleAbout,
+  },
+}
+export const EnginesUpdateLight: Story = {
+  ...EnginesUpdate,
+  globals: { colorScheme: 'light' },
+}
+export const EnginesUpdateReflow320: Story = { ...EnginesUpdate }
 
 /**
  * Engine settings with the shared workspaces of the local engine: shared,
@@ -1012,6 +1029,7 @@ export const Pager: Story = {
     ...Files.args,
     workspace: { key: '/code/vvorkflow', save: fn() },
     mail: sampleMail(),
+    settings: pagerSettings(),
   },
 }
 export const PagerLight: Story = {
@@ -1020,7 +1038,9 @@ export const PagerLight: Story = {
 }
 /** The screen test opens the details of a room. */
 export const PagerRoom: Story = { ...Pager }
-/** The screen test opens a message. */
+/** The screen test selects a room and filters its log by a member. */
+export const PagerLog: Story = { ...Pager }
+/** The screen test opens a ledger. */
 export const PagerMessage: Story = { ...PagerLight }
 /** A launch with a first prompt, which older entries do not have. */
 export const PagerLaunch: Story = {
@@ -1195,6 +1215,31 @@ export const Terminal: Story = {
       window.openedLinks = [...(window.openedLinks ?? []), url]
     },
   },
+}
+
+/**
+ * The active tab is a terminal that the engine of an earlier release still
+ * runs after an update of the app: the engine in the status bar shows the
+ * release of that engine.
+ */
+export const TerminalEarlierEngine: Story = {
+  args: {
+    repositories,
+    expandedPaths,
+    terminals: [...terminals, earlierTerminal],
+    engineVersion: '0.20.0',
+  },
+  render: function Render(args) {
+    const [engines] = useState(() => sampleEngines())
+    const [settings] = useState(() => sampleSettings())
+    return <SampleWorkbench {...args} engines={engines} settings={settings} />
+  },
+}
+
+/** The same terminal in the light theme. */
+export const TerminalEarlierEngineLight: Story = {
+  ...TerminalEarlierEngine,
+  globals: { colorScheme: 'light' },
 }
 
 /**
@@ -1504,6 +1549,7 @@ export const WorkspaceSwitchRemoteFolders: Story = {
  */
 export const Workspaces: Story = {
   args: {
+    mail: sampleMail(),
     repositories: fileRepositories,
     expandedPaths,
     recentWorkspaces,

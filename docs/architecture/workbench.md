@@ -412,14 +412,14 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
     A new tab, a moved tab and a dropped tab stay on their side of the pinned tabs, and a drop in another group keeps the pin.\
     The middle button leaves a pinned tab open, and **Close** and the close key close it.\
     The name of a pinned tab ends with `, pinned` for assistive technology, and its tooltip says **Pinned**.\
-    The state of the workspace keeps the pin of each tab, and a state of another writer gets its pinned tabs first; the Welcome tab and the Settings tab keep their pin only while the window shows them.
+    The state of the workspace keeps the pin of each tab, and a state of another writer gets its pinned tabs first; Welcome, Settings and Pager keep their pins only while the window shows them.
 14. **Close others**, **Close to the right**, **Close saved** and **Close all** in the menu of a tab, and **Close other tabs**, **Close tabs to the right**, **Close saved tabs** and **Close all tabs** in the command palette, close tabs of the group of the tab, with one question for their edits and terminals.\
     None of them closes a pinned tab.\
     **Close saved** closes only the tabs with no unsaved edits, and no terminal tab.\
     The menu shows a batch close only when it closes another tab than the tab of the menu.\
     **Close all tabs** has the chord of VS Code, `mod+K mod+W`; the other commands have no default key, because Ctrl+Shift+K and Command+Shift+K delete a line in the editor, and the user can give them keys in Hotkeys.
 15. **Reopen closed tab** (`mod+Shift+T`, in the File menu) opens again the last tab that the user closed in the workspace of the window, in its group and at its place on its side of the pinned tabs, or in the active group when its group is gone.\
-    The window keeps the last 20 closed tabs of a file, a diff, a preview, a review and a browser page; a terminal tab, an [untitled tab](#untitled-files), Welcome and Settings do not come back.\
+    The window keeps the last 20 closed tabs of a file, a diff, a preview, a review and a browser page; a terminal tab, an [untitled tab](#untitled-files), Welcome, Settings and Pager do not come back.\
     A closed tab keeps its place in the file, its scroll, its language, its viewer and its pin; it does not keep unsaved text, which the user saved or dropped at the close, and a preview tab comes back as a normal tab.\
     A browser tab comes back with its address in a new page.\
     A tab of a worktree that the window no longer shows does not come back, and a tab that is open shows.\
@@ -434,7 +434,7 @@ A terminal keeps each key that `terminalKeyTarget` does not give to the workbenc
     A copy that the clipboard refuses shows its error in the status bar.
 17. **Split editor right** (`mod+\`), **Split editor down**, **Split editor left** and **Split editor up**, in the View menu, the command palette and Hotkeys, and **Split right** in the menu of a tab, open the file, the diff, the preview or the review of the tab in a new pane, in a new group on that side of its group, also for the only tab of a group.\
     The new pane starts at the cursor, the scroll and the word wrap of the tab, is not pinned and no preview tab, and gets the keyboard focus.\
-    A terminal, a browser page, Welcome and Settings have one tab each: Split moves the tab to the new group when its group has other tabs, and does nothing for the only tab of a group.\
+    A terminal, a browser page, Welcome, Settings and Pager have one tab each: Split moves the tab to the new group when its group has other tabs, and does nothing for the only tab of a group.\
     A terminal on Windows and Linux gives `Ctrl+\` to its program, which reads it as SIGQUIT.
 18. The panes of a file and its diff show one text: each edit of a pane and **Use disk version** go to the other panes.\
     The panes share one undo history, as in VS Code: an undo or a redo in a pane undoes or redoes the last edit of the file, whichever pane made it, and the cursor of the pane goes to that edit.\
@@ -898,16 +898,28 @@ A peer engine and a remote client never reach them.
    Thus the owner can read the history of an agent or a room after it ends.\
    The **Rooms** section stays visible when there are no rooms.\
    The details button of a room row opens its full description and its members in a popover.\
-   Selecting a room shows its room log in **Messages** and filters the agents by its members, without changing membership.\
-   Selecting an agent shows its ledger. With a selected room, the view filters the room log by the agent.\
-   When the selected ledger or room log has changes that the engine could not save, **Messages** starts with their count, such as "2 records were not saved".\
-   Selecting a room or an agent again clears the selection. Without a selection, **Messages** shows a hint.\
-   The row of an agent in a terminal that an agent launched names that agent, and the profile, the model and the effort of the launch (`MailRun.launch`).\
-   In the ledger of the agent that launched it, the `launch` record opens the profile, the model, the effort, the folder, the terminal and the new agent in a popover.\
-   If the record has a first prompt, **First prompt** shows it as selectable, read-only text with line breaks, wrapping and vertical scrolling.\
-   **Show older** reads the next page, only on an action of the user.\
-   A message opens a modal dialog with its full body and the delivery and the acknowledgment of each recipient.\
+   **Group agents by** sets the app setting `pagerAgentGrouping` to `workspace`, `machine` or `none`.\
+   After a save, the app core sends `settings-changed` to each other workbench window so that it reads the saved settings again.\
+   Workspace groups use the engine and the workspace label of the run.\
+   The label is the last part of the workspace key, up to 128 characters, so workspaces with the same label on one engine share a group.\
+   The group of the current workspace comes first.\
+   Machine groups use the engine ID even when two machines have the same name.\
+   The name filter applies to live and ended agents.\
+   The last group, **Ended**, keeps agents that have only a ledger, also with **No groups**.\
+   Selecting a room or an agent opens its log or ledger in the **Pager** tab of the editor area.\
+   Each window has at most one such tab and keeps its own selection for the side bar and the tab.\
+   Selecting another row reuses the tab in its group.\
+   **Room member** filters the log by sender or recipient without changing the list of agents or the room membership.\
+   **Clear selection**, the loss of the selected item, a change of engine or workspace and closing the tab clear the selection.\
+   Without a selection, the tab shows a hint.\
+   When the engine could not save changes of the selected ledger or log, the tab shows their count above the records.\
+   The row of an agent in a terminal that an agent launched names that agent, the profile, the model and the effort of the launch (`MailRun.launch`).\
+   The launch record in the ledger of the agent that launched it shows these details, the folder, the terminal and the new agent.\
+   **First prompt** shows the prompt, when present, as selectable, read-only text with line breaks, wrapping and vertical scrolling.\
+   Each message shows its full body, the delivery and the acknowledgment of each recipient.\
+   **Show older** reads the next page only on an action of the user.\
    **Clear history** asks for a confirmation in a modal dialog, which names the scope and the engine, and then calls `mail.clear` for the room, the agent or the whole history that it named.\
+   A member filter does not limit a clear of a room log.\
    When the selection or the engine changes, the dialog closes and clears nothing.\
    The view MUST show message bodies as plain text and MUST NOT acknowledge messages.
 2. The workbench reads the live state with `mail.read` on the app connection, and the messages with `mail.history`.\
@@ -917,7 +929,7 @@ A peer engine and a remote client never reach them.
    A registration, membership, description or peer roster change invalidates the snapshot, and so does each change of a history shard: a delivery, a failed delivery, an acknowledgment, a room record, a clear or an expiry.\
    A read that changes no shard sends no event, so a read after the event does not start a loop.\
    The event contains no mail data.\
-   The open view reads the next snapshot after a change or reconnection without polling.
+   When the Pager side bar or the Pager tab is visible, the window reads the next snapshot after a change or reconnection without polling.
 4. `mail.history` reads the [mail history](mail.md#history) of the engine for its owner.\
    Without a target, it answers the index: each agent ledger and each room log, with no message body, and the count of its changes that the engine could not save in the last day ([History](mail.md#history), rule 5).\
    With a target, an agent or a room, it answers one page of records, newest first, and the `nextCursor` of the next page.\
@@ -947,6 +959,12 @@ A peer engine and a remote client never reach them.
    The engine button in the status bar and **Engine settings** open the same tab at [Engine](peers.md#connection-manager).\
    The tab clears the search and reveals the connection controls.\
    Leaving the connection controls cancels a pending pairing and discards temporary credentials.\
+   The engine button shows the name of the engine of the window, and its tooltip and accessible name give the release of that engine, such as `Engine v0.20.0`.\
+   While the active tab is a terminal of an earlier engine ([Engine versions](engine.md#engine-versions), rule 7), the button also shows the release of that earlier engine, such as `Local engine · v0.19.0`, and its tooltip gives that release, such as `Engine v0.19.0`.\
+   Then the button changes its width, as the language item does when the active tab changes; this is not a notice.\
+   When the remote engine of the window is older than the app, an up arrow replaces the engine icon without moving the label.\
+   The tooltip and accessible name give the engine release first, then **Server update available** and the Linux user service commands.\
+   The [connection manager](peers.md#connection-manager) lets the user copy each command.\
    Each setting has a name, a description, and controls for the layers that it supports.
 6. Each setting allows these layers, and has this default:
 
@@ -954,6 +972,7 @@ A peer engine and a remote client never reach them.
    | ----------------------------------- | ----------------------- | --------------------------------------------------------------------------------- |
    | Color theme: System, Light, or Dark | App                     | System                                                                            |
    | Preview tabs ([Tabs](#tabs))        | App                     | On                                                                                |
+   | [Pager](#pager-view) agent groups   | App                     | Workspace, set in the **Agents** header of Pager                                  |
    | Editor and terminal font families   | App                     | The monospace font of the app                                                     |
    | Editor and terminal font sizes      | App                     | 13 pixels each                                                                    |
    | Editor and terminal line heights    | App                     | 1.5385 and 1.2 times the font size, respectively                                  |

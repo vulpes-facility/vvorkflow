@@ -39,7 +39,14 @@ async function requested(page: Page, action: () => Promise<void>) {
 }
 
 async function answer(page: Page) {
-  await page.evaluate(() => window.releaseBlame?.())
+  // A cursor move can send its request between the count in requested()
+  // and the edit. The edit invalidates that reply and queues another one.
+  await expect
+    .poll(async () => {
+      await page.evaluate(() => window.releaseBlame?.())
+      return page.locator('.cm-line-blame').count()
+    })
+    .toBe(1)
   await expect(page.locator('.cm-line-blame')).toBeVisible()
 }
 
@@ -75,12 +82,7 @@ const lineText = (page: Page, index: number) =>
  * of the main cursor, of the note, and of the active line number.
  */
 async function noteLine(page: Page) {
-  await expect
-    .poll(async () => {
-      await page.evaluate(() => window.releaseBlame?.())
-      return page.locator('.cm-line-blame').count()
-    })
-    .toBe(1)
+  await answer(page)
   return page.evaluate(() => {
     const editor = document.activeElement!.closest('.cm-editor')!
     const lines = [...editor.querySelectorAll('.cm-content > .cm-line')]

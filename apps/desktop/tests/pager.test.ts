@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   deliveryState,
+  agentGroups,
   pagerAgents,
   pagerRooms,
   type MailHistory,
@@ -107,5 +108,61 @@ describe('the state of the deliveries of a message is the worst one', () => {
     )
     for (const delivery of ['full', 'absent', 'failed'] as const)
       expect(deliveryState(record(to(delivery)))).toBe('failed')
+  })
+})
+
+describe('Pager navigation', () => {
+  const agents = pagerAgents(
+    {
+      runs: [
+        { id: 'other', agent: 'codex', workspace: 'alpha' },
+        { id: live, agent: 'claude', workspace: 'design.vvorkflow-workspace' },
+        ...['abcd-a', 'bcde-b'].map((engine) => ({
+          id: engine,
+          agent: 'agy' as const,
+          remote: {
+            engine,
+            platform: 'windows',
+            machine: 'PC',
+            workspace: 'design.vvorkflow-workspace',
+          },
+        })),
+      ],
+      machine: 'Mac',
+    },
+    index,
+  )
+  const groups = (by: 'workspace' | 'machine' | 'none', filter = '') =>
+    agentGroups(agents, by, filter, '/dev/design.vvorkflow-workspace', 'Mac')
+
+  it('puts the current workspace first and distinguishes peers with the same labels', () => {
+    expect(groups('workspace').map(({ title }) => title)).toEqual([
+      'design · Mac',
+      'alpha',
+      'design · PC · abcd',
+      'design · PC · bcde',
+      'Ended',
+    ])
+    expect(
+      groups('machine').map(({ title, agents }) => [title, agents.length]),
+    ).toEqual([
+      ['Mac', 2],
+      ['PC · abcd', 1],
+      ['PC · bcde', 1],
+      ['Ended', 1],
+    ])
+  })
+  it('keeps ended agents last with no live groups and filters by display name', () => {
+    expect(
+      groups('none').map(({ title, agents }) => [title, agents.length]),
+    ).toEqual([
+      ['', 4],
+      ['Ended', 1],
+    ])
+    expect(
+      groups('workspace', '  AnTiGrAvItY ').map(({ agents }) => agents[0].id),
+    ).toEqual(['abcd-a', 'bcde-b'])
+    expect(groups('none', 'agent').map(({ title }) => title)).toEqual(['Ended'])
+    expect(groups('machine', 'nothing')).toEqual([])
   })
 })

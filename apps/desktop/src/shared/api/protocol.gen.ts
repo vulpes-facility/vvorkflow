@@ -634,6 +634,23 @@ export const protocol = z.object({
             params: z
               .object({
                 columns: z.number().int().gte(0).lte(65535),
+                engineVersion: z
+                  .union([
+                    z
+                      .string()
+                      .describe(
+                        'The release of the earlier engine on the same computer that runs the\nsession, from the names of its files, which only the primary engine\nsets in `session.list`. None for a session of the engine of the\nconnection (`docs/architecture/engine.md`, "Engine versions").',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'The release of the earlier engine on the same computer that runs the\nsession, from the names of its files, which only the primary engine\nsets in `session.list`. None for a session of the engine of the\nconnection (`docs/architecture/engine.md`, "Engine versions").',
+                      ),
+                  ])
+                  .describe(
+                    'The release of the earlier engine on the same computer that runs the\nsession, from the names of its files, which only the primary engine\nsets in `session.list`. None for a session of the engine of the\nconnection (`docs/architecture/engine.md`, "Engine versions").',
+                  )
+                  .optional(),
                 folder: z
                   .string()
                   .describe(
@@ -3831,6 +3848,23 @@ export const protocol = z.object({
   session_info: z
     .object({
       columns: z.number().int().gte(0).lte(65535),
+      engineVersion: z
+        .union([
+          z
+            .string()
+            .describe(
+              'The release of the earlier engine on the same computer that runs the\nsession, from the names of its files, which only the primary engine\nsets in `session.list`. None for a session of the engine of the\nconnection (`docs/architecture/engine.md`, "Engine versions").',
+            ),
+          z
+            .null()
+            .describe(
+              'The release of the earlier engine on the same computer that runs the\nsession, from the names of its files, which only the primary engine\nsets in `session.list`. None for a session of the engine of the\nconnection (`docs/architecture/engine.md`, "Engine versions").',
+            ),
+        ])
+        .describe(
+          'The release of the earlier engine on the same computer that runs the\nsession, from the names of its files, which only the primary engine\nsets in `session.list`. None for a session of the engine of the\nconnection (`docs/architecture/engine.md`, "Engine versions").',
+        )
+        .optional(),
       folder: z
         .string()
         .describe('The absolute path of the folder where the shell started.'),

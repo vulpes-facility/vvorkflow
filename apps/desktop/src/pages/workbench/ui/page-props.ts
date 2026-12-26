@@ -69,6 +69,8 @@ export interface WorkbenchPageProps {
   engineError?: string
   /** The release reported by the active engine during hello. */
   engineVersion?: string
+  /** The numeric release from hello, without the display label. */
+  engineRelease?: string
   /** The protocol of the active engine, once it answered hello. */
   engineProtocol?: number
   /**
@@ -297,6 +299,7 @@ type PanelProps = Pick<
  */
 export const PageProps = createContext<
   | (PanelProps & {
+      serverUpdate: boolean
       appearance?: Settings
       terminalScreenReader: boolean
       /** What the file links of the terminals do in the workspace. */
