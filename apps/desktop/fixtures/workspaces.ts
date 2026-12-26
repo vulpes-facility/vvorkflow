@@ -1,10 +1,11 @@
 // Sample workspaces for the stories and the screen capture. It never goes into `src/`.
-import type {
-  SettingsLayer,
-  WelcomeWorkspace,
-  WorkspaceGroup,
-  WorkspaceList,
-  WorkspaceTabs,
+import {
+  switchToRow,
+  type SettingsLayer,
+  type WelcomeWorkspace,
+  type WorkspaceGroup,
+  type WorkspaceList,
+  type WorkspaceTabs,
 } from '../src/pages/workbench'
 import type { EngineList } from '../src/shared/api'
 import type { TerminalSession } from '../src/shared/api'
@@ -238,7 +239,16 @@ export function sampleWorkspaceList(remote = false): WorkspaceList {
     refresh: () => {
       window.workspaceRefreshes = (window.workspaceRefreshes ?? 0) + 1
     },
-    switchTo: record('switch'),
+    // The steps of the app, with the sample groups as the fresh answers.
+    switchTo: (group, entry, ready = () => Promise.resolve(true)) =>
+      switchToRow(group, entry, {
+        answer: (engine) =>
+          Promise.resolve(groups.find((item) => item.engine === engine)),
+        runSwitch: (_name, run) => run(() => true),
+        ready,
+        focus: record('switch'),
+        open: (group, entry) => record('switch')(group, entry),
+      }),
     openInWindow: record('window'),
     forget: record('forget'),
     hide: record('hide'),

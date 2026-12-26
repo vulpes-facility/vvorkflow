@@ -477,6 +477,38 @@ test('a new order of the Workspaces view keeps the focused workspace active', as
   await expect(rows.first()).toBeFocused()
 })
 
+// A row menu that stays open while a new answer comes acts on the row of
+// now, and refuses a workspace that left the list
+// (docs/architecture/workbench.md, "Workspaces view", rule 4).
+test('a row menu that stays open across a new answer refuses a workspace that left the list', async ({
+  page,
+}) => {
+  await page.goto(
+    '/iframe.html?id=screens-workbench--workspace-switch&viewMode=story&globals=a11y.manual:!true',
+  )
+  await page.getByRole('tab', { name: 'Workspaces' }).click()
+  const local = page.getByRole('listbox', { name: 'Local engine' })
+  const row = (name: string) =>
+    local.getByRole('option', { name: new RegExp(`^${name}`) })
+  await row('notes').click({ button: 'right' })
+  const switchTo = page.getByRole('menuitem', { name: 'Switch to workspace' })
+  await expect(switchTo).toBeVisible()
+  await page.evaluate(
+    (keys) => window.reorderWorkspaces!(keys),
+    [
+      '~/code/vvorkflow.vvorkflow-workspace',
+      '~/code/atlas-api',
+      '~/code/atlas-web',
+    ],
+  )
+  await expect(row('notes')).toHaveCount(0)
+  await switchTo.click()
+  await expect(page.locator('footer[aria-label="Status"]')).toContainText(
+    'notes is no longer a recent workspace.',
+  )
+  expect(await page.evaluate(() => window.workspaceActions ?? [])).toEqual([])
+})
+
 // The view that opens again shows the last answer of each engine at once,
 // with a spinner in the place of the count, until the new answer; nothing
 // moves (docs/architecture/workbench.md, "Workspaces view", rule 1).

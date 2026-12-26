@@ -308,7 +308,17 @@ function WorkspaceRows({
     }
     event.preventDefault()
   }
-  const blocked = menu && forgetBlocked(menu)
+  // A menu that stays open while a new answer comes acts on the row of the
+  // same workspace now, with its window and its facts, or refuses one that
+  // left the list.
+  const latest = menu && entries.find((entry) => entry.key === menu.key)
+  const target = latest ?? menu
+  function act(action: WorkspaceAction) {
+    if (!menu) return
+    if (!latest) onError(`${menu.name} is no longer a recent workspace.`)
+    else run(action, latest)
+  }
+  const blocked = target && forgetBlocked(target)
   return (
     <ContextMenu>
       <ContextMenuTrigger
@@ -408,38 +418,38 @@ function WorkspaceRows({
           null
         }
       >
-        {menu && (
+        {target && (
           <>
             <ContextMenuItem
-              disabled={menu.window === 'this'}
-              onClick={() => run(list.switchTo, menu)}
+              disabled={target.window === 'this'}
+              onClick={() => act(list.switchTo)}
             >
               Switch to workspace
             </ContextMenuItem>
             <ContextMenuItem
-              disabled={menu.window === 'this'}
-              onClick={() => run(list.openInWindow, menu)}
+              disabled={target.window === 'this'}
+              onClick={() => act(list.openInWindow)}
             >
               Open in new window
             </ContextMenuItem>
-            {menu.sharing === 'shared' && list.hide && (
-              <ContextMenuItem onClick={() => run(list.hide!, menu)}>
+            {target.sharing === 'shared' && list.hide && (
+              <ContextMenuItem onClick={() => act(list.hide!)}>
                 Hide from other devices
               </ContextMenuItem>
             )}
-            {menu.sharing === 'hidden' && list.show && (
-              <ContextMenuItem onClick={() => run(list.show!, menu)}>
+            {target.sharing === 'hidden' && list.show && (
+              <ContextMenuItem onClick={() => act(list.show!)}>
                 Show to other devices
               </ContextMenuItem>
             )}
-            {menu.sharing === 'notShared' && list.share && (
-              <ContextMenuItem onClick={() => run(list.share!, menu)}>
+            {target.sharing === 'notShared' && list.share && (
+              <ContextMenuItem onClick={() => act(list.share!)}>
                 Share with other devices
               </ContextMenuItem>
             )}
             <ContextMenuItem
               disabled={blocked !== undefined}
-              onClick={() => run(list.forget, menu)}
+              onClick={() => act(list.forget)}
               className={cn(blocked && 'h-auto flex-col items-start py-1')}
             >
               Remove from recent

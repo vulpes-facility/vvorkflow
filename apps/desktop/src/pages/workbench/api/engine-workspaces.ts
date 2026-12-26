@@ -33,7 +33,9 @@ import {
   forgetBlocked,
   freshEntry,
   readsSharing,
+  switchToRow,
   withLocal,
+  type RunSwitch,
   type WorkspaceAction,
   type WorkspaceGroup,
   type WorkspaceList,
@@ -47,18 +49,18 @@ const sharingKey = ['local-sharing'] as const
 /** The last answers that the app core keeps, which the view shows at once. */
 const lastKey = ['engine', 'workspaces', 'last'] as const
 
-/** The read of the list of the shown view, which each opening starts. */
-const shownList = {
-  queryKey: [...sectionsKey, true],
-  queryFn: () => listWorkspaces(true),
-  gcTime: 0,
-}
-/** The probe of the local engine of the shown view. */
-const shownProbe = {
-  queryKey: [...localKey, true],
-  queryFn: probeLocalWorkspaces,
-  staleTime: Infinity,
-  gcTime: 0,
+/**
+ * The answer of a read of the shown view, the one that ended or the one that
+ * runs, with no new request; none when the view has no such read, as after
+ * it closed.
+ */
+function shownRead<T>(
+  queryClient: QueryClient,
+  queryKey: readonly unknown[],
+): Promise<T> | undefined {
+  const query = queryClient.getQueryCache().find<T>({ queryKey })
+  if (query?.state.data !== undefined) return Promise.resolve(query.state.data)
+  return query?.state.fetchStatus === 'fetching' ? query.promise : undefined
 }
 
 /**
@@ -66,20 +68,29 @@ const shownProbe = {
  * shown view that shows its last answer: the reads that the opening of the
  * view started, which the action waits for, with no new request
  * (`docs/architecture/workbench.md`, "Workspaces view", rule 4). The app
- * core gives up on each engine after 3 seconds. Without such a read, as
- * after the view closed, the action keeps `shown`.
+ * core gives up on each engine after 3 seconds. It takes both reads before
+ * it waits, so that a view that closes meanwhile starts nothing; without
+ * them it rejects, and the action does nothing.
  */
 export async function freshAnswer(
   queryClient: QueryClient,
   engine: string | null,
-  shown: WorkspaceGroup,
 ): Promise<WorkspaceGroup | undefined> {
-  if (!queryClient.getQueryCache().find({ queryKey: shownList.queryKey }))
-    return { ...shown, refreshing: false }
-  const listed = await queryClient.ensureQueryData(shownList)
-  const section = listed.find((item) => item.engine === engine)
+  const list = shownRead<WorkspaceSection[]>(queryClient, [
+    ...sectionsKey,
+    true,
+  ])
+  const probe = shownRead<WorkspaceSection | null>(queryClient, [
+    ...localKey,
+    true,
+  ])
+  const closed = () =>
+    new Error('The Workspaces view closed before the new list came.')
+  if (!list) throw closed()
+  const section = (await list).find((item) => item.engine === engine)
   if (section || engine !== null) return section && group(section)
-  const local = await queryClient.ensureQueryData(shownProbe)
+  if (!probe) throw closed()
+  const local = await probe
   return local ? group(local) : undefined
 }
 
@@ -137,6 +148,33 @@ function refreshing(last: WorkspaceGroup): WorkspaceGroup {
 }
 
 /**
+ * Whether the shown view waits for the first answer after it opens: its
+ * read shows the list of the windows in its place, or has nothing yet, as in
+ * a window that opens with the view shown.
+ */
+export function opening(
+  shown: boolean,
+  read: { isPlaceholderData: boolean; isPending: boolean },
+) {
+  return shown && (read.isPlaceholderData || read.isPending)
+}
+
+/**
+ * The sections of the list: the answer, or, while the view waits for the
+ * first answer after it opens, the last answers, or the list of the windows
+ * before they come, each as refreshing, so that an action on one of their
+ * rows waits for the answer.
+ */
+export function shownGroups(
+  waiting: boolean,
+  last: readonly WorkspaceSection[] | undefined,
+  listed: readonly WorkspaceSection[] | undefined,
+): WorkspaceGroup[] {
+  if (!waiting) return listed?.map(group) ?? []
+  return (last ?? listed)?.map((section) => refreshing(group(section))) ?? []
+}
+
+/**
  * The group of the local engine with what the other devices see of each of
  * its workspaces; only the workspaces of the local engine have a status.
  */
@@ -170,7 +208,7 @@ function withSharing(local: WorkspaceGroup, sharing: SharingState) {
 export function useEngineWorkspaces(
   openPath: (path: string) => void,
   sessions: unknown,
-  runSwitch: (name: string, run: () => Promise<void>) => Promise<void>,
+  runSwitch: RunSwitch,
 ): WorkspaceList | undefined {
   const tauri = isTauri()
   const queryClient = useQueryClient()
@@ -194,9 +232,11 @@ export function useEngineWorkspaces(
   // The probe of the shown view. Its key holds `includeSaved`, and the view
   // that closes drops its answer, so that each opening asks again.
   const probe = useQuery({
-    ...shownProbe,
     queryKey: [...localKey, includeSaved],
+    queryFn: probeLocalWorkspaces,
     enabled: tauri && includeSaved,
+    staleTime: Infinity,
+    gcTime: 0,
     refetchOnWindowFocus: false,
   })
   // The last answers of the shown view, which ask no engine: each opening
@@ -228,8 +268,7 @@ export function useEngineWorkspaces(
     void queryClient.invalidateQueries({ queryKey: localKey })
     void queryClient.invalidateQueries({ queryKey: sharingKey })
   }, [queryClient, refresh])
-  // Until the first answer of the opening, the view shows the last answers.
-  const waiting = includeSaved && sections.isPlaceholderData
+  const waiting = opening(includeSaved, sections)
   const data = sections.data
   const before = last.data
   const local = useMemo((): WorkspaceGroup | 'checking' | undefined => {
@@ -246,13 +285,7 @@ export function useEngineWorkspaces(
     return probe.data ? group(probe.data) : undefined
   }, [includeSaved, probe.isError, probe.error, probe.data, before])
   const groups = useMemo(
-    () =>
-      withLocal(
-        waiting && before
-          ? before.sections.map((section) => refreshing(group(section)))
-          : (data?.map(group) ?? []),
-        local,
-      ),
+    () => withLocal(shownGroups(waiting, before?.sections, data), local),
     [waiting, before, data, local],
   )
   const sharing = useQuery({
@@ -274,15 +307,17 @@ export function useEngineWorkspaces(
   const shared = sharing.data
   // An action on a row that shows the last answer acts on the row of the
   // fresh answer, or refuses when the workspace left the list.
+  const answer = useCallback(
+    (engine: string | null) => freshAnswer(queryClient, engine),
+    [queryClient],
+  )
   const fresh = useCallback(
     (action: WorkspaceAction): WorkspaceAction =>
       async (shown, row) => {
-        const latest = await freshEntry(shown, row, (engine) =>
-          freshAnswer(queryClient, engine, shown),
-        )
+        const latest = await freshEntry(shown, row, answer)
         await action(latest.group, latest.entry)
       },
-    [queryClient],
+    [answer],
   )
   const change = useCallback(
     (action: SharingAction['action']) =>
@@ -308,24 +343,23 @@ export function useEngineWorkspaces(
             hide: change('hideWorkspace'),
             show: change('showWorkspace'),
             share: change('shareWorkspace'),
-            switchTo: async (shown, row) => {
-              const show: WorkspaceAction = async (group, entry) => {
-                if (entry.window === 'this') return
-                // The list is late when that window closed since.
-                if (entry.window === 'other') {
+            switchTo: (shown, row, ready = () => Promise.resolve(true)) =>
+              switchToRow(shown, row, {
+                answer,
+                runSwitch,
+                ready,
+                focus: async (group, entry) => {
+                  // The list is late when that window closed since.
                   if (!(await focusWorkspace(group.engine, entry.key)))
                     refresh()
-                  return
-                }
-                if (group.current) return openPath(entry.path)
-                await runSwitch(entry.name, () =>
-                  switchWorkspace(group.engine, entry.key, entry.path),
-                )
-              }
-              // The wait for the fresh answer is a part of the switch.
-              if (!shown.refreshing) return show(shown, row)
-              await runSwitch(row.name, () => fresh(show)(shown, row))
-            },
+                },
+                open: async (group, entry, run) => {
+                  if (group.current) return openPath(entry.path)
+                  await run(entry.name, () =>
+                    switchWorkspace(group.engine, entry.key, entry.path),
+                  )
+                },
+              }),
             openInWindow: fresh(async (group, entry) => {
               await openWorkspaceWindow(group.engine, entry.key, entry.path)
             }),
@@ -367,6 +401,7 @@ export function useEngineWorkspaces(
       runSwitch,
       change,
       fresh,
+      answer,
       queryClient,
     ],
   )
