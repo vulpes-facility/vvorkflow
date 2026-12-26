@@ -246,6 +246,7 @@ function rows(page: Page) {
           (tab) => tab.left < box.left || tab.right > box.right,
         ).length,
         group: group.getBoundingClientRect().width,
+        header: header.width,
         // A tab out of view still has its width.
         widest: Math.max(...tabs.map((tab) => tab.width)),
       }
@@ -286,6 +287,27 @@ test('the row of the tabs is as wide as its tabs, with long titles, many tabs an
   await openLongTabs(page)
   for (const row of await rows(page)) {
     expect(row.widest).toBeLessThanOrEqual(row.group + 0.5)
+    expect(Math.abs(row.scroll - row.tabs)).toBeLessThanOrEqual(1)
+  }
+
+  // Two groups side by side in a narrow window: each header is narrower than
+  // the token, so the limit of the header cuts each tab.
+  await page.setViewportSize({ width: 400, height: 640 })
+  await openLongTabs(page)
+  await page.getByRole('tab', { name: diffTitle }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Split right' }).click()
+  await expect(page.locator('.dv-groupview')).toHaveCount(2)
+  const widest = await page.evaluate(() =>
+    parseFloat(
+      getComputedStyle(document.documentElement).getPropertyValue(
+        '--vv-tab-max-w',
+      ),
+    ),
+  )
+  const narrow = await rows(page)
+  expect(narrow.some((row) => row.header < widest)).toBe(true)
+  for (const row of narrow) {
+    expect(row.widest).toBeLessThanOrEqual(row.header + 0.5)
     expect(Math.abs(row.scroll - row.tabs)).toBeLessThanOrEqual(1)
   }
 })
