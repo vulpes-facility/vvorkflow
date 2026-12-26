@@ -302,6 +302,8 @@ The app has no image viewer: a copy of an image opens in another app, which zoom
   `MainActivity` MUST tell the page only when the IME closes.\
   The focused terminal then sets `inputmode="none"` so the WebView cannot reopen the keyboard at the end of a scroll.\
   `MainActivity` MUST ignore a temporary loss of the IME inset, for example while the IME opens or until the next layout after a rotation or a change in window size.\
+  When the user switches inputs, the last frame of the opening animation can show the IME while the layout still reports it as hidden.\
+  For an animation that starts with the IME hidden, `MainActivity` MUST confirm a dismissal in both the layout and the last frame.\
   Back can cancel a request to open the IME before Android reports an inset or starts an animation.\
   In that case the activity receives no dismissal to report and a scroll can open the keyboard again.\
   A tap for typing or **Resume input** restores the normal input mode before it focuses the terminal.\

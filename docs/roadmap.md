@@ -6,6 +6,7 @@ A feature stays in testing until the checks for its target platforms finish.
 ## Version 0.20
 
 - [Android Settings](architecture/android.md#settings) keeps the theme, text sizes, editor word wrap and update checks on the phone.
+- On Android, switching from an editor to a [terminal](architecture/android.md#terminals-and-recovery) no longer makes the soft keyboard disappear just after it opens.
 - In the [Explorer](conventions/design.md#explorer), you can select several files and folders to open files, copy paths, copy or move entries, or move them to the trash.
 
 ## Version 0.19
