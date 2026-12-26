@@ -19,6 +19,22 @@ export const pointerGestures = {
     name: 'Open a new text file in a group',
     shortcut: 'Double-click the empty tab strip',
   },
+  explorerToggle: {
+    name: 'Toggle an item in the Explorer selection',
+    shortcut: 'mod+Click',
+  },
+  explorerRange: {
+    name: 'Select a range in Explorer',
+    shortcut: 'Shift+Click',
+  },
+  explorerAddRange: {
+    name: 'Add a range to the Explorer selection',
+    shortcut: 'mod+Shift+Click',
+  },
+  explorerMenu: {
+    name: 'Open the menu for the Explorer selection',
+    shortcut: 'Right-click',
+  },
   openToSide: {
     name: 'Open a file to the side from a side bar view',
     shortcut: 'alt+Click',

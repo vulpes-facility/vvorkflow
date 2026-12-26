@@ -11,6 +11,7 @@ Version 0.20 adds these changes to [version 0.19](https://github.com/vulpes-faci
 - On Android, switching from an editor to a [terminal](architecture/android.md#terminals-and-recovery) no longer makes the soft keyboard disappear just after it opens.
 - While a switch of the workspace runs for more than 300 ms, the status bar shows "Opening" and the name of the workspace with a progress mark ([Workspace switches](architecture/workspaces.md#workspace-switches)).\
   Each switch marks the time of each of its phases for the performance tools of the page.
+- In the [Explorer](conventions/design.md#explorer), you can select several files and folders to open files, copy paths, copy or move entries, or move them to the trash.
 - In [Search](architecture/tools.md#search) and [Source Control](architecture/tools.md#source-control), Alt+click opens a file to the side, a changed path opens in a [preview tab](architecture/workbench.md#tabs), and each row has a menu; in the editor, Alt+click adds a cursor, as in VS Code.
 
 ## Version 0.19

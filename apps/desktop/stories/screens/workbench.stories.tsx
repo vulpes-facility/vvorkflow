@@ -460,6 +460,8 @@ export const Explorer: Story = { args: { repositories, expandedPaths } }
 
 /** A file ready to move. The screen check cuts it in the tree. */
 export const ExplorerCut: Story = { ...Explorer }
+/** The screen test selects a range of files without opening a preview. */
+export const ExplorerSelection: Story = { ...Explorer }
 
 export const OpenWithApps: Story = { ...Explorer }
 export const OpenWithWindows: Story = {
