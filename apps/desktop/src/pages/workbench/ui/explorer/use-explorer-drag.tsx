@@ -149,7 +149,13 @@ export function useExplorerDrag(host: ExplorerDragHost) {
   function stop() {
     const drag = pending.current
     if (drag?.timer) window.clearTimeout(drag.timer)
-    if (drag?.items) ended.current = true
+    if (drag?.items) {
+      // The click of the release comes in the same task, wherever it goes.
+      ended.current = true
+      window.setTimeout(() => {
+        ended.current = false
+      })
+    }
     pending.current = undefined
     listeners.current?.abort()
     listeners.current = undefined
