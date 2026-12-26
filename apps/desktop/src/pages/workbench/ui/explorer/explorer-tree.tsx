@@ -305,6 +305,10 @@ export function ExplorerTree({
       ['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)
     if (!localKey(event.nativeEvent, extend || event.key === 'F10')) return
     if (event.key === 'Escape') {
+      // The menu owns Escape from the moment it opens, even before
+      // the next frame moves the focus from the row to the menu.
+      if (item.closest('[data-slot="context-menu-trigger"][data-popup-open]'))
+        return
       if (drag.current) {
         const { id } = drag.current
         drag.current = undefined
