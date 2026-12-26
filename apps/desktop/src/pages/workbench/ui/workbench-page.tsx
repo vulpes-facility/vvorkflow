@@ -14,6 +14,7 @@ import type {
 } from 'dockview-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  CircleArrowUp,
   Download,
   FolderOpen,
   GitBranch,
@@ -118,6 +119,7 @@ import { SideBar } from './side-bar/side-bar'
 import { NameDialog } from './name-dialog/name-dialog'
 import { AboutDialog } from './about/about-dialog'
 import { KeyboardShortcuts } from './keyboard-shortcuts/keyboard-shortcuts'
+import { serverUpdateAvailable } from '../model/server-update'
 import { aboutQuery } from '../model/about'
 import {
   DEFAULT_SETTINGS,
@@ -442,6 +444,15 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     [agentUsage, engine, queryCache],
   )
   const openExternalTerminal = local ? props.onOpenExternalTerminal : undefined
+  const remote = engineList.data?.current
+  const app = useQuery({
+    ...aboutQuery(about),
+    enabled: !!remote && !!about && !!props.engineRelease,
+  })
+  const serverUpdate =
+    !props.reconnecting &&
+    !engineList.isError &&
+    serverUpdateAvailable(remote, props.engineRelease, app.data?.version)
   // A switch to another workspace writes the backup of this one first, or
   // asks about the edits of a window with no workspace, as the Welcome tab
   // does before it opens a workspace. The focus of another window changes
@@ -705,8 +716,9 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
             currentEngineName(engineList.data),
             props.engineVersion,
             activeTerminal?.engineVersion,
+            serverUpdate,
           ),
-          icon: engineList.data?.current ? Server : Laptop,
+          icon: serverUpdate ? CircleArrowUp : remote ? Server : Laptop,
           onClick: props.settings ? () => runCommand('engines') : undefined,
         },
       ]
@@ -2193,6 +2205,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         projects: props.projects,
         engineError: props.engineError,
         engineVersion: props.engineVersion,
+        serverUpdate,
         engines,
         repositories,
         files: props.files,

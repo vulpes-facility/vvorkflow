@@ -212,10 +212,15 @@ fn update_commands_are_explicit_and_separate_from_service_actions() {
             .unwrap(),
     );
     assert!(help.contains("update check|apply"));
+    assert!(help.contains("update auto on|off|status"));
     for args in [
         &["service", "check"][..],
         &["update", "install"],
         &["update", "apply", "--force"],
+        &["update", "auto"],
+        &["update", "auto", "apply"],
+        &["update", "auto", "on", "--force"],
+        &["service", "auto", "on"],
     ] {
         assert!(
             !cli(folder.path())

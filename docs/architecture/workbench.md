@@ -933,9 +933,12 @@ A peer engine and a remote client never reach them.
    The engine button in the status bar and **Engine settings** open the same tab at [Engine](peers.md#connection-manager).\
    The tab clears the search and reveals the connection controls.\
    Leaving the connection controls cancels a pending pairing and discards temporary credentials.\
-   The engine button shows the name of the engine of the window, and its tooltip and the end of its accessible name give the release of that engine, such as `Engine v0.20.0`.\
+   The engine button shows the name of the engine of the window, and its tooltip and accessible name give the release of that engine, such as `Engine v0.20.0`.\
    While the active tab is a terminal of an earlier engine ([Engine versions](engine.md#engine-versions), rule 7), the button also shows the release of that earlier engine, such as `Local engine · v0.19.0`, and its tooltip gives that release, such as `Engine v0.19.0`.\
    Then the button changes its width, as the language item does when the active tab changes; this is not a notice.\
+   When the remote engine of the window is older than the app, an up arrow replaces the engine icon without moving the label.\
+   The tooltip and accessible name give the engine release first, then **Server update available** and the Linux user service commands.\
+   The [connection manager](peers.md#connection-manager) lets the user copy each command.\
    Each setting has a name, a description, and controls for the layers that it supports.
 6. Each setting allows these layers, and has this default:
 

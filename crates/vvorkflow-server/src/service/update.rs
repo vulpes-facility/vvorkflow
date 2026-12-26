@@ -1,9 +1,10 @@
-//! Command-only updates. The installed candidate repeats the checks under
+//! Manual and scheduled updates. The installed candidate repeats the checks under
 //! the same installation lock before asking systemd to change ownership.
 mod payload;
 mod release;
 mod source;
 
+use super::auto::{Attempt, Outcome};
 use super::{ENGINE_VERSION, Layout, Manager, Profile, error, install_locked, systemd};
 use release::{Proof, Release, hash, stable};
 use semver::Version;
@@ -216,14 +217,44 @@ pub(super) async fn run(
     uid: u32,
     apply: bool,
 ) -> Result<(), String> {
-    let key = source::pinned()?;
-    let source = Github::new()?;
     let lock = apply.then(|| layout.lock()).transpose()?;
+    execute(manager, profile, layout, uid, lock, None).await
+}
+
+pub(super) async fn execute(
+    manager: &impl Manager,
+    profile: &Profile,
+    layout: &Layout,
+    uid: u32,
+    lock: Option<File>,
+    scheduled: Option<&mut Attempt>,
+) -> Result<(), String> {
+    let feed = (Github::new()?, source::pinned()?);
+    install_from(manager, profile, layout, uid, lock, scheduled, feed).await
+}
+
+async fn install_from(
+    manager: &impl Manager,
+    profile: &Profile,
+    layout: &Layout,
+    uid: u32,
+    lock: Option<File>,
+    mut scheduled: Option<&mut Attempt>,
+    (source, key): (impl ReleaseSource, impl Verifier),
+) -> Result<(), String> {
+    let apply = lock.is_some();
     let mut record = Record::load(layout, uid)?;
     let handoff = std::env::var_os(HANDOFF);
     let root = profile.root.as_path();
     let resume = record.pending.is_some();
     let deb = (apply || resume) && layout.candidate()?;
+    if let Some(check) = scheduled.as_deref_mut() {
+        if !apply || deb || handoff.is_some() {
+            return Err("Unexpected scheduled update context.".into());
+        }
+        super::auto::eligible(manager, profile, layout, resume).await?;
+        check.result = Outcome::VerificationFailed;
+    }
     if handoff.is_some() && (!apply || !resume) {
         return Err("The pending update has changed.".into());
     }
@@ -233,13 +264,23 @@ pub(super) async fn run(
         let (proof, release) = Proof::latest(&source, &key).await?;
         (Some(proof), release)
     };
+    if let Some(check) = scheduled.as_deref_mut() {
+        check.target = Some(release.version.clone());
+        check.result = Outcome::CompatibilityCheckFailed;
+    }
     if !inspect(profile, layout, &record, &release, handoff.is_none()).await? {
+        if let Some(check) = scheduled {
+            check.result = Outcome::Current;
+        }
         println!("The engine is up to date.");
         return Ok(());
     }
     if !apply {
         println!("Run update apply to install or resume the update.");
         return Ok(());
+    }
+    if let Some(check) = scheduled.as_deref_mut() {
+        check.result = Outcome::InstallationFailed;
     }
     let v = &release.version;
     let assets = release.select(deb)?;
@@ -283,7 +324,11 @@ pub(super) async fn run(
     let binary = payload::installed(layout, v, deb, digest).await?;
     let pending = record.pending.as_ref().ok_or("No pending update.")?;
     drop(lock);
-    invoke(binary, &hash(pending.proof.manifest.data.as_bytes()))
+    invoke(binary, &hash(pending.proof.manifest.data.as_bytes()))?;
+    if let Some(check) = scheduled {
+        check.result = Outcome::Updated;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

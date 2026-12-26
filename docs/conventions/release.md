@@ -165,6 +165,11 @@ Each URL MUST identify the corresponding file under the exact release tag.
 The signed checksums MUST list all six packages in manifest order.
 The client verifies the size, signature, signed name and version, and digest of each selected download.
 
+The optional [automatic updater](../architecture/engine.md#automatic-linux-engine-updates) MUST use this same verification path for the user archive.\
+The binary contains the timer and its service.\
+They add no files to the archive or the Debian packages.\
+CI checks the units and the offline update tests on both Linux architectures.
+
 For a manual check, set `file` to the package name and download its matching `.sig` file.
 Use the public key from a trusted checkout.
 From the repository root on Linux, run these commands for each file before you install it.

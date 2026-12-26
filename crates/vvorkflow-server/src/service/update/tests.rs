@@ -275,3 +275,37 @@ async fn stage_both_debs_and_check_them_again_before_printing_instructions() {
     fs::write(dest.join(&assets[1].name), b"bad").unwrap();
     assert!(payload::instructions(&dest, &assets, VERSION).is_err());
 }
+
+#[tokio::test]
+async fn scheduled_apply_verifies_the_feed_and_preserves_a_failed_handoff_for_retry() {
+    let host = crate::service::auto::tests::Host::new();
+    let layout = &host.layout;
+    let mut check = Attempt::start();
+    let mut files = fixture();
+    files.0.remove("engine.json.sig");
+    let apply = async |files, check: &mut Attempt| {
+        install_from(
+            &host,
+            &host.profile,
+            layout,
+            host.uid,
+            Some(layout.lock().unwrap()),
+            Some(check),
+            (files, Key),
+        )
+        .await
+    };
+    assert!(apply(files, &mut check).await.is_err());
+    assert_eq!(check.result, Outcome::VerificationFailed);
+    assert!(Record::load(layout, host.uid).unwrap().pending.is_none());
+    // The four-byte test executable cannot run. Its verified installation
+    // remains pending and retries without a new feed or another publication.
+    for files in [fixture(), Files(HashMap::new())] {
+        assert!(apply(files, &mut check).await.is_err());
+        assert_eq!(check.result, Outcome::InstallationFailed);
+        assert_eq!(check.target.as_deref(), Some(VERSION));
+        assert!(Record::load(layout, host.uid).unwrap().pending.is_some());
+        assert!(layout.binary(VERSION, false).exists());
+        assert!(layout.selected_archive().unwrap());
+    }
+}

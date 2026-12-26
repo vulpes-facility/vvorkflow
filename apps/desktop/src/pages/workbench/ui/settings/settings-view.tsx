@@ -109,6 +109,7 @@ export function SettingsView({
   startTerminal,
   engines,
   engineVersion,
+  serverUpdate,
   profiles = [],
   defaultProfile,
   terminalApps,
@@ -127,6 +128,7 @@ export function SettingsView({
   startTerminal?: (start: TerminalStart) => void
   engines?: EngineSource
   engineVersion?: string
+  serverUpdate?: boolean
   profiles?: string[]
   defaultProfile?: string
   terminalApps?: ExternalTerminalApp[]
@@ -528,6 +530,7 @@ export function SettingsView({
                 <EngineSettings
                   source={engines}
                   version={engineVersion}
+                  serverUpdate={serverUpdate}
                   panel={panel}
                 />
               ),

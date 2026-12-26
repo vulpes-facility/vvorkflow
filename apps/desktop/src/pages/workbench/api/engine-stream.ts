@@ -124,6 +124,23 @@ ideWatch.subscribe((event) => {
     sessionList.change(event.params.id, event.params)
 })
 
+// Even a reconnect that succeeds on the first probe can reach a new release.
+const greetingListeners = new Set<() => void>()
+let generation = 0
+export const greeting = {
+  current: () => generation,
+  subscribe(notify: () => void) {
+    greetingListeners.add(notify)
+    return () => {
+      greetingListeners.delete(notify)
+    }
+  },
+  restored() {
+    generation++
+    for (const notify of greetingListeners) notify()
+  },
+}
+
 /**
  * The restore after the end of the connection
  * (`docs/architecture/protocol.md`, rule 14): the session list is the probe,
@@ -131,6 +148,7 @@ ideWatch.subscribe((event) => {
  * attachments of the shown terminals, the mail and the workspace come back.
  */
 export const recovery = new Recovery(sessionList.refresh, [
+  greeting,
   worktreeWatch,
   ideWatch,
   {

@@ -109,6 +109,7 @@ export function Workbench({ platform, windowControls }: WorkbenchProps) {
     projects,
     engineError,
     engineVersion,
+    engineRelease,
     engineProtocol,
     createProject,
   } = useEngineProjects()
@@ -201,6 +202,7 @@ export function Workbench({ platform, windowControls }: WorkbenchProps) {
       projects={projects}
       engineError={engineError}
       engineVersion={engineVersion}
+      engineRelease={engineRelease}
       engineProtocol={engineProtocol}
       about={isTauri() ? aboutApp : undefined}
       notices={isTauri() ? thirdPartyNotices : undefined}
