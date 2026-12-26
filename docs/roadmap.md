@@ -15,6 +15,7 @@ Version 0.20 adds these changes to [version 0.19](https://github.com/vulpes-faci
 - When two engines connect to each other at the same time, [Pager](architecture/mail.md#pager-between-engines) keeps the other engine's agents in the list and available for messages while it switches links.
 - While a switch of the workspace runs for more than 300 ms, the status bar shows "Opening" and the name of the workspace with a progress mark ([Workspace switches](architecture/workspaces.md#workspace-switches)).\
   Each switch marks the time of each of its phases for the performance tools of the page.
+- The selected tab of each group stays in view when the row of its tabs narrows, at a resize of the window, a move of a divider or a maximize ([Editor tabs](conventions/design.md#editor-tabs), rule 5).
 - Use the mouse buttons to [go back or forward](architecture/tools.md#editor-navigation), double-click a divider to reset a split, or double-click a regular tab to maximize or restore its group.
 - When you resize the window with an [editor group](architecture/workbench.md#tabs) maximized, the groups keep their proportions when you restore them.
 - In the [Explorer](conventions/design.md#explorer), you can select several files and folders to open files, copy paths, copy or move entries, or move them to the trash.

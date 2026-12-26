@@ -7,6 +7,7 @@ import {
   type DockviewTheme,
   type IDockviewPanelProps,
 } from 'dockview-react'
+import { keepActiveTabsInView } from './active-tab-in-view'
 import { EditorTab } from './editor-tab'
 import { resetGroupSizes } from './editor-group-sizes'
 import { focusContent } from './focus-tab'
@@ -54,6 +55,9 @@ export function EditorArea({
   onNewTab,
   busy,
 }: EditorAreaProps) {
+  // The watch of the rows of tabs ends with the editor area.
+  const stopWatch = useRef<(() => void) | undefined>(undefined)
+  useEffect(() => () => stopWatch.current?.(), [])
   const api = useRef<DockviewApi | undefined>(undefined)
   const area = useRef<HTMLElement>(null)
   /**
@@ -137,6 +141,8 @@ export function EditorArea({
         defaultTabComponent={EditorTab}
         onReady={(event) => {
           api.current = event.api
+          stopWatch.current?.()
+          stopWatch.current = keepActiveTabsInView(event.api)
           // Dockview reduces hidden groups to zero size. Keep their controls
           // out of the tab order and the accessibility tree until restored.
           const syncGroups = () => {

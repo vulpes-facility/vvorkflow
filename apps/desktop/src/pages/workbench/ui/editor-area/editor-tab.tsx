@@ -48,6 +48,7 @@ import { closingTabs } from '../../model/tab-order'
 import { commandName } from '../../model/shortcuts'
 import { PathMenuItems } from '../path-menu-items'
 import type { Reveal } from '../editor/reveal'
+import { revealTab } from './active-tab-in-view'
 import { focusContentOnPress } from './focus-tab'
 import { toggleGroupSize } from './editor-group-sizes'
 import {
@@ -301,20 +302,15 @@ export function EditorTab({
   }, [api, containerApi])
   // The selected tab of a group shows in its row. Dockview scrolls to it when
   // it selects it, before the tab has its width, so scroll again when the tab
-  // changes its width. A width change of the row does not scroll, so that a
-  // scroll of the user or of a focus stays. A focus scrolls a tab into view.
+  // changes its width. A width change of the row scrolls to it too
+  // (`keepActiveTabsInView`); until then, a scroll of the user or of a focus
+  // stays. A focus scrolls a tab into view.
   useEffect(() => {
     const tab = trigger.current?.closest<HTMLElement>('[role="tab"]')
     const row = tab?.parentElement
     if (!tab || !row) return
     const reveal = () => {
-      if (tab.getAttribute('aria-selected') !== 'true') return
-      const box = tab.getBoundingClientRect()
-      const view = row.getBoundingClientRect()
-      if (box.left < view.left)
-        row.scrollLeft += Math.floor(box.left - view.left)
-      else if (box.right > view.right)
-        row.scrollLeft += Math.ceil(box.right - view.right)
+      if (tab.getAttribute('aria-selected') === 'true') revealTab(row, tab)
     }
     const sizes = new ResizeObserver(reveal)
     sizes.observe(tab)

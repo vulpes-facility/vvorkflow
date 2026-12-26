@@ -382,6 +382,17 @@
     },
     {
       "sources": [
+        "src/pages/workbench/ui/editor-area/active-tab-in-view.ts",
+        "src/pages/workbench/model/reveal-tab.ts"
+      ],
+      "specs": [
+        "e2e/active-tab.spec.ts",
+        "e2e/editor-groups.spec.ts",
+        "e2e/tab-titles.spec.ts"
+      ]
+    },
+    {
+      "sources": [
         "src/pages/workbench/ui/command-palette/**",
         "src/pages/workbench/model/commands.ts"
       ],
