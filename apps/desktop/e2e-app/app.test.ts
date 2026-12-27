@@ -1917,10 +1917,18 @@ const farRows = '[role="listbox"][aria-label="Far box"] [role="option"]'
 /** Observe the very first commit of the reopened view and the next frames.
  * A fast answer must not hide an empty frame from the test. */
 async function checkWarmRows(session: Session) {
-  await session.wait(workspaceTab)
-  const frames = await session.runAsync<boolean[]>(
-    `
+  // A claim change can update the status in the old document before reload.
+  // Wait for the tab and attach the observer in one script on the new page.
+  const frames = await until(
+    () =>
+      session.runAsync<boolean[] | null>(
+        `
     const [tab, local, far, done] = arguments
+    const button = document.querySelector(tab)
+    if (!button || document.documentElement.hasAttribute('data-before-switch')) {
+      done(null)
+      return
+    }
     const samples = []
     function check() {
       const view = document.querySelector('[role="tabpanel"][aria-label="Workspaces"]')
@@ -1938,7 +1946,6 @@ async function checkWarmRows(session: Session) {
     }
     const observer = new MutationObserver(() => { if(check()) observer.disconnect() })
     observer.observe(document.body,{childList:true,subtree:true})
-    const button = document.querySelector(tab)
     if (button.getAttribute('aria-selected') !== 'true') button.click()
     else check()
     let left = 6
@@ -1950,9 +1957,11 @@ async function checkWarmRows(session: Session) {
     }
     requestAnimationFrame(frame)
   `,
-    workspaceTab,
-    localRows,
-    farRows,
+        workspaceTab,
+        localRows,
+        farRows,
+      ),
+    'the Workspaces tab is ready in the new document',
   )
   assert.ok(
     frames.length >= 6 && frames.every(Boolean),
@@ -2108,15 +2117,22 @@ test(
             name + ' in the workspace list',
           )
         await recent(farRows, 'remote')
-        // Move to the local engine and back. Both reloads keep the view.
-        await (await recent(localRows, 'access')).click()
+        // A switch reloads the document. Its status can change before that.
+        const switchTo = async (selector: string, name: string) => {
+          const row = await recent(selector, name)
+          await session.run(
+            `document.documentElement.setAttribute('data-before-switch', '')`,
+          )
+          await row.click()
+        }
+        await switchTo(localRows, 'access')
         await until(
           () =>
             session.findText('[aria-label="Status"] button', 'Local engine'),
           'the window switched to local',
         )
         await checkWarmRows(session)
-        await (await recent(farRows, 'remote')).click()
+        await switchTo(farRows, 'remote')
         await until(
           () => session.findText('[aria-label="Status"] button', 'Far box'),
           'the window switched back to remote',
