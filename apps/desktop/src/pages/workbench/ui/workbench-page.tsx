@@ -145,7 +145,12 @@ import { recentMenu } from '../model/recent-menu'
 import { menusFor, type CommandEntry } from '../model/menus'
 import { mainEditor, selectedText } from './editor/main-editor'
 import { showLineHistory } from './editor/line-blame'
-import { currentEngineName, engineName, engineStatus } from '../model/engines'
+import {
+  currentEngineName,
+  engineName,
+  engineStatus,
+  pairedDevicesNotice,
+} from '../model/engines'
 import {
   choiceId,
   workspaceChoices,
@@ -798,6 +803,8 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       level: 'state',
       retry: props.connectionRefused.retry,
     })
+  const pairedNotice = pairedDevicesNotice(engineList.data)
+  if (pairedNotice) states.push(pairedNotice)
   if (props.syncProblem)
     states.push({ source: 'Workspace', ...props.syncProblem, level: 'state' })
   if (props.terminalProblem)

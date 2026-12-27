@@ -620,12 +620,12 @@ impl RemoteCopies {
             file = Some(write(file.take(), bytes).await.map_err(failed)?);
         }
         let synced = file.take();
-        blocking(move || synced.map_or(Ok(()), |file| file.sync_all()))
-            .await
+        crate::blocking::run(move || synced.map_or(Ok(()), |file| file.sync_all()))
+            .await?
             .map_err(failed)?;
         let (provenance, marked) = (Arc::clone(&self.provenance), path.clone());
-        blocking(move || provenance.mark(&marked).map_err(std::io::Error::other))
-            .await
+        crate::blocking::run(move || provenance.mark(&marked))
+            .await?
             .map_err(|error| {
                 refused(
                     ErrorCode::FailedPrecondition,
@@ -666,20 +666,13 @@ impl RemoteCopies {
     }
 }
 
-/// Runs blocking file work off the async threads.
-async fn blocking<T: Send + 'static>(
-    work: impl FnOnce() -> std::io::Result<T> + Send + 'static,
-) -> std::io::Result<T> {
-    tokio::task::spawn_blocking(work)
-        .await
-        .map_err(std::io::Error::other)?
-}
-
 /// Writes a part to the copy, off the async threads, and gives the file back.
 async fn write(file: Option<std::fs::File>, bytes: Vec<u8>) -> std::io::Result<std::fs::File> {
     use std::io::Write;
     let mut file = file.ok_or_else(|| std::io::Error::other("the copy is closed"))?;
-    blocking(move || file.write_all(&bytes).map(|()| file)).await
+    crate::blocking::run(move || file.write_all(&bytes).map(|()| file))
+        .await
+        .map_err(|stopped| std::io::Error::other(stopped.message))?
 }
 
 /// A new folder with a unique name in `parent`, which only the user of the

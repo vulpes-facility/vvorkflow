@@ -1766,6 +1766,35 @@ async fn a_remote_client_reaches_only_the_projects_root() {
     server.await.unwrap().unwrap();
 }
 
+/// The check of `ide.watch` of a remote client resolves the path of the
+/// workspace on a blocking thread: a workspace in the projects root is
+/// watched, one outside it is refused, and the connection goes on.
+#[tokio::test]
+async fn a_remote_client_watches_only_a_workspace_in_its_reach() {
+    let place = place();
+    let inside = place.root.join("app");
+    std::fs::create_dir(&inside).unwrap();
+    let outside = place.root.parent().unwrap().join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    let (server, port) = start_remote(&place, limits()).await;
+    let header = format!("Bearer {TOKEN}");
+    let mut remote = connect_remote(port, Some(&header)).await.unwrap();
+    request(
+        &mut remote,
+        1,
+        "hello",
+        json!({"protocol": PROTOCOL_VERSION}),
+    )
+    .await;
+    let watch = |path: &std::path::Path| json!({"workspace": path.to_string_lossy()});
+    let refused = request(&mut remote, 2, "ide.watch", watch(&outside)).await;
+    assert_eq!(refused["error"]["code"], "permissionDenied", "{refused}");
+    let watched = request(&mut remote, 3, "ide.watch", watch(&inside)).await;
+    assert_eq!(watched["result"], json!({}), "{watched}");
+    request(&mut remote, 4, "shutdown", json!({})).await;
+    server.await.unwrap().unwrap();
+}
+
 /// With remote access, the engine does not stop when no client is
 /// connected, because no app can start it on another machine.
 #[tokio::test]

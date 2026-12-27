@@ -1,6 +1,9 @@
 //! One local connection while there are workbench windows. Each window
 //! still has its own active router, including when that router is local.
-use super::{EngineList, EngineState, Engines, Settings, SettingsFile, Workbenches, engine_client};
+use super::{
+    EngineList, EngineState, Settings, SettingsFile, Workbenches, catalog, engine_client,
+    remote_enabled,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -340,13 +343,13 @@ pub async fn bootstrap(
     window: Window,
     views: State<'_, Workbenches>,
     settings: State<'_, SettingsFile>,
-    engines: State<'_, Engines>,
     changes: Channel<Status>,
 ) -> Result<Bootstrap, EngineError> {
     let label = window.label();
+    let app = window.app_handle().clone();
     let mut result = Bootstrap {
         settings: settings.read(),
-        engines: views.engine_list(label, engines.catalog()),
+        engines: views.engine_list(label, catalog(&app).await?),
         layout: views.layout(label),
         status: if can_start() {
             Status::Unavailable
@@ -359,10 +362,7 @@ pub async fn bootstrap(
     let Some(base) = views.base.listen(label, changes) else {
         return Ok(result);
     };
-    let sources = eligible(
-        &result.engines,
-        vvorkflow_server::access::configured(&views.settings),
-    );
+    let sources = eligible(&result.engines, remote_enabled(&app).await?);
     let deadline = tokio::time::Instant::now() + FIRST_PAINT;
     let snapshot = tokio::time::timeout_at(deadline, base.snapshot(sources))
         .await
@@ -371,19 +371,15 @@ pub async fn bootstrap(
     if !can_start() {
         result.status = Status::Retired;
     } else if let Some(mut snapshot) = snapshot {
-        result.engines = views.engine_list(label, engines.catalog());
-        let allowed = eligible(
-            &result.engines,
-            vvorkflow_server::access::configured(&views.settings),
-        );
+        result.engines = views.engine_list(label, catalog(&app).await?);
+        let allowed = eligible(&result.engines, remote_enabled(&app).await?);
         snapshot
             .entries
             .retain(|e| e.engine.as_ref().is_none_or(|id| allowed.contains(id)));
         // Reading a local backup for the first time can require disk I/O.
         // Keep it inside the same budget and off the runtime threads.
-        let app = window.app_handle().clone();
         let asking = label.to_owned();
-        let joined = tokio::task::spawn_blocking(move || {
+        let joined = crate::blocking::run(move || {
             let rows = overlays(&app.state::<Workbenches>(), &asking, &snapshot);
             (snapshot, rows)
         });

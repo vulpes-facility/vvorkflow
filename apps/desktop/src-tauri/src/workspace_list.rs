@@ -132,7 +132,7 @@ async fn saved_router(app: AppHandle, engine: RemoteEngine) -> EngineState {
     // A timeout cannot stop a blocking read that has started. Prompt::Never
     // keeps it from waiting for a dialog, and the read holds no catalog lock.
     // A late router drops without a request, so it never connects.
-    tokio::task::spawn_blocking(move || {
+    crate::blocking::run(move || {
         let settings = &app.state::<Workbenches>().settings;
         let engines = app.state::<Engines>();
         let target = engines.target(&engine, Prompt::Never)?;
@@ -141,8 +141,7 @@ async fn saved_router(app: AppHandle, engine: RemoteEngine) -> EngineState {
         }
         engine_client(Some(target), settings.clone())
     })
-    .await
-    .map_err(|error| browser_error(error.to_string()))?
+    .await?
 }
 
 /// Only the visible Workspaces view asks for saved connections. The
@@ -152,11 +151,10 @@ pub async fn list_workspaces(
     app: AppHandle,
     window: Window,
     views: State<'_, Workbenches>,
-    engines: State<'_, Engines>,
     answers: State<'_, LastAnswers>,
     include_saved: bool,
 ) -> Result<Vec<WorkspaceSection>, EngineError> {
-    let saved = saved_engines(&views, &engines, include_saved);
+    let saved = saved_engines(&app, include_saved).await?;
     let listed = sections(&views, window.label(), saved, &answers, |source, drafts| {
         let app = app.clone();
         listing(source, drafts, move |engine| saved_router(app, engine))
@@ -175,13 +173,24 @@ pub async fn list_workspaces(
 }
 
 /// The saved remote engines that the list asks: only for the view, and only
-/// while remote connections are on.
-fn saved_engines(views: &Workbenches, engines: &Engines, include_saved: bool) -> Vec<RemoteEngine> {
-    if include_saved && vvorkflow_server::access::configured(&views.settings) {
-        engines.catalog().engines
-    } else {
-        Vec::new()
+/// while remote connections are on. It reads the file of the listener and
+/// the trust file off the async threads.
+async fn saved_engines(
+    app: &AppHandle,
+    include_saved: bool,
+) -> Result<Vec<RemoteEngine>, EngineError> {
+    if !include_saved {
+        return Ok(Vec::new());
     }
+    let app = app.clone();
+    crate::blocking::run(move || {
+        if vvorkflow_server::access::configured(&app.state::<Workbenches>().settings) {
+            app.state::<Engines>().catalog().engines
+        } else {
+            Vec::new()
+        }
+    })
+    .await
 }
 
 /// The last answer of each engine to the list, the local engine for none,
@@ -235,18 +244,16 @@ pub struct LastWorkspaces {
 }
 
 /// The last answers for the view that opens, with the windows of now. It
-/// asks no engine and reads no credential. It runs off the main thread,
-/// because the list of the saved engines reads files.
+/// asks no engine and reads no credential.
 #[tauri::command]
 pub async fn last_workspaces(
     window: Window,
     views: State<'_, Workbenches>,
-    engines: State<'_, Engines>,
     answers: State<'_, LastAnswers>,
     include_saved: bool,
 ) -> Result<LastWorkspaces, EngineError> {
     let mut listed: Vec<_> = views.engines().into_iter().map(|(id, _)| id).collect();
-    for engine in saved_engines(&views, &engines, include_saved) {
+    for engine in saved_engines(window.app_handle(), include_saved).await? {
         let id = Some(engine.id);
         if !listed.contains(&id) {
             listed.push(id);
@@ -378,7 +385,7 @@ async fn local_listing() -> Listing {
     let running = move || {
         let endpoint = endpoint.clone();
         async move {
-            tokio::task::spawn_blocking(move || endpoint.is_running().unwrap_or(false))
+            crate::blocking::run(move || endpoint.is_running().unwrap_or(false))
                 .await
                 .unwrap_or(false)
         }
@@ -513,7 +520,7 @@ pub async fn forget_workspace(
     let via = forget_via(
         views.engines(),
         engine.as_deref(),
-        vvorkflow_server::access::configured(&views.settings),
+        super::remote_enabled(&app).await?,
     )?;
     let temporary = !matches!(via, Via::Window(_));
     let forgotten = (engine.clone(), key.clone());
@@ -521,7 +528,9 @@ pub async fn forget_workspace(
         let asker = match via {
             Via::Window(router) => Asker::Router(router?),
             Via::Saved(id) => {
-                let saved = app.state::<Engines>().find(&id)?;
+                let handle = app.clone();
+                let saved =
+                    crate::blocking::run(move || handle.state::<Engines>().find(&id)).await??;
                 Asker::Router(saved_router(app, saved).await?)
             }
             // A running local engine that no window uses: a client that

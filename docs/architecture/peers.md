@@ -197,6 +197,7 @@ The update preserves the device identity, permissions and routes.
    The app core reuses validated credentials in memory until it exits, the user removes the connection or the user turns off remote connections.\
    The credential store can be slow or wait for the user.\
    So the app core MUST NOT hold the list of engines or the credentials in memory while it reads, writes or deletes a credential, and the list of the manager MUST NOT be read on the UI thread.\
+   A read of a credential that can show a dialog of the store MUST NOT hold the lock of the engine changes, so that no other change waits behind the dialog ([Engineering](../conventions/engineering.md#keep-blocking-work-off-the-main-thread)).\
    At start, the app core reads the credential of the first window on a thread of its own and opens that window after the read, so the thread that starts the app and runs its windows never waits for the store.\
    If a read fails, Settings shows **Retry access** for that connection.\
    A retry for an engine that this window does not use MUST keep the window on its engine.\
@@ -355,7 +356,8 @@ The grants in memory then change in the order of the file, so a read of an earli
 This lock also keeps Windows from refusing to replace a file that another handle reads.\
 Each active connection has a reference to its grant.\
 Removing a grant or changing its permissions closes the affected connections.\
-An invalid trust file disables incoming direct access and paired mail routes.
+An invalid trust file disables incoming direct access and paired mail routes.\
+The connection manager then lists the saved engines without the paired devices, and each window shows the error of the read as a notice in the status bar ([Status bar notices](workbench.md#status-bar-notices)).
 
 The authenticated device is the principal for direct requests.\
 The engine checks the WebSocket path first.\

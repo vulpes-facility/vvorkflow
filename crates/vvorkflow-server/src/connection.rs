@@ -969,9 +969,23 @@ async fn read<S>(
                 answer(send, id, Ok(Response::Done(Done {}))).await;
             }
             Request::WatchIde(watch) => {
+                // The check of a remote client resolves the path of the
+                // workspace: it runs on a blocking thread under the admission
+                // of the connection, as the other checks do, and the reader
+                // waits for it so that the next request sees the watch.
                 let value = if attached.remote.is_some() {
                     let request = Request::WatchIde(watch.clone());
-                    shared.engine.refuse_outside_projects(&request)
+                    let (engine, admission) = (Arc::clone(&shared.engine), attached.admission);
+                    tokio::task::spawn_blocking(move || {
+                        admitted(&engine, admission, || {
+                            engine.refuse_outside_projects(&request)
+                        })
+                    })
+                    .await
+                    .unwrap_or_else(|error| {
+                        let message = format!("The request stopped: {error}");
+                        Err(refusal(ErrorCode::FailedPrecondition, message))
+                    })
                 } else {
                     Ok(())
                 }

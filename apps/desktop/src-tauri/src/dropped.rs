@@ -41,10 +41,9 @@ pub(crate) async fn inspect_dropped_paths(
     for_copy: bool,
 ) -> Result<Vec<DroppedPath>, EngineError> {
     let selection = views.inspect_drop(window.label(), &paths)?;
-    let result =
-        tauri::async_runtime::spawn_blocking(move || paths.into_iter().map(inspect).collect())
-            .await
-            .unwrap_or_else(|err| Err(error(ErrorCode::FailedPrecondition, err.to_string())));
+    let result = crate::blocking::run(move || paths.into_iter().map(inspect).collect())
+        .await
+        .and_then(|inspected| inspected);
     if !for_copy || result.is_err() {
         views.end_drop(window.label(), selection);
     }
@@ -103,11 +102,8 @@ pub(crate) async fn import_dropped_entries(
             ),
         ));
     }
-    tauri::async_runtime::spawn_blocking(move || {
-        copy_into(&sources, Path::new(&target.path), Limits::DROP)
-    })
-    .await
-    .map_err(|err| error(ErrorCode::FailedPrecondition, err.to_string()))??;
+    crate::blocking::run(move || copy_into(&sources, Path::new(&target.path), Limits::DROP))
+        .await??;
     views.end_drop(window.label(), selection);
     Ok(())
 }

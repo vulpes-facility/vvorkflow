@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { engineStatus } from '../src/pages/workbench/model/engines'
+import {
+  engineStatus,
+  pairedDevicesNotice,
+} from '../src/pages/workbench/model/engines'
 
 describe('the engine item of the status bar', () => {
   it('names the engine of the window and its release', () => {
@@ -38,5 +41,20 @@ describe('the engine item of the status bar', () => {
       label: 'Local engine · v0.19.0',
       description: 'Engine v0.19.0',
     })
+  })
+})
+
+describe('the notice of the paired devices', () => {
+  it('shows a trust file that the app core cannot read as a state of the engine', () => {
+    const message = 'The app cannot read the paired devices: expected value'
+    expect(
+      pairedDevicesNotice({
+        engines: [],
+        current: null,
+        pairedProblem: message,
+      }),
+    ).toEqual({ source: 'Engine', message, level: 'state' })
+    expect(pairedDevicesNotice({ engines: [], current: null })).toBeUndefined()
+    expect(pairedDevicesNotice(undefined)).toBeUndefined()
   })
 })

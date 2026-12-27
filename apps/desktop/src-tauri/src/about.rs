@@ -4,6 +4,7 @@
 
 use serde::Serialize;
 use tauri::AppHandle;
+use vvorkflow_protocol::EngineError;
 
 /// The license of the repository, as GitHub names the license of `LICENSE`.
 const LICENSE: &str = "GNU Affero General Public License v3.0";
@@ -38,13 +39,18 @@ pub struct AboutApp {
     source: String,
 }
 
+/// The facts of About. The system and the web view can read files, such as
+/// `os-release` on Linux, so they run off the main thread.
 #[tauri::command]
-pub fn about_app(app: AppHandle) -> AboutApp {
-    AboutApp {
-        version: app.package_info().version.to_string(),
+pub async fn about_app(app: AppHandle) -> Result<AboutApp, EngineError> {
+    let version = app.package_info().version.to_string();
+    let (system, webview_version) =
+        crate::blocking::run(|| (system(), tauri::webview_version().ok())).await?;
+    Ok(AboutApp {
+        version,
         build_label: vvorkflow_server::BUILD_LABEL,
         debug: cfg!(debug_assertions),
-        system: system(),
+        system,
         arch: std::env::consts::ARCH,
         webview: if cfg!(windows) {
             "WebView2"
@@ -53,11 +59,11 @@ pub fn about_app(app: AppHandle) -> AboutApp {
         } else {
             "WebKitGTK"
         },
-        webview_version: tauri::webview_version().ok(),
+        webview_version,
         license: LICENSE,
         copyright: COPYRIGHT,
         source: source(vvorkflow_server::BUILD_LABEL),
-    }
+    })
 }
 
 /// The source of a build by its label: the tag of a release, such as
