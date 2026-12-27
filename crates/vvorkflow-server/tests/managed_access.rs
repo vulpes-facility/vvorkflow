@@ -1156,6 +1156,7 @@ async fn workspace_watches_share_definitions_and_keep_access_checks() {
                 approve: None,
                 path: path.clone(),
                 watch,
+                picked_folder_version: None,
             })
         };
         let save = |expected_version| {
@@ -1188,6 +1189,7 @@ async fn workspace_watches_share_definitions_and_keep_access_checks() {
                     approve: None,
                     path: outside.to_string_lossy().into_owned(),
                     watch: Some(true),
+                    picked_folder_version: None,
                 }))
                 .await
                 .unwrap_err()
@@ -1308,6 +1310,7 @@ async fn android_pc_fixture() {
             approve: None,
             watch: None,
             path: path(&project),
+            picked_folder_version: None,
         }))
         .await
         .unwrap();
@@ -1357,6 +1360,7 @@ async fn android_pc_fixture() {
             approve: None,
             watch: None,
             path: path(&private),
+            picked_folder_version: None,
         }))
         .await
         .unwrap();

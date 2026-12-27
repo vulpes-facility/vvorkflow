@@ -366,6 +366,16 @@ impl Engine {
     /// worktree, with the path that the request uses. Leaves each request
     /// that reaches no folder.
     pub fn refuse_outside_projects(&self, request: &Request) -> Result<(), EngineError> {
+        self.refuse_outside_reach(request, browse::no_terminal())
+    }
+
+    /// [`Engine::refuse_outside_projects`] for a device with `grant`, which
+    /// decides the reach of the folder picker (`browse.rs`).
+    fn refuse_outside_reach(
+        &self,
+        request: &Request,
+        grant: &dyn Grant,
+    ) -> Result<(), EngineError> {
         let worktree = match request {
             Request::ResolveEntry(_) | Request::ResolveLoose(_) => {
                 return Err(error(
@@ -429,6 +439,12 @@ impl Engine {
                 worktree: Some(worktree),
                 ..
             }) => worktree,
+            // A folder of the folder picker has the reach of the browse of
+            // the device, and the open of a device that may run terminals
+            // can share it (`browse.rs`).
+            Request::OpenWorkspace(open) if open.picked_folder_version.is_some() => {
+                return self.picked_folder(open, Some(grant)).map(drop);
+            }
             Request::OpenWorkspace(open) => return self.check_remote_workspace(&open.path),
             Request::SaveWorkspaceState(save) => return self.check_remote_workspace(&save.key),
             Request::ForgetWorkspace(forget) => return self.check_remote_workspace(&forget.key),
@@ -624,15 +640,29 @@ impl Engine {
 
     /// Does a request of a remote client under `admission` (`sharing.rs`): a
     /// commit after a contraction fails, and so does the answer of a request
-    /// that a contraction came during.
+    /// that a contraction came during. The folder picker has the reach of a
+    /// device with no terminal ([`Engine::handle_granted`]).
     pub fn handle_admitted(
         &self,
         request: Request,
         peer: &[u8; 32],
         admission: sharing::Admission,
     ) -> Result<Response, EngineError> {
+        self.handle_granted(request, peer, admission, browse::no_terminal())
+    }
+
+    /// [`Engine::handle_admitted`] for a device with `grant`, which the
+    /// engine process gives: it decides what the folder picker reaches and
+    /// whether the open of a picked folder shares it (`browse.rs`).
+    pub fn handle_granted(
+        &self,
+        request: Request,
+        peer: &[u8; 32],
+        admission: sharing::Admission,
+        grant: &dyn Grant,
+    ) -> Result<Response, EngineError> {
         self.admitted(admission, || {
-            let response = self.handle_remote_admitted(request, peer);
+            let response = self.handle_remote_admitted(request, peer, grant);
             self.check_admission()?;
             response
         })
@@ -642,16 +672,17 @@ impl Engine {
         &self,
         request: Request,
         peer: &[u8; 32],
+        grant: &dyn Grant,
     ) -> Result<Response, EngineError> {
-        self.refuse_outside_projects(&request)?;
+        self.refuse_outside_reach(&request, grant)?;
         match request {
             Request::OpenFolder(open) => self.open_remote_folder(open).map(Response::Repository),
-            // The engine process gives the grant of the device through
-            // [`Engine::browse_remote`]; with none, the reach of a device
-            // with no terminal refuses more.
             Request::BrowseFolder(browse) => self
-                .browse_folder(&browse, Some(browse::no_terminal()))
+                .browse_folder(&browse, Some(grant))
                 .map(Response::FolderListing),
+            Request::OpenWorkspace(open) if open.picked_folder_version.is_some() => self
+                .open_picked_folder(open, Some(peer), Some(grant))
+                .map(Response::Workspace),
             Request::ListRecentWorkspaces(list) => {
                 let mut recent = self.list_recent_workspaces(list);
                 recent.retain(|entry| {
@@ -1856,6 +1887,7 @@ impl Engine {
             approve: None,
             watch: None,
             path: key.to_owned(),
+            picked_folder_version: None,
         })?;
         let projects: Vec<RealPath> = workspace
             .projects

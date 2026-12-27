@@ -227,6 +227,7 @@ fn the_private_folder_of_the_projects_root_is_no_link() {
             approve: None,
             watch: None,
             path: text(&place.root.join("api")),
+            picked_folder_version: None,
         })
         .unwrap();
     let recent = place

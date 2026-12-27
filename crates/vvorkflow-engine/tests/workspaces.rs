@@ -62,6 +62,7 @@ fn open(place: &Place, path: &Path) -> vvorkflow_protocol::Workspace {
             approve: None,
             watch: None,
             path: text(path),
+            picked_folder_version: None,
         })
         .unwrap()
 }
@@ -307,6 +308,7 @@ fn a_remote_client_keeps_a_gone_project_in_the_projects_root() {
         approve: None,
         watch: None,
         path: text(&file),
+        picked_folder_version: None,
     };
     let Response::Workspace(remote) = place
         .engine
@@ -430,6 +432,7 @@ fn a_path_that_is_not_a_workspace_is_refused() {
                 approve: None,
                 watch: None,
                 path,
+                picked_folder_version: None,
             })
             .unwrap_err();
         assert_eq!(refused.code, code, "{}", refused.message);
@@ -459,6 +462,7 @@ fn a_remote_client_reaches_only_the_workspaces_in_the_projects_root() {
             approve: None,
             watch: None,
             path: text(path),
+            picked_folder_version: None,
         })
     };
     let write = |path: &Path| {
@@ -631,6 +635,7 @@ fn a_remote_workspace_shares_only_its_project_paths_and_never_the_owners_drafts(
             approve: None,
             watch: None,
             path: key.clone(),
+            picked_folder_version: None,
         });
         let Response::Workspace(workspace) = engine.handle_remote(request, peer).unwrap() else {
             panic!("expected workspace")

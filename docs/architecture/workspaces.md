@@ -83,7 +83,8 @@ open another one ──► its tabs take the place of the last tabs; the termina
 8. `workspace.open` takes the path of a workspace file or of a folder, and answers the key, the name, the projects as absolute paths, the settings, and the state of the workspace.\
    `workspace.write` writes the projects and the settings to a workspace file, and `workspace.recent` lists the recent workspaces of the engine with their keys and their names.\
    An open that the user asks for sends `approve`, which shares the workspace with the other devices; the restore of the last workspace does not.\
-   A remote client opens and writes only the workspaces that it can name, and opens only the projects in its reach ([Shared workspaces](peers.md#shared-workspaces)).
+   A remote client opens and writes only the workspaces that it can name, and opens only the projects in its reach ([Shared workspaces](peers.md#shared-workspaces)).\
+   With `pickedFolderVersion`, `workspace.open` opens the folder that the user picked in the folder picker of a remote window as a workspace of one project, with no watch and never a workspace file; with `approve`, a device with the terminal permission shares it ([Shared workspaces](peers.md#shared-workspaces), rule 2).
 9. When a project of a workspace is gone, the workspace opens with its other projects, and the app shows the error for that project.\
    For a remote client too, a gone project in its reach stays in the list, with the version of the file, so the client can write that list back.\
    Only a project out of the reach leaves the list of a remote client.

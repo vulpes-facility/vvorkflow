@@ -1125,6 +1125,7 @@ mod tests {
                 approve: Some(true),
                 watch: None,
                 path: outside.to_str().unwrap().to_owned(),
+                picked_folder_version: None,
             })
             .unwrap();
         assert!(engine.changes().is_ok());
@@ -1185,6 +1186,7 @@ mod tests {
                 approve: Some(true),
                 watch: None,
                 path: outside.to_str().unwrap().to_owned(),
+                picked_folder_version: None,
             })
             .unwrap();
         let worktree = match engine

@@ -1,15 +1,19 @@
 //! The folder picker of a window on another computer
-//! (`docs/architecture/peers.md`, "Remote engine", rule 5): a device with no
-//! terminal browses the reach of each remote request, and a device that may
-//! run terminals browses each folder of a volume of this computer, except
-//! the private folder of the projects root.
+//! (`docs/architecture/peers.md`, "Remote engine", rule 5, and "Shared
+//! workspaces"): a device with no terminal browses and opens the reach of
+//! each remote request, and a device that may run terminals browses each
+//! folder of a volume of this computer, except the private folder of the
+//! projects root, and shares the folder that it picks.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use vvorkflow_engine::{Engine, Grant, Handle, HiddenWorkspaces, MAX_FOLDERS, RealPath, Volumes};
-use vvorkflow_protocol::{BrowseFolder, EngineError, ErrorCode, FolderListing, Request, Response};
+use vvorkflow_protocol::{
+    BrowseFolder, EngineError, ErrorCode, FolderListing, OpenFolder, OpenWorkspace, Request,
+    Response, Workspace,
+};
 
 /// A projects root with the projects `api` and `web` and its private
 /// folder, and the folder `outside` with `outside/inner` next to it.
@@ -46,6 +50,7 @@ fn place() -> Place {
 /// The grant of a test device.
 struct Device {
     terminal: bool,
+    holds: bool,
 }
 
 impl Grant for Device {
@@ -54,12 +59,23 @@ impl Grant for Device {
     }
 
     fn holds(&self) -> bool {
-        true
+        self.holds
     }
 }
 
-const FILES: Device = Device { terminal: false };
-const TERMINAL: Device = Device { terminal: true };
+const FILES: Device = Device {
+    terminal: false,
+    holds: true,
+};
+const TERMINAL: Device = Device {
+    terminal: true,
+    holds: true,
+};
+/// A device whose grant changed while its open ran.
+const CHANGED: Device = Device {
+    terminal: true,
+    holds: false,
+};
 
 fn key(path: &Path) -> String {
     RealPath::resolve(path).unwrap().as_str().to_owned()
@@ -81,14 +97,23 @@ fn browse(path: Option<&Path>, child: Option<&str>) -> BrowseFolder {
     }
 }
 
+const PEER: [u8; 32] = [7; 32];
+
+fn granted(place: &Place, device: &Device, request: Request) -> Result<Response, EngineError> {
+    place
+        .engine
+        .handle_granted(request, &PEER, place.engine.admission(), device)
+}
+
 fn remote(
     place: &Place,
     device: &Device,
     request: BrowseFolder,
 ) -> Result<FolderListing, EngineError> {
-    place
-        .engine
-        .browse_remote(&request, place.engine.admission(), device)
+    granted(place, device, Request::BrowseFolder(request)).map(|response| match response {
+        Response::FolderListing(listing) => listing,
+        other => panic!("{other:?}"),
+    })
 }
 
 fn names(listing: &FolderListing) -> Vec<&str> {
@@ -373,4 +398,169 @@ fn a_remote_browse_with_no_grant_of_the_engine_process_reaches_as_little_as_a_de
     let request = Request::BrowseFolder(browse(Some(&place.outside), None));
     let refused = place.engine.handle_remote(request, &[7; 32]).unwrap_err();
     assert_eq!(refused.code, ErrorCode::PermissionDenied);
+}
+
+/// The open of the folder that a browse of `device` read, with `approve`.
+fn picked(place: &Place, device: &Device, path: &Path, approve: bool) -> OpenWorkspace {
+    let listing = remote(place, device, browse(Some(path), None)).unwrap();
+    OpenWorkspace {
+        watch: None,
+        path: listing.path,
+        approve: approve.then_some(true),
+        picked_folder_version: listing.folder_version,
+    }
+}
+
+fn open(place: &Place, device: &Device, open: OpenWorkspace) -> Result<Workspace, EngineError> {
+    granted(place, device, Request::OpenWorkspace(open)).map(|response| match response {
+        Response::Workspace(workspace) => workspace,
+        other => panic!("{other:?}"),
+    })
+}
+
+/// Whether a device with no terminal reaches the files of `path`.
+fn files_reach(place: &Place, path: &Path) -> bool {
+    let request = Request::OpenFolder(OpenFolder {
+        path: path.to_str().unwrap().to_owned(),
+        ..OpenFolder::default()
+    });
+    granted(place, &FILES, request).is_ok()
+}
+
+#[test]
+fn a_device_that_may_run_terminals_shares_the_folder_that_it_picks() {
+    let place = place();
+    assert!(!files_reach(&place, &place.outside));
+    let request = picked(&place, &TERMINAL, &place.outside, true);
+    let workspace = open(&place, &TERMINAL, request).unwrap();
+    assert_eq!(workspace.key, key(&place.outside));
+    assert_eq!(workspace.file, None);
+    assert_eq!(workspace.projects, [key(&place.outside)]);
+    // Each device that reads files now reaches the folder, as after a share
+    // of the owner.
+    assert!(files_reach(&place, &place.outside));
+    let listing = remote(&place, &FILES, browse(Some(&place.outside), None)).unwrap();
+    assert!(listing.can_open);
+    assert!(!listing.shares_on_open);
+}
+
+#[test]
+fn a_picked_open_that_does_not_share_has_the_reach_of_each_remote_open() {
+    let place = place();
+    let outside = picked(&place, &TERMINAL, &place.outside, true);
+    // With no approve, or from a device with no terminal, or with no grant
+    // of the engine process, the open has the ordinary reach.
+    let without_approve = OpenWorkspace {
+        approve: None,
+        ..outside.clone()
+    };
+    assert_eq!(
+        code(open(&place, &TERMINAL, without_approve)),
+        ErrorCode::PermissionDenied
+    );
+    assert_eq!(
+        code(open(&place, &FILES, outside.clone())),
+        ErrorCode::PermissionDenied
+    );
+    let refused = place
+        .engine
+        .handle_remote(Request::OpenWorkspace(outside), &PEER)
+        .unwrap_err();
+    assert_eq!(refused.code, ErrorCode::PermissionDenied);
+    assert!(!files_reach(&place, &place.outside));
+
+    // A folder of the projects root opens for each device.
+    let api = place.root.join("api");
+    let workspace = open(&place, &FILES, picked(&place, &FILES, &api, false)).unwrap();
+    assert_eq!(workspace.key, key(&api));
+}
+
+#[test]
+fn a_picked_open_refuses_a_changed_folder_a_watch_and_a_file() {
+    let place = place();
+    let request = picked(&place, &TERMINAL, &place.outside, true);
+    let watch = OpenWorkspace {
+        watch: Some(true),
+        ..request.clone()
+    };
+    assert_eq!(
+        code(open(&place, &TERMINAL, watch)),
+        ErrorCode::InvalidArgument
+    );
+    let other = OpenWorkspace {
+        picked_folder_version: Some("0:0".to_owned()),
+        ..request.clone()
+    };
+    assert_eq!(code(open(&place, &TERMINAL, other)), ErrorCode::Conflict);
+    // Another folder at the same path is not the folder that the user picked.
+    std::fs::rename(&place.outside, place.outside.with_extension("old")).unwrap();
+    std::fs::create_dir(&place.outside).unwrap();
+    assert_eq!(
+        code(open(&place, &TERMINAL, request.clone())),
+        ErrorCode::Conflict
+    );
+    assert!(!files_reach(&place, &place.outside));
+    // A workspace file is not a folder, also for the owner.
+    let file = place.root.join("team.vvorkflow-workspace");
+    std::fs::write(&file, "{\"projects\": []}").unwrap();
+    let file_open = OpenWorkspace {
+        path: file.to_str().unwrap().to_owned(),
+        ..request
+    };
+    assert_eq!(
+        code(open(&place, &TERMINAL, file_open.clone())),
+        ErrorCode::InvalidArgument
+    );
+    let here = place.engine.handle(Request::OpenWorkspace(file_open));
+    assert_eq!(code(here), ErrorCode::InvalidArgument);
+}
+
+#[test]
+fn a_picked_open_shares_nothing_private_hidden_or_after_a_change_of_the_grant() {
+    let place = place();
+    let request = picked(&place, &TERMINAL, &place.outside, true);
+    assert_eq!(
+        code(open(&place, &CHANGED, request.clone())),
+        ErrorCode::PermissionDenied
+    );
+    assert!(!files_reach(&place, &place.outside));
+
+    let private = OpenWorkspace {
+        path: place.root.join(".vvorkflow").to_str().unwrap().to_owned(),
+        ..request.clone()
+    };
+    assert_eq!(
+        code(open(&place, &TERMINAL, private)),
+        ErrorCode::PermissionDenied
+    );
+
+    place
+        .engine
+        .set_hidden_workspaces(Arc::new(Hidden(BTreeSet::from([key(&place.outside)]))));
+    assert_eq!(
+        code(open(&place, &TERMINAL, request)),
+        ErrorCode::PermissionDenied
+    );
+    assert!(!files_reach(&place, &place.outside));
+}
+
+// The owner on this computer opens a picked folder with the same checks,
+// and shares it with approve.
+#[test]
+fn the_owner_opens_and_shares_a_picked_folder_with_the_same_checks() {
+    let place = place();
+    let request = picked(&place, &TERMINAL, &place.outside, true);
+    let stale = OpenWorkspace {
+        picked_folder_version: Some("0:0".to_owned()),
+        ..request.clone()
+    };
+    assert_eq!(
+        code(place.engine.handle(Request::OpenWorkspace(stale))),
+        ErrorCode::Conflict
+    );
+    place
+        .engine
+        .handle(Request::OpenWorkspace(request))
+        .unwrap();
+    assert!(files_reach(&place, &place.outside));
 }

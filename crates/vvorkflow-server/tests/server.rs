@@ -1573,7 +1573,8 @@ async fn a_remote_client_needs_the_token() {
 
 /// A client with the token can already run each command on the engine
 /// computer, so the folder picker reads each folder of it for that client,
-/// but not the private folder of the projects root.
+/// but not the private folder of the projects root, and its open of the
+/// picked folder shares it.
 #[tokio::test]
 async fn a_client_with_the_token_browses_each_folder_but_the_private_one() {
     let place = place();
@@ -1601,7 +1602,20 @@ async fn a_client_with_the_token_browses_each_folder_but_the_private_one() {
     let refused = request(&mut remote, 3, "folder.browse", browse).await;
     assert_eq!(refused["error"]["code"], "permissionDenied", "{refused}");
 
-    request(&mut remote, 4, "shutdown", json!({})).await;
+    let open = json!({
+        "path": listing["path"],
+        "approve": true,
+        "pickedFolderVersion": listing["folderVersion"],
+    });
+    let opened = request(&mut remote, 4, "workspace.open", open).await;
+    assert!(opened["result"]["key"].is_string(), "{opened}");
+    let recent = request(&mut remote, 5, "workspace.recent", json!({})).await;
+    assert_eq!(
+        recent["result"][0]["key"], opened["result"]["key"],
+        "{recent}"
+    );
+
+    request(&mut remote, 6, "shutdown", json!({})).await;
     server.await.unwrap().unwrap();
 }
 
@@ -2148,6 +2162,7 @@ async fn a_hide_of_the_owner_ends_the_remote_connections_before_its_answer() {
             approve: Some(true),
             watch: None,
             path: outside.to_string_lossy().into_owned(),
+            picked_folder_version: None,
         })
         .unwrap();
     let endpoint = place.endpoint.clone();

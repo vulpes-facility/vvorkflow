@@ -24,7 +24,7 @@ pub(crate) fn admit(request: &mut Request) -> Result<(), EngineError> {
         });
     }
     if let OpenWorkspace(open) = &request
-        && open.approve == Some(true)
+        && (open.approve == Some(true) || open.picked_folder_version.is_some())
     {
         return Err(EngineError {
             code: ErrorCode::PermissionDenied,
@@ -113,6 +113,12 @@ mod tests {
         let error = admit(&mut request(
             "workspace.open",
             json!({ "path": "/srv/ci", "approve": true }),
+        ))
+        .unwrap_err();
+        assert_eq!(error.code, ErrorCode::PermissionDenied);
+        let error = admit(&mut request(
+            "workspace.open",
+            json!({ "path": "/srv/ci", "pickedFolderVersion": "1:2" }),
         ))
         .unwrap_err();
         assert_eq!(error.code, ErrorCode::PermissionDenied);
