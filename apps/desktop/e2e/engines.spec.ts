@@ -28,7 +28,12 @@ async function openEngines(page: Page, url = story) {
   await engineSettings(page)
   const connections = page.getByRole('group', { name: 'Engine connections' })
   await expect(connections).toBeVisible()
-  return { connections }
+  // The tab takes focus after the palette closes. Wait before focusing a control.
+  const content = page
+    .getByRole('tabpanel', { name: 'Settings', exact: true })
+    .getByRole('region', { name: 'Settings', exact: true })
+  await expect(content).toBeFocused()
+  return { connections, content }
 }
 
 test('retrying a credential of an engine that this window does not use keeps the window in place', async ({
@@ -56,14 +61,10 @@ test('retrying a credential of an engine that this window does not use keeps the
 test('Engine settings opens Engine in Settings and reuses the tab after a search', async ({
   page,
 }) => {
-  const { connections } = await openEngines(page)
+  const { connections, content } = await openEngines(page)
   const tab = page.getByRole('tab', { name: 'Settings', exact: true })
   const search = page.getByRole('textbox', { name: 'Search settings' })
-  const content = page
-    .getByRole('tabpanel', { name: 'Settings', exact: true })
-    .getByRole('region', { name: 'Settings', exact: true })
   await expect(tab).toHaveAttribute('aria-selected', 'true')
-  await expect(content).toBeFocused()
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(
     page.getByRole('button', { name: 'Manage engines' }),
@@ -850,13 +851,17 @@ test('the summary of the shared workspaces has its own line in a window of 320 p
   page,
 }) => {
   await openEngines(page, story.replace('--engines', '--engines-sharing'))
-  await page.setViewportSize({ width: 320, height: 640 })
-  const manage = page
-    .getByRole('group', { name: 'Shared workspaces' })
-    .getByRole('button', { name: 'Manage…' })
+  const viewport = { width: 320, height: 640 }
+  await page.setViewportSize(viewport)
+  const row = page.getByRole('group', { name: 'Shared workspaces' })
+  const manage = row.getByRole('button', { name: 'Manage…' })
   await expect(manage).toHaveAccessibleDescription(
     '2 shared, 1 hidden, 1 not shared',
   )
+  // The Settings tab can keep its previous width for a frame after the resize.
+  await expect
+    .poll(async () => (await row.boundingBox())?.width)
+    .toBeLessThanOrEqual(viewport.width)
   const [summary, button] = await manage.evaluate((element) => {
     const text = document.getElementById(
       element.getAttribute('aria-describedby')!,
