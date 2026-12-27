@@ -417,7 +417,8 @@ export function phoneIPC(
       case 'hello':
         if (link.unreachable > 0) {
           link.unreachable -= 1
-          throw { code: 'failedPrecondition', message: 'The PC is offline.' }
+          // The code of the app core for a PC that it cannot reach.
+          throw { code: 'unavailable', message: 'The PC is offline.' }
         }
         if (link.refused)
           throw { code: 'permissionDenied', message: 'Trust was revoked.' }
