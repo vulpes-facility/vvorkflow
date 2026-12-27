@@ -81,7 +81,7 @@ The packages of the Linux engine put `LICENSE` before the notices ([Linux engine
    A crate or a package with a different license, or with no license, stops the build, which gives its name.\
    Only the owner adds a license to the list, with a reason of one line.
 5. Each product has one plain-text file, `third-party-notices.txt`, in the places of this table.\
-   The desktop app shows it from **Help > About vvorkflow** ([Menus](../architecture/workbench.md#menus), rule 6), and Android from the [screen of the PCs](../architecture/android.md#version-and-licenses).
+   The desktop app shows it from **Help > About vvorkflow** ([Menus](../architecture/workbench.md#menus), rule 6), and Android from the [Settings](../architecture/android.md#settings).
 
 | Product                                | Packages                | Places of the notices                                                                                                      |
 | -------------------------------------- | ----------------------- | -------------------------------------------------------------------------------------------------------------------------- |

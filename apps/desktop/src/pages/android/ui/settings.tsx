@@ -24,6 +24,7 @@ import { Button, SettingsSwitch } from '@/shared/ui'
 import { androidSettings } from '../api/settings-storage'
 import { useBackLayer } from '../model/back'
 import { useFileTextZoom, useTerminalTextZoom } from '../model/text-zoom'
+import { AboutRow } from './about-row'
 import { IconAction, TopBar } from './controls'
 
 export type OpenSettings = (button: HTMLButtonElement) => void
@@ -305,17 +306,20 @@ export function Settings({
   const terminal = useTerminalTextZoom()
   const file = useFileTextZoom()
   const view = useRef<HTMLElement>(null)
+  const [licenses, setLicenses] = useState(false)
   useBackLayer(onClose)
+  useBackLayer(licenses ? () => setLicenses(false) : undefined)
   useLayoutEffect(() => {
     view.current?.focus({ preventScroll: true })
   }, [])
   useEffect(() => {
+    if (licenses) return
     const escape = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose()
     }
     document.addEventListener('keydown', escape)
     return () => document.removeEventListener('keydown', escape)
-  }, [onClose])
+  }, [licenses, onClose])
   return (
     <main
       ref={view}
@@ -356,6 +360,7 @@ export function Settings({
             />
           </section>
           <Reset />
+          <AboutRow open={licenses} setOpen={setLicenses} />
         </div>
       </div>
     </main>

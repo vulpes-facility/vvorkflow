@@ -14,7 +14,7 @@ import {
 
 /**
  * The third-party licenses of this build (`docs/architecture/workbench.md`,
- * "Menus", and `docs/architecture/android.md`, "Version and licenses"): the
+ * "Menus", and `docs/architecture/android.md`, "Settings"): the
  * notices that `read` gives, read-only in a scroll area. The dialog has a
  * fixed size, so that it keeps its size while it reads. A build without
  * notices, such as a development build, shows a note.
