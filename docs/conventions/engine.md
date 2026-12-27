@@ -55,4 +55,5 @@ These rules keep each request of the protocol inside the folders that the user o
     A device with no terminal permission reads only the folders that rule 9 lets it reach.\
     A device with the terminal permission, and a client with the token, read each folder of a volume of the computer, except the private folder `.vvorkflow` of the projects root, because they can already run each command as the user ([Engine connections](../architecture/peers.md#remote-engine), rule 5).\
     The engine decides the reach from the text of the path before any lookup, and again from the real path after the lookup, and it opens the folder as a directory handle, which MUST pass the check of the volumes and still lead to the same folder.\
+    On Windows, the text of the path MUST name a drive, so a remote browse never looks up a share and never opens a connection to another computer.\
     The engine process gives the grant of the device through `vvorkflow_engine::Grant`, so the engine knows neither the store of the grants nor the connection.

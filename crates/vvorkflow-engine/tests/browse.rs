@@ -264,6 +264,20 @@ impl Volumes for Network {
 #[test]
 fn a_remote_device_browses_no_folder_on_a_network_volume() {
     let place = place();
+    // A share is refused by its text, before any lookup.
+    #[cfg(windows)]
+    for device in [&FILES, &TERMINAL] {
+        for share in [r"\\localhost\nothing\x", r"\\?\UNC\localhost\nothing\x"] {
+            let request = BrowseFolder {
+                path: Some(share.to_owned()),
+                child: None,
+            };
+            assert_eq!(
+                code(remote(&place, device, request)),
+                ErrorCode::PermissionDenied
+            );
+        }
+    }
     place.engine.set_volumes(Arc::new(Network));
     for device in [&FILES, &TERMINAL] {
         assert_eq!(
@@ -290,17 +304,37 @@ fn a_large_folder_gives_its_first_folders_by_name_and_tells_that_it_has_more() {
     );
 }
 
+/// Makes `link` a link to the folder `target`: a junction on Windows.
+fn link_folder(target: &Path, link: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    #[cfg(windows)]
+    {
+        let status = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(link)
+            .arg(target)
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+}
+
 // A link counts only when it leads to a folder that the device reaches, so
 // that no answer names a link that leads out of the reach.
-#[cfg(unix)]
 #[test]
 fn a_link_counts_only_when_it_leads_into_the_reach() {
-    use std::os::unix::fs::symlink;
     let place = place();
-    symlink(&place.outside, place.root.join("out")).unwrap();
-    symlink(place.root.join("api"), place.root.join("to-api")).unwrap();
-    symlink(place.root.join(".vvorkflow"), place.outside.join("private")).unwrap();
-    symlink(place.root.join("notes.md"), place.root.join("to-notes")).unwrap();
+    link_folder(&place.outside, &place.root.join("out"));
+    link_folder(&place.root.join("api"), &place.root.join("to-api"));
+    link_folder(
+        &place.root.join(".vvorkflow"),
+        &place.outside.join("private"),
+    );
+    // A link to a file is no folder.
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(place.root.join("notes.md"), place.root.join("to-notes")).unwrap();
 
     let root = remote(&place, &FILES, browse(None, None)).unwrap();
     assert_eq!(names(&root), ["api", "to-api", "web"]);

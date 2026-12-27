@@ -99,6 +99,9 @@ impl Engine {
         let name = text.to_string_lossy().into_owned();
         // The text first: the engine looks up no path out of the reach.
         let refused = || crate::not_shared(&name);
+        if reader != Reader::Owner && !names_a_drive(&text) {
+            return Err(refused());
+        }
         match reader {
             Reader::Owner => {}
             Reader::Terminal if self.lexically_private(&text) => return Err(refused()),
@@ -271,6 +274,27 @@ fn child_name(name: &str) -> Result<PathBuf, EngineError> {
         ));
     }
     Ok(path.to_path_buf())
+}
+
+/// Whether the text of a path names a drive of Windows, as `C:\` or
+/// `\\?\C:\`: a remote browse looks up no share, device or volume with no
+/// letter, so it never opens a connection to another computer. Each
+/// absolute path of Unix passes.
+fn names_a_drive(path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        use std::path::Prefix;
+        matches!(
+            path.components().next(),
+            Some(Component::Prefix(prefix))
+                if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        true
+    }
 }
 
 /// The path of an answer, which a person reads and the client sends back:
