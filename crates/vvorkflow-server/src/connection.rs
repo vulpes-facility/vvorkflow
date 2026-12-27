@@ -47,6 +47,14 @@ use vvorkflow_protocol::{
 
 use crate::{Client, MAX_MESSAGE, Stop, Token};
 
+mod files;
+mod search;
+mod workspace;
+
+use files::{copy_range, loose_entry, loose_tab};
+use search::run_search;
+use workspace::forget_workspace;
+
 /// The time that the engine waits for the client to take a byte. A client
 /// that takes none for this time loses its connection; a large frame that
 /// moves is not a reason.
@@ -1578,100 +1586,6 @@ async fn read<S>(
     }
 }
 
-/// A part of a request that a blocking thread runs on the engine.
-type EngineWork = dyn FnOnce(&Engine) -> Result<(), EngineError> + Send;
-
-/// Takes a workspace out of the recent workspaces of the engine, after the
-/// checks that only the engine process can do: no workbench shows it, and no
-/// terminal of an earlier engine runs in it. The engine checks its own
-/// terminals and drafts. A remote client gets no answer about a workspace
-/// out of its reach.
-async fn forget_workspace(
-    engine: Arc<Engine>,
-    ide: &crate::ide::Ide,
-    earlier: Option<crate::router::SessionRouter>,
-    forget: vvorkflow_protocol::ForgetWorkspace,
-    admission: Option<vvorkflow_engine::Admission>,
-) -> Result<Response, EngineError> {
-    // The check and the commit run on their threads under the admission of
-    // the connection.
-    let blocking = |work: Box<EngineWork>| {
-        let engine = Arc::clone(&engine);
-        async move {
-            tokio::task::spawn_blocking(move || admitted(&engine, admission, || work(&engine)))
-                .await
-                .unwrap_or_else(|error| {
-                    let message = format!("The request stopped: {error}");
-                    Err(refusal(ErrorCode::FailedPrecondition, message))
-                })
-        }
-    };
-    if admission.is_some() {
-        let request = Request::ForgetWorkspace(forget.clone());
-        blocking(Box::new(move |engine| {
-            engine.refuse_outside_projects(&request)
-        }))
-        .await?;
-    }
-    let refused = |message: &str| Err(refusal(ErrorCode::FailedPrecondition, message.into()));
-    if ide.watched(&forget.key) {
-        return refused("A workbench shows this workspace.");
-    }
-    if let Some(router) = earlier
-        && router
-            .list_sessions(Vec::new())
-            .await
-            .iter()
-            .any(|info| info.workspace.as_deref() == Some(forget.key.as_str()))
-    {
-        return refused("A terminal of this workspace runs.");
-    }
-    blocking(Box::new(move |engine| engine.forget_workspace(forget))).await?;
-    Ok(Response::Done(Done {}))
-}
-
-/// Runs a search on a worker, out of the requests of the connection, so
-/// that the search does not take the place of a request while the client
-/// reads its pages.
-fn run_search(
-    engine: &Arc<vvorkflow_engine::Engine>,
-    workers: &Arc<Semaphore>,
-    attached: &Attached,
-    text: vvorkflow_protocol::SearchText,
-    search: &Arc<crate::search::TextSearch>,
-) {
-    let (engine, workers) = (Arc::clone(engine), Arc::clone(workers));
-    let (remote, admission) = (attached.remote.is_some(), attached.admission);
-    let search = Arc::clone(search);
-    tokio::spawn(crate::search::TextSearch::stop_when_idle(Arc::downgrade(
-        &search,
-    )));
-    tokio::spawn(async move {
-        let Ok(worker) = workers.acquire_owned().await else {
-            let message = "The engine stops.".to_owned();
-            search.end(Err(refusal(ErrorCode::FailedPrecondition, message)));
-            return;
-        };
-        let searching = Arc::clone(&search);
-        let end = tokio::task::spawn_blocking(move || {
-            let _worker = worker;
-            admitted(&engine, admission, || {
-                if remote {
-                    let request = Request::SearchText(text.clone());
-                    engine.refuse_outside_projects(&request)?;
-                }
-                engine.search_text(&text, &searching.stop, |found| searching.found(found))
-            })
-        })
-        .await
-        .unwrap_or_else(|error| {
-            let message = format!("The request stopped: {error}");
-            Err(refusal(ErrorCode::FailedPrecondition, message))
-        });
-        search.end(end);
-    });
-}
-
 /// What the reader does with a message of the client.
 enum Read {
     Request(u64, Box<Request>),
@@ -1842,139 +1756,6 @@ async fn close(send: &mpsc::Sender<Message>, code: CloseCode, reason: &'static s
         reason: reason.into(),
     };
     let _ = send.send(Message::Close(Some(frame))).await;
-}
-
-/// The answer of `entry.resolveLoose` for the loose file of a token, or
-/// the error of a token that no longer holds.
-fn loose_entry(file: Option<vvorkflow_engine::locate::LooseFile>) -> Result<Response, EngineError> {
-    let file = file.ok_or_else(loose_gone)?;
-    let path = file.path.as_path().to_str().ok_or_else(|| {
-        refusal(
-            ErrorCode::InvalidArgument,
-            "The path is not UTF-8.".to_owned(),
-        )
-    })?;
-    Ok(Response::Entry(vvorkflow_protocol::ResolvedEntry {
-        path: path.to_owned(),
-        kind: vvorkflow_protocol::EntryKind::File,
-    }))
-}
-
-/// The answer of a request of a tab of a loose file of the local app
-/// (`docs/architecture/files.md`, "Files outside the worktrees"): the open
-/// and the close of its token, and the read and the write of its text, only
-/// through a token that the tab opened.
-fn loose_tab(
-    engine: &Engine,
-    loose: &crate::loose::LooseFiles,
-    request: Request,
-    now: std::time::Instant,
-) -> Result<Response, EngineError> {
-    let done = Response::Done(Done {});
-    match request {
-        Request::OpenLoose(open) => {
-            loose
-                .open(&open.token, engine, now)
-                .ok_or_else(loose_gone)?;
-            Ok(done)
-        }
-        Request::CloseLoose(close) => {
-            loose.end(&close.token);
-            Ok(done)
-        }
-        Request::ReadLoose(read) => {
-            let file = loose
-                .opened(&read.token, engine, now)
-                .ok_or_else(tab_gone)?;
-            Ok(Response::Text(engine.read_loose(&file)?))
-        }
-        Request::WriteLoose(write) => {
-            let file = loose
-                .opened(&write.token, engine, now)
-                .ok_or_else(tab_gone)?;
-            let version = engine.write_loose(&file, &write.text, &write.expected)?;
-            Ok(Response::Version(version))
-        }
-        Request::CreateLoose(create) => {
-            let (file, version) =
-                engine.create_loose(&create.path, &create.text, &create.worktrees)?;
-            let name = file.name.clone();
-            let token = loose
-                .keep_created(file, create.worktrees, now)
-                .ok_or_else(|| {
-                    refusal(
-                        ErrorCode::FailedPrecondition,
-                        "The connection ended.".to_owned(),
-                    )
-                })?;
-            Ok(Response::LooseCreated(vvorkflow_protocol::LooseCreated {
-                token,
-                name,
-                version: version.version,
-            }))
-        }
-        _ => Err(refusal(
-            ErrorCode::InvalidArgument,
-            "This is no request of a loose file.".to_owned(),
-        )),
-    }
-}
-
-/// A part of a file for a copy on the computer of the client. Each part
-/// commits only while the connection is active, under its admission, as an
-/// open does; a loose file only while its token holds.
-fn copy_range(
-    engine: &Engine,
-    loose: &crate::loose::LooseFiles,
-    lifetime: &Lifetime,
-    admission: Option<vvorkflow_engine::Admission>,
-    read: &vvorkflow_protocol::ReadCopyRange,
-    generation: &str,
-) -> Result<vvorkflow_protocol::CopyRange, EngineError> {
-    use vvorkflow_engine::copy::{CopyFile, Part};
-    let part = || Part {
-        offset: read.offset,
-        length: read.length,
-        revision: read.revision.as_deref(),
-    };
-    let now = std::time::Instant::now();
-    lifetime
-        .while_open(|| match &read.source {
-            vvorkflow_protocol::CopySource::Entry { worktree, path } => {
-                admitted(engine, admission, || {
-                    let file = CopyFile::Entry { worktree, path };
-                    engine.read_copy_range(file, part(), generation)
-                })
-            }
-            vvorkflow_protocol::CopySource::Loose { token } => {
-                let file = loose.file(token, engine, now).ok_or_else(loose_gone)?;
-                admitted(engine, admission, || {
-                    engine.read_copy_range(CopyFile::Loose(&file), part(), generation)
-                })
-            }
-        })
-        .unwrap_or_else(|| {
-            let message = "The connection ended.".to_owned();
-            Err(refusal(ErrorCode::FailedPrecondition, message))
-        })
-}
-
-/// The error of a token of a loose file that no longer holds.
-fn loose_gone() -> EngineError {
-    refusal(
-        ErrorCode::NotFound,
-        "The file of this link changed, or the link is too old. Point at the link again."
-            .to_owned(),
-    )
-}
-
-/// The error of a token of a tab that no longer holds.
-fn tab_gone() -> EngineError {
-    refusal(
-        ErrorCode::NotFound,
-        "This tab no longer reaches its file: the file moved, another file replaced it, or the engine started again. Open it again from the terminal."
-            .to_owned(),
-    )
 }
 
 fn refusal(code: ErrorCode, message: String) -> EngineError {
