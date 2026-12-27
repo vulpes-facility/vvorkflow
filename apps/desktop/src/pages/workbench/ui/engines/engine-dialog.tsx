@@ -8,13 +8,20 @@ import {
 } from '@/shared/ui'
 import { errorText } from '@/shared/lib'
 
-/** Keep the question and any error visible until the engine or the app accepts the change. */
+/**
+ * Keep the question and any error visible until the engine or the app
+ * accepts the change. With no `action`, the dialog shows its content, such
+ * as a list with an action on each row, and only closes: the `problem` of
+ * its content shows at the start of the footer, in two lines at most, so
+ * the content never moves (`docs/conventions/design.md`, "Shell", item 6).
+ */
 export function EngineDialog({
   open,
   title,
   action,
   destructive,
   disabled,
+  problem,
   children,
   onSubmit,
   onClose,
@@ -22,11 +29,12 @@ export function EngineDialog({
 }: {
   open: boolean
   title: string
-  action: string
+  action?: string
   destructive?: boolean
   disabled?: boolean
+  problem?: string
   children: ReactNode
-  onSubmit: () => Promise<void>
+  onSubmit?: () => Promise<void>
   onClose: () => void
   finalFocus: () => HTMLElement | null
 }) {
@@ -39,12 +47,12 @@ export function EngineDialog({
   }
   if (!open && error !== undefined) setError(undefined)
   async function apply() {
-    if (!open || pending || disabled) return
+    if (!open || pending || disabled || !onSubmit) return
     submit.current?.focus()
     setPending(true)
     setError(undefined)
     await Promise.resolve()
-      .then(() => onSubmit())
+      .then(onSubmit)
       .then(() => close())
       .catch((reason: unknown) => setError(errorText(reason)))
       .finally(() => setPending(false))
@@ -83,23 +91,36 @@ export function EngineDialog({
                 Working…
               </span>
             )}
+            {!action && (
+              // The live region stays in the dialog, so that a screen
+              // reader reads each new problem. Its two lines are as high as
+              // the button.
+              <p
+                role="alert"
+                className="mr-auto line-clamp-2 min-w-0 flex-1 basis-0 text-xs wrap-anywhere text-destructive"
+              >
+                {problem}
+              </p>
+            )}
             <Button
               type="button"
-              variant="ghost"
+              variant={action ? 'ghost' : 'outline'}
               disabled={pending}
               onClick={close}
             >
-              Cancel
+              {action ? 'Cancel' : 'Close'}
             </Button>
-            <Button
-              ref={submit}
-              type="submit"
-              variant={destructive ? 'destructive' : 'default'}
-              disabled={pending || disabled}
-              focusableWhenDisabled={pending}
-            >
-              {action}
-            </Button>
+            {action && (
+              <Button
+                ref={submit}
+                type="submit"
+                variant={destructive ? 'destructive' : 'default'}
+                disabled={pending || disabled}
+                focusableWhenDisabled={pending}
+              >
+                {action}
+              </Button>
+            )}
           </DialogFooter>
         </form>
       </DialogContent>

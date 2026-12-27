@@ -132,8 +132,11 @@ The owner decides which workspaces the other devices see, and which projects out
     A change that is saved but waits too long for a connection fails with that problem, and each window reads the list again.\
     Each engine process watches the list of its root and makes its policy again when the file changes, so an earlier engine that keeps the connections of other devices after a handover ends the ones that a hide on the primary engine takes away, soon after the answer.\
     A workspace in the projects root is **Shared** when it lists no project outside the root or when its approval holds, and a workspace outside the root is **Shared** only when its approval holds.\
-    The **Engine** category of Settings lists them with the action that changes each one, **Hide**, **Show** or **Share**.\
-    The status bar tells the problems of this list while the Settings tab is the active one, and a list that cannot be read has the action **Reset list** there, so the rows never move.\
+    The **Engine** category of Settings shows them in one row, **Shared workspaces**, which the search of Settings finds: the number of the workspaces in each state, such as `2 shared, 1 hidden, 1 not shared`, and the button **Manage…**.\
+    The row keeps one height: it shows **Reading…** before the first answer and **Unavailable** after a read that failed.\
+    **Manage…** opens a modal dialog that reads the list again and shows each workspace with its state and the action that changes it, **Hide**, **Show** or **Share**.\
+    An action keeps the focus on its button, and the footer of the dialog tells a failed action and the problems of the list, so the rows never move.\
+    The status bar tells the problems of this list while the Settings tab is the active one, and a list that cannot be read has the action **Reset list** there.\
     The menu of a row of the local engine in the Workspaces view has the same action ([Workspaces view](workbench.md#workspaces-view), rule 4).
 
 Status: testing.\
@@ -141,7 +144,7 @@ The engine tests in `crates/vvorkflow-engine/tests/sharing.rs` cover the rules a
 The engine tests in `crates/vvorkflow-engine/tests/browse.rs` cover the browse and the open of the folder picker for each grant, also a folder that changed, a watch, a workspace file, the private folder, a hidden workspace and a grant that changed.\
 The unit tests in `crates/vvorkflow-engine/src/sharing.rs` cover the commit after a contraction, a watch that a contraction comes during, the spellings of a hidden key and the volume checks on Windows, macOS and Linux, and the unit test in `crates/vvorkflow-server/src/connection.rs` covers a watch that a worker registers while its connection ends.\
 The unit tests in `crates/vvorkflow-server/src/hidden.rs` cover the rules of the list and its marker, the lock with eight stores of one root, a late reset, two roots and the watch of an engine; the unit test in `crates/vvorkflow-server/src/sharing.rs` covers the wait for the connections that a change ends, the one in `crates/vvorkflow-server/src/direct/access/primary.rs` covers the refusal of a secondary engine, the one in `crates/vvorkflow-server/src/connection.rs` covers the stop of the writer before the end of its connection, and `crates/vvorkflow-server/tests/server.rs` covers a hide and a show on the local access endpoint with a remote client.\
-The screen tests in `apps/desktop/e2e/engines.spec.ts` and `apps/desktop/e2e/workbench.spec.ts` cover Settings and the menu of the Workspaces view.\
+The screen tests in `apps/desktop/e2e/engines.spec.ts` and `apps/desktop/e2e/workbench.spec.ts` cover the row and the dialog of Settings and the menu of the Workspaces view, and the unit tests in `apps/desktop/tests/sharing.test.ts` cover the numbers of the row.\
 The [workspace commands](../../README.md#manage-workspace-visibility-from-the-terminal) run against a disposable engine in `crates/vvorkflow-server/tests/admin.rs`.
 
 ### Local administration

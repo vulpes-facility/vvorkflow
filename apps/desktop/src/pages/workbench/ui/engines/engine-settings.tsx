@@ -13,7 +13,6 @@ import { Button, DialogDescription, IconButton, Input } from '@/shared/ui'
 import { CloseGuardContext } from '../../model/close-guard'
 import { ServerUpdate } from './server-update'
 import { AccessSettings } from './access-settings'
-import { SharingSettings } from './sharing-settings'
 import { EngineDialog } from './engine-dialog'
 import { Grants, PermissionNames } from './pairing'
 import { AddEngine, type Method } from './add-engine'
@@ -49,13 +48,10 @@ export function EngineSettings({
   version,
   serverUpdate,
   source,
-  panel,
 }: {
   version?: string
   serverUpdate?: boolean
   source: EngineSource
-  /** The Settings tab, whose notices the status bar shows. */
-  panel: string
 }) {
   const list = useQuery({ queryKey: ['engines'], queryFn: source.list })
   const { access } = source
@@ -291,15 +287,6 @@ export function EngineSettings({
             )
           )}
         </section>
-      )}
-      {!receiving && source.sharing && (
-        <div className="border-b border-hairline pb-3">
-          <SharingSettings
-            sharing={source.sharing}
-            disabled={busy}
-            panel={panel}
-          />
-        </div>
       )}
       {!receiving && current && !enabled && (
         <p role="status" className="text-xs">

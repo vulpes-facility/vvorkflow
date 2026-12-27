@@ -366,8 +366,9 @@ export const EnginesUpdateLight: Story = {
 export const EnginesUpdateReflow320: Story = { ...EnginesUpdate }
 
 /**
- * Engine settings with the shared workspaces of the local engine: shared,
- * hidden and not shared ones, each with the action that changes it.
+ * Engine settings with the row of the shared workspaces of the local engine,
+ * whose dialog the screen tests open: shared, hidden and not shared ones,
+ * each with the action that changes it.
  */
 export const EnginesSharing: Story = {
   ...Engines,

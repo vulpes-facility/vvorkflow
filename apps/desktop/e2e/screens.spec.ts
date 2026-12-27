@@ -233,6 +233,9 @@ const screens = [
   'screens-workbench--engines-receive-reflow-320',
   'screens-workbench--engines-error',
   'screens-workbench--engines-error-reflow-320',
+  'screens-workbench--engines-sharing',
+  'screens-workbench--engines-sharing-light',
+  'screens-workbench--engines-sharing-reflow-320',
   'screens-editor--type-script-dark',
   'screens-editor--type-script-light',
   'screens-editor--markdown',
@@ -377,6 +380,7 @@ const viewports: Record<string, { width: number; height: number }> = {
   'screens-workbench--engines-address-reflow-320': { width: 320, height: 560 },
   'screens-workbench--engines-receive-reflow-320': { width: 320, height: 640 },
   'screens-workbench--engines-error-reflow-320': { width: 320, height: 640 },
+  'screens-workbench--engines-sharing-reflow-320': { width: 320, height: 640 },
   'screens-workbench--new-project-error-reflow-320': {
     width: 320,
     height: 256,
@@ -1263,6 +1267,14 @@ for (const id of screens) {
         await page
           .getByLabel('Address', { exact: true })
           .fill('100.64.0.8:7879')
+      }
+      if (id.includes('engines-sharing')) {
+        await page.getByRole('button', { name: 'Manage…' }).click()
+        await page
+          .getByRole('dialog', { name: 'Shared workspaces' })
+          .getByRole('listitem')
+          .first()
+          .waitFor()
       }
       if (id.includes('engines-receive')) {
         await page.getByRole('button', { name: 'Allow pairing' }).click()

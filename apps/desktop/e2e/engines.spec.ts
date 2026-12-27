@@ -643,29 +643,75 @@ for (const trigger of [
   })
 }
 
-// The shared workspaces of the local engine in Engine settings
-// (docs/architecture/peers.md, "Shared workspaces").
-test('Engine settings hides, shows and shares the workspaces of this computer', async ({
+// The shared workspaces of the local engine in Engine settings: one row,
+// whose dialog changes what the other devices see (docs/architecture/peers.md,
+// "Shared workspaces", rule 13).
+test('Engine settings hides, shows and shares the workspaces of this computer in a dialog', async ({
   page,
 }) => {
-  const { connections } = await openEngines(
-    page,
-    story.replace('--engines', '--engines-sharing'),
+  await openEngines(page, story.replace('--engines', '--engines-sharing'))
+  const row = page.getByRole('group', { name: 'Shared workspaces' })
+  const manage = row.getByRole('button', { name: 'Manage…' })
+  await expect(row).toContainText('2 shared, 1 hidden, 1 not shared')
+  await expect(manage).toHaveAttribute('aria-haspopup', 'dialog')
+  await expect(manage).toHaveAccessibleDescription(
+    '2 shared, 1 hidden, 1 not shared',
   )
-  const shared = page.getByRole('region', { name: 'Shared workspaces' })
-  await expect(connections).toBeVisible()
-  const list = shared.getByRole('list', {
+  const height = (await row.boundingBox())?.height
+  const reads = () =>
+    page.evaluate(
+      () =>
+        window.sharingActions?.filter(
+          (change) => change?.action === 'readSharing',
+        ).length ?? 0,
+    )
+  const before = await reads()
+  // WebKit gives no focus to a button on a click, so the keys open it.
+  await manage.focus()
+  await page.keyboard.press('Enter')
+  const dialog = page.getByRole('dialog', { name: 'Shared workspaces' })
+  const list = dialog.getByRole('list', {
     name: 'Recent workspaces of this computer',
   })
   await expect(list.getByRole('listitem')).toHaveCount(4)
-  await shared.getByRole('button', { name: 'Hide atlas-api' }).click()
+  // The dialog reads the list again when it opens.
+  await expect.poll(reads).toBe(before + 1)
+  await page.evaluate(() =>
+    Promise.allSettled(
+      document.getAnimations().map((animation) => animation.finished),
+    ),
+  )
+  const first = await list.getByRole('listitem').first().boundingBox()
+  const hide = dialog.getByRole('button', { name: 'Hide atlas-api' })
+  await hide.focus()
+  await page.keyboard.press('Enter')
+  const show = dialog.getByRole('button', { name: 'Show atlas-api' })
+  await expect(show).toBeFocused()
+  await dialog.getByRole('button', { name: 'Share atlas-web' }).focus()
+  await page.keyboard.press('Space')
   await expect(
-    shared.getByRole('button', { name: 'Show atlas-api' }),
-  ).toBeVisible()
-  await shared.getByRole('button', { name: 'Share atlas-web' }).click()
+    dialog.getByRole('button', { name: 'Hide atlas-web' }),
+  ).toBeFocused()
+  expect(await list.getByRole('listitem').first().boundingBox()).toEqual(first)
+  // Tab stays in the dialog: from Close it goes back to the first row.
+  const close = dialog.getByRole('button', { name: 'Close' })
+  await close.focus()
+  await page.keyboard.press('Tab')
   await expect(
-    shared.getByRole('button', { name: 'Hide atlas-web' }),
-  ).toBeVisible()
+    dialog.getByRole('button', { name: 'Hide vvorkflow' }),
+  ).toBeFocused()
+  await page.keyboard.press('Shift+Tab')
+  await expect(close).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(manage).toBeFocused()
+  await expect(row).toContainText('2 shared, 2 hidden')
+  expect((await row.boundingBox())?.height).toBe(height)
+  await page.keyboard.press('Enter')
+  await expect(list.getByRole('listitem')).toHaveCount(4)
+  await close.click()
+  await expect(dialog).toHaveCount(0)
+  await expect(manage).toBeFocused()
   const changes = await page.evaluate(() =>
     window.sharingActions?.filter((change) => change?.action !== 'readSharing'),
   )
@@ -675,7 +721,22 @@ test('Engine settings hides, shows and shares the workspaces of this computer', 
   ])
 })
 
-// The problem and its action are in the status bar, so the rows never move
+test('Settings search finds the shared workspaces row', async ({ page }) => {
+  await openEngines(page, story.replace('--engines', '--engines-sharing'))
+  const search = page.getByRole('textbox', { name: 'Search settings' })
+  const row = page.getByRole('group', { name: 'Shared workspaces' })
+  for (const term of ['shared', 'hide', 'share', 'workspaces']) {
+    await search.fill(term)
+    await expect(row).toBeVisible()
+    await expect(row.getByRole('button', { name: 'Manage…' })).toBeVisible()
+  }
+  await search.fill('hide workspaces')
+  await expect(
+    page.getByRole('group', { name: 'Engine connections' }),
+  ).toBeHidden()
+})
+
+// The problem and its action are in the status bar, so the row never moves
 // (docs/conventions/design.md, "Shell", item 8).
 test('a list of hidden workspaces that cannot be read resets from the status bar after a question', async ({
   page,
@@ -684,14 +745,23 @@ test('a list of hidden workspaces that cannot be read resets from the status bar
     page,
     story.replace('--engines', '--engines-sharing-problem'),
   )
-  const shared = page.getByRole('region', { name: 'Shared workspaces' })
+  const row = page.getByRole('group', { name: 'Shared workspaces' })
+  const manage = row.getByRole('button', { name: 'Manage…' })
   const notice = page.locator('[data-slot="status-notice"]')
   await expect(notice.getByRole('alert')).toContainText('cannot be read')
-  await expect(shared.getByRole('alert')).toHaveCount(0)
+  await expect(row.getByRole('alert')).toHaveCount(0)
+  await expect(row).toContainText('1 shared, 3 hidden')
+  const before = await row.boundingBox()
+  // The dialog tells the problem in its footer, where the rows never move.
+  await manage.focus()
+  await page.keyboard.press('Enter')
+  const dialog = page.getByRole('dialog', { name: 'Shared workspaces' })
+  await expect(dialog.getByRole('alert')).toContainText('cannot be read')
   await expect(
-    shared.getByRole('button', { name: 'Show notes' }),
+    dialog.getByRole('button', { name: 'Show notes' }),
   ).toBeDisabled()
-  const before = await shared.getByRole('listitem').first().boundingBox()
+  await page.keyboard.press('Escape')
+  await expect(manage).toBeFocused()
   const reset = notice.getByRole('button', { name: 'Reset list' })
   await reset.click()
   const question = page.getByRole('dialog', {
@@ -703,12 +773,9 @@ test('a list of hidden workspaces that cannot be read resets from the status bar
   await question.getByRole('button', { name: 'Reset list' }).click()
   await expect(question).toHaveCount(0)
   await expect(notice.getByRole('alert')).toHaveText('')
-  const hide = shared.getByRole('button', { name: 'Hide vvorkflow' })
-  await expect(hide).toBeEnabled()
-  await expect(hide).toBeFocused()
-  expect(await shared.getByRole('listitem').first().boundingBox()).toEqual(
-    before,
-  )
+  await expect(manage).toBeFocused()
+  await expect(row).toContainText('3 shared, 1 not shared')
+  expect(await row.boundingBox()).toEqual(before)
 })
 
 test('the server update commands copy separately without moving the engine or the status bar', async ({
