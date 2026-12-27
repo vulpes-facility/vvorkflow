@@ -14,7 +14,7 @@ mod tests;
 use super::*;
 use std::sync::OnceLock;
 use store::{Kind, Shard, Store};
-use vvorkflow_protocol::locks::lock;
+use vvorkflow_protocol::locks;
 
 pub(super) const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 const AGENT_MESSAGES: usize = 512;
@@ -644,7 +644,7 @@ impl Writer {
                 let mut unwritten = HashMap::new();
                 loop {
                     let next = {
-                        let mut waiting = lock(&shared);
+                        let mut waiting = locks::lock(&shared);
                         let next = queue.try_recv();
                         next.map_err(|end| (end, std::mem::take(&mut *waiting)))
                     };
@@ -711,7 +711,7 @@ impl Writer {
         let Some(jobs) = &self.jobs else {
             return true;
         };
-        let mut waiting = lock(&self.waiting);
+        let mut waiting = locks::lock(&self.waiting);
         let waited = std::mem::take(&mut *waiting);
         let Err(TrySendError::Full(queued)) = jobs.try_send(Queued { time, job, waited }) else {
             return true;

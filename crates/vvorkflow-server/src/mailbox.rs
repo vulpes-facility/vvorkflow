@@ -25,7 +25,7 @@ pub(crate) use registration::clear_stale_credentials;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use vvorkflow_protocol::locks::lock;
+use vvorkflow_protocol::locks;
 
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
@@ -438,7 +438,7 @@ type Registered = (
 
 impl Mail {
     fn members(&self) -> std::sync::MutexGuard<'_, HashMap<Uuid, Member>> {
-        lock(&self.runs)
+        locks::lock(&self.runs)
     }
 
     // A repeated startup hook (for example after context compaction) must
@@ -600,7 +600,7 @@ impl Mail {
 
     fn unregister(&self, members: &mut HashMap<Uuid, Member>, id: Uuid) {
         if self.frozen() {
-            lock(&self.transfer.ended).insert(id);
+            locks::lock(&self.transfer.ended).insert(id);
             return;
         }
         self.end(members, id, None);
@@ -608,11 +608,11 @@ impl Mail {
 
     fn end(&self, members: &mut HashMap<Uuid, Member>, id: Uuid, offer: Option<resume::Handoff>) {
         if let Some(member) = members.remove(&id) {
-            lock(&self.transfer.waiting).remove(&id);
+            locks::lock(&self.transfer.waiting).remove(&id);
             if member.agent == Agent::Claude {
                 self.claude_runs.notify_waiters();
             }
-            lock(&self.resumes).keep(member, offer);
+            locks::lock(&self.resumes).keep(member, offer);
             self.refresh_subscriptions(members, None);
             self.peers.changed();
             self.activity.changed();

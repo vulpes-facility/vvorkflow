@@ -24,7 +24,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock, RwLockWriteGuard};
-use vvorkflow_protocol::locks::{self, lock};
+use vvorkflow_protocol::locks;
 
 use serde::{Deserialize, Serialize};
 use vvorkflow_protocol::EngineError;
@@ -537,7 +537,7 @@ impl Engine {
     /// before it, after the engine released the lock of the changes.
     pub fn on_sharing_contracted(&self, contracted: impl Fn() + Send + Sync + 'static) {
         let _reach = crate::sharing::local();
-        *lock(&self.sharing.contracted) = Some(Arc::new(contracted));
+        *locks::lock(&self.sharing.contracted) = Some(Arc::new(contracted));
     }
 
     /// Calls `stale` when a check finds a shared entry that changed, maybe
@@ -545,7 +545,7 @@ impl Engine {
     /// [`Engine::refresh_sharing`] at once, on another thread.
     pub fn on_sharing_stale(&self, stale: impl Fn() + Send + Sync + 'static) {
         let _reach = crate::sharing::local();
-        *lock(&self.sharing.on_stale) = Some(Arc::new(stale));
+        *locks::lock(&self.sharing.on_stale) = Some(Arc::new(stale));
     }
 
     /// Makes the policy again: after the owner hid or showed a workspace,
@@ -676,7 +676,7 @@ impl Engine {
         }
         put(&self.sharing.policy, Arc::new(next));
         drop(held);
-        let contracted = lock(&self.sharing.contracted).clone();
+        let contracted = locks::lock(&self.sharing.contracted).clone();
         if narrower && let Some(contracted) = contracted {
             contracted();
         }
@@ -994,7 +994,7 @@ impl Engine {
     /// thread, and the next admission does too.
     fn mark_stale(&self) {
         self.sharing.stale.store(true, Ordering::Release);
-        let stale = lock(&self.sharing.on_stale).clone();
+        let stale = locks::lock(&self.sharing.on_stale).clone();
         if let Some(stale) = stale {
             stale();
         }

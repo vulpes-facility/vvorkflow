@@ -14,7 +14,7 @@
 use std::collections::BTreeSet;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::sync::{Arc, Mutex};
-use vvorkflow_protocol::locks::lock;
+use vvorkflow_protocol::locks;
 
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
@@ -41,7 +41,7 @@ impl ConsoleJob {
     /// Opens a pseudo console with `open`, and puts the console host that
     /// the open adds in a new job; none when the system gives no job.
     pub(super) fn open<T>(open: impl FnOnce() -> T) -> (T, Option<ConsoleJob>) {
-        let _turn = lock(&OPENS);
+        let _turn = locks::lock(&OPENS);
         let before = console_hosts();
         let opened = open();
         let job = ConsoleJob::new();

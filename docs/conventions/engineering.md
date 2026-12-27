@@ -111,7 +111,9 @@ A lock of the standard library that a thread held when it panicked is poisoned.
 
 1. The engine and the engine process take each such lock through `vvorkflow_protocol::locks`: `lock`, `read`, `write`, `wait`, `wait_timeout` and `wait_timeout_while`.\
    They go on with the state that the thread left, so that the panic of one request or one worker never stops each later request, the stream of a terminal, or the engine.\
-   The helpers are in the protocol crate because each crate of the workspace depends on it.
+   The helpers are in the protocol crate because each crate of the workspace depends on it.\
+   Code MUST call them by their path, such as `locks::lock(&state)` after `use vvorkflow_protocol::locks;`, and MUST NOT import them by their bare names.\
+   A bare name can clash with another item of that name, such as a local variable `lock` or another `lock` function of the module, also in code that only one system builds.
 2. Code MUST NOT call `unwrap`, `expect` or `unwrap_or_else(PoisonError::into_inner)` on such a lock itself.\
    A test MAY.
 3. A panic can stop the code that holds a lock between two steps.\

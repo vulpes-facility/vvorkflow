@@ -2,7 +2,7 @@
 //! local workbench of that profile, which the display gate checks first.
 
 use std::sync::{Arc, Mutex};
-use vvorkflow_protocol::locks::lock;
+use vvorkflow_protocol::locks;
 
 use vvorkflow_protocol::{EngineError, Request};
 
@@ -64,7 +64,7 @@ pub(super) async fn handle(
         return reader.answer(id, Err(local_only())).await;
     };
     reader.on_worker(id, move || {
-        let mut store = lock(&store);
+        let mut store = locks::lock(&store);
         let _primary = profile
             .writing()
             .map_err(|_| EngineError::failed(crate::access::SECONDARY))?;

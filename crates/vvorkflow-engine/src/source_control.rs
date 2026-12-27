@@ -4,7 +4,7 @@ use std::{
     io::{Read, Write},
     process::{Command, Stdio},
 };
-use vvorkflow_protocol::locks::lock;
+use vvorkflow_protocol::locks;
 use vvorkflow_protocol::{
     Attribution, EngineError, FileList, FileText, GitAction, GitBlame, GitChange, GitCommit,
     GitCommitFiles, GitHistory, GitPatch, GitSnapshot, GitState, GitUpdate, Patch,
@@ -179,7 +179,7 @@ impl Commits {
     /// the worktree runs (`failedPrecondition`): the commit waits for a hook
     /// of Git or for the signing of the commit, and Git holds the index.
     fn start(&self, worktree: &str) -> Result<Running<'_>, EngineError> {
-        let mut running = lock(&self.0);
+        let mut running = locks::lock(&self.0);
         if !running.insert(worktree.to_owned()) {
             return Err(EngineError::failed(
                 "A commit of this worktree still runs: it waits for a Git hook or for the signing of the commit.",
@@ -194,7 +194,7 @@ impl Commits {
 
 impl Drop for Running<'_> {
     fn drop(&mut self) {
-        let mut running = lock(&self.commits.0);
+        let mut running = locks::lock(&self.commits.0);
         running.remove(&self.worktree);
     }
 }

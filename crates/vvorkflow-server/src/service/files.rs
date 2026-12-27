@@ -8,7 +8,6 @@ use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use vvorkflow_protocol::locks::lock;
 
 const TEMPLATE: &str = include_str!("../../vvorkflow-engine@.service");
 const NAME: &str = "vvorkflow-engine@.service";
