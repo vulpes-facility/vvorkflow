@@ -4,6 +4,7 @@ import {
   type MailParty,
   type MailRun,
 } from '../../model/mail'
+import { absoluteName } from '@/shared/lib'
 
 export const clock = new Intl.DateTimeFormat(undefined, {
   hour: 'numeric',
@@ -61,7 +62,7 @@ export function launchLine(
 
 /** The machine and the workspace of an agent, as one line. */
 export function place(machine: string | undefined, workspace?: string | null) {
-  const name = workspace?.split(/[\\/]/).at(-1)
+  const name = workspace && absoluteName(workspace)
   return [machine, name?.replace(/\.vvorkflow-workspace$/, '')]
     .filter(Boolean)
     .join(' / ')

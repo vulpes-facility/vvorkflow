@@ -94,7 +94,7 @@ const platformField = { macos: 'mac', windows: 'win', linux: 'linux' } as const
  * CodeMirror detects: `Mod-` becomes Command on macOS and Control on the
  * other platforms. A binding of another platform is left out.
  */
-export function platformKeymap(
+function platformKeymap(
   bindings: readonly KeyBinding[],
   platform: Platform,
 ): KeyBinding[] {
@@ -113,7 +113,7 @@ export function platformKeymap(
 }
 
 /** Whether the color scheme of the document is dark. */
-export function isDarkScheme(): boolean {
+function isDarkScheme(): boolean {
   return document.documentElement.classList.contains('dark')
 }
 
@@ -288,7 +288,7 @@ export interface EditorHooks {
 }
 
 /** Clicks each collapsed region of a diff that the view shows. */
-export function expandUnchanged(view: EditorView): boolean {
+function expandUnchanged(view: EditorView): boolean {
   const regions = view.dom.querySelectorAll<HTMLElement>('.cm-collapsedLines')
   regions.forEach((region) => region.click())
   return regions.length > 0

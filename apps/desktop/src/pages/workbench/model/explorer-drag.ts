@@ -1,5 +1,5 @@
 import type { SessionShell } from '@/shared/api'
-import { childPath, type Platform } from '@/shared/lib'
+import { childPath, type Platform, relativeName } from '@/shared/lib'
 import { canTransfer, folderOf, type RowPlace } from './explorer'
 import { worktreeName } from './display-path'
 import { pastePaths } from './paste-paths'
@@ -130,7 +130,7 @@ export function dropLabel(plan: ExplorerDropPlan): string {
   switch (plan.kind) {
     case 'transfer': {
       const name =
-        plan.place.path.split('/').at(-1) || worktreeName(plan.place.worktree)
+        relativeName(plan.place.path) || worktreeName(plan.place.worktree)
       return `${plan.transfer === 'copy' ? 'Copy' : 'Move'} into ${name}`
     }
     case 'open':
@@ -172,5 +172,5 @@ export function badgeStart(point: number, size: number, room: number): number {
 export function dragLabel(items: readonly RowPlace[]): string {
   if (items.length !== 1) return `${items.length} items`
   const [item] = items
-  return item!.path.split('/').at(-1) || worktreeName(item!.worktree)
+  return relativeName(item!.path) || worktreeName(item!.worktree)
 }

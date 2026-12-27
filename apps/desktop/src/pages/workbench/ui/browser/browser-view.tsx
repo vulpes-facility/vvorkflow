@@ -2,13 +2,9 @@ import { localKey } from '../../model/command-input'
 import type { DockviewPanelApi } from 'dockview-react'
 import { ArrowLeft, ArrowRight, Globe, RotateCw } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
+import { serialQueue } from '@/shared/lib'
 import { EmptyState, ErrorMark, IconButton, Input } from '@/shared/ui'
-import {
-  hostOf,
-  pageRequests,
-  type Bounds,
-  type BrowserSource,
-} from '../../model/browser'
+import { hostOf, type Bounds, type BrowserSource } from '../../model/browser'
 import { watchCover, type Cover } from './window-layers'
 import { errorText } from '@/shared/lib'
 
@@ -63,7 +59,9 @@ export function BrowserView({
     setDraft((current) => (current === text ? undefined : current))
   const [opened, setOpened] = useState(false)
   const [error, setError] = useState<string>()
-  const [requests] = useState(pageRequests)
+  // The requests of the page go to the app core one after another, so that
+  // the close of the page comes after its open.
+  const [requests] = useState(serialQueue)
   const area = useRef<HTMLDivElement>(null)
   const alert = useId()
 

@@ -6,6 +6,7 @@ import { Button, EmptyState } from '@/shared/ui'
 import type { TabFile } from '../../model/files'
 import type { MediaKind } from '../../model/media'
 import { MediaViewer } from '../media-viewer/media-viewer'
+import { absoluteName } from '@/shared/lib'
 
 interface MediaFileProps {
   /** The file, which makes its URLs. */
@@ -25,7 +26,7 @@ interface MediaFileProps {
  * (`docs/architecture.md`, "Files", "Ranges", rule 3).
  */
 export function MediaFile({ file, path, kind, panel, mac }: MediaFileProps) {
-  const name = path.split(/[/\\]/).at(-1) ?? path
+  const name = absoluteName(path)
   const url = useQuery({
     queryKey: ['media', ...file.key],
     queryFn: () => file.mediaUrl(),

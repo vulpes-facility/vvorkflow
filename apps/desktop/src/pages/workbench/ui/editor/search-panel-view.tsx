@@ -129,6 +129,7 @@ export function SearchPanelView({
   const text = countText(count)
   return (
     <TooltipProvider>
+      {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- The keys of its fields and buttons bubble here. */}
       <div
         className="flex flex-col gap-1 p-1 text-ui text-chrome-foreground"
         onKeyDown={onKeyDown}

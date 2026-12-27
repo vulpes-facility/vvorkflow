@@ -1,4 +1,4 @@
-import { isWindowsPath, type Platform } from '@/shared/lib'
+import { imeKey, isWindowsPath, type Platform } from '@/shared/lib'
 import {
   chord,
   keysOf,
@@ -37,7 +37,7 @@ export function windowsKeyboard(folder: string | undefined): boolean {
  * can consume a workbench candidate. The rest reach the terminal.
  */
 export function terminalKeyTarget(event: KeyPress, platform: Platform) {
-  if (event.isComposing || event.keyCode === 229) return 'ime'
+  if (imeKey(event)) return 'ime'
   const { ctrlKey, shiftKey, metaKey, altKey } = event
   // The text of AltGr has no key here, so it reaches the program as text.
   const key = shortcutKey(event, platform)?.toLowerCase() ?? ''

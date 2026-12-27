@@ -32,7 +32,6 @@ import {
   type TreeNode,
 } from '../../model/explorer'
 import { ChangesContext } from '../../model/changes'
-import { nameOf } from '../../model/explorer-transfer'
 import type { RowOpen } from '../../model/row-open'
 import { NameDialog } from '../name-dialog/name-dialog'
 import {
@@ -43,6 +42,7 @@ import {
 import { TrashDialog } from './trash-dialog'
 import { useExplorerTransfer } from './use-explorer-transfer'
 import { errorText, useClipboardCopy } from '@/shared/lib'
+import { relativeName } from '@/shared/lib'
 
 interface ExplorerViewProps {
   platform: Platform
@@ -486,21 +486,21 @@ export function ExplorerView({
           naming
             ? action +
               ' ' +
-              nameOf(naming.items[0]!.path) +
+              relativeName(naming.items[0]!.path) +
               ' into ' +
               (folderOf(naming.place) || 'worktree')
             : asked?.kind === 'new-file'
               ? 'New file'
               : asked?.kind === 'new-folder'
                 ? 'New folder'
-                : `Rename ${asked ? nameOf(asked.place.path) : ''}`
+                : `Rename ${asked ? relativeName(asked.place.path) : ''}`
         }
         action={action}
         initialName={
           naming
             ? naming.suggestion
             : asked?.kind === 'rename'
-              ? nameOf(asked.place.path)
+              ? relativeName(asked.place.path)
               : ''
         }
         onSubmit={submit}
@@ -509,7 +509,7 @@ export function ExplorerView({
       />
       <TrashDialog
         names={trash?.map(({ path }) =>
-          trash.length === 1 ? nameOf(path) : path,
+          trash.length === 1 ? relativeName(path) : path,
         )}
         onConfirm={transfer.confirmTrash}
         onDone={transfer.closeTrash}

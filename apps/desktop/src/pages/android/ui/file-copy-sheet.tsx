@@ -14,6 +14,7 @@ import {
   type CopyTarget,
 } from '../api/computers'
 import { Failure } from './controls'
+import { relativeName } from '@/shared/lib'
 
 /** A tap on the row still opens the editor. Only this action exports bytes. */
 export function FileCopySheet({
@@ -81,8 +82,8 @@ export function FileCopySheet({
         <DialogTitle>Open a copy in another app?</DialogTitle>
         <DialogDescription className="wrap-anywhere">
           Android will share a read-only copy of{' '}
-          <bdi>{target.path.split('/').at(-1)}</bdi> from the PC. Unsaved edits
-          stay in vvorkflow.
+          <bdi>{relativeName(target.path)}</bdi> from the PC. Unsaved edits stay
+          in vvorkflow.
         </DialogDescription>
         {offline ? (
           <Failure error="Reconnect to the PC to open a copy." />

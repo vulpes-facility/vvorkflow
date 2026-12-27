@@ -340,6 +340,7 @@ function ImageViewer({
   }
 
   return (
+    // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- The keys of the viewer and of its buttons bubble here.
     <div
       onKeyDown={onKeyDown}
       className="flex h-full min-h-0 flex-col bg-editor"
@@ -474,6 +475,7 @@ function PlayerViewer({
   if (kind === 'video')
     return (
       <div className="flex h-full min-h-0 items-center justify-center bg-editor p-4">
+        {/* oxlint-disable-next-line jsx-a11y/media-has-caption -- A file of the user has no captions to show. */}
         <video
           {...common}
           playsInline
@@ -491,6 +493,7 @@ function PlayerViewer({
         />
         <span className="min-w-0 truncate">{name}</span>
       </p>
+      {/* oxlint-disable-next-line jsx-a11y/media-has-caption -- A file of the user has no captions to show. */}
       <audio
         {...common}
         className="w-full max-w-md outline-none focus-visible:ring-1 focus-visible:ring-ring"

@@ -393,6 +393,7 @@ function NotListed({ program, what }: { program: string; what: string }) {
       <TooltipTrigger
         render={
           <span
+            // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- The keyboard reaches the hint of the tooltip (SC 1.4.13).
             tabIndex={0}
             className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none focus-visible:ring-1 focus-visible:ring-ring"
           />

@@ -1,5 +1,5 @@
 import type { SystemItem } from '@/shared/api'
-import type { Platform } from '@/shared/lib'
+import { imeKey, type Platform } from '@/shared/lib'
 
 /**
  * Focus editor group `number`, with the key of VS Code first. A terminal on
@@ -380,13 +380,7 @@ export function typeAheadKey(
   event: KeyPress,
   platform: Platform,
 ): string | undefined {
-  if (
-    event.isComposing ||
-    event.keyCode === 229 ||
-    event.metaKey ||
-    [...event.key].length !== 1
-  )
-    return
+  if (imeKey(event) || event.metaKey || [...event.key].length !== 1) return
   if (
     isAltGraph(event) ||
     (platform === 'windows' && event.ctrlKey && event.altKey)
@@ -426,7 +420,7 @@ export function shortcutKey(
   event: KeyPress,
   platform: Platform,
 ): string | undefined {
-  if (event.isComposing || event.keyCode === 229 || isAltGraph(event)) return
+  if (imeKey(event) || isAltGraph(event)) return
   // Windows can give AltGr as Ctrl+Alt: there the character decides.
   const altGraph = platform === 'windows' && event.ctrlKey && event.altKey
   const code = event.code ?? ''
