@@ -68,7 +68,9 @@ The owner decides which workspaces the other devices see, and which projects out
    The engine ignores `approve` from a remote client, except in the open of the folder picker of a remote window.\
    A device with the terminal permission, or a client with the token, can already run each command on the engine computer, so its `workspace.open` with `approve` and `pickedFolderVersion` shares the folder as an open of the owner does.\
    `pickedFolderVersion` MUST be the identity that `folder.browse` read of that folder: another folder at the same path gives `conflict`, and the user reads the folder again.\
-   It proves no permission: the open opens only a folder, never a workspace file, and under one hold of the lock of the changes the engine checks the admission, the grant of the device, the hidden workspaces, the private folder, the path, the volume and the identity again before the approval and the recent workspace land.\
+   It proves no permission: the open opens only a folder, never a workspace file, and under one hold of the lock of the changes the engine checks the admission, the hidden workspaces, the private folder, the path, and the volume and the identity on one handle of the folder again.\
+   Just before the approval and the recent workspace land, under the same hold, the path MUST still lead to that handle (`conflict`), and then the engine checks the grant of the device once, with no work on the file system after it.\
+   The approval takes the identity of that handle for the folder and for its one project.\
    Any other open with `pickedFolderVersion`, also after the device lost the terminal permission, has the reach of rule 1 and shares nothing.\
    Each paired device with the read permission, also a phone, then reaches the folder and its files, so the picker shows the path and a warning before **OK**; sharing a drive or a home folder shares much more than one project.\
    A later loss of the terminal permission does not undo the approval; a hide, a forget, an eviction and a change of the folder do (rules 4 and 7).\

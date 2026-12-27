@@ -96,12 +96,13 @@ impl Engine {
     /// `pickedFolderVersion`. Refuses a watch and an entry that is not a
     /// folder (`invalidArgument`), a folder out of the reach
     /// (`permissionDenied`), and a folder that changed after the browse
-    /// (`conflict`). Returns the folder and its identity.
+    /// (`conflict`). Returns the folder, the handle that the checks read,
+    /// and its identity.
     pub(crate) fn picked_folder(
         &self,
         request: &OpenWorkspace,
         grant: Option<&dyn Grant>,
-    ) -> Result<(RealPath, String), EngineError> {
+    ) -> Result<(RealPath, cap_std::fs::Dir, String), EngineError> {
         refuse_picked_watch(request)?;
         let Some(stamp) = &request.picked_folder_version else {
             return Err(error(
@@ -115,17 +116,13 @@ impl Engine {
         if let (false, _) = self.opens(reader, &folder) {
             return Err(crate::not_shared(&request.path));
         }
-        sharing::check_folder(folder.as_path(), &request.path)?;
-        if sharing::identity(&folder).as_ref() != Some(stamp) {
-            return Err(error(
-                ErrorCode::Conflict,
-                format!(
-                    "{} changed after the folder picker read it. Read it again.",
-                    paths::shown(&request.path)
-                ),
-            ));
+        // One handle for the volume and the identity, which the open keeps.
+        let dir = crate::open_dir(folder.as_path())?;
+        sharing::check_volume(&dir, &request.path)?;
+        if sharing::dir_identity(&dir).as_ref() != Some(stamp) {
+            return Err(picked_changed(&request.path));
         }
-        Ok((folder, stamp.clone()))
+        Ok((folder, dir, stamp.clone()))
     }
 
     /// Opens the folder that the user picked in the folder picker as a
@@ -134,8 +131,11 @@ impl Engine {
     /// of a device that may run terminals shares the folder, as an open of
     /// the owner does. The checks of [`Engine::picked_folder`] run again
     /// under the hold of the lock of the changes, which also checks the
-    /// admission, and a share lands only while the grant of the device still
-    /// holds; the approval takes the identity that the check read.
+    /// admission. Just before the approval and the recent workspace land,
+    /// under the same hold, the path MUST still lead to the handle that the
+    /// checks read (`conflict`), and a share MUST have the grant that the
+    /// connection started with; the approval takes the identity of that
+    /// handle for the folder and for its one project.
     pub(crate) fn open_picked_folder(
         &self,
         request: OpenWorkspace,
@@ -145,16 +145,21 @@ impl Engine {
         let share =
             request.approve == Some(true) && Reader::of_open(grant, &request) != Reader::Files;
         let held = self.changes()?;
+        let (folder, dir, identity) = self.picked_folder(&request, grant)?;
+        let workspace = crate::workspaces::folder_workspace(&folder);
+        let state = self.read_state(&workspace.key, peer);
+        if !crate::same_folder(&dir, folder.as_path()) {
+            return Err(picked_changed(&request.path));
+        }
+        let approval = share.then(|| (&folder, self.folder_approval(&folder, identity)));
+        // The one check of the grant, with no file system work after it.
         if share && grant.is_some_and(|grant| !grant.holds()) {
             return Err(error(
                 ErrorCode::PermissionDenied,
                 "The permissions of this device changed. Connect again.".to_owned(),
             ));
         }
-        let (folder, identity) = self.picked_folder(&request, grant)?;
-        let workspace = crate::workspaces::folder_workspace(&folder);
-        let state = self.read_state(&workspace.key, peer);
-        self.remember(held, &workspace, share.then_some((&folder, identity)))?;
+        self.remember(held, &workspace, approval)?;
         Ok(Workspace { state, ..workspace })
     }
 
@@ -353,6 +358,18 @@ impl Engine {
         };
         (refusal.is_none(), refusal.map(str::to_owned))
     }
+}
+
+/// The answer of the open of a picked folder that is no longer the folder
+/// that the folder picker read.
+fn picked_changed(path: &str) -> EngineError {
+    error(
+        ErrorCode::Conflict,
+        format!(
+            "{} changed after the folder picker read it. Read it again.",
+            paths::shown(path)
+        ),
+    )
 }
 
 /// The one name of a folder that a browse joins to its path: no separator,

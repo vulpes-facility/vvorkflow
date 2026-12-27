@@ -8,6 +8,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use vvorkflow_engine::{Engine, Grant, Handle, HiddenWorkspaces, MAX_FOLDERS, RealPath, Volumes};
 use vvorkflow_protocol::{
@@ -99,7 +100,7 @@ fn browse(path: Option<&Path>, child: Option<&str>) -> BrowseFolder {
 
 const PEER: [u8; 32] = [7; 32];
 
-fn granted(place: &Place, device: &Device, request: Request) -> Result<Response, EngineError> {
+fn granted(place: &Place, device: &dyn Grant, request: Request) -> Result<Response, EngineError> {
     place
         .engine
         .handle_granted(request, &PEER, place.engine.admission(), device)
@@ -107,7 +108,7 @@ fn granted(place: &Place, device: &Device, request: Request) -> Result<Response,
 
 fn remote(
     place: &Place,
-    device: &Device,
+    device: &dyn Grant,
     request: BrowseFolder,
 ) -> Result<FolderListing, EngineError> {
     let listing =
@@ -465,7 +466,7 @@ fn a_remote_browse_with_no_grant_of_the_engine_process_reaches_as_little_as_a_de
 }
 
 /// The open of the folder that a browse of `device` read, with `approve`.
-fn picked(place: &Place, device: &Device, path: &Path, approve: bool) -> OpenWorkspace {
+fn picked(place: &Place, device: &dyn Grant, path: &Path, approve: bool) -> OpenWorkspace {
     let listing = remote(place, device, browse(Some(path), None)).unwrap();
     OpenWorkspace {
         watch: None,
@@ -475,7 +476,7 @@ fn picked(place: &Place, device: &Device, path: &Path, approve: bool) -> OpenWor
     }
 }
 
-fn open(place: &Place, device: &Device, open: OpenWorkspace) -> Result<Workspace, EngineError> {
+fn open(place: &Place, device: &dyn Grant, open: OpenWorkspace) -> Result<Workspace, EngineError> {
     granted(place, device, Request::OpenWorkspace(open)).map(|response| match response {
         Response::Workspace(workspace) => workspace,
         other => panic!("{other:?}"),
@@ -627,4 +628,100 @@ fn the_owner_opens_and_shares_a_picked_folder_with_the_same_checks() {
         .handle(Request::OpenWorkspace(request))
         .unwrap();
     assert!(files_reach(&place, &place.outside));
+}
+
+/// A grant that the test can take away while a request runs.
+struct Revocable(Arc<AtomicBool>);
+
+impl Grant for Revocable {
+    fn terminal(&self) -> bool {
+        true
+    }
+
+    fn holds(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+/// Local volumes that run `act` at the check of the handle number `at`.
+struct During {
+    calls: AtomicUsize,
+    at: usize,
+    act: Box<dyn Fn() + Send + Sync>,
+}
+
+impl During {
+    fn new(at: usize, act: impl Fn() + Send + Sync + 'static) -> Arc<During> {
+        Arc::new(During {
+            calls: AtomicUsize::new(0),
+            at,
+            act: Box::new(act),
+        })
+    }
+}
+
+impl Volumes for During {
+    fn local(&self, _path: &RealPath) -> bool {
+        true
+    }
+
+    fn local_handle(&self, _handle: Handle<'_>) -> bool {
+        if self.calls.fetch_add(1, Ordering::SeqCst) + 1 == self.at {
+            (self.act)();
+        }
+        true
+    }
+}
+
+/// The recent workspaces of the engine.
+fn recent(place: &Place) -> Vec<String> {
+    place
+        .engine
+        .sharing_list()
+        .workspaces
+        .into_iter()
+        .map(|entry| entry.key)
+        .collect()
+}
+
+// The grant is checked once, under the lock of the changes, after each check
+// of the file system and just before the approval lands: a grant that
+// changes during the check of the volume under the lock shares nothing and
+// adds no recent workspace.
+#[test]
+fn a_grant_that_changes_during_the_checks_under_the_lock_shares_nothing() {
+    let place = place();
+    let holds = Arc::new(AtomicBool::new(true));
+    let device = Revocable(Arc::clone(&holds));
+    let request = picked(&place, &device, &place.outside, true);
+    // The first check of the handle is in the gate, the second one under
+    // the lock of the changes.
+    place.engine.set_volumes(During::new(2, move || {
+        holds.store(false, Ordering::SeqCst);
+    }));
+    assert_eq!(
+        code(open(&place, &device, request)),
+        ErrorCode::PermissionDenied
+    );
+    assert!(recent(&place).is_empty());
+    assert!(!files_reach(&place, &place.outside));
+}
+
+// The open approves the folder that its checks read: a folder that another
+// one replaces at the path after the checks under the lock gives conflict,
+// and nothing lands. Windows refuses to move a folder while the open holds
+// its handle, so only Unix can replace it then.
+#[cfg(unix)]
+#[test]
+fn a_folder_replaced_after_the_checks_under_the_lock_is_not_approved() {
+    let place = place();
+    let request = picked(&place, &TERMINAL, &place.outside, true);
+    let outside = place.outside.clone();
+    place.engine.set_volumes(During::new(2, move || {
+        std::fs::rename(&outside, outside.with_extension("old")).unwrap();
+        std::fs::create_dir(&outside).unwrap();
+    }));
+    assert_eq!(code(open(&place, &TERMINAL, request)), ErrorCode::Conflict);
+    assert!(recent(&place).is_empty());
+    assert!(!files_reach(&place, &place.outside));
 }

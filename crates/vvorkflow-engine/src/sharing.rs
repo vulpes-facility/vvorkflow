@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock, RwLockWriteGuard};
 
 use serde::{Deserialize, Serialize};
-use vvorkflow_protocol::{EngineError, ErrorCode, Workspace};
+use vvorkflow_protocol::{EngineError, ErrorCode};
 
 use crate::{Engine, RealPath, error, is_private_folder, not_shared, strip_prefix_any_case};
 
@@ -677,6 +677,25 @@ impl Engine {
         })
     }
 
+    /// The approval of the workspace of the one folder `key`, with the
+    /// `identity` that the open read of it through its checked handle, for
+    /// the folder and for its one project, so that the folder that the open
+    /// checked is the one that the approval names. None for a folder of the
+    /// projects root, which gives nothing to share.
+    pub(crate) fn folder_approval(&self, key: &RealPath, identity: String) -> Option<Approval> {
+        if self.in_projects_root(key) {
+            return None;
+        }
+        Some(Approval {
+            key: key.as_str().to_owned(),
+            projects: vec![Project {
+                path: key.as_str().to_owned(),
+                identity: identity.clone(),
+            }],
+            identity,
+        })
+    }
+
     /// Writes the store with `approval` for `key` in place of the one before,
     /// or with none, and without the workspaces `gone`. Call it with the lock
     /// of the changes held; the caller makes the policy again.
@@ -899,18 +918,16 @@ impl Engine {
         }
     }
 
-    /// Shares `workspace`, as the open of the owner read it with `identity`,
-    /// and drops the approvals of the workspaces `gone`. Call it with the
-    /// lock of the changes held.
+    /// Shares the workspace `key` with `approval`, which the open of the
+    /// owner read, in place of the approval before, and drops the approvals
+    /// of the workspaces `gone`. Call it with the lock of the changes held.
     pub(crate) fn share_read(
         &self,
         held: &Held<'_>,
         key: &RealPath,
-        identity: String,
-        workspace: &Workspace,
+        approval: Option<Approval>,
         gone: &[String],
     ) -> Result<(), EngineError> {
-        let approval = self.approval_of(key, identity, &workspace.projects);
         self.store_shared(held, Some(key.as_str()), approval, gone)
     }
 }
