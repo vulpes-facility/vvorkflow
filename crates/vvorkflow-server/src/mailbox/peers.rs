@@ -67,11 +67,10 @@ pub async fn configure_connections(
                 MailKey::Loopback(token.mail_key()),
             ),
             Credential::Direct(cert) => {
-                crate::validate_certificate(&cert)?;
+                crate::validate_certificate(&cert).map_err(|error| error.message)?;
                 (
-                    crate::direct_address(
-                        address.strip_prefix("wss://").ok_or("Expected wss://")?,
-                    )?,
+                    crate::direct_address(address.strip_prefix("wss://").ok_or("Expected wss://")?)
+                        .map_err(|error| error.message)?,
                     MailKey::Direct(cert),
                 )
             }

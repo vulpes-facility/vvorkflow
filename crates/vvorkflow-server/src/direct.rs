@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 #[cfg(feature = "host")]
 use std::sync::{Mutex, MutexGuard};
-use vvorkflow_protocol::locks::lock;
+use vvorkflow_protocol::{EngineError, locks::lock};
 
 #[cfg(feature = "host")]
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
@@ -47,9 +47,10 @@ use tokio_rustls::{
 
 const MAIL_LABEL: &[u8] = b"EXPORTER-vvorkflow-mail-v1";
 
-/// The route to another engine (`DirectAddress`).
-pub fn direct_address(value: &str) -> Result<DirectAddress, String> {
-    value.parse()
+/// The route to another engine (`DirectAddress`). Refuses a text that is no
+/// route (`invalidArgument`).
+pub fn direct_address(value: &str) -> Result<DirectAddress, EngineError> {
+    value.parse().map_err(EngineError::invalid)
 }
 
 /// The address of a listener: one IP of this computer and a port.
@@ -72,8 +73,11 @@ fn certificate(text: &str, roots: &mut RootCertStore) -> Result<CertificateDer<'
     Ok(der)
 }
 
-pub fn validate_certificate(text: &str) -> Result<(), String> {
-    certificate(text, &mut RootCertStore::empty()).map(|_| ())
+/// Refuses a text that is not a device certificate (`invalidArgument`).
+pub fn validate_certificate(text: &str) -> Result<(), EngineError> {
+    certificate(text, &mut RootCertStore::empty())
+        .map(|_| ())
+        .map_err(EngineError::invalid)
 }
 
 /// Why a connection to a paired engine did not open.
@@ -106,13 +110,19 @@ pub struct DirectClient {
 }
 
 impl DirectClient {
-    pub fn new(device: &Device, address: DirectAddress, peer: &str) -> Result<Self, String> {
+    /// The client of the engine at `address` with the certificate `peer`.
+    /// The device and the certificate were checked when they were saved, so
+    /// a failure is `failedPrecondition`.
+    pub fn new(device: &Device, address: DirectAddress, peer: &str) -> Result<Self, EngineError> {
         let mut roots = RootCertStore::empty();
-        let expected = certificate(peer, &mut roots)?;
+        let expected = certificate(peer, &mut roots).map_err(EngineError::failed)?;
         let config = ClientConfig::builder_with_protocol_versions(&[&TLS13])
             .with_root_certificates(roots)
-            .with_client_auth_cert(device.chain()?, device.key()?)
-            .map_err(|e| e.to_string())?;
+            .with_client_auth_cert(
+                device.chain().map_err(EngineError::failed)?,
+                device.key().map_err(EngineError::failed)?,
+            )
+            .map_err(|error| EngineError::failed(error.to_string()))?;
         Ok(Self {
             address,
             primed: Arc::default(),
@@ -614,7 +624,11 @@ impl DirectListener {
         if initialize && !path.try_exists().map_err(|e| e.to_string())? {
             Trust::write(&path, &[])?;
         }
-        Self::new(listener, Device::load()?, path)
+        Self::new(
+            listener,
+            Device::load().map_err(|error| error.message)?,
+            path,
+        )
     }
 
     pub fn new(listener: TcpListener, device: Device, path: PathBuf) -> Result<Self, String> {

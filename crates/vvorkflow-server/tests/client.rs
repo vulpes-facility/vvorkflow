@@ -860,8 +860,18 @@ async fn direct_authentication_permissions_revocation_and_reattachment() {
         assert!(listen_address(invalid).is_err());
     }
     for invalid in ["0.0.0.0:7070", "[::]:8080", "192.0.2.1:0", "localhost"] {
-        assert!(direct_address(invalid).is_err());
+        assert_eq!(
+            direct_address(invalid).unwrap_err().code,
+            vvorkflow_protocol::ErrorCode::InvalidArgument,
+            "{invalid}"
+        );
     }
+    assert_eq!(
+        vvorkflow_server::validate_certificate("not a certificate")
+            .unwrap_err()
+            .code,
+        vvorkflow_protocol::ErrorCode::InvalidArgument
+    );
     // A route can be a name, which resolves at each connection.
     assert_eq!(
         direct_address("LocalHost:7878").unwrap().to_string(),

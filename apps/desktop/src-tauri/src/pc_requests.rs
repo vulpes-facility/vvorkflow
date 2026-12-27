@@ -18,18 +18,12 @@ pub(crate) fn admit(request: &mut Request) -> Result<(), EngineError> {
             .as_deref()
             .is_some_and(|name| name.starts_with("vvorkflow/"))
     {
-        return Err(EngineError {
-            code: ErrorCode::PermissionDenied,
-            message: "Choose a shell profile on the PC.".into(),
-        });
+        return Err(EngineError::denied("Choose a shell profile on the PC."));
     }
     if let OpenWorkspace(open) = &request
         && (open.approve == Some(true) || open.picked_folder_version.is_some())
     {
-        return Err(EngineError {
-            code: ErrorCode::PermissionDenied,
-            message: "Share a folder on the PC.".into(),
-        });
+        return Err(EngineError::denied("Share a folder on the PC."));
     }
     if !matches!(
         request,
@@ -61,10 +55,9 @@ pub(crate) fn admit(request: &mut Request) -> Result<(), EngineError> {
             | ClearSession(_)
             | KillSession(_)
     ) {
-        return Err(EngineError {
-            code: ErrorCode::PermissionDenied,
-            message: "This action is unavailable on Android.".into(),
-        });
+        return Err(EngineError::denied(
+            "This action is unavailable on Android.",
+        ));
     }
     Ok(())
 }

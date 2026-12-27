@@ -63,7 +63,7 @@ impl RangeReader for Remote {
                 self.probes.fetch_add(1, Ordering::SeqCst);
             }
             if revision.is_some_and(|revision| revision != file.revision) {
-                Err(refused(ErrorCode::Conflict, "changed"))
+                Err(EngineError::conflict("changed"))
             } else {
                 let start = (offset as usize).min(file.bytes.len());
                 let end = (start + length as usize).min(file.bytes.len());
@@ -96,7 +96,7 @@ impl RangeReader for Refusing {
         _length: u32,
         _revision: Option<String>,
     ) -> impl Future<Output = Result<CopyRange, EngineError>> + Send {
-        std::future::ready(Err(refused(ErrorCode::PermissionDenied, "revoked")))
+        std::future::ready(Err(EngineError::denied("revoked")))
     }
 }
 

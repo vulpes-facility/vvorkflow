@@ -171,7 +171,8 @@ impl Pair {
         stream.write_all(PREFIX).await.map_err(lost)?;
         let peer = exchange(&mut stream, device).await?;
         let reached = stream.peer_addr().map_err(lost)?;
-        let (mut tls, key) = DirectClient::new(device, address.clone(), &peer)?
+        let (mut tls, key) = DirectClient::new(device, address.clone(), &peer)
+            .map_err(|error| error.message)?
             .handshake(stream, LABEL)
             .await?;
         let client = *Uuid::new_v4().as_bytes();

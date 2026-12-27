@@ -15,8 +15,7 @@ use platform::{Launch, found};
 
 use serde::{Deserialize, Serialize};
 use vvorkflow_protocol::{
-    EngineError, EntryKind, ErrorCode, Hello, PROTOCOL_VERSION, Request, ResolveEntry,
-    ResolvedEntry, Welcome,
+    EngineError, EntryKind, Hello, PROTOCOL_VERSION, Request, ResolveEntry, ResolvedEntry, Welcome,
 };
 
 /// The web UI can name an entry of an open worktree or ask for the projects
@@ -33,10 +32,8 @@ impl Folder {
         self,
         send: impl FnOnce(Request) -> F,
     ) -> Result<PathBuf, EngineError> {
-        let invalid = |err| EngineError {
-            code: ErrorCode::FailedPrecondition,
-            message: format!("The engine did not return a folder: {err}."),
-        };
+        let invalid =
+            |err| EngineError::failed(format!("The engine did not return a folder: {err}."));
         match self {
             Self::ProjectsRoot => {
                 let value = send(Request::Hello(Hello {
@@ -84,13 +81,10 @@ pub fn installed() -> Vec<ExternalTerminal> {
 }
 
 fn not_folder(folder: &Path) -> EngineError {
-    EngineError {
-        code: ErrorCode::InvalidArgument,
-        message: format!(
-            "{} is not a folder.",
-            vvorkflow_engine::paths::external(folder).display()
-        ),
-    }
+    EngineError::invalid(format!(
+        "{} is not a folder.",
+        vvorkflow_engine::paths::external(folder).display()
+    ))
 }
 
 /// Opens `folder` in the app with the id `wanted`, or in the default app of
@@ -110,24 +104,24 @@ pub fn open(wanted: Option<&str>, folder: &Path) -> Result<(), EngineError> {
         .ok_or_else(|| not_folder(folder))?;
     // Another app gets the folder in the form of a shell, or none: a shell
     // that starts in a `\\?\` folder, such as `cmd.exe`, starts elsewhere.
-    let shell =
-        vvorkflow_engine::paths::for_shell(folder.as_path()).map_err(|limit| EngineError {
-            code: ErrorCode::InvalidArgument,
-            message: format!("Cannot open a terminal in {}: {limit}.", folder.as_str()),
-        })?;
+    let shell = vvorkflow_engine::paths::for_shell(folder.as_path()).map_err(|limit| {
+        EngineError::invalid(format!(
+            "Cannot open a terminal in {}: {limit}.",
+            folder.as_str()
+        ))
+    })?;
     let mut apps = found();
     let at = wanted
         .and_then(|id| apps.iter().position(|found| found.terminal.id == id))
         .or_else(|| apps.iter().position(|found| found.terminal.default))
-        .ok_or_else(|| EngineError {
-            code: ErrorCode::FailedPrecondition,
-            message: "The operating system names no terminal app: pick one in the settings."
-                .to_owned(),
+        .ok_or_else(|| {
+            EngineError::failed(
+                "The operating system names no terminal app: pick one in the settings.",
+            )
         })?;
     let app = apps.swap_remove(at);
-    let failed = |error: std::io::Error| EngineError {
-        code: ErrorCode::FailedPrecondition,
-        message: format!("{} does not start: {error}.", app.terminal.name),
+    let failed = |error: std::io::Error| {
+        EngineError::failed(format!("{} does not start: {error}.", app.terminal.name))
     };
     let mut child = app.launch.command(&shell).spawn().map_err(failed)?;
     // The app runs on its own; this thread only collects its exit.
@@ -140,6 +134,7 @@ pub fn open(wanted: Option<&str>, folder: &Path) -> Result<(), EngineError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vvorkflow_protocol::ErrorCode;
 
     #[tokio::test]
     async fn only_the_projects_root_or_a_folder_of_an_open_worktree_reaches_the_launcher() {

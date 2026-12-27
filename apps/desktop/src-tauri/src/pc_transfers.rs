@@ -2,6 +2,7 @@
 //! an earlier sheet must leave its successor alone.
 use std::sync::Mutex;
 use tokio::sync::oneshot;
+use vvorkflow_protocol::EngineError;
 
 #[derive(Default)]
 pub(crate) struct Transfers(Mutex<Option<(String, oneshot::Sender<()>)>>);
@@ -13,20 +14,23 @@ impl Transfers {
         *self.0.lock().unwrap() = Some((attempt, cancel));
         receiver
     }
+    /// Runs `download` until it ends or its sheet closes, which gives
+    /// `failedPrecondition`.
     pub(crate) async fn run<T>(
         &self,
         attempt: String,
-        download: impl Future<Output = Result<T, String>>,
-    ) -> Result<T, String> {
+        download: impl Future<Output = Result<T, EngineError>>,
+    ) -> Result<T, EngineError> {
+        let cancelled = || EngineError::failed("Cancelled.");
         let cancel = self.start(attempt.clone());
         let result = tokio::select! {
             biased;
-            _ = cancel => Err("Cancelled.".into()),
+            _ = cancel => Err(cancelled()),
             copy = download => copy,
         };
         // A cancellation can arrive while the last read returns.
         if !self.stop(&attempt) {
-            return Err("Cancelled.".into());
+            return Err(cancelled());
         }
         result
     }
@@ -50,7 +54,7 @@ mod tests {
         let (released, dropped) = oneshot::channel::<()>();
         let pending = transfers.run("first".to_owned(), async move {
             let _release = released;
-            std::future::pending::<Result<(), String>>().await
+            std::future::pending::<Result<(), EngineError>>().await
         });
         let replace = async {
             tokio::task::yield_now().await;

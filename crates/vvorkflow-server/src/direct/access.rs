@@ -14,7 +14,7 @@ use tokio::{
 use tokio_tungstenite::{WebSocketStream, tungstenite::Message};
 use uuid::Uuid;
 use vvorkflow_engine::RealPath;
-use vvorkflow_protocol::locks::lock;
+use vvorkflow_protocol::{EngineError, locks::lock};
 mod primary;
 pub use primary::managed;
 pub(crate) use primary::{Profile, SECONDARY};
@@ -331,8 +331,12 @@ pub struct Peer {
     pub permissions: Permissions,
 }
 
-pub fn peers() -> Result<Vec<Peer>, String> {
-    routes(&entries(None)?)
+/// The paired devices of the trust file. A file that the app cannot read
+/// gives `failedPrecondition`.
+pub fn peers() -> Result<Vec<Peer>, EngineError> {
+    entries(None)
+        .and_then(|entries| routes(&entries))
+        .map_err(EngineError::failed)
 }
 
 pub(super) fn routes(entries: &[Entry]) -> Result<Vec<Peer>, String> {
@@ -723,7 +727,9 @@ impl<M: MailHandover> Manager<M> {
                 .flatten()
                 .map(|(ep, _)| ep);
             if let Some(ep) = &legacy {
-                settings(ep, Action::Bind { address: None }).await?;
+                settings(ep, Action::Bind { address: None })
+                    .await
+                    .map_err(|error| error.message)?;
             }
             let preferred = next.or(self.preferred);
             let changed = async {
@@ -975,7 +981,8 @@ fn taken(
 /// engine of this profile also reads, keeps an IP of it.
 async fn resolve_route(text: &str) -> Result<(SocketAddr, Option<DirectAddress>), String> {
     let text = text.trim();
-    let route = direct_address(text.strip_prefix("wss://").unwrap_or(text))?;
+    let route = direct_address(text.strip_prefix("wss://").unwrap_or(text))
+        .map_err(|error| error.message)?;
     if let Some(socket) = route.socket() {
         return Ok((socket, None));
     }
@@ -1231,11 +1238,17 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     }
 }
 
+/// The local engine does not run or does not answer in time
+/// (`unavailable`).
+fn stopped() -> EngineError {
+    EngineError::unavailable(STOPPED)
+}
+
 async fn connect(
     endpoint: &Endpoint,
     action: Local,
-) -> Result<WebSocketStream<ClientStream>, String> {
-    let stream = endpoint.connect().await.map_err(|_| STOPPED)?;
+) -> Result<WebSocketStream<ClientStream>, EngineError> {
+    let stream = endpoint.connect().await.map_err(|_| stopped())?;
     let config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
         .max_message_size(Some(crate::MAX_MESSAGE))
         .max_frame_size(Some(crate::MAX_MESSAGE));
@@ -1245,28 +1258,44 @@ async fn connect(
         Some(config),
     )
     .await
-    .map_err(error)?;
-    send(&mut ws, &action).await?;
+    .map_err(|e| EngineError::failed(e.to_string()))?;
+    send(&mut ws, &action).await.map_err(EngineError::failed)?;
     Ok(ws)
 }
-pub async fn settings(endpoint: &Endpoint, action: Action) -> Result<State, String> {
+
+/// The next answer of the local engine. The local access wire carries a
+/// refusal as text, which gives `failedPrecondition`, as does a connection
+/// that closes or a message that does not decode.
+async fn answer<T: DeserializeOwned>(
+    ws: &mut WebSocketStream<ClientStream>,
+) -> Result<T, EngineError> {
+    read::<_, Result<T, String>>(ws)
+        .await
+        .map_err(EngineError::failed)?
+        .map_err(EngineError::failed)
+}
+
+pub async fn settings(endpoint: &Endpoint, action: Action) -> Result<State, EngineError> {
     timeout(Duration::from_secs(12), async {
         let mut ws = connect(endpoint, Local::Settings(action)).await?;
-        read::<_, Result<State, String>>(&mut ws).await?
+        answer(&mut ws).await
     })
     .await
-    .map_err(|_| STOPPED)?
+    .map_err(|_| stopped())?
 }
 /// Changes or reads what the local engine shares with the other devices.
-pub async fn sharing(endpoint: &Endpoint, action: SharingAction) -> Result<SharingState, String> {
+pub async fn sharing(
+    endpoint: &Endpoint,
+    action: SharingAction,
+) -> Result<SharingState, EngineError> {
     timeout(Duration::from_secs(30), async {
         let mut ws = connect(endpoint, Local::Sharing(action)).await?;
-        read::<_, Result<SharingState, String>>(&mut ws).await?
+        answer(&mut ws).await
     })
     .await
-    .map_err(|_| STOPPED)?
+    .map_err(|_| stopped())?
 }
-pub async fn receive(endpoint: &Endpoint, review: Review) -> Result<(), String> {
+pub async fn receive(endpoint: &Endpoint, review: Review) -> Result<(), EngineError> {
     review_pair(endpoint, Local::Listen, review).await
 }
 
@@ -1275,20 +1304,26 @@ pub async fn pair(
     name: String,
     address: &str,
     review: Review,
-) -> Result<(), String> {
+) -> Result<(), EngineError> {
     let address = direct_address(address.strip_prefix("wss://").unwrap_or(address))?;
     review_pair(endpoint, Local::Dial { name, address }, review).await
 }
 
-async fn review_pair(endpoint: &Endpoint, action: Local, review: Review) -> Result<(), String> {
+async fn review_pair(
+    endpoint: &Endpoint,
+    action: Local,
+    review: Review,
+) -> Result<(), EngineError> {
     let mut ws = connect(endpoint, action).await?;
-    let prompt = read::<_, Result<Prompt, String>>(&mut ws).await??;
-    let answer = tokio::select! {
-        value=review.confirm(prompt)=>value?,
-        refused=read::<_,Result<(),String>>(&mut ws)=>return refused?,
+    let prompt = answer::<Prompt>(&mut ws).await?;
+    let permissions = tokio::select! {
+        value=review.confirm(prompt)=>value.map_err(EngineError::failed)?,
+        refused=answer::<()>(&mut ws)=>return refused,
     };
-    send(&mut ws, &answer).await?;
-    read::<_, Result<(), String>>(&mut ws).await?
+    send(&mut ws, &permissions)
+        .await
+        .map_err(EngineError::failed)?;
+    answer(&mut ws).await
 }
 
 #[cfg(test)]
@@ -1297,6 +1332,22 @@ mod tests {
     use crate::direct::{Permission, Permissions, Reading};
     use notify::Watcher;
     use tokio::net::TcpListener;
+    use vvorkflow_protocol::ErrorCode;
+
+    #[tokio::test]
+    async fn a_local_engine_that_does_not_listen_is_unavailable() {
+        let folder = tempfile::tempdir().unwrap();
+        let endpoint = Endpoint::in_folder(folder.path().join("run"));
+        let Err(read) = settings(&endpoint, Action::Read).await else {
+            panic!("an engine answered");
+        };
+        assert_eq!(read.code, ErrorCode::Unavailable);
+        assert_eq!(read.message, STOPPED);
+        let Err(shared) = sharing(&endpoint, SharingAction::ReadSharing).await else {
+            panic!("an engine answered");
+        };
+        assert_eq!(shared.code, ErrorCode::Unavailable);
+    }
 
     /// A listener with its trust file in `folder`, which no watcher reads, and
     /// a grant for another device.

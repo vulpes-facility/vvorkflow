@@ -13,7 +13,7 @@ use std::{
     time::Duration,
 };
 use tokio::{sync::oneshot, time::timeout};
-use vvorkflow_protocol::{EngineError, ErrorCode, Hello, PROTOCOL_VERSION, Request};
+use vvorkflow_protocol::{EngineError, Hello, PROTOCOL_VERSION, Request};
 use vvorkflow_server::{Device, DirectAddress, DirectClient, EngineClient, Pair, Prompt};
 
 struct Pending {
@@ -34,15 +34,12 @@ pub struct Computers {
     pending: Mutex<Option<Pending>>,
 }
 
-fn message(e: impl std::fmt::Display) -> String {
-    e.to_string()
+fn offline() -> EngineError {
+    EngineError::failed("Connect to a PC first.")
 }
 
-fn offline() -> EngineError {
-    EngineError {
-        code: ErrorCode::FailedPrecondition,
-        message: "Connect to a PC first.".into(),
-    }
+fn busy() -> EngineError {
+    EngineError::failed("Finish the connection first.")
 }
 
 const HANDSHAKE: Duration = Duration::from_secs(12);
@@ -50,21 +47,24 @@ const LOOKUP: Duration = Duration::from_secs(5);
 
 /// One bounded lookup of the PC address for one attempt. The permission
 /// check and the connection use this answer, and each later connection
-/// looks the name up again.
-async fn lookup(address: &DirectAddress) -> Result<Vec<SocketAddr>, String> {
+/// looks the name up again. A lookup that fails is `unavailable`: a later
+/// one can find the PC.
+async fn lookup(address: &DirectAddress) -> Result<Vec<SocketAddr>, EngineError> {
     timeout(LOOKUP, address.lookup())
         .await
-        .map_err(|_| format!("Cannot find {address} in time."))?
-        .map_err(|e| format!("Cannot find {address}. {e}"))
+        .map_err(|_| EngineError::unavailable(format!("Cannot find {address} in time.")))?
+        .map_err(|e| EngineError::unavailable(format!("Cannot find {address}. {e}")))
 }
 
 impl Computers {
-    pub fn load(root: PathBuf) -> Result<Self, String> {
-        std::fs::create_dir_all(&root).map_err(message)?;
+    pub fn load(root: PathBuf) -> Result<Self, EngineError> {
+        std::fs::create_dir_all(&root).map_err(|e| EngineError::failed(e.to_string()))?;
         let pins = match std::fs::read(root.join("pcs.json")) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(message)?,
+            Ok(bytes) => {
+                serde_json::from_slice(&bytes).map_err(|e| EngineError::failed(e.to_string()))?
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-            Err(e) => return Err(message(e)),
+            Err(e) => return Err(EngineError::failed(e.to_string())),
         };
         Ok(Self {
             root,
@@ -84,29 +84,26 @@ impl Computers {
             .collect()
     }
 
-    fn find(&self, id: &str) -> Result<Pin, String> {
+    fn find(&self, id: &str) -> Result<Pin, EngineError> {
         self.pins
             .lock()
             .unwrap()
             .iter()
             .find(|p| p.computer().id == id)
             .cloned()
-            .ok_or_else(|| "The saved PC is no longer available.".into())
+            .ok_or_else(|| EngineError::not_found("The saved PC is no longer available."))
     }
 
-    fn save(&self, pins: Vec<Pin>) -> Result<(), String> {
-        let bytes = serde_json::to_vec(&pins).map_err(message)?;
+    fn save(&self, pins: Vec<Pin>) -> Result<(), EngineError> {
+        let bytes = serde_json::to_vec(&pins).map_err(|e| EngineError::failed(e.to_string()))?;
         vvorkflow_server::atomic_file::write(&self.root.join("pcs.json"), &bytes)
-            .map_err(message)?;
+            .map_err(|e| EngineError::failed(e.to_string()))?;
         *self.pins.lock().unwrap() = pins;
         Ok(())
     }
 
-    pub async fn forget(&self, id: &str) -> Result<(), String> {
-        let _change = self
-            .change
-            .try_lock()
-            .map_err(|_| "Finish the connection first.")?;
+    pub async fn forget(&self, id: &str) -> Result<(), EngineError> {
+        let _change = self.change.try_lock().map_err(|_| busy())?;
         if self
             .current
             .lock()
@@ -114,7 +111,7 @@ impl Computers {
             .as_ref()
             .is_some_and(|(key, ..)| key == id)
         {
-            return Err("Disconnect from this PC first.".into());
+            return Err(EngineError::failed("Disconnect from this PC first."));
         }
         self.drafts(id)
             .forget(|| async {
@@ -132,26 +129,25 @@ impl Computers {
 
     /// The unsaved drafts that forgetting a PC deletes, for the question
     /// before it. Deletes nothing.
-    pub async fn draft_count(&self, id: &str) -> Result<usize, String> {
+    pub async fn draft_count(&self, id: &str) -> Result<usize, EngineError> {
         let drafts = self.drafts(id);
-        crate::blocking::run(move || drafts.count())
-            .await
-            .map_err(|error| error.message)?
+        crate::blocking::run(move || drafts.count()).await?
     }
 
-    pub fn decide(&self, attempt: &str, approve: bool) -> Result<(), String> {
+    pub fn decide(&self, attempt: &str, approve: bool) -> Result<(), EngineError> {
+        let expired = || EngineError::failed("Pairing expired.");
         let mut slot = self.pending.lock().unwrap();
         let pending = slot
             .as_mut()
             .filter(|p| p.attempt == attempt)
-            .ok_or("Pairing expired.")?;
+            .ok_or_else(expired)?;
         if approve {
             pending
                 .approval
                 .take()
-                .ok_or("Already confirmed.")?
+                .ok_or_else(|| EngineError::failed("Already confirmed."))?
                 .send(())
-                .map_err(|_| "Pairing expired.")?;
+                .map_err(|_| expired())?;
         } else if let Some(p) = slot.take() {
             let _ = p.cancel.send(());
         }
@@ -161,26 +157,24 @@ impl Computers {
     /// Pairs with the PC at `address`. `permit` gets the addresses of the
     /// one lookup of this attempt, asks for the access that they need, and
     /// gives back the addresses to dial. A cancel also stops the lookup and
-    /// the wait for the user.
-    pub async fn pair<P: Future<Output = Result<Vec<SocketAddr>, String>>>(
+    /// the wait for the user. A failure of the pairing itself is
+    /// `failedPrecondition`.
+    pub async fn pair<P: Future<Output = Result<Vec<SocketAddr>, EngineError>>>(
         &self,
         attempt: String,
         name: String,
         address: DirectAddress,
         permit: impl FnOnce(Vec<SocketAddr>) -> P,
-        show: impl FnOnce(Prompt) -> Result<(), String>,
-    ) -> Result<Computer, String> {
-        let _change = self
-            .change
-            .try_lock()
-            .map_err(|_| "Finish the connection first.")?;
+        show: impl FnOnce(Prompt) -> Result<(), EngineError>,
+    ) -> Result<Computer, EngineError> {
+        let _change = self.change.try_lock().map_err(|_| busy())?;
         let name = name.trim();
         if name.is_empty() || name.chars().count() > 64 {
-            return Err("Use a PC name of 1 to 64 characters.".into());
+            return Err(EngineError::invalid("Use a PC name of 1 to 64 characters."));
         }
         let mut pins = self.pins.lock().unwrap().clone();
         if pins.iter().any(|p| p.route().is_ok_and(|r| r == address)) {
-            return Err("This PC address is already saved.".into());
+            return Err(EngineError::failed("This PC address is already saved."));
         }
         let device = Device::from_file(self.root.join("device.json"))?;
         let (approval, answer) = oneshot::channel();
@@ -198,9 +192,14 @@ impl Computers {
                 Pair::client_at(&device, address.clone(), addresses),
             )
             .await
-            .map_err(|_| "Check the PC address and select Allow pairing on the PC.")??;
+            .map_err(|_| {
+                EngineError::failed("Check the PC address and select Allow pairing on the PC.")
+            })?
+            .map_err(EngineError::failed)?;
             if pins.iter().any(|p| p.certificate == pair.peer) {
-                return Err("This PC is already paired. Check its saved address.".to_string());
+                return Err(EngineError::failed(
+                    "This PC is already paired. Check its saved address.",
+                ));
             }
             show(pair.prompt.clone())?;
             timeout(Duration::from_secs(90), async {
@@ -209,19 +208,22 @@ impl Computers {
                 pair.ready().await
             })
             .await
-            .map_err(|_| "Pairing expired. Start again on both devices.")??;
-            Ok::<_, String>(pair)
+            .map_err(|_| EngineError::failed("Pairing expired. Start again on both devices."))?
+            .map_err(EngineError::failed)?;
+            Ok::<_, EngineError>(pair)
         };
         let result = tokio::select! {
             biased;
-            _=cancelled => Err("Pairing cancelled.".to_string()),
+            _=cancelled => Err(EngineError::failed("Pairing cancelled.")),
             result=prepare => result,
         };
         self.pending.lock().unwrap().take();
         let mut pair = result?;
         let pin = Pin {
             name: name.into(),
-            address: pair.address.ok_or("Pairing found no address of the PC.")?,
+            address: pair
+                .address
+                .ok_or_else(|| EngineError::failed("Pairing found no address of the PC."))?,
             host: address.socket().is_none().then_some(address),
             certificate: pair.peer.clone(),
         };
@@ -232,23 +234,22 @@ impl Computers {
             let mut pins = self.pins.lock().unwrap().clone();
             pins.retain(|pin| pin.computer().id != pc.id);
             self.save(pins)?;
-            return Err("The PC did not save the pairing. Check the PC and try again.".into());
+            return Err(EngineError::failed(
+                "The PC did not save the pairing. Check the PC and try again.",
+            ));
         }
         Ok(pc)
     }
 
     /// Connects to a saved PC. `permit` works as in [`Self::pair`].
-    pub async fn connect<P: Future<Output = Result<Vec<SocketAddr>, String>>>(
+    pub async fn connect<P: Future<Output = Result<Vec<SocketAddr>, EngineError>>>(
         &self,
         id: &str,
         permit: impl FnOnce(Vec<SocketAddr>) -> P,
-    ) -> Result<Value, String> {
-        let _change = self
-            .change
-            .try_lock()
-            .map_err(|_| "Finish the connection first.")?;
+    ) -> Result<Value, EngineError> {
+        let _change = self.change.try_lock().map_err(|_| busy())?;
         let saved = self.find(id)?;
-        let route = saved.route()?;
+        let route = saved.route().map_err(EngineError::failed)?;
         let addresses = permit(lookup(&route).await?).await?;
         let device = Device::from_file(self.root.join("device.json"))?;
         let direct = DirectClient::new(&device, route, &saved.certificate)?;
@@ -268,13 +269,13 @@ impl Computers {
     }
 
     /// Connects again to the current PC. `permit` works as in [`Self::pair`].
-    pub async fn resume<P: Future<Output = Result<Vec<SocketAddr>, String>>>(
+    pub async fn resume<P: Future<Output = Result<Vec<SocketAddr>, EngineError>>>(
         &self,
         permit: impl FnOnce(Vec<SocketAddr>) -> P,
-    ) -> Result<Value, String> {
+    ) -> Result<Value, EngineError> {
         let _change = self.change.lock().await;
         let current = self.current.lock().unwrap().clone();
-        let (_, client, direct) = current.ok_or_else(|| offline().message)?;
+        let (_, client, direct) = current.ok_or_else(offline)?;
         let addresses = permit(lookup(direct.address()).await?).await?;
         client.set_remote_enabled(false).await;
         direct.prime(addresses);
@@ -283,14 +284,14 @@ impl Computers {
     }
 
     /// A pending operation must never follow the user to a different PC.
-    pub(crate) fn copy_client(&self, id: &str) -> Result<Arc<EngineClient>, String> {
+    pub(crate) fn copy_client(&self, id: &str) -> Result<Arc<EngineClient>, EngineError> {
         self.current
             .lock()
             .unwrap()
             .as_ref()
             .filter(|(current, ..)| current == id)
             .map(|(_, client, _)| client.clone())
-            .ok_or_else(|| offline().message)
+            .ok_or_else(offline)
     }
 
     pub fn client(&self) -> Result<Arc<EngineClient>, EngineError> {
@@ -311,7 +312,8 @@ impl Computers {
     }
 }
 
-async fn check(client: &EngineClient) -> Result<Value, String> {
+/// The answer of the PC to `hello`, or its refusal with its code.
+async fn check(client: &EngineClient) -> Result<Value, EngineError> {
     timeout(
         HANDSHAKE,
         client.request(Request::Hello(Hello {
@@ -319,6 +321,9 @@ async fn check(client: &EngineClient) -> Result<Value, String> {
         })),
     )
     .await
-    .map_err(|_| "The PC did not respond. Check its network and remote connections.")?
-    .map_err(|e| e.message)
+    .map_err(|_| {
+        EngineError::unavailable(
+            "The PC did not respond. Check its network and remote connections.",
+        )
+    })?
 }

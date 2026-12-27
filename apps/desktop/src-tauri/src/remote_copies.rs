@@ -64,10 +64,7 @@ impl RangeReader for EngineReader<'_> {
         });
         let value = self.client.request(request).await?;
         serde_json::from_value(value).map_err(|error| {
-            refused(
-                ErrorCode::FailedPrecondition,
-                format!("The engine answered no part of a file: {error}."),
-            )
+            EngineError::failed(format!("The engine answered no part of a file: {error}."))
         })
     }
 }
@@ -141,10 +138,8 @@ impl Probe {
         if let Some(error) = self.refusal {
             return Err(error);
         }
-        let name = names::copy_name(&self.name)
-            .map_err(|reason| refused(ErrorCode::InvalidArgument, reason))?;
-        let failed =
-            |error: std::io::Error| refused(ErrorCode::FailedPrecondition, error.to_string());
+        let name = names::copy_name(&self.name).map_err(EngineError::invalid)?;
+        let failed = |error: std::io::Error| EngineError::failed(error.to_string());
         let folder = private_folder(&std::env::temp_dir()).map_err(failed)?;
         let path = folder.path().join(name);
         new_file(&path).map_err(failed)?;
@@ -248,13 +243,6 @@ impl State {
     }
 }
 
-fn refused(code: ErrorCode, message: impl Into<String>) -> EngineError {
-    EngineError {
-        code,
-        message: message.into(),
-    }
-}
-
 /// Why one attempt of a copy stopped.
 enum Failure {
     /// The remote file changed: one more attempt reads it again.
@@ -304,17 +292,14 @@ impl Drop for Reservation {
 fn judge(part: &CopyRange, head: &[u8], limits: &Limits) -> (Class, Option<EngineError>) {
     let class = classify(&part.name, head, part.executable, false);
     let refusal = if class == Class::Executable {
-        Some(refused(ErrorCode::PermissionDenied, format!("{PROGRAMS}.")))
+        Some(EngineError::denied(format!("{PROGRAMS}.")))
     } else if let Err(reason) = names::copy_name(&part.name) {
-        Some(refused(ErrorCode::InvalidArgument, reason))
+        Some(EngineError::invalid(reason))
     } else if part.size > limits.file {
-        Some(refused(
-            ErrorCode::TooLarge,
-            format!(
-                "A file from another computer opens here only up to {} MiB.",
-                limits.file >> 20
-            ),
-        ))
+        Some(EngineError::too_large(format!(
+            "A file from another computer opens here only up to {} MiB.",
+            limits.file >> 20
+        )))
     } else {
         None
     };
@@ -324,12 +309,7 @@ fn judge(part: &CopyRange, head: &[u8], limits: &Limits) -> (Class, Option<Engin
 fn decode(part: &CopyRange) -> Result<Vec<u8>, EngineError> {
     base64::engine::general_purpose::STANDARD
         .decode(&part.data)
-        .map_err(|_| {
-            refused(
-                ErrorCode::FailedPrecondition,
-                "The engine answered a part that is not Base64.",
-            )
-        })
+        .map_err(|_| EngineError::failed("The engine answered a part that is not Base64."))
 }
 
 /// The copies of the remote files that the app opened.
@@ -430,8 +410,7 @@ impl RemoteCopies {
                 Err(Failure::Changed) => {}
             }
         }
-        Err(refused(
-            ErrorCode::Conflict,
+        Err(EngineError::conflict(
             "The file changed while the app read it. Try again when it stays the same.",
         ))
     }
@@ -477,10 +456,7 @@ impl RemoteCopies {
             return Err(Failure::Changed);
         }
         self.checked(&identity, removals).ok_or_else(|| {
-            Failure::Refused(refused(
-                ErrorCode::FailedPrecondition,
-                "The copy changed before it opened.",
-            ))
+            Failure::Refused(EngineError::failed("The copy changed before it opened."))
         })
     }
 
@@ -536,13 +512,10 @@ impl RemoteCopies {
                 .min_by_key(|copy| copy.used)
                 .map(|copy| copy.folder.clone());
             let Some(folder) = oldest else {
-                return Err(refused(
-                    ErrorCode::TooLarge,
-                    format!(
-                        "The copies of files from other computers would pass {} MiB. Close the apps that use them, and try again.",
-                        self.limits.total >> 20
-                    ),
-                ));
+                return Err(EngineError::too_large(format!(
+                    "The copies of files from other computers would pass {} MiB. Close the apps that use them, and try again.",
+                    self.limits.total >> 20
+                )));
             };
             state.remove(|copy| copy.folder == folder);
         }
@@ -577,14 +550,10 @@ impl RemoteCopies {
         let size = probe.size;
         let mut reservation = self.reserve(size)?;
         let failed = |error: std::io::Error| {
-            refused(
-                ErrorCode::FailedPrecondition,
-                format!("The app cannot keep a copy of the file: {error}"),
-            )
+            EngineError::failed(format!("The app cannot keep a copy of the file: {error}"))
         };
         // The probe refused each name that a copy cannot keep.
-        let copy_name = names::copy_name(&probe.name)
-            .map_err(|reason| refused(ErrorCode::InvalidArgument, reason))?;
+        let copy_name = names::copy_name(&probe.name).map_err(EngineError::invalid)?;
         let folder =
             private_folder(&self.folder_of(&wanted.device, &wanted.workspace)).map_err(failed)?;
         let path = folder.path().join(copy_name);
@@ -604,16 +573,14 @@ impl RemoteCopies {
             }
             let bytes = decode(&part)?;
             if bytes.is_empty() || offset + bytes.len() as u64 > size {
-                return Err(refused(
-                    ErrorCode::FailedPrecondition,
-                    "The engine answered a part outside the file.",
-                )
-                .into());
+                return Err(
+                    EngineError::failed("The engine answered a part outside the file.").into(),
+                );
             }
             if offset == 0 {
                 class = classify(&probe.name, &bytes, part.executable, false);
                 if class == Class::Executable {
-                    return Err(refused(ErrorCode::PermissionDenied, format!("{PROGRAMS}.")).into());
+                    return Err(EngineError::denied(format!("{PROGRAMS}.")).into());
                 }
             }
             offset += bytes.len() as u64;
@@ -627,12 +594,9 @@ impl RemoteCopies {
         crate::blocking::run(move || provenance.mark(&marked))
             .await?
             .map_err(|error| {
-                refused(
-                    ErrorCode::FailedPrecondition,
-                    format!(
-                        "The copy did not get the mark of its origin, so it does not open. {error}"
-                    ),
-                )
+                EngineError::failed(format!(
+                    "The copy did not get the mark of its origin, so it does not open. {error}"
+                ))
             })?;
         // The mark can change the time of the copy, as a stream of NTFS does.
         let modified = std::fs::metadata(&path)
@@ -640,11 +604,7 @@ impl RemoteCopies {
             .map_err(failed)?;
         let mut state = self.state();
         if state.removals(&wanted.device) != removals {
-            return Err(refused(
-                ErrorCode::FailedPrecondition,
-                "The app removed this engine during the read.",
-            )
-            .into());
+            return Err(EngineError::failed("The app removed this engine during the read.").into());
         }
         let now = self.clock.now();
         state.remove(|copy| copy.identity == *identity);

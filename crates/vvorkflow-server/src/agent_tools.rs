@@ -20,6 +20,7 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
 };
+use vvorkflow_protocol::EngineError;
 
 // Resolve an installed program again. Neither a peer nor a workspace
 // setting may select the executable for a background operation.
@@ -170,23 +171,30 @@ impl Locations {
         files
     }
 
-    fn read(&self, label: &str) -> Result<String, String> {
+    /// The text of the instruction file `label`. Refuses a label that names
+    /// no instruction file (`notFound`) and a file of more than 1 MiB
+    /// (`tooLarge`); a read that fails is `failedPrecondition`.
+    fn read(&self, label: &str) -> Result<String, EngineError> {
         // Resolve labels again. Never join a caller-supplied path to home.
         let entry = self
             .files()
             .into_iter()
             .find(|f| f.label == label)
-            .ok_or("This instruction file is unavailable. Refresh agent paths.")?;
+            .ok_or_else(|| {
+                EngineError::not_found("This instruction file is unavailable. Refresh agent paths.")
+            })?;
         let mut text = String::new();
         let file = Dir::open_ambient_dir(entry.folder, ambient_authority())
             .and_then(|dir| dir.open(entry.relative))
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| EngineError::failed(e.to_string()))?;
         const LIMIT: u64 = 1024 * 1024;
         file.take(LIMIT + 1)
             .read_to_string(&mut text)
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| EngineError::failed(e.to_string()))?;
         if text.len() as u64 > LIMIT {
-            return Err("This instruction file is larger than 1 MiB.".into());
+            return Err(EngineError::too_large(
+                "This instruction file is larger than 1 MiB.",
+            ));
         }
         Ok(text)
     }
@@ -198,16 +206,19 @@ struct Instruction {
     relative: PathBuf,
 }
 
-pub fn inventory() -> Result<Inventory, String> {
-    let locations = Locations::user()?;
+/// The instruction files and the plugins of this user. A home folder that
+/// the app cannot find is `failedPrecondition`.
+pub fn inventory() -> Result<Inventory, EngineError> {
+    let locations = Locations::user().map_err(EngineError::failed)?;
     Ok(Inventory {
         files: locations.files().into_iter().map(|f| f.label).collect(),
         plugins: plugin::inventory(&locations),
     })
 }
 
-pub fn read_instruction(label: &str) -> Result<String, String> {
-    Locations::user()?.read(label)
+/// The text of the instruction file `label`, as `Locations::read` tells.
+pub fn read_instruction(label: &str) -> Result<String, EngineError> {
+    Locations::user().map_err(EngineError::failed)?.read(label)
 }
 
 #[cfg(test)]
@@ -286,7 +297,16 @@ mod tests {
             "~/custom/auth.json",
             "~/.claude/../private.md",
         ] {
-            assert!(dirs.read(denied).is_err());
+            assert_eq!(
+                dirs.read(denied).unwrap_err().code,
+                vvorkflow_protocol::ErrorCode::NotFound,
+                "{denied}"
+            );
         }
+        std::fs::write(dirs.home.join("CLAUDE.md"), vec![b'a'; 1024 * 1024 + 1]).unwrap();
+        assert_eq!(
+            dirs.read("~/CLAUDE.md").unwrap_err().code,
+            vvorkflow_protocol::ErrorCode::TooLarge
+        );
     }
 }
