@@ -10,7 +10,9 @@ use vvorkflow_protocol::{EngineError, ErrorCode};
 /// runtime, which runs the async commands and tasks.
 ///
 /// Fails (`failedPrecondition`) only when the work panics or the runtime
-/// stops.
+/// stops: never `unavailable`, so that the web UI shows the failure and
+/// does not wait for an engine that it reaches (`docs/architecture/protocol.md`,
+/// rule 14).
 pub(crate) async fn run<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, EngineError> {
@@ -34,6 +36,8 @@ mod tests {
         let stopped = run(|| -> u8 { panic!("the work fails") })
             .await
             .unwrap_err();
+        // A stopped task is no engine that the app cannot reach.
         assert_eq!(stopped.code, ErrorCode::FailedPrecondition);
+        assert_ne!(stopped.code, ErrorCode::Unavailable);
     }
 }

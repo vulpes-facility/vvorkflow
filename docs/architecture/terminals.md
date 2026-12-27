@@ -593,7 +593,9 @@ An existing shell keeps its host until the session ends.
    The keys of a terminal of a session on Windows also use private parts of xterm.js, with the same kind of test ([Keys on Windows](#keys-on-windows), rule 6).
 6. For each block of output, the engine selects one attached client to answer the queries of the program.\
    The client uses its terminal for the answers, for example the cursor position, device attributes and colors.\
-   The engine selects the first queue that can receive the block, with priority for a client that cannot read passive output.\
+   The engine selects the queue of the most recently active client that can receive the block, with priority for a client that cannot read passive output, as an earlier terminal always answers.\
+   A client is active in a session when it attaches it, writes input to it, changes its size or clears it, as the most recently active client sets the size (Attach, output, and input, rule 6).\
+   So a client whose peer is gone, which the engine ends after its silent time ([Engine process](engine.md#engine-process), rule 7), does not keep the queries from the client that the user works in.\
    A client that watches only for the end, waits for a screen, is behind (Attach, output, and input, rule 4), hid its terminal (Attach, output, and input, rule 2) or would exceed the queue limit cannot receive the block.\
    After a detach, the next block uses the remaining queues.\
    The block that completes a split query sets which client answers it.\

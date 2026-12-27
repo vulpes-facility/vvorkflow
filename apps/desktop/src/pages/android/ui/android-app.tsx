@@ -28,6 +28,9 @@ import { Workspace } from './workspace'
 
 export function AndroidApp() {
   const [connection, setConnection] = useState<Connection>()
+  // The refusal of the PC that the last connection ended with, which the
+  // screen of the PCs shows with its update notice.
+  const [refusal, setRefusal] = useState<unknown>()
   const [opener, setOpener] = useState<HTMLButtonElement>()
   const cache = useQueryClient()
   useEffect(() => {
@@ -43,13 +46,18 @@ export function AndroidApp() {
           <Connected
             connection={connection}
             openSettings={setOpener}
-            leave={() => {
+            leave={(refused) => {
               cache.removeQueries({ queryKey: ['pc'] })
+              setRefusal(refused)
               setConnection(undefined)
             }}
           />
         ) : (
-          <Computers opened={setConnection} openSettings={setOpener} />
+          <Computers
+            opened={setConnection}
+            openSettings={setOpener}
+            refusal={refusal}
+          />
         )}
       </div>
       {opener && (
@@ -74,7 +82,8 @@ function Connected({
 }: {
   connection: Connection
   openSettings: OpenSettings
-  leave: () => void
+  /** Leaves the PC, with the refusal of its last probe, if any. */
+  leave: (refused?: unknown) => void
 }) {
   const cache = useQueryClient()
   const [opened, setOpened] = useState<Opened>()
@@ -166,7 +175,7 @@ function Connected({
             )
             setOpened(next)
           }}
-          leave={leave}
+          leave={() => leave(refused)}
         />
       )}
       <ConnectionState

@@ -353,10 +353,14 @@ async fn the_client_stops_no_engine_of_another_protocol_on_its_endpoint() {
     let (older, mut refusals) = older_engine(&place);
     let client = client(&place, &place.root);
 
+    // The refusal of the engine stays, with the version of this client.
     let refused = client.request(hello()).await.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::FailedPrecondition);
     assert_eq!(
         refused.message,
-        "An engine of another protocol version listens on the endpoint of this version."
+        format!(
+            "Another protocol. This app uses protocol {PROTOCOL_VERSION}: update the older one."
+        )
     );
     refusals.recv().await.unwrap();
     assert!(!older.is_finished());

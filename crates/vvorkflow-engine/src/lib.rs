@@ -965,14 +965,20 @@ impl Engine {
     /// Checks the protocol version of a client.
     ///
     /// Returns the version and the projects root. Refuses a client of another
-    /// protocol version (`failedPrecondition`).
+    /// protocol version (`failedPrecondition`) with both versions and the side
+    /// that is behind.
     pub fn hello(&self, request: Hello) -> Result<Welcome, EngineError> {
         let _reach = crate::sharing::local();
         if request.protocol != PROTOCOL_VERSION {
+            let older = if request.protocol < PROTOCOL_VERSION {
+                "client"
+            } else {
+                "engine"
+            };
             return Err(error(
                 ErrorCode::FailedPrecondition,
                 format!(
-                    "The protocols differ: client {}, engine {PROTOCOL_VERSION}. Update the older one.",
+                    "The protocols differ: client {}, engine {PROTOCOL_VERSION}. Update the {older}.",
                     request.protocol
                 ),
             ));

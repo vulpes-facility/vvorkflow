@@ -118,7 +118,9 @@ pub(crate) struct Shared {
     /// The blocking threads of all clients.
     pub(crate) workers: Arc<Semaphore>,
     pub(crate) places: Places,
-    pub(crate) hello: Duration,
+    /// The time with no byte from a network client after which its
+    /// connection ends ([`crate::Limits::silent`]).
+    pub(crate) silent: Duration,
     pub(crate) stop: Arc<Stop>,
 }
 
@@ -363,10 +365,12 @@ impl Progress {
     }
 }
 
-/// A stream that marks each byte that it writes.
+/// A stream that marks each byte that it writes, and each byte that it
+/// reads.
 struct Tracked<S> {
     stream: S,
     progress: Arc<Progress>,
+    heard: Arc<Progress>,
 }
 
 impl<S: AsyncRead + Unpin> AsyncRead for Tracked<S> {
@@ -375,7 +379,43 @@ impl<S: AsyncRead + Unpin> AsyncRead for Tracked<S> {
         cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.get_mut().stream).poll_read(cx, buf)
+        let this = self.get_mut();
+        let before = buf.filled().len();
+        let poll = Pin::new(&mut this.stream).poll_read(cx, buf);
+        if matches!(poll, Poll::Ready(Ok(()))) && buf.filled().len() > before {
+            this.heard.mark();
+        }
+        poll
+    }
+}
+
+/// Returns when a network client sent no byte for `limit`
+/// ([`crate::Limits::silent`]): a laptop that sleeps or a phone that changes
+/// its network leaves no error on the socket, and its connection would keep
+/// a place, its watches and the answers of the terminal queries. After half
+/// of `limit` with no byte, it sends the client a ping, on the queue of the
+/// writer, and waits for any byte, such as the pong.
+async fn silent(heard: &Progress, send: &mpsc::Sender<Message>, limit: Duration) {
+    let ping = limit / 2;
+    // The time of the last byte before the last ping.
+    let mut pinged = None;
+    loop {
+        let idle = heard.idle();
+        if idle >= limit {
+            return;
+        }
+        if idle < ping {
+            tokio::time::sleep(ping - idle).await;
+            continue;
+        }
+        // One ping after each byte: a client that answered gets the next.
+        let last = heard.last.load(Ordering::Relaxed);
+        if pinged != Some(last) {
+            // A full queue already waits for the client.
+            let _ = send.try_send(Message::Ping(Default::default()));
+            pinged = Some(last);
+        }
+        tokio::time::sleep(limit - idle).await;
     }
 }
 
@@ -447,11 +487,13 @@ pub(crate) async fn serve<S>(stream: S, shared: Arc<Shared>, mut client: Client,
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    let deadline = tokio::time::Instant::now() + shared.hello;
+    let deadline = client.deadline;
     let progress = Arc::new(Progress::new());
+    let heard = Arc::new(Progress::new());
     let stream = Tracked {
         stream,
         progress: Arc::clone(&progress),
+        heard: Arc::clone(&heard),
     };
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_MESSAGE))
@@ -639,6 +681,9 @@ where
         Ok(()) = contracted.changed(), if remote => { writer.abort(); Writer::Aborted },
         () = read(&mut source, &send, &mut requests, &greeted, &stopping, &shared, &attached) => Writer::Running,
         () = hello_expires(&greeted, deadline) => Writer::Running,
+        // A network client that answers no ping is gone: nothing more goes
+        // to it.
+        () = silent(&heard, &send, shared.silent), if remote => { writer.abort(); Writer::Aborted },
         _ = &mut writer => Writer::Stopped,
     };
     // The requests that wait or run end with the connection. A request on a
@@ -1046,7 +1091,11 @@ async fn read<S>(
                     })
                     .and_then(|data| {
                         vvorkflow_engine::input_trace::mark("engine", &data);
-                        shared.engine.sessions().get(&write.session)?.write(&data)
+                        let session = shared.engine.sessions().get(&write.session)?;
+                        session.write(&data)?;
+                        // The client that types answers the queries.
+                        session.note_active(attached.client);
+                        Ok(())
                     })
                     .map(|()| Response::Done(Done {}));
                 answer(send, id, value).await;
@@ -1071,7 +1120,11 @@ async fn read<S>(
                     .engine
                     .sessions()
                     .get(&clear.session)
-                    .and_then(|session| session.clear())
+                    .and_then(|session| {
+                        session.clear()?;
+                        session.note_active(attached.client);
+                        Ok(())
+                    })
                     .map(|()| Response::Done(Done {}));
                 answer(send, id, value).await;
             }
@@ -1080,7 +1133,11 @@ async fn read<S>(
                     .engine
                     .sessions()
                     .get(&resize.session)
-                    .and_then(|session| session.resize(resize.columns, resize.rows, resize.pixels))
+                    .and_then(|session| {
+                        session.resize(resize.columns, resize.rows, resize.pixels)?;
+                        session.note_active(attached.client);
+                        Ok(())
+                    })
                     .map(|()| Response::Done(Done {}));
                 answer(send, id, value).await;
             }
