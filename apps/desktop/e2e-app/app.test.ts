@@ -47,6 +47,7 @@ import {
 } from './terminal.ts'
 import {
   closeApp,
+  type Element,
   exited,
   Key,
   listens,
@@ -1914,18 +1915,47 @@ const workspaceTab = 'button[role="tab"][aria-label="Workspaces"]'
 const localRows = '[role="listbox"][aria-label="Local engine"] [role="option"]'
 const farRows = '[role="listbox"][aria-label="Far box"] [role="option"]'
 
+// The old document can show the new engine as soon as the claims change.
+// Wait for its replacement before a click can land in the old activity bar.
+async function switchEngine(session: Session, action: Element, name: string) {
+  await session.run(
+    `document.documentElement.setAttribute('data-before-switch', '')`,
+  )
+  await action.click()
+  await until(
+    () =>
+      session.findText(
+        'html:not([data-before-switch]) [aria-label="Status"] button',
+        name,
+      ),
+    `the new document shows ${name} in the status bar`,
+  )
+}
+
+async function showRemoteFile(session: Session) {
+  const tab = 'button[role="tab"][aria-label="Explorer"]'
+  // Clicking the selected tab closes the side bar.
+  const selected = tab + '[aria-selected="true"]'
+  const explorer = await session.wait(tab)
+  if (!(await session.find(selected))) await explorer.click()
+  await session.wait(selected)
+  await until(
+    () => session.findText('[role="treeitem"]', 'far.md'),
+    'the file of the remote engine shows in the Explorer',
+  )
+}
+
 /** Observe the very first commit of the reopened view and the next frames.
  * A fast answer must not hide an empty frame from the test. */
 async function checkWarmRows(session: Session) {
-  // A claim change can update the status in the old document before reload.
-  // Wait for the tab and attach the observer in one script on the new page.
+  // Wait for the tab and attach the observer in one script.
   const frames = await until(
     () =>
       session.runAsync<boolean[] | null>(
         `
     const [tab, local, far, done] = arguments
     const button = document.querySelector(tab)
-    if (!button || document.documentElement.hasAttribute('data-before-switch')) {
+    if (!button) {
       done(null)
       return
     }
@@ -2091,25 +2121,12 @@ test(
             'the folders of the remote engine show in the dialog',
           )
         ).click()
-        await (
-          await until(
-            () => session.findText('[role="dialog"] button', 'OK'),
-            'the folder picker can confirm the selected folder',
-          )
-        ).click()
-        await until(
-          () => session.findText('[aria-label="Status"] button', 'Far box'),
-          'the current window connects to the remote engine',
+        const confirm = await until(
+          () => session.findText('[role="dialog"] button', 'OK'),
+          'the folder picker can confirm the selected folder',
         )
-        // The status comes from the list of the engines, before the window
-        // opens the folder and saves it as its last workspace.
-        await (
-          await session.wait('button[role="tab"][aria-label="Explorer"]')
-        ).click()
-        await until(
-          () => session.findText('[role="treeitem"]', 'far.md'),
-          'the folder of the remote engine opens in the window',
-        )
+        await switchEngine(session, confirm, 'Far box')
+        await showRemoteFile(session)
         await (await session.wait(workspaceTab)).click()
         const recent = async (selector: string, name: string) =>
           until(
@@ -2117,26 +2134,13 @@ test(
             name + ' in the workspace list',
           )
         await recent(farRows, 'remote')
-        // A switch reloads the document. Its status can change before that.
-        const switchTo = async (selector: string, name: string) => {
-          const row = await recent(selector, name)
-          await session.run(
-            `document.documentElement.setAttribute('data-before-switch', '')`,
-          )
-          await row.click()
-        }
-        await switchTo(localRows, 'access')
-        await until(
-          () =>
-            session.findText('[aria-label="Status"] button', 'Local engine'),
-          'the window switched to local',
+        await switchEngine(
+          session,
+          await recent(localRows, 'access'),
+          'Local engine',
         )
         await checkWarmRows(session)
-        await switchTo(farRows, 'remote')
-        await until(
-          () => session.findText('[aria-label="Status"] button', 'Far box'),
-          'the window switched back to remote',
-        )
+        await switchEngine(session, await recent(farRows, 'remote'), 'Far box')
         await checkWarmRows(session)
         await session.wait(farRows + '[aria-current="true"]')
         beforeRestart = localProcess()
@@ -2160,13 +2164,7 @@ test(
         await checkWarmRows(session)
         gate.hold(false)
         // The window opens the last workspace of the remote engine again.
-        await (
-          await session.wait('button[role="tab"][aria-label="Explorer"]')
-        ).click()
-        await until(
-          () => session.findText('[role="treeitem"]', 'far.md'),
-          'the file of the remote engine shows in the Explorer',
-        )
+        await showRemoteFile(session)
         await runInNewTerminal(session, printLine('-far'), '42-far')
       } finally {
         await session.close()
