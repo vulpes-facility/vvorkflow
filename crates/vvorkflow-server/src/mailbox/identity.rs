@@ -18,11 +18,7 @@ pub(super) fn directory(endpoint: &Endpoint) -> io::Result<PathBuf> {
     if endpoint.is_of_user() {
         let base = dirs::data_local_dir()
             .ok_or_else(|| io::Error::other("Missing local data directory."))?;
-        let parent = base.join(crate::PROFILE_DIR);
-        std::fs::create_dir_all(&parent)?;
-        let profile = Endpoint::in_folder(parent.join("mail"));
-        profile.prepare().map_err(io::Error::other)?;
-        return profile.check();
+        return crate::endpoint::private_folder(&base.join(crate::PROFILE_DIR).join("mail"));
     }
     endpoint.check()
 }
