@@ -171,7 +171,7 @@ A request without `path` reads the projects root; `child` is one name of a folde
 A `child` with a separator, `.` or `..`, and on Windows a drive, a `:`, a name that ends with a dot or a space, or the name of a device, gives `invalidArgument` before any lookup.\
 The answer is the real path of the folder, the folder above it, its folders with the path of each one and whether it is a link, `truncated`, `canOpen`, `sharesOnOpen`, `folderVersion` and `reason`.\
 Each path is in the form for a person: on Windows the plain form, without `\\?\`, when it names the same entry, as the user reads it and types it again.\
-`folderVersion` is the identity of the folder when it can open, so that a later open from the picker opens that folder and no other one at the same path; it grants nothing.\
+`folderVersion` is the identity of the folder that gave the folders of the answer, read from the same handle; an answer with `canOpen` always has it, so that a later open from the picker opens that folder and no other one at the same path; it grants nothing.\
 The phone sends no `folder.browse` ([Android](android.md#workspaces-and-files)).\
 A client MUST greet an engine of protocol 21 with protocol 21.\
 The primary engine does not send `folder.browse` to an earlier engine, because an earlier engine takes only the session requests ([Engine versions](engine.md#engine-versions)).

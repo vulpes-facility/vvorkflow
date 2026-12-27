@@ -97,53 +97,31 @@ impl Engine {
             text.push(child_name(child)?);
         }
         let name = text.to_string_lossy().into_owned();
-        // The text first: the engine looks up no path out of the reach.
-        let refused = || crate::not_shared(&name);
-        if reader != Reader::Owner && !names_a_drive(&text) {
-            return Err(refused());
-        }
-        match reader {
-            Reader::Owner => {}
-            Reader::Terminal if self.lexically_private(&text) => return Err(refused()),
-            Reader::Terminal => {}
-            Reader::Files if !self.lexically_reached(&text) => return Err(refused()),
-            Reader::Files => {}
-        }
-        // A missing path is not found only where the part of it that exists
-        // is in the reach, also after a link.
-        let folder = crate::resolved(&text, &name).map_err(|failed| {
-            let reached = text
-                .parent()
-                .and_then(RealPath::resolve_nearest)
-                .is_some_and(|real| self.browses(reader, &real));
-            if reached { failed } else { refused() }
-        })?;
-        if !self.browses(reader, &folder) {
-            return Err(refused());
-        }
-        if !folder.as_path().is_dir() {
-            return Err(error(
-                ErrorCode::InvalidArgument,
-                format!("{} is not a folder.", paths::shown(&name)),
-            ));
-        }
+        let folder = self.reached_folder(reader, &text, &name)?;
         let dir = crate::open_dir(folder.as_path())?;
-        // A remote device reads only a folder of a volume of this computer,
-        // and the folder that the handle opened is still the one that the
-        // checks saw.
+        // A remote device reads only a folder of a volume of this computer.
         sharing::check_volume(&dir, &name)?;
+        let (folders, truncated) = self.folders_of(reader, &folder, &dir);
+        let (mut can_open, mut reason) = self.opens(reader, &folder);
+        // The stamp is the identity of the handle that gave the rows, and the
+        // path still leads to that handle after the read, so the answer never
+        // carries the stamp of a folder that replaced it during the read.
+        let folder_version = can_open.then(|| sharing::dir_identity(&dir)).flatten();
         if !crate::same_folder(&dir, folder.as_path()) {
             return Err(error(
                 ErrorCode::Conflict,
                 format!("{} changed while it was read.", paths::shown(&name)),
             ));
         }
-        let (folders, truncated) = self.folders_of(reader, &folder, &dir);
+        // An open needs its stamp.
+        if can_open && folder_version.is_none() {
+            can_open = false;
+            reason = Some("The engine cannot read the identity of this folder.".to_owned());
+        }
         let parent = folder
             .parent()
             .filter(|parent| self.browses(reader, parent))
             .map(|parent| shown(parent.as_path()));
-        let (can_open, reason) = self.opens(reader, &folder);
         Ok(FolderListing {
             path: shown(folder.as_path()),
             parent,
@@ -155,9 +133,48 @@ impl Engine {
             shares_on_open: can_open
                 && reader == Reader::Terminal
                 && !self.in_projects_root(&folder),
-            folder_version: can_open.then(|| sharing::identity(&folder)).flatten(),
+            folder_version,
             reason,
         })
+    }
+
+    /// The real folder at `text` that `reader` reaches. The text decides
+    /// first, so the engine looks up no path out of the reach. A missing path
+    /// is not found only where the deepest entry of it that exists leads,
+    /// after its links, into the reach: a link that leads nowhere gives the
+    /// answer of a path out of the reach, because its target cannot be shown
+    /// in the reach. Refuses an entry that is not a folder
+    /// (`invalidArgument`).
+    fn reached_folder(
+        &self,
+        reader: Reader,
+        text: &Path,
+        name: &str,
+    ) -> Result<RealPath, EngineError> {
+        let refused = || crate::not_shared(name);
+        if reader != Reader::Owner && !names_a_drive(text) {
+            return Err(refused());
+        }
+        match reader {
+            Reader::Terminal if self.lexically_private(text) => return Err(refused()),
+            Reader::Files if !self.lexically_reached(text) => return Err(refused()),
+            _ => {}
+        }
+        let folder = crate::resolved(text, name).map_err(|failed| {
+            let reached = reader == Reader::Owner
+                || RealPath::resolve_nearest(text).is_some_and(|real| self.browses(reader, &real));
+            if reached { failed } else { refused() }
+        })?;
+        if !self.browses(reader, &folder) {
+            return Err(refused());
+        }
+        if !folder.as_path().is_dir() {
+            return Err(error(
+                ErrorCode::InvalidArgument,
+                format!("{} is not a folder.", paths::shown(name)),
+            ));
+        }
+        Ok(folder)
     }
 
     /// Whether the reader of a folder picker reaches the real folder
@@ -201,8 +218,7 @@ impl Engine {
         found.sort_by_cached_key(|(name, _)| (name.to_lowercase(), name.clone()));
         let device = volume_of(folder.as_path());
         let mut folders = Vec::new();
-        let mut rows = found.into_iter();
-        for (name, link) in rows.by_ref() {
+        for (name, link) in found {
             let path = folder.as_path().join(&name);
             // A link, or a folder where another volume is mounted, counts
             // only when the reader may go there.
@@ -210,16 +226,17 @@ impl Engine {
             if elsewhere && !self.follows(reader, &path) {
                 continue;
             }
+            // One more folder that counts tells that the folder has more.
+            if folders.len() == MAX_FOLDERS {
+                return (folders, true);
+            }
             folders.push(FolderRow {
                 path: shown(&path),
                 name,
                 link,
             });
-            if folders.len() == MAX_FOLDERS {
-                break;
-            }
         }
-        (folders, rows.next().is_some())
+        (folders, false)
     }
 
     /// Whether a link of a listing leads to a folder that the reader
@@ -254,8 +271,9 @@ impl Engine {
 }
 
 /// The one name of a folder that a browse joins to its path: no separator,
-/// no `.` or `..`, and on Windows no drive, no stream and no name that ends
-/// with a dot or a space, which Windows would read as another name.
+/// no `.` or `..`, no NUL, which no system takes in a name, and on Windows
+/// no drive, no stream and no name that ends with a dot or a space, which
+/// Windows would read as another name.
 fn child_name(name: &str) -> Result<PathBuf, EngineError> {
     let path = Path::new(name);
     let mut parts = path.components();
@@ -267,7 +285,7 @@ fn child_name(name: &str) -> Result<PathBuf, EngineError> {
         && (name.contains(':')
             || name.ends_with(['.', ' '])
             || vvorkflow_protocol::windows_names::is_device_name(name));
-    if !one || windows {
+    if !one || windows || name.contains('\0') {
         return Err(error(
             ErrorCode::InvalidArgument,
             format!("{name} is not the name of one folder."),

@@ -40,11 +40,15 @@ impl RealPath {
     }
 
     /// The real path of the deepest part of `path` that exists, `path`
-    /// itself included, or none when no part resolves. A check can then tell
-    /// that a path is missing only where the part that exists is in reach.
+    /// itself included, with its links followed: none when no part exists,
+    /// or when that part is a link that leads nowhere. A check can then tell
+    /// that a path is missing only where the part that exists leads into the
+    /// reach, and never tells whether the target of a link exists.
     pub fn resolve_nearest(path: &Path) -> Option<RealPath> {
-        path.ancestors()
-            .find_map(|part| RealPath::resolve(part).ok())
+        let part = path
+            .ancestors()
+            .find(|part| part.symlink_metadata().is_ok())?;
+        RealPath::resolve(part).ok()
     }
 
     /// The value of a text that this code wrote from [`RealPath::as_str`],
