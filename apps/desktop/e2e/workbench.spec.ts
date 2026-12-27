@@ -753,6 +753,37 @@ test('the status items of a window on a remote engine reveal its section', async
   await expect(sectionHeader(page, 'Build box')).toBeFocused()
 })
 
+// The drawer of a narrow window that shows again takes no focus request of
+// an earlier drawer, so it never moves the focus of a reveal.
+test('a reveal in the drawer of a narrow window keeps its focus after an earlier Show Workspaces', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 })
+  await page.goto(remoteSwitch)
+  await page.getByRole('tab', { name: 'Explorer' }).focus()
+  await page.keyboard.press('F1')
+  await page.getByRole('combobox', { name: 'Command' }).fill('Show Workspaces')
+  await expect(page.getByRole('option')).toHaveText([/^Show Workspaces/])
+  await page.keyboard.press('Enter')
+  const runner = page
+    .getByRole('listbox', { name: 'Build box' })
+    .getByRole('option', { name: /^runner/ })
+  await expect(runner).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(runner).toBeHidden()
+
+  await workspaceItem(page).focus()
+  await page.keyboard.press('Enter')
+  await expect(runner).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(runner).toBeHidden()
+  await statusBar(page)
+    .getByRole('button', { name: /^Build box/ })
+    .focus()
+  await page.keyboard.press('Space')
+  await expect(sectionHeader(page, 'Build box')).toBeFocused()
+})
+
 // While the section waits for its answer, the header has the focus, and the
 // row takes it when the answer brings it, only while the focus stays there.
 test('a reveal waits on the header for the row of the window, and never takes a focus that moved', async ({
@@ -767,6 +798,8 @@ test('a reveal waits on the header for the row of the window, and never takes a 
   const key = (name: string) => `~/code/${name}`
   const answer = (names: string[]) =>
     page.evaluate((keys) => window.reorderWorkspaces!(keys), names.map(key))
+  // The story installs its answers when it shows.
+  await expect(workspaceItem(page)).toBeVisible()
   await answer(['atlas-api', 'notes'])
   await workspaceItem(page).focus()
   await page.keyboard.press('Enter')
@@ -782,6 +815,18 @@ test('a reveal waits on the header for the row of the window, and never takes a 
   await answer(['vvorkflow.vvorkflow-workspace', 'atlas-api', 'notes'])
   await expect(row('vvorkflow')).toBeVisible()
   await expect(row('notes')).toBeFocused()
+
+  // A blur of the header ends the wait, also when the focus comes back.
+  await answer(['atlas-api', 'notes'])
+  await workspaceItem(page).focus()
+  await page.keyboard.press('Enter')
+  await expect(sectionHeader(page, 'Local engine')).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(sectionHeader(page, 'Local engine')).not.toBeFocused()
+  await sectionHeader(page, 'Local engine').focus()
+  await answer(['vvorkflow.vvorkflow-workspace', 'atlas-api', 'notes'])
+  await expect(row('vvorkflow')).toBeVisible()
+  await expect(sectionHeader(page, 'Local engine')).toBeFocused()
 
   // An answer with no row of the window leaves the focus on the header.
   await answer(['atlas-api', 'notes'])

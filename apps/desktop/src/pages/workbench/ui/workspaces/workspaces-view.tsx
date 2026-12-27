@@ -113,8 +113,25 @@ function EngineGroup({
     setOpen(true)
   }
   // The header has the focus of a reveal while the section waits for the
-  // answer that can bring the row of the reveal.
+  // answer that can bring the row of the reveal; a blur of the header ends
+  // the wait.
   const waiting = useRef(false)
+  const stopWaiting = useRef<AbortController>(undefined)
+  function wait(header: HTMLElement | null | undefined, waits: boolean) {
+    stopWaiting.current?.abort()
+    waiting.current = waits && !!header
+    if (!waiting.current || !header) return
+    const stop = new AbortController()
+    stopWaiting.current = stop
+    header.addEventListener(
+      'blur',
+      () => {
+        waiting.current = false
+        stop.abort()
+      },
+      { signal: stop.signal },
+    )
+  }
   function place(target: WorkspacesReveal['target']) {
     const focus = workspacesFocus([group], target)
     const row =
@@ -128,9 +145,10 @@ function EngineGroup({
   const takeReveal = useEffectEvent((target: WorkspacesReveal['target']) => {
     onRevealed?.()
     const { row, waits } = place(target)
+    const header = box.current?.querySelector<HTMLElement>('h3 button')
     if (row) row.focus()
-    else box.current?.querySelector<HTMLElement>('h3 button')?.focus()
-    waiting.current = !row && waits
+    else header?.focus()
+    wait(header, !row && waits)
   })
   useLayoutEffect(() => {
     if (taken) takeReveal(taken.target)
@@ -141,13 +159,11 @@ function EngineGroup({
   useLayoutEffect(() => {
     if (!waiting.current) return
     const header = box.current?.querySelector<HTMLElement>('h3 button')
-    if (document.activeElement !== header) {
-      waiting.current = false
-      return
-    }
     const { row, waits } = place('workspace')
-    if (row) row.focus()
-    waiting.current = !row && waits
+    // The wait ends before the row takes the focus from the header.
+    const still = document.activeElement === header
+    wait(header, still && !row && waits)
+    if (still) row?.focus()
   })
   useLayoutEffect(() => {
     if (stopped || !rescue.current) return

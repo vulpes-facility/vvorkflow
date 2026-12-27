@@ -170,7 +170,7 @@ import {
 } from '../model/notices'
 import { MenuBar } from './title-bar/menu-bar'
 import { TitleBar } from './title-bar/title-bar'
-import { useLayout } from '../model/layout'
+import { useLayout, pendingFocusRequest } from '../model/layout'
 import {
   CloseGuard,
   CloseGuardContext,
@@ -525,7 +525,8 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     }))
     showView('workspaces')
   }
-  const focusRequest = useLayout((state) => state.focusRequest)
+  const focusRequest = useLayout(pendingFocusRequest)
+  const takeFocus = useLayout((state) => state.takeFocus)
   const selectView = useLayout((state) => state.selectView)
   const setSideBarOpen = useLayout((state) => state.setSideBarOpen)
   const toggleSideBar = useLayout((state) => state.toggleSideBar)
@@ -2163,6 +2164,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       besideWindowButtons={windowButtons}
       menuBar={docked ? menuBar : undefined}
       focusRequest={focusRequest}
+      onFocusTaken={takeFocus}
       open={sideBarOpen}
       id={sideBarId}
       title={activeView.label}
@@ -2186,6 +2188,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   const sideBarDrawer = drawer && (
     <SideBar
       focusRequest={focusRequest}
+      onFocusTaken={takeFocus}
       open
       withTopStrip={false}
       id={sideBarId}
