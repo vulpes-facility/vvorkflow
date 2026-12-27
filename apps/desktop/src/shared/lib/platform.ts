@@ -11,3 +11,19 @@ export function detectPlatform(userAgent: string): Platform {
   if (/Windows/.test(userAgent)) return 'windows'
   return 'linux'
 }
+
+/**
+ * Whether the primary modifier of a click or a key is down: Command on
+ * macOS, and Ctrl on the other systems. With `alone`, the other one of the
+ * two is up too.
+ */
+export function primaryModifier(
+  event: Pick<MouseEvent, 'metaKey' | 'ctrlKey'>,
+  mac: boolean,
+  alone = false,
+): boolean {
+  const [primary, other] = mac
+    ? [event.metaKey, event.ctrlKey]
+    : [event.ctrlKey, event.metaKey]
+  return primary && !(alone && other)
+}

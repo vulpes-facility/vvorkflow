@@ -4,7 +4,7 @@ import { localKey } from '../../model/command-input'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { FileTypeIcon } from '@/shared/file-icon'
-import { cn, useQuickOpen, type Platform } from '@/shared/lib'
+import { cn, errorText, type Platform, useQuickOpen } from '@/shared/lib'
 import {
   Button,
   Dialog,
@@ -189,7 +189,9 @@ function Palette({
   })
   const notice = listed.pending
     ? 'Finding files…'
-    : (listed.error?.message ?? '')
+    : listed.error
+      ? errorText(listed.error)
+      : ''
   // A file of Quick Open shows the icon of its type before its name.
   const shown: (Command & { detail?: string; file?: string })[] =
     'files' in source

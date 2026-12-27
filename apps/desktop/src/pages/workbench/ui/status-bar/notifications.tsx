@@ -1,6 +1,6 @@
 import { Bell, Info, TriangleAlert, X } from 'lucide-react'
 import { useRef, useState, useSyncExternalStore } from 'react'
-import { cn, useClipboardCopy } from '@/shared/lib'
+import { cn, counted, useClipboardCopy } from '@/shared/lib'
 import {
   Button,
   IconButton,
@@ -27,7 +27,7 @@ export function Notifications({ history, selected, seen, open, close }: Props) {
     ? 0
     : entries.filter((entry) => entry.id > seen && entry.tone !== 'info').length
   const label = count
-    ? `Notifications, ${count} unseen error${count === 1 ? '' : 's'}`
+    ? `Notifications, ${counted(count, 'unseen error')}`
     : 'Notifications'
   const target = useRef<HTMLLIElement>(null)
   return (
