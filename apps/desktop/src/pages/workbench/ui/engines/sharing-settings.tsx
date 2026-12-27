@@ -5,6 +5,7 @@ import { errorText } from '@/shared/lib'
 import { Button, DialogDescription } from '@/shared/ui'
 import { PanelNoticesContext, type Notice } from '../../model/notices'
 import { sharingKey, sharingQuery, sharingSummary } from '../../model/sharing'
+import { sharingDisplay } from '../../model/workspace-display'
 import { EngineDialog } from './engine-dialog'
 import { SharingDialog } from './sharing-dialog'
 
@@ -13,7 +14,7 @@ import { SharingDialog } from './sharing-dialog'
  * (`docs/architecture/peers.md`, "Shared workspaces", rule 13): the number
  * of the workspaces in each status, and **Manage…**, which opens them in a
  * modal dialog. The row keeps one height while it reads and after an error;
- * a failed read shows **Unavailable**, also over an earlier answer.
+ * a transient failure keeps the last summary.
  * A list of hidden workspaces that cannot be read hides each one, until the
  * owner resets it. The problems go to the status bar while the Settings tab
  * `panel` is the active one (`docs/conventions/design.md`, "Shell", item 8).
@@ -27,6 +28,8 @@ export function SharingSettings({
 }) {
   const cache = useQueryClient()
   const state = useQuery(sharingQuery(sharing))
+  const last =
+    state.data?.workspaces ?? sharingDisplay(cache.getQueryData(['display']))
   useEffect(
     () =>
       sharing.subscribe?.(
@@ -82,11 +85,7 @@ export function SharingSettings({
         id={summary}
         className="col-span-2 col-start-1 row-start-2 truncate text-xs text-muted-foreground @lg/content:col-span-1"
       >
-        {state.error
-          ? 'Unavailable'
-          : state.data
-            ? sharingSummary(state.data.workspaces)
-            : 'Reading…'}
+        {last ? sharingSummary(last) : state.error ? 'Unavailable' : 'Reading…'}
       </span>
       <Button
         ref={manage}

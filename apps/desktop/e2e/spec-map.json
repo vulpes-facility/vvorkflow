@@ -443,6 +443,7 @@
       "sources": [
         "src/pages/workbench/ui/workbench.tsx",
         "src/pages/workbench/api/**",
+        "src/pages/workbench/model/workspace-display.ts",
         "fixtures/fake-engine.ts",
         "stories/screens/engine-windows.stories.tsx"
       ],
@@ -455,6 +456,7 @@
         "src/pages/workbench/ui/name-dialog/**",
         "src/pages/workbench/model/workspace-journal.ts",
         "src/pages/workbench/model/sharing.ts",
+        "src/pages/workbench/model/workspace-display.ts",
         "src/pages/workbench/model/workspace-list.ts",
         "src/pages/workbench/model/workspace-switch.ts",
         "src/pages/workbench/api/engine-projects.ts",

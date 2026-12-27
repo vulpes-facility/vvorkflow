@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { ChevronDown, ChevronRight, LoaderCircle } from 'lucide-react'
+import { ChevronDown, ChevronRight } from 'lucide-react'
 
 /**
  * A section of a side bar view, which folds as a whole
@@ -10,7 +10,6 @@ import { ChevronDown, ChevronRight, LoaderCircle } from 'lucide-react'
 export function SideBarSection({
   title,
   count,
-  busy,
   actions,
   open,
   onOpenChange,
@@ -19,11 +18,6 @@ export function SideBarSection({
   title: string
   /** The number of items of the section, at the end of its header. */
   count?: number
-  /**
-   * Whether the section reads its items again: a spinner takes the place of
-   * the count, and the name of the header ends with "Refreshing".
-   */
-  busy?: boolean
   /** The controls of the section, at the end of its header. */
   actions?: ReactNode
   /** Whether the section is open, when its owner keeps the state. */
@@ -52,21 +46,10 @@ export function SideBarSection({
             className="size-icon-sm shrink-0 text-muted-foreground"
           />
           <span className="truncate">{title}</span>
-          {/* The spinner and the count share one place, so that a refresh moves nothing. */}
-          {busy ? (
-            <span className="ml-auto flex min-w-4 shrink-0 justify-end text-muted-foreground">
-              <LoaderCircle
-                aria-hidden
-                className="size-icon-sm motion-safe:animate-spin"
-              />
-              <span className="sr-only">Refreshing</span>
+          {count !== undefined && (
+            <span className="ml-auto min-w-4 shrink-0 text-end text-xs text-muted-foreground tabular-nums">
+              {count}
             </span>
-          ) : (
-            count !== undefined && (
-              <span className="ml-auto min-w-4 shrink-0 text-end text-xs text-muted-foreground tabular-nums">
-                {count}
-              </span>
-            )
           )}
         </button>
         {actions}

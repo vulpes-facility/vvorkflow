@@ -284,7 +284,14 @@ async fn list_engines(
 /// threads.
 pub(crate) async fn catalog(app: &AppHandle) -> Result<EngineList, EngineError> {
     let app = app.clone();
-    blocking::run(move || app.state::<Engines>().catalog()).await
+    blocking::run(move || {
+        let mut list = app.state::<Engines>().catalog();
+        list.remote_enabled = Some(vvorkflow_server::access::configured(
+            &app.state::<Workbenches>().settings,
+        ));
+        list
+    })
+    .await
 }
 
 /// Whether remote connections are on
@@ -300,7 +307,7 @@ pub(crate) async fn remote_enabled(app: &AppHandle) -> Result<bool, EngineError>
 async fn sync_mail(app: AppHandle) {
     let engines = app.state::<Engines>();
     let _guard = engines.mail_sync.lock().await;
-    let Ok(endpoint) = Endpoint::of_user() else {
+    let Ok(endpoint) = access::endpoint().await else {
         return;
     };
     let handle = app.clone();
@@ -441,6 +448,13 @@ async fn remove_engine(
         })
         .await
         .map_err(browser_error)?;
+    views
+        .lists
+        .invalidate(
+            &views.base,
+            vvorkflow_protocol::DisplayScope::Engine { engine: Some(id) },
+        )
+        .await;
     access::changed(&app);
     sync_mail(app).await;
     Ok(())
@@ -561,21 +575,6 @@ async fn router_of(app: &AppHandle, views: &Workbenches, id: Option<&str>) -> En
         return router;
     }
     new_router(app, id).await?
-}
-
-/// Starts the local engine, which no window uses
-/// (`docs/architecture/workbench.md`, "Workspaces view"): the window that
-/// asks stays on its engine.
-#[tauri::command]
-async fn start_local_engine(views: State<'_, Workbenches>) -> Result<(), EngineError> {
-    use vvorkflow_protocol::{Hello, PROTOCOL_VERSION};
-    let router = views.base.router()?;
-    router
-        .request(Request::Hello(Hello {
-            protocol: PROTOCOL_VERSION,
-        }))
-        .await
-        .map(drop)
 }
 
 /// Makes the project `name` in the projects root of the engine `engine`, the
@@ -746,11 +745,11 @@ async fn engine_target(
 /// the window, which shows its error.
 async fn new_router(app: &AppHandle, id: Option<&str>) -> Result<EngineState, EngineError> {
     let settings = app.state::<Workbenches>().settings.clone();
-    let Some(id) = id else {
-        return Ok(engine_client(None, settings));
+    let target = match id {
+        Some(id) => Some(engine_target(app, id).await?),
+        None => None,
     };
-    let target = engine_target(app, id).await?;
-    blocking::run(move || engine_client(Some(target), settings)).await
+    blocking::run(move || engine_client(target, settings)).await
 }
 
 /// Moves the window to the engine `id`, the local engine for none, with the
@@ -1123,7 +1122,6 @@ pub fn run() {
         })
         .manage(StartupFolders(folders))
         .manage(access::Pairing::default())
-        .manage(workspace_list::LastAnswers::default())
         .invoke_handler(tauri::generate_handler![
             request,
             stream,
@@ -1159,7 +1157,6 @@ pub fn run() {
             authorize_engine,
             engine_drafts,
             switch_workspace,
-            start_local_engine,
             create_engine_workspace,
             browse_engine_folder,
             open_engine_folder,
@@ -1167,8 +1164,6 @@ pub fn run() {
             focus_workspace,
             open_workspace_window,
             workspace_list::list_workspaces,
-            workspace_list::last_workspaces,
-            workspace_list::probe_local_workspaces,
             workspace_list::forget_workspace,
             remove_engine,
             base::bootstrap,

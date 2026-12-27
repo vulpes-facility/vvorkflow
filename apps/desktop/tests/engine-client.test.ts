@@ -49,6 +49,8 @@ describe('the engine client', () => {
       current: null,
       engines: [{ id: '1', name: 'Host', address: 'localhost:9000' }],
       unavailableCredentials: ['1'],
+      openEngines: ['1'],
+      remoteEnabled: true,
       // A trust file that the app core cannot read reaches the page.
       pairedProblem: 'The app cannot read the paired devices: expected value',
     }

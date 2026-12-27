@@ -1492,7 +1492,7 @@ const refreshingSwitch = workspaceListStore(false, true)
 
 /**
  * The Workspaces view that opens again: each section shows the last answer
- * of its engine, with a spinner in its header, until the new answer.
+ * of its engine and keeps its count until the new answer.
  */
 export const WorkspacesRefreshing: Story = {
   beforeEach: () => refreshingSwitch.reset(),
@@ -1517,8 +1517,7 @@ export const WorkspacesRefreshingLight: Story = {
 const remoteSwitch = workspaceListStore(true)
 
 /**
- * The Workspaces view of a window on Build box: the local engine does not
- * run, and shows Start, which starts it with no move of the window.
+ * A window on Build box keeps the local section and its rows.
  */
 export const WorkspaceSwitchRemote: Story = {
   beforeEach: () => remoteSwitch.reset(),

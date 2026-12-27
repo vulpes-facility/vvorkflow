@@ -42,6 +42,7 @@ impl Engine {
         part: Part<'_>,
         generation: &str,
     ) -> Result<CopyRange, EngineError> {
+        let _reach = crate::sharing::local();
         files::check_part(part.offset, part.length)?;
         let (mut opened, shown, name, expected) = match file {
             CopyFile::Entry { worktree, path } => {

@@ -43,6 +43,7 @@ import { WorkspaceJournal } from '../model/workspace-journal'
 import { useEngineTerminals, useSessionList } from '../api/engine-terminals'
 import { useEngineWorkspace } from '../api/engine-workspace'
 import { useEngineWorkspaces } from '../api/engine-workspaces'
+import { choiceId } from '../model/workspace-list'
 import { displayPath } from '../model/display-path'
 import { useExternalTerminals } from '../api/external-terminals'
 import { systemMenuBar } from '../api/menu-bar'
@@ -85,27 +86,17 @@ export function Workbench({
     workspaces.runSwitch,
     workspaces.workspace?.file ? undefined : workspaces.workspace?.key,
   )
-  // The Welcome tab shows the recent workspaces of this window's engine.
-  const recent = workspaceList?.groups.find((group) => group.current)
   const recentWorkspaces = useMemo(
     () =>
-      (recent?.entries ?? []).map((entry) => ({
-        id: entry.key,
-        name: entry.name,
-        detail: displayPath(entry.path),
-        file: entry.file,
-        path: entry.path,
-      })),
-    [recent],
-  )
-  const { openPath: openWorkspacePath } = workspaces
-  const openRecent = useCallback(
-    (workspace: { id: string }) =>
-      openWorkspacePath(
-        recentWorkspaces.find(({ id }) => id === workspace.id)?.path ??
-          workspace.id,
-      ),
-    [recentWorkspaces, openWorkspacePath],
+      workspaceList?.groups.flatMap((group) =>
+        group.entries.map((entry) => ({
+          id: choiceId(group, entry),
+          name: entry.name,
+          detail: displayPath(entry.path),
+          file: entry.file,
+        })),
+      ) ?? [],
+    [workspaceList],
   )
   const current = workspaces.workspace
   // The window gets the actions of agents in the workspace that it shows.
@@ -234,7 +225,6 @@ export function Workbench({
       projectErrors={projectErrors}
       workspace={workspace}
       recentWorkspaces={recentWorkspaces}
-      onOpenRecentWorkspace={workspaceList && openRecent}
       workspaceList={workspaceList}
       onOpenWorkspace={workspaces.openWorkspace}
       onAddProject={workspaces.addProject}

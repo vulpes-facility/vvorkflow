@@ -1014,7 +1014,7 @@ impl Session {
         self.hang_up();
         let session = Arc::clone(self);
         let deadline = Instant::now() + KILL_TIME;
-        std::thread::spawn(move || {
+        crate::sharing::spawn_shared(move || {
             let state = session.state.lock();
             let (state, _) = session
                 .ended
@@ -1434,14 +1434,14 @@ impl Sessions {
         // The reader: it never waits for a client.
         let (drained, drain) = mpsc::channel::<()>();
         let reading = Arc::clone(&session);
-        std::thread::spawn(move || {
+        crate::sharing::spawn_shared(move || {
             reader.read(|bytes| reading.output(bytes));
             let _ = drained.send(());
         });
 
         // The writer of the input, in order.
         let input = Arc::clone(&session.input);
-        std::thread::spawn(move || {
+        crate::sharing::spawn_shared(move || {
             loop {
                 let bytes: Vec<u8> = {
                     let mut queue = lock(&input.queue);
@@ -1466,7 +1466,7 @@ impl Sessions {
         // The end of the shell.
         let sessions = Arc::clone(self);
         let ending = Arc::clone(&session);
-        std::thread::spawn(move || {
+        crate::sharing::spawn_shared(move || {
             let exit = wait(&mut child);
             // Read the output that is left, for a moment.
             let _ = drain.recv_timeout(DRAIN_TIME);
@@ -1890,6 +1890,8 @@ mod port {
     }
 }
 
+// A test thread is a caller of the engine, as a thread of the engine process is.
+#[allow(clippy::disallowed_methods)]
 #[cfg(test)]
 mod tests {
     use super::*;

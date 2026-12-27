@@ -218,7 +218,7 @@ Protocol 21 lets the app core keep the last display values in the base engine.
    Only the base engine can be the source of the sharing list and the inventory of local agents and plugins.\
    The app core MUST keep window claims and counts of its own remote drafts out of these entries.
 4. `display.invalidate` takes the current version and a scope.\
-   It removes the rows of one workspace from the recent and sharing lists, all entries of one engine or all entries of remote engines.\
+   It removes the rows of one workspace from the recent and sharing lists, the local sharing summary, all entries of one engine or all entries of remote engines.\
    The app core MUST invalidate obsolete data on removal, loss of access or replacement of a source.\
    Even when nothing matches, the request returns a new version and prevents an earlier read from restoring a removed value.
 5. A publish from another epoch, from a future revision, from before an invalidation or from before a change of the same entry fails with `conflict`.\
