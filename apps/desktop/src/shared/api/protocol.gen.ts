@@ -479,6 +479,158 @@ export const protocol = z.object({
   directory_entry: z
     .object({ kind: z.enum(['file', 'folder']), name: z.string() })
     .describe('An entry of a folder.'),
+  display_snapshot: z.object({
+    entries: z.array(
+      z.object({
+        engine: z.union([z.string(), z.null()]).optional(),
+        revision: z.number().int().gte(0),
+        value: z.any().superRefine((x, ctx) => {
+          const schemas = [
+            z
+              .object({
+                data: z.array(
+                  z
+                    .object({
+                      drafts: z
+                        .union([
+                          z
+                            .number()
+                            .int()
+                            .gte(0)
+                            .describe(
+                              'Only for a local workspace. Remote draft counts belong to the app.',
+                            ),
+                          z
+                            .null()
+                            .describe(
+                              'Only for a local workspace. Remote draft counts belong to the app.',
+                            ),
+                        ])
+                        .describe(
+                          'Only for a local workspace. Remote draft counts belong to the app.',
+                        )
+                        .optional(),
+                      file: z.union([z.string(), z.null()]).optional(),
+                      key: z.string(),
+                      name: z.string(),
+                      terminals: z
+                        .union([z.number().int().gte(0), z.null()])
+                        .optional(),
+                    })
+                    .strict(),
+                ),
+                kind: z.literal('workspaces'),
+              })
+              .strict(),
+            z
+              .object({
+                data: z.enum(['online', 'offline']),
+                kind: z.literal('reachability'),
+              })
+              .strict(),
+            z
+              .object({
+                data: z
+                  .object({
+                    buildLabel: z.union([z.string(), z.null()]).optional(),
+                    engineVersion: z.union([z.string(), z.null()]).optional(),
+                    protocol: z.number().int().gte(0),
+                  })
+                  .strict(),
+                kind: z.literal('facts'),
+              })
+              .strict(),
+            z
+              .object({
+                data: z.array(
+                  z
+                    .object({
+                      file: z.union([z.string(), z.null()]).optional(),
+                      key: z.string(),
+                      name: z.string(),
+                      status: z.enum(['shared', 'hidden', 'notShared']),
+                    })
+                    .strict(),
+                ),
+                kind: z.literal('sharing'),
+              })
+              .strict(),
+            z
+              .object({
+                data: z
+                  .object({
+                    files: z.array(z.string()),
+                    plugins: z.array(
+                      z
+                        .object({
+                          bundled: z.boolean(),
+                          command: z.string(),
+                          conflict: z.boolean(),
+                          installed: z.boolean(),
+                          legacy: z.boolean(),
+                          reference: z.string(),
+                          version: z.union([z.string(), z.null()]).optional(),
+                        })
+                        .strict(),
+                    ),
+                    programs: z.array(
+                      z.object({
+                        command: z.string(),
+                        path: z.union([z.string(), z.null()]).optional(),
+                      }),
+                    ),
+                  })
+                  .strict(),
+                kind: z.literal('inventory'),
+              })
+              .strict(),
+          ]
+          const { errors, failed } = schemas.reduce<{
+            errors: z.core.$ZodIssue[]
+            failed: number
+          }>(
+            ({ errors, failed }, schema) =>
+              ((result) =>
+                result.error
+                  ? {
+                      errors: [...errors, ...result.error.issues],
+                      failed: failed + 1,
+                    }
+                  : { errors, failed })(schema.safeParse(x)),
+            { errors: [], failed: 0 },
+          )
+          const passed = schemas.length - failed
+          if (passed !== 1) {
+            ctx.addIssue(
+              errors.length
+                ? {
+                    path: [],
+                    code: 'invalid_union',
+                    errors: [errors],
+                    message:
+                      'Invalid input: Should pass single schema. Passed ' +
+                      passed,
+                  }
+                : {
+                    path: [],
+                    code: 'custom',
+                    errors: [errors],
+                    message:
+                      'Invalid input: Should pass single schema. Passed ' +
+                      passed,
+                  },
+            )
+          }
+        }),
+      }),
+    ),
+    version: z
+      .object({ epoch: z.string(), revision: z.number().int().gte(0) })
+      .strict(),
+  }),
+  display_version: z
+    .object({ epoch: z.string(), revision: z.number().int().gte(0) })
+    .strict(),
   done: z
     .record(z.string(), z.any())
     .describe('The answer of a request that has no value.'),
@@ -1168,6 +1320,67 @@ export const protocol = z.object({
   hello: z
     .object({ protocol: z.number().int().gte(0) })
     .describe('Starts a connection with the protocol version of the client.'),
+  invalidate_display: z
+    .object({
+      at: z
+        .object({ epoch: z.string(), revision: z.number().int().gte(0) })
+        .strict(),
+      scope: z.any().superRefine((x, ctx) => {
+        const schemas = [
+          z.object({ kind: z.literal('peers') }).strict(),
+          z
+            .object({
+              engine: z.union([z.string(), z.null()]).optional(),
+              kind: z.literal('engine'),
+            })
+            .strict(),
+          z
+            .object({
+              engine: z.union([z.string(), z.null()]).optional(),
+              key: z.string(),
+              kind: z.literal('workspace'),
+            })
+            .strict(),
+        ]
+        const { errors, failed } = schemas.reduce<{
+          errors: z.core.$ZodIssue[]
+          failed: number
+        }>(
+          ({ errors, failed }, schema) =>
+            ((result) =>
+              result.error
+                ? {
+                    errors: [...errors, ...result.error.issues],
+                    failed: failed + 1,
+                  }
+                : { errors, failed })(schema.safeParse(x)),
+          { errors: [], failed: 0 },
+        )
+        const passed = schemas.length - failed
+        if (passed !== 1) {
+          ctx.addIssue(
+            errors.length
+              ? {
+                  path: [],
+                  code: 'invalid_union',
+                  errors: [errors],
+                  message:
+                    'Invalid input: Should pass single schema. Passed ' +
+                    passed,
+                }
+              : {
+                  path: [],
+                  code: 'custom',
+                  errors: [errors],
+                  message:
+                    'Invalid input: Should pass single schema. Passed ' +
+                    passed,
+                },
+          )
+        }
+      }),
+    })
+    .strict(),
   launch_policy_saved: z
     .object({
       policy: z
@@ -1836,6 +2049,155 @@ export const protocol = z.object({
         .describe('The absolute path, which `folder.open` takes.'),
     })
     .describe('A folder directly in the projects root.'),
+  publish_display: z
+    .object({
+      at: z
+        .object({ epoch: z.string(), revision: z.number().int().gte(0) })
+        .strict(),
+      engine: z.union([z.string(), z.null()]).optional(),
+      value: z.any().superRefine((x, ctx) => {
+        const schemas = [
+          z
+            .object({
+              data: z.array(
+                z
+                  .object({
+                    drafts: z
+                      .union([
+                        z
+                          .number()
+                          .int()
+                          .gte(0)
+                          .describe(
+                            'Only for a local workspace. Remote draft counts belong to the app.',
+                          ),
+                        z
+                          .null()
+                          .describe(
+                            'Only for a local workspace. Remote draft counts belong to the app.',
+                          ),
+                      ])
+                      .describe(
+                        'Only for a local workspace. Remote draft counts belong to the app.',
+                      )
+                      .optional(),
+                    file: z.union([z.string(), z.null()]).optional(),
+                    key: z.string(),
+                    name: z.string(),
+                    terminals: z
+                      .union([z.number().int().gte(0), z.null()])
+                      .optional(),
+                  })
+                  .strict(),
+              ),
+              kind: z.literal('workspaces'),
+            })
+            .strict(),
+          z
+            .object({
+              data: z.enum(['online', 'offline']),
+              kind: z.literal('reachability'),
+            })
+            .strict(),
+          z
+            .object({
+              data: z
+                .object({
+                  buildLabel: z.union([z.string(), z.null()]).optional(),
+                  engineVersion: z.union([z.string(), z.null()]).optional(),
+                  protocol: z.number().int().gte(0),
+                })
+                .strict(),
+              kind: z.literal('facts'),
+            })
+            .strict(),
+          z
+            .object({
+              data: z.array(
+                z
+                  .object({
+                    file: z.union([z.string(), z.null()]).optional(),
+                    key: z.string(),
+                    name: z.string(),
+                    status: z.enum(['shared', 'hidden', 'notShared']),
+                  })
+                  .strict(),
+              ),
+              kind: z.literal('sharing'),
+            })
+            .strict(),
+          z
+            .object({
+              data: z
+                .object({
+                  files: z.array(z.string()),
+                  plugins: z.array(
+                    z
+                      .object({
+                        bundled: z.boolean(),
+                        command: z.string(),
+                        conflict: z.boolean(),
+                        installed: z.boolean(),
+                        legacy: z.boolean(),
+                        reference: z.string(),
+                        version: z.union([z.string(), z.null()]).optional(),
+                      })
+                      .strict(),
+                  ),
+                  programs: z.array(
+                    z.object({
+                      command: z.string(),
+                      path: z.union([z.string(), z.null()]).optional(),
+                    }),
+                  ),
+                })
+                .strict(),
+              kind: z.literal('inventory'),
+            })
+            .strict(),
+        ]
+        const { errors, failed } = schemas.reduce<{
+          errors: z.core.$ZodIssue[]
+          failed: number
+        }>(
+          ({ errors, failed }, schema) =>
+            ((result) =>
+              result.error
+                ? {
+                    errors: [...errors, ...result.error.issues],
+                    failed: failed + 1,
+                  }
+                : { errors, failed })(schema.safeParse(x)),
+          { errors: [], failed: 0 },
+        )
+        const passed = schemas.length - failed
+        if (passed !== 1) {
+          ctx.addIssue(
+            errors.length
+              ? {
+                  path: [],
+                  code: 'invalid_union',
+                  errors: [errors],
+                  message:
+                    'Invalid input: Should pass single schema. Passed ' +
+                    passed,
+                }
+              : {
+                  path: [],
+                  code: 'custom',
+                  errors: [errors],
+                  message:
+                    'Invalid input: Should pass single schema. Passed ' +
+                    passed,
+                },
+          )
+        }
+      }),
+    })
+    .strict()
+    .describe(
+      'The version at the start of the read, before the engine answered.',
+    ),
   read_agent_catalog: z
     .object({
       refresh: z
@@ -1957,6 +2319,12 @@ export const protocol = z.object({
     })
     .describe(
       'Reads a part of a file for a copy on the computer of the client, with\nwhat the client needs to check the copy, and never the path of the file.',
+    ),
+  read_display: z
+    .object({ sources: z.array(z.string()) })
+    .strict()
+    .describe(
+      'The saved engines whose rows the desktop can show, in addition to the base.',
     ),
   read_file: z
     .object({
@@ -2250,6 +2618,255 @@ export const protocol = z.object({
               ),
           })
           .describe('The first request of a connection. Answers [`Welcome`].'),
+        z
+          .object({
+            method: z.literal('display.snapshot'),
+            params: z
+              .object({ sources: z.array(z.string()) })
+              .strict()
+              .describe(
+                'The saved engines whose rows the desktop can show, in addition to the base.',
+              ),
+          })
+          .describe(
+            'The display values for a local desktop. Answers [`DisplaySnapshot`].',
+          ),
+        z
+          .object({
+            method: z.literal('display.publish'),
+            params: z
+              .object({
+                at: z
+                  .object({
+                    epoch: z.string(),
+                    revision: z.number().int().gte(0),
+                  })
+                  .strict(),
+                engine: z.union([z.string(), z.null()]).optional(),
+                value: z.any().superRefine((x, ctx) => {
+                  const schemas = [
+                    z
+                      .object({
+                        data: z.array(
+                          z
+                            .object({
+                              drafts: z
+                                .union([
+                                  z
+                                    .number()
+                                    .int()
+                                    .gte(0)
+                                    .describe(
+                                      'Only for a local workspace. Remote draft counts belong to the app.',
+                                    ),
+                                  z
+                                    .null()
+                                    .describe(
+                                      'Only for a local workspace. Remote draft counts belong to the app.',
+                                    ),
+                                ])
+                                .describe(
+                                  'Only for a local workspace. Remote draft counts belong to the app.',
+                                )
+                                .optional(),
+                              file: z.union([z.string(), z.null()]).optional(),
+                              key: z.string(),
+                              name: z.string(),
+                              terminals: z
+                                .union([z.number().int().gte(0), z.null()])
+                                .optional(),
+                            })
+                            .strict(),
+                        ),
+                        kind: z.literal('workspaces'),
+                      })
+                      .strict(),
+                    z
+                      .object({
+                        data: z.enum(['online', 'offline']),
+                        kind: z.literal('reachability'),
+                      })
+                      .strict(),
+                    z
+                      .object({
+                        data: z
+                          .object({
+                            buildLabel: z
+                              .union([z.string(), z.null()])
+                              .optional(),
+                            engineVersion: z
+                              .union([z.string(), z.null()])
+                              .optional(),
+                            protocol: z.number().int().gte(0),
+                          })
+                          .strict(),
+                        kind: z.literal('facts'),
+                      })
+                      .strict(),
+                    z
+                      .object({
+                        data: z.array(
+                          z
+                            .object({
+                              file: z.union([z.string(), z.null()]).optional(),
+                              key: z.string(),
+                              name: z.string(),
+                              status: z.enum(['shared', 'hidden', 'notShared']),
+                            })
+                            .strict(),
+                        ),
+                        kind: z.literal('sharing'),
+                      })
+                      .strict(),
+                    z
+                      .object({
+                        data: z
+                          .object({
+                            files: z.array(z.string()),
+                            plugins: z.array(
+                              z
+                                .object({
+                                  bundled: z.boolean(),
+                                  command: z.string(),
+                                  conflict: z.boolean(),
+                                  installed: z.boolean(),
+                                  legacy: z.boolean(),
+                                  reference: z.string(),
+                                  version: z
+                                    .union([z.string(), z.null()])
+                                    .optional(),
+                                })
+                                .strict(),
+                            ),
+                            programs: z.array(
+                              z.object({
+                                command: z.string(),
+                                path: z
+                                  .union([z.string(), z.null()])
+                                  .optional(),
+                              }),
+                            ),
+                          })
+                          .strict(),
+                        kind: z.literal('inventory'),
+                      })
+                      .strict(),
+                  ]
+                  const { errors, failed } = schemas.reduce<{
+                    errors: z.core.$ZodIssue[]
+                    failed: number
+                  }>(
+                    ({ errors, failed }, schema) =>
+                      ((result) =>
+                        result.error
+                          ? {
+                              errors: [...errors, ...result.error.issues],
+                              failed: failed + 1,
+                            }
+                          : { errors, failed })(schema.safeParse(x)),
+                    { errors: [], failed: 0 },
+                  )
+                  const passed = schemas.length - failed
+                  if (passed !== 1) {
+                    ctx.addIssue(
+                      errors.length
+                        ? {
+                            path: [],
+                            code: 'invalid_union',
+                            errors: [errors],
+                            message:
+                              'Invalid input: Should pass single schema. Passed ' +
+                              passed,
+                          }
+                        : {
+                            path: [],
+                            code: 'custom',
+                            errors: [errors],
+                            message:
+                              'Invalid input: Should pass single schema. Passed ' +
+                              passed,
+                          },
+                    )
+                  }
+                }),
+              })
+              .strict()
+              .describe(
+                'The version at the start of the read, before the engine answered.',
+              ),
+          })
+          .describe('Replaces one display value. Answers [`DisplayVersion`].'),
+        z
+          .object({
+            method: z.literal('display.invalidate'),
+            params: z
+              .object({
+                at: z
+                  .object({
+                    epoch: z.string(),
+                    revision: z.number().int().gte(0),
+                  })
+                  .strict(),
+                scope: z.any().superRefine((x, ctx) => {
+                  const schemas = [
+                    z.object({ kind: z.literal('peers') }).strict(),
+                    z
+                      .object({
+                        engine: z.union([z.string(), z.null()]).optional(),
+                        kind: z.literal('engine'),
+                      })
+                      .strict(),
+                    z
+                      .object({
+                        engine: z.union([z.string(), z.null()]).optional(),
+                        key: z.string(),
+                        kind: z.literal('workspace'),
+                      })
+                      .strict(),
+                  ]
+                  const { errors, failed } = schemas.reduce<{
+                    errors: z.core.$ZodIssue[]
+                    failed: number
+                  }>(
+                    ({ errors, failed }, schema) =>
+                      ((result) =>
+                        result.error
+                          ? {
+                              errors: [...errors, ...result.error.issues],
+                              failed: failed + 1,
+                            }
+                          : { errors, failed })(schema.safeParse(x)),
+                    { errors: [], failed: 0 },
+                  )
+                  const passed = schemas.length - failed
+                  if (passed !== 1) {
+                    ctx.addIssue(
+                      errors.length
+                        ? {
+                            path: [],
+                            code: 'invalid_union',
+                            errors: [errors],
+                            message:
+                              'Invalid input: Should pass single schema. Passed ' +
+                              passed,
+                          }
+                        : {
+                            path: [],
+                            code: 'custom',
+                            errors: [errors],
+                            message:
+                              'Invalid input: Should pass single schema. Passed ' +
+                              passed,
+                          },
+                    )
+                  }
+                }),
+              })
+              .strict(),
+          })
+          .describe(
+            'Drops obsolete display values. Answers [`DisplayVersion`].',
+          ),
         z
           .object({
             method: z.literal('project.list'),

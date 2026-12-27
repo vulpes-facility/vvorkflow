@@ -8,6 +8,8 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+mod display;
+pub use display::*;
 pub mod windows_names;
 
 /// The permission presets that the desktop and the pairing CLI share.
@@ -30,6 +32,15 @@ pub enum Request {
     /// The first request of a connection. Answers [`Welcome`].
     #[serde(rename = "hello")]
     Hello(Hello),
+    /// The display values for a local desktop. Answers [`DisplaySnapshot`].
+    #[serde(rename = "display.snapshot")]
+    ReadDisplay(ReadDisplay),
+    /// Replaces one display value. Answers [`DisplayVersion`].
+    #[serde(rename = "display.publish")]
+    PublishDisplay(PublishDisplay),
+    /// Drops obsolete display values. Answers [`DisplayVersion`].
+    #[serde(rename = "display.invalidate")]
+    InvalidateDisplay(InvalidateDisplay),
     /// Answers each [`Project`] in the projects root.
     #[serde(rename = "project.list")]
     ListProjects(ListProjects),
@@ -282,6 +293,8 @@ pub enum ServerMessage<R = Response> {
 #[serde(untagged)]
 pub enum Response {
     Welcome(Welcome),
+    Display(DisplaySnapshot),
+    DisplayVersion(DisplayVersion),
     Projects(Vec<Project>),
     Project(Project),
     Repository(Repository),
@@ -2150,6 +2163,11 @@ pub fn schema() -> schemars::Schema {
         request: Request,
         hello: Hello,
         welcome: Welcome,
+        read_display: ReadDisplay,
+        display_snapshot: DisplaySnapshot,
+        publish_display: PublishDisplay,
+        invalidate_display: InvalidateDisplay,
+        display_version: DisplayVersion,
         list_projects: ListProjects,
         create_project: CreateProject,
         shutdown: Shutdown,

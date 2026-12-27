@@ -127,6 +127,16 @@ async fn request(
     settings: State<'_, SettingsFile>,
     mut request: Request,
 ) -> Result<serde_json::Value, EngineError> {
+    // Only the native base client may publish or read desktop display values.
+    if matches!(
+        request,
+        Request::ReadDisplay(_) | Request::PublishDisplay(_) | Request::InvalidateDisplay(_)
+    ) {
+        return Err(EngineError {
+            code: ErrorCode::PermissionDenied,
+            message: "Local display only.".into(),
+        });
+    }
     if let Request::WriteSession(write) = &request {
         vvorkflow_engine::input_trace::mark_base64("app", &write.data);
     }

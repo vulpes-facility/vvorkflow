@@ -743,6 +743,335 @@
         "kind"
       ]
     },
+    "display_snapshot": {
+      "type": "object",
+      "properties": {
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "engine": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "revision": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "value": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "drafts": {
+                              "description": "Only for a local workspace. Remote draft counts belong to the app.",
+                              "type": [
+                                "integer",
+                                "null"
+                              ],
+                              "format": "uint32",
+                              "minimum": 0
+                            },
+                            "file": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "key": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "terminals": {
+                              "type": [
+                                "integer",
+                                "null"
+                              ],
+                              "format": "uint32",
+                              "minimum": 0
+                            }
+                          },
+                          "additionalProperties": false,
+                          "required": [
+                            "key",
+                            "name"
+                          ]
+                        }
+                      },
+                      "kind": {
+                        "type": "string",
+                        "const": "workspaces"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "kind",
+                      "data"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "string",
+                        "enum": [
+                          "online",
+                          "offline"
+                        ]
+                      },
+                      "kind": {
+                        "type": "string",
+                        "const": "reachability"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "kind",
+                      "data"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "buildLabel": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "engineVersion": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "protocol": {
+                            "type": "integer",
+                            "format": "uint32",
+                            "minimum": 0
+                          }
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "protocol"
+                        ]
+                      },
+                      "kind": {
+                        "type": "string",
+                        "const": "facts"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "kind",
+                      "data"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "file": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "key": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "shared",
+                                "hidden",
+                                "notShared"
+                              ]
+                            }
+                          },
+                          "additionalProperties": false,
+                          "required": [
+                            "key",
+                            "name",
+                            "status"
+                          ]
+                        }
+                      },
+                      "kind": {
+                        "type": "string",
+                        "const": "sharing"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "kind",
+                      "data"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "files": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "plugins": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "bundled": {
+                                  "type": "boolean"
+                                },
+                                "command": {
+                                  "type": "string"
+                                },
+                                "conflict": {
+                                  "type": "boolean"
+                                },
+                                "installed": {
+                                  "type": "boolean"
+                                },
+                                "legacy": {
+                                  "type": "boolean"
+                                },
+                                "reference": {
+                                  "type": "string"
+                                },
+                                "version": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                }
+                              },
+                              "additionalProperties": false,
+                              "required": [
+                                "command",
+                                "installed",
+                                "bundled",
+                                "reference",
+                                "legacy",
+                                "conflict"
+                              ]
+                            }
+                          },
+                          "programs": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "command": {
+                                  "type": "string"
+                                },
+                                "path": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "command"
+                              ]
+                            }
+                          }
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "programs",
+                          "files",
+                          "plugins"
+                        ]
+                      },
+                      "kind": {
+                        "type": "string",
+                        "const": "inventory"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "kind",
+                      "data"
+                    ]
+                  }
+                ]
+              }
+            },
+            "required": [
+              "revision",
+              "value"
+            ]
+          }
+        },
+        "version": {
+          "type": "object",
+          "properties": {
+            "epoch": {
+              "type": "string"
+            },
+            "revision": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "epoch",
+            "revision"
+          ]
+        }
+      },
+      "required": [
+        "version",
+        "entries"
+      ]
+    },
+    "display_version": {
+      "type": "object",
+      "properties": {
+        "epoch": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "epoch",
+        "revision"
+      ]
+    },
     "done": {
       "description": "The answer of a request that has no value.",
       "type": "object"
@@ -1750,6 +2079,93 @@
         "protocol"
       ]
     },
+    "invalidate_display": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "object",
+          "properties": {
+            "epoch": {
+              "type": "string"
+            },
+            "revision": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "epoch",
+            "revision"
+          ]
+        },
+        "scope": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "peers"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "kind"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "engine": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "type": "string",
+                  "const": "engine"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "kind"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "engine": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "key": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string",
+                  "const": "workspace"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "kind",
+                "key"
+              ]
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "at",
+        "scope"
+      ]
+    },
     "launch_policy_saved": {
       "description": "The answer of `agent.setLaunchPolicy`. Since protocol 15.",
       "type": "object",
@@ -2731,6 +3147,302 @@
         "git"
       ]
     },
+    "publish_display": {
+      "description": "The version at the start of the read, before the engine answered.",
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "object",
+          "properties": {
+            "epoch": {
+              "type": "string"
+            },
+            "revision": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "epoch",
+            "revision"
+          ]
+        },
+        "engine": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "value": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "data": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "drafts": {
+                        "description": "Only for a local workspace. Remote draft counts belong to the app.",
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "format": "uint32",
+                        "minimum": 0
+                      },
+                      "file": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "key": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "terminals": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "format": "uint32",
+                        "minimum": 0
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "key",
+                      "name"
+                    ]
+                  }
+                },
+                "kind": {
+                  "type": "string",
+                  "const": "workspaces"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "kind",
+                "data"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "data": {
+                  "type": "string",
+                  "enum": [
+                    "online",
+                    "offline"
+                  ]
+                },
+                "kind": {
+                  "type": "string",
+                  "const": "reachability"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "kind",
+                "data"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "data": {
+                  "type": "object",
+                  "properties": {
+                    "buildLabel": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "engineVersion": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "protocol": {
+                      "type": "integer",
+                      "format": "uint32",
+                      "minimum": 0
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "protocol"
+                  ]
+                },
+                "kind": {
+                  "type": "string",
+                  "const": "facts"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "kind",
+                "data"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "data": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "file": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "key": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "shared",
+                          "hidden",
+                          "notShared"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "key",
+                      "name",
+                      "status"
+                    ]
+                  }
+                },
+                "kind": {
+                  "type": "string",
+                  "const": "sharing"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "kind",
+                "data"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "data": {
+                  "type": "object",
+                  "properties": {
+                    "files": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "plugins": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "bundled": {
+                            "type": "boolean"
+                          },
+                          "command": {
+                            "type": "string"
+                          },
+                          "conflict": {
+                            "type": "boolean"
+                          },
+                          "installed": {
+                            "type": "boolean"
+                          },
+                          "legacy": {
+                            "type": "boolean"
+                          },
+                          "reference": {
+                            "type": "string"
+                          },
+                          "version": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "command",
+                          "installed",
+                          "bundled",
+                          "reference",
+                          "legacy",
+                          "conflict"
+                        ]
+                      }
+                    },
+                    "programs": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "command": {
+                            "type": "string"
+                          },
+                          "path": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "command"
+                        ]
+                      }
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "programs",
+                    "files",
+                    "plugins"
+                  ]
+                },
+                "kind": {
+                  "type": "string",
+                  "const": "inventory"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "kind",
+                "data"
+              ]
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "at",
+        "value"
+      ]
+    },
     "read_agent_catalog": {
       "description": "Reads the models and the efforts that the agent programs offer.",
       "type": "object",
@@ -2837,6 +3549,22 @@
         "source",
         "offset",
         "length"
+      ]
+    },
+    "read_display": {
+      "description": "The saved engines whose rows the desktop can show, in addition to the base.",
+      "type": "object",
+      "properties": {
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "sources"
       ]
     },
     "read_file": {
@@ -3188,6 +3916,447 @@
               },
               "required": [
                 "protocol"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "The display values for a local desktop. Answers [`DisplaySnapshot`].",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "display.snapshot"
+            },
+            "params": {
+              "description": "The saved engines whose rows the desktop can show, in addition to the base.",
+              "type": "object",
+              "properties": {
+                "sources": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "sources"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Replaces one display value. Answers [`DisplayVersion`].",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "display.publish"
+            },
+            "params": {
+              "description": "The version at the start of the read, before the engine answered.",
+              "type": "object",
+              "properties": {
+                "at": {
+                  "type": "object",
+                  "properties": {
+                    "epoch": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "integer",
+                      "format": "uint64",
+                      "minimum": 0
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "epoch",
+                    "revision"
+                  ]
+                },
+                "engine": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "value": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "drafts": {
+                                "description": "Only for a local workspace. Remote draft counts belong to the app.",
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "format": "uint32",
+                                "minimum": 0
+                              },
+                              "file": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "key": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "terminals": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "format": "uint32",
+                                "minimum": 0
+                              }
+                            },
+                            "additionalProperties": false,
+                            "required": [
+                              "key",
+                              "name"
+                            ]
+                          }
+                        },
+                        "kind": {
+                          "type": "string",
+                          "const": "workspaces"
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "kind",
+                        "data"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "string",
+                          "enum": [
+                            "online",
+                            "offline"
+                          ]
+                        },
+                        "kind": {
+                          "type": "string",
+                          "const": "reachability"
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "kind",
+                        "data"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "buildLabel": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "engineVersion": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "protocol": {
+                              "type": "integer",
+                              "format": "uint32",
+                              "minimum": 0
+                            }
+                          },
+                          "additionalProperties": false,
+                          "required": [
+                            "protocol"
+                          ]
+                        },
+                        "kind": {
+                          "type": "string",
+                          "const": "facts"
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "kind",
+                        "data"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "file": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "key": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "shared",
+                                  "hidden",
+                                  "notShared"
+                                ]
+                              }
+                            },
+                            "additionalProperties": false,
+                            "required": [
+                              "key",
+                              "name",
+                              "status"
+                            ]
+                          }
+                        },
+                        "kind": {
+                          "type": "string",
+                          "const": "sharing"
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "kind",
+                        "data"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "files": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "plugins": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "bundled": {
+                                    "type": "boolean"
+                                  },
+                                  "command": {
+                                    "type": "string"
+                                  },
+                                  "conflict": {
+                                    "type": "boolean"
+                                  },
+                                  "installed": {
+                                    "type": "boolean"
+                                  },
+                                  "legacy": {
+                                    "type": "boolean"
+                                  },
+                                  "reference": {
+                                    "type": "string"
+                                  },
+                                  "version": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  }
+                                },
+                                "additionalProperties": false,
+                                "required": [
+                                  "command",
+                                  "installed",
+                                  "bundled",
+                                  "reference",
+                                  "legacy",
+                                  "conflict"
+                                ]
+                              }
+                            },
+                            "programs": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "command": {
+                                    "type": "string"
+                                  },
+                                  "path": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "command"
+                                ]
+                              }
+                            }
+                          },
+                          "additionalProperties": false,
+                          "required": [
+                            "programs",
+                            "files",
+                            "plugins"
+                          ]
+                        },
+                        "kind": {
+                          "type": "string",
+                          "const": "inventory"
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "kind",
+                        "data"
+                      ]
+                    }
+                  ]
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "at",
+                "value"
+              ]
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ]
+        },
+        {
+          "description": "Drops obsolete display values. Answers [`DisplayVersion`].",
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "const": "display.invalidate"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "at": {
+                  "type": "object",
+                  "properties": {
+                    "epoch": {
+                      "type": "string"
+                    },
+                    "revision": {
+                      "type": "integer",
+                      "format": "uint64",
+                      "minimum": 0
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "epoch",
+                    "revision"
+                  ]
+                },
+                "scope": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "peers"
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "kind"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "engine": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "kind": {
+                          "type": "string",
+                          "const": "engine"
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "kind"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "engine": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "key": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "type": "string",
+                          "const": "workspace"
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "kind",
+                        "key"
+                      ]
+                    }
+                  ]
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "at",
+                "scope"
               ]
             }
           },
@@ -6477,6 +7646,11 @@
     "request",
     "hello",
     "welcome",
+    "read_display",
+    "display_snapshot",
+    "publish_display",
+    "invalidate_display",
+    "display_version",
     "list_projects",
     "create_project",
     "shutdown",

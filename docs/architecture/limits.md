@@ -34,6 +34,18 @@ A setting changes each one.
 | Search              | The engine reads only text files up to a size, and stops after a number of matches. Each connection has one search, which runs on one of the 8 requests and reads with more threads, at most 4 and at most half of the cores; 16 files at most wait in memory for the matcher, and the matches wait for the next page of the client. A new search, `search.cancel`, the end of the connection, and 30 seconds with no request for a page stop it. Quick Open keeps only the best files of each worktree in memory. The engine keeps the list of the files of each watched worktree of git, as text with 4 bytes for each path: 100,000 paths of 30 bytes take about 3.4 MB. A list goes after 5 minutes with no use, and a list of more than 64 MiB goes after its requests. | 1 MiB; 2,000 matches; 4 threads; 16 files; 30 seconds; 100 files of Quick Open; 5 minutes and 64 MiB for a list of files       |
 | Diff                | The diff of the diff views finds the changed lines in a limited number of steps for each diff: each line that the patience diff reads, and each diagonal and each line of a snake of the diff of Myers, which looks for a limited number of edits in each part. The diff of characters takes a group of changed lines up to a size. After the steps, each part that is left is one change of whole lines, so the diff of any text ends in a time that its size sets. The limit is a count and not a time, so a text gives the same diff on each device ([Design](../conventions/design.md), "Editor", rule 5).                                                                                                                                                               | 2,000,000 steps; 1,000 edits; 16,000 characters                                                                                |
 
+## Desktop display values
+
+The base engine keeps at most 32 MiB of [display values](protocol.md#desktop-display-values) in memory.\
+The limit includes 256 KiB for the index, keys, revisions and space for the response envelope.\
+Each encoded value can use at most 1 MiB.\
+The store keeps the base engine and up to 64 saved engines.\
+A source key has 1 to 128 ASCII letters, digits, hyphens or underscores.\
+Each list keeps up to 20 recent workspaces, the same limit as the engine.\
+The local inventory can name up to 4,096 files, 64 programs and 64 plugins.\
+A full store still accepts removals.\
+The store MUST NOT write the values to disk or keep file contents, credentials, terminal screens or message bodies.
+
 ## Agent launches
 
 An agent launches a terminal only through `vv ide`, on the local mail endpoint of its engine, and only as the owner allows in the launch policy ([Protocol](protocol.md#ide-actions-of-agents)).

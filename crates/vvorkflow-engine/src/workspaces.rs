@@ -13,8 +13,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use vvorkflow_protocol::{
-    EngineError, ErrorCode, ForgetWorkspace, ListRecentWorkspaces, OpenWorkspace, RecentWorkspace,
-    SaveWorkspaceState, Workspace, WorkspaceSettings, WriteWorkspace,
+    EngineError, ErrorCode, ForgetWorkspace, ListRecentWorkspaces, MAX_RECENT, OpenWorkspace,
+    RecentWorkspace, SaveWorkspaceState, Workspace, WorkspaceSettings, WriteWorkspace,
 };
 
 use crate::{Engine, RealPath, absolute, display, error, io_error, resolved};
@@ -33,9 +33,6 @@ const MAX_STATE: u64 = 16 * 1024 * 1024;
 
 /// The most bytes of a workspace file.
 const MAX_BYTES: u64 = 1024 * 1024;
-
-/// The most recent workspaces that the engine keeps.
-const MAX_RECENT: usize = 20;
 
 /// The content of a workspace file.
 #[derive(Default, Serialize, Deserialize)]

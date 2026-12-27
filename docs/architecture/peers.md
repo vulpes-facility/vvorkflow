@@ -156,6 +156,11 @@ It then requests the managed state from `/access/v1`.\
 The profile key uses the canonical projects root, the path of `listener.json` beside the desktop settings and the build type, as in [Engine versions](engine.md#engine-versions).\
 The first explicit bind can initialize the trust file. Restoring a listener MUST NOT replace saved grants.
 
+The [desktop display requests](protocol.md#desktop-display-values) are available only on `/workbench/v1` through the local endpoint of the same OS user.\
+The engine MUST check the origin of the connection before it reads or changes the store.\
+It MUST refuse a TCP client with a token and a paired device with any grant, including administration.\
+The local path `/` for earlier engines also has no access.
+
 Both pairing commands require terminal input and a terminal for the code.\
 A permission list does not confirm the code.\
 Rejection, end of input, interruption or timeout cancels the review.\
