@@ -439,3 +439,110 @@ test('two warm windows keep rows and counts from first paint and reject a remove
     release()
   }
 })
+
+test('warm engine facts and local inventory paint before live answers and never authorize actions', async ({
+  context,
+}) => {
+  const engine = new FakeEngine([api], [api])
+  engine.warmAgents = true
+  engine.startup.set('main', [api])
+  let release!: () => void
+  const held = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  for (const method of [
+    'hello',
+    'agent_home',
+    'agent.list',
+    'session.profiles',
+    'local_access',
+  ])
+    engine.holds.set(method, held)
+  await context.addInitScript(() => {
+    const frames: boolean[] = []
+    Object.assign(window, { agentFrames: frames })
+    const sample = () => {
+      const view = document.querySelector(
+        '[role="tabpanel"][aria-label="Agents"]',
+      )
+      if (
+        !view ||
+        !document.querySelector(
+          '[role="tab"][aria-label="Agents"][aria-selected="true"]',
+        )
+      )
+        return
+      frames.push(
+        !!document.querySelector('footer [title="Engine vwarm"]') &&
+          !!view.textContent?.includes('CLAUDE.md') &&
+          !!view.textContent?.includes('Claude Code') &&
+          !/No user instructions|Reading user instructions/.test(
+            view.textContent ?? '',
+          ) &&
+          !view.querySelector('.animate-spin'),
+      )
+    }
+    new MutationObserver(sample).observe(document, {
+      subtree: true,
+      childList: true,
+    })
+    function frame() {
+      sample()
+      requestAnimationFrame(frame)
+    }
+    requestAnimationFrame(frame)
+  })
+  try {
+    const page = await openWindow(context, engine, 'main')
+    const file = page.getByRole('button', { name: /CLAUDE\.md/ })
+    await expect(file).toBeDisabled()
+    const agents = page.getByRole('tab', { name: 'Agents' })
+    await agents.click()
+    await expect(file).toBeHidden()
+    await agents.click()
+    await expect(file).toBeDisabled()
+    await page.getByRole('button', { name: 'Settings', exact: true }).click()
+    const categories = page.getByRole('navigation', {
+      name: 'Settings categories',
+    })
+    await categories.getByRole('button', { name: 'Terminal' }).click()
+    await expect(
+      page.getByText('Default (cached shell)', { exact: true }),
+    ).toBeVisible()
+    await categories.getByRole('button', { name: 'Agents' }).click()
+    await expect(page.getByPlaceholder('/usr/bin/claude')).toBeVisible()
+    await expect(
+      page.getByRole('button', { name: 'Start Claude Code' }),
+    ).toHaveCount(0)
+    await page.getByRole('button', { name: 'Plugins', exact: true }).click()
+    await expect(
+      page.getByRole('button', { name: 'Uninstall Pager for Claude Code' }),
+    ).toBeDisabled()
+    await page.getByRole('button', { name: 'Engine', exact: true }).click()
+    const access = page.getByRole('switch', { name: 'Remote connections' })
+    await expect(access).toBeChecked()
+    await expect(access).toBeDisabled()
+    await expect(page.getByText('Checking local engine…')).toHaveCount(0)
+    const frames = await page.evaluate(
+      () => (window as Window & { agentFrames?: boolean[] }).agentFrames ?? [],
+    )
+    expect(frames.length).toBeGreaterThan(1)
+    expect(frames.every(Boolean)).toBe(true)
+    expect(engine.bootstraps).toBe(1)
+    expect(engine.homeReads).toBe(1)
+    release()
+    await expect(file).toHaveCount(0)
+    await expect(page.getByRole('button', { name: /AGENTS\.md/ })).toBeEnabled()
+    await expect(access).not.toBeChecked()
+    await expect(page.locator('footer [title="Engine v0.0.0"]')).toBeVisible()
+    await page.getByRole('button', { name: 'Plugins', exact: true }).click()
+    await expect(
+      page.getByRole('button', {
+        name: 'Install Pager for Claude Code',
+        exact: true,
+      }),
+    ).toBeEnabled()
+  } finally {
+    release()
+  }
+})

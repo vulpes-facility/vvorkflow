@@ -91,7 +91,7 @@ export function AgentAllowance({
   return (
     <li
       className="relative grid min-w-0 gap-1 px-3 py-1.5 text-xs tabular-nums hover:bg-hover"
-      aria-busy={query.isFetching}
+      aria-busy={query.isLoading || undefined}
     >
       <Popover>
         <PopoverTrigger className="flex min-h-6 min-w-0 items-center gap-2 text-left text-ui after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring">

@@ -71,6 +71,8 @@ pub enum DisplaySlice {
     Workspaces(Vec<DisplayWorkspace>),
     Reachability(Reachability),
     Facts(DisplayFacts),
+    Profiles(Vec<DisplayProfile>),
+    Access(DisplayAccess),
     Sharing(Vec<DisplayShare>),
     Inventory(DisplayInventory),
 }
@@ -99,6 +101,22 @@ pub struct DisplayFacts {
     pub engine_version: Option<String>,
     pub build_label: Option<String>,
     pub protocol: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DisplayProfile {
+    pub name: String,
+    pub default: bool,
+}
+
+/// Local display only. No address, device identifier, grant or error.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DisplayAccess {
+    pub managed: bool,
+    pub enabled: bool,
+    pub peers: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

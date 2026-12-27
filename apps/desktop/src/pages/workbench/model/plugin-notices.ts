@@ -6,10 +6,10 @@ export type Home = typeof agentHome
 export type Plugin = Awaited<ReturnType<Home['list']>>['plugins'][number]
 export type PluginNotices = Partial<Record<Plugin['command'], string>>
 
-type Hooks = Awaited<ReturnType<Home['pagerHooks']>> | 'checking'
+type Hooks = Awaited<ReturnType<Home['pagerHooks']>> | 'checking' | undefined
 
 function approvalNotice(hooks: Hooks) {
-  if (hooks === 'approved') return
+  if (hooks === undefined || hooks === 'approved') return
   if (hooks === 'checking') return 'Checking Pager hooks in Codex.'
   const reason = {
     unapproved: 'Pager needs hook approval.',

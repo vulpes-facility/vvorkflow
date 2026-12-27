@@ -122,6 +122,12 @@ It adds the current window claims to the answer for this page.\
 When the base fails, Settings still opens and the status bar reports the problem.\
 The same call subscribes to changes of the base connection, including recovery and retirement.
 
+The page keeps the [display values](protocol.md#desktop-display-values) separate from the answers to live requests.\
+The status bar can show the last engine version and the terminal menu can show the last profile names before the active engine answers.\
+The page MUST check a profile from this list with the active engine before it starts a terminal with that profile.\
+A refresh or a failed read MUST keep the last successful values visible when the user reopens a view on the same page.\
+An engine that the user removed or can no longer access supplies no display values.
+
 ## Workspaces view
 
 1. **Workspaces** in the activity bar, after **Explorer**, and **Show Workspaces** in the command palette open the view.\
@@ -739,6 +745,10 @@ Known limit: CI does not check a real drag of the system on macOS and Linux.
 ## Agents
 
 The Agents view and Settings share the result of `agent.list` for the connected engine.\
+Only a local window gets the last inventory from the base engine at the [first render](#first-render-of-a-desktop-window).\
+Concurrent local reads share one scan.\
+The page MUST wait for current answers before it opens a user file, starts an agent or changes a plugin.\
+The inventory cannot confirm hook approval or tell which sessions need a restart.\
 **Refresh** in the header of the Agents view requests the programs, the user files and the usage reports again.\
 The engine checks absolute folders from PATH and common installation folders for `claude`, `codex` and `agy`.\
 It does not start a shell or run an agent to detect it.\
