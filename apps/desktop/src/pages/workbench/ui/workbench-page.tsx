@@ -149,9 +149,12 @@ import { currentEngineName, engineName, engineStatus } from '../model/engines'
 import {
   choiceId,
   workspaceChoices,
+  workspacesFocus,
   type FolderSource,
   type WorkspaceGroup,
   type WorkspaceList,
+  type WorkspacesReveal,
+  type WorkspacesTarget,
 } from '../model/workspace-list'
 import { FolderPicker } from './workspaces/folder-picker'
 import { WorkspacesView } from './workspaces/workspaces-view'
@@ -167,7 +170,7 @@ import {
 } from '../model/notices'
 import { MenuBar } from './title-bar/menu-bar'
 import { TitleBar } from './title-bar/title-bar'
-import { useLayout } from '../model/layout'
+import { useLayout, pendingFocusRequest } from '../model/layout'
 import {
   CloseGuard,
   CloseGuardContext,
@@ -492,8 +495,8 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
           id: 'workspace',
           label: props.context?.project ?? 'No workspace',
           icon: Layers,
-          description: commandName('switch-workspace'),
-          onClick: () => runCommand('switch-workspace'),
+          description: commandName('reveal-workspace'),
+          onClick: () => runCommand('reveal-workspace'),
         },
       ]
     : []
@@ -504,7 +507,26 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   const sideBarOpen = useLayout((state) => state.sideBarOpen)
   const showView = useLayout((state) => state.showView)
   const focusView = useLayout((state) => state.focusView)
-  const focusRequest = useLayout((state) => state.focusRequest)
+  // The status items show the Workspaces view with the focus on their
+  // target, which the view takes (`docs/architecture/workbench.md`,
+  // "Workspaces view", rule 11).
+  // The last reveal keeps its number after the view takes it, so that the
+  // next one has a new number.
+  const [workspacesReveal, setWorkspacesReveal] = useState<{
+    reveal: WorkspacesReveal
+    taken: boolean
+  }>()
+  const revealWorkspaces = (target: WorkspacesTarget) => {
+    if (!workspaceList || !workspacesFocus(workspaceList.groups, target))
+      return focusView('workspaces')
+    setWorkspacesReveal((last) => ({
+      reveal: { target, request: (last?.reveal.request ?? 0) + 1 },
+      taken: false,
+    }))
+    showView('workspaces')
+  }
+  const focusRequest = useLayout(pendingFocusRequest)
+  const takeFocus = useLayout((state) => state.takeFocus)
   const selectView = useLayout((state) => state.selectView)
   const setSideBarOpen = useLayout((state) => state.setSideBarOpen)
   const toggleSideBar = useLayout((state) => state.toggleSideBar)
@@ -729,7 +751,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   )
   // The engine item names the release of the engine that runs the terminal
   // of the active tab, when an earlier engine runs it
-  // (docs/architecture/workbench.md, "Settings", rule 5).
+  // (docs/architecture/workbench.md, "Workspaces view", rule 11).
   const engineItem: StatusItem[] = engines
     ? [
         {
@@ -741,7 +763,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
             serverUpdate,
           ),
           icon: serverUpdate ? CircleArrowUp : remote ? Server : Laptop,
-          onClick: props.settings ? () => runCommand('engines') : undefined,
+          onClick: () => runCommand('reveal-engine'),
         },
       ]
     : []
@@ -1065,6 +1087,11 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         id === 'search' ? showSearch({}) : focusView(id),
       ),
     ),
+    ...command(
+      'reveal-workspace',
+      workspaceList && (() => revealWorkspaces('workspace')),
+    ),
+    ...command('reveal-engine', engines && (() => revealWorkspaces('engine'))),
     ...command(
       'replace-in-files',
       searchText && explorer?.replaceMatches
@@ -1919,6 +1946,13 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
             onEngineSettings={
               props.settings ? () => runCommand('engines') : undefined
             }
+            reveal={
+              workspacesReveal?.taken ? undefined : workspacesReveal?.reveal
+            }
+            onRevealed={() =>
+              setWorkspacesReveal((last) => last && { ...last, taken: true })
+            }
+            serverUpdate={serverUpdate}
           />
         ) : (
           <EmptyState icon={Layers} title="Workspaces unavailable" />
@@ -2130,6 +2164,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       besideWindowButtons={windowButtons}
       menuBar={docked ? menuBar : undefined}
       focusRequest={focusRequest}
+      onFocusTaken={takeFocus}
       open={sideBarOpen}
       id={sideBarId}
       title={activeView.label}
@@ -2153,6 +2188,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
   const sideBarDrawer = drawer && (
     <SideBar
       focusRequest={focusRequest}
+      onFocusTaken={takeFocus}
       open
       withTopStrip={false}
       id={sideBarId}

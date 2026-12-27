@@ -359,7 +359,8 @@ export function EngineSettings({
                   >
                     <div className="flex flex-wrap items-center gap-2">
                       {selected && engine.id !== null && serverUpdate ? (
-                        <ServerUpdate />
+                        // It occupies the engine icon slot.
+                        <ServerUpdate className="-m-1" />
                       ) : (
                         <Icon
                           className="size-icon shrink-0 text-muted-foreground"

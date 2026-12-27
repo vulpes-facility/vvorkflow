@@ -34,10 +34,12 @@ interface SideBarProps {
    */
   onWidth?: (width: SideBarWidth) => void
   /**
-   * A number that changes for each request to move the focus to the first
-   * tab stop of the side bar, after it shows.
+   * A request to move the focus to the first tab stop of the side bar, after
+   * it shows, or 0 for none. The side bar takes it once.
    */
   focusRequest?: number
+  /** Hears the request that the side bar took. */
+  onFocusTaken?: (request: number) => void
   /** The id of the panel, which the tabs of the activity bar point at. */
   id: string
   title: string
@@ -65,6 +67,7 @@ export function SideBar({
   contentFocusable = true,
   onWidth,
   focusRequest = 0,
+  onFocusTaken,
   id,
   title,
   actions,
@@ -73,8 +76,10 @@ export function SideBar({
 }: SideBarProps) {
   const element = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    if (focusRequest && element.current) tabStop(element.current)?.focus()
-  }, [focusRequest])
+    if (!focusRequest || !element.current) return
+    tabStop(element.current)?.focus()
+    onFocusTaken?.(focusRequest)
+  }, [focusRequest, onFocusTaken])
   return (
     <div
       ref={element}

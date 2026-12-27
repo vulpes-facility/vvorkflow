@@ -14,15 +14,21 @@ const story =
   '/iframe.html?id=screens-workbench--engines&viewMode=story&globals=a11y.manual:!true'
 const token = '0123456789abcdefghijklmnopqrstuvwxyz'
 
+/** Runs Engine settings from the command palette, with the keyboard. */
+async function engineSettings(page: Page) {
+  await page.keyboard.press('F1')
+  await page.getByRole('combobox', { name: 'Command' }).fill('Engine settings')
+  await expect(page.getByRole('option')).toHaveText([/^Engine settings/])
+  await page.keyboard.press('Enter')
+}
+
 async function openEngines(page: Page, url = story) {
   await page.goto(url)
-  const engine = page.getByRole('button', { name: /^Local engine/ })
-  // WebKit gives no focus to a button on a click, so the keys open it.
-  await engine.focus()
-  await page.keyboard.press('Enter')
+  await page.getByRole('tab', { name: 'Explorer' }).focus()
+  await engineSettings(page)
   const connections = page.getByRole('group', { name: 'Engine connections' })
   await expect(connections).toBeVisible()
-  return { engine, connections }
+  return { connections }
 }
 
 test('retrying a credential of an engine that this window does not use keeps the window in place', async ({
@@ -47,10 +53,10 @@ test('retrying a credential of an engine that this window does not use keeps the
   ).toBeVisible()
 })
 
-test('the status bar opens Engine in Settings and reuses the tab after a search', async ({
+test('Engine settings opens Engine in Settings and reuses the tab after a search', async ({
   page,
 }) => {
-  const { engine, connections } = await openEngines(page)
+  const { connections } = await openEngines(page)
   const tab = page.getByRole('tab', { name: 'Settings', exact: true })
   const search = page.getByRole('textbox', { name: 'Search settings' })
   const content = page
@@ -96,14 +102,14 @@ test('the status bar opens Engine in Settings and reuses the tab after a search'
   await search.fill('appearance')
   await expect(connections).toBeHidden()
   await page.getByRole('tab', { name: 'Welcome' }).click()
-  await engine.click()
+  await engineSettings(page)
   await expect(tab).toHaveCount(1)
   await expect(tab).toHaveAttribute('aria-selected', 'true')
   await expect(search).toHaveValue('')
   await expect(connections).toBeVisible()
   await expect(content).toBeFocused()
   await page.getByRole('button', { name: 'Appearance', exact: true }).click()
-  await engine.click()
+  await engineSettings(page)
   await expect(connections).toBeVisible()
   await expect(tab).toHaveCount(1)
 })
@@ -961,7 +967,8 @@ test('the server update commands copy separately without moving the engine or th
     name: /^Build box.*Server update available/,
   })
   await expect(item).toHaveAttribute('title', /vvorkflow-server update check/)
-  await item.click()
+  await page.getByRole('tab', { name: 'Explorer' }).focus()
+  await engineSettings(page)
   const trigger = page.getByRole('button', {
     name: 'Server update available',
     exact: true,

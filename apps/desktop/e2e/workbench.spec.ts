@@ -684,6 +684,203 @@ test('a Workspaces view that opens again shows the last answers until the new on
   expect(await boxes()).toEqual(before)
 })
 
+// The workspace item and the engine item of the status bar show the
+// Workspaces view with the focus on the row of the window or on the section
+// of its engine (docs/architecture/workbench.md, "Workspaces view", rule 11).
+const statusBar = (page: Page) => page.locator('footer[aria-label="Status"]')
+const workspaceItem = (page: Page) =>
+  statusBar(page).getByRole('button', {
+    name: /: Reveal workspace in Workspaces$/,
+  })
+const sectionHeader = (page: Page, name: string) =>
+  page.getByRole('region', { name }).locator('h3 button').first()
+
+test('the status items reveal the row of the window and the section of its engine', async ({
+  page,
+}) => {
+  await page.goto(
+    '/iframe.html?id=screens-workbench--workspace-switch&viewMode=story&globals=a11y.manual:!true',
+  )
+  const view = page.getByRole('tabpanel', { name: 'Workspaces' })
+  const row = page
+    .getByRole('listbox', { name: 'Local engine' })
+    .getByRole('option', { name: /^vvorkflow/ })
+  // The item opens a hidden side bar, and a second press keeps it open.
+  await page.getByRole('tab', { name: 'Explorer' }).click()
+  await expect(page.getByRole('tabpanel', { name: 'Explorer' })).toBeHidden()
+  // WebKit gives no focus to a button on a click, so the keys press it.
+  await workspaceItem(page).focus()
+  await page.keyboard.press('Enter')
+  await expect(view).toBeVisible()
+  await expect(row).toBeFocused()
+  await expect(row).toHaveAttribute('aria-current', 'true')
+  await workspaceItem(page).focus()
+  await page.keyboard.press('Space')
+  await expect(view).toBeVisible()
+  await expect(row).toBeFocused()
+
+  // The engine item gives the focus to the header of the section.
+  const engine = statusBar(page).getByRole('button', { name: /^Local engine/ })
+  await engine.focus()
+  await page.keyboard.press('Enter')
+  await expect(sectionHeader(page, 'Local engine')).toBeFocused()
+
+  // A folded section opens for the row.
+  await sectionHeader(page, 'Local engine').click()
+  await expect(row).toHaveCount(0)
+  await workspaceItem(page).focus()
+  await page.keyboard.press('Enter')
+  await expect(row).toBeFocused()
+  // A reveal switches to no workspace.
+  expect(await page.evaluate(() => window.workspaceActions ?? [])).toEqual([])
+})
+
+test('the status items of a window on a remote engine reveal its section', async ({
+  page,
+}) => {
+  await page.goto(remoteSwitch)
+  await workspaceItem(page).focus()
+  await page.keyboard.press('Enter')
+  await expect(
+    page
+      .getByRole('listbox', { name: 'Build box' })
+      .getByRole('option', { name: /^runner/ }),
+  ).toBeFocused()
+  await statusBar(page)
+    .getByRole('button', { name: /^Build box/ })
+    .focus()
+  await page.keyboard.press('Enter')
+  await expect(sectionHeader(page, 'Build box')).toBeFocused()
+})
+
+// The drawer of a narrow window that shows again takes no focus request of
+// an earlier drawer, so it never moves the focus of a reveal.
+test('a reveal in the drawer of a narrow window keeps its focus after an earlier Show Workspaces', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 })
+  await page.goto(remoteSwitch)
+  await page.getByRole('tab', { name: 'Explorer' }).focus()
+  await page.keyboard.press('F1')
+  await page.getByRole('combobox', { name: 'Command' }).fill('Show Workspaces')
+  await expect(page.getByRole('option')).toHaveText([/^Show Workspaces/])
+  await page.keyboard.press('Enter')
+  const runner = page
+    .getByRole('listbox', { name: 'Build box' })
+    .getByRole('option', { name: /^runner/ })
+  await expect(runner).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(runner).toBeHidden()
+
+  await workspaceItem(page).focus()
+  await page.keyboard.press('Enter')
+  await expect(runner).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(runner).toBeHidden()
+  await statusBar(page)
+    .getByRole('button', { name: /^Build box/ })
+    .focus()
+  await page.keyboard.press('Space')
+  await expect(sectionHeader(page, 'Build box')).toBeFocused()
+})
+
+// While the section waits for its answer, the header has the focus, and the
+// row takes it when the answer brings it, only while the focus stays there.
+test('a reveal waits on the header for the row of the window, and never takes a focus that moved', async ({
+  page,
+}) => {
+  await page.goto(
+    '/iframe.html?id=screens-workbench--workspaces-refreshing&viewMode=story&globals=a11y.manual:!true',
+  )
+  const local = page.getByRole('listbox', { name: 'Local engine' })
+  const row = (name: string) =>
+    local.getByRole('option', { name: new RegExp(`^${name}`) })
+  const key = (name: string) => `~/code/${name}`
+  const answer = (names: string[]) =>
+    page.evaluate((keys) => window.reorderWorkspaces!(keys), names.map(key))
+  // The story installs its answers when it shows.
+  await expect(workspaceItem(page)).toBeVisible()
+  await answer(['atlas-api', 'notes'])
+  await workspaceItem(page).focus()
+  await page.keyboard.press('Enter')
+  await expect(sectionHeader(page, 'Local engine')).toBeFocused()
+  await answer(['vvorkflow.vvorkflow-workspace', 'atlas-api', 'notes'])
+  await expect(row('vvorkflow')).toBeFocused()
+
+  await answer(['atlas-api', 'notes'])
+  await workspaceItem(page).focus()
+  await page.keyboard.press('Enter')
+  await expect(sectionHeader(page, 'Local engine')).toBeFocused()
+  await row('notes').focus()
+  await answer(['vvorkflow.vvorkflow-workspace', 'atlas-api', 'notes'])
+  await expect(row('vvorkflow')).toBeVisible()
+  await expect(row('notes')).toBeFocused()
+
+  // A blur of the header ends the wait, also when the focus comes back.
+  await answer(['atlas-api', 'notes'])
+  await workspaceItem(page).focus()
+  await page.keyboard.press('Enter')
+  await expect(sectionHeader(page, 'Local engine')).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(sectionHeader(page, 'Local engine')).not.toBeFocused()
+  await sectionHeader(page, 'Local engine').focus()
+  await answer(['vvorkflow.vvorkflow-workspace', 'atlas-api', 'notes'])
+  await expect(row('vvorkflow')).toBeVisible()
+  await expect(sectionHeader(page, 'Local engine')).toBeFocused()
+
+  // An answer with no row of the window leaves the focus on the header.
+  await answer(['atlas-api', 'notes'])
+  await workspaceItem(page).focus()
+  await page.keyboard.press('Enter')
+  await page.evaluate(() => window.endWorkspaceRefresh!())
+  await expect(local).not.toHaveAttribute('aria-busy', 'true')
+  await expect(sectionHeader(page, 'Local engine')).toBeFocused()
+})
+
+// An engine older than the app has the update of Settings > Engine in the
+// header of its section too (docs/architecture/peers.md, "Connection
+// manager", rule 7).
+test('the section of an older engine has Server update available', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: async (text: string) => {
+          document.documentElement.dataset.copied = text
+        },
+      },
+    })
+  })
+  await page.goto(
+    '/iframe.html?id=screens-workbench--workspace-switch-remote-update&viewMode=story&globals=a11y.manual:!true',
+  )
+  await statusBar(page)
+    .getByRole('button', { name: /^Build box.*Server update available/ })
+    .focus()
+  await page.keyboard.press('Enter')
+  const section = page.getByRole('region', { name: 'Build box' })
+  await expect(sectionHeader(page, 'Build box')).toBeFocused()
+  const trigger = page.getByRole('button', {
+    name: 'Server update available',
+    exact: true,
+  })
+  await expect(trigger).toHaveCount(1)
+  await expect(
+    section.getByRole('button', {
+      name: 'Server update available',
+      exact: true,
+    }),
+  ).toBeVisible()
+  await trigger.click()
+  const popup = page.getByRole('dialog', { name: 'Server update available' })
+  const command = 'vvorkflow-server update apply'
+  await popup.getByRole('button', { name: 'Copy ' + command }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-copied', command)
+  await page.keyboard.press('Escape')
+  await expect(trigger).toBeFocused()
+})
+
 // A folder of 2,000 entries renders only the rows near the scroll area, so
 // that it opens in one frame, and each row still tells its place
 // (docs/architecture/limits.md, "Explorer").

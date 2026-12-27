@@ -130,7 +130,7 @@ On Linux with no tray host, it checks that the app exits after its last window a
    While it waits, the header of the section shows a spinner in the place of its count, its name ends with **Refreshing** for assistive technology, and its list is busy (`aria-busy`), so that no section, row or header moves.\
    A section of an engine with no last answer shows **Checking…**, and an error in the new answer replaces the rows of the last answer.\
    The last answers have only the engines of the list: an engine that the user removed, or a saved engine while remote connections are off, does not show.\
-   A section with an error has no count and no actions in its header, and shows **Retry**, or **Engine settings** when the fix is in Settings > Engine: a credential that the app cannot read, also for the engine of a window, or an access that the engine turned off.
+   A section with an error has no count, no **New workspace** and no **Open folder** in its header, and shows **Retry**, or **Engine settings** when the fix is in Settings > Engine: a credential that the app cannot read, also for the engine of a window, or an access that the engine turned off.
 2. A row shows the name and the path of a workspace.\
    Under them, the row tells in words the running terminals of the workspace, the unsaved edits of its last backup, and the window that shows it: this window or another window of the app.\
    A workspace that another window shows or continues ([Terminals of a workspace](workspaces.md#terminals-of-a-workspace)) is in another window.\
@@ -164,7 +164,6 @@ On Linux with no tray host, it checks that the app exits after its last window a
    When a new answer takes away the row with the focus, the focus goes to the first row of its section, or to the header of the section when no row stays.
 6. **Switch workspace…** (`Ctrl+R`, also on macOS, the key of **Open Recent** of VS Code) in the command palette and **File → Open Recent → More…** open the same list in the palette.\
    Each choice tells its engine when the app uses more than one engine, and its window.\
-   The workspace item of the status bar shows the name of the workspace of the window, or **No workspace**, and opens the same list.\
    A terminal gives Ctrl+R to its program, such as the history search of a shell.
 7. The view, the list, **Open Recent**, and the **Recent** section of the Welcome tab read one list of the app core.\
    The window reads it again when the view or the list opens, when a window of the app shows another workspace or closes, when the window opens a workspace, after **Remove from recent**, and when a terminal on the engine of the window starts or ends.\
@@ -197,12 +196,25 @@ On Linux with no tray host, it checks that the app exits after its last window a
     **Open folder** of the Welcome tab follows the availability of **Open folder…**.\
     **Open folder…** (`Ctrl+K Ctrl+O`; `Cmd+O` on macOS) of a window on a remote engine opens the same dialog for that engine, and such a window has no **Open workspace…**, because a workspace file is a file of this computer.\
     The buttons are 24 by 24 pixels, and keep their names when the drawer of a window 320 pixels wide truncates the name of the engine.
+11. The workspace item and the engine item of the status bar show the view in each window, with the focus on their target.\
+    They open the side bar when it is hidden and never close it, open the folded section of their target, and move the focus into the view, also with Enter or Space.\
+    The workspace item shows the name of the workspace of the window, or **No workspace**, and its tooltip names its action, **Reveal workspace in Workspaces**.\
+    It gives the focus to the row of the workspace of the window, in the section of the engine of the window.\
+    With no workspace, or when the list has no row of it, the focus goes to the header of that section.\
+    When the last answer lacks that row while the section waits for its new answer (rule 1), the header has the focus, and the row takes the focus when the new answer brings it; a blur of the header ends that wait.\
+    The engine item, **Reveal engine in Workspaces**, shows the name of the engine of the window and gives the focus to the header of its section.\
+    Its tooltip and accessible name give the release of that engine, such as `Engine v0.20.0`.\
+    While the active tab is a terminal of an earlier engine ([Engine versions](engine.md#engine-versions), rule 7), the item also shows the release of that earlier engine, such as `Local engine · v0.19.0`, and its tooltip gives that release, such as `Engine v0.19.0`.\
+    Then the item changes its width, as the language item does when the active tab changes; this is not a notice.\
+    When the remote engine of the window is older than the app, an up arrow replaces the engine icon without moving the label.\
+    The tooltip and accessible name then give the engine release first, then **Server update available** and the Linux user service commands.
+12. When the remote engine of the window is older than the app, the header of its section has **Server update available**, the button of [Settings > Engine](peers.md#connection-manager) (rule 7), which opens the same Linux update commands.
 
 Status: done.\
 The list of the app core is in `apps/desktop/src-tauri/src/workspace_list.rs`, the switch to a workspace, the new window, **Start**, **New workspace**, and **Open folder** of an engine in `apps/desktop/src-tauri/src/desktop.rs`, and the owners of the workspaces in `apps/desktop/src-tauri/src/workbenches.rs`.\
-Only a workspace or a folder of another engine moves a window there, from the Workspaces view, **Switch workspace…**, or **Open Recent**: Settings > Engine and the engine item of the status bar, which opens it, have no such action ([Connection manager](peers.md#connection-manager), rule 4).\
+Only a workspace or a folder of another engine moves a window there, from the Workspaces view, **Switch workspace…**, or **Open Recent**: Settings > Engine has no such action ([Connection manager](peers.md#connection-manager), rule 4).\
 The web UI part is in `apps/desktop/src/pages/workbench/api/engine-workspaces.ts`, `apps/desktop/src/pages/workbench/model/workspace-list.ts`, and `apps/desktop/src/pages/workbench/ui/workspaces/workspaces-view.tsx`.\
-`apps/desktop/e2e/workbench.spec.ts` checks the keys, the switch, the menu, **Start**, and **New workspace** and **Open folder** of an engine.
+`apps/desktop/e2e/workbench.spec.ts` checks the keys, the switch, the menu, **Start**, **New workspace** and **Open folder** of an engine, the items of the status bar, and **Server update available** in a section.
 
 ## Open folder
 
@@ -991,15 +1003,9 @@ A peer engine and a remote client never reach them.
    The web UI reads and writes it with `file.read` and `file.write`.
 5. The Settings tab is a tab of the editor area, which `mod+,` and the Settings button of the activity bar open.\
    The tab groups settings by category and lets the user [search across categories](../conventions/design.md#settings).\
-   The engine button in the status bar and **Engine settings** open the same tab at [Engine](peers.md#connection-manager).\
+   **Engine settings** opens the same tab at [Engine](peers.md#connection-manager).\
    The tab clears the search and reveals the connection controls.\
    Leaving the connection controls cancels a pending pairing and discards temporary credentials.\
-   The engine button shows the name of the engine of the window, and its tooltip and accessible name give the release of that engine, such as `Engine v0.20.0`.\
-   While the active tab is a terminal of an earlier engine ([Engine versions](engine.md#engine-versions), rule 7), the button also shows the release of that earlier engine, such as `Local engine · v0.19.0`, and its tooltip gives that release, such as `Engine v0.19.0`.\
-   Then the button changes its width, as the language item does when the active tab changes; this is not a notice.\
-   When the remote engine of the window is older than the app, an up arrow replaces the engine icon without moving the label.\
-   The tooltip and accessible name give the engine release first, then **Server update available** and the Linux user service commands.\
-   The [connection manager](peers.md#connection-manager) lets the user copy each command.\
    Each setting has a name, a description, and controls for the layers that it supports.
 6. Each setting allows these layers, and has this default:
 

@@ -40,7 +40,7 @@ export function currentEngineName(list: EngineList | undefined): string {
 
 /**
  * The label and the description of the engine item of the status bar
- * (`docs/architecture/workbench.md`, "Settings", rule 5): the engine of the
+ * (`docs/architecture/workbench.md`, "Workspaces view", rule 11): the engine of the
  * window with its release, or, while the active tab is a terminal of an
  * earlier engine, the release of that engine also in the label.
  */

@@ -1531,6 +1531,20 @@ export const WorkspaceSwitchRemoteLight: Story = {
   globals: { colorScheme: 'light' },
 }
 
+/**
+ * The view of a window on Build box, an engine older than this desktop: the
+ * header of its section has Server update available.
+ */
+export const WorkspaceSwitchRemoteUpdate: Story = {
+  beforeEach: WorkspaceSwitchRemote.beforeEach,
+  render: WorkspaceSwitchRemote.render,
+  args: {
+    engineRelease: '0.9.0',
+    engineVersion: '0.9.0-dev.3+abc1234',
+    about: sampleAbout,
+  },
+}
+
 /** The view of a window on Build box in the drawer of a window 320 pixels wide. */
 export const WorkspaceSwitchRemoteReflow320: Story = {
   beforeEach: WorkspaceSwitchRemote.beforeEach,

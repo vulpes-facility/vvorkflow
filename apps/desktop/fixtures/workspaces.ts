@@ -76,7 +76,9 @@ export const workspaceEngines: EngineList = {
  * list. With `remote`, the window is on Build box and the local engine does
  * not run, until Start, after which the list reads its workspaces. With
  * `refreshing`, each section shows the last answer of its engine until
- * `window.endWorkspaceRefresh`.
+ * `window.endWorkspaceRefresh`. `window.reorderWorkspaces` gives the local
+ * engine the sample workspaces of its keys, also ones that an earlier order
+ * left out, as a new answer does.
  */
 export function workspaceListStore(remote = false, refreshing = false) {
   const sample = () => {
@@ -132,7 +134,9 @@ export function workspaceListStore(remote = false, refreshing = false) {
               ? {
                   ...group,
                   entries: keys.flatMap((key) =>
-                    group.entries.filter((entry) => entry.key === key),
+                    sampleWorkspaceList().groups[0]!.entries.filter(
+                      (entry) => entry.key === key,
+                    ),
                   ),
                 }
               : group,
