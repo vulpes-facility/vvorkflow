@@ -1,5 +1,6 @@
 //! The private settings files of the engine beside `listener.json`: the
-//! launch policy and the agent catalog (`docs/architecture/limits.md`). They
+//! launch policy, the commands of the owner and the agent catalog
+//! (`docs/architecture/limits.md`). They
 //! are never in a project or in the settings of a workspace. On macOS and
 //! Linux, the folder and each folder above it belong to this user or root,
 //! and no other user can change them (0700 when the engine makes the

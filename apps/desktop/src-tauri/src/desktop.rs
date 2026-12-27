@@ -1212,6 +1212,9 @@ pub fn run() {
             );
             let engines = Engines::load(config.join("engines.json"), Box::new(SystemSecrets));
             let views = Workbenches::new(config.join("settings.json"));
+            views
+                .base
+                .set_commands(app.state::<SettingsFile>().read().local_agent_commands());
             // Start independently of the first window's credential lookup.
             views.base.start(&views.settings);
             app.manage(views);

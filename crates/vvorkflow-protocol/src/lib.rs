@@ -253,6 +253,10 @@ pub enum Request {
     /// fields. Answers a [`LaunchPolicySaved`]. Since protocol 15.
     #[serde(rename = "agent.setLaunchPolicy")]
     SetLaunchPolicy(AgentLaunchPolicy),
+    /// Replaces the [`AgentCommands`] that the engine runs for `vv ide
+    /// launch` and for the catalog. Answers [`Done`]. Since protocol 21.
+    #[serde(rename = "agent.setCommands")]
+    SetAgentCommands(AgentCommands),
     /// Answers each [`AgentCatalog`], and sends `agent.catalogChanged` once
     /// after its next change. Since protocol 15.
     #[serde(rename = "agent.catalog")]
@@ -1474,6 +1478,76 @@ pub enum IdeOpenKind {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
 pub struct ReadLaunchPolicy {}
 
+/// The program and the arguments that the owner sets for an agent program
+/// in **Settings > Agents** (`docs/architecture/workbench.md`, "Agents").
+/// An empty program is the program that the engine finds.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AgentCommand {
+    pub program: String,
+    pub args: AgentArguments,
+}
+
+/// The arguments of an [`AgentCommand`]: the line as the owner entered it,
+/// or the list of separate arguments of older settings, which stays as it is
+/// until the owner edits it. Only the engine knows the shell that reads the
+/// line.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum AgentArguments {
+    Line(String),
+    List(Vec<String>),
+}
+
+impl Default for AgentArguments {
+    fn default() -> Self {
+        Self::Line(String::new())
+    }
+}
+
+/// The [`AgentCommand`] of each agent program of an engine, or none for the
+/// program that the engine finds with no arguments.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct AgentCommands {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub claude: Option<AgentCommand>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub codex: Option<AgentCommand>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agy: Option<AgentCommand>,
+}
+
+impl AgentCommands {
+    /// The command of the agent program `agent`: `claude`, `codex` or `agy`.
+    pub fn get(&self, agent: &str) -> Option<&AgentCommand> {
+        match agent {
+            "claude" => self.claude.as_ref(),
+            "codex" => self.codex.as_ref(),
+            "agy" => self.agy.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// The commands of the entries `<prefix><agent>` of `entries`, such as
+    /// the entries `local:claude` of the settings of the app.
+    pub fn of_entries<'a>(
+        entries: impl IntoIterator<Item = (&'a String, &'a AgentCommand)>,
+        prefix: &str,
+    ) -> Self {
+        let mut commands = Self::default();
+        for (key, command) in entries {
+            let slot = match key.strip_prefix(prefix) {
+                Some("claude") => &mut commands.claude,
+                Some("codex") => &mut commands.codex,
+                Some("agy") => &mut commands.agy,
+                _ => continue,
+            };
+            *slot = Some(command.clone());
+        }
+        commands
+    }
+}
+
 /// What the owner lets agents launch through `vv ide`
 /// (`docs/architecture/limits.md`). Each field has a default, so the policy
 /// of an engine without a file is off.
@@ -2349,6 +2423,7 @@ pub fn schema() -> schemars::Schema {
         read_launch_policy: ReadLaunchPolicy,
         agent_launch_policy: AgentLaunchPolicy,
         launch_policy_saved: LaunchPolicySaved,
+        agent_commands: AgentCommands,
         read_agent_catalog: ReadAgentCatalog,
         agent_catalog: AgentCatalog,
         watch_ide: WatchIde,
@@ -2368,6 +2443,42 @@ mod tests {
 
     use super::*;
     use serde_json::json;
+
+    /// An argument line and an older list of arguments both stay as they
+    /// are, and the commands of an engine come from its entries only.
+    #[test]
+    fn agent_commands_keep_each_form_and_take_only_their_entries() {
+        let entries: std::collections::BTreeMap<String, AgentCommand> =
+            serde_json::from_value(json!({
+                "local:claude": {"program": "/opt/claude", "args": ["--a", "b c"]},
+                "local:codex": {"program": "", "args": "-m gpt"},
+                "local:other": {"program": "x", "args": ""},
+                "remote-1:agy": {"program": "agy", "args": ""},
+            }))
+            .unwrap();
+        let commands = AgentCommands::of_entries(&entries, "local:");
+        assert_eq!(
+            commands.get("claude").unwrap().args,
+            AgentArguments::List(vec!["--a".into(), "b c".into()])
+        );
+        assert_eq!(
+            commands.get("codex").unwrap().args,
+            AgentArguments::Line("-m gpt".into())
+        );
+        assert_eq!(commands.get("agy"), None);
+        assert_eq!(
+            serde_json::to_value(&commands).unwrap(),
+            json!({
+                "claude": {"program": "/opt/claude", "args": ["--a", "b c"]},
+                "codex": {"program": "", "args": "-m gpt"},
+            })
+        );
+        assert!(serde_json::from_value::<AgentCommands>(json!({"other": null})).is_err());
+        assert!(
+            serde_json::from_value::<AgentCommand>(json!({"program": "codex"})).is_err(),
+            "a command has its arguments"
+        );
+    }
 
     /// Each constructor gives its code and keeps the message, which is also
     /// the text of the error, and the wire form stays the code and the

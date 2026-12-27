@@ -106,6 +106,7 @@ pub(super) fn route(request: Request) -> Routed {
         R::ClearMailHistory(clear) => Work::Mail(MailWork::Clear(clear)),
         R::ReadLaunchPolicy(_) => Work::Agents(AgentWork::ReadLaunchPolicy),
         R::SetLaunchPolicy(policy) => Work::Agents(AgentWork::SetLaunchPolicy(policy)),
+        R::SetAgentCommands(commands) => Work::Agents(AgentWork::SetCommands(commands)),
         R::ReadAgentCatalog(read) => Work::Agents(AgentWork::ReadCatalog(read)),
         R::ReadAgentUsage(query) => Work::Agents(AgentWork::ReadUsage(query)),
         R::WatchIde(watch) => Work::Ide(watch),

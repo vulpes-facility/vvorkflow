@@ -14,9 +14,9 @@ use std::{
 use tauri::{Manager, State, Window, async_runtime::JoinHandle, ipc::Channel};
 use tokio::sync::{Notify, OnceCell, watch};
 use vvorkflow_protocol::{
-    DisplayScope, DisplaySlice, DisplaySnapshot, DisplayVersion, EngineError, ErrorCode, Event,
-    Hello, InvalidateDisplay, MAX_DISPLAY_PEERS, PROTOCOL_VERSION, PublishDisplay, ReadDisplay,
-    Request,
+    AgentCommands, DisplayScope, DisplaySlice, DisplaySnapshot, DisplayVersion, EngineError,
+    ErrorCode, Event, Hello, InvalidateDisplay, MAX_DISPLAY_PEERS, PROTOCOL_VERSION,
+    PublishDisplay, ReadDisplay, Request,
 };
 use vvorkflow_server::EngineRouter;
 
@@ -46,6 +46,10 @@ pub struct BaseEngine {
     // Serialize only the local mutations. Reads of peers stay parallel.
     write: tokio::sync::Mutex<()>,
     pub(super) inventory: super::agent_home::Scans,
+    /// The commands of the agent programs of the local engine, which the
+    /// supervisor sends to the engine at each connection and after each
+    /// change.
+    commands: watch::Sender<AgentCommands>,
 }
 
 struct Hold {
@@ -115,12 +119,24 @@ impl BaseEngine {
         let mut hold = self.hold.lock().unwrap();
         if hold.is_none() && can_start() {
             let display = Arc::new(BaseDisplay::new(client()));
+            let commands = self.commands.subscribe();
             *hold = Some(Hold {
-                supervisor: tauri::async_runtime::spawn(supervise(display.clone())),
+                supervisor: tauri::async_runtime::spawn(supervise(display.clone(), commands)),
                 display,
                 listeners: HashMap::new(),
             });
         }
+    }
+
+    /// Keeps the commands of the agent programs of the local engine
+    /// (`docs/architecture/workbench.md`, "IDE actions of agents", rule 6),
+    /// and sends them to the engine when they change.
+    pub fn set_commands(&self, commands: AgentCommands) {
+        self.commands.send_if_modified(|current| {
+            let changed = *current != commands;
+            *current = commands;
+            changed
+        });
     }
 
     pub fn close(&self, label: &str, last: bool) {
@@ -334,7 +350,16 @@ async fn connect(client: &EngineRouter) -> bool {
         .is_ok()
 }
 
-async fn supervise(display: Arc<BaseDisplay>) {
+/// Sends the commands of the agent programs to the local engine, which keeps
+/// them in a file of its own for its launches. A refusal leaves the commands
+/// that the engine had, and the next connection sends them again.
+async fn send_commands(client: &EngineRouter, commands: AgentCommands) {
+    if let Err(error) = client.request(Request::SetAgentCommands(commands)).await {
+        eprintln!("The local engine did not take the agent commands: {error}");
+    }
+}
+
+async fn supervise(display: Arc<BaseDisplay>, mut commands: watch::Receiver<AgentCommands>) {
     let Ok(client) = &display.router else {
         display.report(Status::Unavailable);
         return;
@@ -350,7 +375,18 @@ async fn supervise(display: Arc<BaseDisplay>) {
         }
         if connect(client).await && can_start() {
             display.report(Status::Ready);
-            display.wake.notified().await;
+            // Each connection sends the commands, so an engine that started
+            // after a change gets them too.
+            commands.mark_changed();
+            loop {
+                tokio::select! {
+                    () = display.wake.notified() => break,
+                    Ok(()) = commands.changed() => {
+                        let set = commands.borrow_and_update().clone();
+                        send_commands(client, set).await;
+                    }
+                }
+            }
             retry = minimum;
         }
         if !can_start() {
@@ -571,7 +607,7 @@ mod tests {
         assert!(timeout(FIRST_PAINT, base.snapshot(vec![])).await.is_err());
         assert_eq!(*base.status.borrow(), Status::Starting);
         let base = Arc::new(base);
-        supervise(base.clone()).await;
+        supervise(base.clone(), watch::channel(AgentCommands::default()).1).await;
         assert!(base.snapshot(vec![]).await.is_none());
         assert_eq!(*base.status.borrow(), Status::Unavailable);
     }
@@ -584,6 +620,25 @@ mod tests {
         let projects = path.join("projects");
         std::fs::create_dir(&projects).unwrap();
         let base = BaseEngine::default();
+        let commands = |program: &str| -> AgentCommands {
+            serde_json::from_value(serde_json::json!({"codex": {"program": program, "args": ""}}))
+                .unwrap()
+        };
+        // The commands before the engine starts reach it at its connection.
+        base.set_commands(commands("/opt/codex"));
+        let kept = path.join("agent-commands.json");
+        let engine_keeps = |program: &str| {
+            let (kept, want) = (kept.clone(), commands(program));
+            async move {
+                while std::fs::read(&kept)
+                    .ok()
+                    .and_then(|bytes| serde_json::from_slice::<AgentCommands>(&bytes).ok())
+                    != Some(want.clone())
+                {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            }
+        };
         let open = || {
             base.open(|| {
                 Ok(Arc::new(
@@ -631,6 +686,10 @@ mod tests {
                     .await
                     .unwrap(),
             );
+            engine_keeps("/opt/codex").await;
+            // A change of the settings reaches the connected engine.
+            base.set_commands(commands("/usr/bin/codex"));
+            engine_keeps("/usr/bin/codex").await;
             base.open(|| panic!("a second window must share the hold"));
             let display = base.hold.lock().unwrap().as_ref().unwrap().display.clone();
             let snapshot = display.snapshot(vec![]).await.unwrap();
