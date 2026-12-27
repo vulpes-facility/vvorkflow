@@ -141,6 +141,7 @@ fn code<T: std::fmt::Debug>(result: Result<T, EngineError>) -> ErrorCode {
 fn a_device_with_no_terminal_browses_the_projects_root_and_no_folder_above_it() {
     let place = place();
     let root = remote(&place, &FILES, browse(None, None)).unwrap();
+    assert_eq!(root.key, key(&place.root));
     assert_eq!(root.path, shown(&place.root));
     assert_eq!(root.parent, None);
     // Folders only, out of the private folder.
@@ -470,7 +471,7 @@ fn picked(place: &Place, device: &dyn Grant, path: &Path, approve: bool) -> Open
     let listing = remote(place, device, browse(Some(path), None)).unwrap();
     OpenWorkspace {
         watch: None,
-        path: listing.path,
+        path: listing.key,
         approve: approve.then_some(true),
         picked_folder_version: listing.folder_version,
     }

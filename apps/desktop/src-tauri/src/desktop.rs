@@ -545,27 +545,30 @@ async fn create_engine_workspace(
     Ok(project.path)
 }
 
-/// The projects in the projects root of the engine `engine`, from which
-/// Open folder picks a folder of a remote engine. Waits at most 3 seconds.
+/// Reads a remote folder, including the connection in the three-second limit.
 #[tauri::command]
-async fn list_engine_projects(
+async fn browse_engine_folder(
     app: AppHandle,
     views: State<'_, Workbenches>,
     engines: State<'_, Engines>,
-    engine: Option<String>,
-) -> Result<Vec<vvorkflow_protocol::Project>, EngineError> {
-    use vvorkflow_protocol::ListProjects;
+    engine: String,
+    folder: vvorkflow_protocol::BrowseFolder,
+) -> Result<vvorkflow_protocol::FolderListing, EngineError> {
     let list = async {
-        let router = router_of(&app, &views, &engines, engine.as_deref()).await?;
-        let projects = router
-            .request(Request::ListProjects(ListProjects {}))
-            .await?;
-        serde_json::from_value(projects)
-            .map_err(|error| browser_error(format!("The engine gave no projects: {error}.")))
+        let router = router_of(&app, &views, &engines, Some(&engine)).await?;
+        let reply = router.request(Request::BrowseFolder(folder)).await?;
+        serde_json::from_value(reply)
+            .map_err(|error| browser_error(format!("The engine gave no folder listing: {error}.")))
     };
     tokio::time::timeout(std::time::Duration::from_secs(3), list)
         .await
         .unwrap_or_else(|_| Err(browser_error("The engine does not answer.".into())))
+}
+
+#[derive(serde::Deserialize)]
+struct PickedFolder {
+    version: String,
+    approve: bool,
 }
 
 /// Opens the folder `path` of the engine `engine`, the local engine for none,
@@ -582,8 +585,43 @@ async fn open_engine_folder(
     engines: State<'_, Engines>,
     engine: Option<String>,
     path: String,
+    picked: Option<PickedFolder>,
 ) -> Result<bool, EngineError> {
-    let key = folder_key(engine.as_deref(), &path).await?;
+    if let Some(picked) = picked {
+        let id = engine
+            .as_deref()
+            .ok_or_else(|| browser_error("Choose a remote engine.".into()))?;
+        if focus_owner(&app, &views, Some(id), &path, Some(window.label()))? {
+            return Ok(false);
+        }
+        // Confirm the selection on the target before replacing this window's
+        // router. Startup gets only the canonical path, never an approval.
+        let router = router_of(&app, &views, &engines, Some(id)).await?;
+        let reply = router
+            .request(Request::OpenWorkspace(vvorkflow_protocol::OpenWorkspace {
+                path,
+                picked_folder_version: Some(picked.version),
+                approve: picked.approve.then_some(true),
+                watch: None,
+            }))
+            .await?;
+        let workspace: vvorkflow_protocol::Workspace = serde_json::from_value(reply)
+            .map_err(|error| browser_error(format!("The engine gave no workspace: {error}.")))?;
+        return show_on(
+            &app,
+            &window,
+            &views,
+            &engines,
+            engine,
+            &workspace.key,
+            workspace.key.clone(),
+        )
+        .await;
+    }
+    let key = match engine {
+        Some(_) => path.clone(),
+        None => local_folder_key(path.clone()).await?,
+    };
     show_on(&app, &window, &views, &engines, engine, &key, path).await
 }
 
@@ -600,17 +638,15 @@ async fn focus_engine_folder(
     engine: Option<String>,
     path: String,
 ) -> Result<bool, EngineError> {
-    let key = folder_key(engine.as_deref(), &path).await?;
+    let key = match engine {
+        Some(_) => path,
+        None => local_folder_key(path).await?,
+    };
     focus_owner(&app, &views, engine.as_deref(), &key, Some(window.label()))
 }
 
-/// The key of the workspace of a folder: the path of a remote engine, or the
-/// real path of a folder of this computer for the local engine.
-async fn folder_key(engine: Option<&str>, path: &str) -> Result<String, EngineError> {
-    if engine.is_some() {
-        return Ok(path.to_owned());
-    }
-    let folder = path.to_owned();
+/// Resolve the path from the local system dialog. Remote engines supply their own keys.
+async fn local_folder_key(folder: String) -> Result<String, EngineError> {
     tauri::async_runtime::spawn_blocking(move || {
         vvorkflow_engine::RealPath::resolve(&folder).map_or(folder, |real| real.as_str().to_owned())
     })
@@ -1044,7 +1080,7 @@ pub fn run() {
             switch_workspace,
             start_local_engine,
             create_engine_workspace,
-            list_engine_projects,
+            browse_engine_folder,
             open_engine_folder,
             focus_engine_folder,
             focus_workspace,

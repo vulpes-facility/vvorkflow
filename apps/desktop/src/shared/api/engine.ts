@@ -1042,9 +1042,23 @@ export function createEngineWorkspace(
   return command('create_engine_workspace', { engine, name }, z.string())
 }
 
-/** The projects in the projects root of the engine `engine`, in 3 seconds. */
-export function listEngineProjects(engine: string | null): Promise<Project[]> {
-  return command('list_engine_projects', { engine }, types.project.array())
+export type FolderListing = z.infer<typeof types.folder_listing>
+export type BrowseFolder = z.infer<typeof types.browse_folder>
+export interface PickedFolder {
+  version: string
+  approve: boolean
+}
+
+/** Reads a folder on the selected engine, including one with no window. */
+export function browseEngineFolder(
+  engine: string,
+  folder: BrowseFolder,
+): Promise<FolderListing> {
+  return command(
+    'browse_engine_folder',
+    { engine, folder },
+    types.folder_listing,
+  )
 }
 
 /**
@@ -1068,10 +1082,11 @@ export function focusEngineFolder(
 export async function openEngineFolder(
   engine: string | null,
   path: string,
+  picked?: PickedFolder,
 ): Promise<void> {
   const moved = await command(
     'open_engine_folder',
-    { engine, path },
+    { engine, path, picked },
     z.boolean(),
   )
   if (moved) window.location.reload()
@@ -1277,8 +1292,8 @@ export function createSession(
  *
  * `approve` tells that the user asked for this open, so that the engine on
  * this computer shares the workspace with the devices that reach it; the
- * restore of the last workspace leaves it out, and a remote engine ignores
- * it.
+ * restore of the last workspace leaves it out. A remote engine accepts
+ * approval only for a picked folder with the terminal permission.
  *
  * @returns The workspace with its projects, its settings, and the state of
  *   its tabs. Throws `invalidArgument` for a path that is not a workspace
@@ -1289,8 +1304,13 @@ export function createSession(
 export function openWorkspace(
   path: string,
   approve = false,
+  pickedFolderVersion?: string,
 ): Promise<Workspace> {
-  return request('workspace.open', approve ? { path, approve } : { path })
+  return request('workspace.open', {
+    path,
+    ...(approve && { approve }),
+    ...(pickedFolderVersion !== undefined && { pickedFolderVersion }),
+  })
 }
 
 export function watchWorkspace(path: string): Promise<Workspace> {

@@ -213,6 +213,7 @@ impl Engine {
             .filter(|parent| self.browses(reader, parent))
             .map(|parent| shown(parent.as_path()));
         Ok(FolderListing {
+            key: folder.as_str().to_owned(),
             path: shown(folder.as_path()),
             parent,
             folders,

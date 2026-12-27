@@ -72,7 +72,7 @@ open another one ──► its tabs take the place of the last tabs; the termina
 6. Open project, Open folder, and Open workspace make the workspace that they open the current workspace, in place of the last one.\
    Add project to workspace adds a project to the current workspace, and Remove from workspace takes one away; each one writes the workspace file.\
    Before the first added project of a workspace of one project, the app asks where to save the new workspace file.\
-   In a window on a remote engine, Open folder lists the folders of the projects root of that engine, and Open workspace is not there, because a workspace file is a file of the computer of the app ([Workspaces view](workbench.md#workspaces-view), rule 10).
+   In a window on a remote engine, Open folder shows the [folder picker](workbench.md#open-folder) of that engine, and Open workspace is unavailable because a workspace file belongs to the computer of the app ([Workspaces view](workbench.md#workspaces-view), rule 10).
 7. At start, the current workspace is the workspace of the folder of the command line, or else the last current workspace of the engine.\
    The folders of the command line open on the local engine, also when the first window was last on a remote engine.\
    With no folders, the first window opens on the engine that a window moved to last, or on the local engine when remote connections are off or that engine is gone.\

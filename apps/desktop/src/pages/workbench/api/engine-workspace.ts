@@ -15,6 +15,7 @@ import { parseTabs, type WorkspaceTabs } from '../model/workspace-tabs'
 import { errorText } from '@/shared/lib'
 import {
   isTauri,
+  type PickedFolder,
   listDirectory,
   listRecentWorkspaces,
   openFolder,
@@ -253,12 +254,15 @@ export function useEngineWorkspace(
    * workspace passes `restore`, which shares nothing.
    */
   const openPath = useCallback(
-    async (path: string, restore = false) => {
+    async (path: string, restore = false, picked?: PickedFolder) => {
       const request = switcher.next(workspaceName(path))
       await Promise.resolve()
-        .then(() => openWorkspace(path, !restore))
+        .then(() =>
+          openWorkspace(path, picked?.approve ?? !restore, picked?.version),
+        )
         .then((next) => switcher.show(next, false, request))
         .catch((thrown: unknown) => {
+          if (picked) throw thrown
           if (switcher.isCurrent(request))
             setOpenError({
               project: path,
@@ -421,6 +425,10 @@ export function useEngineWorkspace(
     return saveWorkspaceState(key, state)
   }, [])
 
+  const openFolderPath = useCallback(
+    (path: string, picked?: PickedFolder) => openPath(path, false, picked),
+    [openPath],
+  )
   const openLater = useCallback(
     (path: string) => void openPath(path),
     [openPath],
@@ -472,6 +480,7 @@ export function useEngineWorkspace(
         starting: starting && !current,
         switching,
         runSwitch,
+        openFolderPath,
         workspace: current?.workspace,
         continues: current?.continues ?? false,
         from: current?.from,
@@ -491,6 +500,7 @@ export function useEngineWorkspace(
         starting: false,
         switching: undefined,
         runSwitch,
+        openFolderPath,
         workspace: undefined,
         continues: false,
         from: undefined,

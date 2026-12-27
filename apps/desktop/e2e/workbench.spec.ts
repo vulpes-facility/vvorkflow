@@ -8,6 +8,9 @@ declare global {
     endWorkspaceRefresh?: () => void
     refuseEngineStart?: string
     noEngineFolders?: boolean
+    pickedFolders?: { version: string; approve: boolean }[]
+    resumeFolderRead?: () => void
+    refuseFolderOpen?: string
   }
 }
 
@@ -360,37 +363,45 @@ test('New workspace and Open folder act on the engine of their section, and Open
     ['folder', 'build', '/srv/ci/api'],
   ])
 
-  // Open folder of a remote engine lists the folders of its projects root.
   const openFolder = page.getByRole('button', {
     name: 'Open folder on Build box',
   })
   await openFolder.focus()
   await page.keyboard.press('Enter')
-  const picker = page.getByRole('combobox', {
-    name: 'Open folder on Build box',
-  })
-  await expect(picker).toBeFocused()
-  await expect(page.getByRole('option')).toHaveText([/^deploy/, /^runner/])
+  const picker = page.getByRole('dialog', { name: 'Open folder on Build box' })
+  const path = picker.getByRole('textbox', { name: 'Path' })
+  const ok = picker.getByRole('button', { name: 'OK', exact: true })
+  await expect(path).toBeFocused()
+  await expect(path).toHaveValue('/srv/ci/runner')
+  await expect(picker.getByRole('option')).toHaveText(['deploy', 'logs'])
+  await path.dispatchEvent('keydown', { key: 'Escape', isComposing: true })
+  await expect(picker).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(openFolder).toBeFocused()
-  // Open folder of the window, on Build box, lists the same folders, and
-  // the window has no Open workspace, whose file is of this computer.
   await page.keyboard.press('Meta+O')
-  await expect(picker).toBeFocused()
-  await page.getByRole('option', { name: /^deploy/ }).click()
+  await expect(path).toBeFocused()
+  await picker.getByRole('button', { name: 'Up', exact: true }).click()
+  await expect(path).toHaveValue('/srv/ci')
+  await picker.getByRole('option', { name: 'deploy' }).click()
+  await expect(path).toHaveValue('/srv/ci/deploy')
+  await expect(picker.getByRole('option')).toHaveCount(3)
+  expect((await actions()).length).toBe(3)
+  await ok.click()
+  await expect(picker).toBeHidden()
   await expect
     .poll(async () => (await actions()).slice(-2))
     .toEqual([
       ['focus', 'build', '/srv/ci/deploy'],
       ['folder', 'build', '/srv/ci/deploy'],
     ])
-  // A folder that another window shows gives it the focus, and this window
-  // stays, with no backup.
+  expect(await page.evaluate(() => window.pickedFolders)).toEqual([
+    { version: 'version-/srv/ci/deploy', approve: false },
+  ])
+  // A folder that another window shows gives it the focus with no open.
   await page.keyboard.press('Meta+O')
-  await page.getByRole('option', { name: /^runner/ }).click()
-  await expect
-    .poll(async () => (await actions()).at(-1))
-    .toEqual(['focus', 'build', '/srv/ci/runner'])
+  await expect(path).toHaveValue('/srv/ci/runner')
+  await ok.click()
+  await expect(picker).toBeHidden()
   expect(
     (await actions()).filter(([, , key]) => key === '/srv/ci/runner'),
   ).toEqual([['focus', 'build', '/srv/ci/runner']])
@@ -404,12 +415,140 @@ test('New workspace and Open folder act on the engine of their section, and Open
   // A projects root with no folders offers a new workspace.
   await page.evaluate(() => (window.noEngineFolders = true))
   await openFolder.click()
-  await page
-    .getByRole('option', { name: 'New workspace on Build box…' })
+  await expect(path).toHaveValue('/srv/ci')
+  await expect(picker).toContainText('No subfolders.')
+  await expect(ok).toBeEnabled()
+  await picker
+    .getByRole('button', { name: 'New workspace on Build box' })
     .click()
   await expect(
     page.getByRole('dialog', { name: 'New workspace on Build box' }),
   ).toBeVisible()
+})
+
+test('the remote picker navigates by keyboard and confirms an external share once', async ({
+  page,
+}) => {
+  await page.goto(remoteSwitch)
+  await page.getByRole('tab', { name: 'Workspaces' }).click()
+  await page.keyboard.press('Meta+O')
+  const picker = page.getByRole('dialog', { name: 'Open folder on Build box' })
+  const path = picker.getByRole('textbox')
+  await expect(path).toHaveValue('/srv/ci/runner')
+  await path.press('ArrowDown')
+  await picker
+    .getByRole('listbox')
+    .dispatchEvent('keydown', { key: 'l', altKey: true })
+  await expect(path).toHaveValue('/srv/ci/runner/logs')
+  await page.keyboard.press('Home')
+  await expect(path).toHaveValue('/srv/ci/runner/deploy')
+  await page.keyboard.press('End')
+  await expect(path).toHaveValue('/srv/ci/runner/logs')
+  await page.keyboard.press('Enter')
+  await expect(picker).toContainText('No subfolders.')
+  await picker.getByRole('button', { name: 'Projects root' }).click()
+  await picker.getByRole('option', { name: 'deploy' }).dblclick()
+  await expect(picker).toContainText('No subfolders.')
+  await expect(path).toHaveValue('/srv/ci/deploy')
+  const ok = picker.getByRole('button', { name: 'OK', exact: true })
+  const go = async (text: string) => {
+    await path.fill(text)
+    await path.press('Enter')
+  }
+  await go('/hidden')
+  await expect(ok).toBeDisabled()
+  await expect(picker).toContainText('The owner hid')
+  await go('/many')
+  await expect(picker).toContainText('More folders')
+  await go('/denied')
+  await expect(picker).toContainText('Folder access denied.')
+  await expect(ok).toBeDisabled()
+  await go('/offline')
+  await expect(picker).toContainText('Connection lost.')
+  await expect(ok).toBeDisabled()
+  await go('/wait')
+  await page.waitForFunction(() => !!window.resumeFolderRead)
+  const target = '/home/' + 'nested/'.repeat(50) + 'repo'
+  await go(target)
+  await expect(picker).toContainText(
+    'Each paired device with Read files can see this folder and its files.',
+  )
+  await page.evaluate(() => window.resumeFolderRead?.())
+  await expect(path).toHaveValue(target)
+  await ok.click()
+  await expect(picker).toBeHidden()
+  expect(await page.evaluate(() => window.pickedFolders)).toEqual([
+    { version: 'version-' + target, approve: true },
+  ])
+})
+
+test('the remote picker shows the link target and warning before opening and cancels pending reads', async ({
+  page,
+}) => {
+  await page.goto(remoteSwitch)
+  await page.getByRole('tab', { name: 'Workspaces' }).click()
+  await page.keyboard.press('Meta+O')
+  const picker = page.getByRole('dialog', { name: 'Open folder on Build box' })
+  const path = picker.getByRole('textbox')
+  await picker.getByRole('button', { name: 'Projects root' }).click()
+  await picker.getByRole('option', { name: 'linked' }).click()
+  await expect(path).toHaveValue('/srv/ci/linked')
+  await picker.getByRole('button', { name: 'OK', exact: true }).click()
+  await expect(path).toHaveValue('/home/build')
+  await expect(picker).toContainText('Each paired device with Read files')
+  await path.fill('/wait')
+  await path.press('Enter')
+  await page.waitForFunction(() => !!window.resumeFolderRead)
+  await page.keyboard.press('Escape')
+  await expect(picker).toBeHidden()
+  await page.evaluate(() => window.resumeFolderRead?.())
+  expect(await page.evaluate(() => window.workspaceActions ?? [])).toEqual([])
+})
+
+test('the remote picker displays a drive path and uses the engine key for focus and open', async ({
+  page,
+}) => {
+  await page.goto(remoteSwitch)
+  await page.getByRole('tab', { name: 'Workspaces' }).click()
+  await page.keyboard.press('Meta+O')
+  const picker = page.getByRole('dialog', { name: 'Open folder on Build box' })
+  const path = picker.getByRole('textbox')
+  await expect(path).toHaveValue('/srv/ci/runner')
+  await path.fill('C:\\repo')
+  await path.press('Enter')
+  await expect(picker).toContainText('No subfolders.')
+  await expect(path).toHaveValue('C:\\repo')
+  await picker.getByRole('button', { name: 'OK', exact: true }).click()
+  await expect(picker).toBeHidden()
+  expect(await page.evaluate(() => window.workspaceActions)).toEqual([
+    ['focus', 'build', '\\\\?\\C:\\repo'],
+    ['folder', 'build', '\\\\?\\C:\\repo'],
+  ])
+})
+
+test('a picker for another engine starts at its root and lets the user cancel after a refused open', async ({
+  page,
+}) => {
+  await page.goto(
+    '/iframe.html?id=screens-workbench--workspace-switch&viewMode=story&globals=a11y.manual:!true',
+  )
+  await page.getByRole('tab', { name: 'Workspaces' }).click()
+  await page.getByRole('button', { name: 'Open folder on Build box' }).click()
+  const picker = page.getByRole('dialog', { name: 'Open folder on Build box' })
+  await expect(picker.getByRole('textbox')).toHaveValue('/srv/ci')
+  await page.evaluate(() => {
+    window.refuseFolderOpen = 'This folder changed.'
+  })
+  await picker.getByRole('option', { name: 'deploy' }).click()
+  const ok = picker.getByRole('button', { name: 'OK', exact: true })
+  await ok.click()
+  await expect(picker).toContainText('This folder changed.')
+  await expect(ok).toBeDisabled()
+  await picker.getByRole('button', { name: 'Cancel' }).click()
+  await expect(picker).toBeHidden()
+  expect(await page.evaluate(() => window.workspaceActions)).toEqual([
+    ['focus', 'build', '/srv/ci/deploy'],
+  ])
 })
 
 test('Open folder of the local engine picks a folder of this computer', async ({

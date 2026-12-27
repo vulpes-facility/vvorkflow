@@ -1,8 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   choiceId,
   forgetBlocked,
   readsSharing,
+  remoteFolderSource,
+  type FolderSource,
   withLocal,
   workspaceChoices,
   workspaceFacts,
@@ -17,6 +19,32 @@ const entry = (key: string, facts: Partial<WorkspaceEntry> = {}) => ({
   file: false,
   terminals: 0,
   ...facts,
+})
+
+describe('the remote folder source', () => {
+  const key = '\\\\?\\C:\\repo'
+  it('shows the drive path even if the first read fails and sends the original key', async () => {
+    const error = new Error('Connection lost.')
+    const browse = vi.fn<FolderSource['browse']>().mockRejectedValue(error)
+    const source = remoteFolderSource(key, browse)
+    expect(source.initialPath).toBe('C:\\repo')
+    await expect(source.start()).rejects.toBe(error)
+    expect(browse).toHaveBeenCalledExactlyOnceWith({ path: key })
+  })
+
+  it.each(['permissionDenied', 'notFound'])(
+    'falls back to the root only on startup for %s',
+    async (code) => {
+      const error = { code }
+      const browse = vi.fn<FolderSource['browse']>().mockRejectedValue(error)
+      const source = remoteFolderSource(key, browse)
+      await expect(source.start()).rejects.toBe(error)
+      expect(browse.mock.calls).toEqual([[{ path: key }], [{}]])
+      browse.mockClear()
+      await expect(source.browse({ path: key })).rejects.toBe(error)
+      expect(browse).toHaveBeenCalledExactlyOnceWith({ path: key })
+    },
+  )
 })
 
 describe('workspace list', () => {

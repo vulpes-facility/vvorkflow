@@ -1603,12 +1603,13 @@ async fn a_client_with_the_token_browses_each_folder_but_the_private_one() {
     assert_eq!(refused["error"]["code"], "permissionDenied", "{refused}");
 
     let open = json!({
-        "path": listing["path"],
+        "path": listing["key"],
         "approve": true,
         "pickedFolderVersion": listing["folderVersion"],
     });
     let opened = request(&mut remote, 4, "workspace.open", open).await;
     assert!(opened["result"]["key"].is_string(), "{opened}");
+    assert_eq!(opened["result"]["key"], listing["key"], "{opened}");
     let recent = request(&mut remote, 5, "workspace.recent", json!({})).await;
     assert_eq!(
         recent["result"][0]["key"], opened["result"]["key"],

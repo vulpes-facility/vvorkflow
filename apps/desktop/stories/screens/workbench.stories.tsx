@@ -1536,7 +1536,7 @@ export const WorkspaceSwitchRemoteReflow320: Story = {
   render: WorkspaceSwitchRemote.render,
 }
 
-/** Open folder of a window on Build box: the folders of its projects root. */
+/** The remote folder picker starts at the folder of the current workspace. */
 export const WorkspaceSwitchRemoteFolders: Story = {
   beforeEach: WorkspaceSwitchRemote.beforeEach,
   render: WorkspaceSwitchRemote.render,

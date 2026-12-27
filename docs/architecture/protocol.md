@@ -169,7 +169,8 @@ The primary engine does not send these methods to an earlier engine, because an 
 Protocol 21 adds `folder.browse`, which reads the folders of one folder of the engine computer for the folder picker of a window on another computer ([Engine connections](peers.md#remote-engine), rule 5).\
 A request without `path` reads the projects root; `child` is one name of a folder, which the engine joins to `path`, so a client never splits or joins a path of the engine computer.\
 A `child` with a separator, `.` or `..`, and on Windows a drive, a `:`, a name that ends with a dot or a space, or the name of a device, gives `invalidArgument` before any lookup.\
-The answer is the real path of the folder, the folder above it, its folders with the path of each one and whether it is a link, `truncated`, `canOpen`, `sharesOnOpen`, `folderVersion` and `reason`.\
+The answer gives the canonical workspace `key`, the real `path` of the folder, the folder above it, its folders with the path of each one and whether it is a link, `truncated`, `canOpen`, `sharesOnOpen`, `folderVersion` and `reason`.\
+The client MUST use the `key` unchanged to find the window that owns the workspace and to open the folder.\
 Each path is in the form for a person: on Windows the plain form, without `\\?\`, when it names the same entry, as the user reads it and types it again.\
 `folderVersion` is the identity of the folder that gave the folders of the answer, read from the same handle; an answer with `canOpen` always has it, so that a later open from the picker opens that folder and no other one at the same path; it grants nothing.\
 `workspace.open` takes the optional `pickedFolderVersion` of the same protocol: the `folderVersion` of the folder that the user picked, which opens that folder with no watch, and which, with `approve`, shares it for a device with the terminal permission ([Shared workspaces](peers.md#shared-workspaces), rule 2).\

@@ -11,7 +11,8 @@ import {
   forgetWorkspace,
   isTauri,
   lastWorkspaces,
-  listEngineProjects,
+  browseEngineFolder,
+  type PickedFolder,
   listWorkspaces,
   localSharing,
   readRunningSharing,
@@ -33,6 +34,7 @@ import {
   forgetBlocked,
   freshEntry,
   readsSharing,
+  remoteFolderSource,
   switchToRow,
   withLocal,
   type RunSwitch,
@@ -202,13 +204,15 @@ function withSharing(local: WorkspaceGroup, sharing: SharingState) {
  * `refreshing`.
  *
  * @param openPath - Opens a path of this window's engine in this window.
+ * @param currentFolder - The current folder workspace, when this window has one.
  * @param runSwitch - Runs a switch that moves this window to another engine,
  *   with the progress of a switch to the workspace of the name.
  */
 export function useEngineWorkspaces(
-  openPath: (path: string) => void,
+  openPath: (path: string, picked?: PickedFolder) => Promise<void>,
   sessions: unknown,
   runSwitch: RunSwitch,
+  currentFolder?: string,
 ): WorkspaceList | undefined {
   const tauri = isTauri()
   const queryClient = useQueryClient()
@@ -381,12 +385,16 @@ export function useEngineWorkspaces(
               const path = await open({ directory: true })
               return typeof path === 'string' ? path : undefined
             },
-            folders: (group) => listEngineProjects(group.engine),
+            folderSource: (engine, current) =>
+              remoteFolderSource(
+                current ? currentFolder : undefined,
+                (folder) => browseEngineFolder(engine, folder),
+              ),
             focusFolder: (group, path) => focusEngineFolder(group.engine, path),
-            openFolder: async (group, path) => {
-              if (group.current) return openPath(path)
+            openFolder: async (group, path, picked) => {
+              if (group.current) return openPath(path, picked)
               await runSwitch(workspaceName(path), () =>
-                openEngineFolder(group.engine, path),
+                openEngineFolder(group.engine, path, picked),
               )
             },
           }
@@ -398,6 +406,7 @@ export function useEngineWorkspaces(
       refresh,
       reread,
       openPath,
+      currentFolder,
       runSwitch,
       change,
       fresh,

@@ -3,7 +3,7 @@ export { WorkbenchPage } from './ui/workbench-page'
 export type { WelcomeProject, WelcomeWorkspace } from './ui/welcome/welcome'
 export { parseTabs, terminalsOf } from './model/workspace-tabs'
 export type { WorkspaceTabs } from './model/workspace-tabs'
-export { switchToRow } from './model/workspace-list'
+export { remoteFolderSource, switchToRow } from './model/workspace-list'
 export type {
   WorkspaceEntry,
   WorkspaceGroup,
