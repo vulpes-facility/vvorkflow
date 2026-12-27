@@ -1,6 +1,7 @@
 node_modules/
 /target/
 .turbo/
+__pycache__/
 
 # Android release signing
 *.jks

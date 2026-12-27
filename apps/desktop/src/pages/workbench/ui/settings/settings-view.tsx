@@ -9,6 +9,7 @@ import { Check } from 'lucide-react'
 import { SettingsBrowser } from './settings-browser'
 import { SettingInput } from './setting-input'
 import { EngineSettings } from '../engines/engine-settings'
+import { SharingSettings } from '../engines/sharing-settings'
 import type { EngineSource } from '../../model/engines'
 import { Button, SettingsSwitch } from '@/shared/ui'
 import { ChoiceButton } from '../command-palette/command-palette'
@@ -572,8 +573,18 @@ export function SettingsView({
                   source={engines}
                   version={engineVersion}
                   serverUpdate={serverUpdate}
-                  panel={panel}
                 />
+              ),
+            }
+          : undefined,
+        sharing: engines?.sharing
+          ? {
+              label: 'Shared workspaces',
+              section: true,
+              hint: 'Other devices see the projects root and the workspaces that you share, except the ones that you hide.',
+              terms: 'shared hidden hide show share recent workspaces devices',
+              control: (
+                <SharingSettings sharing={engines.sharing} panel={panel} />
               ),
             }
           : undefined,

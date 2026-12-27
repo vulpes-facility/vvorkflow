@@ -29,6 +29,7 @@ import {
 } from '@/shared/api'
 import { errorText } from '@/shared/lib'
 import { useLayout } from '../model/layout'
+import { sharingKey } from '../model/sharing'
 import { workspaceName } from '../model/switch-progress'
 import {
   forgetBlocked,
@@ -46,8 +47,6 @@ import {
 const sectionsKey = ['engine', 'workspaces', 'sections'] as const
 /** The local engine that no window uses, which only the shown view asks. */
 const localKey = ['engine', 'workspaces', 'local'] as const
-/** The same list as Settings > Engine reads. */
-const sharingKey = ['local-sharing'] as const
 /** The last answers that the app core keeps, which the view shows at once. */
 const lastKey = ['engine', 'workspaces', 'last'] as const
 

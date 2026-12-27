@@ -44,14 +44,17 @@ function DialogContent({
   children,
   showCloseButton = true,
   finalFocus,
+  overlay,
   ...props
 }: DialogPrimitive.Popup.Props & {
   showCloseButton?: boolean
+  /** The props of the scrim, such as a handler of its pointer events. */
+  overlay?: DialogPrimitive.Backdrop.Props
 }) {
   const owner = useId()
   return (
     <DialogPortal>
-      <DialogOverlay />
+      <DialogOverlay {...overlay} />
       <DialogPrimitive.Popup
         render={renderPopup}
         data-slot="dialog-content"

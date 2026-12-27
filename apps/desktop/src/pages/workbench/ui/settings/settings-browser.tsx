@@ -56,7 +56,12 @@ const groups = [
   },
   { id: 'plugins', name: 'Plugins', icon: Plug, items: ['mail', 'statusLine'] },
   { id: 'git', name: 'Source Control', icon: GitBranch, items: ['worktrees'] },
-  { id: 'engine', name: 'Engine', icon: Server, items: ['access', 'idle'] },
+  {
+    id: 'engine',
+    name: 'Engine',
+    icon: Server,
+    items: ['access', 'sharing', 'idle'],
+  },
   { id: 'hotkeys', name: 'Hotkeys', icon: Keyboard, items: ['hotkeys'] },
 ] as const
 type Item = (typeof groups)[number]['items'][number]
