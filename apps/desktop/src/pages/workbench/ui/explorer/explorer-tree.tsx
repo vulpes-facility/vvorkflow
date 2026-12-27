@@ -434,6 +434,7 @@ export function ExplorerTree({
             <li
               key={item.key}
               role="none"
+              // oxlint-disable-next-line jsx-a11y/role-supports-aria-props -- The spacer of the virtual list stays out of the accessibility tree.
               aria-hidden
               style={{ height: item.height }}
             />
@@ -699,6 +700,7 @@ function Row({
         : kindIcons[node.kind]
   const tint = node.status ? gitStatusTint[node.status] : undefined
   return (
+    // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions -- The tree takes the keys of its rows, and the row takes the pointer.
     <div
       onClick={onClick}
       onDoubleClick={onDoubleClick}

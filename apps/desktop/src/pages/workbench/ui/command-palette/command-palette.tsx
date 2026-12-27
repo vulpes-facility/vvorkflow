@@ -307,6 +307,7 @@ function Palette({
         className="max-h-80 overflow-y-auto p-1"
       >
         {shown.map((command, index) => (
+          // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- The input of the palette takes the keys of the list (aria-activedescendant).
           <li
             key={command.id}
             id={optionId(index)}

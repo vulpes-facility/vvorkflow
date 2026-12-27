@@ -122,6 +122,7 @@ export function TextSearch({
       >
         <Input
           ref={field}
+          // oxlint-disable-next-line jsx-a11y/no-autofocus -- The sheet moves the focus to its field when it opens.
           autoFocus
           type="search"
           enterKeyHint="search"

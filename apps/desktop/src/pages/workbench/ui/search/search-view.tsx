@@ -637,6 +637,7 @@ export function SearchView({
         </div>
       </div>
       {filters && (
+        // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- Enter in a field of the filters bubbles here.
         <div
           className="grid min-w-0 gap-1.5 text-xs"
           onKeyDown={(event) => {
@@ -810,6 +811,7 @@ export function SearchView({
                     <li
                       key={item.key}
                       role="none"
+                      // oxlint-disable-next-line jsx-a11y/role-supports-aria-props -- The spacer of the virtual list stays out of the accessibility tree.
                       aria-hidden
                       style={{ height: item.height }}
                     />
@@ -831,6 +833,7 @@ export function SearchView({
                   const folder = slash < 0 ? '' : file.path.slice(0, slash)
                   const worktree = several && !root ? nameOf(file.worktree) : ''
                   return (
+                    // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- The tree takes the keys of its rows.
                     <li
                       key={row.id}
                       role="treeitem"
@@ -894,6 +897,7 @@ export function SearchView({
                 const { match } = row
                 const index = row.position - 1
                 return (
+                  // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- The tree takes the keys of its rows.
                   <li
                     key={row.id}
                     role="treeitem"

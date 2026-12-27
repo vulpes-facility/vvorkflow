@@ -57,6 +57,7 @@ export function QuickOpen({
       <TopBar title="Quick Open" detail={title} back={back} />
       <div className="shrink-0 border-b border-hairline p-3">
         <Input
+          // oxlint-disable-next-line jsx-a11y/no-autofocus -- The sheet moves the focus to its field when it opens.
           autoFocus
           type="search"
           enterKeyHint="search"
