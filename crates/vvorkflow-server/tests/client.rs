@@ -323,7 +323,7 @@ async fn the_message_of_an_engine_that_cannot_start_comes_back() {
     assert_eq!(
         refused,
         EngineError {
-            code: ErrorCode::FailedPrecondition,
+            code: ErrorCode::ConnectionRefused,
             message: "VVORKFLOW_ROOT is not an absolute path: relative.".to_owned(),
         }
     );
@@ -337,7 +337,7 @@ async fn a_missing_program_is_an_error() {
     });
 
     let refused = client.request(hello()).await.unwrap_err();
-    assert_eq!(refused.code, ErrorCode::FailedPrecondition);
+    assert_eq!(refused.code, ErrorCode::ConnectionRefused);
     assert!(
         refused
             .message
@@ -353,10 +353,14 @@ async fn the_client_stops_no_engine_of_another_protocol_on_its_endpoint() {
     let (older, mut refusals) = older_engine(&place);
     let client = client(&place, &place.root);
 
+    // The refusal of the engine stays, with the version of this client.
     let refused = client.request(hello()).await.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::ConnectionRefused);
     assert_eq!(
         refused.message,
-        "An engine of another protocol version listens on the endpoint of this version."
+        format!(
+            "Another protocol. This app uses protocol {PROTOCOL_VERSION}: update the older one."
+        )
     );
     refusals.recv().await.unwrap();
     assert!(!older.is_finished());

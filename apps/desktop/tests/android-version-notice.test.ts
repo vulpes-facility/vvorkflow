@@ -19,6 +19,17 @@ it('names one state: up to date, a newer release, the phone behind the PC, or th
     kind: 'pc-behind',
     key: 'pc-behind 19 18',
   })
+  // The app core keeps both versions of the refusal and names the side.
+  for (const [failure, kind] of [
+    ['The protocols differ: client 21, engine 22. Update this app.', 'phone'],
+    [
+      'The protocols differ: client 21, engine 20. Update the engine on that computer.',
+      'pc',
+    ],
+  ] as const)
+    expect(versionNotice({ release: null, failure }).kind).toBe(
+      `${kind}-behind`,
+    )
   // Another failure of the connection says nothing about the versions.
   for (const failure of [
     'The PC did not respond. Check its network and remote connections.',

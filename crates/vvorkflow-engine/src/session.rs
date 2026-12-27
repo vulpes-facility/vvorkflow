@@ -27,6 +27,9 @@ use vvorkflow_protocol::{EngineError, ErrorCode, SessionShell, TerminalPixels, T
 use crate::RealPath;
 use crate::terminal::{COLUMNS, ROWS, Terminal};
 
+#[cfg(windows)]
+mod console_job;
+
 /// The most sessions of an engine.
 pub const MAX_SESSIONS: usize = 64;
 /// The most sessions that agents launched, which run at once over this engine
@@ -50,6 +53,14 @@ const OUTPUT_PART: usize = 64;
 pub const SNAPSHOT_TIME: Duration = Duration::from_millis(50);
 /// The time that the engine reads the output that is left after the shell ends.
 const DRAIN_TIME: Duration = Duration::from_secs(1);
+
+/// The time from the close of a ConPTY to the end of what is left of its
+/// console host and its shell. It is longer than the time that Windows
+/// gives each console program to handle the close of its console (5 seconds
+/// by default), so that the host ends those programs as the close of a
+/// console window does.
+#[cfg(windows)]
+const HOST_TIME: Duration = Duration::from_secs(10);
 /// The time between SIGHUP and SIGKILL when a session is killed.
 pub const KILL_TIME: Duration = Duration::from_secs(3);
 
@@ -243,6 +254,9 @@ struct Queue {
     /// The output of the current read changed the queue: the end of the read
     /// calls `wake`.
     changed: bool,
+    /// The turn of the last activity of the client in the session: its
+    /// attach, input, size or clear. A later turn is a more recent activity.
+    active: u64,
     wake: Waker,
 }
 
@@ -266,8 +280,50 @@ impl Queue {
             snapshot_at: None,
             hidden: false,
             changed: false,
+            active: 0,
             wake,
         }
+    }
+
+    /// Takes the first `limit` bytes of the queue, in its order, and splits
+    /// an output frame at the limit: the terminal reads the bytes of the two
+    /// parts as one stream. The end stays for the next take.
+    fn take_part(&mut self, limit: usize) -> Vec<Delivery> {
+        let mut out = Vec::new();
+        let mut room = limit;
+        while room > 0 {
+            let Some(front) = self.items.front_mut() else {
+                break;
+            };
+            let size = match &*front {
+                Delivery::Output { bytes, .. } | Delivery::Screen { bytes, .. } => bytes.len(),
+                Delivery::Resized { .. } => 0,
+                Delivery::Ended(_) => break,
+            };
+            if let Delivery::Output { bytes, passive } = front
+                && size > room
+            {
+                let rest = bytes.split_off(room);
+                let part = std::mem::replace(bytes, rest);
+                self.bytes = self.bytes.saturating_sub(part.len());
+                out.push(Delivery::Output {
+                    bytes: part,
+                    passive: *passive,
+                });
+                break;
+            }
+            if !out.is_empty() && size > room {
+                break;
+            }
+            if let Some(item) = self.items.pop_front() {
+                if let Delivery::Output { bytes, .. } = &item {
+                    self.bytes = self.bytes.saturating_sub(bytes.len());
+                }
+                out.push(item);
+            }
+            room = room.saturating_sub(size);
+        }
+        out
     }
 
     /// Drops the output of the queue, and the state of an overload or of a
@@ -289,6 +345,8 @@ struct State {
     clients: Vec<Queue>,
     /// The count of the titles that the hidden terminals got.
     titles: u64,
+    /// The count of the activities of the clients ([`Queue::active`]).
+    turns: u64,
     #[cfg(windows)]
     shell_output: bool,
     ended: bool,
@@ -316,6 +374,21 @@ impl State {
                 true,
                 wake,
             )),
+        }
+        self.note_active(client);
+    }
+
+    /// Notes an activity of `client`, when it is attached for the output: the
+    /// most recently active client answers the queries of the program, as it
+    /// sets the size of the session.
+    fn note_active(&mut self, client: ClientId) {
+        self.turns += 1;
+        if let Some(queue) = self
+            .clients
+            .iter_mut()
+            .find(|queue| queue.client == client && queue.subscription != Subscription::EndOnly)
+        {
+            queue.active = self.turns;
         }
     }
 
@@ -363,7 +436,9 @@ impl State {
         let replies = self.terminal.write(part);
         let queries = self.terminal.queries();
         // Decide once for this part, before the connections drain their
-        // queues. An old terminal always answers, so give it priority.
+        // queues. An old terminal always answers, so give it priority; then
+        // the most recently active client answers, so that a client whose
+        // peer is gone does not keep the queries from a live one.
         let responder = self
             .clients
             .iter()
@@ -374,7 +449,7 @@ impl State {
                     && !q.hidden
                     && q.bytes + part.len() <= OUTPUT_LIMIT
             })
-            .min_by_key(|q| q.accepts_passive)
+            .min_by_key(|q| (q.accepts_passive, std::cmp::Reverse(q.active)))
             .map(|q| q.client);
         for queue in &mut self.clients {
             if queue.screen || queue.hidden || queue.subscription == Subscription::EndOnly {
@@ -434,7 +509,7 @@ impl State {
             .filter(|q| {
                 q.subscription != Subscription::EndOnly && (q.screen || q.behind || q.hidden)
             })
-            .min_by_key(|q| (q.hidden, q.accepts_passive))
+            .min_by_key(|q| (q.hidden, q.accepts_passive, std::cmp::Reverse(q.active)))
         else {
             return false;
         };
@@ -525,13 +600,25 @@ impl State {
     /// Takes what waits for `client` at the time `now`, as [`Session::take`]
     /// describes.
     fn take(&mut self, client: ClientId, now: Instant) -> Vec<Delivery> {
+        self.take_turn(client, now, usize::MAX).0
+    }
+
+    /// Takes what waits for `client`, as [`State::take`] does, but at most
+    /// about `limit` bytes of output: when more waits, the client takes the
+    /// first `limit` bytes now, and the rest at its next turn, and the second
+    /// value is true. So the sessions of one connection take turns, and the
+    /// echo of one terminal never waits behind the flood of another one.
+    fn take_turn(&mut self, client: ClientId, now: Instant, limit: usize) -> (Vec<Delivery>, bool) {
         let State {
             terminal, clients, ..
         } = self;
         let Some(index) = clients.iter().position(|queue| queue.client == client) else {
-            return Vec::new();
+            return (Vec::new(), false);
         };
         let queue = &mut clients[index];
+        if queue.bytes > limit {
+            return (queue.take_part(limit), true);
+        }
         // The queued output, or the queries for a client that waits for a
         // screen or is behind, each after the snapshot of its state; then the
         // screen of this moment, if one is due; then the end.
@@ -575,7 +662,7 @@ impl State {
             out.push(end);
             clients.remove(index);
         }
-        out
+        (out, false)
     }
 
     /// The time at which a delivery for `client` waits, as [`Session::due`]
@@ -612,6 +699,10 @@ pub struct Session {
     process: Option<u32>,
     #[cfg(windows)]
     killer: Mutex<Box<dyn portable_pty::ChildKiller + Send + Sync>>,
+    /// The job of the console host and the shell, which ends them when the
+    /// session is gone ([`console_job`]).
+    #[cfg(windows)]
+    job: Option<console_job::ConsoleJob>,
 }
 
 fn refused(code: ErrorCode, message: impl Into<String>) -> EngineError {
@@ -853,6 +944,14 @@ impl Session {
         self.state.lock().take(client, Instant::now())
     }
 
+    /// Takes what waits for `client`, as [`Session::take`] does, with at
+    /// most about `limit` bytes of output; true when more waits for the next
+    /// turn of the client (`docs/architecture/terminals.md`, "Attach, output,
+    /// and input", rule 4).
+    pub fn take_turn(&self, client: ClientId, limit: usize) -> (Vec<Delivery>, bool) {
+        self.state.lock().take_turn(client, Instant::now(), limit)
+    }
+
     /// The time at which a delivery for a client waits, if one waits for a
     /// time: the writer of the connection takes again at that time, also
     /// when nothing wakes it before.
@@ -876,6 +975,15 @@ impl Session {
         queue.0.extend(data);
         self.input.ready.notify_one();
         Ok(())
+    }
+
+    /// Notes an activity of `client` in the session, such as its input, a
+    /// size or a clear: among the clients that can answer the queries of the
+    /// program, with priority for an old terminal that always answers, the
+    /// most recently active one answers (`docs/architecture/terminals.md`,
+    /// "Screen state", rule 6). An attach is an activity too.
+    pub fn note_active(&self, client: ClientId) {
+        self.state.lock().note_active(client);
     }
 
     /// Clear the shared screen without writing input to the program.
@@ -988,13 +1096,39 @@ impl Session {
             self.force();
             return;
         }
-        lock(&self.master).take();
+        self.close();
     }
 
     #[cfg(windows)]
     pub(crate) fn force(&self) {
         let _ = lock(&self.killer).kill();
+        self.close();
+    }
+
+    /// Closes the pseudo-terminal: it closes when the reader, the writer,
+    /// and the master let go of their descriptors.
+    #[cfg(unix)]
+    fn close(&self) {
         lock(&self.master).take();
+    }
+
+    /// Closes the ConPTY, after which its console host ends. A host that
+    /// another program holds, or that hangs, does not, and the close can
+    /// wait for it: so the close runs on its own thread, and [`HOST_TIME`]
+    /// after it, the job of the session ends what is left of the host and
+    /// the shell.
+    #[cfg(windows)]
+    fn close(&self) {
+        let Some(master) = lock(&self.master).take() else {
+            return;
+        };
+        crate::sharing::spawn_shared(move || drop(master));
+        if let Some(job) = self.job.clone() {
+            crate::sharing::spawn_shared(move || {
+                std::thread::sleep(HOST_TIME);
+                job.end();
+            });
+        }
     }
 
     fn gone(&self) -> EngineError {
@@ -1023,10 +1157,8 @@ impl Session {
                 (queue.wake)();
             }
         }
-        // The pseudo-terminal closes when the reader, the writer, and the
-        // master let go of their descriptors.
         self.stop.stop();
-        lock(&self.master).take();
+        self.close();
         let mut queue = lock(&self.input.queue);
         queue.1 = true;
         self.input.ready.notify_all();
@@ -1222,13 +1354,17 @@ impl Sessions {
         // The folder of a session has the form of the folders of the engine,
         // so the hooks of agents compare it with no call to the file system.
         let folder = RealPath::resolve(folder).map_err(|error| failed(&error))?;
-        let pair = open_pty(PtySize {
+        let size = PtySize {
             rows,
             cols: columns,
             pixel_width: 0,
             pixel_height: 0,
-        })
-        .map_err(|error| failed(&error))?;
+        };
+        #[cfg(windows)]
+        let (pair, job) = console_job::ConsoleJob::open(|| open_pty(size));
+        #[cfg(not(windows))]
+        let pair = open_pty(size);
+        let pair = pair.map_err(|error| failed(&error))?;
         let program = &profile.program;
         let mut command = CommandBuilder::new(program);
         command.args(&profile.arguments);
@@ -1286,6 +1422,10 @@ impl Sessions {
             .spawn_command(command)
             .map_err(|error| failed(&error))?;
         drop(pair.slave);
+        #[cfg(windows)]
+        if let (Some(job), Some(shell)) = (&job, child.process_id()) {
+            job.add(shell);
+        }
         let (reader, mut writer, stop) = match port::open(pair.master.as_ref()) {
             Ok(ports) => ports,
             Err(error) => {
@@ -1316,6 +1456,7 @@ impl Sessions {
                 terminal: Terminal::new(columns, rows),
                 clients: Vec::new(),
                 titles: 0,
+                turns: 0,
                 #[cfg(windows)]
                 shell_output: false,
                 ended: false,
@@ -1327,6 +1468,8 @@ impl Sessions {
             process: child.process_id(),
             #[cfg(windows)]
             killer: Mutex::new(child.clone_killer()),
+            #[cfg(windows)]
+            job,
             master: Mutex::new(Some(pair.master)),
             stop,
         });
@@ -1809,6 +1952,7 @@ mod tests {
         let state = State {
             terminal: Terminal::new(80, 24),
             titles: 0,
+            turns: 0,
             clients: vec![Queue::new(
                 Subscription::Output,
                 false,
@@ -2077,6 +2221,78 @@ mod tests {
                 String::from_utf8_lossy(other)
             );
         }
+    }
+
+    /// Among the clients that can answer, an old terminal that always
+    /// answers comes first, and then the most recently active client: an
+    /// attach, an input, a size or a clear makes a client active.
+    #[test]
+    fn the_most_recently_active_client_answers_the_queries() {
+        let (mut state, _) = attached();
+        state.take(1, Instant::now());
+        for client in [2, 3] {
+            state.attach(client, Arc::new(|| {}), true);
+            state.take(client, Instant::now());
+        }
+        // The cursor position query of a program: only one client answers.
+        let answers = |state: &mut State| {
+            state.read(b"\x1b[6n", false);
+            [1, 2, 3].map(|client| {
+                state.take(client, Instant::now()).iter().any(|item| {
+                    matches!(item, Delivery::Output { passive: false, bytes } if bytes.ends_with(b"\x1b[6n"))
+                })
+            })
+        };
+        // Client 1 always answers: it reads no passive output.
+        assert_eq!(answers(&mut state), [true, false, false]);
+        state.clients.retain(|queue| queue.client != 1);
+        // Client 3 attached last.
+        assert_eq!(answers(&mut state), [false, false, true]);
+        state.note_active(2);
+        assert_eq!(answers(&mut state), [false, true, false]);
+        state.note_active(3);
+        assert_eq!(answers(&mut state), [false, false, true]);
+    }
+
+    /// A client takes at most one turn of output in each take, in the order
+    /// of the output, and the rest, with the end, in its next takes.
+    #[test]
+    fn a_take_gives_one_turn_of_output_and_keeps_the_rest_in_order() {
+        let (mut state, _) = attached();
+        state.take(1, Instant::now());
+        let text: Vec<u8> = (0..40 * 1024).map(|n| b'a' + (n % 26) as u8).collect();
+        for part in text.chunks(1000) {
+            state.read(part, false);
+        }
+        state.ended = true;
+        state.clients[0].items.push_back(Delivery::Ended(Exit {
+            code: Some(0),
+            signal: None,
+        }));
+        let output = |taken: &[Delivery]| -> Vec<u8> {
+            taken
+                .iter()
+                .filter_map(|item| match item {
+                    Delivery::Output { bytes, .. } => Some(bytes.clone()),
+                    _ => None,
+                })
+                .flatten()
+                .collect()
+        };
+        let mut all = Vec::new();
+        let (first, more) = state.take_turn(1, Instant::now(), 16 * 1024);
+        assert!(more);
+        assert_eq!(output(&first).len(), 16 * 1024);
+        assert!(!first.iter().any(|item| matches!(item, Delivery::Ended(_))));
+        all.extend(output(&first));
+        let (second, more) = state.take_turn(1, Instant::now(), 16 * 1024);
+        assert!(more);
+        all.extend(output(&second));
+        let (last, more) = state.take_turn(1, Instant::now(), 16 * 1024);
+        assert!(!more);
+        assert!(matches!(last.last(), Some(Delivery::Ended(_))));
+        all.extend(output(&last));
+        assert_eq!(all, text);
     }
 
     /// A state whose only client hid its terminal after 30 numbered lines.

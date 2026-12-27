@@ -22,16 +22,22 @@ const queryKey = ['computers']
 export function Computers({
   opened,
   openSettings,
+  refusal,
 }: {
   opened: (connection: Connection) => void
   openSettings: OpenSettings
+  /**
+   * The refusal of the PC that the last connection ended with, such as a
+   * PC of another protocol, which shows until the next action.
+   */
+  refusal?: unknown
 }) {
   const cache = useQueryClient()
   const saved = useQuery({ queryKey, queryFn: computers })
   const [adding, setAdding] = useState(false)
   const [removing, setRemoving] = useState<Computer>()
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<unknown>()
+  const [error, setError] = useState<unknown>(refusal)
   const [name, setName] = useState('')
   const [address, setAddress] = useState('')
   const [code, setCode] = useState<string>()

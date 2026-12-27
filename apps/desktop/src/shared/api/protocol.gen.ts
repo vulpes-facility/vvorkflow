@@ -645,9 +645,11 @@ export const protocol = z.object({
           'conflict',
           'notText',
           'tooLarge',
+          'unavailable',
+          'connectionRefused',
         ])
         .describe(
-          'The kind of an error: `notFound`, the path does not exist;\n`permissionDenied`, the path is outside the roots that the engine can\nreach; `invalidArgument`, the request is not valid, for example a relative\npath; `failedPrecondition`, the state does not let the request occur, for\nexample git is missing; `conflict`, the state is not the state that the\nclient read, for example a file changed after its read; `notText`, the\nfile is not text; `tooLarge`, the file is larger than the limit of the\nrequest. The variants have no doc comments of their own, so that the\nschema keeps them as one plain enum.',
+          'The kind of an error: `notFound`, the path does not exist;\n`permissionDenied`, the path is outside the roots that the engine can\nreach; `invalidArgument`, the request is not valid, for example a relative\npath; `failedPrecondition`, the state does not let the request occur, for\nexample git is missing; `conflict`, the state is not the state that the\nclient read, for example a file changed after its read; `notText`, the\nfile is not text; `tooLarge`, the file is larger than the limit of the\nrequest; `unavailable`, the client cannot reach the engine, for example\nwhen the network is down or no engine listens, and the same request can\nsucceed later. An engine that answers, also with a refusal such as the\nrefusal of another protocol version, never gives `unavailable`;\n`connectionRefused`, the client of the engine could not open the\nconnection because one side refuses it, for example an engine of another\nprotocol version, a refused token or certificate, or an engine that does\nnot start, and the same request fails again until one side changes. Only\nthe client of the engine gives `unavailable` and `connectionRefused`, and\nan engine passes them on only to a client after `hello`, which has the\nprotocol of the engine (from 21). The variants have no doc comments of\ntheir own, so that the schema keeps them as one plain enum.',
         ),
       message: z.string().describe('A sentence for the user.'),
     })
@@ -1012,6 +1014,18 @@ export const protocol = z.object({
             params: z.record(z.string(), z.any()),
           })
           .describe('The connection of the app core to the engine ended.'),
+        z
+          .object({
+            event: z.literal('session.detached'),
+            params: z.object({
+              sessions: z
+                .array(z.string())
+                .describe('The ids of the sessions of that earlier engine.'),
+            }),
+          })
+          .describe(
+            'The connection of the primary engine to the earlier engine of these\nsessions ended, and the attachments of the client with it, while the\nconnection of the client stays. The client attaches again each of\nthem that a terminal shows. Since protocol 21.',
+          ),
       ]
       const { errors, failed } = schemas.reduce<{
         errors: z.core.$ZodIssue[]

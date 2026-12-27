@@ -39,8 +39,9 @@ export const agentHome = {
     statusLine.parse(
       await invoke('claude_status_line', { enabled: enabled ?? null }),
     ),
-  checkInstall: (command: string) =>
-    invoke<void>('check_mail_plugin', { command }),
+  checkInstall: async (command: string) => {
+    z.null().parse(await invoke('check_mail_plugin', { command }))
+  },
   list: async () => inventory.parse(await invoke('agent_home')),
   read: async (label: string) =>
     z.string().parse(await invoke('read_agent_instruction', { label })),

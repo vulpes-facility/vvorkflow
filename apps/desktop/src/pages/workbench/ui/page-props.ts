@@ -43,6 +43,11 @@ export interface WorkbenchPageProps {
    * did not reach it.
    */
   reconnecting?: boolean
+  /**
+   * The refusal of the connection that ended the probes of the window, such
+   * as by an engine of another protocol, with the action that probes again.
+   */
+  connectionRefused?: { message: string; retry: () => void }
   baseProblem?: string
   /**
    * The switch of the workspace that runs for `PROGRESS_DELAY` or more,

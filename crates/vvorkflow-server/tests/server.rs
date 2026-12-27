@@ -1571,6 +1571,101 @@ async fn a_remote_client_needs_the_token() {
     server.await.unwrap().unwrap();
 }
 
+/// A network client whose peer is gone, as a laptop that sleeps, answers no
+/// ping: the engine ends its connection after the silent time, and its place
+/// is free again. A client that reads answers each ping and stays.
+#[tokio::test]
+async fn a_network_client_that_answers_no_ping_loses_its_connection() {
+    let place = place();
+    let limits = Limits {
+        silent: Duration::from_millis(600),
+        clients: 1,
+        ..limits()
+    };
+    let (_server, port) = start_remote(&place, limits).await;
+    let header = format!("Bearer {TOKEN}");
+    let hello = json!({"protocol": PROTOCOL_VERSION});
+
+    // A live client reads, so its WebSocket answers each ping.
+    let mut live = connect_remote(port, Some(&header)).await.unwrap();
+    request(&mut live, 1, "hello", hello.clone()).await;
+    let mut pings = 0;
+    let until = tokio::time::Instant::now() + Duration::from_millis(1_500);
+    while let Ok(Some(Ok(message))) = tokio::time::timeout_at(until, live.next()).await {
+        pings += usize::from(matches!(message, Message::Ping(_)));
+    }
+    assert!(pings > 0, "the engine sends a ping to a silent client");
+    let answer = request(&mut live, 2, "project.list", json!({})).await;
+    assert!(answer.get("result").is_some(), "{answer}");
+    drop(live);
+
+    // A gone client reads nothing: the engine ends its connection.
+    let mut gone = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Ok(mut socket) = connect_remote(port, Some(&header)).await
+                && request(&mut socket, 1, "hello", hello.clone()).await["result"].is_object()
+            {
+                return socket;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    let ended = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match gone.next().await {
+                Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
+                Some(Ok(Message::Close(_)) | Err(_)) | None => return true,
+                Some(Ok(_)) => {}
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert!(ended);
+    // The place of the gone client is free for a new one.
+    let mut next = connect_remote(port, Some(&header)).await.unwrap();
+    let welcome = request(&mut next, 1, "hello", hello).await;
+    assert_eq!(welcome["result"]["protocol"], PROTOCOL_VERSION);
+}
+
+/// Network peers that prove nothing have their own few places for the
+/// handshake: they never keep out a local client, and each of them has one
+/// deadline from its accept.
+#[tokio::test]
+async fn network_peers_that_prove_nothing_never_keep_out_a_local_client() {
+    use tokio::io::AsyncReadExt;
+    let place = place();
+    let limits = Limits {
+        hello: Duration::from_millis(500),
+        clients: 1,
+        peers: 1,
+        ..limits()
+    };
+    let (_server, port) = start_remote(&place, limits).await;
+    // A peer that sends nothing takes the one network place.
+    let mut silent = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    // The next network peer is closed at once.
+    let mut next = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap();
+    let mut byte = [0];
+    let read = tokio::time::timeout(Duration::from_millis(300), next.read(&mut byte)).await;
+    assert!(matches!(read, Ok(Ok(0) | Err(_))), "{read:?}");
+    // A local client still connects and says hello.
+    let mut local = connect(&place.endpoint).await;
+    let welcome = hello(&mut local, PROTOCOL_VERSION).await;
+    assert_eq!(welcome["result"]["protocol"], PROTOCOL_VERSION);
+    // The silent peer is closed at its deadline from the accept.
+    let read = tokio::time::timeout(Duration::from_secs(2), silent.read(&mut byte)).await;
+    assert!(matches!(read, Ok(Ok(0) | Err(_))), "{read:?}");
+}
+
 /// A client with the token can already run each command on the engine
 /// computer, so the folder picker reads each folder of it for that client,
 /// but not the private folder of the projects root, and its open of the
@@ -2595,7 +2690,11 @@ async fn a_local_tab_reads_and_writes_a_loose_file_through_its_token() {
     let written = local(&mut socket, 6, "file.writeLoose", write.clone()).await;
     assert!(written["result"]["version"].is_string(), "{written}");
     assert_eq!(std::fs::read_to_string(&notes).unwrap(), "two\n");
-    let stale = local(&mut socket, 7, "file.writeLoose", write).await;
+    // The same write again, as after a lost answer, finds its text.
+    let again = local(&mut socket, 7, "file.writeLoose", write).await;
+    assert_eq!(again["result"]["version"], written["result"]["version"]);
+    let stale = json!({"token": token, "text": "three\n", "expected": version});
+    let stale = local(&mut socket, 8, "file.writeLoose", stale).await;
     assert_eq!(stale["error"]["code"], "conflict", "{stale}");
 
     // The token is of its connection only.
