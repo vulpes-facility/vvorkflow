@@ -389,12 +389,15 @@ impl Endpoint {
         #[cfg(windows)]
         {
             let pipe = format!(r"\\.\pipe\vvorkflow-{}", pipe::random_name());
-            let next = pipe::instance(&pipe, true)?;
+            let mut free = vec![pipe::instance(&pipe, true)?];
+            for _ in 1..pipe::FREE {
+                free.push(pipe::instance(&pipe, false)?);
+            }
             // Only the user can read the folder, so no other user learns the
             // name of the pipe.
             let file = self.file("pipe")?;
             std::fs::write(&file, format!("{pipe}\n{}\n", std::process::id()))?;
-            Ok(Listener { pipe, next, file })
+            Ok(Listener { pipe, free, file })
         }
     }
 
@@ -459,8 +462,9 @@ pub struct Listener {
     socket: PathBuf,
     #[cfg(windows)]
     pipe: String,
+    /// The instances of the pipe that no client took yet ([`pipe::FREE`]).
     #[cfg(windows)]
-    next: tokio::net::windows::named_pipe::NamedPipeServer,
+    free: Vec<tokio::net::windows::named_pipe::NamedPipeServer>,
     #[cfg(windows)]
     file: PathBuf,
 }
@@ -483,13 +487,19 @@ impl Listener {
         }
         #[cfg(windows)]
         {
+            // A client can take each free instance, also one that the engine
+            // does not wait on now, so the engine waits on all of them.
+            let (connected, index) = {
+                let connects = self.free.iter().map(|free| Box::pin(free.connect()));
+                let (connected, index, _) = futures_util::future::select_all(connects).await;
+                (connected, index)
+            };
             // A client that leaves before the engine takes it spoils its pipe
             // instance: replace the instance, so that the next client finds a
             // good one.
-            let connected = self.next.connect().await;
             let next = pipe::instance(&self.pipe, false)?;
-            let current = std::mem::replace(&mut self.next, next);
-            connected.map(|()| current)
+            let taken = std::mem::replace(&mut self.free[index], next);
+            connected.map(|()| taken)
         }
     }
 }
@@ -726,6 +736,15 @@ mod pipe {
         format!("{:016x}{:016x}", parts[0], parts[1])
     }
 
+    /// The free instances of the pipe that the engine keeps. A client takes
+    /// one at once, also while the engine is busy and does not accept, and
+    /// the engine replaces each one that a client takes.
+    pub(super) const FREE: usize = 4;
+
+    /// The time that a client waits for a free instance of the pipe of an
+    /// engine that runs: as long as an engine has to answer `hello`.
+    const BUSY_WAIT: Duration = Duration::from_secs(10);
+
     /// Makes one instance of the pipe, which only its owner and the system
     /// can open.
     pub(super) fn instance(name: &str, first: bool) -> io::Result<NamedPipeServer> {
@@ -763,20 +782,25 @@ mod pipe {
         server
     }
 
-    /// Opens the pipe, and waits while each instance is busy.
+    /// Opens the pipe, and waits while each instance is busy, for at most
+    /// [`BUSY_WAIT`].
     pub(super) async fn open(name: &str) -> io::Result<NamedPipeClient> {
-        // ERROR_PIPE_BUSY: each instance is taken, and the engine makes the
-        // next one at once.
+        // ERROR_PIPE_BUSY: other clients took each free instance, and the
+        // engine makes the next one when it runs again, which takes longer
+        // on a busy computer.
         const PIPE_BUSY: i32 = 231;
-        for _ in 0..50 {
+        let deadline = tokio::time::Instant::now() + BUSY_WAIT;
+        loop {
             match ClientOptions::new().open(name) {
-                Err(error) if error.raw_os_error() == Some(PIPE_BUSY) => {
+                Err(error)
+                    if error.raw_os_error() == Some(PIPE_BUSY)
+                        && tokio::time::Instant::now() < deadline =>
+                {
                     tokio::time::sleep(Duration::from_millis(20)).await;
                 }
                 other => return other,
             }
         }
-        ClientOptions::new().open(name)
     }
 
     /// The process id of the server of a pipe.
@@ -953,5 +977,44 @@ mod tests {
             unix_folder(Some(link), tmp, 1000, "engine-0.3.0.sock"),
             PathBuf::from("/var/tmp").join(format!("{PROFILE_DIR}-1000"))
         );
+    }
+}
+
+#[cfg(all(test, windows))]
+mod pipe_tests {
+    use std::time::Duration;
+
+    use super::{Endpoint, pipe};
+
+    /// The free instances let clients in while the engine accepts nothing,
+    /// and a client that finds each instance taken waits for the next one
+    /// longer than a busy engine needs to accept again.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_client_waits_for_a_free_instance_while_the_engine_is_busy() {
+        let folder = tempfile::tempdir().unwrap();
+        let endpoint = Endpoint::in_folder(folder.path().join("vvorkflow"));
+        endpoint.prepare().unwrap();
+        let mut listener = endpoint.bind().unwrap();
+
+        let mut clients = Vec::new();
+        for _ in 0..pipe::FREE {
+            clients.push(endpoint.connect().await.unwrap());
+        }
+        let waiting = tokio::spawn({
+            let endpoint = endpoint.clone();
+            async move { endpoint.connect().await }
+        });
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert!(
+            !waiting.is_finished(),
+            "the client did not wait for a free instance"
+        );
+
+        let _accepted = listener.accept().await.unwrap();
+        let client = tokio::time::timeout(Duration::from_secs(5), waiting)
+            .await
+            .expect("the client got the next instance")
+            .unwrap();
+        client.unwrap();
     }
 }
