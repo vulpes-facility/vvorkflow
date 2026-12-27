@@ -92,7 +92,10 @@ The receiver checks each message against the schema, at run time.
     The attachments and the watches of that connection are gone: the web UI attaches and watches again (rule 14), and the next request opens a new connection.\
     An attach is safe to repeat, so an event that the web UI reads late only brings the screen again.\
     The app core never sends a request again by itself.\
-    The engine never sends this event.
+    The engine never sends this event.\
+    When the connection of the primary engine to an earlier engine ends, the connection of the app core stays, and the primary does not send `connection.closed` ([Engine versions](engine.md#engine-versions)).\
+    It sends `session.detached` (protocol 21) with the sessions of that earlier engine, after the last frame of that connection.\
+    The web UI pauses the input of those sessions that the engine did not confirm, and attaches again each of them that a terminal shows, as after `connection.closed`, and restores nothing else.
 14. After `connection.closed`, the web UI restores its parts in one place (`apps/desktop/src/shared/api/recovery.ts`).\
     At once, each part forgets what the connection held, and sends no request.\
     Then the web UI sends a probe: on the desktop it lists the sessions, so that the list shows the sessions of the engine again, and on Android it sends `hello`.\

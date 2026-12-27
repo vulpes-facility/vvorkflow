@@ -285,6 +285,47 @@ impl Queue {
         }
     }
 
+    /// Takes the first `limit` bytes of the queue, in its order, and splits
+    /// an output frame at the limit: the terminal reads the bytes of the two
+    /// parts as one stream. The end stays for the next take.
+    fn take_part(&mut self, limit: usize) -> Vec<Delivery> {
+        let mut out = Vec::new();
+        let mut room = limit;
+        while room > 0 {
+            let Some(front) = self.items.front_mut() else {
+                break;
+            };
+            let size = match &*front {
+                Delivery::Output { bytes, .. } | Delivery::Screen { bytes, .. } => bytes.len(),
+                Delivery::Resized { .. } => 0,
+                Delivery::Ended(_) => break,
+            };
+            if let Delivery::Output { bytes, passive } = front
+                && size > room
+            {
+                let rest = bytes.split_off(room);
+                let part = std::mem::replace(bytes, rest);
+                self.bytes = self.bytes.saturating_sub(part.len());
+                out.push(Delivery::Output {
+                    bytes: part,
+                    passive: *passive,
+                });
+                break;
+            }
+            if !out.is_empty() && size > room {
+                break;
+            }
+            if let Some(item) = self.items.pop_front() {
+                if let Delivery::Output { bytes, .. } = &item {
+                    self.bytes = self.bytes.saturating_sub(bytes.len());
+                }
+                out.push(item);
+            }
+            room = room.saturating_sub(size);
+        }
+        out
+    }
+
     /// Drops the output of the queue, and the state of an overload or of a
     /// hidden terminal: only the end stays.
     fn clear(&mut self) {
@@ -559,13 +600,25 @@ impl State {
     /// Takes what waits for `client` at the time `now`, as [`Session::take`]
     /// describes.
     fn take(&mut self, client: ClientId, now: Instant) -> Vec<Delivery> {
+        self.take_turn(client, now, usize::MAX).0
+    }
+
+    /// Takes what waits for `client`, as [`State::take`] does, but at most
+    /// about `limit` bytes of output: when more waits, the client takes the
+    /// first `limit` bytes now, and the rest at its next turn, and the second
+    /// value is true. So the sessions of one connection take turns, and the
+    /// echo of one terminal never waits behind the flood of another one.
+    fn take_turn(&mut self, client: ClientId, now: Instant, limit: usize) -> (Vec<Delivery>, bool) {
         let State {
             terminal, clients, ..
         } = self;
         let Some(index) = clients.iter().position(|queue| queue.client == client) else {
-            return Vec::new();
+            return (Vec::new(), false);
         };
         let queue = &mut clients[index];
+        if queue.bytes > limit {
+            return (queue.take_part(limit), true);
+        }
         // The queued output, or the queries for a client that waits for a
         // screen or is behind, each after the snapshot of its state; then the
         // screen of this moment, if one is due; then the end.
@@ -609,7 +662,7 @@ impl State {
             out.push(end);
             clients.remove(index);
         }
-        out
+        (out, false)
     }
 
     /// The time at which a delivery for `client` waits, as [`Session::due`]
@@ -889,6 +942,14 @@ impl Session {
     /// attached.
     pub fn take(&self, client: ClientId) -> Vec<Delivery> {
         self.state.lock().take(client, Instant::now())
+    }
+
+    /// Takes what waits for `client`, as [`Session::take`] does, with at
+    /// most about `limit` bytes of output; true when more waits for the next
+    /// turn of the client (`docs/architecture/terminals.md`, "Attach, output,
+    /// and input", rule 4).
+    pub fn take_turn(&self, client: ClientId, limit: usize) -> (Vec<Delivery>, bool) {
+        self.state.lock().take_turn(client, Instant::now(), limit)
     }
 
     /// The time at which a delivery for a client waits, if one waits for a
@@ -2191,6 +2252,47 @@ mod tests {
         assert_eq!(answers(&mut state), [false, true, false]);
         state.note_active(3);
         assert_eq!(answers(&mut state), [false, false, true]);
+    }
+
+    /// A client takes at most one turn of output in each take, in the order
+    /// of the output, and the rest, with the end, in its next takes.
+    #[test]
+    fn a_take_gives_one_turn_of_output_and_keeps_the_rest_in_order() {
+        let (mut state, _) = attached();
+        state.take(1, Instant::now());
+        let text: Vec<u8> = (0..40 * 1024).map(|n| b'a' + (n % 26) as u8).collect();
+        for part in text.chunks(1000) {
+            state.read(part, false);
+        }
+        state.ended = true;
+        state.clients[0].items.push_back(Delivery::Ended(Exit {
+            code: Some(0),
+            signal: None,
+        }));
+        let output = |taken: &[Delivery]| -> Vec<u8> {
+            taken
+                .iter()
+                .filter_map(|item| match item {
+                    Delivery::Output { bytes, .. } => Some(bytes.clone()),
+                    _ => None,
+                })
+                .flatten()
+                .collect()
+        };
+        let mut all = Vec::new();
+        let (first, more) = state.take_turn(1, Instant::now(), 16 * 1024);
+        assert!(more);
+        assert_eq!(output(&first).len(), 16 * 1024);
+        assert!(!first.iter().any(|item| matches!(item, Delivery::Ended(_))));
+        all.extend(output(&first));
+        let (second, more) = state.take_turn(1, Instant::now(), 16 * 1024);
+        assert!(more);
+        all.extend(output(&second));
+        let (last, more) = state.take_turn(1, Instant::now(), 16 * 1024);
+        assert!(!more);
+        assert!(matches!(last.last(), Some(Delivery::Ended(_))));
+        all.extend(output(&last));
+        assert_eq!(all, text);
     }
 
     /// A state whose only client hid its terminal after 30 numbered lines.

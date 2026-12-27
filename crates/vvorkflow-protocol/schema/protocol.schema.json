@@ -1598,6 +1598,35 @@
             "event",
             "params"
           ]
+        },
+        {
+          "description": "The connection of the primary engine to the earlier engine of these\nsessions ended, and the attachments of the client with it, while the\nconnection of the client stays. The client attaches again each of\nthem that a terminal shows. Since protocol 21.",
+          "type": "object",
+          "properties": {
+            "event": {
+              "type": "string",
+              "const": "session.detached"
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "sessions": {
+                  "description": "The ids of the sessions of that earlier engine.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "sessions"
+              ]
+            }
+          },
+          "required": [
+            "event",
+            "params"
+          ]
         }
       ]
     },

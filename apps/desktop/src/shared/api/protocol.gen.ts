@@ -1014,6 +1014,18 @@ export const protocol = z.object({
             params: z.record(z.string(), z.any()),
           })
           .describe('The connection of the app core to the engine ended.'),
+        z
+          .object({
+            event: z.literal('session.detached'),
+            params: z.object({
+              sessions: z
+                .array(z.string())
+                .describe('The ids of the sessions of that earlier engine.'),
+            }),
+          })
+          .describe(
+            'The connection of the primary engine to the earlier engine of these\nsessions ended, and the attachments of the client with it, while the\nconnection of the client stays. The client attaches again each of\nthem that a terminal shows. Since protocol 21.',
+          ),
       ]
       const { errors, failed } = schemas.reduce<{
         errors: z.core.$ZodIssue[]
