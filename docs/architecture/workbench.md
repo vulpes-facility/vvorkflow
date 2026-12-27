@@ -923,6 +923,7 @@ A peer engine and a remote client never reach them.
    The engine takes the program and arguments that it keeps (`agent.setCommands`), or the program it finds.\
    It keeps them in the private file `agent-commands.json` beside `listener.json` ([Limits](limits.md#agent-launches)), so a launch takes them also with no app open, and it MUST NOT read the settings file of an app.\
    On a computer with no desktop app, such as a headless Linux engine, the owner MAY write that file: a JSON object with `claude`, `codex` or `agy`, each with `program` and `args`, mode 0600.\
+   A file that the engine cannot use, such as one that does not decode or that other users can read, loads as no file: the engine writes the reason to its error output and starts the programs that it finds.\
    It splits an argument line into words with quotes for a value with spaces and keeps a list of words from old settings.\
    It MUST NOT evaluate shell commands in the line.\
    The launch MUST fail if the arguments already give a positional prompt or an option that sets a prompt or selects print mode.\
