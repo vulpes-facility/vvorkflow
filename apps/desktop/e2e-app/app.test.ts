@@ -1961,7 +1961,13 @@ test(
         await (
           await until(
             () => session.findText('[role="option"]', 'remote'),
-            'the folders of the remote engine show in the palette',
+            'the folders of the remote engine show in the dialog',
+          )
+        ).click()
+        await (
+          await until(
+            () => session.findText('[role="dialog"] button', 'OK'),
+            'the folder picker can confirm the selected folder',
           )
         ).click()
         await until(

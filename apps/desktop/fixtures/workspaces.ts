@@ -7,7 +7,12 @@ import {
   type WorkspaceList,
   type WorkspaceTabs,
 } from '../src/pages/workbench'
-import type { EngineList } from '../src/shared/api'
+import type {
+  EngineList,
+  BrowseFolder,
+  FolderListing,
+  PickedFolder,
+} from '../src/shared/api'
 import type { TerminalSession } from '../src/shared/api'
 import { terminals } from './terminals'
 
@@ -34,6 +39,9 @@ declare global {
     refuseEngineStart?: string
     /** A test gives the projects root of Build box no folders. */
     noEngineFolders?: boolean
+    pickedFolders?: PickedFolder[]
+    resumeFolderRead?: () => void
+    refuseFolderOpen?: string
     /** The number of requests to read the workspace list again. */
     workspaceRefreshes?: number
     refuseWorkspaceSwitch?: string
@@ -135,11 +143,52 @@ export function workspaceListStore(remote = false, refreshing = false) {
   }
 }
 
-/** The folders in the projects root of Build box. */
-export const buildFolders = [
-  { name: 'deploy', path: '/srv/ci/deploy' },
-  { name: 'runner', path: '/srv/ci/runner' },
-]
+/** The remote engine of the folder picker stories. */
+async function browseSample({
+  path = '/srv/ci',
+  child,
+}: BrowseFolder): Promise<FolderListing> {
+  const root = '/srv/ci'
+  const requested = child ? path + '/' + child : path || root
+  const current = requested === root + '/linked' ? '/home/build' : requested
+  if (current === '/wait')
+    await new Promise<void>((resolve) => {
+      window.resumeFolderRead = resolve
+    })
+  if (current === '/offline') throw new Error('Connection lost.')
+  if (current === '/denied' || (window.noEngineFolders && current !== root))
+    throw Object.assign(new Error('Folder access denied.'), {
+      code: 'permissionDenied',
+    })
+  const names =
+    current === root && !window.noEngineFolders
+      ? ['deploy', 'linked', 'runner']
+      : current === root + '/runner'
+        ? ['deploy', 'logs']
+        : current === '/srv'
+          ? ['ci']
+          : []
+  return {
+    path: current,
+    parent:
+      current === '/'
+        ? undefined
+        : current.slice(0, current.lastIndexOf('/')) || '/',
+    folders: names.map((name) => ({
+      name,
+      path: current + '/' + name,
+      link: name === 'linked',
+    })),
+    canOpen: current !== '/hidden',
+    reason: current === '/hidden' ? 'The owner hid this workspace.' : undefined,
+    sharesOnOpen:
+      current !== '/hidden' &&
+      current !== root &&
+      !current.startsWith(root + '/'),
+    folderVersion: current === '/hidden' ? undefined : 'version-' + current,
+    truncated: current === '/many',
+  }
+}
 
 /**
  * The local engine and three saved remote engines without windows.
@@ -268,15 +317,21 @@ export function sampleWorkspaceList(remote = false): WorkspaceList {
       )
     },
     chooseFolder: () => Promise.resolve('~/code/picked'),
-    folders: (group) =>
-      Promise.resolve(
-        group.engine === 'build' && !window.noEngineFolders ? buildFolders : [],
-      ),
+    folderSource: (_, current) => ({
+      initialPath: current ? '/srv/ci/runner' : undefined,
+      browse: browseSample,
+    }),
     focusFolder: (group, path) =>
       record('focus')(group, { key: path }).then(
         () => path === '/srv/ci/runner',
       ),
-    openFolder: (group, path) => record('folder')(group, { key: path }),
+    openFolder: async (group, path, picked) => {
+      if (picked) {
+        window.pickedFolders = [...(window.pickedFolders ?? []), picked]
+        if (window.refuseFolderOpen) throw new Error(window.refuseFolderOpen)
+      }
+      await record('folder')(group, { key: path })
+    },
   }
 }
 

@@ -67,9 +67,10 @@ export function Workbench({ platform, windowControls }: WorkbenchProps) {
   )
   const workspaces = useEngineWorkspace(journal, list.refresh)
   const workspaceList = useEngineWorkspaces(
-    workspaces.openPath,
+    workspaces.openFolderPath,
     list.sessions,
     workspaces.runSwitch,
+    workspaces.workspace?.file ? undefined : workspaces.workspace?.key,
   )
   // The Welcome tab shows the recent workspaces of this window's engine.
   const recent = workspaceList?.groups.find((group) => group.current)

@@ -1,4 +1,9 @@
-import type { ShareStatus } from '@/shared/api'
+import type {
+  BrowseFolder,
+  FolderListing,
+  PickedFolder,
+  ShareStatus,
+} from '@/shared/api'
 import { counted } from '@/shared/lib'
 
 /** The window of the app that shows a workspace now. */
@@ -52,10 +57,10 @@ export interface WorkspaceGroup {
   settings?: boolean
 }
 
-/** A folder in the projects root of an engine, which Open folder can pick. */
-export interface EngineFolder {
-  name: string
-  path: string
+/** One remote picker, bound to its engine for the life of the dialog. */
+export interface FolderSource {
+  initialPath?: string
+  browse: (request: BrowseFolder) => Promise<FolderListing>
 }
 
 /** A workspace and its engine, for each action on it. */
@@ -124,8 +129,8 @@ export interface WorkspaceList {
   create?: (group: WorkspaceGroup, name: string) => Promise<string>
   /** Picks a folder of this computer, or none when the user cancels. */
   chooseFolder?: () => Promise<string | undefined>
-  /** The folders in the projects root of the engine of the group. */
-  folders?: (group: WorkspaceGroup) => Promise<EngineFolder[]>
+  /** The remote folder picker never reads the client computer. */
+  folderSource?: (engine: string, current: boolean) => FolderSource
   /**
    * Gives the focus to the other window whose workspace is the folder
    * `path` of the engine of the group, with no backup or question before.
@@ -133,7 +138,11 @@ export interface WorkspaceList {
    */
   focusFolder?: (group: WorkspaceGroup, path: string) => Promise<boolean>
   /** Shows the folder `path` of the engine of the group, as `switchTo` does. */
-  openFolder?: (group: WorkspaceGroup, path: string) => Promise<void>
+  openFolder?: (
+    group: WorkspaceGroup,
+    path: string,
+    picked?: PickedFolder,
+  ) => Promise<void>
 }
 
 /**

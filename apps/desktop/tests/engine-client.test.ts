@@ -8,6 +8,9 @@ const {
   authorizeEngine,
   listEngines,
   listProjects,
+  browseEngineFolder,
+  openEngineFolder,
+  openWorkspace,
   openExternalTerminal,
   openFolder,
   readStatus,
@@ -73,6 +76,60 @@ describe('the engine client', () => {
     expect(invoke).toHaveBeenCalledWith('request', {
       request: { method: 'folder.open', params: { path: '/code/app' } },
     })
+  })
+
+  it('sends a folder identity only for a confirmed pick on the selected engine', async () => {
+    const path = '/srv/app'
+    const listing = {
+      path,
+      folders: [],
+      truncated: false,
+      canOpen: true,
+      sharesOnOpen: true,
+      folderVersion: 'stamp',
+    }
+    const folder = { path: '/srv', child: 'app' }
+    invoke.mockResolvedValueOnce(listing)
+    await expect(browseEngineFolder('other', folder)).resolves.toEqual(listing)
+    expect(invoke).toHaveBeenLastCalledWith('browse_engine_folder', {
+      engine: 'other',
+      folder,
+    })
+    const picked = { version: 'stamp', approve: true }
+    invoke.mockResolvedValueOnce(false)
+    await openEngineFolder('other', path, picked)
+    expect(invoke).toHaveBeenLastCalledWith('open_engine_folder', {
+      engine: 'other',
+      path,
+      picked,
+    })
+
+    const workspace = { key: path, name: 'app', projects: [path], settings: {} }
+    invoke.mockResolvedValue(workspace)
+    await openWorkspace(path, true, picked.version)
+    await openWorkspace(path, false, picked.version)
+    await openWorkspace(path)
+    expect(invoke.mock.calls.slice(-3)).toEqual([
+      [
+        'request',
+        {
+          request: {
+            method: 'workspace.open',
+            params: { path, approve: true, pickedFolderVersion: 'stamp' },
+          },
+        },
+      ],
+      [
+        'request',
+        {
+          request: {
+            method: 'workspace.open',
+            params: { path, pickedFolderVersion: 'stamp' },
+          },
+        },
+      ],
+      ['request', { request: { method: 'workspace.open', params: { path } } }],
+    ])
   })
 
   it('starts with the protocol version, and lists the projects', async () => {

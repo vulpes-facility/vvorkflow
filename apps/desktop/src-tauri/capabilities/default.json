@@ -52,7 +52,7 @@
     "allow-switch-workspace",
     "allow-start-local-engine",
     "allow-create-engine-workspace",
-    "allow-list-engine-projects",
+    "allow-browse-engine-folder",
     "allow-open-engine-folder",
     "allow-focus-engine-folder",
     "allow-focus-workspace",

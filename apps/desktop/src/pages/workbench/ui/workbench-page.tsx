@@ -37,7 +37,7 @@ import {
   type ContextType,
   type ReactNode,
 } from 'react'
-import type { Menu, TerminalSession } from '@/shared/api'
+import type { Menu, PickedFolder, TerminalSession } from '@/shared/api'
 import { errorText, formatShortcut, readPixelToken } from '@/shared/lib'
 import type { ZoomStep } from '@/shared/text-size'
 import {
@@ -149,10 +149,11 @@ import { currentEngineName, engineName, engineStatus } from '../model/engines'
 import {
   choiceId,
   workspaceChoices,
-  type EngineFolder,
+  type FolderSource,
   type WorkspaceGroup,
   type WorkspaceList,
 } from '../model/workspace-list'
+import { FolderPicker } from './workspaces/folder-picker'
 import { WorkspacesView } from './workspaces/workspaces-view'
 import { CloseDialog } from './editor-area/close-dialog'
 import { StatusBar, type StatusItem } from './status-bar/status-bar'
@@ -525,26 +526,25 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     () => new EditorDocumentHub<DocumentEdit>(),
   )
   const [palette, setPalette] = useState<
-    'commands' | 'files' | 'language' | 'workspaces' | 'folders'
+    'commands' | 'files' | 'language' | 'workspaces'
   >()
-  // New workspace and Open folder of an engine in the Workspaces view. Open
-  // folder of a remote engine, also Open folder of a window on it, picks a
-  // folder in the projects root of that engine, never on this computer.
   const [newWorkspace, setNewWorkspace] = useState<{
     group: WorkspaceGroup
     open: boolean
   }>()
   const [folderPicker, setFolderPicker] = useState<{
     group: WorkspaceGroup
-    folders: EngineFolder[]
+    source: FolderSource
   }>()
   // A folder that another window shows gives the focus to that window,
   // with no question and no backup, as a row of the Workspaces view does.
   const showFolder = useCallback(
-    async (group: WorkspaceGroup, path: string) => {
-      if (!workspaceList?.openFolder) return
-      if (await workspaceList.focusFolder?.(group, path)) return
-      if (await guard.confirmAll()) await workspaceList.openFolder(group, path)
+    async (group: WorkspaceGroup, path: string, picked?: PickedFolder) => {
+      if (!workspaceList?.openFolder) return false
+      if (await workspaceList.focusFolder?.(group, path)) return true
+      if (!(await guard.confirmAll())) return false
+      await workspaceList.openFolder(group, path, picked)
+      return true
     },
     [workspaceList, guard],
   )
@@ -556,11 +556,10 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
         if (path) await showFolder(group, path)
         return
       }
-      const folders = (await workspaceList.folders?.(group)) ?? []
-      setFolderPicker({ group, folders })
-      setPalette('folders')
+      const source = workspaceList.folderSource?.(group.engine, group.current)
+      if (source) setFolderPicker({ group, source })
     },
-    [workspaceList, showFolder, setPalette],
+    [workspaceList, showFolder, setFolderPicker],
   )
   const pickFolderOf = useCallback(
     (group: WorkspaceGroup) =>
@@ -569,12 +568,10 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       ),
     [openFolderOf, reportError],
   )
-  // The engine of a window on a remote engine, whose Open folder lists the
-  // folders of that engine.
   const remoteGroup = local
     ? undefined
     : workspaceList?.groups.find((group) => group.current)
-  const remoteFolders = !!remoteGroup && !!workspaceList?.folders
+  const remoteFolders = !!remoteGroup && !!workspaceList?.folderSource
   const worktrees = worktreePaths(repositories)
   const listFiles =
     props.files && worktrees.length ? props.explorer?.searchFiles : undefined
@@ -1024,7 +1021,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     ...command(
       'open-folder',
       remoteGroup
-        ? workspaceList?.folders && (() => pickFolderOf(remoteGroup))
+        ? workspaceList?.folderSource && (() => pickFolderOf(remoteGroup))
         : local
           ? onOpenFolder
           : undefined,
@@ -2088,29 +2085,6 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       },
     }
   }
-  if (palette === 'folders' && folderPicker) {
-    const { group, folders } = folderPicker
-    const engineLabel = nameOfEngine(group.engine)
-    paletteSource = {
-      choices: {
-        label: `Open folder on ${engineLabel}`,
-        value: '',
-        options: folders.length
-          ? folders.map((folder) => ({
-              id: folder.path,
-              name: folder.name,
-              detail: displayPath(folder.path),
-            }))
-          : [{ id: '', name: `New workspace on ${engineLabel}…` }],
-        choose: (path) => {
-          if (!path) return setNewWorkspace({ group, open: true })
-          void showFolder(group, path).catch((error: unknown) =>
-            reportError('Workspace', error),
-          )
-        },
-      },
-    }
-  }
   if (palette === 'language' && code && activePanel) {
     paletteSource = {
       choices: {
@@ -2502,6 +2476,32 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
                         title="New project"
                         action="Create"
                         onSubmit={onCreateProject}
+                      />
+                    )}
+                    {folderPicker && (
+                      <FolderPicker
+                        engine={nameOfEngine(folderPicker.group.engine)}
+                        source={folderPicker.source}
+                        offline={
+                          folderPicker.group.current && props.reconnecting
+                        }
+                        platform={platform}
+                        onClose={() => setFolderPicker(undefined)}
+                        onOpen={(path, picked) =>
+                          showFolder(folderPicker.group, path, picked)
+                        }
+                        onCreate={
+                          workspaceList?.create
+                            ? () => {
+                                setFolderPicker(undefined)
+                                setNewWorkspace({
+                                  group: folderPicker.group,
+                                  open: true,
+                                })
+                              }
+                            : undefined
+                        }
+                        onError={(error) => reportError('Workspace', error)}
                       />
                     )}
                     {workspaceList?.create && (

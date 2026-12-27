@@ -192,10 +192,10 @@ On Linux with no tray host, it checks that the app exits after its last window a
     **New workspace** asks for a name, makes a project of that name in the projects root of that engine, and shows it, as a click on a row does.\
     A refusal of the engine, such as a name that the root has already, stays in the dialog with the name.\
     **Open folder** of the local engine picks a folder of this computer.\
-    **Open folder** of a remote engine lists the folders of the projects root of that engine in the palette, in 3 seconds, and never opens a dialog of this computer; a root with no folders offers **New workspace on** that engine.\
+    **Open folder** of a remote engine opens the [folder picker](#open-folder) for that engine.\
     The folder then shows, as a click on a row does: the window that shows it gets the focus with no question and no backup, or this window writes its backup and moves to that engine.\
     **Open folder** of the Welcome tab follows the availability of **Open folder…**.\
-    **Open folder…** (`Ctrl+K Ctrl+O`; `Cmd+O` on macOS) of a window on a remote engine opens the same list for that engine, and such a window has no **Open workspace…**, because a workspace file is a file of this computer.\
+    **Open folder…** (`Ctrl+K Ctrl+O`; `Cmd+O` on macOS) of a window on a remote engine opens the same dialog for that engine, and such a window has no **Open workspace…**, because a workspace file is a file of this computer.\
     The buttons are 24 by 24 pixels, and keep their names when the drawer of a window 320 pixels wide truncates the name of the engine.
 
 Status: done.\
@@ -203,6 +203,34 @@ The list of the app core is in `apps/desktop/src-tauri/src/workspace_list.rs`, t
 Only a workspace or a folder of another engine moves a window there, from the Workspaces view, **Switch workspace…**, or **Open Recent**: Settings > Engine and the engine item of the status bar, which opens it, have no such action ([Connection manager](peers.md#connection-manager), rule 4).\
 The web UI part is in `apps/desktop/src/pages/workbench/api/engine-workspaces.ts`, `apps/desktop/src/pages/workbench/model/workspace-list.ts`, and `apps/desktop/src/pages/workbench/ui/workspaces/workspaces-view.tsx`.\
 `apps/desktop/e2e/workbench.spec.ts` checks the keys, the switch, the menu, **Start**, and **New workspace** and **Open folder** of an engine.
+
+## Open folder
+
+1. The Workspaces view, the Welcome tab, the menu and the command use the same folder picker for a remote engine.\
+   Start at the current folder workspace of that engine in this window.\
+   Start at the projects root for another engine, a workspace file or a window with no folder, or if the current folder is missing or outside the reach.\
+   A local engine keeps the system dialog.
+2. Type or paste an absolute path in **Path** and press Enter to go there.\
+   On Windows, type a drive path such as `D:\` to change drives.\
+   **Up** goes to the parent when the engine supplies one.\
+   **Projects root** returns to the root.\
+   **New workspace** asks for a name on the same engine, also when the folder is empty.
+3. A click, the arrow keys, Home, End or typing in **Subfolders** selects a row and puts its path in **Path**.\
+   Enter or a double-click goes into that folder.\
+   **OK** opens the folder in **Path** after the engine has checked it.\
+   When a selected link leads to another path or the selection would start a share without a warning, show the checked path and ask for **OK** again.\
+   Before a share, show “Each paired device with Read files can see this folder and its files.”\
+   **Cancel** or Escape closes the picker and returns the focus.\
+   The [keyboard rule](#keyboard) applies to the keys of the dialog, including Escape during an IME composition.
+4. The picker reads through a folder source bound to the selected engine.\
+   Each [folder read](protocol.md#folder-picker) has a three-second limit, including the connection.\
+   Ignore late answers after a path change or close.\
+   Tell the user when the list is incomplete.\
+   A failed request keeps the path for correction or **Retry** and gives a notice in the status bar.
+5. After the focus and backup checks of rule 10, the picker sends the folder identity with the open.\
+   Only a [share](peers.md#shared-workspaces) sends approval with that identity.\
+   For another engine, the app core MUST open the folder on that engine before the window moves.\
+   The window starts with the path from that open, without the identity or another request to share it.
 
 ## Commands and input
 

@@ -159,7 +159,7 @@ fn main() {
             "switch_workspace",
             "start_local_engine",
             "create_engine_workspace",
-            "list_engine_projects",
+            "browse_engine_folder",
             "open_engine_folder",
             "focus_engine_folder",
             "focus_workspace",
