@@ -5,7 +5,7 @@ use std::mem::{Discriminant, discriminant};
 use vvorkflow_protocol::{
     DisplayEntry, DisplayScope, DisplaySlice, DisplaySnapshot, DisplayVersion, EngineError,
     ErrorCode, InvalidateDisplay, MAX_DISPLAY_PEERS, MAX_RECENT, PublishDisplay, ReadDisplay,
-    Request, Response,
+    Response,
 };
 
 // Keep entries in their exact wire size. Leave room for the version, envelope,
@@ -108,13 +108,19 @@ fn check_rows<T>(rows: &[T], key: impl Fn(&T) -> &str) -> Result<(), EngineError
     Ok(())
 }
 
+/// A request of the display values.
+pub(crate) enum DisplayRequest {
+    Read(ReadDisplay),
+    Publish(PublishDisplay),
+    Invalidate(InvalidateDisplay),
+}
+
 impl Store {
-    pub(crate) fn request(&mut self, request: Request) -> Result<Response, EngineError> {
+    pub(crate) fn request(&mut self, request: DisplayRequest) -> Result<Response, EngineError> {
         match request {
-            Request::ReadDisplay(read) => self.snapshot(read).map(Response::Display),
-            Request::PublishDisplay(write) => self.publish(write).map(Response::DisplayVersion),
-            Request::InvalidateDisplay(drop) => self.invalidate(drop).map(Response::DisplayVersion),
-            _ => Err(invalid()),
+            DisplayRequest::Read(read) => self.snapshot(read).map(Response::Display),
+            DisplayRequest::Publish(write) => self.publish(write).map(Response::DisplayVersion),
+            DisplayRequest::Invalidate(drop) => self.invalidate(drop).map(Response::DisplayVersion),
         }
     }
 

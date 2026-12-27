@@ -21,7 +21,6 @@ use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
-use base64::Engine as _;
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
@@ -41,19 +40,24 @@ use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use vvorkflow_engine::Engine;
 use vvorkflow_engine::session::{ClientId, Delivery, Session};
 use vvorkflow_protocol::{
-    ClientMessage, Done, EngineError, ErrorCode, Event, Frame, MAX_OPEN_REQUESTS, Request,
-    Response, ServerMessage, SessionEnded, SessionResized, WatchIde, WorktreeChanged,
+    ClientMessage, EngineError, ErrorCode, Event, Frame, Request, Response, ServerMessage,
+    SessionEnded, SessionResized, WorktreeChanged,
 };
 
 use crate::{Client, MAX_MESSAGE, Stop, Token};
 
+mod agents;
+mod dispatch;
+mod display;
+mod engine;
 mod files;
+mod ide;
+mod mail;
 mod search;
+mod sessions;
 mod workspace;
 
-use files::{copy_range, loose_entry, loose_tab};
-use search::run_search;
-use workspace::forget_workspace;
+use dispatch::{Handled, Next, Reader, Routed, route};
 
 /// The time that the engine waits for the client to take a byte. A client
 /// that takes none for this time loses its connection; a large frame that
@@ -765,8 +769,10 @@ async fn stop_writer(mut writer: tokio::task::JoinHandle<()>, state: Writer) {
     let _ = writer.await;
 }
 
-/// Reads the requests of the client until the connection ends. Sets
-/// `stopping` at `shutdown`, before the answer.
+/// Reads the requests of the client until the connection ends. The gates
+/// come before the dispatch of each request: the display of the local
+/// workbench, the permissions of a device, the routing to the earlier
+/// engines, `hello`, and the secondary engine.
 async fn read<S>(
     source: &mut SplitStream<WebSocketStream<S>>,
     send: &mpsc::Sender<Message>,
@@ -778,113 +784,22 @@ async fn read<S>(
 ) where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    // Only clients that read mail receive an invalidation. Coalesce all
-    // changes until the next read, including while the view is closed.
-    let mut mail = shared.mail.updates();
-    let mut watching_mail = false;
-    let mut usage = shared.usage.updates();
-    // The launch policy and the catalog work as the mail does.
-    let mut launch = shared.launch.updates();
-    let mut watching_launch = false;
-    let mut catalog = shared.catalog.updates();
-    let mut watching_catalog = false;
-    // The IDE events stay on until the connection ends or watches again.
-    let mut ide = None;
-    let mut searches = crate::search::Searches::default();
-    let workspace = Arc::new(Mutex::new(vvorkflow_engine::WorkspaceWatch::default()));
-    let changed = Arc::new(Notify::new());
-    let mut watching_workspace = false;
-    let mut retired = shared.retired.subscribe();
-    let mut announced = false;
-    // Earlier protocol 12 clients do not echo the version they opened.
-    let last_open = Arc::new(Mutex::new(None::<(String, Option<String>)>));
-    let mut routing = attached
-        .router
-        .as_ref()
-        .map(|router| crate::router::Routing::start(Arc::clone(router), send.clone()));
-    loop {
-        // A request that no earlier engine has comes back here once.
-        let (id, request, returned) = tokio::select! {
-            next = source.next() => match next {
-                Some(Ok(message)) => match request_of(message, send).await {
-                    Read::Request(id, request) => (id, *request, false),
-                    Read::Next => continue,
-                    Read::End => return,
-                },
-                _ => return,
-            },
-            Some((id, request)) = crate::router::Routing::unrouted(&mut routing) => {
-                (id, request, true)
-            }
-            () = async { drop(retired.wait_for(|done| *done).await) },
-                if attached.local_workbench && !announced && greeted.load(Ordering::Acquire) => {
-                announced = true;
-                if send.send(event(Event::EngineRetired(Done {}))).await.is_err() { return; }
-                continue;
-            }
-            () = changed.notified(), if watching_workspace => {
-                watching_workspace = false;
-                if send.send(event(Event::WorkspaceChanged(Done {}))).await.is_err() { return; }
-                continue;
-            }
-            agent = usage.changed() => {
-                let changed = vvorkflow_protocol::AgentUsageChanged { agent };
-                if send.send(event(Event::AgentUsageChanged(changed))).await.is_err() { return; }
-                continue;
-            }
-            _ = mail.changed(), if watching_mail => {
-                watching_mail = false;
-                if send.send(event(Event::MailChanged(vvorkflow_protocol::MailChanged {}))).await.is_err() { return; }
-                continue;
-            }
-            _ = launch.changed(), if watching_launch => {
-                watching_launch = false;
-                let changed = Event::LaunchPolicyChanged(vvorkflow_protocol::LaunchPolicyChanged {});
-                if send.send(event(changed)).await.is_err() { return; }
-                continue;
-            }
-            _ = catalog.changed(), if watching_catalog => {
-                watching_catalog = false;
-                let changed = Event::AgentCatalogChanged(vvorkflow_protocol::AgentCatalogChanged {});
-                if send.send(event(changed)).await.is_err() { return; }
-                continue;
-            }
-            next = crate::ide::next(&mut ide) => {
-                let Some(next) = next else {
-                    ide = None;
-                    continue;
-                };
-                if send.send(event(next)).await.is_err() { return; }
-                continue;
-            }
-        };
+    let mut reader = Reader::new(send, requests, greeted, stopping, shared, attached);
+    while let Some(Next {
+        id,
+        request,
+        returned,
+    }) = reader.next(source).await
+    {
         // Forget the requests that ended, so that the set stays small.
-        while requests.try_join_next().is_some() {}
-        // Only /workbench/v1 on the local endpoint of a desktop profile.
-        // A direct peer can have a router too. A token has no grant list.
-        let display = if matches!(
-            request,
-            Request::ReadDisplay(_) | Request::PublishDisplay(_) | Request::InvalidateDisplay(_)
-        ) {
-            let Some(profile) = shared
-                .profile
-                .as_ref()
-                .filter(|_| attached.remote.is_none() && attached.router.is_some())
-            else {
-                answer(
-                    send,
-                    id,
-                    Err(refusal(
-                        ErrorCode::PermissionDenied,
-                        "Local display only.".into(),
-                    )),
-                )
-                .await;
+        while reader.requests.try_join_next().is_some() {}
+        let display = match display::gate(&request, shared, attached) {
+            display::Gate::Other => None,
+            display::Gate::Refused => {
+                answer(send, id, Err(display::local_only())).await;
                 continue;
-            };
-            Some((Arc::clone(&shared.display), Arc::clone(profile)))
-        } else {
-            None
+            }
+            display::Gate::Granted(grant) => Some(grant),
         };
         if attached
             .permissions
@@ -913,8 +828,8 @@ async fn read<S>(
         }
         .cloned();
         if !returned
-            && greeted.load(Ordering::Acquire)
-            && let Some(routing) = &routing
+            && reader.greeted()
+            && let Some(routing) = &reader.routing
             && let Some(target) = &target
             && shared.engine.sessions().get(target).is_err()
         {
@@ -924,664 +839,27 @@ async fn read<S>(
             }
             continue;
         }
-        match request {
-            Request::Hello(hello) => match shared.engine.hello(hello) {
-                Ok(mut welcome) => {
-                    welcome.engine_version = Some(crate::ENGINE_VERSION.into());
-                    welcome.build_label = Some(crate::BUILD_LABEL.into());
-                    welcome.permissions = attached
-                        .permissions
-                        .as_ref()
-                        .map(|rights| rights.0.iter().copied().collect());
-                    greeted.store(true, Ordering::Release);
-                    shared.greeted.store(true, Ordering::Release);
-                    answer(send, id, Ok(Response::Welcome(welcome))).await;
-                }
-                Err(error) => {
-                    answer(send, id, Err(error)).await;
-                    close(send, CloseCode::Policy, "The protocol versions differ.").await;
-                    return;
-                }
-            },
-            Request::Shutdown(shutdown) => {
-                let sessions = Arc::clone(shared.engine.sessions());
-                let force = shutdown.force == Some(true);
-                if !force && let Err(error) = sessions.close_if_idle() {
-                    answer(send, id, Err(error)).await;
-                    continue;
-                }
-                stopping.store(true, Ordering::Release);
-                shared.stop.begin().await;
-                if force {
-                    let _ = tokio::task::spawn_blocking(move || sessions.end_all()).await;
-                }
-                answer(send, id, Ok(Response::Done(Done {}))).await;
-                close(send, CloseCode::Away, "The engine stops.").await;
-                return;
-            }
-            _ if !greeted.load(Ordering::Acquire) => {
+        let handled = match route(request) {
+            Routed::Hello(hello) => reader.hello(id, hello).await,
+            Routed::Shutdown(shutdown) => reader.shutdown(id, shutdown).await,
+            Routed::Work(_) if !reader.greeted() => {
                 let message = "Send hello first.".to_owned();
-                answer(
-                    send,
-                    id,
-                    Err(refusal(ErrorCode::FailedPrecondition, message)),
-                )
-                .await;
+                let refused = Err(refusal(ErrorCode::FailedPrecondition, message));
+                reader.answer(id, refused).await
             }
-            _ if target.is_none()
-                && !matches!(request, Request::ListSessions(_))
-                && shared.profile.as_ref().is_some_and(|p| !p.active()) =>
+            Routed::Work(work)
+                if target.is_none()
+                    && !work.lists_sessions()
+                    && shared.profile.as_ref().is_some_and(|p| !p.active()) =>
             {
-                answer(
-                    send,
-                    id,
-                    Err(refusal(
-                        ErrorCode::FailedPrecondition,
-                        crate::access::SECONDARY.into(),
-                    )),
-                )
-                .await;
+                let message = crate::access::SECONDARY.into();
+                let refused = Err(refusal(ErrorCode::FailedPrecondition, message));
+                reader.answer(id, refused).await
             }
-            Request::ReadMail(_) => {
-                mail.borrow_and_update();
-                watching_mail = true;
-                let snapshot = shared.mail.snapshot();
-                answer(send, id, Ok(Response::Mail(snapshot))).await;
-            }
-            Request::ReadLaunchPolicy(_) => {
-                launch.borrow_and_update();
-                watching_launch = true;
-                answer(send, id, Ok(Response::LaunchPolicy(shared.launch.get()))).await;
-            }
-            Request::WatchIde(WatchIde { workspace: None }) => {
-                // A watch of no workspace ends the watch of the connection.
-                ide = None;
-                answer(send, id, Ok(Response::Done(Done {}))).await;
-            }
-            Request::WatchIde(watch) => {
-                // The check of a remote client resolves the path of the
-                // workspace: it runs on a blocking thread under the admission
-                // of the connection, as the other checks do, and the reader
-                // waits for it so that the next request sees the watch.
-                let value = if attached.remote.is_some() {
-                    let request = Request::WatchIde(watch.clone());
-                    let (engine, admission) = (Arc::clone(&shared.engine), attached.admission);
-                    tokio::task::spawn_blocking(move || {
-                        admitted(&engine, admission, || {
-                            engine.refuse_outside_projects(&request)
-                        })
-                    })
-                    .await
-                    .unwrap_or_else(|error| {
-                        let message = format!("The request stopped: {error}");
-                        Err(refusal(ErrorCode::FailedPrecondition, message))
-                    })
-                } else {
-                    Ok(())
-                }
-                .map(|()| {
-                    // A peer gets `session.created` only with the terminal
-                    // grant; a local client has each grant.
-                    let terminal = attached
-                        .permissions
-                        .as_ref()
-                        .is_none_or(|rights| rights.0.contains(&crate::Permission::Terminal));
-                    let scope = crate::ide::IdeScope {
-                        workspace: watch.workspace.unwrap_or_default(),
-                        terminal,
-                    };
-                    ide = Some(shared.ide.watch(scope));
-                    Response::Done(Done {})
-                });
-                answer(send, id, value).await;
-            }
-            Request::ListSessions(list) => {
-                // Register before returning each id. A shell that already
-                // ended belongs neither in the answer nor in a new watch.
-                let watch = list.watch_ends == Some(true);
-                let mut live = shared.engine.list_sessions(list);
-                if watch {
-                    let mut watched = attached.sessions();
-                    live.retain(|info| {
-                        let Ok(session) = shared.engine.sessions().get(&info.id) else {
-                            return false;
-                        };
-                        if !session.watch_end(attached.client, attached.waker()) {
-                            return false;
-                        }
-                        watched.insert(info.id.clone(), session);
-                        true
-                    });
-                }
-                if let Some(routing) = &routing {
-                    if !routing.list(id, live) {
-                        close(send, CloseCode::Policy, "Too many open requests.").await;
-                        return;
-                    }
-                    continue;
-                }
-                answer(send, id, Ok(Response::Sessions(live))).await;
-            }
-            Request::AttachSession(target) => {
-                let value = shared
-                    .engine
-                    .sessions()
-                    .get(&target.session)
-                    .and_then(|session| {
-                        let info = session.attach_with_options(
-                            attached.client,
-                            attached.waker(),
-                            target.passive_output.unwrap_or(false),
-                        )?;
-                        attached.sessions().insert(target.session, session);
-                        Ok(Response::Session(vvorkflow_engine::session_info(info)))
-                    });
-                let attached_now = value.is_ok();
-                answer(send, id, value).await;
-                // The screen goes after the answer: the answer is in the
-                // outbox, which the writer takes first.
-                if attached_now {
-                    attached.wake.notify_one();
-                }
-            }
-            Request::DetachSession(target) => {
-                {
-                    let mut sessions = attached.sessions();
-                    if let Some(session) = sessions.get(&target.session)
-                        && !session.detach_output(attached.client)
-                    {
-                        sessions.remove(&target.session);
-                    }
-                }
-                answer(send, id, Ok(Response::Done(Done {}))).await;
-            }
-            Request::HideSession(target) => {
-                let hidden = attached
-                    .sessions()
-                    .get(&target.session)
-                    .is_some_and(|session| session.hide(attached.client));
-                let value = if hidden {
-                    Ok(Response::Done(Done {}))
-                } else {
-                    Err(refusal(
-                        ErrorCode::NotFound,
-                        "The connection is not attached to this session.".into(),
-                    ))
-                };
-                answer(send, id, value).await;
-            }
-            Request::WriteSession(write) => {
-                let value = base64::engine::general_purpose::STANDARD
-                    .decode(&write.data)
-                    .map_err(|error| {
-                        refusal(
-                            ErrorCode::InvalidArgument,
-                            format!("The data is not Base64: {error}."),
-                        )
-                    })
-                    .and_then(|data| {
-                        vvorkflow_engine::input_trace::mark("engine", &data);
-                        let session = shared.engine.sessions().get(&write.session)?;
-                        session.write(&data)?;
-                        // The client that types answers the queries.
-                        session.note_active(attached.client);
-                        Ok(())
-                    })
-                    .map(|()| Response::Done(Done {}));
-                answer(send, id, value).await;
-            }
-            Request::UnwatchWorktree(target) => {
-                let value = if attached.remote.is_some() {
-                    let request = Request::UnwatchWorktree(target.clone());
-                    shared.engine.refuse_outside_projects(&request)
-                } else {
-                    Ok(())
-                }
-                .map(|()| {
-                    shared
-                        .engine
-                        .unwatch_worktree(&target.worktree, attached.client);
-                    Response::Done(Done {})
-                });
-                answer(send, id, value).await;
-            }
-            Request::ClearSession(clear) => {
-                let value = shared
-                    .engine
-                    .sessions()
-                    .get(&clear.session)
-                    .and_then(|session| {
-                        session.clear()?;
-                        session.note_active(attached.client);
-                        Ok(())
-                    })
-                    .map(|()| Response::Done(Done {}));
-                answer(send, id, value).await;
-            }
-            Request::ResizeSession(resize) => {
-                let value = shared
-                    .engine
-                    .sessions()
-                    .get(&resize.session)
-                    .and_then(|session| {
-                        session.resize(resize.columns, resize.rows, resize.pixels)?;
-                        session.note_active(attached.client);
-                        Ok(())
-                    })
-                    .map(|()| Response::Done(Done {}));
-                answer(send, id, value).await;
-            }
-            request => {
-                // The reader never waits for a place, so that it always sees
-                // the end of the connection.
-                if requests.len() >= MAX_OPEN_REQUESTS {
-                    close(send, CloseCode::Policy, "Too many open requests.").await;
-                    return;
-                }
-                if let Request::SearchFiles(files) = request {
-                    let stop = searches.list();
-                    let engine = Arc::clone(&shared.engine);
-                    let workers = Arc::clone(&shared.workers);
-                    let (send, remote) = (send.clone(), attached.remote.is_some());
-                    let admission = attached.admission;
-                    requests.spawn(async move {
-                        let Ok(worker) = workers.acquire_owned().await else {
-                            return;
-                        };
-                        let value = tokio::task::spawn_blocking(move || {
-                            let _worker = worker;
-                            admitted(&engine, admission, || {
-                                if remote {
-                                    let request = Request::SearchFiles(files.clone());
-                                    engine.refuse_outside_projects(&request)?;
-                                }
-                                engine.search_files(&files, &stop)
-                            })
-                        })
-                        .await
-                        .unwrap_or_else(|error| {
-                            let message = format!("The request stopped: {error}");
-                            Err(refusal(ErrorCode::FailedPrecondition, message))
-                        });
-                        answer(&send, id, value.map(Response::FileMatches)).await;
-                    });
-                    continue;
-                }
-                if let Request::SearchText(_) | Request::SearchMore(_) | Request::CancelSearch(_) =
-                    &request
-                {
-                    let search = match request {
-                        Request::SearchText(text) => {
-                            let search = searches.start();
-                            run_search(&shared.engine, &shared.workers, attached, text, &search);
-                            Some(search)
-                        }
-                        Request::SearchMore(more) => searches.get(more.search),
-                        Request::CancelSearch(cancel) => {
-                            searches.stop(cancel.search);
-                            answer(send, id, Ok(Response::Done(Done {}))).await;
-                            continue;
-                        }
-                        _ => unreachable!(),
-                    };
-                    let Some(search) = search else {
-                        let message = "The search ended.".to_owned();
-                        answer(send, id, Err(refusal(ErrorCode::NotFound, message))).await;
-                        continue;
-                    };
-                    let send = send.clone();
-                    requests.spawn(async move {
-                        answer(&send, id, search.page().await.map(Response::Search)).await;
-                    });
-                    continue;
-                }
-                if let Request::ReadMailHistory(_) | Request::ClearMailHistory(_) = &request {
-                    // A read arms the same `mail.changed` as `mail.read`.
-                    if let Request::ReadMailHistory(_) = &request {
-                        mail.borrow_and_update();
-                        watching_mail = true;
-                    }
-                    // The thread of the history reads its encrypted files.
-                    let history = Arc::clone(&shared.mail);
-                    let send = send.clone();
-                    requests.spawn(async move {
-                        let value = match request {
-                            Request::ReadMailHistory(read) => {
-                                history.read_history(&read).await.map(Response::MailHistory)
-                            }
-                            Request::ClearMailHistory(clear) => history
-                                .clear_history(clear.target.as_ref())
-                                .await
-                                .map(|()| Response::Done(Done {})),
-                            _ => unreachable!(),
-                        };
-                        answer(&send, id, value).await;
-                    });
-                    continue;
-                }
-                if let Request::SetLaunchPolicy(_) | Request::ReadAgentCatalog(_) = &request {
-                    if let Request::ReadAgentCatalog(_) = &request {
-                        catalog.borrow_and_update();
-                        watching_catalog = true;
-                    }
-                    // A write of a private file, or a refresh that runs the
-                    // agent programs, waits on a blocking thread.
-                    let (launch, catalog) =
-                        (Arc::clone(&shared.launch), Arc::clone(&shared.catalog));
-                    let settings = shared.settings.clone();
-                    let send = send.clone();
-                    requests.spawn(async move {
-                        let value = tokio::task::spawn_blocking(move || match request {
-                            Request::SetLaunchPolicy(policy) => {
-                                // The arguments that the owner set for each
-                                // agent program in the settings of the app.
-                                let owner = |agent: &str| {
-                                    let settings = settings.as_deref();
-                                    let (_, args) =
-                                        crate::ide::commands::owner_command(settings, agent);
-                                    crate::ide::spawn::owner_choices(&args)
-                                };
-                                launch.set(policy, &owner).map(Response::LaunchPolicySaved)
-                            }
-                            Request::ReadAgentCatalog(read) if read.refresh == Some(true) => {
-                                Ok(Response::AgentCatalogs(catalog.refresh()))
-                            }
-                            // A read reads a program again after its update.
-                            Request::ReadAgentCatalog(_) => {
-                                Ok(Response::AgentCatalogs(catalog.read_current()))
-                            }
-                            _ => unreachable!(),
-                        })
-                        .await
-                        .unwrap_or_else(|error| {
-                            let message = format!("The request stopped: {error}");
-                            Err(refusal(ErrorCode::FailedPrecondition, message))
-                        });
-                        answer(&send, id, value).await;
-                    });
-                    continue;
-                }
-                if let Request::ReadAgentUsage(query) = request {
-                    let complete = usage.begin(query.agent);
-                    // Each provider allows one in-flight read. Keep the
-                    // worker pool and this connection free for terminal I/O.
-                    let usage = Arc::clone(&shared.usage);
-                    let send = send.clone();
-                    requests.spawn(async move {
-                        let (version, value) = usage.read(query.agent, query.refresh).await;
-                        answer(&send, id, Ok(Response::AgentUsage(value))).await;
-                        // Queue this reply before an event for a newer version.
-                        complete(version);
-                    });
-                    continue;
-                }
-                if let Request::LocateEntry(locate) = request {
-                    let engine = Arc::clone(&shared.engine);
-                    let workers = Arc::clone(&shared.workers);
-                    let (send, loose) = (send.clone(), Arc::clone(&attached.loose));
-                    let admission = attached.admission;
-                    requests.spawn(async move {
-                        let Ok(worker) = workers.acquire_owned().await else {
-                            return;
-                        };
-                        let value = tokio::task::spawn_blocking(move || {
-                            let _worker = worker;
-                            let location = admitted(&engine, admission, || {
-                                engine.locate_entry(&locate.path, &locate.worktrees)
-                            });
-                            let issue = crate::loose::Issue {
-                                engine: &engine,
-                                admission,
-                                worktrees: locate.worktrees,
-                                now: std::time::Instant::now(),
-                            };
-                            Response::Located(loose.answer(location, issue))
-                        })
-                        .await
-                        .map_err(|error| {
-                            let message = format!("The request stopped: {error}");
-                            refusal(ErrorCode::FailedPrecondition, message)
-                        });
-                        answer(&send, id, value).await;
-                    });
-                    continue;
-                }
-                if let Request::ResolveLoose(resolve) = request {
-                    if attached.remote.is_some() {
-                        let request = Request::ResolveLoose(resolve);
-                        let value = shared.engine.refuse_outside_projects(&request);
-                        answer(send, id, value.map(|()| Response::Done(Done {}))).await;
-                        continue;
-                    }
-                    let engine = Arc::clone(&shared.engine);
-                    let workers = Arc::clone(&shared.workers);
-                    let (send, loose) = (send.clone(), Arc::clone(&attached.loose));
-                    let lifetime = attached.lifetime.clone();
-                    requests.spawn(async move {
-                        let Ok(worker) = workers.acquire_owned().await else {
-                            return;
-                        };
-                        let value = tokio::task::spawn_blocking(move || {
-                            let _worker = worker;
-                            // The open commits only while the connection is
-                            // active: its cleanup runs after its end.
-                            let now = std::time::Instant::now();
-                            let file = lifetime
-                                .while_open(|| loose.file(&resolve.token, &engine, now))
-                                .flatten();
-                            loose_entry(file)
-                        })
-                        .await
-                        .map_err(|error| {
-                            let message = format!("The request stopped: {error}");
-                            refusal(ErrorCode::FailedPrecondition, message)
-                        })
-                        .and_then(|value| value);
-                        answer(&send, id, value).await;
-                    });
-                    continue;
-                }
-                if let Request::OpenLoose(_)
-                | Request::CloseLoose(_)
-                | Request::ReadLoose(_)
-                | Request::WriteLoose(_)
-                | Request::CreateLoose(_) = &request
-                {
-                    // A tab of a file outside the worktrees is only of the
-                    // local app.
-                    if attached.remote.is_some() {
-                        let value = shared.engine.refuse_outside_projects(&request);
-                        answer(send, id, value.map(|()| Response::Done(Done {}))).await;
-                        continue;
-                    }
-                    let engine = Arc::clone(&shared.engine);
-                    let workers = Arc::clone(&shared.workers);
-                    let (send, loose) = (send.clone(), Arc::clone(&attached.loose));
-                    let lifetime = attached.lifetime.clone();
-                    requests.spawn(async move {
-                        let Ok(worker) = workers.acquire_owned().await else {
-                            return;
-                        };
-                        let value = tokio::task::spawn_blocking(move || {
-                            let _worker = worker;
-                            // Each request commits only while the connection
-                            // is active: its cleanup runs after its end.
-                            let now = std::time::Instant::now();
-                            lifetime
-                                .while_open(|| loose_tab(&engine, &loose, request, now))
-                                .unwrap_or_else(|| {
-                                    let message = "The connection ended.".to_owned();
-                                    Err(refusal(ErrorCode::FailedPrecondition, message))
-                                })
-                        })
-                        .await
-                        .map_err(|error| {
-                            let message = format!("The request stopped: {error}");
-                            refusal(ErrorCode::FailedPrecondition, message)
-                        })
-                        .and_then(|value| value);
-                        answer(&send, id, value).await;
-                    });
-                    continue;
-                }
-                if let Request::ReadCopyRange(read) = request {
-                    // The worktree of an entry is in the reach of a remote
-                    // client, as for each request of a worktree.
-                    if attached.remote.is_some()
-                        && let Err(error) = shared
-                            .engine
-                            .refuse_outside_projects(&Request::ReadCopyRange(read.clone()))
-                    {
-                        answer(send, id, Err(error)).await;
-                        continue;
-                    }
-                    let engine = Arc::clone(&shared.engine);
-                    let workers = Arc::clone(&shared.workers);
-                    let (send, loose) = (send.clone(), Arc::clone(&attached.loose));
-                    let (lifetime, admission) = (attached.lifetime.clone(), attached.admission);
-                    let generation = attached.generation.clone();
-                    requests.spawn(async move {
-                        let Ok(worker) = workers.acquire_owned().await else {
-                            return;
-                        };
-                        let value = tokio::task::spawn_blocking(move || {
-                            let _worker = worker;
-                            copy_range(&engine, &loose, &lifetime, admission, &read, &generation)
-                                .map(Response::CopyRange)
-                        })
-                        .await
-                        .map_err(|error| {
-                            let message = format!("The request stopped: {error}");
-                            refusal(ErrorCode::FailedPrecondition, message)
-                        })
-                        .and_then(|value| value);
-                        answer(&send, id, value).await;
-                    });
-                    continue;
-                }
-                if let Request::ForgetWorkspace(forget) = request {
-                    let earlier = crate::router::SessionRouter::earlier(shared);
-                    let (engine, ide) = (Arc::clone(&shared.engine), Arc::clone(&shared.ide));
-                    let (send, admission) = (send.clone(), attached.admission);
-                    requests.spawn(async move {
-                        let value =
-                            forget_workspace(engine, &ide, earlier, forget, admission).await;
-                        answer(&send, id, value).await;
-                    });
-                    continue;
-                }
-                let engine = Arc::clone(&shared.engine);
-                let workers = Arc::clone(&shared.workers);
-                let send = send.clone();
-                // A watch starts on a blocking thread too: it reads the git
-                // status and the folders of the worktree.
-                let (client, wake) = (attached.client, attached.waker());
-                if matches!(&request, Request::OpenWorkspace(open) if open.watch == Some(true)) {
-                    watching_workspace = true;
-                }
-                let last_open = Arc::clone(&last_open);
-                let workspace = Arc::clone(&workspace);
-                let changed = Arc::clone(&changed);
-                let (remote, admission) = (attached.remote, attached.admission);
-                let grant = attached.grant();
-                let lifetime = attached.lifetime.clone();
-                requests.spawn(async move {
-                    let Ok(worker) = workers.acquire_owned().await else {
-                        return;
-                    };
-                    let value = tokio::task::spawn_blocking(move || {
-                        let _worker = worker;
-                        if let Some((display, profile)) = display {
-                            let mut store = display.lock().unwrap();
-                            let _primary = profile.writing().map_err(|_| {
-                                refusal(
-                                    ErrorCode::FailedPrecondition,
-                                    crate::access::SECONDARY.into(),
-                                )
-                            })?;
-                            return store.request(request);
-                        }
-                        match (request, remote) {
-                            (Request::OpenWorkspace(target), remote)
-                                if target.watch == Some(true) =>
-                            {
-                                admitted(&engine, admission, || {
-                                    workspace
-                                        .lock()
-                                        .unwrap()
-                                        .read(&engine, target, remote.is_some(), move || {
-                                            changed.notify_one()
-                                        })
-                                        .map(Response::Workspace)
-                                })
-                            }
-                            (Request::WatchWorktree(target), remote) => {
-                                admitted(&engine, admission, || {
-                                    if remote.is_some() {
-                                        engine.refuse_outside_projects(&Request::WatchWorktree(
-                                            target.clone(),
-                                        ))?;
-                                    }
-                                    // A watch registers only while the
-                                    // connection is open; the engine
-                                    // refuses one after a contraction.
-                                    lifetime
-                                        .while_open(|| {
-                                            engine.watch_worktree(&target.worktree, client, wake)
-                                        })
-                                        .unwrap_or_else(|| {
-                                            let message = "The connection ended.".to_owned();
-                                            Err(refusal(ErrorCode::FailedPrecondition, message))
-                                        })
-                                        .map(|()| Response::Done(Done {}))
-                                })
-                            }
-                            (
-                                mut request @ (Request::OpenWorkspace(_)
-                                | Request::WriteWorkspace(_)),
-                                peer,
-                            ) => {
-                                let mut last = last_open.lock().unwrap();
-                                if let Request::WriteWorkspace(write) = &mut request
-                                    && write.expected_version.is_none()
-                                    && let Some((key, version)) = &*last
-                                    && key == &write.path
-                                {
-                                    write.expected_version.clone_from(version);
-                                }
-                                let response = match peer {
-                                    Some(peer) => engine.handle_granted(
-                                        request,
-                                        &peer,
-                                        admission.unwrap_or_else(|| engine.admission()),
-                                        &grant,
-                                    ),
-                                    None => engine.handle(request),
-                                }?;
-                                if let Response::Workspace(current) = &response {
-                                    *last = Some((current.key.clone(), current.version.clone()));
-                                }
-                                Ok(response)
-                            }
-                            // The grant of the device decides what the folder
-                            // picker reaches (`vvorkflow_engine::Grant`).
-                            (request, Some(peer)) => engine.handle_granted(
-                                request,
-                                &peer,
-                                admission.unwrap_or_else(|| engine.admission()),
-                                &grant,
-                            ),
-                            (request, None) => engine.handle(request),
-                        }
-                    })
-                    .await
-                    .unwrap_or_else(|error| {
-                        let message = format!("The request stopped: {error}");
-                        Err(refusal(ErrorCode::FailedPrecondition, message))
-                    });
-                    answer(&send, id, value).await;
-                });
-            }
+            Routed::Work(work) => reader.dispatch(id, work, display).await,
+        };
+        if let Handled::Close = handled {
+            return;
         }
     }
 }
@@ -1760,6 +1038,14 @@ async fn close(send: &mpsc::Sender<Message>, code: CloseCode, reason: &'static s
 
 fn refusal(code: ErrorCode, message: String) -> EngineError {
     EngineError { code, message }
+}
+
+/// The error of a request whose blocking thread stopped.
+fn stopped(error: tokio::task::JoinError) -> EngineError {
+    refusal(
+        ErrorCode::FailedPrecondition,
+        format!("The request stopped: {error}"),
+    )
 }
 
 #[cfg(test)]
