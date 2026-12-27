@@ -216,10 +216,13 @@ The update preserves the device identity, permissions and routes.
    When the protocol version of a remote engine differs, the app shows the error, and the user updates the engine on that machine.
 6. The manager reads the local engine version and outgoing mail connections from the private local access endpoint when it opens or the user requests a refresh.\
    The snapshot contains no credentials.\
+   During a read, the manager can show the last version of each engine and the [local access summary](protocol.md#desktop-display-values).\
+   The summary MUST NOT enable changes to local access.\
+   An earlier reachability check cannot confirm a Pager connection.\
    A link is connected after authentication and the first roster exchange, even if the remote roster is empty.\
    Older engines can omit the snapshot.\
    The manager MUST distinguish missing status from a disconnected link.
-7. For the current remote connection, compare the stable `engineVersion` from the authenticated greeting with the release of the app.\
+7. For the current remote connection, compare the stable `engineVersion` from the current authenticated greeting with the release of the app.\
    If the engine is older, **Server update available** takes the place of the engine icon and opens the [Linux update commands](../../README.md#update-the-linux-user-service) over the list.\
    The header of the section of that engine in the [Workspaces view](workbench.md#workspaces-view) (rule 12) has the same button.\
    Each command has its own copy button.\

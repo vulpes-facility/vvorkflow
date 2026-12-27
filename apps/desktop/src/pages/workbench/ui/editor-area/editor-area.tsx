@@ -78,6 +78,7 @@ export function EditorArea({
     return () => listeners.abort()
   }, [])
   return (
+    // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- It takes the keys of the tabs before Dockview, in the capture phase.
     <main
       ref={area}
       aria-label="Editor"

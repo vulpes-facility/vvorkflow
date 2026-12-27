@@ -17,7 +17,12 @@ import { EngineDialog } from './engine-dialog'
 import { Grants, PermissionNames } from './pairing'
 import { AddEngine, type Method } from './add-engine'
 import type { EngineSource } from '../../model/engines'
-import type { AccessState, Permission } from '@/shared/api'
+import {
+  accessDisplay,
+  engineDisplay,
+  type AccessState,
+  type Permission,
+} from '@/shared/api'
 
 const questions = {
   remove: {
@@ -101,7 +106,20 @@ export function EngineSettings({
     removing && source.drafts && !counting
       ? draftWarning(drafts.isError ? null : drafts.data!, 'engine')
       : undefined
-  const blocked = busy || receiving
+  const summary = access && accessDisplay(cache)
+  const preview =
+    summary && !local.data
+      ? {
+          ...summary,
+          enabled: list.data?.remoteEnabled ?? summary.enabled,
+          address: null,
+          addresses: [],
+          devices: [],
+          problem: null,
+        }
+      : undefined
+  const waitingForAccess = !!access && (local.isFetching || !local.isSuccess)
+  const blocked = busy || receiving || waitingForAccess
   async function refresh() {
     await Promise.all([
       cache.invalidateQueries({ queryKey: ['engines'] }),
@@ -177,9 +195,11 @@ export function EngineSettings({
     }
     setNotice(undefined)
   }
-  const localState = local.isError ? undefined : local.data
-  const ready = !access || !!(localState?.address && localState.peers)
-  const enabled = localState?.enabled ?? ready
+  const localState = local.data
+  const ready =
+    !access || !!(local.isSuccess && localState?.address && localState.peers)
+  const enabled = localState?.enabled ?? preview?.enabled ?? ready
+  const shown = localState ?? preview
   if (method && ready)
     return (
       <AddEngine
@@ -257,8 +277,20 @@ export function EngineSettings({
           aria-label="Peer connections"
           className="grid min-w-0 gap-3 border-b border-hairline pb-3"
         >
-          {local.isLoading && <p role="status">Checking local engine…</p>}
-          {local.error ? (
+          {local.isLoading && !shown && (
+            <p role="status">Checking local engine…</p>
+          )}
+          {shown && (
+            <AccessSettings
+              access={access}
+              data={shown}
+              disabled={busy || waitingForAccess}
+              onBusy={setBusy}
+              onPairing={setReceiving}
+              onConnect={() => start('pair')}
+            />
+          )}
+          {local.error && (
             <div className="grid justify-items-start gap-2">
               <p
                 role="alert"
@@ -274,17 +306,6 @@ export function EngineSettings({
                 Retry
               </Button>
             </div>
-          ) : (
-            localState && (
-              <AccessSettings
-                access={access}
-                data={localState}
-                disabled={busy || local.isFetching}
-                onBusy={setBusy}
-                onPairing={setReceiving}
-                onConnect={() => start('pair')}
-              />
-            )
           )}
         </section>
       )}
@@ -330,7 +351,12 @@ export function EngineSettings({
                   engine.id === null
                     ? (localState?.buildLabel ?? localState?.version)
                     : undefined
-                const release = (selected ? version : undefined) ?? localVersion
+                const { facts, reachability } = engineDisplay(cache, engine.id)
+                const release =
+                  (selected ? version : undefined) ??
+                  localVersion ??
+                  facts?.buildLabel ??
+                  facts?.engineVersion
                 function ask(button: HTMLElement, action: EngineAction) {
                   // In WebKit a click can focus the row. Escape can arrive
                   // before the dialog moves focus to Cancel.
@@ -395,9 +421,13 @@ export function EngineSettings({
                           engine.id !== null &&
                           (!device || device.permissions.includes('mail')) && (
                             <span className="text-xs text-muted-foreground">
-                              {local.isFetching
-                                ? 'Checking Pager…'
-                                : mailStatus(status, engine.address)}
+                              {status
+                                ? mailStatus(status, engine.address)
+                                : reachability === 'offline'
+                                  ? 'Last seen offline'
+                                  : !shown && local.isFetching
+                                    ? 'Checking Pager…'
+                                    : 'Pager status unavailable'}
                             </span>
                           )
                         )}
@@ -562,6 +592,7 @@ export function EngineSettings({
               <label className="grid min-w-0 gap-1 text-xs font-medium">
                 Address
                 <Input
+                  // oxlint-disable-next-line jsx-a11y/no-autofocus -- The dialog moves the focus to its field when it opens.
                   autoFocus
                   value={confirm.address ?? ''}
                   placeholder="build-box:7879"

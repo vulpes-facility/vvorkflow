@@ -8,7 +8,7 @@
 import type { ZoomStep } from '@/shared/text-size'
 
 /** The zoom levels of the windows; each level is 1.2 times the level below. */
-export const WINDOW_ZOOM_LEVELS = { min: -4, max: 5 } as const
+const WINDOW_ZOOM_LEVELS = { min: -4, max: 5 } as const
 
 /** The event that asks a terminal for a zoom step, with the step as detail. */
 export const zoomEvent = 'vvorkflow:zoom'

@@ -9,6 +9,7 @@ import {
   DialogTitle,
 } from '@/shared/ui'
 import type { CloseRequest } from '../../model/close-guard'
+import { plural } from '@/shared/lib'
 
 interface CloseDialogProps {
   /** The close that waits for the answer, or none. */
@@ -86,7 +87,7 @@ export function CloseDialog({ request, onDone }: CloseDialogProps) {
                 variant="destructive"
                 onClick={() => answer('discard')}
               >
-                {terminals.length === 1 ? 'End terminal' : 'End terminals'}
+                End {plural(terminals.length, 'terminal')}
               </Button>
             </DialogFooter>
           </>

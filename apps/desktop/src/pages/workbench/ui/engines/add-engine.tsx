@@ -82,6 +82,7 @@ export function AddEngine({
         <label className="grid min-w-0 gap-1 text-xs font-medium">
           Name
           <Input
+            // oxlint-disable-next-line jsx-a11y/no-autofocus -- The dialog moves the focus to its first field when it opens.
             autoFocus
             placeholder="Build box"
             value={name}

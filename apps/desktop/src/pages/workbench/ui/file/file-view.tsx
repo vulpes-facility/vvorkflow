@@ -17,6 +17,7 @@ import { UNAVAILABLE_VERSION } from '../editor/text-session'
 import { DiffEditor } from '../editor/diff-editor'
 import { ConflictDialog } from './conflict-dialog'
 import type { Reveal } from '../editor/reveal'
+import { absoluteName } from '@/shared/lib'
 
 interface FileViewProps {
   git?: import('../../model/source-control').GitSource
@@ -72,7 +73,7 @@ export function FileView({
   const file = useOpenFile(tabFile, diff)
   const { reread, save } = file
   const editor = useRef<EditorHandle>(null)
-  const name = path.split(/[/\\]/).at(-1) ?? path
+  const name = absoluteName(path)
   // The panes of the file, and its diff, show one text.
   const key = tabFile.document
   const [changed, setChanged] = useState(false)

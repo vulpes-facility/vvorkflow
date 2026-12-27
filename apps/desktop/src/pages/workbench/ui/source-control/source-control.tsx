@@ -34,6 +34,7 @@ import {
 } from '../../model/row-open'
 import { PathMenuItems } from '../path-menu-items'
 import { History } from './history'
+import { errorText, relativeName } from '@/shared/lib'
 
 interface Props {
   source: GitSource
@@ -120,7 +121,9 @@ function Changes({
   if (!state)
     return (
       <div className="flex items-center justify-between gap-1 px-3">
-        <p role="status">{git.error?.message ?? 'Reading changes…'}</p>
+        <p role="status">
+          {git.error ? errorText(git.error) : 'Reading changes…'}
+        </p>
         {refresh}
       </div>
     )
@@ -184,7 +187,7 @@ function Changes({
                     {code}
                   </span>
                   <FileTypeIcon
-                    name={path.slice(path.lastIndexOf('/') + 1)}
+                    name={relativeName(path)}
                     className="size-icon-sm"
                   />
                   <button

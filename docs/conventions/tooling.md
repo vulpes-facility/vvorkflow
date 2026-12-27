@@ -7,7 +7,12 @@ This file gives only the rules that are different from that plugin, or that it d
    create-vite 9 makes oxlint the linter of the `react-compiler-ts` template.\
    In `apps/desktop/src`, the rule `no-restricted-imports` refuses `listen` and `once` of `@tauri-apps/api/event`, because a global listener also hears the events that the app core sends to the other windows.\
    `onWindowEvent` of `src/shared/api/window.ts` listens on the current window.\
-   The same rule refuses the `cn` package, because only `cn` of `src/shared/lib` knows the names of the theme ([design.md](design.md#tokens), rule 3).
+   The same rule refuses the `cn` package, because only `cn` of `src/shared/lib` knows the names of the theme ([design.md](design.md#tokens), rule 3).\
+   The list of plugins in `.oxlintrc.json` replaces the default list, so it names `jsx-a11y` with `react`, `typescript` and `oxc`, and the rules of accessibility run.\
+   `jsx-a11y/prefer-tag-over-role` is off: a status is a block with `role="status"` ([design.md](design.md#shell), rule 8), not `output`, which is the result of a form, and the code keeps the roles of its composite widgets, such as a listbox with `aria-activedescendant`.\
+   A scroll area with the role `region` or `group` takes the focus, so that the keyboard can scroll it (WCAG 2.2 SC 2.1.1), and `jsx-a11y/no-noninteractive-tabindex` accepts these roles.\
+   `jsx-a11y/label-has-associated-control` knows `Input` and `Checkbox` as controls, and `jsx-a11y/no-noninteractive-element-to-interactive-role` accepts the lists, the rows and the grids of composite widgets.\
+   Each other exception is a comment `oxlint-disable-next-line` with its reason after `--`, on the line before the finding.
 2. Keep the shadcn components in `apps/desktop/src/shared/ui/`.\
    `components.json` points shadcn at the `shared` segments of Feature-Sliced Design.\
    You MAY change their classes to fit the design, but keep their structure and their exports, so that the diff of a later `shadcn add` stays small.\

@@ -76,6 +76,7 @@ export function TerminalFindBar({
 
   return (
     <TooltipProvider>
+      {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- The keys of its field and buttons bubble here. */}
       <div
         data-terminal-find
         className="absolute top-1 right-2 z-10 flex w-96 max-w-full items-center gap-1 rounded-md border border-border bg-chrome p-1 font-sans text-ui text-chrome-foreground shadow-overlay"

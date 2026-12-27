@@ -18,7 +18,7 @@ import {
   type SessionInfo,
 } from '@/shared/api'
 import { pathStatus } from '@/shared/git'
-import { displayPath } from '@/shared/lib'
+import { displayPath, relativeName } from '@/shared/lib'
 import { Button } from '@/shared/ui'
 import { FileCopySheet } from './file-copy-sheet'
 import type { Connection, CopyTarget } from '../api/computers'
@@ -328,9 +328,7 @@ export function Workspace({
       ) : searching ? null : (
         <>
           <TopBar
-            title={
-              path.split('/').at(-1) || folder?.tree.name || workspace.name
-            }
+            title={relativeName(path) || folder?.tree.name || workspace.name}
             detail={path || folder?.tree.branch || connection.computer.name}
             back={() => void back()}
           >
@@ -400,7 +398,7 @@ export function Workspace({
                 {edits.map((draft) => (
                   <Row
                     key={JSON.stringify([draft.worktree, draft.path])}
-                    icon={{ file: draft.path.split('/').at(-1)! }}
+                    icon={{ file: relativeName(draft.path) }}
                     title={draft.path}
                     detail={displayPath(draft.worktree)}
                     action={() => {

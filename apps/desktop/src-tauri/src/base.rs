@@ -45,6 +45,7 @@ pub struct BaseEngine {
     hold: Mutex<Option<Hold>>,
     // Serialize only the local mutations. Reads of peers stay parallel.
     write: tokio::sync::Mutex<()>,
+    pub(super) inventory: super::agent_home::Scans,
 }
 
 struct Hold {
@@ -58,6 +59,49 @@ impl Drop for Hold {
         self.supervisor.abort();
         for listener in self.listeners.values() {
             listener.abort();
+        }
+    }
+}
+
+// Only these live replies can supply engine facts. Parsing the reply as
+// the protocol type drops roots, grants, program paths and arguments.
+pub(super) enum Observation {
+    Greeting,
+    Profiles,
+}
+
+impl Observation {
+    pub fn of(request: &Request) -> Option<Self> {
+        match request {
+            Request::Hello(_) => Some(Self::Greeting),
+            Request::ListProfiles(_) => Some(Self::Profiles),
+            _ => None,
+        }
+    }
+
+    pub fn project(&self, value: &serde_json::Value) -> Option<DisplaySlice> {
+        use vvorkflow_protocol::{DisplayFacts, DisplayProfile, TerminalProfile, Welcome};
+        match self {
+            Self::Greeting => {
+                let welcome: Welcome = serde_json::from_value(value.clone()).ok()?;
+                Some(DisplaySlice::Facts(DisplayFacts {
+                    protocol: welcome.protocol,
+                    engine_version: welcome.engine_version,
+                    build_label: welcome.build_label,
+                }))
+            }
+            Self::Profiles => {
+                let profiles: Vec<TerminalProfile> = serde_json::from_value(value.clone()).ok()?;
+                Some(DisplaySlice::Profiles(
+                    profiles
+                        .into_iter()
+                        .map(|profile| DisplayProfile {
+                            name: profile.name,
+                            default: profile.default,
+                        })
+                        .collect(),
+                ))
+            }
         }
     }
 }
@@ -439,9 +483,12 @@ pub async fn bootstrap(
     } else if let Some(mut snapshot) = snapshot {
         result.engines = views.engine_list(label, catalog(&app).await?);
         let allowed = eligible(&result.engines);
-        snapshot
-            .entries
-            .retain(|e| e.engine.as_ref().is_none_or(|id| allowed.contains(id)));
+        snapshot.entries.retain(|e| {
+            if matches!(e.value, DisplaySlice::Inventory(_)) {
+                return result.engines.current.is_none() && e.engine.is_none();
+            }
+            e.engine.as_ref().is_none_or(|id| allowed.contains(id))
+        });
         // Reading a local backup for the first time can require disk I/O.
         // Keep it inside the same budget and off the runtime threads.
         let asking = label.to_owned();
@@ -467,6 +514,29 @@ mod tests {
     use super::*;
     use tokio::time::timeout;
     use vvorkflow_server::{Endpoint, Limits, serve_configured};
+
+    #[test]
+    fn only_display_fields_leave_a_live_response() {
+        use serde_json::json;
+        let hello = json!({"root":"/private","protocol":21,"engineVersion":"1.2.3",
+            "buildLabel":"preview","permissions":[]});
+        let facts = Observation::Greeting.project(&hello).unwrap();
+        assert_eq!(
+            serde_json::to_value(facts).unwrap(),
+            json!({"kind":"facts",
+            "data":{"protocol":21,"engineVersion":"1.2.3","buildLabel":"preview"}})
+        );
+        let profiles =
+            json!([{"name":"shell","program":"/bin/sh","arguments":["private"],"default":true}]);
+        let names = Observation::Profiles.project(&profiles).unwrap();
+        assert_eq!(
+            serde_json::to_value(names).unwrap(),
+            json!({"kind":"profiles",
+            "data":[{"name":"shell","default":true}]})
+        );
+        assert!(Observation::Greeting.project(&profiles).is_none());
+        assert!(Observation::Profiles.project(&hello).is_none());
+    }
 
     #[test]
     fn only_saved_available_sources_fit_in_a_read() {

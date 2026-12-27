@@ -6,6 +6,7 @@ import type {
   readMail,
   readMailHistory,
 } from '@/shared/api'
+import { absoluteName } from '@/shared/lib'
 
 export type MailSnapshot = Awaited<ReturnType<typeof readMail>>
 export type MailRun = MailSnapshot['runs'][number]
@@ -170,14 +171,7 @@ export function agentGroups(
   workspace: string,
   machine: string,
 ): AgentGroup[] {
-  const label = Array.from(
-    workspace
-      .replace(/[\\/]+$/, '')
-      .split(/[\\/]/)
-      .at(-1) ?? '',
-  )
-    .slice(0, 128)
-    .join('')
+  const label = Array.from(absoluteName(workspace)).slice(0, 128).join('')
   const query = filter.trim().toLowerCase()
   const groups = new Map<string, AgentGroup>()
   const ended: PagerAgent[] = []

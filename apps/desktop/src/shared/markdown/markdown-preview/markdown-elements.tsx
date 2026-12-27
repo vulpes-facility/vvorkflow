@@ -73,6 +73,7 @@ export function Link({
   const link = (
     <a
       {...props}
+      // oxlint-disable-next-line jsx-a11y/no-redundant-roles -- The anchor has no href, so it needs the role of a link.
       role="link"
       tabIndex={0}
       data-href={href}

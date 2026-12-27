@@ -11,6 +11,7 @@ import { showsIn } from '../model/terminal-owner'
 import { parseTabs, terminalsOf } from '../model/workspace-tabs'
 import {
   createSession,
+  engineDisplay,
   isTauri,
   killSession,
   listProfiles,
@@ -114,11 +115,13 @@ export function useEngineTerminals(
   }>({ ids: new Set() })
   const available = isTauri()
   const key = workspace?.key
-  const profiles = useQuery({
+  const cache = useQueryClient()
+  const profileRead = useQuery({
     queryKey: ['terminal-profiles'],
     queryFn: listProfiles,
     enabled: available,
-  }).data
+  })
+  const profiles = profileRead.data ?? engineDisplay(cache).profiles
   const { terminals, otherTerminals } = useMemo(() => {
     const detached = new Set(parseTabs(workspace?.state)?.detached)
     const owner = {
@@ -147,7 +150,6 @@ export function useEngineTerminals(
       })),
     [key],
   )
-  const cache = useQueryClient()
   const newTerminalWith = useCallback(
     async (start?: TerminalStart, viewed?: string) => {
       // A terminal starts in the workspace that the window shows when the
@@ -159,6 +161,17 @@ export function useEngineTerminals(
         const run = typeof start === 'object' ? start : undefined
         const install = run && !run.inWorkspace
         const cwd = install ? undefined : await folder(viewed)
+        if (
+          typeof start === 'string' &&
+          !cache.getQueryData(['terminal-profiles'])
+        ) {
+          const current = await cache.fetchQuery({
+            queryKey: ['terminal-profiles'],
+            queryFn: listProfiles,
+          })
+          if (!current.some((profile) => profile.name === start))
+            throw new Error('The terminal profile is no longer available.')
+        }
         const profile =
           typeof start === 'object'
             ? undefined
@@ -215,7 +228,9 @@ export function useEngineTerminals(
         showTerminal,
         requestedTerminal,
         profiles: profiles?.map((profile) => profile.name),
-        defaultProfile: profiles?.find((profile) => profile.default)?.name,
+        // Only a live default can determine how to quote a launch command.
+        defaultProfile: profileRead.data?.find((profile) => profile.default)
+          ?.name,
         newTerminal,
         newTerminalWith,
         killTerminal,

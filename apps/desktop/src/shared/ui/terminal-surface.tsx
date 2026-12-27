@@ -18,7 +18,7 @@ import {
   type TerminalSession,
   type TerminalSink,
 } from '@/shared/api'
-import { readColorToken, readToken } from '@/shared/lib'
+import { primaryModifier, readColorToken, readToken } from '@/shared/lib'
 import { defaultTerminalFontSize } from '@/shared/text-size'
 import { webUrl } from '../lib/paths/web-address'
 import { Button } from './button'
@@ -294,8 +294,7 @@ export function TerminalSurface({
   useEffect(() => {
     const element = host.current
     if (!element) return
-    const activates = (event: MouseEvent) =>
-      mac ? event.metaKey : event.ctrlKey
+    const activates = (event: MouseEvent) => primaryModifier(event, mac)
     // Read the font from the token: a hidden panel is detached, and a
     // detached element has no computed font.
     function options() {

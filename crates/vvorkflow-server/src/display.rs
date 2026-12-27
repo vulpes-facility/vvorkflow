@@ -14,7 +14,9 @@ const BUDGET: usize = 32 * 1024 * 1024;
 const SPACE: usize = BUDGET - 256 * 1024;
 const MAX_ENTRY: usize = 1024 * 1024;
 const MAX_SOURCE: usize = 128;
-const SLOTS: usize = (MAX_DISPLAY_PEERS + 1) * 5;
+// Rows, reachability, facts and profile names per engine, plus local
+// sharing, access and inventory.
+const SLOTS: usize = (MAX_DISPLAY_PEERS + 1) * 4 + 3;
 
 struct Slot {
     source: Option<Box<str>>,
@@ -153,9 +155,12 @@ impl Store {
             return Err(invalid());
         }
         match &write.value {
-            DisplaySlice::Sharing(_) | DisplaySlice::Inventory(_) if source.is_some() => {
+            DisplaySlice::Sharing(_) | DisplaySlice::Inventory(_) | DisplaySlice::Access(_)
+                if source.is_some() =>
+            {
                 return Err(invalid());
             }
+            DisplaySlice::Profiles(rows) if rows.len() > 256 => return Err(full()),
             DisplaySlice::Inventory(inventory)
                 if inventory.files.len() > 4096
                     || inventory.plugins.len() > 64
@@ -291,6 +296,46 @@ mod tests {
                 sources: names.iter().map(|s| s.to_string()).collect(),
             })
             .unwrap()
+    }
+
+    #[test]
+    fn profiles_follow_their_engine_and_local_inventory_and_access_never_follow_a_peer() {
+        use vvorkflow_protocol::{DisplayAccess, DisplayInventory, DisplayProfile};
+        let mut store = Store::default();
+        let start = snapshot(&store, &[]).version;
+        let peer = Some("peer");
+        let access = DisplaySlice::Access(DisplayAccess {
+            managed: true,
+            enabled: false,
+            peers: true,
+        });
+        let inventory = DisplaySlice::Inventory(DisplayInventory {
+            programs: vec![],
+            files: vec!["AGENTS.md".into()],
+            plugins: vec![],
+        });
+        for value in [access, inventory] {
+            assert!(store.publish(write(&start, peer, value.clone())).is_err());
+            store.publish(write(&start, None, value)).unwrap();
+        }
+        let profiles = DisplaySlice::Profiles(vec![DisplayProfile {
+            name: "sh".into(),
+            default: true,
+        }]);
+        store
+            .publish(write(&start, peer, profiles.clone()))
+            .unwrap();
+        assert_eq!(snapshot(&store, &[]).entries.len(), 2);
+        let saved = snapshot(&store, &["peer"]);
+        assert!(saved.entries.iter().any(|e| e.value == profiles));
+        store
+            .invalidate(InvalidateDisplay {
+                at: saved.version,
+                scope: DisplayScope::Peers,
+            })
+            .unwrap();
+        assert_eq!(snapshot(&store, &["peer"]).entries.len(), 2);
+        assert!(store.publish(write(&start, peer, profiles)).is_err());
     }
 
     #[test]

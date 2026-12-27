@@ -13,7 +13,12 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { FileTypeIcon } from '@/shared/file-icon'
 import { GitStatusMark, gitStatusLabel, gitStatusTint } from '@/shared/git'
-import { cn, useVirtualRows, type Platform } from '@/shared/lib'
+import {
+  cn,
+  type Platform,
+  primaryModifier,
+  useVirtualRows,
+} from '@/shared/lib'
 import {
   ContextMenu,
   ContextMenuContent,
@@ -216,7 +221,7 @@ export function ExplorerTree({
 
   function click(node: TreeNode, event: React.MouseEvent) {
     if (mac && event.ctrlKey) return
-    const mod = mac ? event.metaKey : event.ctrlKey
+    const mod = primaryModifier(event, mac)
     if (event.shiftKey) apply(selectRange(selection, rows, node.id, mod))
     else if (mod) apply(selectToggle(selection, node.id))
     else {
@@ -308,9 +313,7 @@ export function ExplorerTree({
     const { node } = row
     const place = placeOf(node)
     const from = sources(place)
-    const mod = mac
-      ? event.metaKey && !event.ctrlKey
-      : event.ctrlKey && !event.metaKey
+    const mod = primaryModifier(event, mac, true)
     if (
       mod &&
       !event.altKey &&
@@ -434,6 +437,7 @@ export function ExplorerTree({
             <li
               key={item.key}
               role="none"
+              // oxlint-disable-next-line jsx-a11y/role-supports-aria-props -- The spacer of the virtual list stays out of the accessibility tree.
               aria-hidden
               style={{ height: item.height }}
             />
@@ -465,7 +469,7 @@ export function ExplorerTree({
               // before moving the focus to this row.
               if (
                 event.button === 0 &&
-                (event.shiftKey || (mac ? event.metaKey : event.ctrlKey))
+                (event.shiftKey || primaryModifier(event, mac))
               )
                 event.preventDefault()
             }}
@@ -699,6 +703,7 @@ function Row({
         : kindIcons[node.kind]
   const tint = node.status ? gitStatusTint[node.status] : undefined
   return (
+    // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions -- The tree takes the keys of its rows, and the row takes the pointer.
     <div
       onClick={onClick}
       onDoubleClick={onDoubleClick}

@@ -2011,6 +2011,7 @@ test(
     writeFileSync(join(far, 'projects', 'remote', 'far.md'), '# far\n')
     const port = await freePort()
     const gate = await remoteGate(port)
+    const farVersion = '[aria-label="Status"] button[title^="Engine v"]'
     let beforeRestart: number[] = []
     const token = randomBytes(24).toString('hex')
     const server =
@@ -2143,6 +2144,10 @@ test(
         await switchEngine(session, await recent(farRows, 'remote'), 'Far box')
         await checkWarmRows(session)
         await session.wait(farRows + '[aria-current="true"]')
+        await until(
+          () => session.findText(farVersion, 'Far box'),
+          'the remote greeting supplies the engine version',
+        )
         beforeRestart = localProcess()
         assert.ok(beforeRestart.length)
       } finally {
@@ -2158,6 +2163,10 @@ test(
         ).catch(async (thrown: unknown) => {
           throw new Error(`${String(thrown)}: ${await describe(session)}`)
         })
+        assert.ok(
+          await session.findText(farVersion, 'Far box'),
+          'the base supplies the remote version while replies are held',
+        )
         assert.deepEqual(localProcess(), beforeRestart)
         await checkWarmRows(session)
         await (await session.wait(workspaceTab)).click()

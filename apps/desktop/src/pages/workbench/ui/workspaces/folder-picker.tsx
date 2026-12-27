@@ -324,6 +324,7 @@ export function FolderPicker({
           {rows.map((row, i) => {
             const Icon = row.link ? FolderSymlink : Folder
             return (
+              // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/interactive-supports-focus -- The list keeps the focus and takes the keys (aria-activedescendant).
               <div
                 role="option"
                 id={id + i}
