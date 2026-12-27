@@ -100,7 +100,9 @@ It MUST NOT send input to the program.
 From protocol 18, `session.clear` requires the terminal permission.
 The engine changes the state under the session lock and marks a new screen for each visible attached client.
 A hidden client gets the cleared state at the next attach.
-If an earlier engine reports that it does not know the method, only the local view clears.
+The primary engine knows the protocol that each earlier engine took at `hello`.
+For a session of an earlier engine of a protocol before 18, it answers `session.clear` itself with `failedPrecondition`, and does not send the request to that engine, which does not know it.
+On `failedPrecondition`, only the local view clears.
 In that case the next attach can bring the old lines back.
 
 On Windows, ConPTY keeps its own cursor row.
@@ -593,7 +595,9 @@ An existing shell keeps its host until the session ends.
    The keys of a terminal of a session on Windows also use private parts of xterm.js, with the same kind of test ([Keys on Windows](#keys-on-windows), rule 6).
 6. For each block of output, the engine selects one attached client to answer the queries of the program.\
    The client uses its terminal for the answers, for example the cursor position, device attributes and colors.\
-   The engine selects the first queue that can receive the block, with priority for a client that cannot read passive output.\
+   The engine selects the queue of the most recently active client that can receive the block, with priority for a client that cannot read passive output, as an earlier terminal always answers.\
+   A client is active in a session when it attaches it, writes input to it, changes its size or clears it, as the most recently active client sets the size (Attach, output, and input, rule 6).\
+   So a client whose peer is gone, which the engine ends after its silent time ([Engine process](engine.md#engine-process), rule 7), does not keep the queries from the client that the user works in.\
    A client that watches only for the end, waits for a screen, is behind (Attach, output, and input, rule 4), hid its terminal (Attach, output, and input, rule 2) or would exceed the queue limit cannot receive the block.\
    After a detach, the next block uses the remaining queues.\
    The block that completes a split query sets which client answers it.\
@@ -614,6 +618,8 @@ An existing shell keeps its host until the session ends.
    When the writer of the connection is ready for it, the engine makes the screen frame from the state of that moment and takes the mark away, in one step under the lock of the session; the output after that moment goes to the queue.\
    So the client gets the answer, then the screen, then each byte of output after it, with no byte lost and no byte twice, and the engine keeps at most one screen frame for a client at a time.\
    The writer of the connection sends the answers before the frames that are ready at the same time, so that the answer of a request comes before the frames that it causes.\
+   The sessions of a connection take turns: in each take, the writer takes at most 16 KiB of the queued output of each session, and the rest of that session at its next turn, after the answers that wait.\
+   So the echo of one terminal, such as the composition of Korean input, waits behind at most 16 KiB of the output of each other session of the connection, and not behind all of it.\
    `session.attach` on an attached session asks for the screen again.\
    A session that ended answers `notFound`, and sends nothing.
 2. `session.detach` stops the screen and output for this client.\
@@ -625,7 +631,8 @@ An existing shell keeps its host until the session ends.
    Until the next `session.attach`, which brings the full screen, the engine queues no output and no size change of that session for that client.\
    It queues only what the hidden terminal needs: the title sequence (OSC 2) after each read that sets a title, so that the tab shows it; a snapshot and the query for each query that no other client answers (Screen state, rule 6); and the full screen before the end of the session, so that the terminal shows the last output.\
    A client that is not attached gets `notFound`, also for a session of an engine of an earlier version, which keeps sending the output of the session to the terminal.\
-   The web UI hides a session while none of its terminals shows, and attaches it again when one shows; after `connection.closed`, it attaches each session again and hides it again if no terminal of it shows.
+   The web UI hides a session while none of its terminals shows, and attaches it again when one shows; after `connection.closed`, it attaches each session again and hides it again if no terminal of it shows.\
+   After `session.detached` ([Protocol](protocol.md#protocol), rule 13), it does the same only for the sessions that the event names.
 3. Terminal output is a binary frame.\
    Byte 0 is the kind, and bytes 1 to 16 are the session id.\
    Kind 0 is output: the other bytes are the next bytes of the program.\
@@ -693,6 +700,17 @@ An existing shell keeps its host until the session ends.
    Check immediate close with and without an attached client, normal shell exit, and shutdown of active sessions.\
    The change MUST preserve the exit event and MUST NOT affect a different session.\
    Known limit: a program that left the terminal, or a background job that ignores SIGHUP, can continue.
+10. On Windows, the console host of a session (`OpenConsole.exe` or `conhost.exe`) MUST end with the session.\
+    The host usually ends when its ConPTY closes or when the engine process ends.\
+    A host that another program holds, or that hangs, does not: it stays with its shell, and its program file stays in use, which blocks a later build or update.\
+    So the engine puts the host and the shell of each session in a job object that ends them when it closes.\
+    The job closes when the session is gone and when the engine process ends in any way, also in a crash or a failed test.\
+    10 seconds after the ConPTY closes, the engine also ends what is left in the job.\
+    That is longer than the time that Windows gives each console program to handle the close of its console (5 seconds by default).\
+    The close of the ConPTY can wait for the host, so it runs on its own thread.\
+    A program that the shell starts is not in the job, so it continues as after the close of a console window.\
+    The engine finds the host of each new ConPTY as the new `OpenConsole.exe` or `conhost.exe` child of its own process, and it opens one ConPTY at a time for this.\
+    Known limit: a host that the engine cannot find, or a session whose job the system refuses, has no job, and its host can stay as before.
 
 ### Engine stop with sessions
 

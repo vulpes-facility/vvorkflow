@@ -6,7 +6,7 @@
  * shows the screen that the engine keeps (docs/architecture/terminals.md,
  * "Screen state").
  */
-export const REPEAT_LINES = 1
+const REPEAT_LINES = 1
 
 /** The part of xterm.js that a limit of REP needs: the browser or headless terminal. */
 interface RepeatTerminal {

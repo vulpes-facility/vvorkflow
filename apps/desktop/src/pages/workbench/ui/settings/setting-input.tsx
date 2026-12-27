@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Button, ErrorMark, Input } from '@/shared/ui'
+import { imeKey } from '@/shared/lib'
 export type Range = readonly [min: number, max: number, decimal?: boolean]
 
 export function SettingInput({
@@ -67,7 +68,7 @@ export function SettingInput({
             commit()
         }}
         onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing) return
+          if (imeKey(event.nativeEvent)) return
           if (event.key === 'Enter') {
             event.preventDefault()
             commit()

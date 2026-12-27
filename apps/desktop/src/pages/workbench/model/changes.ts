@@ -1,6 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { createContext, useEffect } from 'react'
 import type { WorktreeChange } from '@/shared/api'
+import { relativeParent } from '@/shared/lib'
 
 /**
  * The changes of the worktrees, such as the watch of the engine
@@ -28,10 +29,7 @@ export interface ChangeSource {
 export const ChangesContext = createContext<ChangeSource | undefined>(undefined)
 
 /** The time after the last change of a worktree before its git status reads again. */
-export const STATUS_DELAY = 300
-
-const parentOf = (path: string) =>
-  path.slice(0, Math.max(0, path.lastIndexOf('/')))
+const STATUS_DELAY = 300
 
 /**
  * Whether a change makes a query of the page read again: a folder of the
@@ -46,7 +44,7 @@ export function readsAgain(change: WorktreeChange, key: readonly unknown[]) {
   if (kind === 'explorer' && key[2] === 'directory')
     return (
       key[3] === worktree &&
-      (paths === null || paths.some((path) => parentOf(path) === key[4]))
+      (paths === null || paths.some((path) => relativeParent(path) === key[4]))
     )
   if (kind === 'file' || kind === 'document')
     return (

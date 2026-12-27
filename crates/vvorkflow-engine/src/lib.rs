@@ -361,6 +361,10 @@ pub struct Engine {
     changes: RwLock<()>,
     /// What remote clients reach (`sharing.rs`).
     sharing: sharing::Sharing,
+    /// The worktrees whose commit runs: a commit runs outside the lock of the
+    /// changes, and each other change of Git in its worktree waits for it
+    /// (`source_control.rs`).
+    commits: source_control::Commits,
 }
 
 /// The projects root, opened as a handle when the engine starts.
@@ -403,6 +407,7 @@ impl Engine {
             file_lists: file_lists::FileLists::new(file_lists::IDLE),
             changes: RwLock::default(),
             sharing: sharing::Sharing::default(),
+            commits: source_control::Commits::default(),
         })
         .inspect(Engine::refresh_sharing)
     }
@@ -965,14 +970,20 @@ impl Engine {
     /// Checks the protocol version of a client.
     ///
     /// Returns the version and the projects root. Refuses a client of another
-    /// protocol version (`failedPrecondition`).
+    /// protocol version (`failedPrecondition`) with both versions and the side
+    /// that is behind.
     pub fn hello(&self, request: Hello) -> Result<Welcome, EngineError> {
         let _reach = crate::sharing::local();
         if request.protocol != PROTOCOL_VERSION {
+            let older = if request.protocol < PROTOCOL_VERSION {
+                "client"
+            } else {
+                "engine"
+            };
             return Err(error(
                 ErrorCode::FailedPrecondition,
                 format!(
-                    "The protocols differ: client {}, engine {PROTOCOL_VERSION}. Update the older one.",
+                    "The protocols differ: client {}, engine {PROTOCOL_VERSION}. Update the {older}.",
                     request.protocol
                 ),
             ));

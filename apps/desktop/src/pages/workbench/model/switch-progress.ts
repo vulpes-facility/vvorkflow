@@ -1,3 +1,5 @@
+import { absoluteName } from '@/shared/lib'
+
 /** A switch of the workspace of a window that runs. */
 export interface Switching {
   /** The name of the workspace that it opens. */
@@ -18,10 +20,7 @@ export const WORKSPACE_EXTENSION = '.vvorkflow-workspace'
  * (`docs/architecture/workspaces.md`, "Workspace", rule 2).
  */
 export function workspaceName(path: string): string {
-  const trimmed = path.replace(/[\\/]+$/, '')
-  const name = trimmed.slice(
-    Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\')) + 1,
-  )
+  const name = absoluteName(path)
   const stem = name.endsWith(WORKSPACE_EXTENSION)
     ? name.slice(0, -WORKSPACE_EXTENSION.length)
     : name

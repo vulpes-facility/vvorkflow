@@ -25,6 +25,11 @@ pub const PROTOCOL_VERSION: u32 = 21;
 /// "Engine versions").
 pub const FIRST_SESSION_PROTOCOL: u32 = 4;
 
+/// The first protocol version with `session.clear`. The primary engine
+/// answers `session.clear` for a session of an earlier engine of an earlier
+/// protocol itself, with `failedPrecondition`.
+pub const CLEAR_SESSION_PROTOCOL: u32 = 18;
+
 /// A request to the engine: its method, and its params.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "method", content = "params")]
@@ -1380,6 +1385,12 @@ pub enum Event {
     /// The connection of the app core to the engine ended.
     #[serde(rename = "connection.closed")]
     ConnectionClosed(ConnectionClosed),
+    /// The connection of the primary engine to the earlier engine of these
+    /// sessions ended, and the attachments of the client with it, while the
+    /// connection of the client stays. The client attaches again each of
+    /// them that a terminal shows. Since protocol 21.
+    #[serde(rename = "session.detached")]
+    SessionDetached(SessionDetached),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -1414,6 +1425,13 @@ pub struct WorktreeChanged {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectionClosed {}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionDetached {
+    /// The ids of the sessions of that earlier engine.
+    pub sessions: Vec<String>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct LaunchPolicyChanged {}
@@ -2139,8 +2157,18 @@ pub struct EngineError {
 /// example git is missing; `conflict`, the state is not the state that the
 /// client read, for example a file changed after its read; `notText`, the
 /// file is not text; `tooLarge`, the file is larger than the limit of the
-/// request. The variants have no doc comments of their own, so that the
-/// schema keeps them as one plain enum.
+/// request; `unavailable`, the client cannot reach the engine, for example
+/// when the network is down or no engine listens, and the same request can
+/// succeed later. An engine that answers, also with a refusal such as the
+/// refusal of another protocol version, never gives `unavailable`;
+/// `connectionRefused`, the client of the engine could not open the
+/// connection because one side refuses it, for example an engine of another
+/// protocol version, a refused token or certificate, or an engine that does
+/// not start, and the same request fails again until one side changes. Only
+/// the client of the engine gives `unavailable` and `connectionRefused`, and
+/// an engine passes them on only to a client after `hello`, which has the
+/// protocol of the engine (from 21). The variants have no doc comments of
+/// their own, so that the schema keeps them as one plain enum.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum ErrorCode {
@@ -2151,6 +2179,8 @@ pub enum ErrorCode {
     Conflict,
     NotText,
     TooLarge,
+    Unavailable,
+    ConnectionRefused,
 }
 
 /// The JSON Schema of each type that the web UI sends or reads, in one document,

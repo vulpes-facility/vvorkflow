@@ -145,6 +145,7 @@ export function MoreOptions({
     return () => outside.abort()
   }, [open])
   return (
+    // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- Escape from the menu or its button bubbles here.
     <span
       ref={box}
       className="relative"
@@ -178,6 +179,7 @@ export function MoreOptions({
         <EllipsisVertical className="size-5" />
       </Button>
       {open && (
+        // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions -- The menu closes after a click on one of its buttons, which take their own keys.
         <div
           id={list}
           role="group"

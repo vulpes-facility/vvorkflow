@@ -1,6 +1,5 @@
 import type { MenuItem } from '@/shared/api'
-import { displayPath } from '@/shared/lib'
-import { parentFolder } from './os-drop'
+import { absoluteParent, displayPath } from '@/shared/lib'
 import type { WorkspaceEntry, WorkspaceGroup } from './workspace-list'
 
 const limit = 10
@@ -52,7 +51,7 @@ export function recentMenu(
         (other) => other !== entry && other.name === entry.name,
       )
       const name = duplicate
-        ? `${entry.name} — ${displayPath(parentFolder(entry.path))}`
+        ? `${entry.name} — ${displayPath(absoluteParent(entry.path))}`
         : entry.name
       choices.push({ id, name, group, entry })
       items.push({

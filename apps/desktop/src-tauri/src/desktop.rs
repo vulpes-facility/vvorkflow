@@ -626,7 +626,7 @@ async fn browse_engine_folder(
     };
     tokio::time::timeout(std::time::Duration::from_secs(3), list)
         .await
-        .unwrap_or_else(|_| Err(browser_error("The engine does not answer.".into())))
+        .unwrap_or_else(|_| Err(unanswered()))
 }
 
 #[derive(serde::Deserialize)]
@@ -811,6 +811,15 @@ fn browser_error(message: String) -> EngineError {
     EngineError {
         code: ErrorCode::FailedPrecondition,
         message,
+    }
+}
+
+/// An engine that does not answer in the time of a request: the app core
+/// cannot reach it now (`unavailable`), and a later request can succeed.
+fn unanswered() -> EngineError {
+    EngineError {
+        code: ErrorCode::Unavailable,
+        message: "The engine does not answer.".into(),
     }
 }
 

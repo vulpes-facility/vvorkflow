@@ -112,6 +112,7 @@ function PagerHistory({
       <section
         key={JSON.stringify([target?.kind, target?.id])}
         data-tab-focus
+        // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- The history scrolls inside itself, and the keyboard can reach it (SC 2.1.1).
         tabIndex={0}
         aria-label={title + ' history'}
         className="min-h-0 flex-1 overflow-auto p-3 wrap-anywhere focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"

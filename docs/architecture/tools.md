@@ -139,6 +139,10 @@ It does not cover the contents of unstaged files or lock out external Git proces
 The engine accepts only `stage`, `unstage` and `commit` as actions of `git.update`.
 The view requires confirmation for a commit.
 A commit takes only staged changes.
+A stage or an unstage runs under the lock of the changes of the engine.
+A commit checks the revision under that lock, and then runs outside it, because a hook of Git or the signing of the commit can wait for a long time.
+So the reads and the writes of the files go on while a commit runs.
+Until the commit ends, the engine refuses each other `git.update` of the worktree with `failedPrecondition` and the reason, a Git hook or the signing of the commit.
 An external branch switch invalidates the previous revision even when both branches point to the same commit.
 
 The editor requests `git.blame` after a change to the current line, document, tab visibility or watched Git data.

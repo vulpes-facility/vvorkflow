@@ -18,6 +18,7 @@ import {
 import { useFileTextZoom } from '../model/text-zoom'
 import { Failure, Note, TextSizeAction, TopBar, ZoomBar } from './controls'
 import { usePinchZoom } from './pinch-zoom'
+import { relativeName } from '@/shared/lib'
 
 /**
  * The changes of a file since `HEAD`, read-only, in one column: the lines of
@@ -35,7 +36,7 @@ export function DiffView({
   offline: boolean
   back: () => void
 }) {
-  const name = file.path.split('/').at(-1)!
+  const name = relativeName(file.path)
   const diff = useQuery({
     queryKey: ['pc', 'files', file.worktree, 'diff', file.path],
     queryFn: () => readDiff(watch, file.worktree, file.path),

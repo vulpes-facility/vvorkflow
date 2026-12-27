@@ -25,7 +25,6 @@ export {
 export {
   acknowledge,
   addEngine,
-  attachSession,
   authorizeEngine,
   checkUpdate,
   aboutApp,
@@ -35,7 +34,6 @@ export {
   createProject,
   createSession,
   deleteEntry,
-  detachSession,
   deviceCertificate,
   EngineRequestError,
   hello,
@@ -104,7 +102,6 @@ export {
   engineDrafts,
   copyEntry,
   renameEntry,
-  resizeSession,
   replaceMatches,
   gitSource,
   type GitState,
@@ -169,7 +166,12 @@ export {
   type MenuItem,
   type SystemItem,
 } from './menu'
-export { Recovery, unreachable, type RecoveryPart } from './recovery'
+export {
+  Recovery,
+  refusedConnection,
+  unreachable,
+  type RecoveryPart,
+} from './recovery'
 export { SessionList } from './session-list'
 export { routeStream, type StreamParts } from './stream'
 export { IdeWatch, type IdeEvent, type IdeOpen } from './ide'

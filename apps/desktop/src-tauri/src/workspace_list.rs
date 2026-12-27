@@ -16,6 +16,7 @@ use super::{
     drafts::Drafts,
     drafts_of, engine_client,
     engines::Prompt,
+    unanswered,
     workbenches::{Owner, Workbenches},
 };
 
@@ -28,7 +29,7 @@ async fn within_deadline<T>(
 ) -> Result<T, EngineError> {
     tokio::time::timeout(ANSWER_TIME, request)
         .await
-        .unwrap_or_else(|_| Err(browser_error("The engine does not answer.".into())))
+        .unwrap_or_else(|_| Err(unanswered()))
 }
 
 /// The workspaces of one engine.
@@ -256,7 +257,7 @@ async fn refresh(
         let at = views.base.version().await;
         let answer = tokio::time::timeout_at(deadline, read_source(app, views, id, flight))
             .await
-            .unwrap_or_else(|_| Err(browser_error("The engine does not answer.".into()).into()));
+            .unwrap_or_else(|_| Err(unanswered().into()));
         if !views.lists.current(id, flight) {
             return Err(changed());
         }

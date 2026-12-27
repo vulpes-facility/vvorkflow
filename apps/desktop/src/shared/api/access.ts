@@ -119,5 +119,7 @@ export const deviceAccess: DeviceAccess = {
     channel.onmessage = (value) => show(prompt.parse(value))
     await invoke('pair_device', { id, target, channel })
   },
-  decide: (id, permissions) => invoke('pairing_decision', { id, permissions }),
+  decide: async (id, permissions) => {
+    z.null().parse(await invoke('pairing_decision', { id, permissions }))
+  },
 }

@@ -592,6 +592,7 @@ export function EngineSettings({
               <label className="grid min-w-0 gap-1 text-xs font-medium">
                 Address
                 <Input
+                  // oxlint-disable-next-line jsx-a11y/no-autofocus -- The dialog moves the focus to its field when it opens.
                   autoFocus
                   value={confirm.address ?? ''}
                   placeholder="build-box:7879"

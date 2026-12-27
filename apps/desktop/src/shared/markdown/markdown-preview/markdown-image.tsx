@@ -46,6 +46,7 @@ export function MarkdownImage({ src, alt }: { src?: string; alt?: string }) {
       </span>
     )
   return (
+    // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- The image takes no input: it only starts no drag.
     <img
       src={url}
       alt={alt ?? ''}

@@ -131,6 +131,7 @@ export function Review({
         </p>
       ) : 'patch' in data ? (
         <pre
+          // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- The patch scrolls inside itself, and the keyboard can reach it (SC 2.1.1).
           tabIndex={0}
           className="min-h-0 overflow-auto p-3 font-mono text-xs select-text"
         >

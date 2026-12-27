@@ -59,6 +59,7 @@ M5 adds three error codes: `conflict`, the state is not the state that the clien
 3. `file.write` writes the text of a file.\
    With `expected`, the engine opens the file, reads it through that handle, and writes through the same handle only when the version is `expected`.\
    When it is not, or when the file is gone, the engine refuses with `conflict`, and changes nothing.\
+   With `expected`, a file that already has the text of the write passes with no write, so a save that the client sends again after it lost the answer gets the version of its text, and not a false `conflict`.\
    With no `expected`, the engine makes a new file with an operation that fails when the name is there, also as a symbolic link with no target, and then answers `conflict`.\
    The text has at most 4 MiB (`tooLarge`); the engine checks this, and each other rule, before it changes the file.
 4. The engine writes into the file that is there: it does not put a new file in its place.\

@@ -405,6 +405,25 @@ async fn upgrade(pc: &mut Machine, release: &str) -> (Endpoint, Server) {
     (old, previous)
 }
 
+/// The answer of `request` from a client of another device across a final
+/// handover: the earlier engine ends the connection, and the client connects
+/// again, to the new primary. A request that the end of the connection meets
+/// is not answered (`unavailable`), so the next try goes to the new primary.
+async fn across_handover(
+    client: &EngineClient,
+    request: Request,
+) -> Result<serde_json::Value, vvorkflow_protocol::EngineError> {
+    for _ in 0..50 {
+        match client.request(request.clone()).await {
+            Err(error) if error.code == ErrorCode::Unavailable => {
+                sleep(Duration::from_millis(50)).await;
+            }
+            answer => return answer,
+        }
+    }
+    client.request(request).await
+}
+
 fn create_terminal() -> Request {
     Request::CreateSession(CreateSession {
         columns: 80,
@@ -710,8 +729,12 @@ async fn a_new_primary_takes_the_port_and_reaches_each_older_terminal_directly()
         assert!(access::configured(
             &pc._home.path().join("config/settings.json")
         ));
-        assert_eq!(first.request(list()).await.unwrap()[0]["id"], old.session);
-        assert!(first.request(create_terminal()).await.is_err());
+        // The client of the other device connects again, to the new primary,
+        // which lists the session of the earlier engine first.
+        assert_eq!(
+            across_handover(&first, list()).await.unwrap()[0]["id"],
+            old.session
+        );
         assert!(
             access::settings(&old_ep, Action::Bind { address: None })
                 .await
@@ -805,9 +828,12 @@ async fn a_new_primary_takes_the_port_and_reaches_each_older_terminal_directly()
             .request(Request::DetachSession(old.clone()))
             .await
             .unwrap();
-        // The first connection survived both handovers. Turning access off
-        // on the third release must also revoke this old connection.
-        assert_eq!(first.request(list()).await.unwrap()[0]["id"], old.session);
+        // The first client connected again after each handover. Turning
+        // access off on the third release must also end its connection.
+        assert_eq!(
+            across_handover(&first, list()).await.unwrap()[0]["id"],
+            old.session
+        );
         pc.toggle(false).await;
         timeout(Duration::from_secs(3), async {
             while first.request(list()).await.is_ok() {
