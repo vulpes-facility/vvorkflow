@@ -5,6 +5,9 @@
 //! reaches only the workspaces in the projects root, and a session keeps the
 //! key of its workspace.
 
+// A test thread is a caller of the engine, as a thread of the engine process is.
+#![allow(clippy::disallowed_methods)]
+
 use std::path::{Path, PathBuf};
 
 use serde_json::json;

@@ -78,6 +78,7 @@ pub struct Owner {
 
 pub struct Workbenches {
     pub base: BaseEngine,
+    pub lists: super::workspace_list::Reads,
     views: Mutex<HashMap<String, Workbench>>,
     next: AtomicU64,
     pub settings: PathBuf,
@@ -89,6 +90,7 @@ impl Workbenches {
     pub fn new(settings: PathBuf) -> Self {
         Self {
             base: BaseEngine::default(),
+            lists: Default::default(),
             views: Mutex::default(),
             next: AtomicU64::new(1),
             settings,
@@ -135,6 +137,12 @@ impl Workbenches {
     /// manager").
     pub fn engine_list(&self, label: &str, mut list: EngineList) -> EngineList {
         let views = self.views.lock().unwrap();
+        list.open_engines = views
+            .values()
+            .filter_map(|view| view.current.clone())
+            .collect();
+        list.open_engines.sort();
+        list.open_engines.dedup();
         let view = views.get(label);
         list.current = view.and_then(|v| v.current.clone());
         if let Some(id) = view
@@ -674,9 +682,6 @@ mod tests {
         assert!(views.settings_recipients(Some("workbench-2")).is_empty());
     }
 
-    // Start on a saved engine whose credential the app could not read, then
-    // Retry access while the engine is offline: the read fills the shared
-    // cache, the connection fails, and the window keeps its failed router.
     #[test]
     fn a_route_change_keeps_only_its_own_sidebar() {
         let views = three_windows();
@@ -690,6 +695,26 @@ mod tests {
         assert!(views.layout("main").is_none());
     }
 
+    #[test]
+    fn the_window_keeps_the_listener_state_and_the_trust_file_error() {
+        let views = three_windows();
+        let catalog = EngineList {
+            remote_enabled: Some(true),
+            paired_problem: Some("Cannot read the trust file.".into()),
+            ..Default::default()
+        };
+        let list = views.engine_list("main", catalog);
+        assert_eq!(list.open_engines, ["peer"]);
+        assert_eq!(list.remote_enabled, Some(true));
+        assert_eq!(
+            list.paired_problem.as_deref(),
+            Some("Cannot read the trust file.")
+        );
+    }
+
+    // Start on a saved engine whose credential the app could not read, then
+    // Retry access while the engine is offline: the read fills the shared
+    // cache, the connection fails, and the window keeps its failed router.
     #[test]
     fn a_window_keeps_retry_until_its_router_is_replaced() {
         let views = three_windows();

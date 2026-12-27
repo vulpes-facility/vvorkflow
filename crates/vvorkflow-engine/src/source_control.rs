@@ -168,10 +168,12 @@ impl Root {
 
 impl Engine {
     pub fn git_state(&self, worktree: &str) -> Result<GitState, EngineError> {
+        let _reach = crate::sharing::local();
         self.root(worktree)?.state()
     }
 
     pub fn git_update(&self, edit: GitUpdate) -> Result<(), EngineError> {
+        let _reach = crate::sharing::local();
         let root = self.root(&edit.worktree)?;
         let _changes = self.changes()?;
         let state = root.state()?;
@@ -228,6 +230,7 @@ impl Engine {
     }
 
     pub fn git_snapshot(&self, request: GitSnapshot) -> Result<FileText, EngineError> {
+        let _reach = crate::sharing::local();
         let revision = request.revision.as_str();
         let spec = if revision == "index" {
             ":0"
@@ -239,6 +242,7 @@ impl Engine {
     }
 
     pub fn git_history(&self, request: GitHistory) -> Result<Vec<GitCommit>, EngineError> {
+        let _reach = crate::sharing::local();
         let root = self.root(&request.worktree)?;
         let mut args = vec![
             "log",
@@ -300,6 +304,7 @@ impl Engine {
     }
 
     pub fn git_commit_files(&self, request: GitCommitFiles) -> Result<FileList, EngineError> {
+        let _reach = crate::sharing::local();
         check_commit(&request.commit)?;
         let root = self.root(&request.worktree)?;
         let mut args = if let Some(base) = &request.base {
@@ -341,11 +346,13 @@ impl Engine {
     }
 
     pub fn git_patch(&self, request: GitPatch) -> Result<Patch, EngineError> {
+        let _reach = crate::sharing::local();
         let root = self.root(&request.worktree)?;
         root.review_patch(&root.state()?, &request.path, request.staged)
     }
 
     pub fn git_blame(&self, request: GitBlame) -> Result<Attribution, EngineError> {
+        let _reach = crate::sharing::local();
         let root = self.root(&request.worktree)?;
         root.check_git_path(&request.path)?;
         let contents = match request.contents {

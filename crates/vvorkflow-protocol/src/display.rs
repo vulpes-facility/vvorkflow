@@ -54,6 +54,7 @@ pub struct InvalidateDisplay {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum DisplayScope {
+    Sharing,
     Peers,
     Engine { engine: Option<String> },
     Workspace { engine: Option<String>, key: String },

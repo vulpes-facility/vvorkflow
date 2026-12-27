@@ -225,6 +225,9 @@ impl Store {
             _ => {}
         }
         match drop.scope {
+            DisplayScope::Sharing => self
+                .slots
+                .retain(|s| s.kind != discriminant(&DisplaySlice::Sharing(Vec::new()))),
             DisplayScope::Peers => self.slots.retain(|s| s.source.is_none()),
             DisplayScope::Engine { engine } => {
                 self.slots
@@ -383,6 +386,33 @@ mod tests {
             })
             .unwrap();
         assert_eq!(snapshot(&store, &["a"]).entries.len(), 2);
+    }
+
+    #[test]
+    fn a_broken_sharing_policy_discards_only_the_sharing_summary() {
+        let mut store = Store::default();
+        let start = store.version.clone();
+        let list = DisplaySlice::Workspaces(vec![row("keep")]);
+        store.publish(write(&start, None, list.clone())).unwrap();
+        let at = store
+            .publish(write(&start, None, DisplaySlice::Sharing(vec![])))
+            .unwrap();
+        store
+            .invalidate(InvalidateDisplay {
+                at,
+                scope: DisplayScope::Sharing,
+            })
+            .unwrap();
+        let shown = snapshot(&store, &[]);
+        assert_eq!(shown.entries.len(), 1);
+        assert_eq!(shown.entries[0].value, list);
+        assert_eq!(
+            store
+                .publish(write(&start, None, DisplaySlice::Sharing(vec![])))
+                .unwrap_err()
+                .code,
+            ErrorCode::Conflict
+        );
     }
 
     #[test]

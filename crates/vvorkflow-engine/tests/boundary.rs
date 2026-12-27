@@ -2,6 +2,9 @@
 //! no `.git` entry at any depth, no private data of the projects root in a
 //! list of git, and no answer about a path outside the projects root.
 
+// A test thread is a caller of the engine, as a thread of the engine process is.
+#![allow(clippy::disallowed_methods)]
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc;

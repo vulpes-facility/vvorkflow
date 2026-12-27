@@ -95,10 +95,9 @@ impl Computers {
     }
 
     fn save(&self, pins: Vec<Pin>) -> Result<(), String> {
-        let mut tmp = tempfile::NamedTempFile::new_in(&self.root).map_err(message)?;
-        serde_json::to_writer(&mut tmp, &pins).map_err(message)?;
-        tmp.as_file().sync_all().map_err(message)?;
-        tmp.persist(self.root.join("pcs.json")).map_err(message)?;
+        let bytes = serde_json::to_vec(&pins).map_err(message)?;
+        vvorkflow_server::atomic_file::write(&self.root.join("pcs.json"), &bytes)
+            .map_err(message)?;
         *self.pins.lock().unwrap() = pins;
         Ok(())
     }

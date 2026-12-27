@@ -201,7 +201,7 @@ impl<'a> PlainFiles<'a> {
             .flatten()
             .filter_map(|entry| {
                 let name = entry.file_name().into_string().ok()?;
-                if crate::files::is_git_name(name.as_ref()) {
+                if crate::names::is_git(name.as_ref()) {
                     return None;
                 }
                 // The type of the entry itself: a link is neither.
@@ -262,40 +262,33 @@ pub fn in_order<R, F>(
     for _ in 0..AHEAD {
         let _ = tokens.send(());
     }
-    // The threads of a remote search run under its admission.
-    let carried = crate::sharing::carry();
+    // The threads of a search run under the reach of its request.
     std::thread::scope(|scope| {
-        let walk = carried.clone();
-        scope.spawn(move || {
-            walk.enter(|| {
-                for job in paths.enumerate() {
-                    if stop.load(Ordering::Relaxed)
-                        || permits.recv().is_err()
-                        || jobs.send(job).is_err()
-                    {
-                        break;
-                    }
+        crate::sharing::spawn_scoped(scope, move || {
+            for job in paths.enumerate() {
+                if stop.load(Ordering::Relaxed)
+                    || permits.recv().is_err()
+                    || jobs.send(job).is_err()
+                {
+                    break;
                 }
-            });
+            }
         });
         for _ in 0..reader_count() {
             let (done, queue, reader) = (done.clone(), &queue, &reader);
-            let carried = carried.clone();
-            scope.spawn(move || {
-                carried.enter(|| {
-                    let mut read = reader();
-                    loop {
-                        let job = queue
-                            .lock()
-                            .map_err(drop)
-                            .and_then(|queue| queue.recv().map_err(drop));
-                        let Ok((index, path)) = job else { break };
-                        let text = read(&path);
-                        if done.send((index, path, text)).is_err() {
-                            break;
-                        }
+            crate::sharing::spawn_scoped(scope, move || {
+                let mut read = reader();
+                loop {
+                    let job = queue
+                        .lock()
+                        .map_err(drop)
+                        .and_then(|queue| queue.recv().map_err(drop));
+                    let Ok((index, path)) = job else { break };
+                    let text = read(&path);
+                    if done.send((index, path, text)).is_err() {
+                        break;
                     }
-                });
+                }
             });
         }
         drop(done);
@@ -642,6 +635,7 @@ mod tests {
 
     #[test]
     fn a_plain_folder_gives_its_files_folder_by_folder_in_the_order_of_the_names() {
+        let _reach = crate::sharing::local();
         let base = tempfile::tempdir().unwrap();
         let root = base.path();
         for folder in ["b/d", "a", ".git", "c"] {

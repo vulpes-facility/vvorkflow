@@ -1338,6 +1338,7 @@ export const protocol = z.object({
         .strict(),
       scope: z.any().superRefine((x, ctx) => {
         const schemas = [
+          z.object({ kind: z.literal('sharing') }).strict(),
           z.object({ kind: z.literal('peers') }).strict(),
           z
             .object({
@@ -2820,6 +2821,7 @@ export const protocol = z.object({
                   .strict(),
                 scope: z.any().superRefine((x, ctx) => {
                   const schemas = [
+                    z.object({ kind: z.literal('sharing') }).strict(),
                     z.object({ kind: z.literal('peers') }).strict(),
                     z
                       .object({
