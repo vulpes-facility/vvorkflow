@@ -168,6 +168,8 @@ fn main() {
             "list_workspaces",
             "probe_local_workspaces",
             "forget_workspace",
+            "bootstrap",
+            "remember_layout",
             "read_settings",
             "write_settings",
             "browser_open",

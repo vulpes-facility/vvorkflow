@@ -270,6 +270,7 @@ async fn run_host(
     // isolated endpoint keeps its own copy.
     let beside = |name: &str| settings.as_ref().map(|path| path.with_file_name(name));
     let shared = Arc::new(connection::Shared {
+        retired: watch::channel(false).0,
         endpoint: endpoint.clone(),
         profile: manager.profile.clone(),
         display: Arc::default(),
@@ -322,6 +323,11 @@ async fn run_host(
         });
         let alone = *count.borrow_and_update() == 0;
         let draining = manager.secondary() && !manager.pending();
+        // A release can still roll back until the new owner confirms.
+        if draining && !*shared.retired.borrow() {
+            *shared.display.lock().unwrap() = Default::default();
+            shared.retired.send_replace(true);
+        }
         let idle = (draining || (alone && !keep_running))
             && remote.is_none()
             && direct.is_none()

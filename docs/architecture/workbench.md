@@ -76,6 +76,7 @@ The notice follows the rule of the notices ([Design](../conventions/design.md), 
 2. The tray reads the lock and the status file of each engine every 2 seconds, and again when the system asks the app to exit.\
    It never keeps a connection to an engine or polls it, and it never starts an engine.
 3. When the last window closes while the tray shows, the app stays, with the tray and no window.\
+   The last window releases the [base connection](engine.md#desktop-base-engine).\
    The engines keep their sessions, and stop by the idle rule ([Engine process](engine.md#engine-process), rule 8).\
    Only a window that opens ends this stay, by any path, such as the tray or a later start of the app: a window that fails to open keeps the stay.\
    When no local engine runs and no window is open, the app hides the tray and ends.
@@ -108,13 +109,26 @@ Status: done on Windows, macOS and Linux, with the unit tests of the model in `a
 On Linux with no tray host, it checks that the app exits after its last window and that its engine keeps running.\
 `apps/desktop/e2e-app/macos.test.ts` checks that the app leaves the Dock after its last window and comes back when a second start opens a window.
 
+## First render of a desktop window
+
+Before React mounts the page, the window calls `bootstrap` once.\
+The app core gives the app settings, the engine catalog with the active engine of the window, and the last side bar view and open state of that window.\
+The app keeps the side bar state in memory across a change of engine and discards it when the window closes.\
+The page applies the theme and fills the query cache before the first render.
+
+The app core allows up to 500 ms for the local display read and the counts of drafts in local backups.\
+It asks no remote engine and reads no credentials for this step.\
+It adds the current window claims to the answer for this page.\
+When the base fails, Settings still opens and the status bar reports the problem.\
+The same call subscribes to changes of the base connection, including recovery and retirement.
+
 ## Workspaces view
 
 1. **Workspaces** in the activity bar, after **Explorer**, and **Show Workspaces** in the command palette open the view.\
    The view shows one section per engine, with the local engine first.\
    In the view, the local engine always has a section, so the sections do not move when a window leaves it.\
    When no window uses the local engine, the view asks the app core about it when the view opens, at **Retry**, and after **Start**, and at no other time.\
-   The app core then reads the lock of the engine, and asks it only when it runs, through one connection that never starts an engine and ends with the read, so the engine keeps its idle stop.\
+   The app core then reads the lock of the engine, and asks it only when it runs, through one connection that never starts an engine and ends with the read.\
    Until the answer, the section shows the last answer of that engine, or **Checking…** when the app has none.\
    A local engine that does not run, also one that stops while it answers, shows **Not running** and **Start** (rule 9).\
    The view reads what the other devices see of the workspaces of the local engine only while that engine answers, and that read never starts the engine.\
@@ -186,7 +200,7 @@ On Linux with no tray host, it checks that the app exits after its last window a
    Then the section shows the workspaces of the engine, or **No recent workspaces**.\
    When **Start** had the focus, the focus goes to the first row of the section, or to its header when it has no rows.\
    A failure of **Start** shows as a notice in the status bar, and the section keeps **Start**.\
-   With no window on it, the engine stops at the end of its idle time ([Memory limits](limits.md#memory-limits)), and the section shows **Start** again at the next read.
+   The base connection keeps the local engine from its idle stop until the last window closes.
 10. The header of the section of an engine that answers has **New workspace** and **Open folder**, whose names name the engine, such as **New workspace on Build box**.\
     **New workspace** asks for a name, makes a project of that name in the projects root of that engine, and shows it, as a click on a row does.\
     A refusal of the engine, such as a name that the root has already, stays in the dialog with the name.\

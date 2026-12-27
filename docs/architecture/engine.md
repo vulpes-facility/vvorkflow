@@ -48,7 +48,7 @@
    Only one app at a time starts an engine: the app locks `engine.turn`, and says `hello` again before it does so.\
    Thus an app does not start a second engine of its version a moment after another app.\
    An engine has 10 seconds to answer `hello`; after them the app shows an error, and the next request tries again.\
-   The app keeps one connection while it runs, and sends each request of the web UI on it with a new `id`.\
+   Each window has its own connection to its active engine and sends each request of the web UI on it with a new `id`.\
    It keeps at most 16 requests open; a further request waits.\
    When the engine sends a text that is not an answer and not an event, the app ends the connection, and each open request gets an error.\
    When the engine stops, the next request opens a new connection, and starts an engine when none listens.
@@ -56,6 +56,22 @@
     To use another root, set `VVORKFLOW_ROOT` and start the app after the engine stops ([Engine stop with sessions](terminals.md#engine-stop-with-sessions)).
 
 Status: done (M3), and the names with the version (M9).
+
+### Desktop base engine
+
+The desktop app starts a local workbench connection to the engine of its version while it prepares the first window.\
+This base connection takes one client place, even when every window uses a remote engine.\
+Each window keeps its own stream, acknowledgments and workspace claims.\
+Switching the active engine or reloading a page MUST leave the base connection open.\
+Closing the last window releases it, including when the app stays in the tray.\
+A running session keeps the engine and its [display values](protocol.md#desktop-display-values) alive.
+
+The app retries an unexpected loss after 500 ms and doubles the delay after each failure up to 10 seconds.\
+A stop from the tray suspends recovery until a window asks for local work again.\
+On confirmed transfer of the primary role, the earlier engine drops its display values and sends `engine.retired` to local workbenches.\
+The earlier app MUST stop launching its engine and show a request to relaunch.\
+Settings remain available and the rules for sessions of earlier engines still apply.\
+A transfer that rolls back keeps the earlier display values.
 
 ### Engine versions
 

@@ -72,7 +72,7 @@ impl Drafts {
     /// The unsaved drafts of the backup of `key`: the count of its last save
     /// in this run of the app, or else the count of its file, which a
     /// missing or unreadable backup makes zero.
-    fn drafts_in(&self, key: &str) -> usize {
+    pub(crate) fn drafts_in(&self, key: &str) -> usize {
         let id = (self.device.clone(), key.to_owned());
         if let Some(count) = self.counts.lock().get(&id) {
             return *count;

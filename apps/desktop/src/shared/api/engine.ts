@@ -326,6 +326,56 @@ const appSettings = z.object({
 /** The settings of the app, which the app core keeps. */
 export type AppSettings = z.infer<typeof appSettings>
 
+const layout = z.object({
+  view: z.enum([
+    'explorer',
+    'workspaces',
+    'search',
+    'source-control',
+    'agents',
+    'mail',
+  ]),
+  sideBarOpen: z.boolean(),
+})
+const baseStatus = z.enum([
+  'starting',
+  'ready',
+  'unavailable',
+  'stopped',
+  'retired',
+])
+const bootstrap = z.object({
+  settings: appSettings,
+  engines: engineList,
+  layout: layout.nullable(),
+  status: baseStatus,
+  display: types.display_snapshot.nullable(),
+  overlays: z.array(
+    z.object({
+      engine: z.string().nullable(),
+      key: z.string(),
+      window: z.enum(['this', 'other']).nullable(),
+      drafts: z.number().int().nonnegative().nullable(),
+    }),
+  ),
+})
+
+export type BaseStatus = z.infer<typeof baseStatus>
+export type Bootstrap = z.infer<typeof bootstrap>
+
+export function readBootstrap(changed: (status: BaseStatus) => void) {
+  const changes = new Channel<unknown>()
+  changes.onmessage = (message) => {
+    const status = baseStatus.safeParse(message)
+    if (status.success) changed(status.data)
+  }
+  return command('bootstrap', { changes }, bootstrap)
+}
+
+export function rememberLayout(layout: NonNullable<Bootstrap['layout']>) {
+  return invoke<void>('remember_layout', { layout })
+}
+
 const aboutApp_ = z.object({
   buildLabel: z.string().optional(),
   version: z.string(),

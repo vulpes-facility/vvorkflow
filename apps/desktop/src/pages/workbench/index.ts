@@ -1,3 +1,4 @@
+export { useLayout } from './model/layout'
 export { Workbench } from './ui/workbench'
 export { WorkbenchPage } from './ui/workbench-page'
 export type { WelcomeProject, WelcomeWorkspace } from './ui/welcome/welcome'

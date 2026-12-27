@@ -1,7 +1,8 @@
-import { useQuery } from '@tanstack/react-query'
+import { skipToken, useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo } from 'react'
 import { Workbench } from '@/pages/workbench'
 import {
+  type BaseStatus,
   currentWindowControls,
   isTauri,
   readSettings,
@@ -23,6 +24,16 @@ export function App() {
     queryFn: readSettings,
     enabled: isTauri(),
   })
+  const base = useQuery<BaseStatus>({
+    queryKey: ['base-status'],
+    queryFn: skipToken,
+  })
+  const baseProblem =
+    base.data === 'retired'
+      ? 'A newer engine took over. Relaunch vvorkflow to continue.'
+      : base.data === 'unavailable'
+        ? 'The local engine is unavailable.'
+        : undefined
   const theme = settings.data?.colorTheme ?? 'system'
   const colorScheme = resolveColorScheme(theme, systemScheme)
 
@@ -33,5 +44,11 @@ export function App() {
 
   useEffect(trackWindowFocus, [])
 
-  return <Workbench platform={platform} windowControls={windowControls} />
+  return (
+    <Workbench
+      baseProblem={baseProblem}
+      platform={platform}
+      windowControls={windowControls}
+    />
+  )
 }

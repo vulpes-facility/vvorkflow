@@ -43,6 +43,7 @@ export interface WorkbenchPageProps {
    * did not reach it.
    */
   reconnecting?: boolean
+  baseProblem?: string
   /**
    * The switch of the workspace that runs for `PROGRESS_DELAY` or more,
    * which the status bar shows (`SwitchProgress`).

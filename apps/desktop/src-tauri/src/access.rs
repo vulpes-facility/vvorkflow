@@ -19,11 +19,11 @@ pub fn changed(app: &AppHandle) {
 }
 
 pub async fn control(app: &AppHandle, action: Action) -> Result<access::State, String> {
-    let engine = app.state::<super::EngineState>();
-    let router = engine
-        .inner()
-        .as_ref()
-        .map_err(|error| error.message.clone())?;
+    let router = app
+        .state::<super::Workbenches>()
+        .base
+        .router()
+        .map_err(|error| error.message)?;
     router
         .request(Request::Hello(Hello {
             protocol: PROTOCOL_VERSION,
@@ -121,11 +121,11 @@ pub async fn local_sharing(
     // A read that must not start the engine gives the error of its endpoint
     // when the engine does not run, also when it stops between two reads.
     if !reading || start.unwrap_or(true) {
-        let engine = app.state::<super::EngineState>();
-        let router = engine
-            .inner()
-            .as_ref()
-            .map_err(|error| error.message.clone())?;
+        let router = app
+            .state::<super::Workbenches>()
+            .base
+            .router()
+            .map_err(|error| error.message)?;
         router
             .request(Request::Hello(Hello {
                 protocol: PROTOCOL_VERSION,

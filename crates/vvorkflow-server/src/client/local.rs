@@ -6,6 +6,16 @@ use std::io::{Read, Seek, SeekFrom};
 use std::process::{Child, ExitStatus, Stdio};
 
 impl EngineClient {
+    /// Prevent a superseded desktop from launching another process. Existing
+    /// connections and sessions on a draining engine remain available.
+    #[must_use]
+    pub fn start_when(mut self, allowed: fn() -> bool) -> Self {
+        if let Target::Local { can_start, .. } = &mut self.target {
+            *can_start = allowed;
+        }
+        self
+    }
+
     pub(super) async fn establish_local(&self) -> Result<Connection, EngineError> {
         let other_version = || {
             refused(
@@ -27,6 +37,13 @@ impl EngineClient {
             Err(Refused::Failed(error)) => return Err(error),
             Err(Refused::OtherVersion) => return Err(other_version()),
             Err(Refused::Absent) => {}
+        }
+        if let Target::Local { can_start, .. } = &self.target
+            && !can_start()
+        {
+            return Err(refused(
+                "A newer engine took over. Relaunch vvorkflow.".into(),
+            ));
         }
         self.start().await?;
         match self.open().await {

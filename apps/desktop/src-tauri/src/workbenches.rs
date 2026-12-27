@@ -6,7 +6,9 @@
 //! a workspace"): no other window of the app owns them at the same time.
 mod drops;
 use super::{
-    EngineState, MAIN_WEBVIEW, access, browser_error, engine_client,
+    EngineState, MAIN_WEBVIEW, access,
+    base::{BaseEngine, Layout},
+    browser_error, engine_client,
     engines::{EngineList, Engines},
     media_listener, read_range,
     settings::SettingsFile,
@@ -38,6 +40,7 @@ pub struct Workbench {
     /// the app or a switch to a workspace of another engine handed over, or
     /// none.
     pub(crate) startup: Option<Vec<String>>,
+    layout: Option<Layout>,
     dropped: DroppedPaths,
     media: Option<media_listener::MediaListener>,
 }
@@ -57,6 +60,7 @@ impl Workbench {
             engine,
             current,
             media,
+            layout: None,
             dropped: DroppedPaths::default(),
             workspaces: Vec::new(),
             startup: None,
@@ -73,6 +77,7 @@ pub struct Owner {
 }
 
 pub struct Workbenches {
+    pub base: BaseEngine,
     views: Mutex<HashMap<String, Workbench>>,
     next: AtomicU64,
     pub settings: PathBuf,
@@ -83,6 +88,7 @@ pub struct Workbenches {
 impl Workbenches {
     pub fn new(settings: PathBuf) -> Self {
         Self {
+            base: BaseEngine::default(),
             views: Mutex::default(),
             next: AtomicU64::new(1),
             settings,
@@ -232,9 +238,25 @@ impl Workbenches {
             .collect()
     }
 
-    pub fn replace(&self, label: &str, view: Workbench) -> Result<(), EngineError> {
+    pub fn layout(&self, label: &str) -> Option<Layout> {
+        self.views
+            .lock()
+            .unwrap()
+            .get(label)
+            .and_then(|view| view.layout)
+    }
+
+    pub fn remember_layout(&self, label: &str, layout: Layout) {
+        if let Some(view) = self.views.lock().unwrap().get_mut(label) {
+            view.layout = Some(layout);
+        }
+    }
+
+    pub fn replace(&self, label: &str, mut view: Workbench) -> Result<(), EngineError> {
         let mut views = self.views.lock().unwrap();
-        *views.get_mut(label).ok_or_else(closed)? = view;
+        let previous = views.get_mut(label).ok_or_else(closed)?;
+        view.layout = previous.layout;
+        *previous = view;
         Ok(())
     }
 
@@ -330,7 +352,10 @@ impl Workbenches {
     }
 
     pub fn remove(&self, label: &str) {
-        self.views.lock().unwrap().remove(label);
+        let mut views = self.views.lock().unwrap();
+        if views.remove(label).is_some() {
+            self.base.close(label, views.is_empty());
+        }
     }
 }
 
@@ -383,7 +408,7 @@ pub type Picked = (EngineState, Option<String>);
 /// the engine that a window moved to last, or the local engine when remote
 /// connections are off or that engine is gone. A saved engine that does not
 /// answer or whose credential the app cannot read stays the engine of the
-/// window, which then shows the error, and the local engine does not start.
+/// window, which then shows the error. The base runs independently.
 /// The credential store can be slow or wait for the user.
 pub fn picked(engines: &Engines, settings: &Path, folders: bool) -> Picked {
     let local = || (engine_client(None, settings.to_owned()), None);
@@ -486,7 +511,11 @@ fn build(
     let label = config.label.clone();
     let mut view = Workbench::new(engine, current)?;
     view.startup = startup;
-    views.views.lock().unwrap().insert(label.clone(), view);
+    {
+        let mut open = views.views.lock().unwrap();
+        views.base.start(&views.settings);
+        open.insert(label.clone(), view);
+    }
     let result = tauri::WebviewWindowBuilder::from_config(app, &config)
         .and_then(|b| b.enable_clipboard_access().build());
     match result {
@@ -616,6 +645,7 @@ mod tests {
                 Workbench {
                     current,
                     engine: Err(closed()),
+                    layout: None,
                     dropped: DroppedPaths::default(),
                     workspaces: Vec::new(),
                     startup: None,
@@ -649,6 +679,19 @@ mod tests {
     // Start on a saved engine whose credential the app could not read, then
     // Retry access while the engine is offline: the read fills the shared
     // cache, the connection fails, and the window keeps its failed router.
+    #[test]
+    fn a_route_change_keeps_only_its_own_sidebar() {
+        let views = three_windows();
+        let layout = serde_json::json!({"view": "workspaces", "sideBarOpen": false});
+        views.remember_layout("main", serde_json::from_value(layout.clone()).unwrap());
+        let next = views.views.lock().unwrap().remove("workbench-1").unwrap();
+        views.replace("main", next).unwrap();
+        assert_eq!(serde_json::to_value(views.layout("main")).unwrap(), layout);
+        assert!(views.layout("workbench-2").is_none());
+        views.remove("main");
+        assert!(views.layout("main").is_none());
+    }
+
     #[test]
     fn a_window_keeps_retry_until_its_router_is_replaced() {
         let views = three_windows();

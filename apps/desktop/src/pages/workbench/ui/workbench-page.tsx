@@ -776,6 +776,12 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
     panelNotices.get(activeId),
   )
   const states: Notice[] = []
+  if (props.baseProblem)
+    states.push({
+      source: 'Engine',
+      message: props.baseProblem,
+      level: 'state',
+    })
   if (props.reconnecting)
     states.push({
       source: 'Engine',

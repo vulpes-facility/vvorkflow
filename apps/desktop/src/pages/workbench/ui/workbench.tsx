@@ -52,13 +52,18 @@ import type { WindowContext } from './title-bar/title-bar'
 import { WorkbenchPage } from './workbench-page'
 
 interface WorkbenchProps {
+  baseProblem?: string
   platform: Platform
   /** The native window, or none in a browser. */
   windowControls?: WindowControls
 }
 
 /** The workbench page on the engine and the app core. */
-export function Workbench({ platform, windowControls }: WorkbenchProps) {
+export function Workbench({
+  platform,
+  windowControls,
+  baseProblem,
+}: WorkbenchProps) {
   const [journal] = useState(() => new WorkspaceJournal())
   const list = useSessionList()
   const reconnecting = useSyncExternalStore(
@@ -195,6 +200,7 @@ export function Workbench({ platform, windowControls }: WorkbenchProps) {
       platform={platform}
       context={context}
       journal={journal}
+      baseProblem={baseProblem}
       reconnecting={reconnecting}
       syncProblem={workspaces.syncProblem}
       switching={workspaces.switching}

@@ -57,6 +57,13 @@ impl EngineRouter {
         }
     }
 
+    /// Check just before spawning a local engine, after acquiring its turn.
+    #[must_use]
+    pub fn start_when(mut self, allowed: fn() -> bool) -> Self {
+        self.own = self.own.start_when(allowed);
+        self
+    }
+
     pub fn remote(address: String, token: Token) -> EngineRouter {
         Self {
             own: EngineClient::remote(address, token),

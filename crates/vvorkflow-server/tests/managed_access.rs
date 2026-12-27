@@ -1510,6 +1510,12 @@ async fn a_new_primary_starts_with_an_empty_display_store() {
         vvorkflow_server::EngineRouter::new(pc.ep.clone(), || panic!("engine is running"))
     };
     let old = workbench(&pc);
+    let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
+    old.stream(move |bytes: Vec<u8>| {
+        if let Ok(vvorkflow_protocol::Event::EngineRetired(_)) = serde_json::from_slice(&bytes) {
+            let _ = events.send(());
+        }
+    });
     let read = Request::ReadDisplay(ReadDisplay { sources: vec![] });
     let before = old.request(read.clone()).await.unwrap();
     let publish = Request::PublishDisplay(PublishDisplay {
@@ -1525,6 +1531,10 @@ async fn a_new_primary_starts_with_an_empty_display_store() {
         old.request(read.clone()).await.unwrap_err().code,
         ErrorCode::FailedPrecondition
     );
+    timeout(Duration::from_secs(5), received.recv())
+        .await
+        .unwrap()
+        .unwrap();
     let new = workbench(&pc);
     let after = new.request(read).await.unwrap();
     assert_ne!(before["version"]["epoch"], after["version"]["epoch"]);

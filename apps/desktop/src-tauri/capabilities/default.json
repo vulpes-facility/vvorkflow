@@ -62,6 +62,8 @@
     "allow-probe-local-workspaces",
     "allow-forget-workspace",
     "allow-remove-engine",
+    "allow-bootstrap",
+    "allow-remember-layout",
     "allow-read-settings",
     "allow-write-settings",
     "allow-browser-open",
