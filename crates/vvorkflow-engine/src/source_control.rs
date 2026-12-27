@@ -166,16 +166,58 @@ impl Root {
     }
 }
 
+/// The worktrees whose change of Git runs, each by its path.
+#[derive(Default)]
+pub(crate) struct Commits(std::sync::Mutex<std::collections::BTreeSet<String>>);
+
+/// The mark of a change of Git in one worktree, which goes when it drops.
+struct Running<'a> {
+    commits: &'a Commits,
+    worktree: String,
+}
+
+impl Commits {
+    /// Marks a change of Git in `worktree`, or refuses it while a commit of
+    /// the worktree runs (`failedPrecondition`): the commit waits for a hook
+    /// of Git or for the signing of the commit, and Git holds the index.
+    fn start(&self, worktree: &str) -> Result<Running<'_>, EngineError> {
+        let mut running = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        if !running.insert(worktree.to_owned()) {
+            return Err(failed(
+                "A commit of this worktree still runs: it waits for a Git hook or for the signing of the commit.",
+            ));
+        }
+        Ok(Running {
+            commits: self,
+            worktree: worktree.to_owned(),
+        })
+    }
+}
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        let mut running = self.commits.0.lock().unwrap_or_else(|p| p.into_inner());
+        running.remove(&self.worktree);
+    }
+}
+
 impl Engine {
     pub fn git_state(&self, worktree: &str) -> Result<GitState, EngineError> {
         let _reach = crate::sharing::local();
         self.root(worktree)?.state()
     }
 
+    /// Stages, unstages or commits. A stage or an unstage runs under the lock
+    /// of the changes. A commit checks the state under it, and then runs
+    /// outside it, because a hook of Git or the signing of the commit can
+    /// wait for a long time: the other reads and writes go on, and each other
+    /// change of Git in the worktree is refused with the reason until the
+    /// commit ends.
     pub fn git_update(&self, edit: GitUpdate) -> Result<(), EngineError> {
         let _reach = crate::sharing::local();
         let root = self.root(&edit.worktree)?;
-        let _changes = self.changes()?;
+        let running = self.commits.start(root.path.as_str())?;
+        let changes = self.changes()?;
         let state = root.state()?;
         if let Some(rows) = edit.rows {
             let staged = match edit.action {
@@ -223,7 +265,9 @@ impl Engine {
                         "Stage changes and resolve conflicts before committing.",
                     ));
                 }
+                drop(changes);
                 root.output(&["commit", "-m", value])?;
+                drop(running);
             }
         }
         Ok(())

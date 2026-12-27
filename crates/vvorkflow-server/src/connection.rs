@@ -675,10 +675,19 @@ where
     if remote && admission.is_none() {
         contracted.mark_changed();
     }
+    let mut retired = shared.retired.subscribe();
     let writer_state = tokio::select! {
         biased;
         () = origin.revoked() => { writer.abort(); Writer::Aborted },
         Ok(()) = contracted.changed(), if remote => { writer.abort(); Writer::Aborted },
+        // After a final handover of the primary role, a client of another
+        // device connects again, to the new primary, which serves its files
+        // and forwards the sessions of this engine. A local workbench gets
+        // `engine.retired` instead.
+        () = handed_over(&mut retired), if remote => {
+            close(&send, CloseCode::Restart, "A newer engine serves this computer. Connect again.").await;
+            Writer::Running
+        }
         () = read(&mut source, &send, &mut requests, &greeted, &stopping, &shared, &attached) => Writer::Running,
         () = hello_expires(&greeted, deadline) => Writer::Running,
         // A network client that answers no ping is gone: nothing more goes
@@ -1688,6 +1697,13 @@ async fn request_of(message: Message, send: &mpsc::Sender<Message>) -> Read {
 }
 
 /// Returns at the deadline when the client did not say `hello` before it.
+/// Returns when the engine handed the primary role over for good.
+async fn handed_over(retired: &mut tokio::sync::watch::Receiver<bool>) {
+    if retired.wait_for(|done| *done).await.is_err() {
+        std::future::pending::<()>().await;
+    }
+}
+
 async fn hello_expires(greeted: &AtomicBool, deadline: tokio::time::Instant) {
     tokio::time::sleep_until(deadline).await;
     if greeted.load(Ordering::Acquire) {

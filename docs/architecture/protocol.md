@@ -57,16 +57,20 @@ The receiver checks each message against the schema, at run time.
 6. A message that is not a request with an `id` closes the connection.\
    A request with an `id` and a method or params that the engine does not know gets `invalidArgument`.\
    From protocol 21, the error `unavailable` tells that the client cannot reach the engine, for example when the network is down or no engine listens, and that the same request can succeed later.\
-   Only the client of the engine gives it, in the app core or in a primary engine for an earlier engine.\
-   An engine passes it on only to a client after `hello`, which has the protocol of the engine, so an earlier peer never gets it.\
-   Each answer of an engine, also a refusal, has another code.
+   The error `connectionRefused` tells that the client could not open the connection because one side refuses it, for example an engine of another protocol (rule 3), a refused token or certificate, or an engine that does not start, and that the same request fails again until one side changes.\
+   Only the client of the engine gives these two errors, in the app core or in a primary engine for an earlier engine.\
+   An engine passes them on only to a client after `hello`, which has the protocol of the engine, so an earlier peer never gets them.\
+   Each answer of an engine on an open connection, also a refusal, has another code.
 7. Over Tauri IPC, the web UI sends only `method` and `params`, and the app core adds the `id`.
 8. A client keeps at most 16 requests open on a connection: sent, and not answered yet.\
+   The requests of a terminal session that keep their order (rule 10), `session.attach`, `session.detach`, `session.hide`, `session.write`, `session.clear` and `session.resize`, have 16 places of their own, apart from the other requests, so that a key never waits in the app core behind a slow request, such as a save or a search.\
    The engine closes the connection of a client that sends more.
 9. An event is a text frame with an `event` and `params`.\
    The engine can send it at any time after `hello`, between the answers.\
    The engine answers a WebSocket ping with a pong.\
-   The app core sends a ping after 20 seconds with no message of the engine, and ends the connection when no message comes in 20 seconds more ([Limits](limits.md#memory-limits)).\
+   The app core sends a ping after 20 seconds with no byte in either direction, and ends the connection when no byte moves in 20 seconds more ([Limits](limits.md#memory-limits)).\
+   A byte that the app core reads counts, and a byte that the connection takes after it made the app core wait, because then the engine took the bytes before it.\
+   So a large message that moves over a slow link keeps the connection, and a ping to an engine that is gone does not.\
    A network that drops with no reset gives no error for minutes, or never on an idle connection, so this ends such a connection too, with `connection.closed` (rule 13).\
    The time counts only while the app core reads the connection, not while it waits for the web UI (rule 12).
 10. The engine does the requests of a terminal session that must keep their order when it reads them ([Attach, output, and input](terminals.md#attach-output-and-input)).\
@@ -95,7 +99,8 @@ The receiver checks each message against the schema, at run time.
     The first probe goes at once.\
     After a probe that does not reach the engine, the next one waits, first 0.5 seconds, and then twice the last wait, up to 10 seconds ([Limits](limits.md#memory-limits)).\
     A probe reaches the engine when the engine answers it, also with a refusal of the probe, such as for a peer with no permission for it; the app core gives `unavailable` when it cannot reach the engine (rule 6).\
-    A probe whose connection is refused (`failedPrecondition`), such as by an engine of another protocol (rule 3), by a remote engine that refuses the token, or by a task of the app core that stopped, ends the probes, because each next probe gets the same answer until one side changes.\
+    A probe whose connection is refused (`connectionRefused`, rule 6), such as by an engine of another protocol (rule 3) or by a remote engine that refuses the token, ends the probes, because each next probe gets the same answer until one side changes.\
+    A refusal of the probe by an engine that serves the connection, also `failedPrecondition`, is its answer.\
     Then no part asks again, and the web UI shows the refusal with **Retry**, which probes again: the desktop window as a notice of the status bar, so the layout does not move, and the Android app over the page and on the screen of the PCs ([Android](android.md#terminals-and-recovery)).\
     When a probe reaches the engine, each part asks again for what the connection held: the web UI watches each worktree again ([Changes](files.md#changes)), attaches each terminal that shows, and reads the mail and the workspace again.\
     A new `connection.closed` starts again from the first probe.\
