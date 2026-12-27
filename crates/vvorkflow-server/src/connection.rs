@@ -56,6 +56,11 @@ const WRITE_TIME: Duration = Duration::from_secs(30);
 /// ends.
 const CLOSE_TIME: Duration = Duration::from_secs(1);
 
+/// The most output of one session in one take of the writer: the sessions
+/// take turns, so the echo of one terminal waits behind at most this much of
+/// the output of each other one.
+const TURN: usize = 16 * 1024;
+
 /// The id of the next connection, as a client of the sessions.
 static NEXT_CLIENT: AtomicU64 = AtomicU64::new(1);
 
@@ -272,10 +277,13 @@ impl Attached {
     fn take(&self) -> (Vec<Message>, Option<Instant>) {
         let mut messages = Vec::new();
         let mut due: Option<Instant> = None;
+        let mut more = false;
         let mut sessions = self.sessions();
         sessions.retain(|id, session| {
             let mut attached = true;
-            for delivery in session.take(self.client) {
+            let (deliveries, rest) = session.take_turn(self.client, TURN);
+            more |= rest;
+            for delivery in deliveries {
                 messages.push(match delivery {
                     Delivery::Screen {
                         columns,
@@ -329,6 +337,11 @@ impl Attached {
                 worktree: change.worktree,
                 paths: change.paths,
             })));
+        }
+        // The writer takes the rest at the next turn, after the answers that
+        // wait.
+        if more {
+            self.wake.notify_one();
         }
         (messages, due)
     }

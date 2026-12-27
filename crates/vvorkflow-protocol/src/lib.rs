@@ -25,6 +25,11 @@ pub const PROTOCOL_VERSION: u32 = 21;
 /// "Engine versions").
 pub const FIRST_SESSION_PROTOCOL: u32 = 4;
 
+/// The first protocol version with `session.clear`. The primary engine
+/// answers `session.clear` for a session of an earlier engine of an earlier
+/// protocol itself, with `failedPrecondition`.
+pub const CLEAR_SESSION_PROTOCOL: u32 = 18;
+
 /// A request to the engine: its method, and its params.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "method", content = "params")]
@@ -1380,6 +1385,12 @@ pub enum Event {
     /// The connection of the app core to the engine ended.
     #[serde(rename = "connection.closed")]
     ConnectionClosed(ConnectionClosed),
+    /// The connection of the primary engine to the earlier engine of these
+    /// sessions ended, and the attachments of the client with it, while the
+    /// connection of the client stays. The client attaches again each of
+    /// them that a terminal shows. Since protocol 21.
+    #[serde(rename = "session.detached")]
+    SessionDetached(SessionDetached),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -1414,6 +1425,13 @@ pub struct WorktreeChanged {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectionClosed {}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionDetached {
+    /// The ids of the sessions of that earlier engine.
+    pub sessions: Vec<String>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct LaunchPolicyChanged {}

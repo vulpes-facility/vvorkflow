@@ -487,6 +487,136 @@ fn holding_engine(
     (engine, held, release)
 }
 
+/// An engine of an earlier version with the session `id`, which takes the
+/// protocols up to `protocol`, as an engine of that release does. It answers
+/// each request, gives the method of each request after `hello` to the test,
+/// and closes each of its connections when the test notifies `drop`.
+fn engine_of_protocol(
+    endpoint: &Endpoint,
+    id: &'static str,
+    protocol: u32,
+) -> (
+    JoinHandle<()>,
+    mpsc::UnboundedReceiver<String>,
+    Arc<tokio::sync::Notify>,
+) {
+    endpoint.prepare().unwrap();
+    let lock = endpoint.lock().unwrap();
+    let mut listener = endpoint.bind().unwrap();
+    let (taken, methods) = mpsc::unbounded_channel();
+    let drop = Arc::new(tokio::sync::Notify::new());
+    let dropping = Arc::clone(&drop);
+    let engine = tokio::spawn(async move {
+        let _lock = lock;
+        loop {
+            let stream = listener.accept().await.unwrap();
+            let (taken, dropping) = (taken.clone(), Arc::clone(&dropping));
+            tokio::spawn(async move {
+                let Ok(mut socket) = tokio_tungstenite::accept_async(stream).await else {
+                    return;
+                };
+                loop {
+                    let text = tokio::select! {
+                        next = socket.next() => match next {
+                            Some(Ok(Message::Text(text))) => text,
+                            _ => return,
+                        },
+                        () = dropping.notified() => return,
+                    };
+                    let message: Value = serde_json::from_str(&text).unwrap();
+                    let method = message["method"].as_str().unwrap_or_default().to_owned();
+                    let answer = if method == "hello" {
+                        let asked = message["params"]["protocol"].as_u64().unwrap();
+                        if asked > u64::from(protocol) {
+                            let refusal = json!({"id": message["id"], "error": {
+                                "code": "failedPrecondition", "message": "Another protocol."
+                            }});
+                            let _ = socket.send(Message::text(refusal.to_string())).await;
+                            return;
+                        }
+                        json!({"id": message["id"], "result": {"protocol": asked}})
+                    } else {
+                        let _ = taken.send(method.clone());
+                        let result = if method == "session.list" {
+                            json!([{
+                                "id": id, "title": "shell", "folder": "/", "columns": 80, "rows": 24
+                            }])
+                        } else {
+                            json!({})
+                        };
+                        json!({"id": message["id"], "result": result})
+                    };
+                    if socket
+                        .send(Message::text(answer.to_string()))
+                        .await
+                        .is_err()
+                    {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    (engine, methods, drop)
+}
+
+/// The primary answers `session.clear` for an engine of a protocol before
+/// it with a fixed refusal, and sends nothing to that engine. When its
+/// connection to that engine ends, only the sessions of that engine attach
+/// again (`session.detached`): the connection of the workbench stays, with
+/// no `connection.closed`.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_primary_knows_the_protocol_and_the_connection_of_each_earlier_engine() {
+    const OLD: &str = "earlier-session0";
+    let place = place();
+    let (earlier, mut methods, drop) =
+        engine_of_protocol(&own(&place).of_version("0.0.1"), OLD, 17);
+    let own_engine = engine(&place, own(&place));
+    listening(&own(&place)).await;
+    let router = router(&place);
+    let mut stream = stream_of(&router);
+    assert_eq!(ids(&router.request(list()).await.unwrap()), [OLD]);
+    assert_eq!(methods.recv().await.unwrap(), "session.list");
+    router
+        .request(Request::AttachSession(session(OLD).into()))
+        .await
+        .unwrap();
+    assert_eq!(methods.recv().await.unwrap(), "session.attach");
+
+    let refusal = router
+        .request(Request::ClearSession(session(OLD)))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        refusal.code,
+        vvorkflow_protocol::ErrorCode::FailedPrecondition
+    );
+    assert!(
+        methods.try_recv().is_err(),
+        "the earlier engine got a clear"
+    );
+
+    drop.notify_waiters();
+    let event = next_for(&mut stream, OLD).await;
+    let event: Value = serde_json::from_slice(&event).unwrap();
+    assert_eq!(event["event"], "session.detached");
+    assert_eq!(event["params"]["sessions"], json!([OLD]));
+    while let Ok(bytes) = stream.try_recv() {
+        assert!(
+            !String::from_utf8_lossy(&bytes).contains("connection.closed"),
+            "the connection of the workbench ended"
+        );
+    }
+    // The next request opens a new connection to the earlier engine.
+    router
+        .request(Request::AttachSession(session(OLD).into()))
+        .await
+        .unwrap();
+    assert_eq!(methods.recv().await.unwrap(), "session.attach");
+    earlier.abort();
+    own_engine.abort();
+}
+
 fn write(id: &str, data: &str) -> Request {
     Request::WriteSession(vvorkflow_protocol::WriteSession {
         session: id.to_owned(),

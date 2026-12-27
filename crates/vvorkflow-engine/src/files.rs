@@ -454,9 +454,11 @@ pub(crate) fn version(bytes: &[u8]) -> String {
 }
 
 /// Writes the text into a file that the engine opened to read and write,
-/// when its bytes have the version `expected`. Refuses a file with another
-/// version or of more than [`TEXT_LIMIT`] bytes (`conflict`), and a file with
-/// more than one name (`permissionDenied`), and changes nothing then.
+/// when its bytes have the version `expected`. A file that already has the
+/// text passes with no write, as for a save that the client sends again
+/// after it lost the answer. Refuses a file with another version or of more
+/// than [`TEXT_LIMIT`] bytes (`conflict`), and a file with more than one name
+/// (`permissionDenied`), and changes nothing then.
 pub(crate) fn write_over(
     file: &mut File,
     text: &[u8],
@@ -482,6 +484,9 @@ pub(crate) fn write_over(
         Err(refused) if refused.code == ErrorCode::TooLarge => return Err(changed()),
         Err(refused) => return Err(refused),
     };
+    if current == text {
+        return Ok(());
+    }
     if version(&current) != expected {
         return Err(changed());
     }

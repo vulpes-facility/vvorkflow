@@ -1,11 +1,12 @@
 import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { getCurrentWindow } from '@tauri-apps/api/window'
+import { z } from 'zod'
 import { detectPlatform, type Platform } from '../lib/platform'
 
 // Linux has two independent selections. The browser exposes only CLIPBOARD.
-export function readTerminalSelection(primary: boolean) {
-  return invoke<string>('read_terminal_selection', { primary })
+export async function readTerminalSelection(primary: boolean) {
+  return z.string().parse(await invoke('read_terminal_selection', { primary }))
 }
 
 /** The controls of the native window, for the custom title bar. */
@@ -267,16 +268,20 @@ export function watchFileDrop(
   }
 }
 
+const droppedPath = z.object({
+  path: z.string(),
+  real: z.string(),
+  kind: z.enum(['file', 'folder']),
+})
+
 /** A dropped path, its real path, and its kind, from the app core. */
-export interface DroppedPath {
-  path: string
-  real: string
-  kind: 'file' | 'folder'
-}
+export type DroppedPath = z.infer<typeof droppedPath>
 
 /** Only a drop on a copy target keeps its paths for the question. */
-export function inspectDroppedPaths(paths: string[], forCopy: boolean) {
-  return invoke<DroppedPath[]>('inspect_dropped_paths', { paths, forCopy })
+export async function inspectDroppedPaths(paths: string[], forCopy: boolean) {
+  return droppedPath
+    .array()
+    .parse(await invoke('inspect_dropped_paths', { paths, forCopy }))
 }
 
 /**

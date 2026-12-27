@@ -801,10 +801,10 @@ let mediaBase: Promise<string> | undefined
 
 function baseOfMedia(): Promise<string> {
   const scheme = () => convertFileSrc('', 'vvfile')
-  mediaBase ??= invoke<string | null>('media_base').then(
-    (base) => base ?? scheme(),
-    scheme,
-  )
+  // A refusal or a reply of another shape falls back to the scheme too.
+  mediaBase ??= invoke('media_base')
+    .then((base) => z.string().nullable().parse(base) ?? scheme())
+    .catch(scheme)
   return mediaBase
 }
 

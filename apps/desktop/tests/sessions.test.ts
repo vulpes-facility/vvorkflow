@@ -403,6 +403,36 @@ describe('the session hub', () => {
     ])
   })
 
+  it('attaches again only the shown sessions of an earlier engine whose connection ended', async () => {
+    const { requests, sent, acknowledged } = recorder()
+    const hub = new SessionHub(requests)
+    const other = { ...info, id: '9a3e5c71d20b84f6' }
+    const shown = hub.session(info)
+    const hidden = hub.session(other)
+    const kept = hub.session({ ...info, id: '1b2c3d4e5f607182' })
+    shown.subscribe(terminal().sink)
+    const background = terminal()
+    hidden.subscribe(background.sink)
+    hidden.setShown?.(background.sink, false)
+    kept.subscribe(terminal().sink)
+    await flush()
+    sent.length = 0
+    hub.receive({
+      event: {
+        event: 'session.detached',
+        params: { sessions: [info.id, other.id, 'a0a0a0a0a0a0a0a0'] },
+      },
+      size: 90,
+    })
+    await flush()
+    expect(sent).toEqual([
+      `attach ${info.id}`,
+      `attach ${other.id}`,
+      `hide ${other.id}`,
+    ])
+    expect(acknowledged).toEqual([90])
+  })
+
   it('hides a hidden session again when the engine answers after the connection ends', async () => {
     const { requests, sent } = recorder()
     const hub = new SessionHub(requests)
@@ -550,7 +580,7 @@ describe('clearing a session', () => {
     await flush()
     expect(sent).toHaveLength(4)
   })
-  it('only clears locally when the earlier engine does not know session.clear', async () => {
+  it('only clears locally on the fixed answer for an earlier engine that does not know session.clear', async () => {
     const { requests } = recorder()
     const clear = vi.fn()
     const send = vi
@@ -562,8 +592,8 @@ describe('clearing a session', () => {
       .mockRejectedValueOnce(new Error('closed'))
       .mockRejectedValueOnce(
         new EngineRequestError(
-          'invalidArgument',
-          'The request is not valid: unknown variant `session.clear`.',
+          'failedPrecondition',
+          'The engine of this terminal is of an earlier version.',
         ),
       )
     const session = new SessionHub({ ...requests, clear: send }).session(info)

@@ -2690,7 +2690,11 @@ async fn a_local_tab_reads_and_writes_a_loose_file_through_its_token() {
     let written = local(&mut socket, 6, "file.writeLoose", write.clone()).await;
     assert!(written["result"]["version"].is_string(), "{written}");
     assert_eq!(std::fs::read_to_string(&notes).unwrap(), "two\n");
-    let stale = local(&mut socket, 7, "file.writeLoose", write).await;
+    // The same write again, as after a lost answer, finds its text.
+    let again = local(&mut socket, 7, "file.writeLoose", write).await;
+    assert_eq!(again["result"]["version"], written["result"]["version"]);
+    let stale = json!({"token": token, "text": "three\n", "expected": version});
+    let stale = local(&mut socket, 8, "file.writeLoose", stale).await;
     assert_eq!(stale["error"]["code"], "conflict", "{stale}");
 
     // The token is of its connection only.

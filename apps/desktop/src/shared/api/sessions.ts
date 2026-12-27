@@ -237,13 +237,13 @@ export class SessionHub implements RecoveryPart {
             try {
               await this.requests.clear(id)
             } catch (error) {
-              // Only an older engine that does not know the method permits
-              // a local clear. Never hide a denial or an ambiguous failure.
+              // Only the fixed answer of the primary for an earlier engine
+              // that does not know the method permits a local clear. Never
+              // hide a denial or an ambiguous failure.
               if (
                 !entry.ended &&
                 error instanceof EngineRequestError &&
-                error.code === 'invalidArgument' &&
-                error.message.includes('unknown variant `session.clear`')
+                error.code === 'failedPrecondition'
               )
                 for (const sink of entry.sinks.keys()) sink.clear?.()
             }
@@ -328,6 +328,9 @@ export class SessionHub implements RecoveryPart {
         this.end(session, exitCode, signal)
         break
       }
+      case 'session.detached':
+        this.detached(event.params.sessions)
+        break
     }
     this.requests.acknowledge(size)
   }
@@ -339,6 +342,24 @@ export class SessionHub implements RecoveryPart {
   closed(): void {
     for (const entry of this.entries.values())
       if (!entry.ended && entry.pendingBytes) this.pauseInput(entry)
+  }
+
+  /**
+   * The primary engine lost its connection to the earlier engine of these
+   * sessions, and their attachments with it, while the connection of the app
+   * core stays: only they pause their input and attach again, as after
+   * {@link closed} and {@link restored}. An attach of a session whose engine
+   * stopped tells that it ended.
+   */
+  private detached(sessions: readonly string[]): void {
+    for (const id of sessions) {
+      const entry = this.entries.get(id)
+      if (!entry || entry.ended) continue
+      if (entry.pendingBytes) this.pauseInput(entry)
+      if (entry.sinks.size === 0) continue
+      this.attach(entry)
+      if (entry.hidden) this.hide(entry)
+    }
   }
 
   /**

@@ -154,7 +154,9 @@ local workbench ─────► primary engine ◄───── paired work
      The workbench shows this version while the tab of the session is active ([Workspaces view](workbench.md#workspaces-view), rule 11).
    - A request that names a session goes to the engine of that session.\
      The primary checks its own sessions first and refreshes the list for an unknown session.\
-     `session.hide` (protocol 14) is the one exception: the primary does not send it to an earlier engine, which does not know it, and answers `notFound`, so that the session of an earlier engine sends its output to the terminal as before.
+     There are two exceptions, for the methods that an earlier engine of an earlier protocol does not know.\
+     The primary does not send `session.hide` (protocol 14) to an earlier engine, and answers `notFound`, so that the session of an earlier engine sends its output to the terminal as before.\
+     The primary does not send `session.clear` (protocol 18) to an earlier engine that took an earlier protocol at `hello`, and answers `failedPrecondition`, so that the web UI clears only its view ([Clear terminal](terminals.md#clear-terminal)).
    - The requests of a workbench for the earlier engines, and the part of `session.list` that asks them, go through one queue in the order that the workbench sent them.\
      The primary MUST NOT wait for an earlier engine before it reads the next request of the workbench.\
      So a slow earlier engine holds only the requests for its own sessions, and the input, the other requests and the events of the workbench go on.\
@@ -162,9 +164,10 @@ local workbench ─────► primary engine ◄───── paired work
    - `session.create` and each request that names no session go to its own engine.
    - The frames and the events of all its connections go to the one channel of the web UI, each in the order of its connection.\
      The limit of 1 MiB of the channel ([Protocol](protocol.md#protocol), rule 12) applies to the bytes of all its connections together, because the web UI tells the bytes that it took and not their connection.
-   - When one of its connections ends, the app core sends `connection.closed`, and the web UI attaches each terminal again ([Protocol](protocol.md#protocol), rules 13 and 14).\
+   - When its connection to an earlier engine ends, the primary sends `session.detached` with the sessions of that engine, and not `connection.closed`, because the connection of the workbench stays; the web UI attaches only those terminals again ([Protocol](protocol.md#protocol), rule 13).\
+     The next request for one of those sessions opens a new connection to that engine.\
      The connection to an engine with no session closes with no such event, because no terminal of the web UI is on it.\
-     An earlier engine that does not answer a request in 10 seconds loses its connection with `connection.closed`, so that the web UI attaches its terminals again.
+     An earlier engine that does not answer a request in 10 seconds loses its connection in the same way, so that the web UI attaches its terminals again.
    - When two engines have a session with the same id, the primary shows only its own session.
 8. A workbench connects to one engine on a remote computer.\
    The app does not start, stop, or replace that remote engine ([Connection manager](peers.md#connection-manager), rule 5).

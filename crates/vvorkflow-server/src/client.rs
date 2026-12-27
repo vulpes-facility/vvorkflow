@@ -11,7 +11,7 @@ use std::collections::HashMap;
 
 use std::io;
 
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -190,7 +190,21 @@ impl<F: Fn(Vec<u8>) + Send + Sync> StreamSink for F {
 }
 
 type Sink = Arc<dyn StreamSink>;
-type OnEnd = Arc<dyn Fn(String) + Send + Sync>;
+type OnEnd = Arc<dyn Fn(Ended) + Send + Sync>;
+
+/// An end that a client of an earlier engine tells its router
+/// ([`EngineClient::other`]).
+#[cfg_attr(
+    not(feature = "host"),
+    expect(dead_code, reason = "only the router of a host reads the ends")
+)]
+pub(crate) enum Ended {
+    /// The engine sent `session.ended` for this session.
+    Session(String),
+    /// The connection ended: in place of `connection.closed`, the router
+    /// tells the workbench which sessions to attach again.
+    Connection,
+}
 
 /// The stream to the web UI, and the bytes on it that the web UI did not
 /// take yet. The clients of a router share one.
@@ -241,8 +255,13 @@ impl Flow {
     }
 
     fn closed(&self) {
-        let event = Event::ConnectionClosed(ConnectionClosed {});
-        self.pass(serde_json::to_vec(&event).unwrap_or_default());
+        self.event(&Event::ConnectionClosed(ConnectionClosed {}));
+    }
+
+    /// Passes an event on, as an event of a connection.
+    pub(crate) fn event(&self, event: &Event) {
+        // A serde type of the protocol always serializes.
+        self.pass(serde_json::to_vec(event).unwrap_or_default());
     }
 
     /// Returns when the web UI took enough bytes for the client to read on.
@@ -258,10 +277,12 @@ impl Flow {
 }
 
 /// Passes the events and the frames of one connection on, and then
-/// `connection.closed` once, after the last of them.
+/// `connection.closed` once, after the last of them; for a client of an
+/// earlier engine, [`Ended::Connection`] to its router in place of it.
 struct Relay {
     flow: Arc<Flow>,
     closed: Mutex<bool>,
+    on_end: Option<OnEnd>,
 }
 
 impl Relay {
@@ -280,9 +301,17 @@ impl Relay {
             .closed
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if !*closed {
-            *closed = true;
-            self.flow.closed();
+        if *closed {
+            return;
+        }
+        *closed = true;
+        match &self.on_end {
+            // No frame of the connection passes after this.
+            Some(notify) => {
+                drop(closed);
+                notify(Ended::Connection);
+            }
+            None => self.flow.closed(),
         }
     }
 
@@ -331,6 +360,9 @@ pub struct EngineClient {
     #[cfg(feature = "host")]
     start: Duration,
     flow: Arc<Flow>,
+    /// The protocol version that the engine took at the last `hello`, or 0
+    /// before the first one.
+    spoken: AtomicU32,
 }
 
 #[derive(Default)]
@@ -498,7 +530,15 @@ impl EngineClient {
             #[cfg(feature = "host")]
             start: START,
             flow,
+            spoken: AtomicU32::new(0),
         }
+    }
+
+    /// The protocol version that the engine took at the last `hello`: for
+    /// an engine of an earlier version, which takes an earlier protocol.
+    #[cfg(feature = "host")]
+    pub(crate) fn protocol(&self) -> Option<u32> {
+        Some(self.spoken.load(Ordering::Acquire)).filter(|protocol| *protocol > 0)
     }
 
     /// Sets the stream of the web UI: each event and each binary frame of the
@@ -548,8 +588,8 @@ impl EngineClient {
         }
     }
 
-    /// Closes the connection with `connection.closed` on the stream, so that
-    /// the web UI attaches the sessions of that connection again.
+    /// Closes the connection with [`Ended::Connection`] to the router, so
+    /// that the web UI attaches the sessions of that connection again.
     #[cfg(feature = "host")]
     async fn close(&self) {
         drop(self.connection.lock().await.current.take());
@@ -850,7 +890,10 @@ impl EngineClient {
                 .await
                 .map_err(|_| Refused::Absent)?;
             match receive(&mut socket).await {
-                Some(ServerMessage::Result { result, .. }) => return Ok((socket, result)),
+                Some(ServerMessage::Result { result, .. }) => {
+                    self.spoken.store(protocol, Ordering::Release);
+                    return Ok((socket, result));
+                }
                 Some(ServerMessage::Error { error, .. })
                     if error.code == ErrorCode::FailedPrecondition =>
                 {
@@ -1002,6 +1045,7 @@ impl Connection {
         let relay = Arc::new(Relay {
             flow: Arc::clone(&flow),
             closed: Mutex::new(false),
+            on_end: on_end.clone(),
         });
         let answers = Arc::clone(&pending);
         let ending = Arc::clone(&relay);
@@ -1080,7 +1124,7 @@ impl Connection {
                     if let Ok(event) = serde_json::from_str::<Event>(&text) {
                         ending.pass(text.as_bytes().to_vec());
                         if let (Some(notify), Event::SessionEnded(ended)) = (&on_end, event) {
-                            notify(ended.session);
+                            notify(Ended::Session(ended.session));
                         }
                         continue;
                     }
@@ -1681,7 +1725,13 @@ mod tests {
             let _ = sink.send(bytes);
         }));
         let scope = crate::router::Scope::default();
-        let client = EngineClient::other(endpoint, flow, Arc::new(|_| ()), scope);
+        let (ends, mut ended) = mpsc::unbounded_channel();
+        let on_end = Arc::new(move |end| {
+            if let Ended::Connection = end {
+                let _ = ends.send(());
+            }
+        });
+        let client = EngineClient::other(endpoint, flow, on_end, scope);
         let request = client.request(Request::ListSessions(Default::default()));
         tokio::pin!(request);
         tokio::select! {
@@ -1691,8 +1741,13 @@ mod tests {
         // The clock moves on by itself to the answer time.
         tokio::time::pause();
         assert!(request.await.unwrap_err().message.contains("in time"));
-        let notice: Value = serde_json::from_slice(&stream.try_recv().unwrap()).unwrap();
-        assert_eq!(notice["event"], "connection.closed");
+        // The router hears the end, and tells the workbench which sessions
+        // attach again: the connection of the workbench stays.
+        assert!(ended.try_recv().is_ok(), "the router hears no end");
+        assert!(
+            stream.try_recv().is_err(),
+            "a notice of the whole connection"
+        );
         engine.abort();
     }
 }
