@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
-use vvorkflow_protocol::locks::{self, lock};
+use vvorkflow_protocol::locks;
 
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 use vvorkflow_protocol::{EngineError, SessionShell, TerminalPixels, TerminalProfile};
@@ -723,7 +723,7 @@ impl<T> Turns<T> {
     /// The value, for each thread but the reader.
     fn lock(&self) -> MutexGuard<'_, T> {
         self.waiting.fetch_add(1, Ordering::AcqRel);
-        let value = lock(&self.value);
+        let value = locks::lock(&self.value);
         self.waiting.fetch_sub(1, Ordering::AcqRel);
         value
     }
@@ -734,7 +734,7 @@ impl<T> Turns<T> {
         while self.waiting.load(Ordering::Acquire) > 0 {
             std::thread::yield_now();
         }
-        lock(&self.value)
+        locks::lock(&self.value)
     }
 }
 
@@ -819,7 +819,7 @@ impl Session {
                 }
             }
             if !replies.is_empty() {
-                let mut queue = lock(&self.input.queue);
+                let mut queue = locks::lock(&self.input.queue);
                 if queue.0.len() + replies.len() <= INPUT_LIMIT {
                     queue.0.extend(replies);
                     self.input.ready.notify_one();
@@ -944,7 +944,7 @@ impl Session {
         if self.state.lock().ended {
             return Err(self.gone());
         }
-        let mut queue = lock(&self.input.queue);
+        let mut queue = locks::lock(&self.input.queue);
         if queue.0.len() + data.len() > INPUT_LIMIT {
             return Err(EngineError::failed(
                 "The input of the session waits for the program: try again.",
@@ -987,7 +987,7 @@ impl Session {
         if state.ended {
             return Err(self.gone());
         }
-        if let Some(master) = lock(&self.master).as_ref() {
+        if let Some(master) = locks::lock(&self.master).as_ref() {
             let pixels = pixels.unwrap_or_default();
             let _ = master.resize(PtySize {
                 rows,
@@ -1036,7 +1036,7 @@ impl Session {
 
     #[cfg(unix)]
     fn foreground(&self) -> Option<rustix::process::Pid> {
-        let group = lock(&self.master).as_ref()?.process_group_leader()?;
+        let group = locks::lock(&self.master).as_ref()?.process_group_leader()?;
         rustix::process::Pid::from_raw(group)
     }
 
@@ -1077,7 +1077,7 @@ impl Session {
 
     #[cfg(windows)]
     pub(crate) fn force(&self) {
-        let _ = lock(&self.killer).kill();
+        let _ = locks::lock(&self.killer).kill();
         self.close();
     }
 
@@ -1085,7 +1085,7 @@ impl Session {
     /// and the master let go of their descriptors.
     #[cfg(unix)]
     fn close(&self) {
-        lock(&self.master).take();
+        locks::lock(&self.master).take();
     }
 
     /// Closes the ConPTY, after which its console host ends. A host that
@@ -1095,7 +1095,7 @@ impl Session {
     /// the shell.
     #[cfg(windows)]
     fn close(&self) {
-        let Some(master) = lock(&self.master).take() else {
+        let Some(master) = locks::lock(&self.master).take() else {
             return;
         };
         crate::sharing::spawn_shared(move || drop(master));
@@ -1132,7 +1132,7 @@ impl Session {
         }
         self.stop.stop();
         self.close();
-        let mut queue = lock(&self.input.queue);
+        let mut queue = locks::lock(&self.input.queue);
         queue.1 = true;
         self.input.ready.notify_all();
     }
@@ -1172,7 +1172,7 @@ fn new_id(counter: u64) -> String {
 impl Sessions {
     /// Look up a caller without reading the screens or titles of other shells.
     pub fn shells_in(&self, processes: &[u32]) -> Vec<String> {
-        lock(&self.list)
+        locks::lock(&self.list)
             .iter()
             .filter(|s| s.has_shell_in(processes) && !s.has_ended())
             .map(|s| s.id.clone())
@@ -1201,13 +1201,13 @@ impl Sessions {
     /// Wakes the engine after each shell ends, also the last one, even
     /// without a client.
     pub fn on_ended(&self, wake: Waker) {
-        *lock(&self.on_ended) = Some(wake);
+        *locks::lock(&self.on_ended) = Some(wake);
     }
 
     /// Tells `created` of each new session, a terminal of the user or a
     /// launch.
     pub fn on_created(&self, created: Created) {
-        *lock(&self.on_created) = Some(created);
+        *locks::lock(&self.on_created) = Some(created);
     }
 
     /// Reserve a non-forced shutdown. A concurrent start must either finish
@@ -1231,7 +1231,7 @@ impl Sessions {
     /// ended does not count, also while it closes its pseudo-terminal, which
     /// takes a moment on Windows: a client that got its end never finds it.
     pub fn count(&self) -> usize {
-        lock(&self.list)
+        locks::lock(&self.list)
             .iter()
             .filter(|session| !session.has_ended())
             .count()
@@ -1239,7 +1239,7 @@ impl Sessions {
 
     /// The launched sessions whose shell did not end.
     pub fn count_launched(&self) -> usize {
-        lock(&self.list)
+        locks::lock(&self.list)
             .iter()
             .filter(|session| session.launched.is_some() && !session.has_ended())
             .count()
@@ -1248,7 +1248,7 @@ impl Sessions {
     /// The sessions whose shell did not end, as [`Sessions::count`] counts
     /// them.
     pub fn list(&self) -> Vec<Info> {
-        lock(&self.list)
+        locks::lock(&self.list)
             .iter()
             .filter(|session| !session.has_ended())
             .map(|session| session.info())
@@ -1256,7 +1256,7 @@ impl Sessions {
     }
 
     pub fn get(&self, id: &str) -> Result<Arc<Session>, EngineError> {
-        lock(&self.list)
+        locks::lock(&self.list)
             .iter()
             .find(|session| session.id == id)
             .cloned()
@@ -1294,7 +1294,7 @@ impl Sessions {
         launch: Option<Launch>,
     ) -> Result<Info, EngineError> {
         check_size(columns, rows)?;
-        let closed = lock(&self.closed);
+        let closed = locks::lock(&self.closed);
         if *closed {
             return Err(EngineError::failed("The engine stops."));
         }
@@ -1308,7 +1308,7 @@ impl Sessions {
                 self.count_launched(),
                 launch.earlier,
                 launch.max_concurrent,
-                *lock(&self.last_launch),
+                *locks::lock(&self.last_launch),
                 launch.now,
             )?;
         }
@@ -1438,9 +1438,9 @@ impl Sessions {
             stop,
         });
         let info = session.info();
-        lock(&self.list).push(Arc::clone(&session));
+        locks::lock(&self.list).push(Arc::clone(&session));
         if let Some(launch) = &launch {
-            *lock(&self.last_launch) = Some(launch.now);
+            *locks::lock(&self.last_launch) = Some(launch.now);
         }
         drop(closed);
 
@@ -1457,7 +1457,7 @@ impl Sessions {
         crate::sharing::spawn_shared(move || {
             loop {
                 let bytes: Vec<u8> = {
-                    let mut queue = lock(&input.queue);
+                    let mut queue = locks::lock(&input.queue);
                     while queue.0.is_empty() && !queue.1 {
                         queue = locks::wait(&input.ready, queue);
                     }
@@ -1481,15 +1481,15 @@ impl Sessions {
             // Read the output that is left, for a moment.
             let _ = drain.recv_timeout(DRAIN_TIME);
             ending.end(exit);
-            let mut list = lock(&sessions.list);
+            let mut list = locks::lock(&sessions.list);
             list.retain(|session| !Arc::ptr_eq(session, &ending));
             sessions.changed.notify_all();
             drop(list);
-            if let Some(wake) = lock(&sessions.on_ended).clone() {
+            if let Some(wake) = locks::lock(&sessions.on_ended).clone() {
                 wake();
             }
         });
-        if let Some(created) = lock(&self.on_created).clone() {
+        if let Some(created) = locks::lock(&self.on_created).clone() {
             created(info.clone());
         }
         Ok(info)
@@ -1504,12 +1504,12 @@ impl Sessions {
     /// Closes this engine to new sessions, hangs up its own sessions and
     /// forces the remaining ones at the caller's single shutdown deadline.
     pub fn end_all_until(&self, deadline: Instant) {
-        *lock(&self.closed) = true;
-        let sessions: Vec<Arc<Session>> = lock(&self.list).clone();
+        *locks::lock(&self.closed) = true;
+        let sessions: Vec<Arc<Session>> = locks::lock(&self.list).clone();
         for session in &sessions {
             session.hang_up();
         }
-        let mut list = lock(&self.list);
+        let mut list = locks::lock(&self.list);
         while !list.is_empty() {
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
@@ -1540,7 +1540,13 @@ fn a_client_can_set_the_pixel_extent_without_changing_the_grid() {
         .create(root.path(), 80, 24, &profile, None)
         .unwrap();
     let session = sessions.get(&info.id).unwrap();
-    let size = || lock(&session.master).as_ref().unwrap().get_size().unwrap();
+    let size = || {
+        locks::lock(&session.master)
+            .as_ref()
+            .unwrap()
+            .get_size()
+            .unwrap()
+    };
     let pixels = TerminalPixels {
         width: 640,
         height: 384,

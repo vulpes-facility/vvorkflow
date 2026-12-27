@@ -7,7 +7,7 @@ use ring::{
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 use subtle::ConstantTimeEq;
-use vvorkflow_protocol::locks::{self, lock};
+use vvorkflow_protocol::locks;
 
 pub(super) const DEADLINE: Duration = Duration::from_secs(4);
 pub(crate) const SECONDARY: &str =
@@ -162,7 +162,7 @@ impl Profile {
     }
 
     fn locked_grants(&self) -> std::sync::MutexGuard<'_, Grants> {
-        lock(&self.grants)
+        locks::lock(&self.grants)
     }
 
     pub(crate) fn grants(&self) -> Grants {
@@ -428,7 +428,7 @@ impl<M: MailHandover> Manager<M> {
                         return;
                     }
                     if event.is_err() || Preference::read(&file) != Ok((true, Some(address))) {
-                        *lock(&trust) = Trust::default();
+                        *locks::lock(&trust) = Trust::default();
                     }
                 })
                 .map_err(error)?;

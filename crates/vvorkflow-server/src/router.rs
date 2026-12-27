@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use vvorkflow_protocol::locks::lock;
+use vvorkflow_protocol::locks;
 
 use serde_json::Value;
 use tokio::sync::{Notify, mpsc, oneshot};
@@ -142,7 +142,7 @@ impl SessionRouter {
         let frames = Arc::new(Mutex::new(Vec::new()));
         let queue = frames.clone();
         flow.stream(Arc::new(move |bytes| {
-            lock(&queue).push(bytes);
+            locks::lock(&queue).push(bytes);
             wake.notify_one();
         }));
         Self {
@@ -156,7 +156,7 @@ impl SessionRouter {
     }
 
     pub(crate) fn take(&self, messages: &mut Vec<Message>) {
-        let frames = std::mem::take(&mut *lock(&self.frames));
+        let frames = std::mem::take(&mut *locks::lock(&self.frames));
         if frames.is_empty() {
             return;
         }
@@ -309,7 +309,7 @@ impl SessionRouter {
     }
 
     fn ignored(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
-        lock(&self.ignored)
+        locks::lock(&self.ignored)
     }
 }
 
@@ -418,7 +418,7 @@ fn watch_sessions() -> Request {
 
 impl Routes {
     fn owners(&self) -> std::sync::MutexGuard<'_, HashMap<String, String>> {
-        lock(&self.owners)
+        locks::lock(&self.owners)
     }
 
     /// The sessions of the earlier engine of the endpoint `name`, in order.

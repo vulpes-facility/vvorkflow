@@ -25,7 +25,7 @@ use std::process::Child;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::time::{Duration, Instant};
-use vvorkflow_protocol::locks::{self, lock};
+use vvorkflow_protocol::locks;
 
 use vvorkflow_protocol::EngineError;
 
@@ -121,7 +121,7 @@ impl Process {
     /// Keeps the process of the build, or kills it at once when the build
     /// already ended.
     pub(crate) fn hold(&self, mut child: Child) {
-        let mut state = lock(&self.0);
+        let mut state = locks::lock(&self.0);
         if state.killed {
             let _ = child.kill();
             let _ = child.wait();
@@ -133,11 +133,11 @@ impl Process {
     /// Gives the process back, for its exit status, or none when the build
     /// ended and killed it.
     pub(crate) fn release(&self) -> Option<Child> {
-        lock(&self.0).child.take()
+        locks::lock(&self.0).child.take()
     }
 
     fn kill(&self) {
-        let mut state = lock(&self.0);
+        let mut state = locks::lock(&self.0);
         state.killed = true;
         if let Some(child) = state.child.as_mut() {
             let _ = child.kill();
@@ -210,7 +210,7 @@ impl FileLists {
         build: impl FnOnce(&Process) -> Result<FileList, EngineError> + Send + 'static,
     ) -> Result<Option<Arc<FileList>>, EngineError> {
         let shared = {
-            let mut slots = lock(&self.slots);
+            let mut slots = locks::lock(&self.slots);
             match slots.get_mut(key) {
                 Some(Slot::Ready {
                     list,
@@ -251,7 +251,7 @@ impl FileLists {
     /// Waits for a build that runs, unless its last request just ended it
     /// and its slot did not go yet.
     fn join(build: &Build) -> bool {
-        let mut state = lock(&build.state);
+        let mut state = locks::lock(&build.state);
         let running = !state.ended || state.result.is_some();
         if running {
             state.waiters += 1;
@@ -271,7 +271,7 @@ impl FileLists {
         let key = key.to_owned();
         crate::sharing::spawn_shared(move || {
             let result = build(&shared.process).map(Arc::new);
-            if lock(&shared.state).ended {
+            if locks::lock(&shared.state).ended {
                 return;
             }
             // The lock of the lists comes before the lock of a build, as in
@@ -279,7 +279,7 @@ impl FileLists {
             if let Some(lists) = lists.upgrade() {
                 lists.keep(&key, &shared, &result);
             }
-            let mut state = lock(&shared.state);
+            let mut state = locks::lock(&shared.state);
             if state.ended {
                 return;
             }
@@ -297,7 +297,7 @@ impl FileLists {
         shared: &Arc<Build>,
         result: &Result<Arc<FileList>, EngineError>,
     ) {
-        let mut slots = lock(&self.slots);
+        let mut slots = locks::lock(&self.slots);
         let ours =
             matches!(slots.get(key), Some(Slot::Building(build)) if Arc::ptr_eq(build, shared));
         if !ours {
@@ -328,7 +328,7 @@ impl FileLists {
         shared: &Arc<Build>,
         stop: &AtomicBool,
     ) -> Result<Option<Arc<FileList>>, EngineError> {
-        let mut state = lock(&shared.state);
+        let mut state = locks::lock(&shared.state);
         loop {
             if let Some(result) = &state.result {
                 return result.clone().map(Some);
@@ -341,7 +341,7 @@ impl FileLists {
                     state.ended = true;
                     drop(state);
                     shared.process.kill();
-                    let mut slots = lock(&self.slots);
+                    let mut slots = locks::lock(&self.slots);
                     if matches!(slots.get(key), Some(Slot::Building(build)) if Arc::ptr_eq(build, shared))
                     {
                         slots.remove(key);
@@ -355,7 +355,7 @@ impl FileLists {
 
     /// Starts the thread that drops the idle lists, unless it runs.
     fn sweep_later(self: &Arc<Self>) {
-        let mut sweeping = lock(&self.sweeping);
+        let mut sweeping = locks::lock(&self.sweeping);
         if *sweeping {
             return;
         }
@@ -367,7 +367,7 @@ impl FileLists {
 
     #[cfg(test)]
     fn kept(&self) -> usize {
-        lock(&self.slots)
+        locks::lock(&self.slots)
             .values()
             .filter(|slot| matches!(slot, Slot::Ready { .. }))
             .count()
@@ -382,7 +382,7 @@ fn sweep(lists: &Weak<FileLists>, idle: Duration) {
             let Some(lists) = lists.upgrade() else {
                 return;
             };
-            let mut slots = lock(&lists.slots);
+            let mut slots = locks::lock(&lists.slots);
             slots.retain(|_, slot| match slot {
                 Slot::Ready { used, .. } => used.elapsed() < idle,
                 Slot::Building(_) => true,
@@ -397,7 +397,7 @@ fn sweep(lists: &Weak<FileLists>, idle: Duration) {
             let Some(oldest) = oldest else {
                 // The flag changes under the lock of the lists, so a list
                 // that comes now starts the next thread.
-                *lock(&lists.sweeping) = false;
+                *locks::lock(&lists.sweeping) = false;
                 return;
             };
             (oldest + idle).saturating_duration_since(Instant::now())
@@ -613,6 +613,6 @@ mod tests {
         assert_eq!(request.join().unwrap().unwrap(), None);
         let took = build_ended.recv_timeout(Duration::from_secs(30)).unwrap();
         assert!(took < Duration::from_secs(10), "{took:?}");
-        assert_eq!(lock(&lists.slots).len(), 0);
+        assert_eq!(locks::lock(&lists.slots).len(), 0);
     }
 }

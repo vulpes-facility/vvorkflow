@@ -8,7 +8,7 @@ use super::private_file;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use tokio::sync::watch;
-use vvorkflow_protocol::locks::lock;
+use vvorkflow_protocol::locks;
 use vvorkflow_protocol::{
     AgentLaunchPolicy, AgentLaunchProfile, EngineError, LaunchPolicyField, LaunchPolicyProblem,
     LaunchPolicySaved, LaunchProfileName, LaunchProfiles,
@@ -325,7 +325,7 @@ impl LaunchPolicy {
     }
 
     pub(crate) fn get(&self) -> AgentLaunchPolicy {
-        lock(&self.current).clone()
+        locks::lock(&self.current).clone()
     }
 
     /// Checks `policy`, also against the arguments of the owner, writes it
@@ -350,7 +350,7 @@ impl LaunchPolicy {
                 "This engine has no settings folder for the launch policy.",
             ));
         };
-        let mut current = lock(&self.current);
+        let mut current = locks::lock(&self.current);
         private_file::write(file, &policy).map_err(|message| {
             EngineError::failed(format!("Could not write the launch policy: {message}"))
         })?;

@@ -43,7 +43,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
-use vvorkflow_protocol::locks::{self, lock};
+use vvorkflow_protocol::locks;
 
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
@@ -1208,7 +1208,7 @@ impl Engine {
                 (repository, vec![root])
             }
         };
-        let mut known = lock(&self.roots);
+        let mut known = locks::lock(&self.roots);
         for root in roots {
             known.insert(root.path.clone(), Arc::new(root));
         }
@@ -1930,7 +1930,7 @@ impl Engine {
             .iter()
             .filter_map(|project| RealPath::resolve(project).ok())
             .collect();
-        let roots: Vec<Arc<Root>> = lock(&self.roots).values().cloned().collect();
+        let roots: Vec<Arc<Root>> = locks::lock(&self.roots).values().cloned().collect();
         let common = |root: &Root| {
             let git_dir = root.git_dir.as_ref()?;
             git::common_dir(git_dir, root.path.as_path()).ok()
@@ -1956,7 +1956,7 @@ impl Engine {
     /// to the file system: a text in another form names no open folder.
     fn root(&self, path: &str) -> Result<Arc<Root>, EngineError> {
         absolute(path)?;
-        let roots = lock(&self.roots);
+        let roots = locks::lock(&self.roots);
         RealPath::issued(path)
             .and_then(|real| roots.get(&real).cloned())
             .ok_or_else(|| {

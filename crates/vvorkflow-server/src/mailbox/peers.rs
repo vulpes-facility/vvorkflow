@@ -9,7 +9,7 @@ use crate::{Endpoint, Token};
 pub(super) use presence::Presence;
 use presence::Routes;
 use tokio::sync::{mpsc, oneshot};
-use vvorkflow_protocol::locks::lock;
+use vvorkflow_protocol::locks;
 
 pub(crate) const PATH: &str = "/mailbox/peers/v1";
 const DEADLINE: Duration = Duration::from_secs(10);
@@ -281,7 +281,7 @@ impl Default for Peers {
 
 impl Peers {
     fn routes(&self) -> std::sync::MutexGuard<'_, Routes> {
-        lock(&self.routes)
+        locks::lock(&self.routes)
     }
 
     pub(super) fn changed(&self) {
@@ -303,7 +303,7 @@ impl Peers {
             .filter(|r| r.ready)
             .filter_map(|r| r.address.clone())
             .collect::<std::collections::HashSet<_>>();
-        let mut attempts: Vec<_> = lock(&self.workers)
+        let mut attempts: Vec<_> = locks::lock(&self.workers)
             .iter()
             .filter(|(address, _)| !live.contains(*address))
             .map(|(_, w)| w.ready.clone())
@@ -423,7 +423,7 @@ impl Mail {
             self.peers.discover().await;
         }
         let active = !self.members().is_empty();
-        let workers = lock(&self.peers.workers);
+        let workers = locks::lock(&self.peers.workers);
         let mut connected = workers
             .iter()
             .filter(|(_, worker)| *worker.ready.borrow())
@@ -444,7 +444,7 @@ impl Mail {
     }
 
     pub(crate) fn set_peers(self: &Arc<Self>, enabled: bool, peers: Vec<crate::access::Peer>) {
-        let mut sources = lock(&self.peers.sources);
+        let mut sources = locks::lock(&self.peers.sources);
         sources.disabled = !enabled;
         if !enabled {
             sources.manual.clear();
@@ -454,7 +454,7 @@ impl Mail {
     }
 
     pub(crate) fn configure(self: &Arc<Self>, targets: Vec<Destination>) {
-        let mut sources = lock(&self.peers.sources);
+        let mut sources = locks::lock(&self.peers.sources);
         if !sources.disabled {
             sources.manual = targets;
         }
@@ -462,7 +462,7 @@ impl Mail {
     }
 
     fn reconcile(self: &Arc<Self>, targets: Vec<Destination>) {
-        let mut workers = lock(&self.peers.workers);
+        let mut workers = locks::lock(&self.peers.workers);
         workers.retain(|address, w| {
             targets
                 .iter()
@@ -732,7 +732,7 @@ impl<'a> Link<'a> {
         channel.pings = pings;
         let id = Uuid::new_v4();
         let (tx, outgoing) = mpsc::channel(MAX_PENDING);
-        let workers = lock(&mail.peers.workers);
+        let workers = locks::lock(&mail.peers.workers);
         let destination = match owner {
             Some(id) => Some(
                 workers

@@ -1,6 +1,6 @@
 //! The requests that the Android app sends to a PC (docs/architecture/android.md).
 //! The PC checks the permissions of the device again for each request.
-use vvorkflow_protocol::{EngineError, ErrorCode, Request};
+use vvorkflow_protocol::{EngineError, Request};
 
 /// Lets a request of the Android view go to the PC, or refuses it. A list of
 /// the sessions always tells their ends, so that an ended session leaves the
@@ -66,6 +66,7 @@ pub(crate) fn admit(request: &mut Request) -> Result<(), EngineError> {
 mod tests {
     use super::*;
     use serde_json::json;
+    use vvorkflow_protocol::ErrorCode;
 
     fn request(method: &str, params: serde_json::Value) -> Request {
         serde_json::from_value(json!({ "method": method, "params": params })).unwrap()

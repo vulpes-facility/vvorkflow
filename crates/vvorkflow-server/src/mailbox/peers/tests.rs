@@ -1,7 +1,7 @@
 use super::*;
 use std::net::SocketAddr;
 use tokio_tungstenite::tungstenite::protocol::Role;
-use vvorkflow_protocol::locks::lock;
+use vvorkflow_protocol::locks;
 
 #[tokio::test]
 async fn mismatched_keys_and_self_connections_publish_nothing() {
@@ -965,7 +965,7 @@ async fn both_engines_can_send_when_only_one_has_the_replacement_roster() {
     let worker = |mail: &Mail, address: &str| {
         let saved: DirectAddress = address.parse().unwrap();
         let id = Uuid::new_v4();
-        lock(&mail.peers.workers).insert(
+        locks::lock(&mail.peers.workers).insert(
             saved.clone(),
             Worker {
                 id,

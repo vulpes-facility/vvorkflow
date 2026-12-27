@@ -16,7 +16,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
-use vvorkflow_protocol::locks::lock;
+use vvorkflow_protocol::locks;
 
 use cap_std::fs::Dir;
 use notify::event::{CreateKind, ModifyKind, RemoveKind};
@@ -134,7 +134,7 @@ impl Watches {
     /// system refuses goes to the log, and the client gets no change.
     pub(crate) fn watch(&self, spot: Spot, client: ClientId, wake: Waker) {
         {
-            let mut state = lock(&self.state);
+            let mut state = locks::lock(&self.state);
             let known = state.clients.entry(client).or_insert_with(|| Client {
                 wake: wake.clone(),
                 wanted: BTreeSet::new(),
@@ -153,7 +153,7 @@ impl Watches {
         let watch = start(spot, Arc::downgrade(&self.state))
             .map_err(|error| eprintln!("The system refuses the watch of {worktree}: {error}."))
             .ok();
-        let mut state = lock(&self.state);
+        let mut state = locks::lock(&self.state);
         // The client can stop or end in the meantime: then the watch ends.
         let wanted = state
             .clients
@@ -182,7 +182,7 @@ impl Watches {
     /// made with this number is current (`crate::file_lists`). None when the
     /// system does not watch the worktree, as no change would tell.
     pub(crate) fn generation(&self, worktree: &str) -> Option<u64> {
-        let state = lock(&self.state);
+        let state = locks::lock(&self.state);
         let watched = state.worktrees.get(worktree)?;
         watched._watch.as_ref().map(|_| watched.generation)
     }
@@ -190,7 +190,7 @@ impl Watches {
     /// Removes a client from the watch of a worktree, and ends the watch of
     /// the system after its last client. It is safe to repeat.
     pub fn unwatch(&self, worktree: &str, client: ClientId) {
-        let mut state = lock(&self.state);
+        let mut state = locks::lock(&self.state);
         if let Some(known) = state.clients.get_mut(&client) {
             known.wanted.remove(worktree);
             known.waiting.remove(worktree);
@@ -205,7 +205,7 @@ impl Watches {
 
     /// Removes a client from each watch, as at the end of its connection.
     pub fn forget(&self, client: ClientId) {
-        let mut state = lock(&self.state);
+        let mut state = locks::lock(&self.state);
         state.clients.remove(&client);
         state.worktrees.retain(|_, watched| {
             watched.clients.remove(&client);
@@ -215,7 +215,7 @@ impl Watches {
 
     /// Takes the changes that wait for a client.
     pub fn take(&self, client: ClientId) -> Vec<Change> {
-        let mut state = lock(&self.state);
+        let mut state = locks::lock(&self.state);
         let Some(known) = state.clients.get_mut(&client) else {
             return Vec::new();
         };
@@ -232,7 +232,7 @@ impl Watches {
 /// Gives the paths to each client of the worktree, and tells it, with no
 /// wait for a client.
 fn deliver(state: &Mutex<State>, worktree: &str, paths: &Paths) {
-    let mut state = lock(state);
+    let mut state = locks::lock(state);
     let generation = state.next_generation();
     let State {
         clients, worktrees, ..
@@ -271,7 +271,7 @@ fn start(spot: Spot, state: Weak<Mutex<State>>) -> notify::Result<Arc<Mutex<Reco
         watched: BTreeSet::new(),
     };
     {
-        let mut system = lock(&watcher);
+        let mut system = locks::lock(&watcher);
         sight.watch_all(&mut system)?;
     }
     let weak = Arc::downgrade(&watcher);
@@ -665,17 +665,21 @@ fn collect(
                 return;
             };
             if info {
-                sight.watch_info(&mut lock(&watcher), true);
+                sight.watch_info(&mut locks::lock(&watcher), true);
             }
             if registry {
-                sight.watch_registry(&mut lock(&watcher));
+                sight.watch_registry(&mut locks::lock(&watcher));
                 sight.nested = nested(&sight.spot);
             }
             // Git lists only existing ignored folders. A new folder can
             // match a rule that was already in force before it appeared.
             sight.ignored = ignored(&sight.spot);
             if cfg!(target_os = "linux") {
-                sight.refresh_folders(&mut lock(&watcher), &folders, rules || info || registry);
+                sight.refresh_folders(
+                    &mut locks::lock(&watcher),
+                    &folders,
+                    rules || info || registry,
+                );
             }
         }
         let Some(state) = state.upgrade() else {
