@@ -25,7 +25,11 @@
 5. On Windows, the folder is in the profile of the user, which other users cannot open.\
    The engine makes a named pipe with a random name, and writes the name and its process id to `engine-<version>.pipe` in the folder.\
    The pipe lets only its owner and the system open it, and it refuses remote clients.\
-   A client reads that file, and refuses a pipe whose server is not that process, or does not run as this user.
+   A client reads that file, and refuses a pipe whose server is not that process, or does not run as this user.\
+   The engine keeps 4 free instances of the pipe, so that a client connects at once, also while the engine is busy and does not accept.\
+   The engine replaces each instance that a client takes.\
+   When other clients took each free instance, a client waits for the next one for at most 10 seconds, as long as an engine has to answer `hello`.\
+   So a client on a busy computer, such as a loaded CI runner, does not fail while the engine runs late.
 6. Only one engine of each version listens on an endpoint.\
    The engine locks `engine-<version>.lock`, then removes a socket that an old engine of its version left, and then listens.
 7. The engine serves at most 32 clients, and apart from them at most 128 mail connections: the hooks and commands of agents, two for each agent that runs, and the mail links of other engines ([Mail](mail.md)).\
