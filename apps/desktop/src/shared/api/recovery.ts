@@ -20,15 +20,16 @@ export const unreachable = (error: unknown): boolean =>
   error instanceof EngineRequestError && error.code === 'unavailable'
 
 /**
- * Whether the connection itself was refused (`failedPrecondition`), such as
- * by an engine of another protocol, by a remote engine that refuses the
- * token, or by a task of the app core that stopped: each next probe gets the
- * same answer until one side changes, so the recovery stops and shows it.
- * Each other answer, also a refusal such as for a peer with no permission
- * for the probe, comes from an engine that serves the connection.
+ * Whether the app core could not open the connection because one side
+ * refuses it (`connectionRefused`), such as an engine of another protocol, a
+ * remote engine that refuses the token, or an engine that does not start:
+ * each next probe gets the same answer until one side changes, so the
+ * recovery stops and shows it. Each other answer, also a refusal such as for
+ * a peer with no permission for the probe, comes from an engine that serves
+ * the connection.
  */
 export const refusedConnection = (error: unknown): boolean =>
-  error instanceof EngineRequestError && error.code === 'failedPrecondition'
+  error instanceof EngineRequestError && error.code === 'connectionRefused'
 
 /** The wait after the first probe that does not reach the engine. */
 const FIRST_WAIT = 500

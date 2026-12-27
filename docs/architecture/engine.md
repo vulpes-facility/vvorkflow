@@ -53,7 +53,7 @@
    Thus an app does not start a second engine of its version a moment after another app.\
    An engine has 10 seconds to answer `hello`; after them the app shows an error, and the next request tries again.\
    Each window has its own connection to its active engine and sends each request of the web UI on it with a new `id`.\
-   It keeps at most 16 requests open; a further request waits.\
+   It keeps at most 16 requests open, and apart from them 16 ordered requests of the terminal sessions; a further request waits.\
    When the engine sends a text that is not an answer and not an event, the app ends the connection, and each open request gets an error.\
    When the engine stops, the next request opens a new connection, and starts an engine when none listens.
 10. The engine keeps the same projects root until it stops.\
@@ -73,6 +73,8 @@ A running session keeps the engine and its [display values](protocol.md#desktop-
 The app retries an unexpected loss after 500 ms and doubles the delay after each failure up to 10 seconds.\
 A stop from the tray suspends recovery until a window asks for local work again.\
 On confirmed transfer of the primary role, the earlier engine drops its display values and sends `engine.retired` to local workbenches.\
+It ends each connection of another device, remote or direct, with the close code 1012 (service restart), so that its app core connects again to the new primary, which serves its files and forwards the sessions of the earlier engine ([Engine versions](#engine-versions), rule 3).\
+A transfer that is not confirmed keeps these connections.\
 The earlier app MUST stop launching its engine and show a request to relaunch.\
 Settings remain available and the rules for sessions of earlier engines still apply.\
 A transfer that rolls back keeps the earlier display values.
@@ -93,7 +95,7 @@ local workbench ─────► primary engine ◄───── paired work
    Only the current primary releases, so an earlier engine that does not answer cannot use up that time.\
    The previous owner stops accepting new connections and cancels pairing.\
    It removes each unconfirmed pairing grant before it releases the lock ([Desktop access and pairing](peers.md#desktop-access-and-pairing)).\
-   It keeps its sessions and the permission checks on existing connections.\
+   It keeps its sessions and the permission checks on existing connections until the transfer is confirmed ([Desktop base engine](#desktop-base-engine)).\
    The new owner takes the lock and opens the saved address before it confirms the handover.\
    If the address does not open, the new owner keeps the lock and its local work, and confirms the handover.\
    The connection manager shows the problem, and the new owner retries a busy or unavailable address as [Desktop access and pairing](peers.md#desktop-access-and-pairing) describes, also while the previous owner still frees the port as it drains.\
@@ -156,7 +158,7 @@ local workbench ─────► primary engine ◄───── paired work
    - The requests of a workbench for the earlier engines, and the part of `session.list` that asks them, go through one queue in the order that the workbench sent them.\
      The primary MUST NOT wait for an earlier engine before it reads the next request of the workbench.\
      So a slow earlier engine holds only the requests for its own sessions, and the input, the other requests and the events of the workbench go on.\
-     The queue holds at most 16 requests, the limit of open requests of a connection ([Limits](limits.md)), and the primary closes a connection that sends more.
+     The queue holds at most 32 requests, the limit of open requests of a connection and the places of the ordered requests of the sessions ([Protocol](protocol.md#protocol), rule 8), and the primary closes a connection that sends more.
    - `session.create` and each request that names no session go to its own engine.
    - The frames and the events of all its connections go to the one channel of the web UI, each in the order of its connection.\
      The limit of 1 MiB of the channel ([Protocol](protocol.md#protocol), rule 12) applies to the bytes of all its connections together, because the web UI tells the bytes that it took and not their connection.

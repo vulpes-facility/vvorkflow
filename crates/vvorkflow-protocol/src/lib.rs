@@ -2142,11 +2142,15 @@ pub struct EngineError {
 /// request; `unavailable`, the client cannot reach the engine, for example
 /// when the network is down or no engine listens, and the same request can
 /// succeed later. An engine that answers, also with a refusal such as the
-/// refusal of another protocol version, never gives `unavailable`: the
-/// client of the engine gives it, and an engine passes it on only to a
-/// client after `hello`, which has the protocol of the engine (from 21).
-/// The variants have no doc comments of their own, so that the schema keeps
-/// them as one plain enum.
+/// refusal of another protocol version, never gives `unavailable`;
+/// `connectionRefused`, the client of the engine could not open the
+/// connection because one side refuses it, for example an engine of another
+/// protocol version, a refused token or certificate, or an engine that does
+/// not start, and the same request fails again until one side changes. Only
+/// the client of the engine gives `unavailable` and `connectionRefused`, and
+/// an engine passes them on only to a client after `hello`, which has the
+/// protocol of the engine (from 21). The variants have no doc comments of
+/// their own, so that the schema keeps them as one plain enum.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum ErrorCode {
@@ -2158,6 +2162,7 @@ pub enum ErrorCode {
     NotText,
     TooLarge,
     Unavailable,
+    ConnectionRefused,
 }
 
 /// The JSON Schema of each type that the web UI sends or reads, in one document,

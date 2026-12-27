@@ -309,7 +309,9 @@ pub(crate) struct Routing {
 impl Routing {
     /// Starts the task that answers on `answers`. It ends with the routing.
     pub(crate) fn start(router: Arc<SessionRouter>, answers: mpsc::Sender<Message>) -> Routing {
-        let (jobs, queue) = mpsc::channel(MAX_OPEN_REQUESTS);
+        // The ordered requests of the sessions have places of their own in
+        // the client, apart from the other requests (`client.rs`).
+        let (jobs, queue) = mpsc::channel(2 * MAX_OPEN_REQUESTS);
         let (back, unrouted) = mpsc::channel(MAX_OPEN_REQUESTS);
         let worker = tokio::spawn(route(router, queue, answers, back)).abort_handle();
         Routing {

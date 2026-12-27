@@ -33,7 +33,7 @@ interface Sent {
  * fails as the app client fails it (`unavailable`), and a drop sends
  * `connection.closed` on the stream, as the app core does. An engine of
  * another protocol refuses each request as the app client refuses it
- * (`failedPrecondition`).
+ * (`connectionRefused`).
  */
 function appCore() {
   const sent: Sent[] = []
@@ -61,7 +61,7 @@ function appCore() {
         message: 'The engine stopped before it answered.',
       }
     if (state.refusal !== undefined)
-      throw { code: 'failedPrecondition', message: state.refusal }
+      throw { code: 'connectionRefused', message: state.refusal }
     if (state.refused.has(method))
       throw { code: 'permissionDenied', message: 'Refused.' }
     if (method === 'hello')
@@ -434,7 +434,7 @@ describe('the restore after a loss of the connection', () => {
     expect(core.of('session.list')).toHaveLength(probes)
     expect(recovery.reconnecting()).toBe(false)
     expect(recovery.refusal()).toMatchObject({
-      code: 'failedPrecondition',
+      code: 'connectionRefused',
       message: versions,
     })
     // The parts ask for nothing while the connection is refused.
@@ -447,6 +447,26 @@ describe('the restore after a loss of the connection', () => {
     expect(core.of('worktree.watch', 2_000).map((r) => r.reached)).toEqual([
       true,
     ])
+  })
+
+  it('takes a refusal of a request by an engine that it reaches as its answer, not as a refused connection', async () => {
+    const core = appCore()
+    const { openEngineStream, worktreeWatch, recovery } = await desktop()
+    await openEngineStream()
+    await worktreeWatch.watch('/code/a')
+    const original = invoke.getMockImplementation()!
+    invoke.mockImplementation(async (command: string, args) => {
+      if (command === 'request' && args.request.method === 'session.list')
+        throw { code: 'failedPrecondition', message: 'A newer engine serves.' }
+      return original(command, args)
+    })
+
+    core.close()
+    await advance(0)
+
+    expect(recovery.refusal()).toBeUndefined()
+    expect(recovery.reconnecting()).toBe(false)
+    expect(core.of('worktree.watch')).toHaveLength(2)
   })
 
   it('tells that it reconnects from the first probe that fails until the network returns', async () => {
