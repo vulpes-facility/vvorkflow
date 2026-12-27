@@ -1431,3 +1431,106 @@ async fn android_pc_fixture() {
         io::stdout().flush().unwrap();
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn even_an_administrator_cannot_use_the_display_store_of_a_paired_engine() {
+    use vvorkflow_protocol::{
+        DisplayScope, DisplaySlice, DisplayVersion, InvalidateDisplay, PublishDisplay, ReadDisplay,
+    };
+    let pc = Machine::start().await;
+    let peer = Machine::start().await;
+    exchange(&pc, &peer, true).await;
+    pc.update(
+        &peer,
+        Permissions(
+            [
+                Permission::Read,
+                Permission::Write,
+                Permission::Terminal,
+                Permission::Admin,
+                Permission::Mail,
+            ]
+            .into(),
+        ),
+    )
+    .await;
+    let client = peer.to(&pc);
+    let local = vvorkflow_server::EngineRouter::new(pc.ep.clone(), || panic!("engine is running"));
+    let read = Request::ReadDisplay(ReadDisplay {
+        sources: vec!["saved".into()],
+    });
+    let empty = local.request(read.clone()).await.unwrap();
+    let at: DisplayVersion = serde_json::from_value(
+        local
+            .request(Request::PublishDisplay(PublishDisplay {
+                at: serde_json::from_value(empty["version"].clone()).unwrap(),
+                engine: Some("saved".into()),
+                value: DisplaySlice::Workspaces(vec![vvorkflow_protocol::DisplayWorkspace {
+                    key: "private".into(),
+                    name: "Private workspace".into(),
+                    file: None,
+                    drafts: None,
+                    terminals: None,
+                }]),
+            }))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let before = local.request(read.clone()).await.unwrap();
+    for request in [
+        read.clone(),
+        Request::PublishDisplay(PublishDisplay {
+            at: at.clone(),
+            engine: Some("saved".into()),
+            value: DisplaySlice::Workspaces(vec![]),
+        }),
+        Request::InvalidateDisplay(InvalidateDisplay {
+            at,
+            scope: DisplayScope::Peers,
+        }),
+    ] {
+        assert_eq!(
+            client.request(request).await.unwrap_err().code,
+            ErrorCode::PermissionDenied
+        );
+    }
+    assert_eq!(local.request(read).await.unwrap(), before);
+    client
+        .request(Request::ListProjects(ListProjects {}))
+        .await
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_primary_starts_with_an_empty_display_store() {
+    use vvorkflow_protocol::{DisplaySlice, PublishDisplay, ReadDisplay};
+    let mut pc = Machine::start().await;
+    let workbench = |pc: &Machine| {
+        vvorkflow_server::EngineRouter::new(pc.ep.clone(), || panic!("engine is running"))
+    };
+    let old = workbench(&pc);
+    let read = Request::ReadDisplay(ReadDisplay { sources: vec![] });
+    let before = old.request(read.clone()).await.unwrap();
+    let publish = Request::PublishDisplay(PublishDisplay {
+        at: serde_json::from_value(before["version"].clone()).unwrap(),
+        engine: None,
+        value: DisplaySlice::Workspaces(vec![]),
+    });
+    old.request(publish.clone()).await.unwrap();
+    // Keep the earlier engine alive while its workbench loses access.
+    old.request(create_terminal()).await.unwrap();
+    let (_, _previous) = upgrade(&mut pc, "1.9.0-d12").await;
+    assert_eq!(
+        old.request(read.clone()).await.unwrap_err().code,
+        ErrorCode::FailedPrecondition
+    );
+    let new = workbench(&pc);
+    let after = new.request(read).await.unwrap();
+    assert_ne!(before["version"]["epoch"], after["version"]["epoch"]);
+    assert_eq!(after["entries"], serde_json::json!([]));
+    assert_eq!(
+        new.request(publish).await.unwrap_err().code,
+        ErrorCode::Conflict
+    );
+}

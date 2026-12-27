@@ -37,6 +37,7 @@ impl Permissions {
         use Request::*;
         let required = match request {
             Hello(_) => return self.app(),
+            ReadDisplay(_) | PublishDisplay(_) | InvalidateDisplay(_) => return false,
             Shutdown(_) | ReadMail(_) | ReadMailHistory(_) | ClearMailHistory(_)
             | ReadLaunchPolicy(_) | SetLaunchPolicy(_) | ReadAgentCatalog(_) => Permission::Admin,
             CreateSession(_) | ListSessions(_) | ListProfiles(_) | ListAgents(_)

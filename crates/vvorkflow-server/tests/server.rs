@@ -2610,3 +2610,90 @@ async fn a_local_tab_reads_and_writes_a_loose_file_through_its_token() {
     receive(&mut socket).await;
     server.await.unwrap().unwrap();
 }
+
+#[tokio::test]
+async fn display_values_outlive_the_local_workbench_but_a_raw_client_cannot_use_them() {
+    let place = place();
+    let endpoint = place.endpoint.clone();
+    let engine = Arc::new(Engine::new(&place.root).unwrap());
+    let file = place._base.path().join("settings.json");
+    let server = tokio::spawn(async move {
+        vvorkflow_server::serve_configured(&endpoint, engine, limits(), None, None, Some(file))
+            .await
+    });
+    let mut raw = connect(&place.endpoint).await;
+    hello(&mut raw, PROTOCOL_VERSION).await;
+    let workbench = async || {
+        let stream = place.endpoint.connect().await.unwrap();
+        let (mut socket, _) =
+            tokio_tungstenite::client_async("ws://localhost/workbench/v1", stream)
+                .await
+                .unwrap();
+        hello(&mut socket, PROTOCOL_VERSION).await;
+        socket
+    };
+    let mut first = workbench().await;
+    let sources = json!({"sources": ["saved"]});
+    let before = local(&mut first, 2, "display.snapshot", sources.clone()).await;
+    assert_eq!(before["result"]["entries"], json!([]), "{before}");
+    let write = json!({"at":before["result"]["version"],"engine":"saved","value":{"kind":"workspaces","data":[{"key":"docs","name":"Docs"}]}});
+    let saved = local(&mut first, 3, "display.publish", write.clone()).await;
+    assert_eq!(saved["result"]["revision"], 1, "{saved}");
+    drop(first);
+    let clear = json!({"at":saved["result"],"scope":{"kind":"peers"}});
+    for (method, params) in [
+        ("display.snapshot", sources.clone()),
+        ("display.publish", write),
+        ("display.invalidate", clear.clone()),
+    ] {
+        let answer = local(&mut raw, 4, method, params).await;
+        assert_eq!(answer["error"]["code"], "permissionDenied", "{answer}");
+    }
+    let mut next = workbench().await;
+    let shown = local(&mut next, 5, "display.snapshot", sources.clone()).await;
+    assert_eq!(
+        shown["result"]["entries"][0]["value"]["data"][0]["name"],
+        "Docs"
+    );
+    let removed = local(&mut next, 6, "display.invalidate", clear).await;
+    assert_eq!(removed["result"]["revision"], 2);
+    let empty = local(&mut next, 7, "display.snapshot", sources).await;
+    assert_eq!(empty["result"]["entries"], json!([]));
+    local(&mut next, 8, "shutdown", json!({})).await;
+    server.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn a_remote_token_never_gives_access_to_the_display_store() {
+    let place = place();
+    let (server, port) = start_remote(&place, limits()).await;
+    let mut remote = connect_remote(port, Some(&format!("Bearer {TOKEN}")))
+        .await
+        .unwrap();
+    let welcome = request(
+        &mut remote,
+        1,
+        "hello",
+        json!({"protocol":PROTOCOL_VERSION}),
+    )
+    .await;
+    assert_eq!(welcome["result"]["protocol"], PROTOCOL_VERSION);
+    let at = json!({"epoch":"previous","revision":0});
+    for (method, params) in [
+        ("display.snapshot", json!({"sources":[]})),
+        (
+            "display.publish",
+            json!({"at":at,"engine":null,"value":{"kind":"workspaces","data":[]}}),
+        ),
+        (
+            "display.invalidate",
+            json!({"at":at,"scope":{"kind":"peers"}}),
+        ),
+    ] {
+        let answer = request(&mut remote, 2, method, params).await;
+        assert_eq!(answer["error"]["code"], "permissionDenied", "{answer}");
+        assert!(answer.get("result").is_none());
+    }
+    request(&mut remote, 3, "shutdown", json!({})).await;
+    server.await.unwrap().unwrap();
+}

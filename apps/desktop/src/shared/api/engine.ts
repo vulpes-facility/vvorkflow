@@ -17,6 +17,18 @@ export const PROTOCOL_VERSION = 21
  */
 export const methods = {
   hello: { params: types.hello, result: types.welcome },
+  'display.snapshot': {
+    params: types.read_display,
+    result: types.display_snapshot,
+  },
+  'display.publish': {
+    params: types.publish_display,
+    result: types.display_version,
+  },
+  'display.invalidate': {
+    params: types.invalidate_display,
+    result: types.display_version,
+  },
   'project.list': {
     params: types.list_projects,
     result: types.project.array(),

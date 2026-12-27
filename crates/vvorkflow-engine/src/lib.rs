@@ -407,6 +407,9 @@ impl Engine {
                 }
                 return Ok(());
             }
+            Request::ReadDisplay(_) | Request::PublishDisplay(_) | Request::InvalidateDisplay(_) => {
+                return Err(error(ErrorCode::PermissionDenied, "Local display only.".to_owned()));
+            }
             Request::ListDirectory(ListDirectory { worktree, .. })
             | Request::GitState(WorktreeRef { worktree })
             | Request::GitHistory(vvorkflow_protocol::GitHistory { worktree, .. })
@@ -781,6 +784,9 @@ impl Engine {
             // The engine process checks the terminals of the earlier engines
             // and the workbenches first.
             Request::Shutdown(_)
+            | Request::ReadDisplay(_)
+            | Request::PublishDisplay(_)
+            | Request::InvalidateDisplay(_)
             | Request::ForgetWorkspace(_)
             | Request::WatchWorktree(_)
             | Request::UnwatchWorktree(_)

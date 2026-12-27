@@ -272,6 +272,7 @@ async fn run_host(
     let shared = Arc::new(connection::Shared {
         endpoint: endpoint.clone(),
         profile: manager.profile.clone(),
+        display: Arc::default(),
         access,
         greeted: Default::default(),
         usage: Arc::default(),

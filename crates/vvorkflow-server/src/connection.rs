@@ -94,6 +94,7 @@ struct Id {
 /// The things that one connection shares with the engine.
 pub(crate) struct Shared {
     pub(crate) endpoint: crate::Endpoint,
+    pub(crate) display: Arc<Mutex<crate::display::Store>>,
     pub(crate) profile: Option<Arc<crate::access::Profile>>,
     pub(crate) access: crate::access::Sender,
     // An endpoint probe during startup must not trigger an immediate stop.
@@ -773,6 +774,32 @@ async fn read<S>(
         };
         // Forget the requests that ended, so that the set stays small.
         while requests.try_join_next().is_some() {}
+        // Only /workbench/v1 on the local endpoint of a desktop profile.
+        // A direct peer can have a router too. A token has no grant list.
+        let display = if matches!(
+            request,
+            Request::ReadDisplay(_) | Request::PublishDisplay(_) | Request::InvalidateDisplay(_)
+        ) {
+            let Some(profile) = shared
+                .profile
+                .as_ref()
+                .filter(|_| attached.remote.is_none() && attached.router.is_some())
+            else {
+                answer(
+                    send,
+                    id,
+                    Err(refusal(
+                        ErrorCode::PermissionDenied,
+                        "Local display only.".into(),
+                    )),
+                )
+                .await;
+                continue;
+            };
+            Some((Arc::clone(&shared.display), Arc::clone(profile)))
+        } else {
+            None
+        };
         if attached
             .permissions
             .as_ref()
@@ -1352,6 +1379,16 @@ async fn read<S>(
                     };
                     let value = tokio::task::spawn_blocking(move || {
                         let _worker = worker;
+                        if let Some((display, profile)) = display {
+                            let mut store = display.lock().unwrap();
+                            let _primary = profile.writing().map_err(|_| {
+                                refusal(
+                                    ErrorCode::FailedPrecondition,
+                                    crate::access::SECONDARY.into(),
+                                )
+                            })?;
+                            return store.request(request);
+                        }
                         match (request, remote) {
                             (Request::OpenWorkspace(target), remote)
                                 if target.watch == Some(true) =>

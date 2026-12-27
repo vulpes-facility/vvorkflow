@@ -89,7 +89,12 @@ local workbench ─────► primary engine ◄───── paired work
    The new engine publishes the profile pointer and restores the mailboxes before it serves the waiting clients.\
    See [Workspace messages](mail.md#workspace-messages) for the state that moves and how each registration owner reconnects.\
    A handover MUST NOT write the connection preference.\
-   A standalone engine or an explicit listener under operator control does not participate.
+   A standalone engine or an explicit listener under operator control does not participate.\
+   Each desktop engine starts with an empty [display store](protocol.md#desktop-display-values) and a new epoch.\
+   A workbench that disconnects leaves the store in that process.\
+   A handover transfers no display values.\
+   The previous engine stops serving the store when it releases the primary lock.\
+   If it takes the lock back on rollback, it can serve its own values again.
 2. The version in the names of an engine is the version of its release, which release-please writes to the configuration of Tauri; the build script of `vvorkflow-server` reads it, so the engine and the app core of one release have the same version.\
    The build checks this release against SemVer.\
    `vvorkflow-server --version` prints it and `hello` returns it in the optional `engineVersion` field.\

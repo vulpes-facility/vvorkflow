@@ -178,5 +178,42 @@ The phone sends no `folder.browse` and no `pickedFolderVersion` ([Android](andro
 A client MUST greet an engine of protocol 21 with protocol 21.\
 The primary engine does not send `folder.browse` to an earlier engine, because an earlier engine takes only the session requests ([Engine versions](engine.md#engine-versions)).
 
+### Desktop display values
+
+The base engine is the local engine of the version of the desktop app.\
+The active engine of a window supplies the content of its workspace.\
+When the window uses a remote engine, the app core keeps the credentials and reads that engine itself.\
+Protocol 21 lets the app core keep the last display values in the base engine.
+
+1. After `hello`, only a [local workbench](peers.md#local-administration) of the primary desktop engine can use the three display requests.\
+   The generic request command of the WebView MUST refuse each one.\
+   The base engine MUST NOT forward a display request to another engine.
+2. `display.snapshot` takes `sources`, the keys of the saved engines to include.\
+   It gives the entries of the base engine and those sources, with one version for that read.\
+   A version has the epoch of the engine process and a revision that increases on each accepted change.\
+   An entry has the key of its source (`null` for the base), the revision of its last change and one display value.\
+   The engine reads only its memory.
+3. `display.publish` takes the version `at` the start of the read, the key of the source and one typed value.\
+   It replaces only the value of that kind for that source and returns the new version.\
+   Workspace rows, engine facts and reachability have separate entries.\
+   An empty list is an answer. An absent entry has no answer.\
+   A connection failure changes only reachability, so the last successful list stays.\
+   Only the base engine can be the source of the sharing list and the inventory of local agents and plugins.\
+   The app core MUST keep window claims and counts of its own remote drafts out of these entries.
+4. `display.invalidate` takes the current version and a scope.\
+   It removes the rows of one workspace from the recent and sharing lists, all entries of one engine or all entries of remote engines.\
+   The app core MUST invalidate obsolete data on removal, loss of access or replacement of a source.\
+   Even when nothing matches, the request returns a new version and prevents an earlier read from restoring a removed value.
+5. A publish from another epoch, from a future revision, from before an invalidation or from before a change of the same entry fails with `conflict`.\
+   Concurrent reads of different entries can publish from the same version.\
+   An invalidation with an old version also fails with `conflict`.\
+   The app core MUST check the current source again before it retries.\
+   A value above the [limits](limits.md#desktop-display-values) fails with `tooLarge` and leaves the last answer in place.
+6. Display values grant no access.\
+   Each action MUST check its current target, permissions and ownership again.
+
+The store and its tests are in `crates/vvorkflow-server/src/display.rs`.\
+The endpoint tests are in `crates/vvorkflow-server/tests/server.rs` and `crates/vvorkflow-server/tests/managed_access.rs`.
+
 Status: the methods, the version check, `shutdown`, and the envelope with the `id` are done (M3).\
 The events and the binary frames of the engine, the channel of the Tauri IPC with its limit of 1 MiB, and the event `connection.closed` of the app core are done (M4).

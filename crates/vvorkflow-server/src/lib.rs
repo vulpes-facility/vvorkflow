@@ -18,6 +18,8 @@ pub mod agent_tools;
 #[cfg(feature = "host")]
 mod connection;
 #[cfg(feature = "host")]
+mod display;
+#[cfg(feature = "host")]
 mod endpoint;
 #[cfg(feature = "host")]
 mod hidden;
