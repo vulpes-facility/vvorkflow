@@ -57,6 +57,53 @@ export interface WorkspaceGroup {
   settings?: boolean
 }
 
+/**
+ * What a reveal in the Workspaces view gives the focus: the row of the
+ * workspace of the window, or the section of the engine of the window.
+ */
+export type WorkspacesTarget = 'workspace' | 'engine'
+
+/** A request to show the Workspaces view with the focus on its target. */
+export interface WorkspacesReveal {
+  target: WorkspacesTarget
+  /** A new number for each request, so that the view takes each one once. */
+  request: number
+}
+
+/** The place of the focus of a reveal, in the section of its engine. */
+export interface WorkspacesFocus {
+  engine: string | null
+  /** The key of the row that takes the focus, when the section shows it. */
+  row?: string
+  /** Whether the section waits for an answer that can bring the row. */
+  waiting: boolean
+}
+
+/**
+ * The focus of a reveal (`docs/architecture/workbench.md`, "Workspaces
+ * view", rule 11): the row of the workspace of the window in the section of
+ * the engine of the window, else the header of that section, which waits
+ * for the row while the section waits for an answer. None when the list
+ * has no section of the engine of the window.
+ */
+export function workspacesFocus(
+  groups: readonly WorkspaceGroup[],
+  target: WorkspacesTarget,
+): WorkspacesFocus | undefined {
+  const group = groups.find((each) => each.current)
+  if (!group) return undefined
+  if (target === 'engine') return { engine: group.engine, waiting: false }
+  const answered = !group.checking && !group.stopped && !group.error
+  const row = answered
+    ? group.entries.find((entry) => entry.window === 'this')?.key
+    : undefined
+  const loading =
+    !group.stopped &&
+    !group.error &&
+    (group.checking === true || group.refreshing === true)
+  return { engine: group.engine, row, waiting: !row && loading }
+}
+
 /** One remote picker, bound to its engine for the life of the dialog. */
 export interface FolderSource {
   initialPath?: string

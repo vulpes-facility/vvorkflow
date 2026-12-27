@@ -124,7 +124,7 @@ local workbench ─────► primary engine ◄───── paired work
    - In that list, the primary gives each session of an earlier engine the optional `engineVersion`: the version in the names of that engine (rule 2), in place of a value that the engine sent.\
      A session of the primary has no `engineVersion`, and neither has a session of an engine from before the names with a version.\
      An earlier engine does not change for this, so the sessions of a release from before this rule also get it.\
-     The workbench shows this version while the tab of the session is active ([Settings](workbench.md#settings), rule 5).
+     The workbench shows this version while the tab of the session is active ([Workspaces view](workbench.md#workspaces-view), rule 11).
    - A request that names a session goes to the engine of that session.\
      The primary checks its own sessions first and refreshes the list for an unknown session.\
      `session.hide` (protocol 14) is the one exception: the primary does not send it to an earlier engine, which does not know it, and answers `notFound`, so that the session of an earlier engine sends its output to the terminal as before.

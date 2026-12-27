@@ -88,6 +88,7 @@ const screens = [
   'screens-workbench--workspace-switch-remote-light',
   'screens-workbench--workspace-switch-remote-reflow-320',
   'screens-workbench--workspace-switch-remote-folders',
+  'screens-workbench--workspace-switch-remote-update',
   'screens-workbench--terminal',
   'screens-workbench--terminal-link-menu',
   'screens-workbench--terminal-link-target',
@@ -1211,16 +1212,18 @@ for (const id of screens) {
       await page.getByRole('tree', { name: 'Results' }).waitFor()
     }
     if (id.startsWith('screens-workbench--engines')) {
-      const update = id.includes('engines-update')
+      // The engine item of the status bar reveals the Workspaces view, so
+      // the command opens Engine in Settings.
+      await page.getByRole('tab', { name: 'Explorer' }).focus()
+      await page.keyboard.press('F1')
       await page
-        .getByRole('button', {
-          name: update
-            ? /^Build box.*Server update available/
-            : /^Local engine/,
-        })
-        .click()
-      if (update) {
+        .getByRole('combobox', { name: 'Command' })
+        .fill('Engine settings')
+      await page.getByRole('option', { name: /^Engine settings/ }).waitFor()
+      await page.keyboard.press('Enter')
+      if (id.includes('engines-update')) {
         await page
+          .getByRole('tabpanel', { name: 'Settings', exact: true })
           .getByRole('button', { name: 'Server update available', exact: true })
           .click()
         await page

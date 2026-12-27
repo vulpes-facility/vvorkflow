@@ -1,5 +1,5 @@
 import { Folder, FolderOpen, Layers, Plus } from 'lucide-react'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { cn, errorText } from '@/shared/lib'
 import {
   Button,
@@ -15,11 +15,14 @@ import { displayPath } from '../../model/display-path'
 import {
   forgetBlocked,
   workspaceFacts,
+  workspacesFocus,
   type WorkspaceAction,
   type WorkspaceEntry,
   type WorkspaceGroup,
   type WorkspaceList,
+  type WorkspacesReveal,
 } from '../../model/workspace-list'
+import { ServerUpdate } from '../engines/server-update'
 import { SideBarSection } from '../side-bar/side-bar-section'
 
 interface WorkspacesViewProps {
@@ -33,6 +36,12 @@ interface WorkspacesViewProps {
   onOpenFolder?: (group: WorkspaceGroup) => void
   /** Opens Settings > Engine. */
   onEngineSettings?: () => void
+  /** The reveal that a command asked for, which the view takes once. */
+  reveal?: WorkspacesReveal
+  /** Hears that the view took the reveal. */
+  onRevealed?: () => void
+  /** Whether the remote engine of the window is older than the app. */
+  serverUpdate?: boolean
 }
 
 /**
@@ -46,6 +55,8 @@ interface WorkspacesViewProps {
 export function WorkspacesView({
   list,
   engineName,
+  reveal,
+  serverUpdate,
   ...actions
 }: WorkspacesViewProps) {
   if (list.groups.length === 0)
@@ -58,6 +69,9 @@ export function WorkspacesView({
           group={group}
           name={engineName(group.engine)}
           list={list}
+          // Only the section of the engine of the window takes a reveal.
+          reveal={group.current ? reveal : undefined}
+          serverUpdate={group.current && serverUpdate}
           {...actions}
         />
       ))}
@@ -69,6 +83,7 @@ export function WorkspacesView({
  * The section of one engine. When Start of a local engine that did not run
  * had the focus, the focus goes to the first row of the engine, or to its
  * header when it has no rows, once the engine runs, and not to the page.
+ * A reveal opens the section and gives the focus to its target.
  */
 function EngineGroup({
   group,
@@ -78,6 +93,9 @@ function EngineGroup({
   onNewWorkspace,
   onOpenFolder,
   onEngineSettings,
+  reveal,
+  onRevealed,
+  serverUpdate,
 }: Omit<WorkspacesViewProps, 'engineName'> & {
   group: WorkspaceGroup
   name: string
@@ -87,6 +105,66 @@ function EngineGroup({
   // The workspace of the row that has the keyboard focus.
   const focusedRow = useRef<string>(undefined)
   const stopped = group.stopped === true
+  const [open, setOpen] = useState(true)
+  // A reveal opens a folded section first, so that its row can show.
+  const [taken, setTaken] = useState<WorkspacesReveal>()
+  if (reveal && reveal.request !== taken?.request) {
+    setTaken(reveal)
+    setOpen(true)
+  }
+  // The header has the focus of a reveal while the section waits for the
+  // answer that can bring the row of the reveal; a blur of the header ends
+  // the wait.
+  const waiting = useRef(false)
+  const stopWaiting = useRef<AbortController>(undefined)
+  function wait(header: HTMLElement | null | undefined, waits: boolean) {
+    stopWaiting.current?.abort()
+    waiting.current = waits && !!header
+    if (!waiting.current || !header) return
+    const stop = new AbortController()
+    stopWaiting.current = stop
+    header.addEventListener(
+      'blur',
+      () => {
+        waiting.current = false
+        stop.abort()
+      },
+      { signal: stop.signal },
+    )
+  }
+  function place(target: WorkspacesReveal['target']) {
+    const focus = workspacesFocus([group], target)
+    const row =
+      focus?.row === undefined
+        ? undefined
+        : box.current?.querySelector<HTMLElement>(
+            `[role="option"][data-key="${CSS.escape(focus.row)}"]`,
+          )
+    return { row, waits: focus?.waiting === true }
+  }
+  const takeReveal = useEffectEvent((target: WorkspacesReveal['target']) => {
+    onRevealed?.()
+    const { row, waits } = place(target)
+    const header = box.current?.querySelector<HTMLElement>('h3 button')
+    if (row) row.focus()
+    else header?.focus()
+    wait(header, !row && waits)
+  })
+  useLayoutEffect(() => {
+    if (taken) takeReveal(taken.target)
+  }, [taken])
+  // The row comes with the answer: it takes the focus only while the focus
+  // stays on the header, so that an answer never moves a focus that the
+  // user moved.
+  useLayoutEffect(() => {
+    if (!waiting.current) return
+    const header = box.current?.querySelector<HTMLElement>('h3 button')
+    const { row, waits } = place('workspace')
+    // The wait ends before the row takes the focus from the header.
+    const still = document.activeElement === header
+    wait(header, still && !row && waits)
+    if (still) row?.focus()
+  })
   useLayoutEffect(() => {
     if (stopped || !rescue.current) return
     rescue.current = false
@@ -122,17 +200,20 @@ function EngineGroup({
         title={name}
         count={answers ? group.entries.length : undefined}
         busy={group.refreshing}
+        open={open}
+        onOpenChange={setOpen}
         actions={
-          answers && (
+          (answers || serverUpdate) && (
             <span className="flex items-center gap-0.5">
-              {onNewWorkspace && list.create && (
+              {serverUpdate && <ServerUpdate />}
+              {answers && onNewWorkspace && list.create && (
                 <IconButton
                   icon={Plus}
                   label={`New workspace on ${name}`}
                   onClick={() => onNewWorkspace(group)}
                 />
               )}
-              {onOpenFolder && list.openFolder && (
+              {answers && onOpenFolder && list.openFolder && (
                 <IconButton
                   icon={FolderOpen}
                   label={`Open folder on ${name}`}

@@ -8,6 +8,7 @@ import {
   withLocal,
   workspaceChoices,
   workspaceFacts,
+  workspacesFocus,
   type WorkspaceEntry,
   type WorkspaceGroup,
 } from '../src/pages/workbench/model/workspace-list'
@@ -146,5 +147,78 @@ describe('the local engine in the list', () => {
       { ...running, error: 'The engine does not answer.', entries: [] },
     ])
       expect(readsSharing(true, [local, build])).toBe(false)
+  })
+})
+
+// The status items reveal the Workspaces view (docs/architecture/workbench.md,
+// "Workspaces view", rule 11).
+describe('the focus of a reveal in the Workspaces view', () => {
+  const group = (facts: Partial<WorkspaceGroup>): WorkspaceGroup => ({
+    engine: 'build',
+    current: true,
+    entries: [entry('/r/api'), entry('/r/web', { window: 'this' })],
+    ...facts,
+  })
+  const local = group({ engine: null, current: false })
+
+  it('gives the workspace the row of the window, in the section of its engine', () => {
+    expect(workspacesFocus([local, group({})], 'workspace')).toEqual({
+      engine: 'build',
+      row: '/r/web',
+      waiting: false,
+    })
+  })
+
+  it('gives the engine its section, also when it shows the row', () => {
+    expect(workspacesFocus([local, group({})], 'engine')).toEqual({
+      engine: 'build',
+      waiting: false,
+    })
+  })
+
+  it('gives the header when the window has no workspace or the list lacks its row', () => {
+    const none = group({ entries: [entry('/r/api')] })
+    expect(workspacesFocus([none], 'workspace')).toEqual({
+      engine: 'build',
+      row: undefined,
+      waiting: false,
+    })
+  })
+
+  it('waits on the header while an answer can bring the row', () => {
+    for (const facts of [
+      { checking: true, entries: [] },
+      { refreshing: true, entries: [entry('/r/api')] },
+    ]) {
+      expect(workspacesFocus([group(facts)], 'workspace')).toEqual({
+        engine: 'build',
+        row: undefined,
+        waiting: true,
+      })
+    }
+    // The last answer already has the row.
+    expect(workspacesFocus([group({ refreshing: true })], 'workspace')).toEqual(
+      { engine: 'build', row: '/r/web', waiting: false },
+    )
+  })
+
+  it('never waits for a row of a section with an error or a stopped engine', () => {
+    for (const facts of [
+      { error: 'Access denied.' },
+      { stopped: true, engine: null },
+    ]) {
+      expect(
+        workspacesFocus([group({ ...facts, refreshing: true })], 'workspace'),
+      ).toEqual({
+        engine: facts.engine === undefined ? 'build' : null,
+        row: undefined,
+        waiting: false,
+      })
+    }
+  })
+
+  it('has no focus without a section of the engine of the window', () => {
+    expect(workspacesFocus([local], 'workspace')).toBeUndefined()
+    expect(workspacesFocus([], 'engine')).toBeUndefined()
   })
 })

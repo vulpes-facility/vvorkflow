@@ -263,7 +263,7 @@ test(
       )
       // The engine of the last release runs the terminal of the active tab,
       // so the engine in the status bar shows its release
-      // (docs/architecture/workbench.md, "Settings", rule 5).
+      // (docs/architecture/workbench.md, "Workspaces view", rule 11).
       if (earlierVersion) {
         const label = await until(
           () =>
@@ -1886,12 +1886,16 @@ test(
       try {
         await opened(session, 'access')
         // Exercise the real webview permissions before changing engines.
-        const local = await until(
+        await until(
           () =>
             session.findText('[aria-label="Status"] button', 'Local engine'),
           'the local engine shows in the status bar',
         )
-        await local.click()
+        // Search works at each width of the Settings tab.
+        await (await session.wait('button[aria-label="Settings"]')).click()
+        await (
+          await session.wait('input[aria-label="Search settings"]')
+        ).type('Engine connections')
         await until(
           () =>
             session.findText(
