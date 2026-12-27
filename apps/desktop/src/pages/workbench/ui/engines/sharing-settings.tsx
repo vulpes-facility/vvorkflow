@@ -12,7 +12,8 @@ import { SharingDialog } from './sharing-dialog'
  * The row of the shared workspaces of the local engine in Settings > Engine
  * (`docs/architecture/peers.md`, "Shared workspaces", rule 13): the number
  * of the workspaces in each status, and **Manage…**, which opens them in a
- * modal dialog. The row keeps one height while it reads and after an error.
+ * modal dialog. The row keeps one height while it reads and after an error;
+ * a failed read shows **Unavailable**, also over an earlier answer.
  * A list of hidden workspaces that cannot be read hides each one, until the
  * owner resets it. The problems go to the status bar while the Settings tab
  * `panel` is the active one (`docs/conventions/design.md`, "Shell", item 8).
@@ -71,21 +72,27 @@ export function SharingSettings({
   }, [notices, panel, listProblem, readProblem, refetch])
   useEffect(() => () => notices.set(panel, []), [notices, panel])
   return (
+    // A narrow tab gives the summary a line of its own, under the label and
+    // Manage…; a wide one puts Manage… beside both lines.
     <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3">
-      <div className="grid min-w-0">
-        <span className="font-medium">Shared workspaces</span>
-        <span id={summary} className="truncate text-xs text-muted-foreground">
-          {state.data
+      <span className="col-start-1 row-start-1 font-medium">
+        Shared workspaces
+      </span>
+      <span
+        id={summary}
+        className="col-span-2 col-start-1 row-start-2 truncate text-xs text-muted-foreground @lg/content:col-span-1"
+      >
+        {state.error
+          ? 'Unavailable'
+          : state.data
             ? sharingSummary(state.data.workspaces)
-            : state.error
-              ? 'Unavailable'
-              : 'Reading…'}
-        </span>
-      </div>
+            : 'Reading…'}
+      </span>
       <Button
         ref={manage}
         size="sm"
         variant="outline"
+        className="col-start-2 row-start-1 @lg/content:row-span-2"
         aria-haspopup="dialog"
         aria-describedby={summary}
         onClick={() => setManaging(true)}

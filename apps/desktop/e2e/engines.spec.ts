@@ -6,6 +6,7 @@ import { audit } from './screen-checks.js'
 declare global {
   interface Window {
     sharingActions?: ({ action: string; key?: string } | undefined)[]
+    sharingAnswers?: ((refusal?: string) => void)[]
   }
 }
 
@@ -721,6 +722,148 @@ test('Engine settings hides, shows and shares the workspaces of this computer in
   ])
 })
 
+const sharingReads = (page: Page) =>
+  page.evaluate(
+    () =>
+      window.sharingActions?.filter(
+        (change) => change?.action === 'readSharing',
+      ).length ?? 0,
+  )
+
+const heldSharing = (page: Page) =>
+  page.evaluate(() => window.sharingAnswers?.length ?? 0)
+
+// While an action runs, the dialog shows progress and stays open, and a
+// refusal shows in its footer (docs/conventions/design.md, "Shell", item 6).
+test('the dialog of the shared workspaces stays open while an action runs and shows its refusal', async ({
+  page,
+}) => {
+  await openEngines(page, story.replace('--engines', '--engines-sharing'))
+  const manage = page
+    .getByRole('group', { name: 'Shared workspaces' })
+    .getByRole('button', { name: 'Manage…' })
+  const before = await sharingReads(page)
+  await manage.focus()
+  await page.keyboard.press('Enter')
+  const dialog = page.getByRole('dialog', { name: 'Shared workspaces' })
+  const items = dialog.getByRole('listitem')
+  await expect(items).toHaveCount(4)
+  await expect.poll(() => sharingReads(page)).toBe(before + 1)
+  await page.evaluate(() =>
+    Promise.allSettled(
+      document.getAnimations().map((animation) => animation.finished),
+    ),
+  )
+  const first = await items.first().boundingBox()
+  await page.evaluate(() => {
+    window.sharingAnswers = []
+  })
+  const hide = dialog.getByRole('button', { name: 'Hide atlas-api' })
+  const close = dialog.getByRole('button', { name: 'Close' })
+  await hide.focus()
+  await page.keyboard.press('Enter')
+  await expect.poll(() => heldSharing(page)).toBe(1)
+  await expect(dialog.getByRole('status')).toHaveText('Working…')
+  await expect(close).toBeDisabled()
+  await expect(hide).toBeDisabled()
+  await expect(hide).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeVisible()
+  await expect(hide).toBeFocused()
+  await page.mouse.click(4, 4)
+  await expect(dialog).toBeVisible()
+  await page.evaluate(() =>
+    window.sharingAnswers!.shift()!('The engine is busy. Try again.'),
+  )
+  await expect(dialog.getByRole('alert')).toHaveText(
+    'The engine is busy. Try again.',
+  )
+  await expect(dialog.getByRole('status')).toHaveCount(0)
+  await expect(close).toBeEnabled()
+  await expect(hide).toBeEnabled()
+  expect(await items.first().boundingBox()).toEqual(first)
+  await page.evaluate(() => {
+    window.sharingAnswers = undefined
+  })
+  await close.click()
+  await expect(dialog).toHaveCount(0)
+  await expect(manage).toBeFocused()
+  await expect(
+    page.getByRole('group', { name: 'Shared workspaces' }),
+  ).toContainText('2 shared, 1 hidden, 1 not shared')
+})
+
+// A read that fails after a good one shows Unavailable, not the earlier
+// numbers (docs/architecture/peers.md, "Shared workspaces", rule 13).
+test('a failed read of the shared workspaces shows Unavailable over the earlier numbers', async ({
+  page,
+}) => {
+  await openEngines(page, story.replace('--engines', '--engines-sharing'))
+  const row = page.getByRole('group', { name: 'Shared workspaces' })
+  const manage = row.getByRole('button', { name: 'Manage…' })
+  const notice = page.locator('[data-slot="status-notice"]')
+  await expect(row).toContainText('2 shared, 1 hidden, 1 not shared')
+  const height = (await row.boundingBox())?.height
+  await page.evaluate(() => {
+    window.sharingAnswers = []
+  })
+  await manage.focus()
+  await page.keyboard.press('Enter')
+  const dialog = page.getByRole('dialog', { name: 'Shared workspaces' })
+  await expect.poll(() => heldSharing(page)).toBe(1)
+  await page.evaluate(() =>
+    window.sharingAnswers!.shift()!('The local engine is not running.'),
+  )
+  await expect(dialog.getByRole('alert')).toHaveText(
+    'The local engine is not running.',
+  )
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(manage).toBeFocused()
+  await expect(row).toContainText('Unavailable')
+  await expect(row).not.toContainText('2 shared')
+  await expect(manage).toHaveAccessibleDescription('Unavailable')
+  expect((await row.boundingBox())?.height).toBe(height)
+  await expect(notice.getByRole('alert')).toHaveText(
+    'The local engine is not running.',
+  )
+  await page.evaluate(() => {
+    window.sharingAnswers = undefined
+  })
+  await notice.getByRole('button', { name: 'Retry' }).click()
+  await expect(row).toContainText('2 shared, 1 hidden, 1 not shared')
+  expect((await row.boundingBox())?.height).toBe(height)
+})
+
+// A narrow tab gives the summary a line of its own.
+test('the summary of the shared workspaces has its own line in a window of 320 pixels', async ({
+  page,
+}) => {
+  await openEngines(page, story.replace('--engines', '--engines-sharing'))
+  await page.setViewportSize({ width: 320, height: 640 })
+  const manage = page
+    .getByRole('group', { name: 'Shared workspaces' })
+    .getByRole('button', { name: 'Manage…' })
+  await expect(manage).toHaveAccessibleDescription(
+    '2 shared, 1 hidden, 1 not shared',
+  )
+  const [summary, button] = await manage.evaluate((element) => {
+    const text = document.getElementById(
+      element.getAttribute('aria-describedby')!,
+    )!
+    return [text, element].map((each) => {
+      const box = each.getBoundingClientRect()
+      return {
+        top: box.top,
+        bottom: box.bottom,
+        cut: each.scrollWidth > each.clientWidth,
+      }
+    })
+  })
+  expect(summary!.cut).toBe(false)
+  expect(summary!.top).toBeGreaterThanOrEqual(button!.bottom)
+})
+
 test('Settings search finds the shared workspaces row', async ({ page }) => {
   await openEngines(page, story.replace('--engines', '--engines-sharing'))
   const search = page.getByRole('textbox', { name: 'Search settings' })
@@ -760,6 +903,25 @@ test('a list of hidden workspaces that cannot be read resets from the status bar
   await expect(
     dialog.getByRole('button', { name: 'Show notes' }),
   ).toBeDisabled()
+  // The whole problem scrolls in the two lines of the footer, also with the
+  // keys.
+  await page.evaluate(() =>
+    Promise.allSettled(
+      document.getAnimations().map((animation) => animation.finished),
+    ),
+  )
+  const problem = dialog.getByRole('region', { name: 'Problem' })
+  expect((await problem.boundingBox())?.height).toBe(32)
+  expect(
+    await problem.evaluate(
+      (element) => element.scrollHeight > element.clientHeight,
+    ),
+  ).toBe(true)
+  await problem.focus()
+  await page.keyboard.press('End')
+  await expect
+    .poll(() => problem.evaluate((element) => element.scrollTop))
+    .toBeGreaterThan(0)
   await page.keyboard.press('Escape')
   await expect(manage).toBeFocused()
   const reset = notice.getByRole('button', { name: 'Reset list' })

@@ -12,9 +12,10 @@ import { EngineDialog } from './engine-dialog'
  * The recent workspaces of the local engine in a modal dialog, each with
  * what the other devices see of it, **Shared**, **Hidden** or **Not
  * shared**, and the action that changes it (`docs/architecture/peers.md`,
- * "Shared workspaces", rule 13). It acts only through the sharing port. An
- * action keeps the focus on its button, and a problem shows in the footer,
- * so the rows never move.
+ * "Shared workspaces", rule 13). It acts only through the sharing port.
+ * While an action runs, the dialog shows progress and stays open, and the
+ * action keeps the focus on its button; a problem shows in the footer, so
+ * the rows never move.
  */
 export function SharingDialog({
   sharing,
@@ -45,6 +46,7 @@ export function SharingDialog({
     <EngineDialog
       open={open}
       title="Shared workspaces"
+      busy={busy}
       problem={
         problem ??
         (state.error ? errorText(state.error) : undefined) ??
