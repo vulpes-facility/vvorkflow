@@ -382,7 +382,7 @@ impl<M: MailHandover> Manager<M> {
         &mut self,
         claim: Handover,
         direct: &mut Option<DirectListener>,
-    ) -> Result<Reply, String> {
+    ) -> Result<Handed, String> {
         let profile = self.owner_for(&claim)?;
         let token = if claim.host_proof.is_some() {
             Some(random_token().map_err(error)?)
@@ -403,12 +403,13 @@ impl<M: MailHandover> Manager<M> {
         } else if let Some(token) = token {
             let mut grants = profile.locked_grants();
             grants.insert(profile.endpoint.name().into(), token);
-            return Ok(Reply::Hosts(grants.clone()));
+            return Ok(Handed::Hosts(grants.clone()));
         }
-        result
+        result.map(Handed::Released)
     }
 
-    fn release_listener(&mut self, direct: &mut Option<DirectListener>) -> Result<Reply, String> {
+    /// Releases the listener, and tells whether this engine listened.
+    fn release_listener(&mut self, direct: &mut Option<DirectListener>) -> Result<bool, String> {
         // Remove the unconfirmed grants while this engine holds the lock, so
         // the next owner never loads them.
         self.revoke_unconfirmed(direct.as_ref())?;
@@ -442,14 +443,14 @@ impl<M: MailHandover> Manager<M> {
         self.transferring = true;
         self.problem = Some(SECONDARY.into());
         self.primary = None;
-        Ok(Reply::Released(listening))
+        Ok(listening)
     }
 
     pub(super) async fn finish(
         &mut self,
         success: bool,
         direct: &mut Option<DirectListener>,
-    ) -> Result<Reply, String> {
+    ) -> Result<(), String> {
         self.transferring = false;
         if !success {
             let profile = self.profile.clone().ok_or(SECONDARY)?;
@@ -460,7 +461,7 @@ impl<M: MailHandover> Manager<M> {
                 profile.active.store(true, Ordering::Release);
             }
         }
-        Ok(Reply::Done)
+        Ok(())
     }
 }
 
@@ -586,19 +587,16 @@ mod tests {
         };
         let first = folder();
         let mut secondary = engine(first.path());
-        let refused = secondary.change(Change::Sharing(change()), &mut None).await;
+        let refused = secondary.share(change()).await;
         assert_eq!(refused.err().as_deref(), Some(SECONDARY));
         assert!(!ran.load(Ordering::Acquire));
         let second = folder();
         let (mut owner, mut direct, _) = primary(second.path()).await;
-        let done = owner.change(Change::Sharing(change()), &mut direct).await;
-        assert!(matches!(done, Ok(Reply::Done)));
+        let done = owner.share(change()).await;
+        assert!(done.is_ok());
         assert!(ran.swap(false, Ordering::AcqRel));
-        assert!(matches!(
-            owner.release_listener(&mut direct),
-            Ok(Reply::Released(true))
-        ));
-        let refused = owner.change(Change::Sharing(change()), &mut direct).await;
+        assert_eq!(owner.release_listener(&mut direct), Ok(true));
+        let refused = owner.share(change()).await;
         assert_eq!(refused.err().as_deref(), Some(SECONDARY));
         assert!(!ran.load(Ordering::Acquire));
     }
@@ -651,18 +649,17 @@ mod tests {
             Some(vec![0; 32]),
             profile.proof(&profile.endpoint, "998.0.0"),
         ] {
-            let change = Change::Handover(Handover {
+            let claim = Handover {
                 profile: profile.key.clone(),
                 release: "999.0.0".into(),
                 first: vvorkflow_protocol::FIRST_SESSION_PROTOCOL,
                 protocol: vvorkflow_protocol::PROTOCOL_VERSION,
                 mail_handover: Some(1),
                 host_proof,
-            });
+            };
             let (reply, rx) = oneshot::channel();
-            manager
-                .apply(Command { reply, change }, &mut direct, &mail)
-                .await;
+            let command = Command(Change::Handover { claim, reply });
+            manager.apply(command, &mut direct, &mail).await;
             assert!(rx.await.unwrap().is_err());
             assert!(profile.active() && !manager.secondary());
             assert!(mail.freeze().await.is_ok());
@@ -686,13 +683,17 @@ mod tests {
             protocol: vvorkflow_protocol::PROTOCOL_VERSION,
             mail_handover: Some(1),
         };
-        for change in [Change::Handover(claim), Change::Finish(false)] {
-            let (reply, rx) = oneshot::channel();
-            manager
-                .apply(Command { reply, change }, &mut direct, &mail)
-                .await;
-            rx.await.unwrap().unwrap();
-        }
+        let (reply, rx) = oneshot::channel();
+        let command = Command(Change::Handover { claim, reply });
+        manager.apply(command, &mut direct, &mail).await;
+        rx.await.unwrap().unwrap();
+        let (reply, rx) = oneshot::channel();
+        let command = Command(Change::Finish {
+            success: false,
+            reply,
+        });
+        manager.apply(command, &mut direct, &mail).await;
+        rx.await.unwrap().unwrap();
         assert!(!manager.secondary());
         assert!(manager.profile.as_ref().unwrap().active());
         assert!(mail.freeze().await.is_ok());
@@ -773,12 +774,9 @@ mod tests {
         entry: &Entry,
     ) -> Uuid {
         let (generation, pairing) = (manager.generation, Uuid::new_v4());
-        let pair = Change::Pair {
-            generation,
-            pairing,
-            entry: entry.clone(),
-        };
-        assert!(manager.change(pair, direct).await.is_ok());
+        let paired =
+            manager.check_pairing(generation, entry.clone(), Some(pairing), direct.as_ref());
+        assert!(paired.is_ok());
         pairing
     }
 
@@ -790,25 +788,23 @@ mod tests {
         let _child = inherited(&manager);
         let profile = manager.profile.clone().unwrap();
         let release = "999.0.0";
-        let request = |host_proof| {
-            Change::Handover(Handover {
-                profile: profile.key.clone(),
-                host_proof,
-                mail_handover: None,
-                release: release.into(),
-                first: vvorkflow_protocol::FIRST_SESSION_PROTOCOL,
-                protocol: vvorkflow_protocol::PROTOCOL_VERSION,
-            })
+        let request = |host_proof| Handover {
+            profile: profile.key.clone(),
+            host_proof,
+            mail_handover: None,
+            release: release.into(),
+            first: vvorkflow_protocol::FIRST_SESSION_PROTOCOL,
+            protocol: vvorkflow_protocol::PROTOCOL_VERSION,
         };
         assert!(
             manager
-                .change(request(Some(vec![0; 32])), &mut direct)
+                .release(request(Some(vec![0; 32])), &mut direct)
                 .await
                 .is_err()
         );
         assert!(profile.active());
         let proof = profile.proof(&profile.endpoint, release);
-        let Ok(Reply::Hosts(grants)) = manager.change(request(proof), &mut direct).await else {
+        let Ok(Handed::Hosts(grants)) = manager.release(request(proof), &mut direct).await else {
             panic!()
         };
         let token = grants[profile.endpoint.name()];
@@ -816,10 +812,7 @@ mod tests {
         let mut wrong = token;
         wrong[31] ^= 1;
         assert!(!profile.permits(&wrong));
-        manager
-            .change(Change::Finish(false), &mut direct)
-            .await
-            .unwrap();
+        manager.finish(false, &mut direct).await.unwrap();
         assert!(!profile.permits(&token));
         assert!(profile.grants().is_empty());
     }
@@ -833,8 +826,8 @@ mod tests {
             first: vvorkflow_protocol::FIRST_SESSION_PROTOCOL,
             protocol: vvorkflow_protocol::PROTOCOL_VERSION,
         };
-        let released = manager.change(Change::Handover(claim), direct).await;
-        assert!(matches!(released, Ok(Reply::Released(true))));
+        let released = manager.release(claim, direct).await;
+        assert!(matches!(released, Ok(Handed::Released(true))));
         assert!(manager.secondary());
     }
 
@@ -858,15 +851,13 @@ mod tests {
         writing.await.unwrap();
     }
 
-    async fn settle(
+    fn settle(
         manager: &mut Manager,
-        direct: &mut Option<DirectListener>,
+        direct: &Option<DirectListener>,
         pairing: Uuid,
         saved: bool,
-    ) -> Result<Reply, String> {
-        manager
-            .change(Change::Settle { pairing, saved }, direct)
-            .await
+    ) -> Result<(), String> {
+        manager.settle(pairing, saved, direct.as_ref())
     }
 
     #[tokio::test]
@@ -881,9 +872,9 @@ mod tests {
         assert!(!granted(&trust).contains(&entry));
         // The secondary never writes the file, and never reports a success.
         let written = std::fs::read(&trust).unwrap();
-        let failed = settle(&mut manager, &mut direct, pairing, false).await;
-        assert!(matches!(failed, Ok(Reply::Done)));
-        let saved = settle(&mut manager, &mut direct, pairing, true).await;
+        let failed = settle(&mut manager, &direct, pairing, false);
+        assert!(failed.is_ok());
+        let saved = settle(&mut manager, &direct, pairing, true);
         assert_eq!(saved.err().as_deref(), Some(EXPIRED));
         assert_eq!(std::fs::read(&trust).unwrap(), written);
     }
@@ -895,22 +886,26 @@ mod tests {
         let (kept, failed) = (peer("127.0.0.2:7879"), peer("127.0.0.3:7879"));
         let first = pair(&mut manager, &mut direct, &kept).await;
         let second = pair(&mut manager, &mut direct, &failed).await;
-        let done = settle(&mut manager, &mut direct, first, true).await;
-        assert!(matches!(done, Ok(Reply::Done)));
-        let undone = settle(&mut manager, &mut direct, second, false).await;
-        assert!(matches!(undone, Ok(Reply::Done)));
+        let done = settle(&mut manager, &direct, first, true);
+        assert!(matches!(done, Ok(())));
+        let undone = settle(&mut manager, &direct, second, false);
+        assert!(matches!(undone, Ok(())));
         assert!(granted(&trust) == [kept.clone()]);
         hand_over(&mut manager, &mut direct).await;
         assert!(granted(&trust) == [kept]);
     }
 
-    async fn settings(manager: &mut Manager, direct: &mut Option<DirectListener>, action: Action) {
-        let changed = manager.change(Change::Settings(action), direct).await;
-        assert!(matches!(changed, Ok(Reply::View(_))));
+    async fn settings(
+        manager: &mut Manager,
+        direct: &mut Option<DirectListener>,
+        setting: Setting,
+    ) {
+        let changed = manager.change_settings(setting, direct).await;
+        assert!(changed.is_ok());
     }
 
-    fn edit(entry: &Entry) -> Action {
-        Action::Update {
+    fn edit(entry: &Entry) -> Setting {
+        Setting::Update {
             id: fingerprint(entry).unwrap(),
             permissions: Permissions([Permission::Read, Permission::Write].into()),
         }
@@ -927,8 +922,8 @@ mod tests {
         pair(&mut manager, &mut direct, &handed).await;
         settings(&mut manager, &mut direct, edit(&failed)).await;
         settings(&mut manager, &mut direct, edit(&handed)).await;
-        let undone = settle(&mut manager, &mut direct, pairing, false).await;
-        assert!(matches!(undone, Ok(Reply::Done)));
+        let undone = settle(&mut manager, &direct, pairing, false);
+        assert!(matches!(undone, Ok(())));
         assert_eq!(granted(&trust).len(), 1);
         hand_over(&mut manager, &mut direct).await;
         assert!(granted(&trust).is_empty());
@@ -942,14 +937,14 @@ mod tests {
         let (mut manager, mut direct, trust) = primary(folder.path()).await;
         let entry = peer("127.0.0.2:7879");
         let earlier = pair(&mut manager, &mut direct, &entry).await;
-        let forget = Action::Forget {
+        let forget = Setting::Forget {
             id: fingerprint(&entry).unwrap(),
         };
         settings(&mut manager, &mut direct, forget).await;
         let later = pair(&mut manager, &mut direct, &entry).await;
-        let done = settle(&mut manager, &mut direct, later, true).await;
-        assert!(matches!(done, Ok(Reply::Done)));
-        let stale = settle(&mut manager, &mut direct, earlier, false).await;
+        let done = settle(&mut manager, &direct, later, true);
+        assert!(matches!(done, Ok(())));
+        let stale = settle(&mut manager, &direct, earlier, false);
         assert!(stale.is_ok());
         assert!(granted(&trust) == [entry]);
     }

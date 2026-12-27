@@ -78,3 +78,16 @@ A file that the code replaces MUST take its place at once, so that a reader neve
 2. The new file has a unique name in the folder of the file, so two writers never share a temporary file.\
    It is synced to the disk before the rename, and only the user can read it on Unix (0600).
 3. The engine does not depend on the engine process, so it writes its one such file, a workspace file, the same way in `workspaces.rs`.
+
+## Match each kind of message once
+
+A dispatcher matches each kind of message one time, and gives a typed value to the code that handles it.\
+Then the compiler finds a new kind of message with no handler, and a handler cannot get a kind that it does not handle.
+
+1. A later step MUST NOT match a kind of message again that an earlier step filtered, with `unreachable!()` or with a wildcard arm that returns an error.\
+   Give the earlier step a typed value for each group instead, such as an enum of the requests of one domain.
+2. The engine server checks the gates of each request of a connection before its dispatch: the display of the local workbench, the permissions of a paired device, the routing to the earlier engines, `hello`, and the secondary engine.\
+   Then `route` (`crates/vvorkflow-server/src/connection/dispatch.rs`) matches each request one time, and gives its work to the handler of its domain, such as the sessions, the files, the search or the workspaces.\
+   Each handler tells if it answered, started work that answers later, or ends the connection.\
+   A new request of the protocol MUST get its domain in `route`, and its place in the order rules there: a request that keeps its order runs when the reader takes it, and each other request takes a place of the open requests of the connection.
+3. An actor that answers more than one kind of command gives each command a reply channel of its own type, so that a wrong reply does not compile, such as the access manager in `crates/vvorkflow-server/src/direct/access.rs`.
