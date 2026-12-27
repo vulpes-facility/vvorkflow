@@ -51,7 +51,7 @@ These rules keep each request of the protocol inside the folders that the user o
     Known limit: while a search runs, another process that runs as the user can change a folder that the search checked into a link to the git data of the root, as rule 5 says.\
     The search can then read a file of the git data one time, and show its lines.\
     It never reads a file outside the root.
-11. The engine also reads the names of the folders of one folder for the folder picker of a remote window (`folder.browse`), and never a file or the content of an entry.\
+11. The engine also reads the names of the folders of one folder for the folder picker of a remote window (`folder.browse`), and never a file or the content of an entry, and opens the folder that the user picked (`workspace.open` with `pickedFolderVersion`), which a device with the terminal permission can share ([Shared workspaces](../architecture/peers.md#shared-workspaces), rule 2).\
     A device with no terminal permission reads only the folders that rule 9 lets it reach.\
     A device with the terminal permission, and a client with the token, read each folder of a volume of the computer, except the private folder `.vvorkflow` of the projects root, because they can already run each command as the user ([Engine connections](../architecture/peers.md#remote-engine), rule 5).\
     The engine decides the reach from the text of the path before any lookup, and again from the real path after the lookup, and it opens the folder as a directory handle, which MUST pass the check of the volumes and still lead to the same folder.\

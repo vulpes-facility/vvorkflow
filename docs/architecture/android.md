@@ -188,7 +188,7 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
   A larger diff shows a message with its size, and stays on the PC.
 - The app core sends the PC only the requests of these views (`pc_requests.rs`), such as `search.files`, `search.text`, `search.more`, `search.cancel`, `git.status` and `git.show`.\
   It refuses `search.replace` and each request that changes git.\
-  The phone has no folder picker, so it also refuses `folder.browse` and a `workspace.open` with `approve`: a phone never shares a folder of the PC.\
+  The phone has no folder picker, so it also refuses `folder.browse` and a `workspace.open` with `approve` or `pickedFolderVersion`: a phone never shares a folder of the PC.\
   This list only keeps the views simple; the PC checks the grant of the device for each request ([Engine connections](peers.md#how-the-engine-checks-permissions)).
 - **Save** saves the text that the keyboard has delivered: the press on it takes the focus from the editor, which ends an open IME composition before the click.
 - Keep unsaved text and its base version in a [local backup](workspaces.md#workspace-backups) for the PC and workspace.\

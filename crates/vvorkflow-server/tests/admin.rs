@@ -395,6 +395,7 @@ fn workspace_commands_use_the_managed_engines_hidden_list_and_approvals() {
             path: other.to_str().unwrap().to_owned(),
             approve: None,
             watch: None,
+            picked_folder_version: None,
         })
         .unwrap()
         .key;

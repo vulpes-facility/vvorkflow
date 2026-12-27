@@ -1768,16 +1768,16 @@ export const protocol = z.object({
           z
             .boolean()
             .describe(
-              'The user asked for this open, so the owner shares the workspace and\nthe projects that it shows now with the devices that reach this\nengine (`docs/architecture/peers.md`, "Shared workspaces"). The app\nsets it for each open that the user asks for, never for the restore\nof the last workspace. The engine takes it only from a client on its\nown computer, and ignores it from a remote client. Earlier clients\nomit it.',
+              'The user asked for this open, so the owner shares the workspace and\nthe projects that it shows now with the devices that reach this\nengine (`docs/architecture/peers.md`, "Shared workspaces"). The app\nsets it for each open that the user asks for, never for the restore\nof the last workspace. The engine takes it only from a client on its\nown computer, and ignores it from a remote client, except with\n`pickedFolderVersion`. Earlier clients omit it.',
             ),
           z
             .null()
             .describe(
-              'The user asked for this open, so the owner shares the workspace and\nthe projects that it shows now with the devices that reach this\nengine (`docs/architecture/peers.md`, "Shared workspaces"). The app\nsets it for each open that the user asks for, never for the restore\nof the last workspace. The engine takes it only from a client on its\nown computer, and ignores it from a remote client. Earlier clients\nomit it.',
+              'The user asked for this open, so the owner shares the workspace and\nthe projects that it shows now with the devices that reach this\nengine (`docs/architecture/peers.md`, "Shared workspaces"). The app\nsets it for each open that the user asks for, never for the restore\nof the last workspace. The engine takes it only from a client on its\nown computer, and ignores it from a remote client, except with\n`pickedFolderVersion`. Earlier clients omit it.',
             ),
         ])
         .describe(
-          'The user asked for this open, so the owner shares the workspace and\nthe projects that it shows now with the devices that reach this\nengine (`docs/architecture/peers.md`, "Shared workspaces"). The app\nsets it for each open that the user asks for, never for the restore\nof the last workspace. The engine takes it only from a client on its\nown computer, and ignores it from a remote client. Earlier clients\nomit it.',
+          'The user asked for this open, so the owner shares the workspace and\nthe projects that it shows now with the devices that reach this\nengine (`docs/architecture/peers.md`, "Shared workspaces"). The app\nsets it for each open that the user asks for, never for the restore\nof the last workspace. The engine takes it only from a client on its\nown computer, and ignores it from a remote client, except with\n`pickedFolderVersion`. Earlier clients omit it.',
         )
         .optional(),
       path: z
@@ -1785,6 +1785,23 @@ export const protocol = z.object({
         .describe(
           'The absolute path of a workspace file, whose name ends with\n`.vvorkflow-workspace`, or of a folder, which is a workspace of one\nproject.',
         ),
+      pickedFolderVersion: z
+        .union([
+          z
+            .string()
+            .describe(
+              'The `folderVersion` of the [`FolderListing`] of the folder that the\nuser picked in the folder picker of a remote window. The path MUST\nthen be that folder, with that identity (`conflict` when it\nchanged), and the open neither watches nor reads a workspace file.\nWith `approve`, the open of a device that may run terminals shares\nthe folder as an open of the owner does\n(`docs/architecture/peers.md`, "Shared workspaces"); else the open\nhas the reach of each remote open. It grants nothing. Since protocol\n21.',
+            ),
+          z
+            .null()
+            .describe(
+              'The `folderVersion` of the [`FolderListing`] of the folder that the\nuser picked in the folder picker of a remote window. The path MUST\nthen be that folder, with that identity (`conflict` when it\nchanged), and the open neither watches nor reads a workspace file.\nWith `approve`, the open of a device that may run terminals shares\nthe folder as an open of the owner does\n(`docs/architecture/peers.md`, "Shared workspaces"); else the open\nhas the reach of each remote open. It grants nothing. Since protocol\n21.',
+            ),
+        ])
+        .describe(
+          'The `folderVersion` of the [`FolderListing`] of the folder that the\nuser picked in the folder picker of a remote window. The path MUST\nthen be that folder, with that identity (`conflict` when it\nchanged), and the open neither watches nor reads a workspace file.\nWith `approve`, the open of a device that may run terminals shares\nthe folder as an open of the owner does\n(`docs/architecture/peers.md`, "Shared workspaces"); else the open\nhas the reach of each remote open. It grants nothing. Since protocol\n21.',
+        )
+        .optional(),
       watch: z
         .union([
           z
@@ -3477,16 +3494,16 @@ export const protocol = z.object({
                     z
                       .boolean()
                       .describe(
-                        'The user asked for this open, so the owner shares the workspace and\nthe projects that it shows now with the devices that reach this\nengine (`docs/architecture/peers.md`, "Shared workspaces"). The app\nsets it for each open that the user asks for, never for the restore\nof the last workspace. The engine takes it only from a client on its\nown computer, and ignores it from a remote client. Earlier clients\nomit it.',
+                        'The user asked for this open, so the owner shares the workspace and\nthe projects that it shows now with the devices that reach this\nengine (`docs/architecture/peers.md`, "Shared workspaces"). The app\nsets it for each open that the user asks for, never for the restore\nof the last workspace. The engine takes it only from a client on its\nown computer, and ignores it from a remote client, except with\n`pickedFolderVersion`. Earlier clients omit it.',
                       ),
                     z
                       .null()
                       .describe(
-                        'The user asked for this open, so the owner shares the workspace and\nthe projects that it shows now with the devices that reach this\nengine (`docs/architecture/peers.md`, "Shared workspaces"). The app\nsets it for each open that the user asks for, never for the restore\nof the last workspace. The engine takes it only from a client on its\nown computer, and ignores it from a remote client. Earlier clients\nomit it.',
+                        'The user asked for this open, so the owner shares the workspace and\nthe projects that it shows now with the devices that reach this\nengine (`docs/architecture/peers.md`, "Shared workspaces"). The app\nsets it for each open that the user asks for, never for the restore\nof the last workspace. The engine takes it only from a client on its\nown computer, and ignores it from a remote client, except with\n`pickedFolderVersion`. Earlier clients omit it.',
                       ),
                   ])
                   .describe(
-                    'The user asked for this open, so the owner shares the workspace and\nthe projects that it shows now with the devices that reach this\nengine (`docs/architecture/peers.md`, "Shared workspaces"). The app\nsets it for each open that the user asks for, never for the restore\nof the last workspace. The engine takes it only from a client on its\nown computer, and ignores it from a remote client. Earlier clients\nomit it.',
+                    'The user asked for this open, so the owner shares the workspace and\nthe projects that it shows now with the devices that reach this\nengine (`docs/architecture/peers.md`, "Shared workspaces"). The app\nsets it for each open that the user asks for, never for the restore\nof the last workspace. The engine takes it only from a client on its\nown computer, and ignores it from a remote client, except with\n`pickedFolderVersion`. Earlier clients omit it.',
                   )
                   .optional(),
                 path: z
@@ -3494,6 +3511,23 @@ export const protocol = z.object({
                   .describe(
                     'The absolute path of a workspace file, whose name ends with\n`.vvorkflow-workspace`, or of a folder, which is a workspace of one\nproject.',
                   ),
+                pickedFolderVersion: z
+                  .union([
+                    z
+                      .string()
+                      .describe(
+                        'The `folderVersion` of the [`FolderListing`] of the folder that the\nuser picked in the folder picker of a remote window. The path MUST\nthen be that folder, with that identity (`conflict` when it\nchanged), and the open neither watches nor reads a workspace file.\nWith `approve`, the open of a device that may run terminals shares\nthe folder as an open of the owner does\n(`docs/architecture/peers.md`, "Shared workspaces"); else the open\nhas the reach of each remote open. It grants nothing. Since protocol\n21.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'The `folderVersion` of the [`FolderListing`] of the folder that the\nuser picked in the folder picker of a remote window. The path MUST\nthen be that folder, with that identity (`conflict` when it\nchanged), and the open neither watches nor reads a workspace file.\nWith `approve`, the open of a device that may run terminals shares\nthe folder as an open of the owner does\n(`docs/architecture/peers.md`, "Shared workspaces"); else the open\nhas the reach of each remote open. It grants nothing. Since protocol\n21.',
+                      ),
+                  ])
+                  .describe(
+                    'The `folderVersion` of the [`FolderListing`] of the folder that the\nuser picked in the folder picker of a remote window. The path MUST\nthen be that folder, with that identity (`conflict` when it\nchanged), and the open neither watches nor reads a workspace file.\nWith `approve`, the open of a device that may run terminals shares\nthe folder as an open of the owner does\n(`docs/architecture/peers.md`, "Shared workspaces"); else the open\nhas the reach of each remote open. It grants nothing. Since protocol\n21.',
+                  )
+                  .optional(),
                 watch: z
                   .union([
                     z

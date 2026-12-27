@@ -1190,10 +1190,21 @@ pub struct OpenWorkspace {
     /// engine (`docs/architecture/peers.md`, "Shared workspaces"). The app
     /// sets it for each open that the user asks for, never for the restore
     /// of the last workspace. The engine takes it only from a client on its
-    /// own computer, and ignores it from a remote client. Earlier clients
-    /// omit it.
+    /// own computer, and ignores it from a remote client, except with
+    /// `pickedFolderVersion`. Earlier clients omit it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approve: Option<bool>,
+    /// The `folderVersion` of the [`FolderListing`] of the folder that the
+    /// user picked in the folder picker of a remote window. The path MUST
+    /// then be that folder, with that identity (`conflict` when it
+    /// changed), and the open neither watches nor reads a workspace file.
+    /// With `approve`, the open of a device that may run terminals shares
+    /// the folder as an open of the owner does
+    /// (`docs/architecture/peers.md`, "Shared workspaces"); else the open
+    /// has the reach of each remote open. It grants nothing. Since protocol
+    /// 21.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picked_folder_version: Option<String>,
 }
 
 /// Writes a workspace file.

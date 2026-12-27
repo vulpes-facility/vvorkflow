@@ -1029,6 +1029,7 @@ async fn a_direct_device_reads_its_workspace_state_after_it_reconnects() {
             approve: None,
             path: place.root.join("demo").display().to_string(),
             watch: None,
+            picked_folder_version: None,
         })
     };
     let state = |workspace: &Value| workspace["state"].clone();

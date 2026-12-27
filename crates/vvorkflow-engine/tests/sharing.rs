@@ -64,6 +64,7 @@ fn open_request(path: &Path, approve: Option<bool>) -> OpenWorkspace {
         approve,
         watch: None,
         path: text(path),
+        picked_folder_version: None,
     }
 }
 

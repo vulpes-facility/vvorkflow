@@ -442,6 +442,7 @@ mod tests {
                 approve: Some(true),
                 watch: None,
                 path: outside.to_str().unwrap().to_owned(),
+                picked_folder_version: None,
             })
             .unwrap();
         let _watch = watch(&engine).unwrap();

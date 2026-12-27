@@ -238,6 +238,7 @@ async fn the_session_of_an_engine_of_an_earlier_release_stays_until_it_ends() {
                 approve: None,
                 watch: None,
                 path: key.to_owned(),
+                picked_folder_version: None,
             }))
             .await
             .unwrap();

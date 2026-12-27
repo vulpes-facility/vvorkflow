@@ -256,6 +256,7 @@ async fn a_launched_agent_registers_wakes_by_pager_and_frees_its_place() {
             approve: None,
             watch: None,
             path: project_path,
+            picked_folder_version: None,
         })
         .unwrap()
         .key;

@@ -81,6 +81,7 @@ impl WorkspaceWatch {
         remote: bool,
         changed: impl Fn() + Send + 'static,
     ) -> Result<Workspace, EngineError> {
+        crate::browse::refuse_picked_watch(&request)?;
         let _changes = engine.changes()?;
         // Check the whole remote path before the engine reads anything for it.
         if remote {
@@ -155,6 +156,12 @@ impl Engine {
         request: OpenWorkspace,
         peer: Option<&[u8; 32]>,
     ) -> Result<Workspace, EngineError> {
+        // A remote request with no grant of its device has the reach of a
+        // device with no terminal (`browse.rs`).
+        if request.picked_folder_version.is_some() {
+            let grant = peer.map(|_| crate::browse::no_terminal());
+            return self.open_picked_folder(request, peer, grant);
+        }
         // The owner shares what this open shows (`sharing.rs`).
         if peer.is_none() && request.approve == Some(true) {
             return self.open_and_share(&request);
@@ -174,7 +181,8 @@ impl Engine {
         let held = self.changes()?;
         let (key, read, workspace) = self.read_to_share(&request.path)?;
         let state = self.read_state(&workspace.key, None);
-        self.remember(held, &workspace, Some((&key, read)))?;
+        let approval = self.approval_of(&key, read, &workspace.projects);
+        self.remember(held, &workspace, Some((&key, approval)))?;
         Ok(Workspace { state, ..workspace })
     }
 
@@ -189,6 +197,7 @@ impl Engine {
             approve: None,
             watch: None,
             path: path.to_owned(),
+            picked_folder_version: None,
         };
         let workspace = self.workspace_definition(&request, false)?;
         match before {
@@ -222,7 +231,8 @@ impl Engine {
             ));
         }
         let (real, read, workspace) = self.read_to_share(key)?;
-        self.share_read(&held, &real, read, &workspace, &[])?;
+        let approval = self.approval_of(&real, read, &workspace.projects);
+        self.share_read(&held, &real, approval, &[])?;
         self.publish_sharing(held);
         Ok(())
     }
@@ -278,6 +288,7 @@ impl Engine {
             approve: None,
             watch: None,
             path: key.to_owned(),
+            picked_folder_version: None,
         };
         let inside = |workspace: Workspace| {
             workspace.projects.iter().all(|project| {
@@ -313,15 +324,7 @@ impl Engine {
         let mut dropped = false;
         let mut workspace = if canonical.as_path().is_dir() {
             crate::sharing::check_folder(canonical.as_path(), &request.path)?;
-            Workspace {
-                key: key.clone(),
-                name,
-                file: None,
-                version: None,
-                projects: vec![key],
-                settings: WorkspaceSettings::default(),
-                state: None,
-            }
+            folder_workspace(&canonical)
         } else {
             let Some(name) = name.strip_suffix(WORKSPACE_EXTENSION) else {
                 return Err(error(
@@ -513,6 +516,7 @@ impl Engine {
                         approve: None,
                         watch: None,
                         path: file.as_str().to_owned(),
+                        picked_folder_version: None,
                     },
                     peer.is_some(),
                 )?;
@@ -546,6 +550,7 @@ impl Engine {
                 approve: None,
                 watch: None,
                 path: file.as_str().to_owned(),
+                picked_folder_version: None,
             },
             peer,
         )
@@ -670,7 +675,7 @@ impl Engine {
     }
 
     /// The state of a workspace that the engine kept, or none.
-    fn read_state(&self, key: &str, peer: Option<&[u8; 32]>) -> Option<Value> {
+    pub(crate) fn read_state(&self, key: &str, peer: Option<&[u8; 32]>) -> Option<Value> {
         let text = self.read_in_state(&scoped_state_file(key, peer))?;
         let kept: Kept = serde_json::from_str(&text).ok()?;
         (kept.key == key).then_some(kept.state)
@@ -685,14 +690,15 @@ impl Engine {
     /// Makes a workspace the first of the recent workspaces, under `held`,
     /// which it releases. It keeps the count of the drafts of its last
     /// state. A workspace that leaves the recent workspaces is no longer
-    /// shared, and `share` shares this one as the open of the owner read it.
+    /// shared, and `share` shares this one with the approval that the open
+    /// of the owner read.
     /// The approvals change first: a change that stops after them leaves
     /// recent workspaces that are not shared, never the reverse.
-    fn remember(
+    pub(crate) fn remember(
         &self,
         held: crate::sharing::Held<'_>,
         workspace: &Workspace,
-        share: Option<(&RealPath, String)>,
+        share: Option<(&RealPath, Option<crate::sharing::Approval>)>,
     ) -> Result<(), EngineError> {
         let mut recent = self.recent();
         let drafts = recent
@@ -717,7 +723,7 @@ impl Engine {
             .collect();
         let changes_sharing = share.is_some() || !evicted.is_empty();
         match share {
-            Some((key, read)) => self.share_read(&held, key, read, workspace, &evicted)?,
+            Some((key, approval)) => self.share_read(&held, key, approval, &evicted)?,
             None if !evicted.is_empty() => self.store_shared(&held, None, None, &evicted)?,
             None => {}
         }
@@ -937,6 +943,24 @@ fn entry_join(folder: &Path, entry: &str) -> PathBuf {
 /// (`Engine::workspace_worktrees` resolves each project).
 fn project_text(project: Result<RealPath, PathBuf>) -> String {
     project.map_or_else(|lost| display(&lost), |real| real.as_str().to_owned())
+}
+
+/// The workspace of one folder: the folder is its key and its one project.
+pub(crate) fn folder_workspace(folder: &RealPath) -> Workspace {
+    let key = folder.as_str().to_owned();
+    let name = folder
+        .as_path()
+        .file_name()
+        .map_or_else(|| key.clone(), |name| name.to_string_lossy().into_owned());
+    Workspace {
+        key: key.clone(),
+        name,
+        file: None,
+        version: None,
+        projects: vec![key],
+        settings: WorkspaceSettings::default(),
+        state: None,
+    }
 }
 
 /// A path with no `.` and no `..`, for a project that is gone, whose path

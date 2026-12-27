@@ -1,12 +1,16 @@
-//! The read of one folder for the folder picker of a window on another
-//! computer (`docs/architecture/peers.md`, "Remote engine", rule 5): the
-//! folders that the device of the request reaches, and never a file.
+//! The folder picker of a window on another computer
+//! (`docs/architecture/peers.md`, "Remote engine", rule 5, and "Shared
+//! workspaces"): the read of one folder, with the folders that the device of
+//! the request reaches and never a file, and the open of the folder that the
+//! user picked, which can share it.
 
 use std::path::{Component, Path, PathBuf};
 
-use vvorkflow_protocol::{BrowseFolder, EngineError, ErrorCode, FolderListing, FolderRow};
+use vvorkflow_protocol::{
+    BrowseFolder, EngineError, ErrorCode, FolderListing, FolderRow, OpenWorkspace, Workspace,
+};
 
-use crate::{Admission, Engine, RealPath, error, paths, sharing};
+use crate::{Engine, RealPath, error, paths, sharing};
 
 /// The most folders of one answer: the same count as the rows of a folder
 /// that the Explorer opens at once (`docs/architecture/limits.md`).
@@ -52,21 +56,111 @@ enum Reader {
     Files,
 }
 
+impl Reader {
+    /// The reader of a browse: a client on this computer has no grant.
+    fn of(grant: Option<&dyn Grant>) -> Reader {
+        match grant {
+            None => Reader::Owner,
+            Some(grant) if grant.terminal() => Reader::Terminal,
+            Some(_) => Reader::Files,
+        }
+    }
+
+    /// The reader of the open of a picked folder: only an open that shares
+    /// has the reach of a device that may run terminals, so that any other
+    /// open, also after the loss of that permission, has the reach of each
+    /// remote open.
+    fn of_open(grant: Option<&dyn Grant>, request: &OpenWorkspace) -> Reader {
+        match Reader::of(grant) {
+            Reader::Terminal if request.approve != Some(true) => Reader::Files,
+            reader => reader,
+        }
+    }
+}
+
+/// The refusal of a watch of a picked folder: a picked folder is one open.
+pub(crate) fn refuse_picked_watch(request: &OpenWorkspace) -> Result<(), EngineError> {
+    if request.picked_folder_version.is_some() && request.watch == Some(true) {
+        return Err(error(
+            ErrorCode::InvalidArgument,
+            "A folder of the folder picker opens with no watch.".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 impl Engine {
-    /// Reads one folder for the folder picker of a remote window, under its
-    /// admission, as [`Engine::handle_admitted`] does: an answer that a
-    /// contraction came during gives `permissionDenied`.
-    pub fn browse_remote(
+    /// Checks the open of the folder that the user picked in the folder
+    /// picker, before any read for it: the folder that the browse of the
+    /// reader can open, at the path of the request, with the identity of
+    /// `pickedFolderVersion`. Refuses a watch and an entry that is not a
+    /// folder (`invalidArgument`), a folder out of the reach
+    /// (`permissionDenied`), and a folder that changed after the browse
+    /// (`conflict`). Returns the folder, the handle that the checks read,
+    /// and its identity.
+    pub(crate) fn picked_folder(
         &self,
-        request: &BrowseFolder,
-        admission: Admission,
-        grant: &dyn Grant,
-    ) -> Result<FolderListing, EngineError> {
-        self.admitted(admission, || {
-            let listing = self.browse_folder(request, Some(grant));
-            self.check_admission()?;
-            listing
-        })
+        request: &OpenWorkspace,
+        grant: Option<&dyn Grant>,
+    ) -> Result<(RealPath, cap_std::fs::Dir, String), EngineError> {
+        refuse_picked_watch(request)?;
+        let Some(stamp) = &request.picked_folder_version else {
+            return Err(error(
+                ErrorCode::InvalidArgument,
+                "The open names no folder of the folder picker.".to_owned(),
+            ));
+        };
+        let reader = Reader::of_open(grant, request);
+        let text = crate::absolute(&request.path)?;
+        let folder = self.reached_folder(reader, &text, &request.path)?;
+        if let (false, _) = self.opens(reader, &folder) {
+            return Err(crate::not_shared(&request.path));
+        }
+        // One handle for the volume and the identity, which the open keeps.
+        let dir = crate::open_dir(folder.as_path())?;
+        sharing::check_volume(&dir, &request.path)?;
+        if sharing::dir_identity(&dir).as_ref() != Some(stamp) {
+            return Err(picked_changed(&request.path));
+        }
+        Ok((folder, dir, stamp.clone()))
+    }
+
+    /// Opens the folder that the user picked in the folder picker as a
+    /// workspace of one project, and makes it the first of the recent
+    /// workspaces. With `approve`, the open of a client on this computer or
+    /// of a device that may run terminals shares the folder, as an open of
+    /// the owner does. The checks of [`Engine::picked_folder`] run again
+    /// under the hold of the lock of the changes, which also checks the
+    /// admission. Just before the approval and the recent workspace land,
+    /// under the same hold, the path MUST still lead to the handle that the
+    /// checks read (`conflict`), and a share MUST have the grant that the
+    /// connection started with; the approval takes the identity of that
+    /// handle for the folder and for its one project.
+    pub(crate) fn open_picked_folder(
+        &self,
+        request: OpenWorkspace,
+        peer: Option<&[u8; 32]>,
+        grant: Option<&dyn Grant>,
+    ) -> Result<Workspace, EngineError> {
+        let share =
+            request.approve == Some(true) && Reader::of_open(grant, &request) != Reader::Files;
+        let held = self.changes()?;
+        let (folder, dir, identity) = self.picked_folder(&request, grant)?;
+        let workspace = crate::workspaces::folder_workspace(&folder);
+        let state = self.read_state(&workspace.key, peer);
+        if !crate::same_folder(&dir, folder.as_path()) {
+            return Err(picked_changed(&request.path));
+        }
+        let approval = share.then(|| (&folder, self.folder_approval(&folder, identity)));
+        // The one check of the grant, with no file system work after it.
+        if share && grant.is_some_and(|grant| !grant.holds()) {
+            return Err(error(
+                ErrorCode::PermissionDenied,
+                "The permissions of this device changed. Connect again.".to_owned(),
+            ));
+        }
+        self.remember(held, &workspace, approval)?;
+        Ok(Workspace { state, ..workspace })
     }
 
     /// Reads the folder of `request` for the folder picker: the folder, the
@@ -84,11 +178,7 @@ impl Engine {
         request: &BrowseFolder,
         grant: Option<&dyn Grant>,
     ) -> Result<FolderListing, EngineError> {
-        let reader = match grant {
-            None => Reader::Owner,
-            Some(grant) if grant.terminal() => Reader::Terminal,
-            Some(_) => Reader::Files,
-        };
+        let reader = Reader::of(grant);
         let mut text = match &request.path {
             Some(path) => crate::absolute(path)?,
             None => self.projects.canonical.as_path().to_path_buf(),
@@ -268,6 +358,18 @@ impl Engine {
         };
         (refusal.is_none(), refusal.map(str::to_owned))
     }
+}
+
+/// The answer of the open of a picked folder that is no longer the folder
+/// that the folder picker read.
+fn picked_changed(path: &str) -> EngineError {
+    error(
+        ErrorCode::Conflict,
+        format!(
+            "{} changed after the folder picker read it. Read it again.",
+            paths::shown(path)
+        ),
+    )
 }
 
 /// The one name of a folder that a browse joins to its path: no separator,

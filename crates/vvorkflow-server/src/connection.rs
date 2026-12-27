@@ -1400,33 +1400,28 @@ async fn read<S>(
                                 {
                                     write.expected_version.clone_from(version);
                                 }
-                                let response = match (peer, admission) {
-                                    (Some(peer), Some(admission)) => {
-                                        engine.handle_admitted(request, &peer, admission)
-                                    }
-                                    (Some(peer), None) => engine.handle_remote(request, &peer),
-                                    (None, _) => engine.handle(request),
+                                let response = match peer {
+                                    Some(peer) => engine.handle_granted(
+                                        request,
+                                        &peer,
+                                        admission.unwrap_or_else(|| engine.admission()),
+                                        &grant,
+                                    ),
+                                    None => engine.handle(request),
                                 }?;
                                 if let Response::Workspace(current) = &response {
                                     *last = Some((current.key.clone(), current.version.clone()));
                                 }
                                 Ok(response)
                             }
-                            // The grant of the device decides what a browse
-                            // reaches (`vvorkflow_engine::Grant`).
-                            (Request::BrowseFolder(browse), Some(_)) => engine
-                                .browse_remote(
-                                    &browse,
-                                    admission.unwrap_or_else(|| engine.admission()),
-                                    &grant,
-                                )
-                                .map(Response::FolderListing),
-                            (request, Some(peer)) => match admission {
-                                Some(admission) => {
-                                    engine.handle_admitted(request, &peer, admission)
-                                }
-                                None => engine.handle_remote(request, &peer),
-                            },
+                            // The grant of the device decides what the folder
+                            // picker reaches (`vvorkflow_engine::Grant`).
+                            (request, Some(peer)) => engine.handle_granted(
+                                request,
+                                &peer,
+                                admission.unwrap_or_else(|| engine.admission()),
+                                &grant,
+                            ),
                             (request, None) => engine.handle(request),
                         }
                     })

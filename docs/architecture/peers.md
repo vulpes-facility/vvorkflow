@@ -59,12 +59,21 @@ The owner decides which workspaces the other devices see, and which projects out
    The check of a folder uses only the part of the path up to that folder.
    Thus a name after the folder that needs the verbatim form cannot change the check.\
    The same holds for the file of a `workspace.write` and for each project that a workspace file lists: a project whose text is out of the reach is left out of the remote list with no lookup, also when a link would lead into the reach, and the list then has no version.\
-   `notFound` comes only for a path in the reach.
+   `notFound` comes only for a path in the reach.\
+   A `workspace.open` with `pickedFolderVersion` is the open of the folder picker (rule 2): it names only a folder that the browse of the device can open ([Remote engine](#remote-engine), rule 5), with the same checks of the text first, and refuses a watch (`invalidArgument`).
 2. The owner shares a workspace on the computer of the engine.\
    For each open that the user asks for, the desktop app sends `approve` with `workspace.open`, and the engine then keeps an approval of the workspace with the projects outside the projects root that it shows then.\
    The read of the workspace, its approval and its place in the recent workspaces happen under one hold of the lock of the changes, and the approval takes the identity of the file that this read read: a file that changes during the open gives `conflict`.\
    The restore of the last workspace at the start of the app sends no `approve`, so recency alone never shares a workspace.\
-   The engine ignores `approve` from a remote client.\
+   The engine ignores `approve` from a remote client, except in the open of the folder picker of a remote window.\
+   A device with the terminal permission, or a client with the token, can already run each command on the engine computer, so its `workspace.open` with `approve` and `pickedFolderVersion` shares the folder as an open of the owner does.\
+   `pickedFolderVersion` MUST be the identity that `folder.browse` read of that folder: another folder at the same path gives `conflict`, and the user reads the folder again.\
+   It proves no permission: the open opens only a folder, never a workspace file, and under one hold of the lock of the changes the engine checks the admission, the hidden workspaces, the private folder, the path, and the volume and the identity on one handle of the folder again.\
+   Just before the approval and the recent workspace land, under the same hold, the path MUST still lead to that handle (`conflict`), and then the engine checks the grant of the device once, with no work on the file system after it.\
+   The approval takes the identity of that handle for the folder and for its one project.\
+   Any other open with `pickedFolderVersion`, also after the device lost the terminal permission, has the reach of rule 1 and shares nothing.\
+   Each paired device with the read permission, also a phone, then reaches the folder and its files, so the picker shows the path and a warning before **OK**; sharing a drive or a home folder shares much more than one project.\
+   A later loss of the terminal permission does not undo the approval; a hide, a forget, an eviction and a change of the folder do (rules 4 and 7).\
    The owner can also share a recent workspace without an open, with **Share** in Settings or in the Workspaces view (rule 13): the engine reads it and approves it in the same way, and it stays where it is in the recent workspaces.
 3. A workspace in the projects root is visible with no approval, but its projects outside the projects root are in the reach only with an approval, as for a workspace outside the root.
 4. The engine keeps the approvals in `.vvorkflow/state/shared.json` of the projects root.\
@@ -104,7 +113,7 @@ The owner decides which workspaces the other devices see, and which projects out
 11. A check that finds a shared entry that changed makes the policy again at once, on another thread.\
     An engine that takes over from an earlier engine on the same computer makes its policy again after the claim, because the earlier engine served until then.
 12. The engine refuses each shared project and workspace file that is not on a volume of its computer, each entry that a remote request opens in a root, and the folder of each entry that a remote request makes, moves or reads, and a probe that fails is a refusal.\
-    For a remote request, it also checks each folder that `folder.open` opens before git reads it, each workspace file and folder that `workspace.open` reads, and the folder of a workspace file before `workspace.write` makes anything in it.\
+    For a remote request, it also checks each folder that `folder.open` opens before git reads it, each folder that `folder.browse` reads, each workspace file and folder that `workspace.open` reads, also a picked folder before its approval, and the folder of a workspace file before `workspace.write` makes anything in it.\
     It checks the folder of a new entry again under the lock of the changes, because a folder can change in between.\
     So a mount in a root that leads to another volume is refused at each child that a remote request opens.\
     On Windows, the path MUST have a drive letter, and its volume, also a volume in a folder, MUST be a removable, fixed, CD-ROM or RAM drive (`GetVolumePathNameW` and `GetDriveTypeW`); an open entry is checked by the final path of its handle (`GetFinalPathNameByHandleW`).\
@@ -114,7 +123,7 @@ The owner decides which workspaces the other devices see, and which projects out
     On Linux, the file system of an open entry MUST NOT be NFS, CIFS, SMB, SMB2, 9p (also the host drives of WSL), Ceph or AFS.\
     Known limit: on Linux, FUSE cannot tell a network file system such as sshfs or rclone from a local one, so the engine allows FUSE.\
     The engine does not check the volume of the projects root, which the owner chose.
-13. The owner changes the list of the hidden workspaces and shares a workspace only on the computer of the engine, with the actions `readSharing`, `hideWorkspace`, `showWorkspace`, `shareWorkspace` and `resetHidden` of the local access endpoint `/access/v1`, which no remote client reaches.\
+13. The owner changes the list of the hidden workspaces and shares a workspace, except with the folder picker of rule 2, only on the computer of the engine, with the actions `readSharing`, `hideWorkspace`, `showWorkspace`, `shareWorkspace` and `resetHidden` of the local access endpoint `/access/v1`, which no remote client reaches.\
     Only the primary engine, which holds the listeners of the other devices, makes a change, between its handovers: the manager of the access settings runs it, so a handover comes before it or after it, and the next owner reads the list again after its claim and before it serves (rule 11).\
     A secondary engine refuses a change, as it refuses a change of the other access settings, and changes nothing.\
     The engine changes the list and makes the policy again under one hold of the lock of the changes, and a show takes out each spelling of the key that hides it.\
@@ -129,6 +138,7 @@ The owner decides which workspaces the other devices see, and which projects out
 
 Status: testing.\
 The engine tests in `crates/vvorkflow-engine/tests/sharing.rs` cover the rules above with real folders, also a write, a read and a handover that a contraction comes during, past their admission.\
+The engine tests in `crates/vvorkflow-engine/tests/browse.rs` cover the browse and the open of the folder picker for each grant, also a folder that changed, a watch, a workspace file, the private folder, a hidden workspace and a grant that changed.\
 The unit tests in `crates/vvorkflow-engine/src/sharing.rs` cover the commit after a contraction, a watch that a contraction comes during, the spellings of a hidden key and the volume checks on Windows, macOS and Linux, and the unit test in `crates/vvorkflow-server/src/connection.rs` covers a watch that a worker registers while its connection ends.\
 The unit tests in `crates/vvorkflow-server/src/hidden.rs` cover the rules of the list and its marker, the lock with eight stores of one root, a late reset, two roots and the watch of an engine; the unit test in `crates/vvorkflow-server/src/sharing.rs` covers the wait for the connections that a change ends, the one in `crates/vvorkflow-server/src/direct/access/primary.rs` covers the refusal of a secondary engine, the one in `crates/vvorkflow-server/src/connection.rs` covers the stop of the writer before the end of its connection, and `crates/vvorkflow-server/tests/server.rs` covers a hide and a show on the local access endpoint with a remote client.\
 The screen tests in `apps/desktop/e2e/engines.spec.ts` and `apps/desktop/e2e/workbench.spec.ts` cover Settings and the menu of the Workspaces view.\
