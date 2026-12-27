@@ -12,7 +12,7 @@ use cap_std::fs::{Dir, File, OpenOptions};
 use sha2::{Digest, Sha256};
 use vvorkflow_protocol::{EngineError, ErrorCode, windows_names};
 
-use crate::{error, io_error};
+use crate::io_error;
 
 /// The largest text that the engine reads or writes: 4 MiB.
 pub const TEXT_LIMIT: usize = 4 * 1024 * 1024;
@@ -26,18 +26,16 @@ pub(crate) fn file_path(relative: &str) -> Result<&Path, EngineError> {
         .components()
         .all(|part| matches!(part, Component::Normal(_)));
     if relative.is_empty() || !plain {
-        return Err(error(
-            ErrorCode::InvalidArgument,
-            format!("{relative} is not a plain relative path of a file."),
-        ));
+        return Err(EngineError::invalid(format!(
+            "{relative} is not a plain relative path of a file."
+        )));
     }
     if cfg!(windows) {
         for name in relative.split(['/', '\\']) {
             if name.contains(':') || windows_names::is_device_name(name) {
-                return Err(error(
-                    ErrorCode::InvalidArgument,
-                    format!("{name} is not a name that the engine takes on Windows."),
-                ));
+                return Err(EngineError::invalid(format!(
+                    "{name} is not a name that the engine takes on Windows."
+                )));
             }
         }
     }
@@ -348,24 +346,18 @@ pub(crate) fn refuse_git_name(path: &Path, shown: &str) -> Result<(), EngineErro
 }
 
 fn in_git_data(shown: &str) -> EngineError {
-    error(
-        ErrorCode::PermissionDenied,
-        format!(
-            "{} is in the git data of the worktree.",
-            crate::paths::shown(shown)
-        ),
-    )
+    EngineError::denied(format!(
+        "{} is in the git data of the worktree.",
+        crate::paths::shown(shown)
+    ))
 }
 
 /// The refusal of an entry beside the git data whose identity the engine
 /// could not read, with the error of the system as its detail.
 fn unchecked(cause: io::Error, shown: &str) -> EngineError {
-    error(
-        ErrorCode::PermissionDenied,
-        format!(
-            "The engine could not check that {shown} is not the git data of the worktree, so it does not use it ({cause})."
-        ),
-    )
+    EngineError::denied(format!(
+        "The engine could not check that {shown} is not the git data of the worktree, so it does not use it ({cause})."
+    ))
 }
 
 /// The identity of an entry of the file system, which does not change with
@@ -423,12 +415,7 @@ pub(crate) fn open_file(
     shown: &str,
     write: bool,
 ) -> Result<File, EngineError> {
-    let not_regular = || {
-        error(
-            ErrorCode::InvalidArgument,
-            format!("{shown} is not a regular file."),
-        )
-    };
+    let not_regular = || EngineError::invalid(format!("{shown} is not a regular file."));
     let file = dir.open_with(path, &options(write)).map_err(|failed| {
         // Windows opens no folder as a file, and tells it as a missing
         // permission: the kind of the entry tells the true reason. A link
@@ -440,10 +427,9 @@ pub(crate) fn open_file(
             return not_regular();
         }
         match (write, failed.kind()) {
-            (true, io::ErrorKind::PermissionDenied) => error(
-                ErrorCode::PermissionDenied,
-                format!("The engine cannot write {shown}."),
-            ),
+            (true, io::ErrorKind::PermissionDenied) => {
+                EngineError::denied(format!("The engine cannot write {shown}."))
+            }
             _ => io_error(failed, shown),
         }
     })?;
@@ -472,16 +458,13 @@ pub(crate) fn read_limited(file: &mut File, shown: &str) -> Result<Vec<u8>, Engi
 }
 
 pub(crate) fn too_large(shown: &str) -> EngineError {
-    error(
-        ErrorCode::TooLarge,
-        format!("{shown} is larger than 4 MiB."),
-    )
+    EngineError::too_large(format!("{shown} is larger than 4 MiB."))
 }
 
 /// The text of the bytes. Refuses bytes that are not UTF-8 or that have a
 /// NUL byte (`notText`).
 pub(crate) fn text(bytes: Vec<u8>, shown: &str) -> Result<String, EngineError> {
-    let refused = || error(ErrorCode::NotText, format!("{shown} is not a text file."));
+    let refused = || EngineError::not_text(format!("{shown} is not a text file."));
     if bytes.contains(&0) {
         return Err(refused());
     }
@@ -511,19 +494,11 @@ pub(crate) fn write_over(
     shown: &str,
 ) -> Result<(), EngineError> {
     if links(file).map_err(|error| io_error(error, shown))? > 1 {
-        return Err(error(
-            ErrorCode::PermissionDenied,
-            format!(
-                "{shown} has more than one name, and another name can be outside the worktree."
-            ),
-        ));
+        return Err(EngineError::denied(format!(
+            "{shown} has more than one name, and another name can be outside the worktree."
+        )));
     }
-    let changed = || {
-        error(
-            ErrorCode::Conflict,
-            format!("{shown} changed after the app read it."),
-        )
-    };
+    let changed = || EngineError::conflict(format!("{shown} changed after the app read it."));
     let current = match read_limited(file, shown) {
         Ok(current) => current,
         Err(refused) if refused.code == ErrorCode::TooLarge => return Err(changed()),
@@ -558,12 +533,11 @@ pub(crate) fn write_new(
         .open_with(path, &options)
         .map_err(|made| match made.kind() {
             io::ErrorKind::AlreadyExists => {
-                error(ErrorCode::Conflict, format!("{shown} is there already."))
+                EngineError::conflict(format!("{shown} is there already."))
             }
-            io::ErrorKind::PermissionDenied => error(
-                ErrorCode::PermissionDenied,
-                format!("The engine cannot write {shown}."),
-            ),
+            io::ErrorKind::PermissionDenied => {
+                EngineError::denied(format!("The engine cannot write {shown}."))
+            }
             _ => io_error(made, shown),
         })?;
     let written = file.write_all(text).and_then(|()| file.sync_all());
@@ -605,9 +579,8 @@ impl Range {
 /// Refuses a part that starts after 2^53 − 1 or has more than 1 MiB.
 pub(crate) fn check_part(offset: u64, length: u32) -> Result<(), EngineError> {
     if offset > vvorkflow_protocol::MAX_OFFSET || length > vvorkflow_protocol::MAX_RANGE {
-        return Err(error(
-            ErrorCode::InvalidArgument,
-            "A part starts at most at 2^53 − 1, and has at most 1 MiB.".to_owned(),
+        return Err(EngineError::invalid(
+            "A part starts at most at 2^53 − 1, and has at most 1 MiB.",
         ));
     }
     Ok(())
@@ -629,21 +602,15 @@ pub(crate) fn read_range(
     shown: &str,
 ) -> Result<Range, EngineError> {
     let (before, size) = revision(file).map_err(|error| io_error(error, shown))?;
-    let changed = || {
-        error(
-            ErrorCode::Conflict,
-            format!("{shown} changed after the app read it."),
-        )
-    };
+    let changed = || EngineError::conflict(format!("{shown} changed after the app read it."));
     let expected = expected.unwrap_or(&before);
     if before != expected {
         return Err(changed());
     }
     if offset > size {
-        return Err(error(
-            ErrorCode::InvalidArgument,
-            format!("The offset {offset} is after the end of {shown}, at {size}."),
-        ));
+        return Err(EngineError::invalid(format!(
+            "The offset {offset} is after the end of {shown}, at {size}."
+        )));
     }
     let wanted = u64::from(length).min(size - offset);
     let mut bytes = Vec::with_capacity(usize::try_from(wanted).unwrap_or(0));

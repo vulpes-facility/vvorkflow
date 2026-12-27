@@ -290,10 +290,7 @@ mod tests {
             async move { search.page().await }
         });
         tokio::task::yield_now().await;
-        search.end(Err(EngineError {
-            code: vvorkflow_protocol::ErrorCode::InvalidArgument,
-            message: "The query is not valid.".into(),
-        }));
+        search.end(Err(EngineError::invalid("The query is not valid.")));
         let refused = waiting.await.unwrap().unwrap_err();
         assert_eq!(refused.message, "The query is not valid.");
     }

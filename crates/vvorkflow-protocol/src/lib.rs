@@ -2151,6 +2151,70 @@ pub struct EngineError {
 }
 
 /// The kind of an error: `notFound`, the path does not exist;
+impl EngineError {
+    /// An error of `code` with the sentence `message` for the user.
+    pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+        EngineError {
+            code,
+            message: message.into(),
+        }
+    }
+
+    /// `notFound`: the thing that the request names does not exist.
+    pub fn not_found(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::NotFound, message)
+    }
+
+    /// `permissionDenied`: the client may not do the request.
+    pub fn denied(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::PermissionDenied, message)
+    }
+
+    /// `invalidArgument`: the request is not valid.
+    pub fn invalid(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::InvalidArgument, message)
+    }
+
+    /// `failedPrecondition`: the state does not let the request occur.
+    pub fn failed(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::FailedPrecondition, message)
+    }
+
+    /// `conflict`: the state is not the state that the client read.
+    pub fn conflict(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::Conflict, message)
+    }
+
+    /// `notText`: the file is not text.
+    pub fn not_text(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::NotText, message)
+    }
+
+    /// `tooLarge`: the thing is larger than the limit of the request.
+    pub fn too_large(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::TooLarge, message)
+    }
+
+    /// `unavailable`: the client cannot reach the engine now.
+    pub fn unavailable(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::Unavailable, message)
+    }
+
+    /// `connectionRefused`: one side refuses the connection.
+    pub fn connection_refused(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::ConnectionRefused, message)
+    }
+}
+
+/// The sentence for the user: the code is for the program.
+impl std::fmt::Display for EngineError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for EngineError {}
+
 /// `permissionDenied`, the path is outside the roots that the engine can
 /// reach; `invalidArgument`, the request is not valid, for example a relative
 /// path; `failedPrecondition`, the state does not let the request occur, for
@@ -2305,6 +2369,42 @@ mod tests {
     use serde_json::json;
 
     /// Each place of a located path reads back as the same answer, not as
+    /// Each constructor gives its code and keeps the message, which is also
+    /// the text of the error, and the wire form stays the code and the
+    /// message.
+    #[test]
+    fn each_error_constructor_gives_its_code() {
+        let message = "A sentence for the user.";
+        for (error, code) in [
+            (EngineError::not_found(message), ErrorCode::NotFound),
+            (EngineError::denied(message), ErrorCode::PermissionDenied),
+            (EngineError::invalid(message), ErrorCode::InvalidArgument),
+            (EngineError::failed(message), ErrorCode::FailedPrecondition),
+            (EngineError::conflict(message), ErrorCode::Conflict),
+            (EngineError::not_text(message), ErrorCode::NotText),
+            (EngineError::too_large(message), ErrorCode::TooLarge),
+            (EngineError::unavailable(message), ErrorCode::Unavailable),
+            (
+                EngineError::connection_refused(message),
+                ErrorCode::ConnectionRefused,
+            ),
+            (
+                EngineError::new(ErrorCode::Conflict, message),
+                ErrorCode::Conflict,
+            ),
+        ] {
+            assert_eq!(error.code, code);
+            assert_eq!(error.message, message);
+            assert_eq!(error.to_string(), message);
+        }
+        let error: Box<dyn std::error::Error> = Box::new(EngineError::failed(message.to_owned()));
+        assert_eq!(error.to_string(), message);
+        assert_eq!(
+            serde_json::to_value(EngineError::not_found(message)).unwrap(),
+            json!({"code": "notFound", "message": message})
+        );
+    }
+
     /// another answer with the same fields.
     #[test]
     fn a_located_path_reads_back_as_itself() {

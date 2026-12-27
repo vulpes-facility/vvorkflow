@@ -22,7 +22,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
-use vvorkflow_protocol::{EngineError, ErrorCode, SessionShell, TerminalPixels, TerminalProfile};
+use vvorkflow_protocol::{EngineError, SessionShell, TerminalPixels, TerminalProfile};
 
 use crate::RealPath;
 use crate::terminal::{COLUMNS, ROWS, Terminal};
@@ -204,21 +204,17 @@ fn admit_launch(
 ) -> Result<(), EngineError> {
     let max = max.clamp(1, MAX_LAUNCHED);
     if live + earlier >= max {
-        return Err(refused(
-            ErrorCode::FailedPrecondition,
-            format!("At most {max} launched terminals run at once: close one first."),
-        ));
+        return Err(EngineError::failed(format!(
+            "At most {max} launched terminals run at once: close one first."
+        )));
     }
     if let Some(last) = last
         && now < last + LAUNCH_GAP
     {
-        return Err(refused(
-            ErrorCode::FailedPrecondition,
-            format!(
-                "Launches are at least {} seconds apart: try again later.",
-                LAUNCH_GAP.as_secs()
-            ),
-        ));
+        return Err(EngineError::failed(format!(
+            "Launches are at least {} seconds apart: try again later.",
+            LAUNCH_GAP.as_secs()
+        )));
     }
     Ok(())
 }
@@ -705,13 +701,6 @@ pub struct Session {
     job: Option<console_job::ConsoleJob>,
 }
 
-fn refused(code: ErrorCode, message: impl Into<String>) -> EngineError {
-    EngineError {
-        code,
-        message: message.into(),
-    }
-}
-
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     // A thread that panics while it holds a lock leaves a state that the
     // other threads can still read, so the engine goes on with it.
@@ -770,16 +759,13 @@ pub fn check_size(columns: u16, rows: u16) -> Result<(), EngineError> {
     if COLUMNS.contains(&columns) && ROWS.contains(&rows) {
         Ok(())
     } else {
-        Err(refused(
-            ErrorCode::InvalidArgument,
-            format!(
-                "A size is {} to {} columns and {} to {} rows, not {columns} by {rows}.",
-                COLUMNS.start(),
-                COLUMNS.end(),
-                ROWS.start(),
-                ROWS.end()
-            ),
-        ))
+        Err(EngineError::invalid(format!(
+            "A size is {} to {} columns and {} to {} rows, not {columns} by {rows}.",
+            COLUMNS.start(),
+            COLUMNS.end(),
+            ROWS.start(),
+            ROWS.end()
+        )))
     }
 }
 
@@ -967,8 +953,7 @@ impl Session {
         }
         let mut queue = lock(&self.input.queue);
         if queue.0.len() + data.len() > INPUT_LIMIT {
-            return Err(refused(
-                ErrorCode::FailedPrecondition,
+            return Err(EngineError::failed(
                 "The input of the session waits for the program: try again.",
             ));
         }
@@ -1132,10 +1117,7 @@ impl Session {
     }
 
     fn gone(&self) -> EngineError {
-        refused(
-            ErrorCode::NotFound,
-            format!("The session {} ended.", self.id),
-        )
+        EngineError::not_found(format!("The session {} ended.", self.id))
     }
 
     /// Whether the shell ended: a client that got [`Delivery::Ended`] sees it,
@@ -1240,20 +1222,15 @@ impl Sessions {
     /// Reserve a non-forced shutdown. A concurrent start must either finish
     /// before this check or see the closed gate before it spawns a shell.
     pub fn close_if_idle(&self) -> Result<(), EngineError> {
-        let mut closed = self.closed.try_lock().map_err(|_| {
-            refused(
-                ErrorCode::FailedPrecondition,
-                "The engine is starting or stopping a session.",
-            )
-        })?;
+        let mut closed = self
+            .closed
+            .try_lock()
+            .map_err(|_| EngineError::failed("The engine is starting or stopping a session."))?;
         let count = self.count();
         if count > 0 {
-            return Err(refused(
-                ErrorCode::FailedPrecondition,
-                format!(
-                    "The engine has {count} terminal sessions: close them, or stop the engine and end them."
-                ),
-            ));
+            return Err(EngineError::failed(format!(
+                "The engine has {count} terminal sessions: close them, or stop the engine and end them."
+            )));
         }
         *closed = true;
         Ok(())
@@ -1292,7 +1269,7 @@ impl Sessions {
             .iter()
             .find(|session| session.id == id)
             .cloned()
-            .ok_or_else(|| refused(ErrorCode::NotFound, format!("No session has the id {id}.")))
+            .ok_or_else(|| EngineError::not_found(format!("No session has the id {id}.")))
     }
 
     /// Starts the shell of `profile` in a new pseudo-terminal of this size, in
@@ -1328,13 +1305,12 @@ impl Sessions {
         check_size(columns, rows)?;
         let closed = lock(&self.closed);
         if *closed {
-            return Err(refused(ErrorCode::FailedPrecondition, "The engine stops."));
+            return Err(EngineError::failed("The engine stops."));
         }
         if self.count() >= MAX_SESSIONS {
-            return Err(refused(
-                ErrorCode::FailedPrecondition,
-                format!("The engine keeps at most {MAX_SESSIONS} sessions: close one first."),
-            ));
+            return Err(EngineError::failed(format!(
+                "The engine keeps at most {MAX_SESSIONS} sessions: close one first."
+            )));
         }
         if let Some(launch) = &launch {
             admit_launch(
@@ -1346,10 +1322,7 @@ impl Sessions {
             )?;
         }
         let failed = |error: &dyn std::fmt::Display| {
-            refused(
-                ErrorCode::FailedPrecondition,
-                format!("The shell does not start: {error}."),
-            )
+            EngineError::failed(format!("The shell does not start: {error}."))
         };
         // The folder of a session has the form of the folders of the engine,
         // so the hooks of agents compare it with no call to the file system.
@@ -1631,14 +1604,17 @@ fn launches_keep_their_count_and_their_gap() {
     assert!(admit_launch(1, 0, 2, Some(start), later(3)).is_ok());
     // The count of this engine and the earlier engines together.
     let full = admit_launch(1, 1, 2, Some(start), later(9)).unwrap_err();
-    assert_eq!(full.code, ErrorCode::FailedPrecondition);
+    assert_eq!(full.code, vvorkflow_protocol::ErrorCode::FailedPrecondition);
     assert!(full.message.contains("2 launched"), "{}", full.message);
     // A policy above the hard cap counts as the cap.
     assert!(admit_launch(3, 0, 8, Some(start), later(9)).is_ok());
     assert!(admit_launch(4, 0, 8, Some(start), later(9)).is_err());
     // Three seconds between two accepted launches.
     let soon = admit_launch(0, 0, 4, Some(start), start + Duration::from_millis(2999));
-    assert_eq!(soon.unwrap_err().code, ErrorCode::FailedPrecondition);
+    assert_eq!(
+        soon.unwrap_err().code,
+        vvorkflow_protocol::ErrorCode::FailedPrecondition
+    );
 }
 
 #[cfg(unix)]

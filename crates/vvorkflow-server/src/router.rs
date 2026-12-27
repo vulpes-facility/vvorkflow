@@ -10,8 +10,8 @@ use serde_json::Value;
 use tokio::sync::{Notify, mpsc, oneshot};
 use tokio_tungstenite::tungstenite::Message;
 use vvorkflow_protocol::{
-    CLEAR_SESSION_PROTOCOL, EngineError, ErrorCode, Event, ListSessions, MAX_OPEN_REQUESTS,
-    Request, Response, SessionDetached, SessionInfo,
+    CLEAR_SESSION_PROTOCOL, EngineError, Event, ListSessions, MAX_OPEN_REQUESTS, Request, Response,
+    SessionDetached, SessionInfo,
 };
 
 use crate::client::{Ended, Flow, Reach};
@@ -197,12 +197,10 @@ impl SessionRouter {
                 .protocol()
                 .is_some_and(|protocol| protocol < CLEAR_SESSION_PROTOCOL)
         {
-            let refusal = EngineError {
-                code: ErrorCode::FailedPrecondition,
-                message: "The engine of this terminal is of an earlier version, which cannot \
-                          clear it: only this view clears."
-                    .into(),
-            };
+            let refusal = EngineError::failed(
+                "The engine of this terminal is of an earlier version, which cannot \
+                          clear it: only this view clears.",
+            );
             crate::connection::reply(send, id, Err::<Value, _>(refusal)).await;
             return true;
         }

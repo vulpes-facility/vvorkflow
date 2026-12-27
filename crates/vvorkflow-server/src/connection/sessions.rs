@@ -5,11 +5,12 @@
 use base64::Engine as _;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use vvorkflow_protocol::{
-    AttachSession, Done, ErrorCode, ListSessions, ResizeSession, Response, SessionRef, WriteSession,
+    AttachSession, Done, EngineError, ListSessions, ResizeSession, Response, SessionRef,
+    WriteSession,
 };
 
+use super::close;
 use super::dispatch::{Handled, Reader};
-use super::{close, refusal};
 
 /// A request of a session that keeps its order.
 pub(super) enum SessionWork {
@@ -44,20 +45,14 @@ pub(super) async fn handle(reader: &mut Reader<'_>, id: u64, work: SessionWork) 
             if hidden {
                 Ok(Response::Done(Done {}))
             } else {
-                Err(refusal(
-                    ErrorCode::NotFound,
-                    "The connection is not attached to this session.".into(),
+                Err(EngineError::not_found(
+                    "The connection is not attached to this session.",
                 ))
             }
         }
         SessionWork::Write(write) => base64::engine::general_purpose::STANDARD
             .decode(&write.data)
-            .map_err(|error| {
-                refusal(
-                    ErrorCode::InvalidArgument,
-                    format!("The data is not Base64: {error}."),
-                )
-            })
+            .map_err(|error| EngineError::invalid(format!("The data is not Base64: {error}.")))
             .and_then(|data| {
                 vvorkflow_engine::input_trace::mark("engine", &data);
                 let session = engine.sessions().get(&write.session)?;

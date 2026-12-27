@@ -322,10 +322,7 @@ async fn the_message_of_an_engine_that_cannot_start_comes_back() {
     let refused = client.request(hello()).await.unwrap_err();
     assert_eq!(
         refused,
-        EngineError {
-            code: ErrorCode::ConnectionRefused,
-            message: "VVORKFLOW_ROOT is not an absolute path: relative.".to_owned(),
-        }
+        EngineError::connection_refused("VVORKFLOW_ROOT is not an absolute path: relative.")
     );
 }
 

@@ -3,24 +3,16 @@
 //! "Pager view"). An agent never reaches them.
 use super::*;
 use vvorkflow_protocol::{
-    EngineError, ErrorCode, MailDelivery, MailDeliveryState, MailHistory, MailHistoryAgent,
-    MailHistoryKind, MailHistoryRoom, MailHistoryTarget, MailParty, MailRecord, MailRecordKind,
-    ReadMailHistory,
+    EngineError, MailDelivery, MailDeliveryState, MailHistory, MailHistoryAgent, MailHistoryKind,
+    MailHistoryRoom, MailHistoryTarget, MailParty, MailRecord, MailRecordKind, ReadMailHistory,
 };
 
 const PAGE: u32 = 50;
 const LARGEST_PAGE: u32 = 100;
 
-fn refusal(code: ErrorCode, message: &str) -> EngineError {
-    EngineError {
-        code,
-        message: message.to_owned(),
-    }
-}
-
 fn unavailable(error: std::io::Error) -> EngineError {
     report(error);
-    refusal(ErrorCode::FailedPrecondition, UNAVAILABLE)
+    EngineError::failed(UNAVAILABLE)
 }
 
 const EXPIRED: &str = "Unknown or expired cursor. Read the history again without a cursor.";
@@ -155,7 +147,7 @@ fn page<'a, T: 'a>(
 where
     MailRecord: From<&'a T>,
 {
-    let expired = || refusal(ErrorCode::InvalidArgument, EXPIRED);
+    let expired = || EngineError::invalid(EXPIRED);
     let cursor = cursor
         .map(str::parse::<Uuid>)
         .transpose()
@@ -171,10 +163,10 @@ fn ledgers(target: &MailHistoryTarget) -> Result<(Kind, String), EngineError> {
         MailHistoryKind::Agent => id
             .parse::<Uuid>()
             .map(|id| (Kind::Agent, id.to_string()))
-            .map_err(|_| refusal(ErrorCode::InvalidArgument, "Use the full ID of an agent.")),
+            .map_err(|_| EngineError::invalid("Use the full ID of an agent.")),
         MailHistoryKind::Room => rooms::validate(id)
             .map(|()| (Kind::Room, id.clone()))
-            .map_err(|message| refusal(ErrorCode::InvalidArgument, message)),
+            .map_err(EngineError::invalid),
     }
 }
 
@@ -183,14 +175,11 @@ impl Archive {
     fn audit(&self, read: &ReadMailHistory) -> Result<MailHistory, EngineError> {
         let store = self
             .store()
-            .ok_or_else(|| refusal(ErrorCode::FailedPrecondition, UNAVAILABLE))?;
+            .ok_or_else(|| EngineError::failed(UNAVAILABLE))?;
         let now = self.now();
         let limit = read.limit.unwrap_or(PAGE);
         if !(1..=LARGEST_PAGE).contains(&limit) {
-            return Err(refusal(
-                ErrorCode::InvalidArgument,
-                "Use a limit between 1 and 100.",
-            ));
+            return Err(EngineError::invalid("Use a limit between 1 and 100."));
         }
         let mut history = MailHistory {
             agents: Vec::new(),
@@ -200,8 +189,7 @@ impl Archive {
         };
         let Some(target) = &read.target else {
             if read.cursor.is_some() {
-                return Err(refusal(
-                    ErrorCode::InvalidArgument,
+                return Err(EngineError::invalid(
                     "A cursor needs the target of its page.",
                 ));
             }
@@ -238,7 +226,7 @@ impl Archive {
             return Ok(history);
         };
         let cursor = read.cursor.as_deref();
-        let shard = |message| refusal(ErrorCode::FailedPrecondition, message);
+        let shard = |message| EngineError::failed(message);
         let (records, next) = match ledgers(target)? {
             (Kind::Agent, id) => {
                 let ledger: Ledger = self.shard(Kind::Agent, &id).map_err(shard)?;
@@ -272,7 +260,7 @@ impl Archive {
     fn clear(&self, target: Option<&MailHistoryTarget>) -> Result<(), EngineError> {
         let store = self
             .store()
-            .ok_or_else(|| refusal(ErrorCode::FailedPrecondition, UNAVAILABLE))?;
+            .ok_or_else(|| EngineError::failed(UNAVAILABLE))?;
         let now = self.now();
         let ledger = |ledger: &mut Ledger| {
             ledger.entries.retain(Entry::unacknowledged);
@@ -303,7 +291,7 @@ impl History {
         request: impl FnOnce(&Archive) -> Result<T, EngineError> + Send + 'static,
     ) -> Result<T, EngineError> {
         let answer = self.read(request).await;
-        answer.unwrap_or_else(|_| Err(refusal(ErrorCode::FailedPrecondition, UNAVAILABLE)))
+        answer.unwrap_or_else(|_| Err(EngineError::failed(UNAVAILABLE)))
     }
 }
 

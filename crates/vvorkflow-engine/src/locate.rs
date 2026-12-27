@@ -7,7 +7,7 @@
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
-use vvorkflow_protocol::{EngineError, EntryKind, ErrorCode, FileText, FileVersion};
+use vvorkflow_protocol::{EngineError, EntryKind, FileText, FileVersion};
 
 use crate::{Engine, RealPath, Root, files, is_private_folder, sharing};
 
@@ -46,10 +46,8 @@ impl LooseFile {
     /// names the file only by its name.
     pub(crate) fn open(&self, write: bool) -> Result<cap_std::fs::File, EngineError> {
         let shown = self.name.as_str();
-        let gone = |detail: String| EngineError {
-            code: ErrorCode::NotFound,
-            message: format!("{shown} is no longer there.{detail}"),
-        };
+        let gone =
+            |detail: String| EngineError::not_found(format!("{shown} is no longer there.{detail}"));
         let parent = self.path.parent().ok_or_else(|| gone(String::new()))?;
         let dir =
             cap_std::fs::Dir::open_ambient_dir(parent.as_path(), cap_std::ambient_authority())
@@ -57,10 +55,9 @@ impl LooseFile {
         let file = files::open_file(&dir, Path::new(shown), shown, write)?;
         let (revision, _) = files::revision(&file).map_err(|error| gone(format!(" {error}")))?;
         if revision != self.revision {
-            return Err(EngineError {
-                code: ErrorCode::Conflict,
-                message: format!("{shown} changed after the app read it."),
-            });
+            return Err(EngineError::conflict(format!(
+                "{shown} changed after the app read it."
+            )));
         }
         Ok(file)
     }
@@ -246,16 +243,16 @@ impl Engine {
         let chosen = Path::new(path);
         let name = chosen.file_name().and_then(|name| name.to_str());
         let (Some(parent), Some(name)) = (chosen.parent(), name) else {
-            return Err(crate::error(
-                ErrorCode::InvalidArgument,
-                format!("{} is not the path of a file.", crate::paths::shown(path)),
-            ));
+            return Err(EngineError::invalid(format!(
+                "{} is not the path of a file.",
+                crate::paths::shown(path)
+            )));
         };
         if !chosen.is_absolute() {
-            return Err(crate::error(
-                ErrorCode::InvalidArgument,
-                format!("{} is not an absolute path.", crate::paths::shown(path)),
-            ));
+            return Err(EngineError::invalid(format!(
+                "{} is not an absolute path.",
+                crate::paths::shown(path)
+            )));
         }
         let bytes = text.as_bytes();
         if bytes.len() > files::TEXT_LIMIT {
@@ -265,31 +262,25 @@ impl Engine {
         files::refuse_git_name(chosen, name)?;
         let folder = RealPath::resolve(parent).map_err(|failed| crate::io_error(failed, name))?;
         let real = folder.child(name).ok_or_else(|| {
-            crate::error(
-                ErrorCode::InvalidArgument,
-                format!("{name} is not a name that the engine takes."),
-            )
+            EngineError::invalid(format!("{name} is not a name that the engine takes."))
         })?;
         let private = real
             .relative_to(&self.projects.canonical)
             .is_some_and(is_private_folder);
         if private || self.lexically_private(real.as_path()) {
-            return Err(crate::error(
-                ErrorCode::PermissionDenied,
-                format!("The engine keeps its own files in the folder of {name}."),
-            ));
+            return Err(EngineError::denied(format!(
+                "The engine keeps its own files in the folder of {name}."
+            )));
         }
         if !sharing::SystemVolumes.local(&folder) {
-            return Err(crate::error(
-                ErrorCode::PermissionDenied,
-                format!("Save {name} on a drive of this computer."),
-            ));
+            return Err(EngineError::denied(format!(
+                "Save {name} on a drive of this computer."
+            )));
         }
         if self.known_root(&real, worktrees).is_some() {
-            return Err(crate::error(
-                ErrorCode::InvalidArgument,
-                format!("{name} is in an open folder of the workspace."),
-            ));
+            return Err(EngineError::invalid(format!(
+                "{name} is in an open folder of the workspace."
+            )));
         }
         let _changes = self.changes()?;
         let dir =
@@ -297,10 +288,7 @@ impl Engine {
                 .map_err(|failed| crate::io_error(failed, name))?;
         files::write_new(&dir, Path::new(name), bytes, name)?;
         let file = loose_file(&real).ok_or_else(|| {
-            crate::error(
-                ErrorCode::NotFound,
-                format!("{name} is gone since the engine made it."),
-            )
+            EngineError::not_found(format!("{name} is gone since the engine made it."))
         })?;
         let version = FileVersion {
             version: files::version(bytes),

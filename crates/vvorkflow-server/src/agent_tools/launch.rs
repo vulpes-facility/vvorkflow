@@ -9,8 +9,8 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use tokio::sync::watch;
 use vvorkflow_protocol::{
-    AgentLaunchPolicy, AgentLaunchProfile, EngineError, ErrorCode, LaunchPolicyField,
-    LaunchPolicyProblem, LaunchPolicySaved, LaunchProfileName, LaunchProfiles,
+    AgentLaunchPolicy, AgentLaunchProfile, EngineError, LaunchPolicyField, LaunchPolicyProblem,
+    LaunchPolicySaved, LaunchProfileName, LaunchProfiles,
 };
 
 /// The name of the policy file beside `listener.json`.
@@ -19,13 +19,6 @@ pub(crate) const FILE: &str = "agent-launch.json";
 pub(crate) const MAX_CONCURRENT: u8 = vvorkflow_engine::session::MAX_LAUNCHED as u8;
 /// The most models in one profile.
 const MAX_MODELS: usize = 32;
-
-fn invalid(message: impl Into<String>) -> EngineError {
-    EngineError {
-        code: ErrorCode::InvalidArgument,
-        message: message.into(),
-    }
-}
 
 /// A model ID: 1 to 128 bytes of `[A-Za-z0-9._:/@+\[\]-]`, which begins with
 /// a letter or a digit, so it never reads as an option of a program.
@@ -221,13 +214,6 @@ pub(crate) struct Caller<'a> {
     pub depth: u8,
 }
 
-fn refused(message: impl Into<String>) -> EngineError {
-    EngineError {
-        code: ErrorCode::PermissionDenied,
-        message: message.into(),
-    }
-}
-
 /// Checks a launch against the policy: the policy is on, the profile is
 /// approved, the model and the effort are in its lists, and the caller is one
 /// verified terminal of the user (depth 0). Gives the model and the effort of
@@ -239,20 +225,22 @@ pub(crate) fn admit(
     caller: Option<Caller<'_>>,
 ) -> Result<(Option<String>, Option<String>), EngineError> {
     if !policy.enabled {
-        return Err(refused("The owner has not turned agent launches on."));
+        return Err(EngineError::denied(
+            "The owner has not turned agent launches on.",
+        ));
     }
     let Some(caller) = caller else {
-        return Err(refused(
+        return Err(EngineError::denied(
             "Only an agent in one verified terminal of this engine can launch a terminal.",
         ));
     };
     if caller.depth > 0 {
-        return Err(refused(format!(
+        return Err(EngineError::denied(format!(
             "The terminal {} was launched by an agent, so it launches no other terminal.",
             caller.session
         )));
     }
-    check_prompt(&request.profile, request.prompt.as_deref()).map_err(invalid)?;
+    check_prompt(&request.profile, request.prompt.as_deref()).map_err(EngineError::invalid)?;
     let profiles = &policy.profiles;
     let profile = match request.profile.as_str() {
         "claude" => &profiles.claude,
@@ -260,17 +248,23 @@ pub(crate) fn admit(
         "agy" => &profiles.agy,
         "shell" => {
             if !profiles.shell.enabled {
-                return Err(refused("The owner has not approved the profile shell."));
+                return Err(EngineError::denied(
+                    "The owner has not approved the profile shell.",
+                ));
             }
             if request.model.is_some() || request.effort.is_some() {
-                return Err(invalid("A shell has no model and no effort."));
+                return Err(EngineError::invalid("A shell has no model and no effort."));
             }
             return Ok((None, None));
         }
-        other => return Err(invalid(format!("No launch profile is named {other:?}."))),
+        other => {
+            return Err(EngineError::invalid(format!(
+                "No launch profile is named {other:?}."
+            )));
+        }
     };
     if !profile.enabled {
-        return Err(refused(format!(
+        return Err(EngineError::denied(format!(
             "The owner has not approved the profile {}.",
             request.profile
         )));
@@ -278,7 +272,7 @@ pub(crate) fn admit(
     let pick = |asked: &Option<String>, list: &[String], default: &Option<String>, what| match asked
     {
         Some(value) if list.contains(value) => Ok(Some(value.clone())),
-        Some(value) => Err(refused(format!(
+        Some(value) => Err(EngineError::denied(format!(
             "The owner has not approved the {what} {value:?} for the profile {}.",
             request.profile
         ))),
@@ -354,18 +348,16 @@ impl LaunchPolicy {
             });
         }
         let Some(file) = &self.file else {
-            return Err(EngineError {
-                code: ErrorCode::FailedPrecondition,
-                message: "This engine has no settings folder for the launch policy.".into(),
-            });
+            return Err(EngineError::failed(
+                "This engine has no settings folder for the launch policy.",
+            ));
         };
         let mut current = self
             .current
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        private_file::write(file, &policy).map_err(|message| EngineError {
-            code: ErrorCode::FailedPrecondition,
-            message: format!("Could not write the launch policy: {message}"),
+        private_file::write(file, &policy).map_err(|message| {
+            EngineError::failed(format!("Could not write the launch policy: {message}"))
         })?;
         *current = policy.clone();
         drop(current);

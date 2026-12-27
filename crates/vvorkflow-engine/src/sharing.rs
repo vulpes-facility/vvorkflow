@@ -26,9 +26,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock, RwLockWriteGuard};
 
 use serde::{Deserialize, Serialize};
-use vvorkflow_protocol::{EngineError, ErrorCode};
+use vvorkflow_protocol::EngineError;
 
-use crate::{Engine, RealPath, error, is_private_folder, not_shared, strip_prefix_any_case};
+use crate::{Engine, RealPath, is_private_folder, not_shared, strip_prefix_any_case};
 
 /// The file of the shared workspaces in the state folder of the engine.
 const SHARED: &str = "shared.json";
@@ -277,13 +277,10 @@ thread_local! {
 
 /// The refusal of a check on a thread whose reach the engine does not know.
 fn unknown_reach(shown: &str) -> EngineError {
-    error(
-        ErrorCode::PermissionDenied,
-        format!(
-            "The engine does not know whether the request for {} is local or remote, so it refuses it.",
-            crate::paths::shown(shown)
-        ),
-    )
+    EngineError::denied(format!(
+        "The engine does not know whether the request for {} is local or remote, so it refuses it.",
+        crate::paths::shown(shown)
+    ))
 }
 
 /// Whether this thread runs a remote request. Refuses a thread with no
@@ -592,7 +589,7 @@ impl Engine {
         let changed = change(hidden.as_ref());
         // Also after a failure, which may have changed the file.
         self.publish_sharing(held);
-        changed.map_err(|message| error(ErrorCode::FailedPrecondition, message))
+        changed.map_err(EngineError::failed)
     }
 
     /// The admission of a remote request now, which makes a stale policy
@@ -627,10 +624,11 @@ impl Engine {
     pub(crate) fn check_admission(&self) -> Result<(), EngineError> {
         let generation = self.sharing_policy().generation;
         REACH.with_borrow(|reach| match reach {
-            Some(Reach::Remote(admitted)) if admitted.generation != generation => Err(error(
-                ErrorCode::PermissionDenied,
-                "The owner changed what this computer shares. Open the workspace again.".to_owned(),
-            )),
+            Some(Reach::Remote(admitted)) if admitted.generation != generation => {
+                Err(EngineError::denied(
+                    "The owner changed what this computer shares. Open the workspace again.",
+                ))
+            }
             Some(Reach::Local | Reach::Remote(_)) => Ok(()),
             None | Some(Reach::Unknown) => Err(unknown_reach("this change")),
         })
@@ -726,7 +724,7 @@ impl Engine {
 
     fn write_shared(&self, store: &Store) -> Result<(), EngineError> {
         let text = serde_json::to_string(store)
-            .map_err(|failure| error(ErrorCode::InvalidArgument, failure.to_string()))?;
+            .map_err(|failure| EngineError::invalid(failure.to_string()))?;
         self.write_in_state(SHARED, &text)
     }
 
@@ -1223,6 +1221,7 @@ mod volume {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vvorkflow_protocol::ErrorCode;
 
     /// Each check of the reach refuses on a thread with no reach: a thread
     /// that the engine starts for no one request, and work that moved to a
