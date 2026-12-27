@@ -1666,6 +1666,37 @@ async fn network_peers_that_prove_nothing_never_keep_out_a_local_client() {
     assert!(matches!(read, Ok(Ok(0) | Err(_))), "{read:?}");
 }
 
+/// A mail link of another engine that does not prove the mail key takes no
+/// mail place: the mail of the agents still connects, and the link is
+/// closed at the deadline of its handshake.
+#[tokio::test]
+async fn a_mail_link_that_proves_nothing_takes_no_mail_place() {
+    let place = place();
+    let limits = Limits {
+        hello: Duration::from_millis(500),
+        mail: 1,
+        ..limits()
+    };
+    let (_server, port) = start_remote(&place, limits).await;
+    let stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap();
+    let (mut link, _) =
+        tokio_tungstenite::client_async(format!("ws://127.0.0.1:{port}/mailbox/peers/v1"), stream)
+            .await
+            .expect("the handshake of a mail link needs no token");
+    // The one mail place stays for an agent.
+    let _mail = mail_connection(&place.endpoint).await;
+    let closed = tokio::time::timeout(Duration::from_secs(5), link.next()).await;
+    assert!(
+        matches!(
+            closed,
+            Ok(None | Some(Err(_)) | Some(Ok(Message::Close(_))))
+        ),
+        "{closed:?}"
+    );
+}
+
 /// A client with the token can already run each command on the engine
 /// computer, so the folder picker reads each folder of it for that client,
 /// but not the private folder of the projects root, and its open of the
