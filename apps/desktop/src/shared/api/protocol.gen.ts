@@ -256,6 +256,46 @@ export const protocol = z.object({
     summary: z.string(),
     time: z.number().int(),
   }),
+  browse_folder: z
+    .object({
+      child: z
+        .union([
+          z
+            .string()
+            .describe(
+              'One name of a folder in `path`, which the engine joins to it.',
+            ),
+          z
+            .null()
+            .describe(
+              'One name of a folder in `path`, which the engine joins to it.',
+            ),
+        ])
+        .describe(
+          'One name of a folder in `path`, which the engine joins to it.',
+        )
+        .optional(),
+      path: z
+        .union([
+          z
+            .string()
+            .describe(
+              'The absolute path of the folder, as a [`FolderListing`] gave it or as\nthe user typed it, or none for the projects root.',
+            ),
+          z
+            .null()
+            .describe(
+              'The absolute path of the folder, as a [`FolderListing`] gave it or as\nthe user typed it, or none for the projects root.',
+            ),
+        ])
+        .describe(
+          'The absolute path of the folder, as a [`FolderListing`] gave it or as\nthe user typed it, or none for the projects root.',
+        )
+        .optional(),
+    })
+    .describe(
+      'Reads one folder of the computer of the engine for the folder picker of\na window on another computer (`docs/architecture/peers.md`, "Remote\nengine", rule 5): its folders, and never its files. The client never\nsplits or joins a path of the engine computer.',
+    ),
   changed_path: z
     .object({
       path: z.string(),
@@ -915,6 +955,103 @@ export const protocol = z.object({
         ),
     })
     .describe('The version of a file after a write.'),
+  folder_listing: z
+    .object({
+      canOpen: z
+        .boolean()
+        .describe('The device can open the folder as a workspace.'),
+      folderVersion: z
+        .union([
+          z
+            .string()
+            .describe(
+              'The identity of the folder that this read read, when it can open, so\nthat an open of the picker opens this folder and no other one at the\nsame path. It grants nothing.',
+            ),
+          z
+            .null()
+            .describe(
+              'The identity of the folder that this read read, when it can open, so\nthat an open of the picker opens this folder and no other one at the\nsame path. It grants nothing.',
+            ),
+        ])
+        .describe(
+          'The identity of the folder that this read read, when it can open, so\nthat an open of the picker opens this folder and no other one at the\nsame path. It grants nothing.',
+        )
+        .optional(),
+      folders: z
+        .array(
+          z
+            .object({
+              link: z
+                .boolean()
+                .describe(
+                  'The entry is a link to a folder, which a browse follows.',
+                ),
+              name: z.string(),
+              path: z
+                .string()
+                .describe(
+                  'The path of the listing with the name after it, which the engine\njoins with no lookup, in the form of [`FolderListing::path`].',
+                ),
+            })
+            .describe('A folder in a [`FolderListing`].'),
+        )
+        .describe('Its folders that the device reaches, by name.'),
+      parent: z
+        .union([
+          z
+            .string()
+            .describe(
+              'The path of the folder that holds it, in the same form, when the\ndevice reaches that folder too.',
+            ),
+          z
+            .null()
+            .describe(
+              'The path of the folder that holds it, in the same form, when the\ndevice reaches that folder too.',
+            ),
+        ])
+        .describe(
+          'The path of the folder that holds it, in the same form, when the\ndevice reaches that folder too.',
+        )
+        .optional(),
+      path: z
+        .string()
+        .describe(
+          'The real path of the folder, in the form for a person: on Windows the\nplain form, without `\\\\?\\`, when it names the same folder.',
+        ),
+      reason: z
+        .union([
+          z.string().describe('Why the folder cannot open.'),
+          z.null().describe('Why the folder cannot open.'),
+        ])
+        .describe('Why the folder cannot open.')
+        .optional(),
+      sharesOnOpen: z
+        .boolean()
+        .describe(
+          'An open of the folder from the picker shares it with each device that\nreads the files of this engine.',
+        ),
+      truncated: z
+        .boolean()
+        .describe(
+          'The folder has more folders than `folders` has: the user can still\ntype the path of one.',
+        ),
+    })
+    .describe(
+      'One folder for the folder picker, as the device of the request reaches\nit (`docs/architecture/peers.md`, "Remote engine", rule 5).',
+    ),
+  folder_row: z
+    .object({
+      link: z
+        .boolean()
+        .describe('The entry is a link to a folder, which a browse follows.'),
+      name: z.string(),
+      path: z
+        .string()
+        .describe(
+          'The path of the listing with the name after it, which the engine\njoins with no lookup, in the form of [`FolderListing::path`].',
+        ),
+    })
+    .describe('A folder in a [`FolderListing`].'),
   forget_workspace: z
     .object({ key: z.string().describe('The key of the workspace.') })
     .describe(
@@ -2156,6 +2293,53 @@ export const protocol = z.object({
               ),
           })
           .describe('Answers a [`Repository`].'),
+        z
+          .object({
+            method: z.literal('folder.browse'),
+            params: z
+              .object({
+                child: z
+                  .union([
+                    z
+                      .string()
+                      .describe(
+                        'One name of a folder in `path`, which the engine joins to it.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'One name of a folder in `path`, which the engine joins to it.',
+                      ),
+                  ])
+                  .describe(
+                    'One name of a folder in `path`, which the engine joins to it.',
+                  )
+                  .optional(),
+                path: z
+                  .union([
+                    z
+                      .string()
+                      .describe(
+                        'The absolute path of the folder, as a [`FolderListing`] gave it or as\nthe user typed it, or none for the projects root.',
+                      ),
+                    z
+                      .null()
+                      .describe(
+                        'The absolute path of the folder, as a [`FolderListing`] gave it or as\nthe user typed it, or none for the projects root.',
+                      ),
+                  ])
+                  .describe(
+                    'The absolute path of the folder, as a [`FolderListing`] gave it or as\nthe user typed it, or none for the projects root.',
+                  )
+                  .optional(),
+              })
+              .describe(
+                'Reads one folder of the computer of the engine for the folder picker of\na window on another computer (`docs/architecture/peers.md`, "Remote\nengine", rule 5): its folders, and never its files. The client never\nsplits or joins a path of the engine computer.',
+              ),
+          })
+          .describe(
+            'Reads the folders of one folder for the folder picker of a window on\nanother computer. Answers a [`FolderListing`]. Since protocol 21.',
+          ),
         z
           .object({
             method: z.literal('directory.list'),

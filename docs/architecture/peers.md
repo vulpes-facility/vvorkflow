@@ -34,7 +34,14 @@ app core ──WebSocket──► 127.0.0.1:7878 ══secure forwarding══�
 5. A remote client can open and reach only the projects root and the projects of the [shared workspaces](#shared-workspaces), also after a symbolic link (`permissionDenied`).\
    For a path out of that reach, also through a symbolic link, the answer is the same whether or not the path exists.\
    The engine tells that a path is missing only when the part of it that exists is in the reach.\
-   A local client can open each folder of its computer, as in VS Code.
+   A local client can open each folder of its computer, as in VS Code.\
+   `folder.browse` reads the folders of one folder for the folder picker of a window on another computer, and never its files.\
+   For a device with no terminal permission, it reads only in the reach of this rule.\
+   A device with the terminal permission, or a client with the token of the loopback listener, can already run each command on the engine computer, so it reads each folder of a volume of that computer, except the private folder of the projects root.\
+   The engine process gives that grant to the engine through a port (`vvorkflow_engine::Grant`), and a request with no grant has the reach of a device with no terminal.\
+   A browse needs the read permission, and answers the real path of the folder, the folder above it when the device reaches that folder too, its folders by name up to the [limit](limits.md#memory-limits), whether the folder can open as a workspace, why not, and whether that open shares it.\
+   A link counts only when it leads to a folder in the reach, on a volume of the engine computer, so an answer never names a link that leads out.\
+   A device with no terminal can open only a folder that it can open today, and its open never shares; a workspace that the owner hid does not open from the picker, for each device.
 6. With remote access on, the engine does not stop when no client is connected, because no app can start an engine on another machine: only `shutdown` stops it.
 
 ### Shared workspaces

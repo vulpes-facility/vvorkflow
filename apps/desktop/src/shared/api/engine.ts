@@ -8,7 +8,7 @@ import { errorText } from '../lib/error-text'
 const types = protocol.shape
 
 /** The protocol version of this client, which `hello` sends to the engine. */
-export const PROTOCOL_VERSION = 20
+export const PROTOCOL_VERSION = 21
 
 /**
  * The params and the value of each method of the engine. The generator types
@@ -23,6 +23,10 @@ export const methods = {
   },
   'project.create': { params: types.create_project, result: types.project },
   'folder.open': { params: types.open_folder, result: types.repository },
+  'folder.browse': {
+    params: types.browse_folder,
+    result: types.folder_listing,
+  },
   'directory.list': {
     params: types.list_directory,
     result: types.directory_entry.array(),

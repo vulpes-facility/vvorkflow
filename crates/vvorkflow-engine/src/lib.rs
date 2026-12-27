@@ -5,6 +5,8 @@
 //! Each method takes a request of `vvorkflow-protocol` and returns its value
 //! or an [`EngineError`].
 
+mod browse;
+pub use browse::{Grant, MAX_FOLDERS};
 pub mod copy;
 mod entries;
 mod file_lists;
@@ -453,7 +455,10 @@ impl Engine {
                 }
                 return Ok(());
             }
+            // A browse checks its own reach, which the grant of the device
+            // decides (`browse.rs`).
             Request::Hello(_)
+            | Request::BrowseFolder(_)
             | Request::ListProjects(_)
             | Request::CreateProject(_)
             | Request::CreateSession(CreateSession { worktree: None, .. })
@@ -641,6 +646,12 @@ impl Engine {
         self.refuse_outside_projects(&request)?;
         match request {
             Request::OpenFolder(open) => self.open_remote_folder(open).map(Response::Repository),
+            // The engine process gives the grant of the device through
+            // [`Engine::browse_remote`]; with none, the reach of a device
+            // with no terminal refuses more.
+            Request::BrowseFolder(browse) => self
+                .browse_folder(&browse, Some(browse::no_terminal()))
+                .map(Response::FolderListing),
             Request::ListRecentWorkspaces(list) => {
                 let mut recent = self.list_recent_workspaces(list);
                 recent.retain(|entry| {
@@ -684,6 +695,9 @@ impl Engine {
             Request::ListProjects(list) => Response::Projects(self.list_projects(list)?),
             Request::CreateProject(create) => Response::Project(self.create_project(create)?),
             Request::OpenFolder(open) => Response::Repository(self.open_folder(open)?),
+            Request::BrowseFolder(browse) => {
+                Response::FolderListing(self.browse_folder(&browse, None)?)
+            }
             Request::ListDirectory(list) => Response::Entries(self.list_directory(list)?),
             Request::ResolveEntry(entry) => Response::Entry(self.resolve_entry(entry)?),
             Request::GitState(tree) => Response::Git(self.git_state(&tree.worktree)?),

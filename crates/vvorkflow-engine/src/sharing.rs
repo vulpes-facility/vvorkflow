@@ -448,6 +448,11 @@ impl Engine {
         self.refresh_sharing();
     }
 
+    /// Whether `path` is on a volume of this computer, by its path.
+    pub(crate) fn volume_local(&self, path: &RealPath) -> bool {
+        read(&self.sharing.volumes).local(path)
+    }
+
     /// Calls `contracted` after each policy that reaches less than the one
     /// before it, after the engine released the lock of the changes.
     pub fn on_sharing_contracted(&self, contracted: impl Fn() + Send + Sync + 'static) {

@@ -164,5 +164,17 @@ The engine answers them only for a client on its computer, on the connection tha
 A client MUST greet an engine of protocol 20 with protocol 20.\
 The primary engine does not send these methods to an earlier engine, because an earlier engine takes only the session requests ([Engine versions](engine.md#engine-versions)).
 
+### Folder picker
+
+Protocol 21 adds `folder.browse`, which reads the folders of one folder of the engine computer for the folder picker of a window on another computer ([Engine connections](peers.md#remote-engine), rule 5).\
+A request without `path` reads the projects root; `child` is one name of a folder, which the engine joins to `path`, so a client never splits or joins a path of the engine computer.\
+A `child` with a separator, `.` or `..`, and on Windows a drive, a `:`, a name that ends with a dot or a space, or the name of a device, gives `invalidArgument` before any lookup.\
+The answer is the real path of the folder, the folder above it, its folders with the path of each one and whether it is a link, `truncated`, `canOpen`, `sharesOnOpen`, `folderVersion` and `reason`.\
+Each path is in the form for a person: on Windows the plain form, without `\\?\`, when it names the same entry, as the user reads it and types it again.\
+`folderVersion` is the identity of the folder when it can open, so that a later open from the picker opens that folder and no other one at the same path; it grants nothing.\
+The phone sends no `folder.browse` ([Android](android.md#workspaces-and-files)).\
+A client MUST greet an engine of protocol 21 with protocol 21.\
+The primary engine does not send `folder.browse` to an earlier engine, because an earlier engine takes only the session requests ([Engine versions](engine.md#engine-versions)).
+
 Status: the methods, the version check, `shutdown`, and the envelope with the `id` are done (M3).\
 The events and the binary frames of the engine, the channel of the Tauri IPC with its limit of 1 MiB, and the event `connection.closed` of the app core are done (M4).

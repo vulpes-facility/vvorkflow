@@ -4,7 +4,9 @@ use vvorkflow_protocol::{EngineError, ErrorCode, Request};
 
 /// Lets a request of the Android view go to the PC, or refuses it. A list of
 /// the sessions always tells their ends, so that an ended session leaves the
-/// list without polling.
+/// list without polling. The phone has no folder picker: it never browses
+/// the folders of the PC and never shares a folder with an open. This keeps
+/// the view simple; the PC checks the grant of the phone for each request.
 pub(crate) fn admit(request: &mut Request) -> Result<(), EngineError> {
     use Request::*;
     if let ListSessions(list) = request {
@@ -19,6 +21,14 @@ pub(crate) fn admit(request: &mut Request) -> Result<(), EngineError> {
         return Err(EngineError {
             code: ErrorCode::PermissionDenied,
             message: "Choose a shell profile on the PC.".into(),
+        });
+    }
+    if let OpenWorkspace(open) = &request
+        && open.approve == Some(true)
+    {
+        return Err(EngineError {
+            code: ErrorCode::PermissionDenied,
+            message: "Share a folder on the PC.".into(),
         });
     }
     if !matches!(
@@ -94,6 +104,19 @@ mod tests {
             let error = admit(&mut request(method, params)).unwrap_err();
             assert_eq!(error.code, ErrorCode::PermissionDenied, "{method}");
         }
+    }
+
+    #[test]
+    fn the_phone_neither_browses_the_folders_of_the_pc_nor_shares_with_an_open() {
+        let error = admit(&mut request("folder.browse", json!({}))).unwrap_err();
+        assert_eq!(error.code, ErrorCode::PermissionDenied);
+        let error = admit(&mut request(
+            "workspace.open",
+            json!({ "path": "/srv/ci", "approve": true }),
+        ))
+        .unwrap_err();
+        assert_eq!(error.code, ErrorCode::PermissionDenied);
+        assert!(admit(&mut request("workspace.open", json!({ "path": "/srv/ci" }))).is_ok());
     }
 
     #[test]

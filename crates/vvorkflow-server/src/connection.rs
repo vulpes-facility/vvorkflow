@@ -134,6 +134,9 @@ struct Attached {
     /// The device fingerprint, or one shared scope for legacy token clients.
     remote: Option<[u8; 32]>,
     permissions: Option<crate::direct::Permissions>,
+    /// The grant that the connection of a paired device started with, which
+    /// a change of the grant closes.
+    active: Option<tokio::sync::watch::Receiver<()>>,
     engine: Arc<Engine>,
     /// The admission of a remote connection (`sharing.rs` of the engine):
     /// each request of it runs under it, and the connection delivers nothing
@@ -194,7 +197,50 @@ pub(crate) fn admitted<T>(
     }
 }
 
+/// The grant of a connection for the engine (`vvorkflow_engine::Grant`):
+/// the permissions that it started with, which stay until the grant
+/// changes, because each change of the grant ends the connection. A client
+/// with a loopback token has each permission.
+#[derive(Clone)]
+struct ConnectionGrant {
+    terminal: bool,
+    active: Option<tokio::sync::watch::Receiver<()>>,
+}
+
+impl ConnectionGrant {
+    /// The grant of a paired device with `permissions`, or of a client with
+    /// a loopback token, which has none to check.
+    fn new(
+        permissions: Option<&crate::direct::Permissions>,
+        active: Option<tokio::sync::watch::Receiver<()>>,
+    ) -> Self {
+        ConnectionGrant {
+            terminal: permissions
+                .is_none_or(|rights| rights.0.contains(&crate::Permission::Terminal)),
+            active,
+        }
+    }
+}
+
+impl vvorkflow_engine::Grant for ConnectionGrant {
+    fn terminal(&self) -> bool {
+        self.terminal
+    }
+
+    fn holds(&self) -> bool {
+        // The grant store drops the sender when the grant changes.
+        self.active
+            .as_ref()
+            .is_none_or(|active| active.has_changed().is_ok())
+    }
+}
+
 impl Attached {
+    /// The grant of this connection for a request of the engine.
+    fn grant(&self) -> ConnectionGrant {
+        ConnectionGrant::new(self.permissions.as_ref(), self.active.clone())
+    }
+
     /// Whether the connection may still deliver: a remote one only while no
     /// contraction came after its admission.
     fn holds(&self) -> bool {
@@ -558,6 +604,10 @@ where
         },
         permissions: match &origin {
             Origin::Direct { permissions, .. } => Some(permissions.clone()),
+            _ => None,
+        },
+        active: match &origin {
+            Origin::Direct { active, .. } => Some(active.clone()),
             _ => None,
         },
         engine: Arc::clone(&shared.engine),
@@ -1294,6 +1344,7 @@ async fn read<S>(
                 let workspace = Arc::clone(&workspace);
                 let changed = Arc::clone(&changed);
                 let (remote, admission) = (attached.remote, attached.admission);
+                let grant = attached.grant();
                 let lifetime = attached.lifetime.clone();
                 requests.spawn(async move {
                     let Ok(worker) = workers.acquire_owned().await else {
@@ -1361,6 +1412,15 @@ async fn read<S>(
                                 }
                                 Ok(response)
                             }
+                            // The grant of the device decides what a browse
+                            // reaches (`vvorkflow_engine::Grant`).
+                            (Request::BrowseFolder(browse), Some(_)) => engine
+                                .browse_remote(
+                                    &browse,
+                                    admission.unwrap_or_else(|| engine.admission()),
+                                    &grant,
+                                )
+                                .map(Response::FolderListing),
                             (request, Some(peer)) => match admission {
                                 Some(admission) => {
                                     engine.handle_admitted(request, &peer, admission)
@@ -1783,7 +1843,29 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Barrier};
 
-    use super::{Lifetime, Writer, stop_writer};
+    use super::{ConnectionGrant, Lifetime, Writer, stop_writer};
+    use vvorkflow_engine::Grant;
+
+    /// Only a device with the terminal permission, or a client with the
+    /// token, reaches each folder; the grant of a connection holds until the
+    /// grant store drops its sender, as it does for each change of the grant
+    /// of the device.
+    #[test]
+    fn a_connection_grant_holds_until_the_grant_changes() {
+        use crate::Permission;
+        use crate::direct::Permissions;
+        let (sender, active) = tokio::sync::watch::channel(());
+        let files = Permissions([Permission::Read, Permission::Write].into());
+        let grant = ConnectionGrant::new(Some(&files), Some(active));
+        assert!(!grant.terminal());
+        assert!(grant.holds());
+        drop(sender);
+        assert!(!grant.holds());
+        let terminal = Permissions([Permission::Read, Permission::Terminal].into());
+        assert!(ConnectionGrant::new(Some(&terminal), None).terminal());
+        let token = ConnectionGrant::new(None, None);
+        assert!(token.terminal() && token.holds());
+    }
 
     /// The half of a socket in a writer: it tells when it drops.
     struct Half(Arc<AtomicBool>);

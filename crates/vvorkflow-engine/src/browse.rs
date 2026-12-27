@@ -1,0 +1,301 @@
+//! The read of one folder for the folder picker of a window on another
+//! computer (`docs/architecture/peers.md`, "Remote engine", rule 5): the
+//! folders that the device of the request reaches, and never a file.
+
+use std::path::{Component, Path, PathBuf};
+
+use vvorkflow_protocol::{BrowseFolder, EngineError, ErrorCode, FolderListing, FolderRow};
+
+use crate::{Admission, Engine, RealPath, error, paths, sharing};
+
+/// The most folders of one answer: the same count as the rows of a folder
+/// that the Explorer opens at once (`docs/architecture/limits.md`).
+pub const MAX_FOLDERS: usize = 2_000;
+
+/// The grant of the device of a remote request, which the engine process
+/// gives: the engine knows neither the store of the grants nor the
+/// connection (`docs/architecture/peers.md`, "Remote engine", rule 5).
+pub trait Grant: Send + Sync {
+    /// Whether the device may run terminals, and so reach each folder of
+    /// this computer from the folder picker.
+    fn terminal(&self) -> bool;
+    /// Whether the grant that the connection started with still holds. Any
+    /// change of the grant ends the connection, so a change that a request
+    /// makes checks it once, under the lock of the changes, just before it
+    /// lands.
+    fn holds(&self) -> bool;
+}
+
+/// The grant of a remote request that the engine process gave no grant for:
+/// the reach of a device with no terminal, which refuses more.
+struct NoTerminal;
+
+impl Grant for NoTerminal {
+    fn terminal(&self) -> bool {
+        false
+    }
+
+    fn holds(&self) -> bool {
+        true
+    }
+}
+
+/// Who reads the folder, which decides what it reaches.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reader {
+    /// A client on this computer.
+    Owner,
+    /// A remote device that may run terminals: each folder of a volume of
+    /// this computer, except the private folder of the projects root.
+    Terminal,
+    /// A remote device with no terminal: the reach of each remote request.
+    Files,
+}
+
+impl Engine {
+    /// Reads one folder for the folder picker of a remote window, under its
+    /// admission, as [`Engine::handle_admitted`] does: an answer that a
+    /// contraction came during gives `permissionDenied`.
+    pub fn browse_remote(
+        &self,
+        request: &BrowseFolder,
+        admission: Admission,
+        grant: &dyn Grant,
+    ) -> Result<FolderListing, EngineError> {
+        self.admitted(admission, || {
+            let listing = self.browse_folder(request, Some(grant));
+            self.check_admission()?;
+            listing
+        })
+    }
+
+    /// Reads the folder of `request` for the folder picker: the folder, the
+    /// one that holds it, and its folders, as the device reaches them; none
+    /// for a client on this computer.
+    ///
+    /// A folder out of the reach, one that a link leads out of the reach and
+    /// one that does not exist out of the reach give one answer
+    /// (`permissionDenied`), which the text of the path decides before any
+    /// lookup; `notFound` comes only in the reach. Refuses a path that is not
+    /// absolute, a `child` that is not one name, and an entry that is not a
+    /// folder (`invalidArgument`).
+    pub(crate) fn browse_folder(
+        &self,
+        request: &BrowseFolder,
+        grant: Option<&dyn Grant>,
+    ) -> Result<FolderListing, EngineError> {
+        let reader = match grant {
+            None => Reader::Owner,
+            Some(grant) if grant.terminal() => Reader::Terminal,
+            Some(_) => Reader::Files,
+        };
+        let mut text = match &request.path {
+            Some(path) => crate::absolute(path)?,
+            None => self.projects.canonical.as_path().to_path_buf(),
+        };
+        if let Some(child) = &request.child {
+            text.push(child_name(child)?);
+        }
+        let name = text.to_string_lossy().into_owned();
+        // The text first: the engine looks up no path out of the reach.
+        let refused = || crate::not_shared(&name);
+        match reader {
+            Reader::Owner => {}
+            Reader::Terminal if self.lexically_private(&text) => return Err(refused()),
+            Reader::Terminal => {}
+            Reader::Files if !self.lexically_reached(&text) => return Err(refused()),
+            Reader::Files => {}
+        }
+        // A missing path is not found only where the part of it that exists
+        // is in the reach, also after a link.
+        let folder = crate::resolved(&text, &name).map_err(|failed| {
+            let reached = text
+                .parent()
+                .and_then(RealPath::resolve_nearest)
+                .is_some_and(|real| self.browses(reader, &real));
+            if reached { failed } else { refused() }
+        })?;
+        if !self.browses(reader, &folder) {
+            return Err(refused());
+        }
+        if !folder.as_path().is_dir() {
+            return Err(error(
+                ErrorCode::InvalidArgument,
+                format!("{} is not a folder.", paths::shown(&name)),
+            ));
+        }
+        let dir = crate::open_dir(folder.as_path())?;
+        // A remote device reads only a folder of a volume of this computer,
+        // and the folder that the handle opened is still the one that the
+        // checks saw.
+        sharing::check_volume(&dir, &name)?;
+        if !crate::same_folder(&dir, folder.as_path()) {
+            return Err(error(
+                ErrorCode::Conflict,
+                format!("{} changed while it was read.", paths::shown(&name)),
+            ));
+        }
+        let (folders, truncated) = self.folders_of(reader, &folder, &dir);
+        let parent = folder
+            .parent()
+            .filter(|parent| self.browses(reader, parent))
+            .map(|parent| shown(parent.as_path()));
+        let (can_open, reason) = self.opens(reader, &folder);
+        Ok(FolderListing {
+            path: shown(folder.as_path()),
+            parent,
+            folders,
+            truncated,
+            can_open,
+            // Only an open of a device that may run terminals shares, and a
+            // folder of the projects root needs no share.
+            shares_on_open: can_open
+                && reader == Reader::Terminal
+                && !self.in_projects_root(&folder),
+            folder_version: can_open.then(|| sharing::identity(&folder)).flatten(),
+            reason,
+        })
+    }
+
+    /// Whether the reader of a folder picker reaches the real folder
+    /// `folder`: each folder for a client of this computer, each one out of
+    /// the private folder for a device that may run terminals, and the reach
+    /// of each remote request for another device.
+    fn browses(&self, reader: Reader, folder: &RealPath) -> bool {
+        let private = folder
+            .relative_to(&self.projects.canonical)
+            .is_some_and(crate::is_private_folder);
+        match reader {
+            Reader::Owner => true,
+            Reader::Terminal => !private,
+            Reader::Files => !private && self.reaches(folder),
+        }
+    }
+
+    /// The folders of `folder`, which `dir` opened, by name, and whether it
+    /// has more of them than [`MAX_FOLDERS`]. A link counts only when it
+    /// leads to a folder that the reader reaches, on a volume of this
+    /// computer for a remote reader; a name that is not UTF-8 never counts.
+    fn folders_of(
+        &self,
+        reader: Reader,
+        folder: &RealPath,
+        dir: &cap_std::fs::Dir,
+    ) -> (Vec<FolderRow>, bool) {
+        let mut found: Vec<(String, bool)> = dir
+            .entries()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| {
+                let kind = entry.file_type().ok()?;
+                let name = entry.file_name().into_string().ok()?;
+                let link = kind.is_symlink();
+                (kind.is_dir() || link).then_some((name, link))
+            })
+            .filter(|(name, _)| !self.lexically_private(&folder.as_path().join(name)))
+            .collect();
+        found.sort_by_cached_key(|(name, _)| (name.to_lowercase(), name.clone()));
+        let device = volume_of(folder.as_path());
+        let mut folders = Vec::new();
+        let mut rows = found.into_iter();
+        for (name, link) in rows.by_ref() {
+            let path = folder.as_path().join(&name);
+            // A link, or a folder where another volume is mounted, counts
+            // only when the reader may go there.
+            let elsewhere = link || volume_of(&path) != device;
+            if elsewhere && !self.follows(reader, &path) {
+                continue;
+            }
+            folders.push(FolderRow {
+                path: shown(&path),
+                name,
+                link,
+            });
+            if folders.len() == MAX_FOLDERS {
+                break;
+            }
+        }
+        (folders, rows.next().is_some())
+    }
+
+    /// Whether a link of a listing leads to a folder that the reader
+    /// reaches, so that the answer never names a link that leads out.
+    fn follows(&self, reader: Reader, link: &Path) -> bool {
+        let Ok(target) = RealPath::resolve(link) else {
+            return false;
+        };
+        target.as_path().is_dir()
+            && self.browses(reader, &target)
+            && (reader == Reader::Owner || self.volume_local(&target))
+    }
+
+    /// Whether the reader can open the folder as a workspace, and why not.
+    fn opens(&self, reader: Reader, folder: &RealPath) -> (bool, Option<String>) {
+        let hidden = self.sharing_policy().hides(folder.as_path());
+        let refusal = match reader {
+            Reader::Owner => None,
+            _ if hidden => Some("The owner hid this workspace from other devices."),
+            Reader::Terminal => None,
+            Reader::Files
+                if self.lexically_named(folder.as_path()) && self.shows_workspace(folder) =>
+            {
+                None
+            }
+            Reader::Files => Some(
+                "This device opens only a folder of the projects root or a workspace that the owner shares.",
+            ),
+        };
+        (refusal.is_none(), refusal.map(str::to_owned))
+    }
+}
+
+/// The one name of a folder that a browse joins to its path: no separator,
+/// no `.` or `..`, and on Windows no drive, no stream and no name that ends
+/// with a dot or a space, which Windows would read as another name.
+fn child_name(name: &str) -> Result<PathBuf, EngineError> {
+    let path = Path::new(name);
+    let mut parts = path.components();
+    let one = matches!(
+        (parts.next(), parts.next()),
+        (Some(Component::Normal(part)), None) if part == path.as_os_str()
+    );
+    let windows = cfg!(windows)
+        && (name.contains(':')
+            || name.ends_with(['.', ' '])
+            || vvorkflow_protocol::windows_names::is_device_name(name));
+    if !one || windows {
+        return Err(error(
+            ErrorCode::InvalidArgument,
+            format!("{name} is not the name of one folder."),
+        ));
+    }
+    Ok(path.to_path_buf())
+}
+
+/// The path of an answer, which a person reads and the client sends back:
+/// on Windows the plain form when it names the same entry
+/// ([`paths::external`]). The folder is a real path and each name is UTF-8,
+/// so the text is whole.
+fn shown(path: &Path) -> String {
+    paths::external(path).to_string_lossy().into_owned()
+}
+
+/// The volume of an entry, after no link: the device of its metadata on
+/// Unix. Windows mounts a volume in a folder with a reparse point, which a
+/// listing reads as a link, so each folder there counts as the same volume.
+#[cfg(unix)]
+fn volume_of(path: &Path) -> Option<u64> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::symlink_metadata(path).ok().map(|meta| meta.dev())
+}
+
+#[cfg(not(unix))]
+fn volume_of(_: &Path) -> Option<u64> {
+    None
+}
+
+/// The reach of a remote browse that the engine process gave no grant for.
+pub(crate) fn no_terminal() -> &'static dyn Grant {
+    &NoTerminal
+}
