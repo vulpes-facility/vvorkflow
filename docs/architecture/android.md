@@ -32,7 +32,8 @@ The WebView cannot supply a URL.
 
 Open **Settings** from the top bar of the list of PCs or of **Workspaces**.\
 The screen below stays open, hidden and inactive, with its PC connection, watches and drafts.\
-Back or Escape closes Settings and returns focus to the button that opened it.\
+The single Back handler closes the top layer first.\
+Back or Escape closes the licenses sheet before Settings and returns focus to the button that opened each layer.\
 The screen uses the [window insets](#window-insets) of the activity.
 
 1. **Color theme** starts at **System**, which follows the phone.\
@@ -56,6 +57,15 @@ The screen uses the [window insets](#window-insets) of the activity.
 6. **Reset settings** asks for confirmation before it clears these three keys.\
    It MUST keep paired PCs, device keys, certificates, unsaved drafts and dismissed notices.\
    Settings on the phone MUST NOT write PC settings, change permissions or send requests to a PC.
+7. The last row shows `vvorkflow <version>` with the version from the package information of the app core.\
+   The row keeps its height while the version loads, so it MUST NOT move other content.\
+   It fits a width of 320 CSS pixels.\
+   If the text is too wide for one line, the button moves below the version.
+8. **Third-party licenses** opens the [third-party notices](../conventions/release.md#third-party-notices) of the APK as a sheet of the full height of the window.\
+   The app core reads them from the web bundle in the APK, with no network.\
+   The notices are read-only text in a scroll area.\
+   A build without notices, such as a development build, shows a note in their place.\
+   **Close** returns focus to **Third-party licenses**.
 
 ## Update notice
 
@@ -78,21 +88,6 @@ The screen of the PCs shows one update notice or none.
    The WebView keeps this choice when the app stops.
 5. The notice has a row below the list of PCs, and below the pairing form.\
    The row keeps its height when it has no notice, so a notice MUST NOT move other content.
-
-## Version and licenses
-
-The screen of the PCs ends with one static row below the [update notice](#update-notice).
-
-1. The row shows `vvorkflow <version>`, with the version of the app from the package information of the app core.
-2. **Third-party licenses** opens the [third-party notices](../conventions/release.md#third-party-notices) of the APK as a sheet of the full height of the window.\
-   The app core reads them from the web bundle in the APK, with no network.\
-   The notices are read-only text in a scroll area.\
-   A build without notices, such as a development build, shows a note in their place.
-3. Back or **Close** closes the sheet.\
-   The screen has one handler of Back, which closes the top layer first: the sheet, and with the next Back the pairing, the pairing form or the question before **Forget PC** under it.
-4. The row keeps its height while the version comes, so it MUST NOT move other content.\
-   It fits a width of 320 CSS pixels inside the [window insets](#window-insets).\
-   If the text is too wide for one line, the button moves below the version.
 
 ## PC preview
 
@@ -336,7 +331,8 @@ The app has no image viewer: a copy of an image opens in another app, which zoom
 CI runs the Android job in the full suite and for each change that reaches the Android app ([CI selection](../conventions/git.md#ci-selection)).\
 The job runs clippy on the app core for ARM64 Android and builds the debug APK for ARM64 devices.\
 It then builds a debug APK for x86_64, starts an emulator of Android 17 (API 37.2) with KVM on the Linux runner, and runs `apps/desktop/e2e-app/android.test.ts` there with a disposable loopback PC engine.\
-The check opens [Settings](#settings) from both screens, restarts the app and resets its preferences with a draft and a terminal on that connection.\
+The check opens the licenses in [Settings](#settings) from both screens and checks the focus after each Back.\
+It restarts the app and resets its preferences with a draft and a terminal on that connection.\
 The emulator uses the image for automated tests (`aosp_atd`), because SurfaceFlinger of the images with the Google APIs restarts again and again in emulator 37.3 on the runner.\
 With `VVORKFLOW_ANDROID_RELEASE_CHECK=1`, the check also calls `check_release` and requires a tag or none, which tests the HTTPS path of the app core on Android.\
 CI does not set the variable, so its result does not depend on GitHub.\

@@ -87,9 +87,12 @@ export const ComputersForget: Story = {
 }
 /** A newer release, in the row below the PCs. */
 export const ComputersUpdate: Story = { parameters: { release: 'v0.20.0' } }
-/** Third-party licenses, from the last row of the PCs screen. */
-export const ComputersLicenses: Story = {
+/** Third-party licenses, from the last row of Settings. */
+export const SettingsLicenses: Story = {
   play: async ({ canvas, userEvent }) => {
+    await userEvent.click(
+      await canvas.findByRole('button', { name: 'Settings' }),
+    )
     await userEvent.click(
       await canvas.findByRole('button', { name: 'Third-party licenses' }),
     )
@@ -290,7 +293,7 @@ export const SettingsLandscape: Story = {
 }
 export const ComputersForgetLandscape: Story = { ...ComputersForget }
 export const ComputersUpdateLandscape: Story = { ...ComputersUpdate }
-export const ComputersLicensesLandscape: Story = { ...ComputersLicenses }
+export const SettingsLicensesLandscape: Story = { ...SettingsLicenses }
 export const WorkspacesLandscape: Story = { ...Workspaces }
 export const OpenCopyLandscape: Story = { ...OpenCopy }
 export const FilesLandscape: Story = { ...Files }

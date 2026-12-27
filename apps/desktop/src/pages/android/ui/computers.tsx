@@ -15,7 +15,6 @@ import {
 } from '../api/computers'
 import { useSystemBack } from '../model/back'
 import { Failure, IconAction, Note, Row } from './controls'
-import { AboutRow } from './about-row'
 import { SettingsButton, type OpenSettings } from './settings'
 import { UpdateNotice } from './update-notice'
 
@@ -37,7 +36,6 @@ export function Computers({
   const [address, setAddress] = useState('')
   const [code, setCode] = useState<string>()
   const [confirmed, setConfirmed] = useState(false)
-  const [licenses, setLicenses] = useState(false)
   const attempt = useRef<string | undefined>(undefined)
   const form = adding || saved.data?.length === 0
   // Forgetting a PC also deletes its local drafts: count them for the question.
@@ -67,15 +65,7 @@ export function Computers({
     }
     setError(undefined)
   }
-  // One Back closes the top layer: the sheet of the licenses, then the
-  // pairing, the form or the question before Forget PC.
-  useSystemBack(
-    licenses
-      ? () => setLicenses(false)
-      : adding || removing || (busy && form)
-        ? cancel
-        : undefined,
-  )
+  useSystemBack(adding || removing || (busy && form) ? cancel : undefined)
 
   async function open(pc: Computer) {
     setBusy(true)
@@ -311,7 +301,6 @@ export function Computers({
           </section>
         )}
         <UpdateNotice failure={error} />
-        <AboutRow open={licenses} setOpen={setLicenses} />
       </div>
     </main>
   )

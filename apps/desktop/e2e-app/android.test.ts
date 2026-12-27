@@ -133,6 +133,21 @@ test(
     const wrap = () => page.getByRole('switch', { name: 'Editor word wrap' })
     const automatic = () =>
       page.getByRole('switch', { name: 'Automatic update checks' })
+    const licenses = 'Third-party licenses'
+    const version = /^vvorkflow \d+\.\d+\.\d+$/
+    const checkLicenses = async () => {
+      const settings = page.getByRole('main', { name: 'Settings' })
+      await expect(settings.getByText(version)).toBeVisible()
+      await tap(licenses)
+      const sheet = page.getByRole('dialog', { name: licenses })
+      // A local debug APK can omit the notices.
+      await expect(sheet).toContainText(
+        /Third-party software in vvorkflow|This development build has no third-party notices/,
+      )
+      adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+      await expect(sheet).toBeHidden()
+      await expect(button(licenses)).toBeFocused()
+    }
     const resetSettings = async () => {
       await tap('Reset settings')
       await tap('Reset')
@@ -143,6 +158,8 @@ test(
     await page
       .getByRole('heading', { name: /Your PCs|Connect to a PC/ })
       .waitFor()
+    await expect(button(licenses)).toHaveCount(0)
+    await expect(page.getByText(version)).toHaveCount(0)
     // Back must close Settings even on the root screen, where it would
     // otherwise leave the activity. Start from defaults on repeat runs.
     await tap('Settings')
@@ -156,6 +173,7 @@ test(
     await wrap().click()
     await automatic().click()
     await expect(automatic()).not.toBeChecked()
+    await checkLicenses()
     adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
     await expect(button('Settings')).toBeFocused()
     if (await button('Pair another PC').isVisible())
@@ -212,7 +230,8 @@ test(
     await tap('Settings')
     await expect(fileSize()).toContainText('17px')
     await expect(wrap()).not.toBeChecked()
-    await back()
+    await checkLicenses()
+    adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
     await expect(button('Settings')).toBeFocused()
     await expect(page.getByText(/private-project/)).toHaveCount(0)
     await tap(/^group /)

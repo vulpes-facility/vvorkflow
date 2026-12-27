@@ -1,7 +1,7 @@
 //! The reader of the third-party notices (`docs/conventions/release.md`,
 //! "Third-party notices"): the file that the build puts in the web bundle,
 //! which the app core reads from the assets of its executable, with no
-//! network. The desktop app and Android show it from About.
+//! network. About on the desktop and Settings on Android show them.
 
 use tauri::AppHandle;
 
