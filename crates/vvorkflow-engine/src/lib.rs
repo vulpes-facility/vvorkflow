@@ -361,6 +361,10 @@ pub struct Engine {
     changes: RwLock<()>,
     /// What remote clients reach (`sharing.rs`).
     sharing: sharing::Sharing,
+    /// The worktrees whose commit runs: a commit runs outside the lock of the
+    /// changes, and each other change of Git in its worktree waits for it
+    /// (`source_control.rs`).
+    commits: source_control::Commits,
 }
 
 /// The projects root, opened as a handle when the engine starts.
@@ -403,6 +407,7 @@ impl Engine {
             file_lists: file_lists::FileLists::new(file_lists::IDLE),
             changes: RwLock::default(),
             sharing: sharing::Sharing::default(),
+            commits: source_control::Commits::default(),
         })
         .inspect(Engine::refresh_sharing)
     }

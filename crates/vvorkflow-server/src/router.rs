@@ -10,10 +10,11 @@ use serde_json::Value;
 use tokio::sync::{Notify, mpsc, oneshot};
 use tokio_tungstenite::tungstenite::Message;
 use vvorkflow_protocol::{
-    EngineError, ListSessions, MAX_OPEN_REQUESTS, Request, Response, SessionInfo,
+    CLEAR_SESSION_PROTOCOL, EngineError, ErrorCode, Event, ListSessions, MAX_OPEN_REQUESTS,
+    Request, Response, SessionDetached, SessionInfo,
 };
 
-use crate::client::{Flow, Reach};
+use crate::client::{Ended, Flow, Reach};
 use crate::{Endpoint, EngineClient, Token};
 
 pub(crate) const WORKBENCH: &str = "/workbench/v1";
@@ -189,6 +190,22 @@ impl SessionRouter {
         let Some((_, client)) = others.iter().find(|(other, _)| other.name() == name) else {
             return false;
         };
+        // An engine of an earlier protocol does not know `session.clear`:
+        // the answer is fixed, and the web UI clears only its view.
+        if matches!(request, Request::ClearSession(_))
+            && client
+                .protocol()
+                .is_some_and(|protocol| protocol < CLEAR_SESSION_PROTOCOL)
+        {
+            let refusal = EngineError {
+                code: ErrorCode::FailedPrecondition,
+                message: "The engine of this terminal is of an earlier version, which cannot \
+                          clear it: only this view clears."
+                    .into(),
+            };
+            crate::connection::reply(send, id, Err::<Value, _>(refusal)).await;
+            return true;
+        }
         let (queued, wait) = oneshot::channel();
         let barrier = matches!(request, Request::AttachSession(_)).then_some(wait);
         let value = client.request_before_frames(request.clone(), barrier).await;
@@ -211,13 +228,29 @@ impl SessionRouter {
                 continue;
             }
             let routes = Arc::downgrade(&self.routes);
+            let flow = Arc::downgrade(&self.flow);
             let source = name.clone();
-            let on_end = Arc::new(move |session| {
-                // Never wait for the router lock in the socket reader:
-                // it may be reading the answer that releases that lock.
-                if let Some(routes) = routes.upgrade() {
-                    let source = source.clone();
-                    tokio::spawn(async move { routes.ended(source, session).await });
+            let on_end = Arc::new(move |ended| {
+                let Some(routes) = routes.upgrade() else {
+                    return;
+                };
+                match ended {
+                    // Never wait for the router lock in the socket reader:
+                    // it may be reading the answer that releases that lock.
+                    Ended::Session(session) => {
+                        let source = source.clone();
+                        tokio::spawn(async move { routes.ended(source, session).await });
+                    }
+                    // Only the sessions of this engine lost their
+                    // attachments: the connection of the workbench stays.
+                    Ended::Connection => {
+                        let sessions = routes.owned_by(&source);
+                        if let Some(flow) = flow.upgrade()
+                            && !sessions.is_empty()
+                        {
+                            flow.event(&Event::SessionDetached(SessionDetached { sessions }));
+                        }
+                    }
                 }
             });
             let older = found.earlier_than(endpoint);
@@ -309,7 +342,9 @@ pub(crate) struct Routing {
 impl Routing {
     /// Starts the task that answers on `answers`. It ends with the routing.
     pub(crate) fn start(router: Arc<SessionRouter>, answers: mpsc::Sender<Message>) -> Routing {
-        let (jobs, queue) = mpsc::channel(MAX_OPEN_REQUESTS);
+        // The ordered requests of the sessions have places of their own in
+        // the client, apart from the other requests (`client.rs`).
+        let (jobs, queue) = mpsc::channel(2 * MAX_OPEN_REQUESTS);
         let (back, unrouted) = mpsc::channel(MAX_OPEN_REQUESTS);
         let worker = tokio::spawn(route(router, queue, answers, back)).abort_handle();
         Routing {
@@ -389,6 +424,18 @@ impl Routes {
         self.owners
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// The sessions of the earlier engine of the endpoint `name`, in order.
+    fn owned_by(&self, name: &str) -> Vec<String> {
+        let mut sessions: Vec<String> = self
+            .owners()
+            .iter()
+            .filter(|(_, owner)| *owner == name)
+            .map(|(session, _)| session.clone())
+            .collect();
+        sessions.sort();
+        sessions
     }
 
     /// The last observed end can retire this engine without a new UI

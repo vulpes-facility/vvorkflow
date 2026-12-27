@@ -240,7 +240,7 @@ async function request<M extends Method>(
  * Starts the connection: the engine checks the protocol version of the app.
  *
  * @returns The protocol version and the projects root. Throws
- *   `failedPrecondition` when the engine uses another protocol, with both
+ *   `connectionRefused` when the engine uses another protocol, with both
  *   versions and the side to update, or did not start, for example because
  *   the projects root is not a folder, and `unavailable` when the app core
  *   cannot reach the engine.
@@ -803,10 +803,10 @@ let mediaBase: Promise<string> | undefined
 
 function baseOfMedia(): Promise<string> {
   const scheme = () => convertFileSrc('', 'vvfile')
-  mediaBase ??= invoke<string | null>('media_base').then(
-    (base) => base ?? scheme(),
-    scheme,
-  )
+  // A refusal or a reply of another shape falls back to the scheme too.
+  mediaBase ??= invoke('media_base')
+    .then((base) => z.string().nullable().parse(base) ?? scheme())
+    .catch(scheme)
   return mediaBase
 }
 

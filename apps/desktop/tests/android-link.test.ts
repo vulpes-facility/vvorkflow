@@ -15,7 +15,7 @@ const welcome = { protocol: 21, root: '/code', permissions: ['files.read'] }
 
 /**
  * The app core of the phone: `hello` answers, fails while the network is
- * down (`unavailable`), or gets the refusal of the PC (`failedPrecondition`).
+ * down (`unavailable`), or gets the refusal of the PC (`connectionRefused`).
  */
 function phone() {
   const state = {
@@ -35,7 +35,7 @@ function phone() {
       throw { code: 'unavailable', message: 'Cannot connect to the PC.' }
     if (state.answer === 'refused')
       throw {
-        code: 'failedPrecondition',
+        code: 'connectionRefused',
         message: 'The protocols differ: client 21, engine 22. Update this app.',
       }
     return welcome
@@ -97,7 +97,7 @@ describe('the link of the phone to a PC after the connection ends', () => {
     expect(core.state.hellos).toBe(probes)
     expect(connection.recovery.reconnecting()).toBe(false)
     expect(connection.link.snapshot().refused).toMatchObject({
-      code: 'failedPrecondition',
+      code: 'connectionRefused',
       message: 'The protocols differ: client 21, engine 22. Update this app.',
     })
     expect(restored).not.toHaveBeenCalled()

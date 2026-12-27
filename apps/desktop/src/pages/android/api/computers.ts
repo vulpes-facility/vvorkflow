@@ -35,16 +35,20 @@ export async function pair(
   channel.onmessage = (value) => show(code.parse(value).code)
   return pc.parse(await invoke('pc_pair', { attempt, name, address, channel }))
 }
-export function decide(attempt: string, approve: boolean) {
-  return invoke<void>('pc_decide', { attempt, approve })
+export async function decide(attempt: string, approve: boolean) {
+  z.null().parse(await invoke('pc_decide', { attempt, approve }))
 }
 /** Forgets a PC with its local workspace backups. */
 export function forget(id: string) {
   return invoke<void>('pc_forget', { id })
 }
 /** The unsaved drafts that forgetting a PC deletes. Deletes nothing. */
-export function draftCount(id: string) {
-  return invoke<number>('pc_drafts', { id })
+export async function draftCount(id: string) {
+  return z
+    .number()
+    .int()
+    .nonnegative()
+    .parse(await invoke('pc_drafts', { id }))
 }
 export interface CopyTarget {
   id: string

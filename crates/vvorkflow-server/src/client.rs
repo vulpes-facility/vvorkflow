@@ -11,7 +11,7 @@ use std::collections::HashMap;
 
 use std::io;
 
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -55,11 +55,12 @@ const ANSWER: Duration = Duration::from_secs(10);
 #[cfg(feature = "host")]
 const TURN: Duration = Duration::from_secs(60);
 
-/// The time with no message of the engine after which the client sends a
-/// ping, and then the time in which a pong or another message must come
-/// before the client ends the connection. A network that drops with no reset
-/// gives no error for a long time, or never on an idle connection; this ends
-/// it in at most twice this time after the last message
+/// The time with no byte in either direction after which the client sends a
+/// ping, and then the time in which a byte, such as of the pong, must come
+/// or go before the client ends the connection. A network that drops with no
+/// reset gives no error for a long time, or never on an idle connection; this
+/// ends it in at most twice this time after the last byte, and a large
+/// message that moves over a slow link keeps the connection
 /// (`docs/architecture/limits.md`).
 const KEEPALIVE: Duration = Duration::from_secs(20);
 
@@ -68,7 +69,101 @@ const KEEPALIVE: Duration = Duration::from_secs(20);
 pub(crate) trait Transport: AsyncRead + AsyncWrite + Send + Unpin {}
 impl<T: AsyncRead + AsyncWrite + Send + Unpin> Transport for T {}
 
-type Socket = tokio_tungstenite::WebSocketStream<Box<dyn Transport>>;
+type Socket = tokio_tungstenite::WebSocketStream<Tracked>;
+
+/// The time of the last byte that a connection read or wrote, on the clock
+/// of the runtime.
+struct Heard {
+    start: tokio::time::Instant,
+    last: AtomicU64,
+}
+
+impl Heard {
+    fn mark(&self) {
+        let now = self.start.elapsed().as_millis() as u64;
+        self.last.store(now, Ordering::Relaxed);
+    }
+
+    /// The time since the last byte.
+    fn quiet(&self) -> Duration {
+        let now = self.start.elapsed().as_millis() as u64;
+        Duration::from_millis(now.saturating_sub(self.last.load(Ordering::Relaxed)))
+    }
+}
+
+/// A transport that marks each byte that it reads, and each byte that it
+/// writes after the stream made it wait ([`Heard`]): a stream that takes
+/// bytes after a wait shows that the engine took the earlier ones, while a
+/// write that the buffer of the system takes at once shows nothing, such as
+/// a ping to an engine that is gone.
+pub(crate) struct Tracked {
+    inner: Box<dyn Transport>,
+    heard: Arc<Heard>,
+    waited: bool,
+}
+
+impl Tracked {
+    fn new(inner: Box<dyn Transport>) -> Tracked {
+        Tracked {
+            inner,
+            heard: Arc::new(Heard {
+                start: tokio::time::Instant::now(),
+                last: AtomicU64::new(0),
+            }),
+            waited: false,
+        }
+    }
+}
+
+impl AsyncRead for Tracked {
+    fn poll_read(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<io::Result<()>> {
+        let this = self.get_mut();
+        let before = buf.filled().len();
+        let poll = std::pin::Pin::new(&mut this.inner).poll_read(cx, buf);
+        if matches!(poll, std::task::Poll::Ready(Ok(()))) && buf.filled().len() > before {
+            this.heard.mark();
+        }
+        poll
+    }
+}
+
+impl AsyncWrite for Tracked {
+    fn poll_write(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> std::task::Poll<io::Result<usize>> {
+        let this = self.get_mut();
+        let poll = std::pin::Pin::new(&mut this.inner).poll_write(cx, buf);
+        match poll {
+            std::task::Poll::Pending => this.waited = true,
+            std::task::Poll::Ready(Ok(count)) if count > 0 && this.waited => {
+                this.waited = false;
+                this.heard.mark();
+            }
+            _ => {}
+        }
+        poll
+    }
+
+    fn poll_flush(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<io::Result<()>> {
+        std::pin::Pin::new(&mut self.get_mut().inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<io::Result<()>> {
+        std::pin::Pin::new(&mut self.get_mut().inner).poll_shutdown(cx)
+    }
+}
 type Pending = Arc<Mutex<Waiting>>;
 
 /// The bytes of the events and the frames that the web UI did not take yet,
@@ -95,7 +190,21 @@ impl<F: Fn(Vec<u8>) + Send + Sync> StreamSink for F {
 }
 
 type Sink = Arc<dyn StreamSink>;
-type OnEnd = Arc<dyn Fn(String) + Send + Sync>;
+type OnEnd = Arc<dyn Fn(Ended) + Send + Sync>;
+
+/// An end that a client of an earlier engine tells its router
+/// ([`EngineClient::other`]).
+#[cfg_attr(
+    not(feature = "host"),
+    expect(dead_code, reason = "only the router of a host reads the ends")
+)]
+pub(crate) enum Ended {
+    /// The engine sent `session.ended` for this session.
+    Session(String),
+    /// The connection ended: in place of `connection.closed`, the router
+    /// tells the workbench which sessions to attach again.
+    Connection,
+}
 
 /// The stream to the web UI, and the bytes on it that the web UI did not
 /// take yet. The clients of a router share one.
@@ -146,8 +255,13 @@ impl Flow {
     }
 
     fn closed(&self) {
-        let event = Event::ConnectionClosed(ConnectionClosed {});
-        self.pass(serde_json::to_vec(&event).unwrap_or_default());
+        self.event(&Event::ConnectionClosed(ConnectionClosed {}));
+    }
+
+    /// Passes an event on, as an event of a connection.
+    pub(crate) fn event(&self, event: &Event) {
+        // A serde type of the protocol always serializes.
+        self.pass(serde_json::to_vec(event).unwrap_or_default());
     }
 
     /// Returns when the web UI took enough bytes for the client to read on.
@@ -163,10 +277,12 @@ impl Flow {
 }
 
 /// Passes the events and the frames of one connection on, and then
-/// `connection.closed` once, after the last of them.
+/// `connection.closed` once, after the last of them; for a client of an
+/// earlier engine, [`Ended::Connection`] to its router in place of it.
 struct Relay {
     flow: Arc<Flow>,
     closed: Mutex<bool>,
+    on_end: Option<OnEnd>,
 }
 
 impl Relay {
@@ -185,9 +301,17 @@ impl Relay {
             .closed
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if !*closed {
-            *closed = true;
-            self.flow.closed();
+        if *closed {
+            return;
+        }
+        *closed = true;
+        match &self.on_end {
+            // No frame of the connection passes after this.
+            Some(notify) => {
+                drop(closed);
+                notify(Ended::Connection);
+            }
+            None => self.flow.closed(),
         }
     }
 
@@ -229,9 +353,16 @@ pub struct EngineClient {
     /// The places of the open requests: the engine closes a connection with
     /// more than `MAX_OPEN_REQUESTS`, so a request waits here for a place.
     open: Arc<Semaphore>,
+    /// The places of the requests of the terminal sessions that keep their
+    /// order ([`keeps_order`]), apart from the others, so that a key never
+    /// waits behind a slow request, such as a save or a search.
+    ordered: Arc<Semaphore>,
     #[cfg(feature = "host")]
     start: Duration,
     flow: Arc<Flow>,
+    /// The protocol version that the engine took at the last `hello`, or 0
+    /// before the first one.
+    spoken: AtomicU32,
 }
 
 #[derive(Default)]
@@ -395,10 +526,19 @@ impl EngineClient {
             target,
             connection: Default::default(),
             open: Arc::new(Semaphore::new(MAX_OPEN_REQUESTS)),
+            ordered: Arc::new(Semaphore::new(MAX_OPEN_REQUESTS)),
             #[cfg(feature = "host")]
             start: START,
             flow,
+            spoken: AtomicU32::new(0),
         }
+    }
+
+    /// The protocol version that the engine took at the last `hello`: for
+    /// an engine of an earlier version, which takes an earlier protocol.
+    #[cfg(feature = "host")]
+    pub(crate) fn protocol(&self) -> Option<u32> {
+        Some(self.spoken.load(Ordering::Acquire)).filter(|protocol| *protocol > 0)
     }
 
     /// Sets the stream of the web UI: each event and each binary frame of the
@@ -448,8 +588,8 @@ impl EngineClient {
         }
     }
 
-    /// Closes the connection with `connection.closed` on the stream, so that
-    /// the web UI attaches the sessions of that connection again.
+    /// Closes the connection with [`Ended::Connection`] to the router, so
+    /// that the web UI attaches the sessions of that connection again.
     #[cfg(feature = "host")]
     async fn close(&self) {
         drop(self.connection.lock().await.current.take());
@@ -593,7 +733,12 @@ impl EngineClient {
         request: Request,
         queued: Option<oneshot::Receiver<()>>,
     ) -> Result<Value, EngineError> {
-        let place = Arc::clone(&self.open)
+        let places = if keeps_order(&request) {
+            &self.ordered
+        } else {
+            &self.open
+        };
+        let place = Arc::clone(places)
             .acquire_owned()
             .await
             .map_err(|_| refused("The client is closed.".to_owned()))?;
@@ -650,8 +795,21 @@ impl EngineClient {
         }
     }
 
-    /// Opens a connection: to the engine that listens, or to a new one.
+    /// Opens a connection: to the engine that listens, or to a new one. A
+    /// connection that one side refuses fails with
+    /// `connectionRefused`, so that the web UI tells it from an answer of an
+    /// engine that serves the connection, and from an engine that it cannot
+    /// reach (`unavailable`).
     async fn establish(&self) -> Result<Connection, EngineError> {
+        self.open_connection().await.map_err(|mut error| {
+            if error.code == ErrorCode::FailedPrecondition {
+                error.code = ErrorCode::ConnectionRefused;
+            }
+            error
+        })
+    }
+
+    async fn open_connection(&self) -> Result<Connection, EngineError> {
         match &self.target {
             #[cfg(feature = "host")]
             Target::Remote { address, .. } => self.establish_peer(address).await,
@@ -732,7 +890,10 @@ impl EngineClient {
                 .await
                 .map_err(|_| Refused::Absent)?;
             match receive(&mut socket).await {
-                Some(ServerMessage::Result { result, .. }) => return Ok((socket, result)),
+                Some(ServerMessage::Result { result, .. }) => {
+                    self.spoken.store(protocol, Ordering::Release);
+                    return Ok((socket, result));
+                }
                 Some(ServerMessage::Error { error, .. })
                     if error.code == ErrorCode::FailedPrecondition =>
                 {
@@ -831,22 +992,25 @@ impl EngineClient {
         let config = WebSocketConfig::default()
             .max_message_size(Some(MAX_ENGINE_MESSAGE))
             .max_frame_size(Some(MAX_ENGINE_MESSAGE));
-        let (socket, _reply) =
-            tokio_tungstenite::client_async_with_config(request, stream, Some(config))
-                .await
-                .map_err(|error| match error {
-                    tokio_tungstenite::tungstenite::Error::Http(response)
-                        if response.status() == StatusCode::UNAUTHORIZED =>
-                    {
-                        Refused::Failed(refused("The remote engine refuses the token.".to_owned()))
-                    }
-                    tokio_tungstenite::tungstenite::Error::Http(response)
-                        if response.status() == StatusCode::FORBIDDEN =>
-                    {
-                        Refused::Failed(refused("This device cannot open the workbench.".into()))
-                    }
-                    _ => Refused::Absent,
-                })?;
+        let (socket, _reply) = tokio_tungstenite::client_async_with_config(
+            request,
+            Tracked::new(stream),
+            Some(config),
+        )
+        .await
+        .map_err(|error| match error {
+            tokio_tungstenite::tungstenite::Error::Http(response)
+                if response.status() == StatusCode::UNAUTHORIZED =>
+            {
+                Refused::Failed(refused("The remote engine refuses the token.".to_owned()))
+            }
+            tokio_tungstenite::tungstenite::Error::Http(response)
+                if response.status() == StatusCode::FORBIDDEN =>
+            {
+                Refused::Failed(refused("This device cannot open the workbench.".into()))
+            }
+            _ => Refused::Absent,
+        })?;
         #[cfg(feature = "host")]
         if let Target::Other {
             scope: Some(scope), ..
@@ -874,12 +1038,14 @@ impl Connection {
 
     /// Starts the writer and the reader of an open socket.
     fn run(socket: Socket, flow: Arc<Flow>, on_end: Option<OnEnd>) -> Connection {
+        let heard = Arc::clone(&socket.get_ref().heard);
         let (mut sink, mut source) = socket.split();
         let (outbox, mut queue) = mpsc::channel::<Message>(64);
         let pending: Pending = Arc::default();
         let relay = Arc::new(Relay {
             flow: Arc::clone(&flow),
             closed: Mutex::new(false),
+            on_end: on_end.clone(),
         });
         let answers = Arc::clone(&pending);
         let ending = Arc::clone(&relay);
@@ -907,17 +1073,31 @@ impl Connection {
                 // While the web UI did not take enough, the engine waits, so
                 // that its limits apply, and no queue of the app grows.
                 flow.wait_for_room().await;
-                // The silence of the engine counts only while the client
-                // reads. Each message, a pong too, shows that it is there.
-                let next = match tokio::time::timeout(KEEPALIVE, source.next()).await {
-                    Ok(next) => next,
-                    Err(_) => {
-                        if let Some(ping) = ping.upgrade() {
-                            let _ = ping.try_send(Message::Ping(Default::default()));
+                // The silence counts only while the client reads. Each byte
+                // in either direction, of a pong too, shows that the engine
+                // is there.
+                let reading = tokio::time::Instant::now();
+                let mut pinged = None;
+                let next = loop {
+                    let quiet = heard.quiet().min(reading.elapsed());
+                    if quiet >= 2 * KEEPALIVE {
+                        break None;
+                    }
+                    let wait = if quiet < KEEPALIVE {
+                        KEEPALIVE - quiet
+                    } else {
+                        // One ping after each byte.
+                        let last = heard.last.load(Ordering::Relaxed);
+                        if pinged != Some(last) {
+                            if let Some(ping) = ping.upgrade() {
+                                let _ = ping.try_send(Message::Ping(Default::default()));
+                            }
+                            pinged = Some(last);
                         }
-                        tokio::time::timeout(KEEPALIVE, source.next())
-                            .await
-                            .unwrap_or_default()
+                        2 * KEEPALIVE - quiet
+                    };
+                    if let Ok(next) = tokio::time::timeout(wait, source.next()).await {
+                        break next;
                     }
                 };
                 let Some(Ok(message)) = next else {
@@ -944,7 +1124,7 @@ impl Connection {
                     if let Ok(event) = serde_json::from_str::<Event>(&text) {
                         ending.pass(text.as_bytes().to_vec());
                         if let (Some(notify), Event::SessionEnded(ended)) = (&on_end, event) {
-                            notify(ended.session);
+                            notify(Ended::Session(ended.session));
                         }
                         continue;
                     }
@@ -1023,6 +1203,22 @@ fn refused(message: String) -> EngineError {
     }
 }
 
+/// Whether the engine does `request` when it reads it, in the order of the
+/// requests of its session (`docs/architecture/protocol.md`, rule 10): such a
+/// request never waits for a worker of the engine, and it has places of its
+/// own in the client (rule 8).
+fn keeps_order(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::AttachSession(_)
+            | Request::DetachSession(_)
+            | Request::HideSession(_)
+            | Request::WriteSession(_)
+            | Request::ClearSession(_)
+            | Request::ResizeSession(_)
+    )
+}
+
 /// The client cannot reach the engine now, and the same request can succeed
 /// later (`unavailable`): the web UI waits for the engine, and does not show
 /// a refusal (`docs/architecture/protocol.md`, rule 14).
@@ -1086,7 +1282,7 @@ mod tests {
     ) {
         let (near, far) = tokio::io::duplex(4 * 1024 * 1024);
         let engine = tokio::spawn(tokio_tungstenite::accept_async(far));
-        let near: Box<dyn Transport> = Box::new(near);
+        let near = Tracked::new(Box::new(near));
         let (client, _) = tokio_tungstenite::client_async("ws://localhost/", near)
             .await
             .unwrap();
@@ -1116,12 +1312,65 @@ mod tests {
         address
     }
 
+    /// Each open place of the client holds a slow request, as a save over a
+    /// slow link does: a key still goes at once, because the ordered
+    /// requests of the sessions have places of their own.
+    #[tokio::test]
+    async fn a_key_never_waits_behind_slow_requests() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        // An engine that answers `hello` and each key, and no other request.
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+            while let Some(Ok(Message::Text(text))) = socket.next().await {
+                let message = serde_json::from_str::<Value>(&text).unwrap();
+                let result = match message["method"].as_str() {
+                    Some("hello") => serde_json::json!({"protocol": PROTOCOL_VERSION, "root": "/"}),
+                    Some("session.write") => serde_json::json!({}),
+                    _ => continue,
+                };
+                let answer = serde_json::json!({"id": message["id"], "result": result});
+                socket
+                    .send(Message::text(answer.to_string()))
+                    .await
+                    .unwrap();
+            }
+        });
+        let client = Arc::new(EngineClient::remote(address, token()));
+        client
+            .request(Request::Hello(vvorkflow_protocol::Hello {
+                protocol: PROTOCOL_VERSION,
+            }))
+            .await
+            .unwrap();
+        let mut slow = Vec::new();
+        for _ in 0..MAX_OPEN_REQUESTS {
+            let client = Arc::clone(&client);
+            slow.push(tokio::spawn(async move {
+                client
+                    .request(Request::ListProjects(vvorkflow_protocol::ListProjects {}))
+                    .await
+            }));
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let key = Request::WriteSession(vvorkflow_protocol::WriteSession {
+            session: "5f0c2a9e41b7d386".into(),
+            data: "YQ==".into(),
+        });
+        let answer = tokio::time::timeout(Duration::from_secs(5), client.request(key)).await;
+        assert!(matches!(answer, Ok(Ok(_))), "{answer:?}");
+        for request in slow {
+            request.abort();
+        }
+    }
+
     fn token() -> crate::Token {
         crate::Token::new("0123456789abcdefghijklmnopqrstuvwxyz-_ABCDEF").unwrap()
     }
 
     /// An engine of another protocol refuses: the client keeps both versions
-    /// and names the side to update (`failedPrecondition`), also for the text
+    /// and names the side to update (`connectionRefused`), also for the text
     /// of an earlier engine. No engine is `unavailable`, and the web UI waits
     /// for it.
     #[tokio::test]
@@ -1145,7 +1394,7 @@ mod tests {
                 .request(Request::ListProjects(vvorkflow_protocol::ListProjects {}))
                 .await
                 .unwrap_err();
-            assert_eq!(error.code, ErrorCode::FailedPrecondition);
+            assert_eq!(error.code, ErrorCode::ConnectionRefused);
             assert_eq!(error.message, said);
         }
 
@@ -1222,6 +1471,133 @@ mod tests {
 
     /// The time that a test waits for something that must not come.
     const LONG: Duration = Duration::from_secs(600);
+
+    /// A stream that lets 1 KiB through each second, as a slow link does.
+    struct Slow {
+        inner: tokio::io::DuplexStream,
+        wait: Option<std::pin::Pin<Box<tokio::time::Sleep>>>,
+    }
+
+    impl AsyncRead for Slow {
+        fn poll_read(
+            self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+            buf: &mut tokio::io::ReadBuf<'_>,
+        ) -> std::task::Poll<io::Result<()>> {
+            std::pin::Pin::new(&mut self.get_mut().inner).poll_read(cx, buf)
+        }
+    }
+
+    impl AsyncWrite for Slow {
+        fn poll_write(
+            self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+            buf: &[u8],
+        ) -> std::task::Poll<io::Result<usize>> {
+            let this = self.get_mut();
+            if let Some(wait) = &mut this.wait {
+                std::task::ready!(wait.as_mut().poll(cx));
+            }
+            this.wait = Some(Box::pin(tokio::time::sleep(Duration::from_secs(1))));
+            let part = &buf[..buf.len().min(1024)];
+            std::pin::Pin::new(&mut this.inner).poll_write(cx, part)
+        }
+
+        fn poll_flush(
+            self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<io::Result<()>> {
+            std::pin::Pin::new(&mut self.get_mut().inner).poll_flush(cx)
+        }
+
+        fn poll_shutdown(
+            self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<io::Result<()>> {
+            std::pin::Pin::new(&mut self.get_mut().inner).poll_shutdown(cx)
+        }
+    }
+
+    // A large event over a slow link takes longer than the silence that ends
+    // a connection, but its bytes move: the connection stays, and the event
+    // comes whole.
+    #[tokio::test(start_paused = true)]
+    async fn a_large_message_over_a_slow_link_keeps_the_connection() {
+        let (near, far) = tokio::io::duplex(4 * 1024 * 1024);
+        let slow = Slow {
+            inner: far,
+            wait: None,
+        };
+        let engine = tokio::spawn(tokio_tungstenite::accept_async(slow));
+        let (socket, _) =
+            tokio_tungstenite::client_async("ws://localhost/", Tracked::new(Box::new(near)))
+                .await
+                .unwrap();
+        let mut engine = engine.await.unwrap().unwrap();
+        let (flow, mut stream) = web_ui();
+        let start = tokio::time::Instant::now();
+        let connection = Connection::run(socket, flow, None);
+        // An event of 100 KiB takes 100 seconds on this link.
+        let text = serde_json::json!({
+            "event": "mail.changed",
+            "params": {},
+            "padding": "x".repeat(100 * 1024),
+        })
+        .to_string();
+        let sending = tokio::spawn(async move {
+            engine.send(Message::text(text)).await.unwrap();
+            engine
+        });
+        let event = tokio::time::timeout(LONG, stream.recv())
+            .await
+            .expect("the event comes")
+            .unwrap();
+        assert!(!is_closed(&event), "the connection ended");
+        assert!(start.elapsed() > 2 * KEEPALIVE, "{:?}", start.elapsed());
+        assert!(!connection.is_gone());
+        drop(sending.await.unwrap());
+    }
+
+    // A large request over a slow link takes longer than the silence that
+    // ends a connection, and the engine says nothing while it reads: the
+    // bytes that the link takes keep the connection.
+    #[tokio::test(start_paused = true)]
+    async fn a_large_request_over_a_slow_link_keeps_the_connection() {
+        let (near, far) = tokio::io::duplex(4 * 1024);
+        let engine = tokio::spawn(tokio_tungstenite::accept_async(far));
+        let slow = Slow {
+            inner: near,
+            wait: None,
+        };
+        let (socket, _) =
+            tokio_tungstenite::client_async("ws://localhost/", Tracked::new(Box::new(slow)))
+                .await
+                .unwrap();
+        let mut engine = engine.await.unwrap().unwrap();
+        let (flow, _stream) = web_ui();
+        let start = tokio::time::Instant::now();
+        let connection = Connection::run(socket, flow, None);
+        let text = "x".repeat(100 * 1024);
+        connection
+            .outbox
+            .send(Message::text(text.clone()))
+            .await
+            .unwrap();
+        let received = tokio::time::timeout(LONG, async {
+            loop {
+                match engine.next().await {
+                    Some(Ok(Message::Text(got))) => return got,
+                    Some(Ok(_)) => {}
+                    other => panic!("the request does not come: {other:?}"),
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(received.len(), text.len());
+        assert!(start.elapsed() > 2 * KEEPALIVE, "{:?}", start.elapsed());
+        assert!(!connection.is_gone());
+    }
 
     // The network drops with no reset, as a relay or a laptop that sleeps
     // can do: the engine holds its socket, and reads and writes nothing.
@@ -1349,7 +1725,13 @@ mod tests {
             let _ = sink.send(bytes);
         }));
         let scope = crate::router::Scope::default();
-        let client = EngineClient::other(endpoint, flow, Arc::new(|_| ()), scope);
+        let (ends, mut ended) = mpsc::unbounded_channel();
+        let on_end = Arc::new(move |end| {
+            if let Ended::Connection = end {
+                let _ = ends.send(());
+            }
+        });
+        let client = EngineClient::other(endpoint, flow, on_end, scope);
         let request = client.request(Request::ListSessions(Default::default()));
         tokio::pin!(request);
         tokio::select! {
@@ -1359,8 +1741,13 @@ mod tests {
         // The clock moves on by itself to the answer time.
         tokio::time::pause();
         assert!(request.await.unwrap_err().message.contains("in time"));
-        let notice: Value = serde_json::from_slice(&stream.try_recv().unwrap()).unwrap();
-        assert_eq!(notice["event"], "connection.closed");
+        // The router hears the end, and tells the workbench which sessions
+        // attach again: the connection of the workbench stays.
+        assert!(ended.try_recv().is_ok(), "the router hears no end");
+        assert!(
+            stream.try_recv().is_err(),
+            "a notice of the whole connection"
+        );
         engine.abort();
     }
 }

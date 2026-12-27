@@ -56,6 +56,11 @@ const WRITE_TIME: Duration = Duration::from_secs(30);
 /// ends.
 const CLOSE_TIME: Duration = Duration::from_secs(1);
 
+/// The most output of one session in one take of the writer: the sessions
+/// take turns, so the echo of one terminal waits behind at most this much of
+/// the output of each other one.
+const TURN: usize = 16 * 1024;
+
 /// The id of the next connection, as a client of the sessions.
 static NEXT_CLIENT: AtomicU64 = AtomicU64::new(1);
 
@@ -272,10 +277,13 @@ impl Attached {
     fn take(&self) -> (Vec<Message>, Option<Instant>) {
         let mut messages = Vec::new();
         let mut due: Option<Instant> = None;
+        let mut more = false;
         let mut sessions = self.sessions();
         sessions.retain(|id, session| {
             let mut attached = true;
-            for delivery in session.take(self.client) {
+            let (deliveries, rest) = session.take_turn(self.client, TURN);
+            more |= rest;
+            for delivery in deliveries {
                 messages.push(match delivery {
                     Delivery::Screen {
                         columns,
@@ -329,6 +337,11 @@ impl Attached {
                 worktree: change.worktree,
                 paths: change.paths,
             })));
+        }
+        // The writer takes the rest at the next turn, after the answers that
+        // wait.
+        if more {
+            self.wake.notify_one();
         }
         (messages, due)
     }
@@ -686,10 +699,19 @@ where
     if remote && admission.is_none() {
         contracted.mark_changed();
     }
+    let mut retired = shared.retired.subscribe();
     let writer_state = tokio::select! {
         biased;
         () = origin.revoked() => { writer.abort(); Writer::Aborted },
         Ok(()) = contracted.changed(), if remote => { writer.abort(); Writer::Aborted },
+        // After a final handover of the primary role, a client of another
+        // device connects again, to the new primary, which serves its files
+        // and forwards the sessions of this engine. A local workbench gets
+        // `engine.retired` instead.
+        () = handed_over(&mut retired), if remote => {
+            close(&send, CloseCode::Restart, "A newer engine serves this computer. Connect again.").await;
+            Writer::Running
+        }
         () = read(&mut source, &send, &mut requests, &greeted, &stopping, &shared, &attached) => Writer::Running,
         () = hello_expires(&greeted, deadline) => Writer::Running,
         // A network client that answers no ping is gone: nothing more goes
@@ -1699,6 +1721,13 @@ async fn request_of(message: Message, send: &mpsc::Sender<Message>) -> Read {
 }
 
 /// Returns at the deadline when the client did not say `hello` before it.
+/// Returns when the engine handed the primary role over for good.
+async fn handed_over(retired: &mut tokio::sync::watch::Receiver<bool>) {
+    if retired.wait_for(|done| *done).await.is_err() {
+        std::future::pending::<()>().await;
+    }
+}
+
 async fn hello_expires(greeted: &AtomicBool, deadline: tokio::time::Instant) {
     tokio::time::sleep_until(deadline).await;
     if greeted.load(Ordering::Acquire) {

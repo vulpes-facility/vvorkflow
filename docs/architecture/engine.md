@@ -25,7 +25,11 @@
 5. On Windows, the folder is in the profile of the user, which other users cannot open.\
    The engine makes a named pipe with a random name, and writes the name and its process id to `engine-<version>.pipe` in the folder.\
    The pipe lets only its owner and the system open it, and it refuses remote clients.\
-   A client reads that file, and refuses a pipe whose server is not that process, or does not run as this user.
+   A client reads that file, and refuses a pipe whose server is not that process, or does not run as this user.\
+   The engine keeps 4 free instances of the pipe, so that a client connects at once, also while the engine is busy and does not accept.\
+   The engine replaces each instance that a client takes.\
+   When other clients took each free instance, a client waits for the next one for at most 10 seconds, as long as an engine has to answer `hello`.\
+   So a client on a busy computer, such as a loaded CI runner, does not fail while the engine runs late.
 6. Only one engine of each version listens on an endpoint.\
    The engine locks `engine-<version>.lock`, then removes a socket that an old engine of its version left, and then listens.
 7. The engine serves at most 32 clients, and apart from them at most 128 mail connections: the hooks and commands of agents, two for each agent that runs, and the mail links of other engines ([Mail](mail.md)).\
@@ -55,7 +59,7 @@
    Thus an app does not start a second engine of its version a moment after another app.\
    An engine has 10 seconds to answer `hello`; after them the app shows an error, and the next request tries again.\
    Each window has its own connection to its active engine and sends each request of the web UI on it with a new `id`.\
-   It keeps at most 16 requests open; a further request waits.\
+   It keeps at most 16 requests open, and apart from them 16 ordered requests of the terminal sessions; a further request waits.\
    When the engine sends a text that is not an answer and not an event, the app ends the connection, and each open request gets an error.\
    When the engine stops, the next request opens a new connection, and starts an engine when none listens.
 10. The engine keeps the same projects root until it stops.\
@@ -75,6 +79,8 @@ A running session keeps the engine and its [display values](protocol.md#desktop-
 The app retries an unexpected loss after 500 ms and doubles the delay after each failure up to 10 seconds.\
 A stop from the tray suspends recovery until a window asks for local work again.\
 On confirmed transfer of the primary role, the earlier engine drops its display values and sends `engine.retired` to local workbenches.\
+It ends each connection of another device, remote or direct, with the close code 1012 (service restart), so that its app core connects again to the new primary, which serves its files and forwards the sessions of the earlier engine ([Engine versions](#engine-versions), rule 3).\
+A transfer that is not confirmed keeps these connections.\
 The earlier app MUST stop launching its engine and show a request to relaunch.\
 Settings remain available and the rules for sessions of earlier engines still apply.\
 A transfer that rolls back keeps the earlier display values.
@@ -95,7 +101,7 @@ local workbench ─────► primary engine ◄───── paired work
    Only the current primary releases, so an earlier engine that does not answer cannot use up that time.\
    The previous owner stops accepting new connections and cancels pairing.\
    It removes each unconfirmed pairing grant before it releases the lock ([Desktop access and pairing](peers.md#desktop-access-and-pairing)).\
-   It keeps its sessions and the permission checks on existing connections.\
+   It keeps its sessions and the permission checks on existing connections until the transfer is confirmed ([Desktop base engine](#desktop-base-engine)).\
    The new owner takes the lock and opens the saved address before it confirms the handover.\
    If the address does not open, the new owner keeps the lock and its local work, and confirms the handover.\
    The connection manager shows the problem, and the new owner retries a busy or unavailable address as [Desktop access and pairing](peers.md#desktop-access-and-pairing) describes, also while the previous owner still frees the port as it drains.\
@@ -154,17 +160,20 @@ local workbench ─────► primary engine ◄───── paired work
      The workbench shows this version while the tab of the session is active ([Workspaces view](workbench.md#workspaces-view), rule 11).
    - A request that names a session goes to the engine of that session.\
      The primary checks its own sessions first and refreshes the list for an unknown session.\
-     `session.hide` (protocol 14) is the one exception: the primary does not send it to an earlier engine, which does not know it, and answers `notFound`, so that the session of an earlier engine sends its output to the terminal as before.
+     There are two exceptions, for the methods that an earlier engine of an earlier protocol does not know.\
+     The primary does not send `session.hide` (protocol 14) to an earlier engine, and answers `notFound`, so that the session of an earlier engine sends its output to the terminal as before.\
+     The primary does not send `session.clear` (protocol 18) to an earlier engine that took an earlier protocol at `hello`, and answers `failedPrecondition`, so that the web UI clears only its view ([Clear terminal](terminals.md#clear-terminal)).
    - The requests of a workbench for the earlier engines, and the part of `session.list` that asks them, go through one queue in the order that the workbench sent them.\
      The primary MUST NOT wait for an earlier engine before it reads the next request of the workbench.\
      So a slow earlier engine holds only the requests for its own sessions, and the input, the other requests and the events of the workbench go on.\
-     The queue holds at most 16 requests, the limit of open requests of a connection ([Limits](limits.md)), and the primary closes a connection that sends more.
+     The queue holds at most 32 requests, the limit of open requests of a connection and the places of the ordered requests of the sessions ([Protocol](protocol.md#protocol), rule 8), and the primary closes a connection that sends more.
    - `session.create` and each request that names no session go to its own engine.
    - The frames and the events of all its connections go to the one channel of the web UI, each in the order of its connection.\
      The limit of 1 MiB of the channel ([Protocol](protocol.md#protocol), rule 12) applies to the bytes of all its connections together, because the web UI tells the bytes that it took and not their connection.
-   - When one of its connections ends, the app core sends `connection.closed`, and the web UI attaches each terminal again ([Protocol](protocol.md#protocol), rules 13 and 14).\
+   - When its connection to an earlier engine ends, the primary sends `session.detached` with the sessions of that engine, and not `connection.closed`, because the connection of the workbench stays; the web UI attaches only those terminals again ([Protocol](protocol.md#protocol), rule 13).\
+     The next request for one of those sessions opens a new connection to that engine.\
      The connection to an engine with no session closes with no such event, because no terminal of the web UI is on it.\
-     An earlier engine that does not answer a request in 10 seconds loses its connection with `connection.closed`, so that the web UI attaches its terminals again.
+     An earlier engine that does not answer a request in 10 seconds loses its connection in the same way, so that the web UI attaches its terminals again.
    - When two engines have a session with the same id, the primary shows only its own session.
 8. A workbench connects to one engine on a remote computer.\
    The app does not start, stop, or replace that remote engine ([Connection manager](peers.md#connection-manager), rule 5).
@@ -297,7 +306,8 @@ Its supported range MUST include the protocol of every host, including those wit
 
 1. The app and the engine start each program through one module, `vvorkflow_engine::process` (`crates/vvorkflow-engine/src/process.rs`).\
    A test of that module fails when other code starts a process in another way: `Command::new`, `pre_exec`, creation flags, a process group, `CreateProcess`, `ShellExecute`, or a pseudo console.\
-   The terminal sessions are the exception: each one starts its shell in a pseudo console, which has no window ([Terminals](terminals.md)).
+   The terminal sessions are the exception: each one starts its shell in a pseudo console, which has no window ([Terminals](terminals.md)).\
+   On Windows, the console host and the shell of each session are in a job that ends them with the session ([Attach, output, and input](terminals.md#attach-output-and-input), rule 10).
 2. A helper program MUST NOT show a window on Windows.\
    Helpers are git, the agent CLIs of the Agents view and of Settings, such as the usage and the Pager check, the version checks, the converter of documents for a preview, and the owner of a mail registration.\
    A console program gets a console window of its own when its parent has no console, and the app and the engine have none.\
