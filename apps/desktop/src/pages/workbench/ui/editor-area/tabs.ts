@@ -576,7 +576,7 @@ function addReview(
  * Each other pane of it in another group has this id, a NUL and a short
  * random part (`paneId`).
  */
-export function filePanelId(
+function filePanelId(
   kind: string,
   worktree: string | undefined,
   path: string,
@@ -606,7 +606,7 @@ function paneId(api: DockviewApi, id: string): string {
  * The open pane of a file, its diff, its preview or its review: the one in
  * the active group, or else the first one. An open of a file shows it.
  */
-export function findFilePanel(
+function findFilePanel(
   api: DockviewApi,
   kind: string,
   worktree: string | undefined,
@@ -769,7 +769,7 @@ function addFile(
 }
 
 /** The id of the panel of an untitled tab, by its name. */
-export function untitledPanelId(name: string): string {
+function untitledPanelId(name: string): string {
   return `untitled\0${name}`
 }
 

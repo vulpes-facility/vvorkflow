@@ -170,7 +170,7 @@ async function entryAt(
 }
 
 /** Whether a path names a place in the home folder: `~/` or `~\`. */
-export const inHome = (path: string) => /^~[\\/]/.test(path)
+const inHome = (path: string) => /^~[\\/]/.test(path)
 
 /**
  * Where a path in the home folder, or an absolute path, is, as the engine

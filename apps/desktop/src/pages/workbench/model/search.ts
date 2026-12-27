@@ -22,7 +22,7 @@ export type ReplaceMatches = (request: {
 }) => Promise<SearchResult>
 
 /** The longest query of a search, in characters (docs/architecture/tools.md). */
-export const QUERY_LIMIT = 1000
+const QUERY_LIMIT = 1000
 
 /**
  * The query of a search from the selection of an editor, with its line breaks

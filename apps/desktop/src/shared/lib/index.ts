@@ -26,7 +26,6 @@ export { useSettledValue } from './settled-value'
 export { serialQueue, type SerialQueue } from './serial-queue'
 export { useClipboardCopy } from './clipboard-copy'
 export {
-  QUICK_OPEN_PAUSE,
   quickOpenFile,
   useQuickOpen,
   type QuickOpenFile,

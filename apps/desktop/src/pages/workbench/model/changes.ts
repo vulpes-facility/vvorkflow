@@ -29,7 +29,7 @@ export interface ChangeSource {
 export const ChangesContext = createContext<ChangeSource | undefined>(undefined)
 
 /** The time after the last change of a worktree before its git status reads again. */
-export const STATUS_DELAY = 300
+const STATUS_DELAY = 300
 
 /**
  * Whether a change makes a query of the page read again: a folder of the
