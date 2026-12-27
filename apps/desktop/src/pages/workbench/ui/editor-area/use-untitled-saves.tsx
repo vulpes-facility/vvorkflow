@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import type { DockviewApi, IDockviewPanel } from 'dockview-react'
 import { useState, type RefObject } from 'react'
 import type { Location } from '@/shared/api'
-import { childPath, displayPath } from '@/shared/lib'
+import { absoluteName, childPath, displayPath } from '@/shared/lib'
 import type { CloseGuard } from '../../model/close-guard'
 import type { FileSource, LooseFileSource } from '../../model/files'
 import {
@@ -51,8 +51,7 @@ interface Asked {
   resolve: (saved: boolean) => void
 }
 
-const nameOfFolder = (path: string) =>
-  displayPath(path).split(/[/\\]/).filter(Boolean).at(-1) ?? path
+const nameOfFolder = (path: string) => absoluteName(displayPath(path))
 
 /**
  * The saves of the untitled tabs (`docs/architecture/workbench.md`,

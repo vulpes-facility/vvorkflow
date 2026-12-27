@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import {
   dropHint,
   inWorktree,
-  parentFolder,
   planDrop,
   remoteDropMessage,
   type DropContext,
@@ -19,16 +18,6 @@ const folder = (real: string, path = real): DroppedItem => ({
   path,
   real,
   kind: 'folder',
-})
-
-describe('the folder of a dropped file', () => {
-  it('is the root itself for an entry at the root of a drive', () => {
-    expect(parentFolder('/home/kim/notes.txt')).toBe('/home/kim')
-    expect(parentFolder('/notes.txt')).toBe('/')
-    expect(parentFolder('C:\\notes.txt')).toBe('C:\\')
-    expect(parentFolder('C:\\Users\\kim\\docs\\')).toBe('C:\\Users\\kim')
-    expect(parentFolder('\\\\server\\share\\a.md')).toBe('\\\\server\\share')
-  })
 })
 
 describe('the worktree of a dropped file', () => {

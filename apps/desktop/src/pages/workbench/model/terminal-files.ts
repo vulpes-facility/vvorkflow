@@ -14,6 +14,8 @@ import {
   errorText,
   isWindowsPath,
   type Platform,
+  relativeName,
+  relativeParent,
 } from '@/shared/lib'
 import type {
   CheckedFileLink,
@@ -150,9 +152,8 @@ async function entryAt(
   place: { worktree: string; path: string },
 ): Promise<{ path: string; kind: DirectoryItem['kind'] } | undefined> {
   if (place.path === '') return { path: '', kind: 'folder' }
-  const slash = place.path.lastIndexOf('/')
-  const folder = slash < 0 ? '' : place.path.slice(0, slash)
-  const name = place.path.slice(slash + 1)
+  const folder = relativeParent(place.path)
+  const name = relativeName(place.path)
   const windows = isWindowsPath(place.worktree)
   const items = await host.listDirectory(place.worktree, folder)
   const item =

@@ -34,6 +34,7 @@ import {
 } from '../../model/row-open'
 import { PathMenuItems } from '../path-menu-items'
 import { History } from './history'
+import { relativeName } from '@/shared/lib'
 
 interface Props {
   source: GitSource
@@ -184,7 +185,7 @@ function Changes({
                     {code}
                   </span>
                   <FileTypeIcon
-                    name={path.slice(path.lastIndexOf('/') + 1)}
+                    name={relativeName(path)}
                     className="size-icon-sm"
                   />
                   <button

@@ -5,6 +5,7 @@ import {
   type ExplorerSource,
   type RowPlace,
 } from './explorer'
+import { relativeName } from '@/shared/lib'
 
 /** A move also updates the open tabs, navigation and closed tabs in the workbench. */
 export interface ExplorerTransferPort {
@@ -22,8 +23,6 @@ export interface ExplorerTransfer {
 export type ExplorerBatch =
   ExplorerTransfer | { kind: 'trash'; items: RowPlace[] }
 
-export const nameOf = (path: string) => path.split('/').at(-1) ?? path
-
 export function canTransferAll({ items, place, kind }: ExplorerTransfer) {
   return (
     items.length > 0 &&
@@ -33,7 +32,7 @@ export function canTransferAll({ items, place, kind }: ExplorerTransfer) {
 
 /** The engine still checks the name atomically. A directory read is only a hint. */
 export function suggestName(item: RowPlace, taken: ReadonlySet<string>) {
-  const name = nameOf(item.path)
+  const name = relativeName(item.path)
   const dot = item.kind === 'file' ? name.lastIndexOf('.') : -1
   const stem = dot > 0 ? name.slice(0, dot) : name
   const extension = dot > 0 ? name.slice(dot) : ''
@@ -81,7 +80,7 @@ export async function applyExplorerBatch(
         const run = port[batch.kind]
         if (!run) throw new Error('This operation is not available.')
         const name =
-          !completed && firstName !== undefined ? firstName : nameOf(path)
+          !completed && firstName !== undefined ? firstName : relativeName(path)
         await run(worktree, path, joinPath(folderOf(batch.place), name))
       }
       completed++

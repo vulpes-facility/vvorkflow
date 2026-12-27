@@ -28,7 +28,14 @@ import {
   type KeyboardEvent,
 } from 'react'
 import { FileTypeIcon } from '@/shared/file-icon'
-import { cn, counted, errorText, useVirtualRows } from '@/shared/lib'
+import {
+  cn,
+  counted,
+  errorText,
+  relativeName,
+  relativeParent,
+  useVirtualRows,
+} from '@/shared/lib'
 import {
   Button,
   Checkbox,
@@ -829,8 +836,8 @@ export function SearchView({
                 if (row.kind === 'file') {
                   const { file } = row
                   const open = !collapsed.has(row.id)
-                  const slash = file.path.lastIndexOf('/')
-                  const folder = slash < 0 ? '' : file.path.slice(0, slash)
+                  const folder = relativeParent(file.path)
+                  const name = relativeName(file.path)
                   const worktree = several && !root ? nameOf(file.worktree) : ''
                   return (
                     // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- The tree takes the keys of its rows.
@@ -854,18 +861,13 @@ export function SearchView({
                           open && 'rotate-90',
                         )}
                       />
-                      <FileTypeIcon
-                        name={file.path.slice(slash + 1)}
-                        className="mt-1 size-icon-sm"
-                      />
+                      <FileTypeIcon name={name} className="mt-1 size-icon-sm" />
                       <span
                         className="min-w-0 flex-1 py-0.5"
                         title={displayPath(childPath(file.worktree, file.path))}
                       >
                         <span className="flex items-baseline justify-between gap-2">
-                          <span className="truncate font-medium">
-                            {file.path.slice(slash + 1)}
-                          </span>
+                          <span className="truncate font-medium">{name}</span>
                           <span className="shrink-0 rounded-md bg-selection px-1.5 text-xs text-foreground tabular-nums">
                             {file.matches.length}
                           </span>

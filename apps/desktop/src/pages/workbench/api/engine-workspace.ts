@@ -12,7 +12,13 @@ import type { WorkspaceJournal } from '../model/workspace-journal'
 import type { RunSwitch } from '../model/workspace-list'
 import { WorkspaceSwitch } from '../model/workspace-switch'
 import { parseTabs, type WorkspaceTabs } from '../model/workspace-tabs'
-import { errorText } from '@/shared/lib'
+import {
+  absoluteParent,
+  childPath,
+  errorText,
+  relativeName,
+  relativeParent,
+} from '@/shared/lib'
 import {
   isTauri,
   type PickedFolder,
@@ -41,12 +47,6 @@ const WORKSPACE_FILTER = [
 export interface OpenError {
   project: string
   message: string
-}
-
-/** The folder of a path, with the separator of the path. */
-function folderOf(path: string): string {
-  const end = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'))
-  return end > 0 ? path.slice(0, end) : path
 }
 
 /**
@@ -109,10 +109,8 @@ async function existingTabs(
             return true
           if (!roots.has(tab.worktree)) return false
           if (tab.kind === 'review' || tab.editor?.draft) return true
-          const slash = tab.path.lastIndexOf('/')
-          const folder = slash < 0 ? '' : tab.path.slice(0, slash)
-          return (await names(tab.worktree, folder)).has(
-            tab.path.slice(slash + 1),
+          return (await names(tab.worktree, relativeParent(tab.path))).has(
+            relativeName(tab.path),
           )
         }),
       )
@@ -354,7 +352,10 @@ export function useEngineWorkspace(
     let file = now.file ?? undefined
     if (!file) {
       const picked = await save({
-        defaultPath: `${folderOf(now.projects[0] ?? folder)}/${now.name}${EXTENSION}`,
+        defaultPath: childPath(
+          absoluteParent(now.projects[0] ?? folder),
+          now.name + EXTENSION,
+        ),
         filters: WORKSPACE_FILTER,
       })
       if (!picked) return

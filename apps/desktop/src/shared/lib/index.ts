@@ -1,5 +1,11 @@
 export { commandKey, localKey } from './command-key'
 export { childPath, displayPath, isWindowsPath } from './paths/display-path'
+export {
+  absoluteName,
+  absoluteParent,
+  relativeName,
+  relativeParent,
+} from './paths/path-parts'
 export { errorText } from './error-text'
 export { cn } from './utils'
 export { detectPlatform, type Platform } from './platform'

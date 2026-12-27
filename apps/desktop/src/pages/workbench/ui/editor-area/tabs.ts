@@ -37,6 +37,7 @@ import type { GroupZone } from '../../model/explorer-drag'
 import { untitledName, type SavedFile } from '../../model/untitled'
 import { focusContent, focusTab } from './focus-tab'
 import type { EditorTabParams } from './editor-tab'
+import { relativeName } from '@/shared/lib'
 
 /** A group, or a new group on a side of it. */
 interface PanePlace {
@@ -564,7 +565,7 @@ function addReview(
   return api.addPanel({
     id: paneId(api, filePanelId('review:' + comparison, worktree, path)),
     component: 'review',
-    title: path.split('/').at(-1) + ' (' + label + ')',
+    title: relativeName(path) + ' (' + label + ')',
     params,
     position,
   })

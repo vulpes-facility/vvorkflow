@@ -9,6 +9,7 @@ import type { ChangeSource } from './changes'
 import { displayPath } from './display-path'
 import type { SearchOptions, SearchResult } from './search'
 import { pathStatus, type GitStatus } from '@/shared/git'
+import { absoluteName, relativeParent } from '@/shared/lib'
 export { gitStatusNames, pathStatus, type GitStatus } from '@/shared/git'
 
 /** One worktree of a repository: in vvorkflow, one worktree is one project. */
@@ -191,9 +192,7 @@ export function placeOf(
 
 /** The folder of a place where a new entry goes: a folder or a worktree itself, or the folder of a file. */
 export function folderOf(place: RowPlace): string {
-  if (place.kind !== 'file') return place.path
-  const slash = place.path.lastIndexOf('/')
-  return slash < 0 ? '' : place.path.slice(0, slash)
+  return place.kind === 'file' ? relativeParent(place.path) : place.path
 }
 
 /** A path in a folder of a worktree. */
@@ -360,7 +359,7 @@ export function buildTree(
             id,
             kind: 'worktree',
             // A detached HEAD or a plain folder has no branch: show its folder.
-            label: worktree.branch ?? worktree.path.split(/[\\/]/).pop() ?? '',
+            label: worktree.branch ?? absoluteName(worktree.path),
             detail: displayPath(worktree.path),
             current: worktree.current,
             status: pathStatus(changes(worktree.path), '', true),

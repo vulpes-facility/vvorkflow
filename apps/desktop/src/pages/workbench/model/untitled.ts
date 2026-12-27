@@ -1,5 +1,5 @@
 import type { Location } from '@/shared/api'
-import { displayPath } from '@/shared/lib'
+import { absoluteName, displayPath, relativeParent } from '@/shared/lib'
 import type {
   FileSource,
   FileText,
@@ -58,8 +58,7 @@ export function folderOfRow(
   if (path === undefined || kind === 'repository' || kind === 'worktree')
     return { worktree, path: '' }
   if (kind === 'folder') return { worktree, path }
-  const slash = path.lastIndexOf('/')
-  return { worktree, path: slash < 0 ? '' : path.slice(0, slash) }
+  return { worktree, path: relativeParent(path) }
 }
 
 /**
@@ -133,7 +132,7 @@ export async function saveUntitled(
     return target
   }
   const shown = displayPath(target.chosen)
-  const name = shown.split(/[/\\]/).at(-1) ?? shown
+  const name = absoluteName(shown)
   const kept = loose && writes.keptToken?.(shown)
   if (loose && kept) {
     const write = (next: string, expected: string) =>

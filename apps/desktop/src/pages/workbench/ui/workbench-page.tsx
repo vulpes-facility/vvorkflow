@@ -38,7 +38,12 @@ import {
   type ReactNode,
 } from 'react'
 import type { Menu, PickedFolder, TerminalSession } from '@/shared/api'
-import { errorText, formatShortcut, readPixelToken } from '@/shared/lib'
+import {
+  absoluteName,
+  errorText,
+  formatShortcut,
+  readPixelToken,
+} from '@/shared/lib'
 import type { ZoomStep } from '@/shared/text-size'
 import {
   Button,
@@ -1840,7 +1845,7 @@ export function WorkbenchPage(props: WorkbenchPageProps) {
       {view === 'explorer' && projectErrors.length > 0 && (
         <ul aria-label="Projects that did not open" className="py-1">
           {projectErrors.map(({ project, message }) => {
-            const name = project.split(/[\\/]/).at(-1) ?? project
+            const name = absoluteName(project)
             return (
               <li
                 key={project}

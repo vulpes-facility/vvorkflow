@@ -1,6 +1,13 @@
 import { CaseSensitive, Regex, WholeWord, X } from 'lucide-react'
 import { useRef, useState } from 'react'
-import { childPath, cn, displayPath, useVirtualRows } from '@/shared/lib'
+import {
+  childPath,
+  cn,
+  displayPath,
+  relativeName,
+  relativeParent,
+  useVirtualRows,
+} from '@/shared/lib'
 import {
   MatchPreview,
   searchStatus,
@@ -97,18 +104,15 @@ export function TextSearch({
   })
   const toggle = (key: keyof SearchFlags) =>
     setFlags((current) => ({ ...current, [key]: !current[key] }))
-  const nameOf = (file: SearchFile) => {
-    const names = file.path.split('/')
-    return {
-      name: names.at(-1)!,
-      folder: displayPath(
-        childPath(
-          trees.length > 1 ? file.worktree : '',
-          names.slice(0, -1).join('/'),
-        ),
+  const nameOf = (file: SearchFile) => ({
+    name: relativeName(file.path),
+    folder: displayPath(
+      childPath(
+        trees.length > 1 ? file.worktree : '',
+        relativeParent(file.path),
       ),
-    }
-  }
+    ),
+  })
   return (
     <div className={cn('flex min-h-0 flex-1 flex-col', hidden && 'hidden')}>
       <TopBar title="Search" detail={title} back={back} />
