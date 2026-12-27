@@ -6,6 +6,7 @@ use std::fs::File;
 use std::io::{self, Read};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+use vvorkflow_protocol::locks::lock;
 
 pub(super) const DEBIAN: &str =
     "Debian packages require manual installation. Run vvorkflow-server update apply.";
@@ -320,7 +321,7 @@ pub(super) mod tests {
             on(&host, &host.profile, layout).await.unwrap();
             assert!(host.enabled.get());
         }
-        let lock = layout.lock().unwrap();
+        let lock = lock(&layout);
         tick(&host, &host.profile, layout, host.uid).await.unwrap();
         let record = Attempt::load(layout, host.uid).unwrap().unwrap();
         assert_eq!(record.result, Outcome::Busy);

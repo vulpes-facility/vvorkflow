@@ -4,6 +4,7 @@ use super::*;
 use serde::{Deserializer, Serializer};
 use std::collections::HashSet;
 use std::sync::atomic::Ordering;
+use vvorkflow_protocol::locks::lock;
 
 pub(crate) const LIMIT: usize = crate::MAX_MESSAGE;
 pub(super) const BUSY: &str = "Mail is moving to the new engine. Retry with the same key.";
@@ -167,7 +168,7 @@ impl Mail {
                 presence: self.peers.transfer_presence(),
                 origins,
                 registrations: self.registrations.load(Ordering::Relaxed),
-                resumes: &self.resumes.lock().unwrap(),
+                resumes: &lock(&self.resumes),
             },
         )
         .map_err(|_| "Cannot export the mailbox within 32 MiB.")?;
@@ -196,13 +197,13 @@ impl Mail {
         if !self.frozen() {
             return;
         }
-        let ended = std::mem::take(&mut *self.transfer.ended.lock().unwrap());
+        let ended = std::mem::take(&mut *lock(&self.transfer.ended));
         if commit {
             // The profile stopped its writers before it released the lock.
             // Dropping a credential here cannot remove the adopted file.
             self.transfer.committed.send_replace(true);
             members.clear();
-            *self.resumes.lock().unwrap() = Default::default();
+            *lock(&self.resumes) = Default::default();
         } else {
             self.transfer.frozen.send_replace(false);
             for id in ended {
@@ -239,11 +240,11 @@ impl Mail {
                 snapshot.resumes.keep(run, None);
                 continue;
             }
-            self.transfer.waiting.lock().unwrap().insert(id);
+            lock(&self.transfer.waiting).insert(id);
             watches.push((id, run.signal.subscribe()));
             self.members().insert(id, run);
         }
-        *self.resumes.lock().unwrap() = snapshot.resumes;
+        *lock(&self.resumes) = snapshot.resumes;
         for (id, mut signal) in watches {
             let weak = Arc::downgrade(self);
             let end = hosts.end.clone();
@@ -273,7 +274,7 @@ impl Mail {
                             waiting=false;
                             let Some(mail)=weak.upgrade() else{return};
                             let mut members=mail.members();
-                            if mail.transfer.waiting.lock().unwrap().remove(&id) {
+                            if lock(&mail.transfer.waiting).remove(&id) {
                                 mail.unregister(&mut members,id);
                                 return;
                             }

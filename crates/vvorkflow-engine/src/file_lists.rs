@@ -23,8 +23,9 @@
 use std::collections::HashMap;
 use std::process::Child;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::time::{Duration, Instant};
+use vvorkflow_protocol::locks::{self, lock};
 
 use vvorkflow_protocol::EngineError;
 
@@ -34,12 +35,6 @@ pub(crate) const IDLE: Duration = Duration::from_secs(5 * 60);
 pub(crate) const MAX_BYTES: usize = 64 * 1024 * 1024;
 /// How often a waiting request checks whether it stopped.
 const POLL: Duration = Duration::from_millis(20);
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
 
 /// The paths of a worktree, sorted, each once, in one text: each path and
 /// the offset of its end.
@@ -354,11 +349,7 @@ impl FileLists {
                 }
                 return Ok(None);
             }
-            state = shared
-                .done
-                .wait_timeout(state, POLL)
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .0;
+            state = locks::wait_timeout(&shared.done, state, POLL).0;
         }
     }
 

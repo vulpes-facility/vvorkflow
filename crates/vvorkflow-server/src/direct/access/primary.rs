@@ -7,6 +7,7 @@ use ring::{
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 use subtle::ConstantTimeEq;
+use vvorkflow_protocol::locks::{self, lock};
 
 pub(super) const DEADLINE: Duration = Duration::from_secs(4);
 pub(crate) const SECONDARY: &str =
@@ -161,7 +162,7 @@ impl Profile {
     }
 
     fn locked_grants(&self) -> std::sync::MutexGuard<'_, Grants> {
-        self.grants.lock().unwrap_or_else(|p| p.into_inner())
+        lock(&self.grants)
     }
 
     pub(crate) fn grants(&self) -> Grants {
@@ -182,7 +183,7 @@ impl Profile {
 
     // No file operation can cross the release of the primary lock.
     pub(crate) fn writing(&self) -> std::io::Result<std::sync::RwLockReadGuard<'_, ()>> {
-        let writer = self.files.read().unwrap_or_else(|p| p.into_inner());
+        let writer = locks::read(&self.files);
         self.active()
             .then_some(writer)
             .ok_or(std::io::ErrorKind::PermissionDenied.into())
@@ -253,7 +254,7 @@ impl<M: MailHandover> Drop for Manager<M> {
     fn drop(&mut self) {
         if let Some(profile) = &self.profile {
             profile.active.store(false, Ordering::Release);
-            drop(profile.files.write().unwrap_or_else(|p| p.into_inner()));
+            drop(locks::write(&profile.files));
         }
     }
 }
@@ -392,7 +393,7 @@ impl<M: MailHandover> Manager<M> {
         profile.active.store(false, Ordering::Release);
         let writer = profile.clone();
         let drained = tokio::task::spawn_blocking(move || {
-            drop(writer.files.write().unwrap_or_else(|p| p.into_inner()));
+            drop(locks::write(&writer.files));
         });
         let result = match timeout(Duration::from_secs(1), drained).await {
             Ok(Ok(())) => self.release_listener(direct),
@@ -427,7 +428,7 @@ impl<M: MailHandover> Manager<M> {
                         return;
                     }
                     if event.is_err() || Preference::read(&file) != Ok((true, Some(address))) {
-                        *trust.lock().unwrap() = Trust::default();
+                        *lock(&trust) = Trust::default();
                     }
                 })
                 .map_err(error)?;

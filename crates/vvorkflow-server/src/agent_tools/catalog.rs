@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use tokio::sync::watch;
+use vvorkflow_protocol::locks::lock;
 use vvorkflow_protocol::{AgentCatalog, AgentCatalogSource, CatalogModel, MailAgent};
 
 /// The name of the catalog file beside `listener.json`.
@@ -118,9 +119,7 @@ impl Catalog {
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
-        self.state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        lock(&self.state)
     }
 
     /// Each program, with its last good read and the error of its last read.
@@ -213,10 +212,7 @@ impl Catalog {
         let Some(source) = &self.source else {
             return self.read();
         };
-        let _one = self
-            .refreshing
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _one = lock(&self.refreshing);
         let reads: Vec<(MailAgent, Result<Entry, String>)> = std::thread::scope(|scope| {
             let reads: Vec<_> = agents
                 .iter()

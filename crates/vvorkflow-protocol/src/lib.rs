@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 mod display;
 pub use display::*;
+pub mod locks;
 pub mod windows_names;
 
 /// The permission presets that the desktop and the pairing CLI share.
@@ -2150,7 +2151,6 @@ pub struct EngineError {
     pub message: String,
 }
 
-/// The kind of an error: `notFound`, the path does not exist;
 impl EngineError {
     /// An error of `code` with the sentence `message` for the user.
     pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
@@ -2215,6 +2215,7 @@ impl std::fmt::Display for EngineError {
 
 impl std::error::Error for EngineError {}
 
+/// The kind of an error: `notFound`, the path does not exist;
 /// `permissionDenied`, the path is outside the roots that the engine can
 /// reach; `invalidArgument`, the request is not valid, for example a relative
 /// path; `failedPrecondition`, the state does not let the request occur, for
@@ -2368,7 +2369,6 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// Each place of a located path reads back as the same answer, not as
     /// Each constructor gives its code and keeps the message, which is also
     /// the text of the error, and the wire form stays the code and the
     /// message.
@@ -2405,6 +2405,7 @@ mod tests {
         );
     }
 
+    /// Each place of a located path reads back as the same answer, not as
     /// another answer with the same fields.
     #[test]
     fn a_located_path_reads_back_as_itself() {

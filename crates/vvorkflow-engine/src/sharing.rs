@@ -24,6 +24,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock, RwLockWriteGuard};
+use vvorkflow_protocol::locks::{self, lock};
 
 use serde::{Deserialize, Serialize};
 use vvorkflow_protocol::EngineError;
@@ -433,20 +434,12 @@ impl Default for Sharing {
     }
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
 fn read<T: ?Sized>(lock: &RwLock<Arc<T>>) -> Arc<T> {
-    Arc::clone(&lock.read().unwrap_or_else(|poisoned| poisoned.into_inner()))
+    Arc::clone(&locks::read(lock))
 }
 
 fn put<T: ?Sized>(lock: &RwLock<Arc<T>>, value: Arc<T>) {
-    *lock
-        .write()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = value;
+    *locks::write(lock) = value;
 }
 
 /// The plain form of a path for a check by its text, before any lookup:

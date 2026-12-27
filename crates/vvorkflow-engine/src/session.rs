@@ -20,6 +20,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
+use vvorkflow_protocol::locks::{self, lock};
 
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 use vvorkflow_protocol::{EngineError, SessionShell, TerminalPixels, TerminalProfile};
@@ -701,14 +702,6 @@ pub struct Session {
     job: Option<console_job::ConsoleJob>,
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    // A thread that panics while it holds a lock leaves a state that the
-    // other threads can still read, so the engine goes on with it.
-    mutex
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
 /// A lock that the reader of the output takes for one part at a time, and
 /// that each other thread gets before the next part. The lock of the standard
 /// library is not fair: without the turns, the reader could take it again at
@@ -1016,14 +1009,12 @@ impl Session {
         let deadline = Instant::now() + KILL_TIME;
         crate::sharing::spawn_shared(move || {
             let state = session.state.lock();
-            let (state, _) = session
-                .ended
-                .wait_timeout_while(
-                    state,
-                    deadline.saturating_duration_since(Instant::now()),
-                    |state| !state.ended,
-                )
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let (state, _) = locks::wait_timeout_while(
+                &session.ended,
+                state,
+                deadline.saturating_duration_since(Instant::now()),
+                |state| !state.ended,
+            );
             if !state.ended {
                 drop(state);
                 session.force();
@@ -1468,10 +1459,7 @@ impl Sessions {
                 let bytes: Vec<u8> = {
                     let mut queue = lock(&input.queue);
                     while queue.0.is_empty() && !queue.1 {
-                        queue = input
-                            .ready
-                            .wait(queue)
-                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        queue = locks::wait(&input.ready, queue);
                     }
                     if queue.1 {
                         return;
@@ -1527,11 +1515,7 @@ impl Sessions {
             if left.is_zero() {
                 break;
             }
-            list = self
-                .changed
-                .wait_timeout(list, left)
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .0;
+            list = locks::wait_timeout(&self.changed, list, left).0;
         }
         let left: Vec<Arc<Session>> = list.clone();
         drop(list);

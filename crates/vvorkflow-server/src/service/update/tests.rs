@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::os::unix::fs::symlink;
 use vvorkflow_engine::RealPath;
+use vvorkflow_protocol::locks::lock;
 use vvorkflow_server::Endpoint;
 
 const VERSION: &str = "9999.1.0";
@@ -176,7 +177,7 @@ async fn resume_only_the_verified_account_root_version_and_format() {
         settings: root.join("settings.json"),
         root: RealPath::resolve(root).unwrap(),
     };
-    let lock = layout.lock().unwrap();
+    let lock = lock(&layout);
     let uid = lock.metadata().unwrap().uid();
     let mut files = fixture();
     let (proof, release) = Proof::latest(&files, &Key).await.unwrap();
@@ -201,7 +202,7 @@ async fn resume_only_the_verified_account_root_version_and_format() {
     record.save(&layout).unwrap();
     assert!(layout.lock().is_err());
     drop(lock);
-    let _lock = layout.lock().unwrap();
+    let _lock = lock(&layout);
     let mut saved = Record::load(&layout, uid).unwrap();
     assert!(saved.resume(&Key, uid + 1, root, false).is_err());
     assert!(
@@ -289,7 +290,7 @@ async fn scheduled_apply_verifies_the_feed_and_preserves_a_failed_handoff_for_re
             &host.profile,
             layout,
             host.uid,
-            Some(layout.lock().unwrap()),
+            Some(lock(&layout)),
             Some(check),
             (files, Key),
         )

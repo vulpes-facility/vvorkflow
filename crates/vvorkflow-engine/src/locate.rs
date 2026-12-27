@@ -6,6 +6,7 @@
 
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
+use vvorkflow_protocol::locks::lock;
 
 use vvorkflow_protocol::{EngineError, EntryKind, FileText, FileVersion};
 
@@ -298,7 +299,7 @@ impl Engine {
 
     /// The deepest open root of `worktrees` that holds `real`.
     fn known_root(&self, real: &RealPath, worktrees: &[String]) -> Option<Arc<Root>> {
-        let roots = self.roots.lock().expect("the roots lock is never poisoned");
+        let roots = lock(&self.roots);
         worktrees
             .iter()
             .filter_map(|worktree| RealPath::issued(worktree))

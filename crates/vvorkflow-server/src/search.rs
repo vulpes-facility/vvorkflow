@@ -9,6 +9,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
+use vvorkflow_protocol::locks::lock;
 
 use tokio::sync::Notify;
 use tokio::time::Instant;
@@ -71,9 +72,7 @@ impl TextSearch {
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
-        self.state
-            .lock()
-            .expect("the state of a search is never poisoned")
+        lock(&self.state)
     }
 
     /// Keeps the matches of a file for the next page.

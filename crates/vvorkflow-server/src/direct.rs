@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 #[cfg(feature = "host")]
 use std::sync::{Mutex, MutexGuard};
+use vvorkflow_protocol::locks::lock;
 
 #[cfg(feature = "host")]
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
@@ -128,13 +129,13 @@ impl DirectClient {
     /// lookup that the caller made and checked, so that the check and the
     /// connection use one answer.
     pub fn prime(&self, addresses: Vec<SocketAddr>) {
-        *self.primed.lock().unwrap_or_else(|p| p.into_inner()) = Some(addresses);
+        *lock(&self.primed) = Some(addresses);
     }
 
     pub(crate) async fn connect(
         &self,
     ) -> Result<(tokio_rustls::client::TlsStream<TcpStream>, [u8; 32]), ConnectFailure> {
-        let primed = self.primed.lock().unwrap_or_else(|p| p.into_inner()).take();
+        let primed = lock(&self.primed).take();
         let addresses = match primed {
             Some(addresses) => addresses,
             None => self
@@ -538,7 +539,7 @@ impl<'a> Reading<'a> {
         path: &Path,
         read: impl FnOnce(&Path) -> Result<Vec<Entry>, String>,
     ) -> Self {
-        let _file = file.lock().unwrap();
+        let _file = lock(file);
         Self {
             entries: read(path),
             _file,
@@ -548,7 +549,7 @@ impl<'a> Reading<'a> {
     /// Puts the trust of the read in place. A file that is not valid gives the
     /// default trust, which refuses every device.
     fn put(self, trust: &Mutex<Trust>, device: &Device) -> Result<(), String> {
-        let mut current = trust.lock().unwrap();
+        let mut current = lock(trust);
         let next = self
             .entries
             .and_then(|entries| current.next(entries, device));
@@ -701,7 +702,7 @@ impl Incoming {
             self.pairing.offer(self.stream);
             return;
         }
-        let Some(tls) = self.trust.lock().unwrap().tls.clone() else {
+        let Some(tls) = lock(&self.trust).tls.clone() else {
             return;
         };
         let _ = self.stream.set_nodelay(true);
@@ -720,7 +721,7 @@ impl Incoming {
         let device = Sha256::digest(leaf).into();
         // Recheck the current grant after the handshake, including resumed TLS.
         let origin = {
-            let trust = self.trust.lock().unwrap();
+            let trust = lock(&self.trust);
             if self.closed.has_changed().is_err() {
                 return;
             }

@@ -43,6 +43,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
+use vvorkflow_protocol::locks::{self, lock};
 
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
@@ -1205,7 +1206,7 @@ impl Engine {
                 (repository, vec![root])
             }
         };
-        let mut known = self.roots.lock().expect("the roots lock is never poisoned");
+        let mut known = lock(&self.roots);
         for root in roots {
             known.insert(root.path.clone(), Arc::new(root));
         }
@@ -1891,9 +1892,7 @@ impl Engine {
 
     /// The lock of the changes, with no check of the sharing.
     fn changes_unchecked(&self) -> std::sync::RwLockWriteGuard<'_, ()> {
-        self.changes
-            .write()
-            .expect("the changes lock is never poisoned")
+        locks::write(&self.changes)
     }
 
     /// The private folder of the engine relative to the root `path`, when
@@ -1908,9 +1907,7 @@ impl Engine {
     /// The lock of [`Engine::changes`] for the check and the open of a file
     /// that a search reads, which the readers of a search share.
     fn reads(&self) -> std::sync::RwLockReadGuard<'_, ()> {
-        self.changes
-            .read()
-            .expect("the changes lock is never poisoned")
+        locks::read(&self.changes)
     }
 
     /// The opened root with this path.
@@ -1931,13 +1928,7 @@ impl Engine {
             .iter()
             .filter_map(|project| RealPath::resolve(project).ok())
             .collect();
-        let roots: Vec<Arc<Root>> = self
-            .roots
-            .lock()
-            .expect("the roots lock is never poisoned")
-            .values()
-            .cloned()
-            .collect();
+        let roots: Vec<Arc<Root>> = lock(&self.roots).values().cloned().collect();
         let common = |root: &Root| {
             let git_dir = root.git_dir.as_ref()?;
             git::common_dir(git_dir, root.path.as_path()).ok()
@@ -1963,7 +1954,7 @@ impl Engine {
     /// to the file system: a text in another form names no open folder.
     fn root(&self, path: &str) -> Result<Arc<Root>, EngineError> {
         absolute(path)?;
-        let roots = self.roots.lock().expect("the roots lock is never poisoned");
+        let roots = lock(&self.roots);
         RealPath::issued(path)
             .and_then(|real| roots.get(&real).cloned())
             .ok_or_else(|| {

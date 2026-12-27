@@ -14,8 +14,9 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Component, Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
+use vvorkflow_protocol::locks::lock;
 
 use cap_std::fs::Dir;
 use notify::event::{CreateKind, ModifyKind, RemoveKind};
@@ -125,12 +126,6 @@ pub(crate) struct Spot {
     /// The git directory of the worktree, and the common directory of its
     /// repository, for a worktree of git.
     pub(crate) git: Option<(PathBuf, PathBuf)>,
-}
-
-fn lock<T>(state: &Mutex<T>) -> MutexGuard<'_, T> {
-    state
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 impl Watches {
@@ -276,9 +271,7 @@ fn start(spot: Spot, state: Weak<Mutex<State>>) -> notify::Result<Arc<Mutex<Reco
         watched: BTreeSet::new(),
     };
     {
-        let mut system = watcher
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut system = lock(&watcher);
         sight.watch_all(&mut system)?;
     }
     let weak = Arc::downgrade(&watcher);

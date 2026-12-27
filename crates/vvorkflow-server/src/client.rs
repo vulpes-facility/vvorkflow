@@ -8,6 +8,7 @@
 //! web UI did not take 1 MiB of them (`docs/architecture.md`, "Protocol").
 
 use std::collections::HashMap;
+use vvorkflow_protocol::locks::lock;
 
 use std::io;
 
@@ -217,18 +218,12 @@ pub(crate) struct Flow {
 
 impl Flow {
     fn sink(&self) -> Option<Sink> {
-        self.sink
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone()
+        lock(&self.sink).clone()
     }
 
     /// Sets the stream of the web UI, which starts with no bytes to take.
     pub(crate) fn stream(&self, sink: Sink) {
-        *self
-            .sink
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(sink);
+        *lock(&self.sink) = Some(sink);
         self.unread.store(0, Ordering::Release);
         self.room.notify_waiters();
     }
@@ -287,20 +282,14 @@ struct Relay {
 
 impl Relay {
     fn pass(&self, bytes: Vec<u8>) {
-        let closed = self
-            .closed
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let closed = lock(&self.closed);
         if !*closed {
             self.flow.pass(bytes);
         }
     }
 
     fn close(&self) {
-        let mut closed = self
-            .closed
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut closed = lock(&self.closed);
         if *closed {
             return;
         }
@@ -318,10 +307,7 @@ impl Relay {
     /// Ends the relay with no `connection.closed`: the connection closes on
     /// purpose, with no session of the web UI on it.
     fn silence(&self) {
-        *self
-            .closed
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = true;
+        *lock(&self.closed) = true;
     }
 }
 
@@ -767,7 +753,7 @@ impl EngineClient {
         };
         let (answer, wait) = oneshot::channel();
         {
-            let mut waiting = pending.lock().expect("the pending lock is never poisoned");
+            let mut waiting = lock(&pending);
             if waiting.gone {
                 return Err(stopped());
             }
@@ -784,10 +770,7 @@ impl EngineClient {
                 // The engine closes this connection now: the next request
                 // opens a new one at once.
                 if stops {
-                    pending
-                        .lock()
-                        .expect("the pending lock is never poisoned")
-                        .gone = true;
+                    lock(&pending).gone = true;
                 }
                 Ok(result)
             }
@@ -1035,10 +1018,7 @@ impl EngineClient {
 
 impl Connection {
     fn is_gone(&self) -> bool {
-        self.pending
-            .lock()
-            .expect("the pending lock is never poisoned")
-            .gone
+        lock(&self.pending).gone
     }
 
     /// Starts the writer and the reader of an open socket.
@@ -1138,11 +1118,7 @@ impl Connection {
                 let id = match &answer {
                     ServerMessage::Result { id, .. } | ServerMessage::Error { id, .. } => *id,
                 };
-                let open = answers
-                    .lock()
-                    .expect("the pending lock is never poisoned")
-                    .answers
-                    .remove(&id);
+                let open = lock(&answers).answers.remove(&id);
                 if let Some(open) = open {
                     let _ = open.answer.send(answer);
                     if let Some(queued) = open.queued {
@@ -1177,7 +1153,7 @@ impl Drop for Connection {
 /// The end of a connection: each waiting request fails, and the next request
 /// opens a new connection.
 fn end(pending: &Pending) {
-    let mut waiting = pending.lock().expect("the pending lock is never poisoned");
+    let mut waiting = lock(pending);
     waiting.gone = true;
     waiting.answers.clear();
 }
@@ -1434,7 +1410,7 @@ mod tests {
             fn send(&self, _bytes: Vec<u8>) {}
 
             fn taken(&self, bytes: usize) {
-                self.0.lock().unwrap().push(bytes);
+                lock(&self.0).push(bytes);
             }
         }
         let flow = Flow::default();
@@ -1442,7 +1418,7 @@ mod tests {
         flow.stream(taken.clone());
         flow.ack(5);
         flow.ack(7);
-        assert_eq!(*taken.0.lock().unwrap(), [5, 7]);
+        assert_eq!(*lock(&taken.0), [5, 7]);
     }
 
     fn is_closed(bytes: &[u8]) -> bool {

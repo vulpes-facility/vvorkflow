@@ -1,6 +1,7 @@
 //! The requests of the workspaces and the watches of their worktrees.
 
 use std::sync::Arc;
+use vvorkflow_protocol::locks::lock;
 
 use vvorkflow_engine::Engine;
 use vvorkflow_protocol::{
@@ -84,9 +85,7 @@ pub(super) async fn handle(reader: &mut Reader<'_>, id: u64, work: WorkspaceWork
             let changed = Arc::clone(&reader.workspace_changed);
             reader.on_worker(id, move || {
                 admitted(&engine, admission, || {
-                    workspace
-                        .lock()
-                        .unwrap()
+                    lock(&workspace)
                         .read(&engine, target, remote.is_some(), move || {
                             changed.notify_one()
                         })
@@ -127,7 +126,7 @@ fn remembered(
     let attached = reader.attached;
     let (remote, admission, grant) = (attached.remote, attached.admission, attached.grant());
     reader.on_worker(id, move || {
-        let mut last = last_open.lock().unwrap();
+        let mut last = lock(&last_open);
         let request = request(&last);
         let response = engine::answer(&engine, request, remote, admission, &grant)?;
         if let Response::Workspace(current) = &response {

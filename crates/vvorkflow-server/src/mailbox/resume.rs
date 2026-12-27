@@ -1,6 +1,7 @@
 //! A short, in-memory handoff between registrations. Only the engine can
 //! select a saved mailbox, after it resolves the live workspace and address.
 use super::*;
+use vvorkflow_protocol::locks::lock;
 
 const LIMIT: usize = 64;
 /// Claude Code starts the next conversation right after a `/clear` end.
@@ -144,7 +145,7 @@ impl Mail {
         saved: Option<history::Restored>,
     ) {
         let member = &members[&id];
-        let mut resumes = self.resumes.lock().unwrap();
+        let mut resumes = lock(&self.resumes);
         let mut found = resumes
             .take(member.address, &member.workspace, member.agent)
             .map(Offer::Taken);

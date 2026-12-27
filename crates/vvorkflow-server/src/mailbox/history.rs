@@ -14,6 +14,7 @@ mod tests;
 use super::*;
 use std::sync::OnceLock;
 use store::{Kind, Shard, Store};
+use vvorkflow_protocol::locks::lock;
 
 pub(super) const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 const AGENT_MESSAGES: usize = 512;
@@ -619,10 +620,6 @@ struct Queued {
     time: u64,
     job: Job,
     waited: Waiting,
-}
-
-fn lock(waiting: &Mutex<Waiting>) -> std::sync::MutexGuard<'_, Waiting> {
-    waiting.lock().unwrap_or_else(|p| p.into_inner())
 }
 
 /// The thread of the files of the history. The queue and what waits change

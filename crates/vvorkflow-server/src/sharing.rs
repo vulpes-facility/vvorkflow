@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use vvorkflow_protocol::locks::lock;
 
 use tokio::sync::Notify;
 use vvorkflow_engine::{Admission, Engine, SharingStatus};
@@ -31,9 +32,7 @@ pub(crate) struct Registration {
 
 impl Remotes {
     fn live(&self) -> std::sync::MutexGuard<'_, HashMap<u64, Admission>> {
-        self.live
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        lock(&self.live)
     }
 
     /// Admits the remote connection `client` under the policy now, and

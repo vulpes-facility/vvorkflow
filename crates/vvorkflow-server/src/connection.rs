@@ -20,6 +20,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
+use vvorkflow_protocol::locks::lock;
 
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
@@ -188,19 +189,13 @@ impl Lifetime {
     /// Runs `run` when the connection is still open, and keeps the cleanup
     /// waiting until it ends.
     fn while_open<T>(&self, run: impl FnOnce() -> T) -> Option<T> {
-        let open = self
-            .0
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let open = lock(&self.0);
         open.then(run)
     }
 
     /// Ends the connection for its workers, and then runs `cleanup`.
     fn close(&self, cleanup: impl FnOnce()) {
-        let mut open = self
-            .0
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut open = lock(&self.0);
         *open = false;
         cleanup();
     }
@@ -271,9 +266,7 @@ impl Attached {
     }
 
     fn sessions(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<Session>>> {
-        self.sessions
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        lock(&self.sessions)
     }
 
     /// Tells the writer of the connection that something waits for it.

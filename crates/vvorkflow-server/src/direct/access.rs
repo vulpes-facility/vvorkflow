@@ -14,6 +14,7 @@ use tokio::{
 use tokio_tungstenite::{WebSocketStream, tungstenite::Message};
 use uuid::Uuid;
 use vvorkflow_engine::RealPath;
+use vvorkflow_protocol::locks::lock;
 mod primary;
 pub use primary::managed;
 pub(crate) use primary::{Profile, SECONDARY};
@@ -540,9 +541,7 @@ impl<M: MailHandover> Manager<M> {
     pub fn sync(&self, direct: &Option<DirectListener>, mail: &Arc<M>) {
         if self.file.is_some() {
             // A malformed trust file revokes routes in both directions.
-            let peers = direct
-                .as_ref()
-                .map(|d| d.trust.lock().unwrap().peers.clone());
+            let peers = direct.as_ref().map(|d| lock(&d.trust).peers.clone());
             mail.set_peers(peers.is_some(), peers.unwrap_or_default());
         }
     }
@@ -760,7 +759,7 @@ impl<M: MailHandover> Manager<M> {
             if let Some(previous) = direct.take() {
                 let trust = previous.trust.clone();
                 drop(previous);
-                *trust.lock().unwrap() = Trust::default();
+                *lock(&trust) = Trust::default();
             }
             *direct = listener;
             self.generation = Uuid::new_v4();
@@ -1023,10 +1022,10 @@ fn save_with(
     // The file lock covers the write and the swap. The write ends with an
     // fsync, so it happens between two short holds of the trust lock, which
     // a handshake takes (`Trust`).
-    let _file = d.file.lock().unwrap();
-    let next = d.trust.lock().unwrap().next(all.clone(), &d.device)?;
+    let _file = lock(&d.file);
+    let next = lock(&d.trust).next(all.clone(), &d.device)?;
     write(&path, &all)?;
-    *d.trust.lock().unwrap() = next;
+    *lock(&d.trust) = next;
     Ok(())
 }
 
