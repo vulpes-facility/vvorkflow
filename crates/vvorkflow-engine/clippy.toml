@@ -1,0 +1,9 @@
+# Each thread of the engine takes a reach: the reach of its request, or none
+# for a thread that serves more than one request (docs/conventions/engine.md,
+# rule 9). A thread with no reach refuses each check of the reach.
+disallowed-methods = [
+    { path = "std::thread::spawn", reason = "start the thread with sharing::spawn or sharing::spawn_shared, which give it a reach" },
+    { path = "std::thread::Builder::spawn", reason = "start the thread with sharing::spawn or sharing::spawn_shared, which give it a reach" },
+    { path = "std::thread::Scope::spawn", reason = "start the thread with sharing::spawn_scoped, which gives it the reach of its request" },
+    { path = "std::thread::Builder::spawn_scoped", reason = "start the thread with sharing::spawn_scoped, which gives it the reach of its request" },
+]

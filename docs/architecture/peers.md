@@ -133,7 +133,10 @@ The owner decides which workspaces the other devices see, and which projects out
     Each engine process watches the list of its root and makes its policy again when the file changes, so an earlier engine that keeps the connections of other devices after a handover ends the ones that a hide on the primary engine takes away, soon after the answer.\
     A workspace in the projects root is **Shared** when it lists no project outside the root or when its approval holds, and a workspace outside the root is **Shared** only when its approval holds.\
     The **Engine** category of Settings shows them in one row, **Shared workspaces**, which the search of Settings finds: the number of the workspaces in each state, such as `2 shared, 1 hidden, 1 not shared`, and the button **Manage…**.\
-    The row keeps one height: it shows **Reading…** before the first answer and **Unavailable** after a read that failed, also over an earlier answer.\
+    The row keeps one height and shows the summary from the base engine until the live read succeeds.\
+    With no earlier answer it shows **Reading…** during the first read or **Unavailable** after a failure.\
+    A connection failure keeps the last summary.\
+    A corrupt list invalidates the stored summary and disables changes until the owner resets the list.\
     **Manage…** opens a modal dialog that reads the list again and shows each workspace with its state and the action that changes it, **Hide**, **Show** or **Share**.\
     An action keeps the focus on its button, and the footer of the dialog tells a failed action and the problems of the list in two lines that scroll, so the rows never move.\
     The status bar tells the problems of this list while the Settings tab is the active one, and a list that cannot be read has the action **Reset list** there.\

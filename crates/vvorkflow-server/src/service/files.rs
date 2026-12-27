@@ -5,10 +5,9 @@ use super::{ENGINE_VERSION, Unit, error, instance};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::io;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use tempfile::NamedTempFile;
 
 const TEMPLATE: &str = include_str!("../../vvorkflow-engine@.service");
 const NAME: &str = "vvorkflow-engine@.service";
@@ -59,10 +58,9 @@ fn install(path: &Path, contents: &str) -> Result<(), String> {
     }
     let parent = path.parent().ok_or("Missing parent folder.")?;
     fs::create_dir_all(parent).map_err(error)?;
-    let mut temp = NamedTempFile::new_in(parent).map_err(error)?;
-    temp.write_all(contents.as_bytes()).map_err(error)?;
-    temp.persist_noclobber(path).map_err(error)?;
-    Ok(())
+    vvorkflow_server::atomic_file::Staged::new(path, contents.as_bytes())
+        .and_then(|staged| staged.create(path))
+        .map_err(error)
 }
 
 fn environment(root: &Path) -> Result<String, String> {
@@ -365,10 +363,8 @@ impl Layout {
     }
 
     pub(super) fn persist(&self, path: &Path, step: &impl Serialize) -> Result<(), String> {
-        let mut file = NamedTempFile::new_in(&self.data).map_err(error)?;
-        serde_json::to_writer(&mut file, step).map_err(error)?;
-        file.as_file().sync_all().map_err(error)?;
-        file.persist(path).map_err(error)?;
+        let bytes = serde_json::to_vec(step).map_err(error)?;
+        vvorkflow_server::atomic_file::write(path, &bytes).map_err(error)?;
         self.sync_data()
     }
 

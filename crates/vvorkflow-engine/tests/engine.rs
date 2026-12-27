@@ -1040,6 +1040,138 @@ fn linked_checkouts_are_separate_from_their_parent_and_git_data() {
     );
 }
 
+/// A link at `link` to the folder `target`, relative to the folder of the
+/// link: a relative symbolic link on Unix, which the handle of the root
+/// follows, and on Windows a junction, which needs no privilege and holds
+/// the full path of its target.
+fn link_folder(target: &str, link: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    #[cfg(windows)]
+    {
+        let status = Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(link)
+            .arg(link.parent().unwrap().join(target.replace('/', "\\")))
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+}
+
+/// A nested worktree is out of reach by each name of it, as the private
+/// folder is: another letter case, a name with a dot at its end, which
+/// Windows reads as the same name, and a link or a junction into it or into
+/// a folder above it. A delete or a move of a folder above it, also in
+/// another letter case, never takes it along.
+#[test]
+fn a_nested_worktree_is_out_of_reach_by_each_name_and_each_link() {
+    use vvorkflow_protocol::{DeleteEntry, ReadFile, RenameEntry, WriteFile};
+    let base = tempfile::tempdir().unwrap();
+    let main = repository(base.path());
+    let nested = main.join("sub").join("wt");
+    assert!(git(
+        &main,
+        &["worktree", "add", "--detach", nested.to_str().unwrap()]
+    ));
+    // A name that only the file system reads in another letter case.
+    let unicode = main.join("\u{e4}");
+    assert!(git(
+        &main,
+        &["worktree", "add", "--detach", unicode.to_str().unwrap()]
+    ));
+    write(
+        &main.join("sub").join("notes.txt"),
+        "a file of the main worktree",
+    );
+    link_folder("sub/wt", &main.join("into"));
+    link_folder("sub", &main.join("up"));
+    let engine = Engine::new(&base.path().canonicalize().unwrap()).unwrap();
+    engine
+        .open_folder(OpenFolder {
+            path: text(&main),
+            ..Default::default()
+        })
+        .unwrap();
+    let worktree = text(&main);
+    let refused = |result: Result<(), vvorkflow_protocol::EngineError>, case: &str| {
+        assert_eq!(
+            result.unwrap_err().code,
+            ErrorCode::PermissionDenied,
+            "{case}"
+        );
+    };
+    for path in [
+        "sub/wt/README.md",
+        "SUB/WT/README.md",
+        "sub/Wt/README.md",
+        "sub/wt./README.md",
+        "sub/wt /README.md",
+        "into/README.md",
+        "up/wt/README.md",
+    ] {
+        let read = engine.read_file(ReadFile {
+            worktree: worktree.clone(),
+            path: path.into(),
+        });
+        refused(read.map(drop), &format!("read {path}"));
+        let write = engine.write_file(WriteFile {
+            worktree: worktree.clone(),
+            path: path.replace("README.md", "new.txt"),
+            text: "x".into(),
+            expected: None,
+        });
+        refused(write.map(drop), &format!("write {path}"));
+    }
+    for path in ["SUB/WT", "into", "up/wt"] {
+        let list = engine.list_directory(ListDirectory {
+            worktree: worktree.clone(),
+            path: path.into(),
+        });
+        refused(list.map(drop), &format!("list {path}"));
+    }
+    for path in ["sub", "Sub", "SUB", "up/wt", "into/README.md"] {
+        let delete = engine.delete_entry(DeleteEntry {
+            worktree: worktree.clone(),
+            path: path.into(),
+        });
+        refused(delete, &format!("delete {path}"));
+        let rename = engine.rename_entry(RenameEntry {
+            worktree: worktree.clone(),
+            from: path.into(),
+            to: "moved".into(),
+        });
+        refused(rename, &format!("rename {path}"));
+    }
+    // ASCII letters compare in the text, and other letters as entries of a
+    // file system that reads them in any letter case.
+    let read = engine.read_file(ReadFile {
+        worktree: worktree.clone(),
+        path: "\u{c4}/README.md".into(),
+    });
+    if cfg!(any(windows, target_os = "macos")) {
+        refused(
+            read.map(drop),
+            "read the other letter case of a nested worktree",
+        );
+    } else {
+        assert_eq!(read.unwrap_err().code, ErrorCode::NotFound);
+    }
+    // The main worktree keeps its own files beside the nested worktree.
+    assert!(
+        engine
+            .read_file(ReadFile {
+                worktree: worktree.clone(),
+                path: "sub/notes.txt".into(),
+            })
+            .is_ok()
+    );
+    assert!(nested.join("README.md").exists());
+    assert!(!nested.join("new.txt").exists());
+    assert!(!main.join("moved").exists());
+}
+
 /// Adds a linked worktree at a path that need not be UTF-8.
 #[cfg(target_os = "linux")]
 fn add_worktree(main: &Path, path: &Path) {
@@ -1210,12 +1342,18 @@ fn remote_discovery_omits_even_approved_paths_outside_the_projects_root() {
     let main = repository(base.path());
     let engine = Engine::new(&main.canonicalize().unwrap()).unwrap();
     let outside = text(&base.path().join("app.feature"));
+    let request = OpenFolder {
+        path: text(&main),
+        worktree_root: Some(text(base.path())),
+        approved: vec![outside.clone()],
+    };
+    // A remote request that the engine process did not admit is refused.
+    assert_eq!(
+        engine.open_remote_folder(request.clone()).unwrap_err().code,
+        ErrorCode::PermissionDenied
+    );
     let opened = engine
-        .open_remote_folder(OpenFolder {
-            path: text(&main),
-            worktree_root: Some(text(base.path())),
-            approved: vec![outside.clone()],
-        })
+        .admitted(engine.admission(), || engine.open_remote_folder(request))
         .unwrap();
     assert_eq!(opened.worktrees.len(), 1);
     assert!(opened.pending.is_empty());

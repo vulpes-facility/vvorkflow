@@ -10,7 +10,7 @@
 
 use std::collections::BTreeSet;
 use std::fs::{File, OpenOptions};
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -195,19 +195,9 @@ impl HiddenStore {
             .parent()
             .ok_or_else(|| failed(&"The file has no folder."))?;
         std::fs::create_dir_all(folder).map_err(|failure| failed(&failure))?;
-        let mut temporary =
-            tempfile::NamedTempFile::new_in(folder).map_err(|failure| failed(&failure))?;
-        serde_json::to_writer_pretty(&mut temporary, file).map_err(|failure| failed(&failure))?;
-        temporary
-            .write_all(b"\n")
-            .map_err(|failure| failed(&failure))?;
-        temporary
-            .as_file()
-            .sync_all()
-            .map_err(|failure| failed(&failure))?;
-        temporary
-            .persist(&self.list)
-            .map_err(|failure| failed(&failure.error))?;
+        let mut bytes = serde_json::to_vec_pretty(file).map_err(|failure| failed(&failure))?;
+        bytes.push(b'\n');
+        crate::atomic_file::write(&self.list, &bytes).map_err(|failure| failed(&failure))?;
         self.mark()
     }
 }
