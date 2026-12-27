@@ -102,7 +102,7 @@ An explicit `VVORKFLOW_ROOT` still selects the projects root, including its work
 1. The Tauri app loads a mobile React entry in Android System WebView.\
    The native client uses the same protocol and certificate checks as the desktop app.\
    The phone and the PC MUST use the same protocol version.\
-   A PC of another version refuses `hello` with `failedPrecondition` and a message that names both versions, such as `The protocols differ: client 17, engine 18. Update the older one.` ([Protocol](protocol.md#protocol), rule 3).\
+   A PC of another version refuses `hello` with `failedPrecondition` and a message that names both versions, such as `The protocols differ: client 17, engine 18. Update the client.`, and the app core keeps both versions and names the side to update ([Protocol](protocol.md#protocol), rule 3).\
    It MUST NOT start a local engine, listen for peers or expose Pager messages, administration or local OS commands.
 2. Start [pairing](peers.md#desktop-access-and-pairing) on the PC.\
    The phone sends port zero to identify a client with no return route.\
@@ -320,7 +320,9 @@ The app has no image viewer: a copy of an image opens in another app, which zoom
   After `connection.closed`, the one recovery of the web UI probes the PC with `hello` ([Protocol](protocol.md#protocol), rule 14).\
   While the PC cannot be reached, the page shows only **Reconnecting…**, and keeps the draft.\
   When a probe reaches the PC, the page attaches the terminal again, restores the file watches and the workspace, takes the permissions of the answer, and reads the lists and the files again, with no action of the user.\
-  A probe that the PC refuses, for example after it revoked the trust of the device, shows its failure with **Retry**, which opens the connection again.\
+  A probe that the PC refuses, for example after it revoked the trust of the device or after an update of one side to another protocol, shows its failure with **Retry**, which opens the connection again.\
+  A refused connection ends the probes until **Retry**, and the page restores nothing.\
+  When the user leaves the PC after such a refusal, the screen of the PCs shows it, with the [update notice](#update-notice) of a PC of another protocol.\
   **Reconnecting…** and that failure show over the page, above the bar of the workspace and the soft keyboard, so they never move the page or change the size of a terminal.\
   The terminal keeps the soft keyboard open and discards offline input, including an unfinished composition.\
   On a new attachment, the terminal MUST NOT request the same grid size again if the restored screen already fits.\

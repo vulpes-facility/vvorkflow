@@ -2139,8 +2139,14 @@ pub struct EngineError {
 /// example git is missing; `conflict`, the state is not the state that the
 /// client read, for example a file changed after its read; `notText`, the
 /// file is not text; `tooLarge`, the file is larger than the limit of the
-/// request. The variants have no doc comments of their own, so that the
-/// schema keeps them as one plain enum.
+/// request; `unavailable`, the client cannot reach the engine, for example
+/// when the network is down or no engine listens, and the same request can
+/// succeed later. An engine that answers, also with a refusal such as the
+/// refusal of another protocol version, never gives `unavailable`: the
+/// client of the engine gives it, and an engine passes it on only to a
+/// client after `hello`, which has the protocol of the engine (from 21).
+/// The variants have no doc comments of their own, so that the schema keeps
+/// them as one plain enum.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum ErrorCode {
@@ -2151,6 +2157,7 @@ pub enum ErrorCode {
     Conflict,
     NotText,
     TooLarge,
+    Unavailable,
 }
 
 /// The JSON Schema of each type that the web UI sends or reads, in one document,

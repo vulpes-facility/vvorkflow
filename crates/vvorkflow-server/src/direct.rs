@@ -75,6 +75,25 @@ pub fn validate_certificate(text: &str) -> Result<(), String> {
     certificate(text, &mut RootCertStore::empty()).map(|_| ())
 }
 
+/// Why a connection to a paired engine did not open.
+#[derive(Debug)]
+pub(crate) enum ConnectFailure {
+    /// The network did not lead to the engine: the lookup, the connection
+    /// or the TLS stream failed, and a later try can succeed.
+    Unreachable(String),
+    /// The engine answered, but not as the pinned engine: its certificate
+    /// changed, or the TLS handshake refused.
+    Refused(String),
+}
+
+impl From<ConnectFailure> for String {
+    fn from(failure: ConnectFailure) -> String {
+        match failure {
+            ConnectFailure::Unreachable(text) | ConnectFailure::Refused(text) => text,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct DirectClient {
     address: DirectAddress,
@@ -114,13 +133,19 @@ impl DirectClient {
 
     pub(crate) async fn connect(
         &self,
-    ) -> Result<(tokio_rustls::client::TlsStream<TcpStream>, [u8; 32]), String> {
+    ) -> Result<(tokio_rustls::client::TlsStream<TcpStream>, [u8; 32]), ConnectFailure> {
         let primed = self.primed.lock().unwrap_or_else(|p| p.into_inner()).take();
         let addresses = match primed {
             Some(addresses) => addresses,
-            None => self.address.lookup().await?,
+            None => self
+                .address
+                .lookup()
+                .await
+                .map_err(ConnectFailure::Unreachable)?,
         };
-        let stream = address::connect_to(addresses).await?;
+        let stream = address::connect_to(addresses)
+            .await
+            .map_err(ConnectFailure::Unreachable)?;
         self.handshake(stream, MAIL_LABEL).await
     }
 
@@ -128,20 +153,30 @@ impl DirectClient {
         &self,
         stream: TcpStream,
         label: &[u8],
-    ) -> Result<(tokio_rustls::client::TlsStream<TcpStream>, [u8; 32]), String> {
+    ) -> Result<(tokio_rustls::client::TlsStream<TcpStream>, [u8; 32]), ConnectFailure> {
         let _ = stream.set_nodelay(true);
         let stream = self
             .tls
             .connect(device::NAME.try_into().unwrap(), stream)
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| {
+                // rustls gives each refusal of the handshake as invalid
+                // data; another error is the network.
+                if e.kind() == std::io::ErrorKind::InvalidData {
+                    ConnectFailure::Refused(e.to_string())
+                } else {
+                    ConnectFailure::Unreachable(e.to_string())
+                }
+            })?;
         let session = stream.get_ref().1;
         if session.peer_certificates().and_then(|chain| chain.first()) != Some(&self.expected) {
-            return Err("The engine certificate changed.".into());
+            return Err(ConnectFailure::Refused(
+                "The engine certificate changed.".into(),
+            ));
         }
         let key = session
             .export_keying_material([0; 32], label, None)
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| ConnectFailure::Refused(e.to_string()))?;
         Ok((stream, key))
     }
 }
@@ -657,7 +692,7 @@ impl Incoming {
     pub(crate) async fn serve(self, shared: Arc<crate::connection::Shared>, client: crate::Client) {
         let mut byte = [0];
         if !matches!(
-            tokio::time::timeout(shared.hello, self.stream.peek(&mut byte)).await,
+            tokio::time::timeout_at(client.deadline, self.stream.peek(&mut byte)).await,
             Ok(Ok(1))
         ) {
             return;
@@ -670,7 +705,8 @@ impl Incoming {
             return;
         };
         let _ = self.stream.set_nodelay(true);
-        let Ok(Ok(stream)) = tokio::time::timeout(shared.hello, tls.accept(self.stream)).await
+        let Ok(Ok(stream)) =
+            tokio::time::timeout_at(client.deadline, tls.accept(self.stream)).await
         else {
             return;
         };

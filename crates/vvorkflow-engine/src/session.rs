@@ -243,6 +243,9 @@ struct Queue {
     /// The output of the current read changed the queue: the end of the read
     /// calls `wake`.
     changed: bool,
+    /// The turn of the last activity of the client in the session: its
+    /// attach, input, size or clear. A later turn is a more recent activity.
+    active: u64,
     wake: Waker,
 }
 
@@ -266,6 +269,7 @@ impl Queue {
             snapshot_at: None,
             hidden: false,
             changed: false,
+            active: 0,
             wake,
         }
     }
@@ -289,6 +293,8 @@ struct State {
     clients: Vec<Queue>,
     /// The count of the titles that the hidden terminals got.
     titles: u64,
+    /// The count of the activities of the clients ([`Queue::active`]).
+    turns: u64,
     #[cfg(windows)]
     shell_output: bool,
     ended: bool,
@@ -316,6 +322,21 @@ impl State {
                 true,
                 wake,
             )),
+        }
+        self.note_active(client);
+    }
+
+    /// Notes an activity of `client`, when it is attached for the output: the
+    /// most recently active client answers the queries of the program, as it
+    /// sets the size of the session.
+    fn note_active(&mut self, client: ClientId) {
+        self.turns += 1;
+        if let Some(queue) = self
+            .clients
+            .iter_mut()
+            .find(|queue| queue.client == client && queue.subscription != Subscription::EndOnly)
+        {
+            queue.active = self.turns;
         }
     }
 
@@ -363,7 +384,9 @@ impl State {
         let replies = self.terminal.write(part);
         let queries = self.terminal.queries();
         // Decide once for this part, before the connections drain their
-        // queues. An old terminal always answers, so give it priority.
+        // queues. An old terminal always answers, so give it priority; then
+        // the most recently active client answers, so that a client whose
+        // peer is gone does not keep the queries from a live one.
         let responder = self
             .clients
             .iter()
@@ -374,7 +397,7 @@ impl State {
                     && !q.hidden
                     && q.bytes + part.len() <= OUTPUT_LIMIT
             })
-            .min_by_key(|q| q.accepts_passive)
+            .min_by_key(|q| (q.accepts_passive, std::cmp::Reverse(q.active)))
             .map(|q| q.client);
         for queue in &mut self.clients {
             if queue.screen || queue.hidden || queue.subscription == Subscription::EndOnly {
@@ -434,7 +457,7 @@ impl State {
             .filter(|q| {
                 q.subscription != Subscription::EndOnly && (q.screen || q.behind || q.hidden)
             })
-            .min_by_key(|q| (q.hidden, q.accepts_passive))
+            .min_by_key(|q| (q.hidden, q.accepts_passive, std::cmp::Reverse(q.active)))
         else {
             return false;
         };
@@ -878,6 +901,15 @@ impl Session {
         Ok(())
     }
 
+    /// Notes an activity of `client` in the session, such as its input, a
+    /// size or a clear: among the clients that can answer the queries of the
+    /// program, with priority for an old terminal that always answers, the
+    /// most recently active one answers (`docs/architecture/terminals.md`,
+    /// "Screen state", rule 6). An attach is an activity too.
+    pub fn note_active(&self, client: ClientId) {
+        self.state.lock().note_active(client);
+    }
+
     /// Clear the shared screen without writing input to the program.
     pub fn clear(&self) -> Result<(), EngineError> {
         let mut state = self.state.lock();
@@ -1316,6 +1348,7 @@ impl Sessions {
                 terminal: Terminal::new(columns, rows),
                 clients: Vec::new(),
                 titles: 0,
+                turns: 0,
                 #[cfg(windows)]
                 shell_output: false,
                 ended: false,
@@ -1807,6 +1840,7 @@ mod tests {
         let state = State {
             terminal: Terminal::new(80, 24),
             titles: 0,
+            turns: 0,
             clients: vec![Queue::new(
                 Subscription::Output,
                 false,
@@ -2075,6 +2109,37 @@ mod tests {
                 String::from_utf8_lossy(other)
             );
         }
+    }
+
+    /// Among the clients that can answer, an old terminal that always
+    /// answers comes first, and then the most recently active client: an
+    /// attach, an input, a size or a clear makes a client active.
+    #[test]
+    fn the_most_recently_active_client_answers_the_queries() {
+        let (mut state, _) = attached();
+        state.take(1, Instant::now());
+        for client in [2, 3] {
+            state.attach(client, Arc::new(|| {}), true);
+            state.take(client, Instant::now());
+        }
+        // The cursor position query of a program: only one client answers.
+        let answers = |state: &mut State| {
+            state.read(b"\x1b[6n", false);
+            [1, 2, 3].map(|client| {
+                state.take(client, Instant::now()).iter().any(|item| {
+                    matches!(item, Delivery::Output { passive: false, bytes } if bytes.ends_with(b"\x1b[6n"))
+                })
+            })
+        };
+        // Client 1 always answers: it reads no passive output.
+        assert_eq!(answers(&mut state), [true, false, false]);
+        state.clients.retain(|queue| queue.client != 1);
+        // Client 3 attached last.
+        assert_eq!(answers(&mut state), [false, false, true]);
+        state.note_active(2);
+        assert_eq!(answers(&mut state), [false, true, false]);
+        state.note_active(3);
+        assert_eq!(answers(&mut state), [false, false, true]);
     }
 
     /// A state whose only client hid its terminal after 30 numbered lines.

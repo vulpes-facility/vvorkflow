@@ -172,7 +172,12 @@ export {
   type MenuItem,
   type SystemItem,
 } from './menu'
-export { Recovery, unreachable, type RecoveryPart } from './recovery'
+export {
+  Recovery,
+  refusedConnection,
+  unreachable,
+  type RecoveryPart,
+} from './recovery'
 export { SessionList } from './session-list'
 export { routeStream, type StreamParts } from './stream'
 export { IdeWatch, type IdeEvent, type IdeOpen } from './ide'

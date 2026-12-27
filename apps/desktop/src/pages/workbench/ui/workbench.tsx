@@ -20,7 +20,7 @@ import {
   setWindowTitle,
   type WindowControls,
 } from '@/shared/api'
-import type { Platform } from '@/shared/lib'
+import { errorText, type Platform } from '@/shared/lib'
 import { appSettings } from '../api/app-settings'
 import { appUpdates } from '../api/app-updates'
 import { browserPages } from '../api/browser-pages'
@@ -69,6 +69,14 @@ export function Workbench({
   const reconnecting = useSyncExternalStore(
     recovery.subscribe,
     recovery.reconnecting,
+  )
+  const refusal = useSyncExternalStore(recovery.subscribe, recovery.refusal)
+  const connectionRefused = useMemo(
+    () =>
+      refusal === undefined
+        ? undefined
+        : { message: errorText(refusal), retry: recovery.retry },
+    [refusal],
   )
   const workspaces = useEngineWorkspace(journal, list.refresh)
   const workspaceList = useEngineWorkspaces(
@@ -202,6 +210,7 @@ export function Workbench({
       journal={journal}
       baseProblem={baseProblem}
       reconnecting={reconnecting}
+      connectionRefused={connectionRefused}
       syncProblem={workspaces.syncProblem}
       switching={workspaces.switching}
       terminalProblem={problem}

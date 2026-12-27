@@ -240,8 +240,10 @@ async function request<M extends Method>(
  * Starts the connection: the engine checks the protocol version of the app.
  *
  * @returns The protocol version and the projects root. Throws
- *   `failedPrecondition` when the engine uses another protocol, or did not
- *   start, for example because the projects root is not a folder.
+ *   `failedPrecondition` when the engine uses another protocol, with both
+ *   versions and the side to update, or did not start, for example because
+ *   the projects root is not a folder, and `unavailable` when the app core
+ *   cannot reach the engine.
  */
 export function hello(): Promise<Welcome> {
   return request('hello', { protocol: PROTOCOL_VERSION })

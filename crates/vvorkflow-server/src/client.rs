@@ -299,8 +299,10 @@ enum Refused {
     /// No engine listens on the endpoint, or the engine stopped while the
     /// connection opened, for example at the end of its idle time.
     Absent,
-    /// The engine takes no protocol version of this client.
-    OtherVersion,
+    /// The engine takes no protocol version of this client: its refusal of
+    /// the last version that the client offered, or none for an engine of
+    /// another profile.
+    OtherVersion(Option<EngineError>),
     Failed(EngineError),
 }
 
@@ -441,7 +443,7 @@ impl EngineClient {
                 Reach::Ready
             }
             Err(Refused::Absent) => Reach::Absent,
-            Err(Refused::OtherVersion) => Reach::NoProtocol,
+            Err(Refused::OtherVersion(_)) => Reach::NoProtocol,
             Err(Refused::Failed(_)) => Reach::Failed,
         }
     }
@@ -577,7 +579,9 @@ impl EngineClient {
                 Ok(answer) => answer,
                 Err(_) => {
                     self.close().await;
-                    Err(refused("The earlier engine did not answer in time.".into()))
+                    Err(unreachable(
+                        "The earlier engine did not answer in time.".into(),
+                    ))
                 }
             };
         }
@@ -597,7 +601,7 @@ impl EngineClient {
         let (outbox, pending, id) = {
             let mut slot = self.connection.lock().await;
             if slot.paused {
-                return Err(refused("Remote connections are off.".into()));
+                return Err(unreachable("Remote connections are off.".into()));
             }
             if slot.current.as_ref().is_none_or(Connection::is_gone) {
                 slot.current = Some(self.establish().await?);
@@ -655,8 +659,8 @@ impl EngineClient {
             #[cfg(feature = "host")]
             Target::Other { endpoint, .. } => self.open().await.map_err(|refusal| match refusal {
                 Refused::Failed(error) => error,
-                Refused::Absent => refused(format!("The engine {} stopped.", endpoint.name())),
-                Refused::OtherVersion => refused(format!(
+                Refused::Absent => unreachable(format!("The engine {} stopped.", endpoint.name())),
+                Refused::OtherVersion(_) => refused(format!(
                     "The engine {} takes no protocol version of this app.",
                     endpoint.name()
                 )),
@@ -668,15 +672,14 @@ impl EngineClient {
 
     async fn establish_peer(&self, address: &str) -> Result<Connection, EngineError> {
         self.open().await.map_err(|refusal| match refusal {
-                    Refused::Failed(error) => error,
-                    Refused::Absent => refused(format!(
-                        "No engine answers at {address}. Check the engine and the local port."
-                    )),
-                    Refused::OtherVersion => refused(
-                        "The remote engine uses another protocol version: update vvorkflow-server on that machine."
-                            .to_owned(),
-                    ),
-                        })
+            Refused::Failed(error) => error,
+            Refused::Absent => unreachable(format!(
+                "No engine answers at {address}. Check the engine and the local port."
+            )),
+            Refused::OtherVersion(refusal) => {
+                other_protocol(refusal.as_ref(), "the engine on that computer")
+            }
+        })
     }
 
     /// Connects, and says `hello`. Fails when the engine does not answer in
@@ -685,7 +688,7 @@ impl EngineClient {
         tokio::time::timeout(ANSWER, self.greet())
             .await
             .unwrap_or_else(|_| {
-                Err(Refused::Failed(refused(
+                Err(Refused::Failed(unreachable(
                     "The engine does not answer.".to_owned(),
                 )))
             })
@@ -716,6 +719,7 @@ impl EngineClient {
         };
         #[cfg(not(feature = "host"))]
         let lowest = PROTOCOL_VERSION;
+        let mut refusal = None;
         for protocol in (lowest..=PROTOCOL_VERSION).rev() {
             let mut socket = self.handshake().await?;
             let hello = ClientMessage {
@@ -730,13 +734,16 @@ impl EngineClient {
             match receive(&mut socket).await {
                 Some(ServerMessage::Result { result, .. }) => return Ok((socket, result)),
                 Some(ServerMessage::Error { error, .. })
-                    if error.code == ErrorCode::FailedPrecondition => {}
+                    if error.code == ErrorCode::FailedPrecondition =>
+                {
+                    refusal = Some(error);
+                }
                 Some(ServerMessage::Error { error, .. }) => return Err(Refused::Failed(error)),
                 // The engine left while the connection opened.
                 None => return Err(Refused::Absent),
             }
         }
-        Err(Refused::OtherVersion)
+        Err(Refused::OtherVersion(refusal))
     }
 
     async fn handshake(&self) -> Result<Socket, Refused> {
@@ -772,8 +779,15 @@ impl EngineClient {
                 )
             }
             Target::Direct { address, peer } => {
-                let (stream, _) = peer.connect().await.map_err(|e| {
-                    Refused::Failed(refused(format!("Cannot connect to {address}: {e}")))
+                let (stream, _) = peer.connect().await.map_err(|failure| {
+                    Refused::Failed(match failure {
+                        crate::direct::ConnectFailure::Unreachable(e) => {
+                            unreachable(format!("Cannot connect to {address}: {e}"))
+                        }
+                        crate::direct::ConnectFailure::Refused(e) => {
+                            refused(format!("Cannot connect to {address}: {e}"))
+                        }
+                    })
                 })?;
                 (
                     Box::new(stream),
@@ -809,7 +823,11 @@ impl EngineClient {
                 (Box::new(stream), request)
             }
         };
-        let request = request.map_err(|error| Refused::Failed(lost(io::Error::other(error))))?;
+        let request = request.map_err(|error| {
+            Refused::Failed(refused(format!(
+                "The address of the engine is not valid: {error}."
+            )))
+        })?;
         let config = WebSocketConfig::default()
             .max_message_size(Some(MAX_ENGINE_MESSAGE))
             .max_frame_size(Some(MAX_ENGINE_MESSAGE));
@@ -840,7 +858,7 @@ impl EngineClient {
                     .map(|v| v.as_bytes()),
             )
         {
-            return Err(Refused::OtherVersion);
+            return Err(Refused::OtherVersion(None));
         }
         Ok(socket)
     }
@@ -1005,12 +1023,55 @@ fn refused(message: String) -> EngineError {
     }
 }
 
-fn stopped() -> EngineError {
-    refused("The engine stopped before it answered.".to_owned())
+/// The client cannot reach the engine now, and the same request can succeed
+/// later (`unavailable`): the web UI waits for the engine, and does not show
+/// a refusal (`docs/architecture/protocol.md`, rule 14).
+fn unreachable(message: String) -> EngineError {
+    EngineError {
+        code: ErrorCode::Unavailable,
+        message,
+    }
 }
 
+fn stopped() -> EngineError {
+    unreachable("The engine stopped before it answered.".to_owned())
+}
+
+#[cfg(feature = "host")]
 fn lost(error: io::Error) -> EngineError {
-    refused(format!("The connection to the engine failed: {error}."))
+    unreachable(format!("The connection to the engine failed: {error}."))
+}
+
+/// The refusal of an engine that takes no protocol version of this client
+/// (`docs/architecture/protocol.md`, rule 3): both versions, and the side to
+/// update, `engine` or this app. The text starts as the refusal of the
+/// engine, which the Android app reads for its update notice. `refusal` is
+/// the answer of the engine to `hello`, when it gave one.
+fn other_protocol(refusal: Option<&EngineError>, engine: &str) -> EngineError {
+    let theirs = refusal.and_then(|refusal| engine_protocol(&refusal.message));
+    let ours = PROTOCOL_VERSION;
+    let side = match theirs {
+        Some(theirs) if theirs < ours => format!("Update {engine}."),
+        Some(theirs) if theirs > ours => "Update this app.".to_owned(),
+        _ => format!("This app uses protocol {ours}: update the older one."),
+    };
+    refused(match theirs {
+        Some(theirs) => format!("The protocols differ: client {ours}, engine {theirs}. {side}"),
+        None => match refusal {
+            Some(refusal) => format!("{} {side}", refusal.message),
+            None => format!("The engine takes no protocol version of this app. {side}"),
+        },
+    })
+}
+
+/// The protocol of the engine in its refusal of `hello`, such as 18 in
+/// `The protocols differ: client 17, engine 18. Update the older one.`
+fn engine_protocol(message: &str) -> Option<u32> {
+    let (_, rest) = message
+        .strip_prefix("The protocols differ: client ")?
+        .split_once(", engine ")?;
+    let digits = rest.split(|c: char| !c.is_ascii_digit()).next()?;
+    digits.parse().ok()
 }
 
 #[cfg(all(test, feature = "host"))]
@@ -1030,6 +1091,94 @@ mod tests {
             .await
             .unwrap();
         (client, engine.await.unwrap().unwrap())
+    }
+
+    /// An engine on a free port of 127.0.0.1 that refuses `hello` with
+    /// `refusal`, as an engine of another protocol does.
+    async fn refusing_engine(refusal: &'static str) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+                    while let Some(Ok(Message::Text(text))) = socket.next().await {
+                        let id = serde_json::from_str::<Value>(&text).unwrap()["id"].clone();
+                        let answer = serde_json::json!({
+                            "id": id,
+                            "error": {"code": "failedPrecondition", "message": refusal},
+                        });
+                        let _ = socket.send(Message::text(answer.to_string())).await;
+                    }
+                });
+            }
+        });
+        address
+    }
+
+    fn token() -> crate::Token {
+        crate::Token::new("0123456789abcdefghijklmnopqrstuvwxyz-_ABCDEF").unwrap()
+    }
+
+    /// An engine of another protocol refuses: the client keeps both versions
+    /// and names the side to update (`failedPrecondition`), also for the text
+    /// of an earlier engine. No engine is `unavailable`, and the web UI waits
+    /// for it.
+    #[tokio::test]
+    async fn a_refusal_of_the_protocol_names_both_versions_and_the_side_to_update() {
+        let ours = PROTOCOL_VERSION;
+        for (refusal, said) in [
+            (
+                format!("The protocols differ: client {ours}, engine 4. Update the older one."),
+                format!(
+                    "The protocols differ: client {ours}, engine 4. Update the engine on that computer."
+                ),
+            ),
+            (
+                format!("The protocols differ: client {ours}, engine 999. Update the engine."),
+                format!("The protocols differ: client {ours}, engine 999. Update this app."),
+            ),
+        ] {
+            let address = refusing_engine(refusal.leak()).await;
+            let client = EngineClient::remote(address, token());
+            let error = client
+                .request(Request::ListProjects(vvorkflow_protocol::ListProjects {}))
+                .await
+                .unwrap_err();
+            assert_eq!(error.code, ErrorCode::FailedPrecondition);
+            assert_eq!(error.message, said);
+        }
+
+        let free = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = free.local_addr().unwrap().to_string();
+        drop(free);
+        let error = EngineClient::remote(address, token())
+            .request(Request::ListProjects(vvorkflow_protocol::ListProjects {}))
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::Unavailable, "{}", error.message);
+    }
+
+    /// A refusal that names no protocol keeps its text and adds the version
+    /// of this client.
+    #[test]
+    fn a_refusal_with_no_protocol_keeps_its_text() {
+        let refusal = EngineError {
+            code: ErrorCode::FailedPrecondition,
+            message: "Another refusal.".into(),
+        };
+        let said = other_protocol(Some(&refusal), "the engine").message;
+        assert_eq!(
+            said,
+            format!(
+                "Another refusal. This app uses protocol {PROTOCOL_VERSION}: update the older one."
+            )
+        );
+        assert_eq!(
+            engine_protocol("The protocols differ: client 3, engine 17."),
+            Some(17)
+        );
+        assert_eq!(engine_protocol("The protocols differ: client 3."), None);
     }
 
     /// The stream of the web UI, and what reaches it.

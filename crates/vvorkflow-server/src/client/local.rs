@@ -17,16 +17,12 @@ impl EngineClient {
     }
 
     pub(super) async fn establish_local(&self) -> Result<Connection, EngineError> {
-        let other_version = || {
-            refused(
-                "An engine of another protocol version listens on the endpoint of this version."
-                    .to_owned(),
-            )
-        };
+        let other_version =
+            |refusal: Option<EngineError>| other_protocol(refusal.as_ref(), "the engine");
         match self.open().await {
             Ok(connection) => return Ok(connection),
             Err(Refused::Failed(error)) => return Err(error),
-            Err(Refused::OtherVersion) => return Err(other_version()),
+            Err(Refused::OtherVersion(refusal)) => return Err(other_version(refusal)),
             Err(Refused::Absent) => {}
         }
         // Another app can start the engine while this one waits for its
@@ -35,7 +31,7 @@ impl EngineClient {
         match self.open().await {
             Ok(connection) => return Ok(connection),
             Err(Refused::Failed(error)) => return Err(error),
-            Err(Refused::OtherVersion) => return Err(other_version()),
+            Err(Refused::OtherVersion(refusal)) => return Err(other_version(refusal)),
             Err(Refused::Absent) => {}
         }
         if let Target::Local { can_start, .. } = &self.target
@@ -49,7 +45,8 @@ impl EngineClient {
         match self.open().await {
             Ok(connection) => Ok(connection),
             Err(Refused::Failed(error)) => Err(error),
-            Err(Refused::Absent | Refused::OtherVersion) => Err(refused(
+            Err(Refused::OtherVersion(refusal)) => Err(other_version(refusal)),
+            Err(Refused::Absent) => Err(unreachable(
                 "The engine that the app started does not answer.".to_owned(),
             )),
         }
@@ -65,7 +62,7 @@ impl EngineClient {
                 return Ok(turn);
             }
             if tokio::time::Instant::now() > deadline {
-                return Err(refused(
+                return Err(unreachable(
                     "Another app starts the engine, and does not finish.".to_owned(),
                 ));
             }
@@ -161,7 +158,7 @@ impl EngineClient {
                 return Err(refused(message));
             }
             if tokio::time::Instant::now() > deadline {
-                return Err(refused("The engine did not start in time.".to_owned()));
+                return Err(unreachable("The engine did not start in time.".to_owned()));
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
