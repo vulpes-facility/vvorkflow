@@ -291,7 +291,8 @@ Its supported range MUST include the protocol of every host, including those wit
 
 1. The app and the engine start each program through one module, `vvorkflow_engine::process` (`crates/vvorkflow-engine/src/process.rs`).\
    A test of that module fails when other code starts a process in another way: `Command::new`, `pre_exec`, creation flags, a process group, `CreateProcess`, `ShellExecute`, or a pseudo console.\
-   The terminal sessions are the exception: each one starts its shell in a pseudo console, which has no window ([Terminals](terminals.md)).
+   The terminal sessions are the exception: each one starts its shell in a pseudo console, which has no window ([Terminals](terminals.md)).\
+   On Windows, the console host and the shell of each session are in a job that ends them with the session ([Attach, output, and input](terminals.md#attach-output-and-input), rule 10).
 2. A helper program MUST NOT show a window on Windows.\
    Helpers are git, the agent CLIs of the Agents view and of Settings, such as the usage and the Pager check, the version checks, the converter of documents for a preview, and the owner of a mail registration.\
    A console program gets a console window of its own when its parent has no console, and the app and the engine have none.\

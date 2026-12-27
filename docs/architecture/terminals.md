@@ -693,6 +693,17 @@ An existing shell keeps its host until the session ends.
    Check immediate close with and without an attached client, normal shell exit, and shutdown of active sessions.\
    The change MUST preserve the exit event and MUST NOT affect a different session.\
    Known limit: a program that left the terminal, or a background job that ignores SIGHUP, can continue.
+10. On Windows, the console host of a session (`OpenConsole.exe` or `conhost.exe`) MUST end with the session.\
+    The host usually ends when its ConPTY closes or when the engine process ends.\
+    A host that another program holds, or that hangs, does not: it stays with its shell, and its program file stays in use, which blocks a later build or update.\
+    So the engine puts the host and the shell of each session in a job object that ends them when it closes.\
+    The job closes when the session is gone and when the engine process ends in any way, also in a crash or a failed test.\
+    10 seconds after the ConPTY closes, the engine also ends what is left in the job.\
+    That is longer than the time that Windows gives each console program to handle the close of its console (5 seconds by default).\
+    The close of the ConPTY can wait for the host, so it runs on its own thread.\
+    A program that the shell starts is not in the job, so it continues as after the close of a console window.\
+    The engine finds the host of each new ConPTY as the new `OpenConsole.exe` or `conhost.exe` child of its own process, and it opens one ConPTY at a time for this.\
+    Known limit: a host that the engine cannot find, or a session whose job the system refuses, has no job, and its host can stay as before.
 
 ### Engine stop with sessions
 
