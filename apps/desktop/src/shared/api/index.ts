@@ -190,6 +190,12 @@ export {
 } from './access'
 export { agentHome } from './agent-home'
 export {
+  seedEngineDisplay,
+  engineDisplay,
+  accessDisplay,
+  localInventory,
+} from './display'
+export {
   PROJECT_SETTINGS,
   readProjectSettings,
   terminalProfileFromSettings,

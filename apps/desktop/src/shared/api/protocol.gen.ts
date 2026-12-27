@@ -543,6 +543,29 @@ export const protocol = z.object({
             z
               .object({
                 data: z.array(
+                  z.object({ default: z.boolean(), name: z.string() }).strict(),
+                ),
+                kind: z.literal('profiles'),
+              })
+              .strict(),
+            z
+              .object({
+                data: z
+                  .object({
+                    enabled: z.boolean(),
+                    managed: z.boolean(),
+                    peers: z.boolean(),
+                  })
+                  .strict()
+                  .describe(
+                    'Local display only. No address, device identifier, grant or error.',
+                  ),
+                kind: z.literal('access'),
+              })
+              .strict(),
+            z
+              .object({
+                data: z.array(
                   z
                     .object({
                       file: z.union([z.string(), z.null()]).optional(),
@@ -2125,6 +2148,29 @@ export const protocol = z.object({
           z
             .object({
               data: z.array(
+                z.object({ default: z.boolean(), name: z.string() }).strict(),
+              ),
+              kind: z.literal('profiles'),
+            })
+            .strict(),
+          z
+            .object({
+              data: z
+                .object({
+                  enabled: z.boolean(),
+                  managed: z.boolean(),
+                  peers: z.boolean(),
+                })
+                .strict()
+                .describe(
+                  'Local display only. No address, device identifier, grant or error.',
+                ),
+              kind: z.literal('access'),
+            })
+            .strict(),
+          z
+            .object({
+              data: z.array(
                 z
                   .object({
                     file: z.union([z.string(), z.null()]).optional(),
@@ -2712,6 +2758,31 @@ export const protocol = z.object({
                           })
                           .strict(),
                         kind: z.literal('facts'),
+                      })
+                      .strict(),
+                    z
+                      .object({
+                        data: z.array(
+                          z
+                            .object({ default: z.boolean(), name: z.string() })
+                            .strict(),
+                        ),
+                        kind: z.literal('profiles'),
+                      })
+                      .strict(),
+                    z
+                      .object({
+                        data: z
+                          .object({
+                            enabled: z.boolean(),
+                            managed: z.boolean(),
+                            peers: z.boolean(),
+                          })
+                          .strict()
+                          .describe(
+                            'Local display only. No address, device identifier, grant or error.',
+                          ),
+                        kind: z.literal('access'),
                       })
                       .strict(),
                     z

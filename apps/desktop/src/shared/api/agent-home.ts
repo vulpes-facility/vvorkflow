@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { z } from 'zod'
 
-const inventory = z.object({
+export const inventory = z.object({
   files: z.array(z.string()),
   plugins: z.array(
     z.object({

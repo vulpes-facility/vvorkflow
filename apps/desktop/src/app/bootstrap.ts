@@ -1,5 +1,9 @@
 import type { QueryClient } from '@tanstack/react-query'
-import type { Bootstrap, BaseStatus } from '@/shared/api'
+import {
+  seedEngineDisplay,
+  type Bootstrap,
+  type BaseStatus,
+} from '@/shared/api'
 import {
   applyColorScheme,
   resolveColorScheme,
@@ -23,9 +27,17 @@ export async function seedDesktop(
   const { settings, engines, display, overlays } = initial
   cache.setQueryData(['settings'], settings)
   cache.setQueryData(['engines'], engines)
+  for (const key of [
+    'agent-home',
+    'agent-programs',
+    'local-access',
+    'terminal-profiles',
+  ])
+    cache.setQueryDefaults([key], { gcTime: Infinity })
   if (display) {
     cache.setQueryDefaults(['display'], { gcTime: Infinity })
     cache.setQueryData(['display'], { display, overlays })
+    seedEngineDisplay(cache, initial)
   }
   if (initial.layout) layout.setState(initial.layout)
   applyColorScheme(

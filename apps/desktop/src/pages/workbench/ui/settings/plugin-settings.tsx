@@ -1,3 +1,4 @@
+import { localInventory } from '@/shared/api'
 import { useRefreshPager } from './use-plugin-notices'
 import { useState } from 'react'
 import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query'
@@ -72,6 +73,7 @@ export function PluginSettings({
         ? 2000
         : false,
   })
+  const shown = inventory.data ?? localInventory(client, engine).home
   const incompatible =
     compatibility.isError &&
     inventory.data?.plugins.find(
@@ -92,7 +94,7 @@ export function PluginSettings({
           {String(programs.error)}
         </p>
       )}
-      {inventory.data ? (
+      {shown ? (
         <div className="pb-4">
           <div className="flex min-h-7 items-center gap-1">
             <span className="font-medium">Pager</span>
@@ -122,7 +124,7 @@ export function PluginSettings({
             />
           </div>
           <ul className="grid gap-2 pt-2">
-            {inventory.data.plugins.map((plugin) => {
+            {shown.plugins.map((plugin) => {
               const { command, installed, version, conflict } = plugin
               const program = programs.data?.find(
                 (agent) => agent.command === command,
@@ -136,8 +138,8 @@ export function PluginSettings({
                 !program?.path ||
                 !!configured(program) ||
                 conflict ||
-                programs.isError ||
-                inventory.isError ||
+                !programs.isSuccess ||
+                !inventory.isSuccess ||
                 programs.isFetching ||
                 inventory.isFetching
               const run = (commandLine: string) => {

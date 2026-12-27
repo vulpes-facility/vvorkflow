@@ -23,6 +23,7 @@
     "src/shared/ui/shortcut.tsx",
     "src/shared/ui/tooltip.tsx",
     "src/shared/api/engine.ts",
+    "src/shared/api/display.ts",
     "src/shared/api/ide.ts",
     "src/shared/api/index.ts",
     "src/shared/api/protocol.gen.ts",

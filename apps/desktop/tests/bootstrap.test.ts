@@ -2,6 +2,11 @@ import { QueryClient } from '@tanstack/react-query'
 import { afterEach, expect, it, vi } from 'vitest'
 import { seedDesktop } from '../src/app/bootstrap'
 import type { Bootstrap } from '../src/shared/api'
+import {
+  accessDisplay,
+  engineDisplay,
+  localInventory,
+} from '../src/shared/api/display'
 import { readBootstrap } from '../src/shared/api/engine'
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }))
@@ -84,4 +89,86 @@ it('keeps the retirement notice if the bootstrap reply fails', async () => {
   )
   expect(cache.getQueryData(['base-status'])).toBe('retired')
   expect(layout.setState).not.toHaveBeenCalled()
+})
+
+const facts = { engineVersion: '1.0.0', buildLabel: 'build', protocol: 21 }
+const access = { enabled: true, managed: true, peers: true }
+const profiles = [{ name: 'sh', default: true }]
+const programs = [{ command: 'claude', path: '/opt/claude' }]
+const home = { files: ['~/.claude/CLAUDE.md'], plugins: [] }
+
+async function warm(current: string | null) {
+  const { root, layout, cache } = page()
+  invoke.mockResolvedValueOnce({
+    ...initial,
+    engines: { ...initial.engines, current },
+    display: {
+      version: { epoch: 'one', revision: 6 },
+      entries: [
+        {
+          engine: null,
+          revision: 1,
+          value: { kind: 'facts', data: { ...facts, buildLabel: 'local' } },
+        },
+        {
+          engine: 'remote',
+          revision: 2,
+          value: { kind: 'facts', data: facts },
+        },
+        {
+          engine: 'remote',
+          revision: 3,
+          value: { kind: 'profiles', data: profiles },
+        },
+        {
+          engine: 'remote',
+          revision: 4,
+          value: { kind: 'reachability', data: 'offline' },
+        },
+        { engine: null, revision: 5, value: { kind: 'access', data: access } },
+        {
+          engine: null,
+          revision: 6,
+          value: { kind: 'inventory', data: { programs, ...home } },
+        },
+      ],
+    },
+  })
+  await seedDesktop(cache, root, readBootstrap, layout)
+  return cache
+}
+
+it('keeps the last remote facts separate from live answers and local inventory', async () => {
+  const cache = await warm('remote')
+  expect(engineDisplay(cache)).toEqual({
+    facts,
+    profiles,
+    reachability: 'offline',
+  })
+  expect(engineDisplay(cache, null).facts?.buildLabel).toBe('local')
+  expect(accessDisplay(cache)).toEqual(access)
+  expect(localInventory(cache, 'local')).toEqual({})
+  expect(cache.getQueryData(['display', 'inventory'])).toBeUndefined()
+  for (const change of [
+    { unavailableCredentials: ['remote'] },
+    { engines: [] },
+    { remoteEnabled: false },
+  ]) {
+    cache.setQueryData(['engines'], { ...initial.engines, ...change })
+    expect(engineDisplay(cache)).toEqual({})
+  }
+})
+
+it('shows local inventory before any live check without satisfying a live query', async () => {
+  const cache = await warm(null)
+  expect(localInventory(cache, 'local')).toEqual({ home, programs })
+  expect(localInventory(cache, 'remote')).toEqual({})
+  for (const key of [
+    ['engine', 'hello', 0],
+    ['terminal-profiles'],
+    ['agent-programs', 'local'],
+    ['agent-home', 'local'],
+    ['local-access'],
+  ])
+    expect(cache.getQueryData(key)).toBeUndefined()
 })

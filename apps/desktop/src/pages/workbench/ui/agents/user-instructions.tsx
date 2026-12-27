@@ -14,7 +14,7 @@ export function UserInstructions({
   open,
 }: {
   files: string[]
-  open: (path: string) => void
+  open?: (path: string) => void
 }) {
   if (!files.length)
     return <p className="px-3 text-muted-foreground">No user instructions</p>
@@ -24,7 +24,8 @@ export function UserInstructions({
         <button
           type="button"
           key={path}
-          onClick={() => open(path)}
+          disabled={!open}
+          onClick={() => open?.(path)}
           className="flex min-h-7 items-center gap-2 rounded-md px-1 text-left wrap-anywhere hover:bg-hover focus-visible:outline-ring"
         >
           <FileText

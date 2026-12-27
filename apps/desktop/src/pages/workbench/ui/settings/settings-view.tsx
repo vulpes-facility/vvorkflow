@@ -1,3 +1,4 @@
+import { engineDisplay, localInventory } from '@/shared/api'
 import type { Home, PluginNotices } from '../../model/plugin-notices'
 import type { UsageSource } from '../../model/agent-usage'
 import type { TerminalStart } from '../../model/harnesses'
@@ -148,14 +149,14 @@ export function SettingsView({
     queryFn: harnesses?.list ?? skipToken,
     retry: false,
   })
+  const detected =
+    programs.data ?? localInventory(queryClient, harnesses?.engine).programs
   function harness(command: string) {
     if (!harnesses || !read) return
     const { engine, name } = harnesses
     const key = harnessKey(engine, command)
     const value = settings.agentCommands?.[key]
-    const path = programs.data?.find(
-      (program) => program.command === command,
-    )?.path
+    const path = detected?.find((program) => program.command === command)?.path
     return {
       label: harnessNames[command],
       wide: true,
@@ -170,7 +171,11 @@ export function SettingsView({
         <HarnessSettings
           key={key}
           command={command}
-          startTerminal={startTerminal}
+          startTerminal={
+            programs.isSuccess && !programs.isFetching
+              ? startTerminal
+              : undefined
+          }
           shell={defaultProfile ?? ''}
           path={path}
           value={value}
@@ -243,9 +248,13 @@ export function SettingsView({
       ]}
     />
   )
-  const defaultLabel = defaultProfile
-    ? `Default (${defaultProfile})`
-    : 'Default'
+  const shownDefault =
+    defaultProfile ??
+    (!queryClient.getQueryData(['terminal-profiles'])
+      ? engineDisplay(queryClient).profiles?.find((profile) => profile.default)
+          ?.name
+      : undefined)
+  const defaultLabel = shownDefault ? `Default (${shownDefault})` : 'Default'
 
   const change = async (next: Settings) => {
     setProblem(undefined)

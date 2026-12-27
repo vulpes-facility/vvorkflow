@@ -889,6 +889,74 @@
                         "items": {
                           "type": "object",
                           "properties": {
+                            "default": {
+                              "type": "boolean"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "additionalProperties": false,
+                          "required": [
+                            "name",
+                            "default"
+                          ]
+                        }
+                      },
+                      "kind": {
+                        "type": "string",
+                        "const": "profiles"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "kind",
+                      "data"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "description": "Local display only. No address, device identifier, grant or error.",
+                        "type": "object",
+                        "properties": {
+                          "enabled": {
+                            "type": "boolean"
+                          },
+                          "managed": {
+                            "type": "boolean"
+                          },
+                          "peers": {
+                            "type": "boolean"
+                          }
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "managed",
+                          "enabled",
+                          "peers"
+                        ]
+                      },
+                      "kind": {
+                        "type": "string",
+                        "const": "access"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "kind",
+                      "data"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
                             "file": {
                               "type": [
                                 "string",
@@ -3333,6 +3401,74 @@
                   "items": {
                     "type": "object",
                     "properties": {
+                      "default": {
+                        "type": "boolean"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "name",
+                      "default"
+                    ]
+                  }
+                },
+                "kind": {
+                  "type": "string",
+                  "const": "profiles"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "kind",
+                "data"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "data": {
+                  "description": "Local display only. No address, device identifier, grant or error.",
+                  "type": "object",
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "managed": {
+                      "type": "boolean"
+                    },
+                    "peers": {
+                      "type": "boolean"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "managed",
+                    "enabled",
+                    "peers"
+                  ]
+                },
+                "kind": {
+                  "type": "string",
+                  "const": "access"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "kind",
+                "data"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "data": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
                       "file": {
                         "type": [
                           "string",
@@ -4132,6 +4268,74 @@
                         "kind": {
                           "type": "string",
                           "const": "facts"
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "kind",
+                        "data"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "default": {
+                                "type": "boolean"
+                              },
+                              "name": {
+                                "type": "string"
+                              }
+                            },
+                            "additionalProperties": false,
+                            "required": [
+                              "name",
+                              "default"
+                            ]
+                          }
+                        },
+                        "kind": {
+                          "type": "string",
+                          "const": "profiles"
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "kind",
+                        "data"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "description": "Local display only. No address, device identifier, grant or error.",
+                          "type": "object",
+                          "properties": {
+                            "enabled": {
+                              "type": "boolean"
+                            },
+                            "managed": {
+                              "type": "boolean"
+                            },
+                            "peers": {
+                              "type": "boolean"
+                            }
+                          },
+                          "additionalProperties": false,
+                          "required": [
+                            "managed",
+                            "enabled",
+                            "peers"
+                          ]
+                        },
+                        "kind": {
+                          "type": "string",
+                          "const": "access"
                         }
                       },
                       "additionalProperties": false,

@@ -195,10 +195,15 @@ Protocol 21 lets the app core keep the last display values in the base engine.
    The engine reads only its memory.
 3. `display.publish` takes the version `at` the start of the read, the key of the source and one typed value.\
    It replaces only the value of that kind for that source and returns the new version.\
-   Workspace rows, engine facts and reachability have separate entries.\
+   Workspace rows, engine facts, terminal profiles and reachability have separate entries.\
+   Engine facts contain only the protocol number, release version and build label from the greeting.\
+   Each profile has only its name and the flag for the default profile.\
    An empty list is an answer. An absent entry has no answer.\
    A connection failure changes only reachability, so the last successful list stays.\
-   Only the base engine can be the source of the sharing list and the inventory of local agents and plugins.\
+   Only the base engine can supply the access summary, the sharing list and the inventory of local agents and plugins.\
+   The access summary has only the flags `enabled`, `managed` and `peers`.\
+   The inventory has detected program paths, instruction file labels, plugin versions and registration status.\
+   It MUST NOT include registration records, file contents, access grants, error messages or usage reports.\
    The app core MUST keep window claims and counts of its own remote drafts out of these entries.
 4. `display.invalidate` takes the current version and a scope.\
    It removes the rows of one workspace from the recent and sharing lists, the local sharing summary, all entries of one engine or all entries of remote engines.\
