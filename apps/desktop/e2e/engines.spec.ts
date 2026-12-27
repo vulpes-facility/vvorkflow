@@ -772,12 +772,16 @@ test('the dialog of the shared workspaces stays open while an action runs and sh
   await expect(hide).toBeFocused()
   await page.mouse.click(4, 4)
   await expect(dialog).toBeVisible()
+  await expect(hide).toBeFocused()
   await page.evaluate(() =>
     window.sharingAnswers!.shift()!('The engine is busy. Try again.'),
   )
   await expect(dialog.getByRole('alert')).toHaveText(
     'The engine is busy. Try again.',
   )
+  await expect(hide).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(dialog.getByRole('button', { name: 'Show notes' })).toBeFocused()
   await expect(dialog.getByRole('status')).toHaveCount(0)
   await expect(close).toBeEnabled()
   await expect(hide).toBeEnabled()

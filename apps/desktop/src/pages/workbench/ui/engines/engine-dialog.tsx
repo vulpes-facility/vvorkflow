@@ -70,7 +70,15 @@ export function EngineDialog({
         else if (!next) close()
       }}
     >
-      <DialogContent showCloseButton={false} finalFocus={finalFocus}>
+      <DialogContent
+        showCloseButton={false}
+        finalFocus={finalFocus}
+        // A press on the scrim while the dialog stays open leaves the focus
+        // where it is, such as on the button of the action.
+        overlay={{
+          onMouseDown: working ? (event) => event.preventDefault() : undefined,
+        }}
+      >
         <DialogTitle>{title}</DialogTitle>
         <form
           className="grid min-w-0 gap-4"
