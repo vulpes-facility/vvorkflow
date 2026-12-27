@@ -2,7 +2,7 @@ import { Channel, convertFileSrc, invoke } from '@tauri-apps/api/core'
 import { z } from 'zod'
 import { protocol } from './protocol.gen.ts'
 import { errorText } from '../lib/error-text'
-import { serialQueue } from '../lib/serial-queue'
+import { serialQueue } from '../lib/timing/serial-queue'
 
 // The types come from `protocol.gen.ts`, which `pnpm generate:protocol` makes
 // from the JSON Schema of the Rust crate `vvorkflow-protocol`.
