@@ -96,9 +96,7 @@ pub(crate) async fn open_external_entry(
         #[cfg(target_os = "macos")]
         chosen,
     };
-    tauri::async_runtime::spawn_blocking(move || open(&opener, resolved, action))
-        .await
-        .map_err(|err| failed(err.to_string()))?
+    crate::blocking::run(move || open(&opener, resolved, action)).await?
 }
 
 /// The checked copy of a remote file. Never interpret an answer from another
@@ -170,12 +168,11 @@ pub(crate) async fn external_entry_apps(
     #[cfg(target_os = "macos")]
     if !router.is_local() {
         let probe = copies.probe(&router, &copy_source(entry)).await?;
-        return tauri::async_runtime::spawn_blocking(move || {
+        return crate::blocking::run(move || {
             let opener = SystemOpener { chosen: None };
             probe.with_empty_file(|path| opener.apps(Some(path)).map_err(failed))
         })
-        .await
-        .map_err(|err| failed(err.to_string()))?;
+        .await?;
     }
     // Linux needs only the portal version until the user selects Open with.
     let resolved = if router.is_local() {
@@ -199,9 +196,7 @@ pub(crate) async fn external_entry_apps(
         #[cfg(target_os = "macos")]
         chosen: None,
     };
-    tauri::async_runtime::spawn_blocking(move || list_apps(&opener, resolved.as_ref()))
-        .await
-        .map_err(|err| failed(err.to_string()))?
+    crate::blocking::run(move || list_apps(&opener, resolved.as_ref())).await?
 }
 
 fn list_apps(opener: &impl Opener, entry: Option<&ResolvedEntry>) -> Result<Vec<App>, EngineError> {

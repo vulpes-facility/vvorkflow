@@ -280,9 +280,7 @@ impl Workbenches {
         // Only the engine that owns a path can resolve its aliases.
         let canonical = if engine.is_none() && matches!(request, Request::WriteWorkspace(_)) {
             let path = PathBuf::from(key);
-            tokio::task::spawn_blocking(move || vvorkflow_engine::RealPath::resolve(path).ok())
-                .await
-                .map_err(|error| browser_error(error.to_string()))?
+            crate::blocking::run(move || vvorkflow_engine::RealPath::resolve(path).ok()).await?
         } else {
             None
         };

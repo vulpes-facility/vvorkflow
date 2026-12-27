@@ -181,7 +181,7 @@ impl Drafts {
     ) -> Result<T, String> {
         let counts = Arc::clone(&self.counts);
         let device = self.device.clone();
-        tokio::task::spawn_blocking(move || {
+        crate::blocking::run(move || {
             let backups = self.backups()?;
             let total = backups.len();
             let mut problem = None;
@@ -203,7 +203,7 @@ impl Drafts {
             }
         })
         .await
-        .map_err(|e| e.to_string())??;
+        .map_err(|e| e.message)??;
         remove().await
     }
 
@@ -214,22 +214,18 @@ impl Drafts {
     ) -> Result<Value, EngineError> {
         match request {
             Request::SaveWorkspaceState(save) => {
-                tokio::task::spawn_blocking(move || self.save(save))
-                    .await
-                    .map_err(failed)?
+                crate::blocking::run(move || self.save(save)).await?
             }
             Request::OpenWorkspace(ref open) if open.watch == Some(true) => send(request).await,
             Request::OpenWorkspace(_) | Request::WriteWorkspace(_) => {
                 let workspace = send(request).await?;
-                tokio::task::spawn_blocking(move || self.restore(workspace))
-                    .await
-                    .map_err(failed)?
+                crate::blocking::run(move || self.restore(workspace)).await?
             }
             // The drafts of this device stay in its own backups, which the
             // remote engine never reads.
             Request::ListRecentWorkspaces(_) => {
                 let mut listed = send(request).await?;
-                tokio::task::spawn_blocking(move || {
+                crate::blocking::run(move || {
                     for entry in listed.as_array_mut().into_iter().flatten() {
                         let drafts = entry["key"].as_str().map(|key| self.drafts_in(key));
                         entry["drafts"] = drafts.into();
@@ -237,13 +233,10 @@ impl Drafts {
                     listed
                 })
                 .await
-                .map_err(failed)
             }
             Request::ForgetWorkspace(ref forget) => {
                 let (this, key) = (self.clone(), forget.key.clone());
-                let drafts = tokio::task::spawn_blocking(move || this.drafts_in(&key))
-                    .await
-                    .map_err(failed)?;
+                let drafts = crate::blocking::run(move || this.drafts_in(&key)).await?;
                 if drafts > 0 {
                     return Err(EngineError {
                         code: ErrorCode::FailedPrecondition,

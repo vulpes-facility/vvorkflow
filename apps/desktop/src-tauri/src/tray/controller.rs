@@ -81,9 +81,18 @@ pub fn start(app: &AppHandle) {
 /// The engines that run now, off the async threads.
 async fn running(app: &AppHandle) -> Vec<LocalEngine> {
     let app = app.clone();
-    tauri::async_runtime::spawn_blocking(move || app.state::<Tray>().running())
+    crate::blocking::run(move || app.state::<Tray>().running())
         .await
         .unwrap_or_default()
+}
+
+/// Whether the engine of `endpoint` runs: its lock is a file, which it
+/// reads off the async threads.
+async fn runs(endpoint: &Endpoint) -> bool {
+    let endpoint = endpoint.clone();
+    crate::blocking::run(move || endpoint.is_running().unwrap_or(false))
+        .await
+        .unwrap_or(false)
 }
 
 fn view(engine: &LocalEngine) -> model::Engine {
@@ -114,10 +123,8 @@ fn next_read(app: &AppHandle) -> u64 {
 async fn refresh(app: &AppHandle) {
     let revision = next_read(app);
     let reader = app.clone();
-    let Ok(running) = tauri::async_runtime::spawn_blocking(move || {
-        engines(&reader.state::<Tray>(), platform::poll)
-    })
-    .await
+    let Ok(running) =
+        crate::blocking::run(move || engines(&reader.state::<Tray>(), platform::poll)).await
     else {
         return;
     };
@@ -377,7 +384,7 @@ async fn stop_engines(app: &AppHandle, engines: &[LocalEngine]) -> Result<(), En
                 sessions.push(count);
             }
             // An engine that stopped by itself in the meantime is no error.
-            Err(_) if !engine.endpoint.is_running().unwrap_or(false) => {}
+            Err(_) if !runs(&engine.endpoint).await => {}
             Err(error) => return Err(error),
         }
     }
@@ -401,7 +408,7 @@ async fn stop_engines(app: &AppHandle, engines: &[LocalEngine]) -> Result<(), En
             views.base.pause(true);
         }
         if let Err(error) = engine.stop(force).await
-            && engine.endpoint.is_running().unwrap_or(false)
+            && runs(&engine.endpoint).await
         {
             if base {
                 views.base.pause(false);
