@@ -625,13 +625,9 @@ fn mail_cli_folder() -> Option<PathBuf> {
 /// it names, so no other user can change the folder. On Windows the folder
 /// is in the profile of the user.
 fn publish_mail_cli(folder: &Path, program: &str) -> std::io::Result<()> {
-    use std::io::Write;
     #[cfg(unix)]
     let folder = &crate::endpoint::owned_folder(folder)?;
-    let mut file = tempfile::NamedTempFile::new_in(folder)?;
-    writeln!(file, "{program}")?;
-    file.persist(folder.join("mail-cli"))?;
-    Ok(())
+    crate::atomic_file::write(&folder.join("mail-cli"), format!("{program}\n").as_bytes())
 }
 
 // Keep the engine's exact version on the shell PATH, without exposing the

@@ -3,8 +3,8 @@
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::{io::Write, path::PathBuf};
 use vvorkflow_protocol::{EngineError, ErrorCode, Request, SaveWorkspaceState};
 
 #[derive(Clone)]
@@ -104,10 +104,7 @@ impl Drafts {
             });
         }
         std::fs::create_dir_all(&self.folder).map_err(failed)?;
-        let mut temp = tempfile::NamedTempFile::new_in(&self.folder).map_err(failed)?;
-        temp.write_all(&bytes).map_err(failed)?;
-        temp.as_file().sync_all().map_err(failed)?;
-        temp.persist(self.path(&backup.key)).map_err(failed)?;
+        vvorkflow_server::atomic_file::write(&self.path(&backup.key), &bytes).map_err(failed)?;
         self.counts
             .lock()
             .insert((self.device.clone(), backup.key), unsaved(&backup.state));

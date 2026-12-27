@@ -9,7 +9,7 @@
 //! folder of the profile is private to the user, and a read opens a link
 //! itself, which is not a regular file.
 use serde::{Serialize, de::DeserializeOwned};
-use std::{io::Write, path::Path};
+use std::path::Path;
 
 /// The folder and the name of the file at `path`.
 fn parts(path: &Path) -> Result<(&Path, &std::ffi::OsStr), String> {
@@ -52,14 +52,10 @@ pub(crate) fn write(path: &Path, value: &impl Serialize) -> Result<(), String> {
         std::fs::create_dir_all(folder).map_err(|e| failure(path, e))?;
         folder.to_path_buf()
     };
-    // A new temporary file is 0600 on Unix.
-    let mut file = tempfile::NamedTempFile::new_in(&folder).map_err(|e| failure(path, e))?;
-    serde_json::to_writer_pretty(&mut file, value).map_err(|e| failure(path, e))?;
-    file.write_all(b"\n").map_err(|e| failure(path, e))?;
-    file.as_file().sync_all().map_err(|e| failure(path, e))?;
-    file.persist(folder.join(name))
-        .map_err(|e| failure(path, e.error))?;
-    Ok(())
+    // The new file is 0600 on Unix.
+    let mut bytes = serde_json::to_vec_pretty(value).map_err(|e| failure(path, e))?;
+    bytes.push(b'\n');
+    crate::atomic_file::write(&folder.join(name), &bytes).map_err(|e| failure(path, e))
 }
 
 fn failure(path: &Path, error: impl std::fmt::Display) -> String {

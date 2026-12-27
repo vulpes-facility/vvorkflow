@@ -266,7 +266,7 @@ pub(crate) fn file_list(
     process.hold(child);
     // The errors have a thread of their own, so that git never waits for
     // the engine to read them.
-    let errors = std::thread::spawn(move || {
+    let errors = crate::sharing::spawn(move || {
         let mut text = Vec::new();
         if let Some(mut errors) = errors {
             let _ = errors.read_to_end(&mut text);

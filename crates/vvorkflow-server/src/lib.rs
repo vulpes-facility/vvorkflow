@@ -3,6 +3,9 @@
 //! WebSocket frames; a text frame holds one JSON message of the envelope of
 //! `vvorkflow-protocol`. `docs/architecture.md` gives the rules.
 
+// The one way to put a file in its place at once, which the app core uses
+// too.
+pub mod atomic_file;
 mod client;
 mod direct;
 #[cfg(any(unix, feature = "host"))]

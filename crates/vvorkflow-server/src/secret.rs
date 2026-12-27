@@ -2,7 +2,7 @@
 //! credential store on Windows, and on macOS and Linux in a file that only
 //! this user can read. The device identity and the mail history use it.
 use std::{
-    io::{self, Read, Write},
+    io::{self, Read},
     path::Path,
 };
 
@@ -16,17 +16,18 @@ pub(crate) fn file(
     create: impl FnOnce() -> io::Result<Vec<u8>>,
 ) -> io::Result<Vec<u8>> {
     if !path.try_exists()? {
-        let folder = path
+        if path
             .parent()
-            .ok_or_else(|| io::Error::other("A secret needs a folder."))?;
-        let mut file = tempfile::NamedTempFile::new_in(folder)?;
-        file.write_all(&create()?)?;
-        file.as_file().sync_all()?;
-        // Two processes can start at once. Both must read the one that wins.
-        if let Err(e) = file.persist_noclobber(path)
-            && e.error.kind() != io::ErrorKind::AlreadyExists
+            .is_none_or(|folder| folder.as_os_str().is_empty())
         {
-            return Err(e.error);
+            return Err(io::Error::other("A secret needs a folder."));
+        }
+        let staged = crate::atomic_file::Staged::new(path, &create()?)?;
+        // Two processes can start at once. Both must read the one that wins.
+        if let Err(e) = staged.create(path)
+            && e.kind() != io::ErrorKind::AlreadyExists
+        {
+            return Err(e);
         }
     }
     let mut data = Vec::new();

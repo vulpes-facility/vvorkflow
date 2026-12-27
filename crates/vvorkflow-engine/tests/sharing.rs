@@ -3,6 +3,9 @@
 //! owner shared on this computer, with the projects that they showed then,
 //! unless the owner hid them.
 
+// A test thread is a caller of the engine, as a thread of the engine process is.
+#![allow(clippy::disallowed_methods)]
+
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};

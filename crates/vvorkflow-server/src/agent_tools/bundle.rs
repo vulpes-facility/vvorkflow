@@ -297,17 +297,15 @@ pub(super) fn codex(
         selected["enabled"] = value(true);
         plugins.insert(&id, Item::Table(selected));
     }
-    let mut file = tempfile::NamedTempFile::new_in(&dirs.codex).map_err(io_error)?;
-    file.write_all(config.to_string().as_bytes())
-        .map_err(io_error)?;
-    file.as_file().sync_all().map_err(io_error)?;
+    let file =
+        crate::atomic_file::Staged::new(&path, config.to_string().as_bytes()).map_err(io_error)?;
     if read()? != before {
         return Err("Codex settings changed. Retry the operation.".into());
     }
     if before.is_some() {
-        file.persist(path)
+        file.replace(&path)
     } else {
-        file.persist_noclobber(path)
+        file.create(&path)
     }
     .map_err(|e| e.to_string())?;
     Ok(())
