@@ -127,7 +127,7 @@ impl Instance {
                 Ok(stream) => {
                     let open = open.clone();
                     tokio::spawn(async move {
-                        let _ = answer(stream, open.as_ref()).await;
+                        let _ = answer(stream, open).await;
                     });
                 }
                 // A process of another user, or a client that left at once.
@@ -137,9 +137,9 @@ impl Instance {
     }
 }
 
-async fn answer<F>(stream: ServerStream, open: &F) -> io::Result<()>
+async fn answer<F>(stream: ServerStream, open: Arc<F>) -> io::Result<()>
 where
-    F: Fn(Vec<String>) -> Result<(), String>,
+    F: Fn(Vec<String>) -> Result<(), String> + Send + Sync + 'static,
 {
     let mut reader = BufReader::new(stream);
     let mut message = Vec::new();
@@ -152,7 +152,10 @@ where
     .await
     .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))??;
     let folders: Vec<String> = serde_json::from_slice(&message)?;
-    let reply = if open(folders).is_ok() {
+    // The window that owns the first folder comes from its real path, which
+    // reads the file system, so `open` runs off the async threads.
+    let opened = crate::blocking::run(move || open(folders)).await;
+    let reply = if matches!(opened, Ok(Ok(()))) {
         OPENED
     } else {
         FAILED

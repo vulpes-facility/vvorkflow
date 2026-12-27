@@ -136,7 +136,6 @@ impl Workbenches {
     /// action in this window (`docs/architecture/peers.md`, "Connection
     /// manager").
     pub fn engine_list(&self, label: &str, mut list: EngineList) -> EngineList {
-        list.remote_enabled = Some(vvorkflow_server::access::configured(&self.settings));
         let views = self.views.lock().unwrap();
         list.open_engines = views
             .values()
@@ -289,9 +288,7 @@ impl Workbenches {
         // Only the engine that owns a path can resolve its aliases.
         let canonical = if engine.is_none() && matches!(request, Request::WriteWorkspace(_)) {
             let path = PathBuf::from(key);
-            tokio::task::spawn_blocking(move || vvorkflow_engine::RealPath::resolve(path).ok())
-                .await
-                .map_err(|error| browser_error(error.to_string()))?
+            crate::blocking::run(move || vvorkflow_engine::RealPath::resolve(path).ok()).await?
         } else {
             None
         };
@@ -685,9 +682,6 @@ mod tests {
         assert!(views.settings_recipients(Some("workbench-2")).is_empty());
     }
 
-    // Start on a saved engine whose credential the app could not read, then
-    // Retry access while the engine is offline: the read fills the shared
-    // cache, the connection fails, and the window keeps its failed router.
     #[test]
     fn a_route_change_keeps_only_its_own_sidebar() {
         let views = three_windows();
@@ -701,6 +695,26 @@ mod tests {
         assert!(views.layout("main").is_none());
     }
 
+    #[test]
+    fn the_window_keeps_the_listener_state_and_the_trust_file_error() {
+        let views = three_windows();
+        let catalog = EngineList {
+            remote_enabled: Some(true),
+            paired_problem: Some("Cannot read the trust file.".into()),
+            ..Default::default()
+        };
+        let list = views.engine_list("main", catalog);
+        assert_eq!(list.open_engines, ["peer"]);
+        assert_eq!(list.remote_enabled, Some(true));
+        assert_eq!(
+            list.paired_problem.as_deref(),
+            Some("Cannot read the trust file.")
+        );
+    }
+
+    // Start on a saved engine whose credential the app could not read, then
+    // Retry access while the engine is offline: the read fills the shared
+    // cache, the connection fails, and the window keeps its failed router.
     #[test]
     fn a_window_keeps_retry_until_its_router_is_replaced() {
         let views = three_windows();

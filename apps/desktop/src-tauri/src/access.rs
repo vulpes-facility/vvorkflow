@@ -20,6 +20,13 @@ pub fn changed(app: &AppHandle) {
     }
 }
 
+// On Unix the socket path depends on the canonical runtime directory.
+pub(super) async fn endpoint() -> Result<Endpoint, String> {
+    crate::blocking::run(Endpoint::of_user)
+        .await
+        .map_err(|e| e.message)?
+}
+
 pub async fn control(app: &AppHandle, action: Action) -> Result<access::State, String> {
     let router = app
         .state::<super::Workbenches>()
@@ -32,7 +39,7 @@ pub async fn control(app: &AppHandle, action: Action) -> Result<access::State, S
         }))
         .await
         .map_err(|e| e.message)?;
-    let endpoint = Endpoint::of_user()?;
+    let endpoint = endpoint().await?;
     if !matches!(action, Action::Read) && !access::settings(&endpoint, Action::Read).await?.peers {
         return Err(
             "Restart the local engine with the updated version to manage peer connections.".into(),
@@ -40,8 +47,8 @@ pub async fn control(app: &AppHandle, action: Action) -> Result<access::State, S
     }
     let mut state = access::settings(&endpoint, action).await?;
     if state.enabled.is_none() && state.managed {
-        let views = app.state::<super::Workbenches>();
-        state.enabled = Some(state.address.is_some() || access::configured(&views.settings));
+        let configured = super::remote_enabled(app).await.map_err(|e| e.message)?;
+        state.enabled = Some(state.address.is_some() || configured);
     }
     Ok(state)
 }
@@ -95,10 +102,9 @@ pub async fn local_access(app: AppHandle, action: Action) -> Result<access::Stat
         let engine = format!("{}{id}", super::engines::PEER);
         super::drafts_of(&views, engine.clone())
             .forget(|| async {
-                app.state::<super::SettingsFile>()
-                    .forget_engine(&engine)
+                super::forget_settings(&app, &engine)
+                    .await
                     .map_err(|e| e.message)?;
-                engines.unselect(&engine).map_err(|e| e.message)?;
                 control(&app, action).await
             })
             .await?
@@ -111,7 +117,11 @@ pub async fn local_access(app: AppHandle, action: Action) -> Result<access::Stat
     if binding {
         views.set_remote_enabled(state.address.is_some()).await;
         if state.address.is_none() {
-            engines.select(None).map_err(|e| e.message)?;
+            let handle = app.clone();
+            crate::blocking::run(move || handle.state::<Engines>().select(None))
+                .await
+                .and_then(|selected| selected)
+                .map_err(|e| e.message)?;
         }
     }
     super::sync_mail(app.clone()).await;
@@ -137,7 +147,7 @@ pub async fn local_sharing(
         .await
         .map_err(|e| e.message)?;
     let at = views.base.version().await;
-    let state = access::sharing(&Endpoint::of_user()?, action).await;
+    let state = access::sharing(&endpoint().await?, action).await;
     if let Ok(shared) = &state {
         if shared.problem.is_some() {
             views.base.invalidate(DisplayScope::Sharing).await;
@@ -227,7 +237,7 @@ pub fn pairing_decision(
 async fn connect(app: &AppHandle, target: Option<Target>, review: Review) -> Result<(), String> {
     require_enabled(app).await.map_err(|e| e.message)?;
     let Some(target) = target else {
-        return access::receive(&Endpoint::of_user()?, review).await;
+        return access::receive(&endpoint().await?, review).await;
     };
     let name = target.name.trim();
     if name.is_empty() || name.chars().count() > 64 {
@@ -244,7 +254,7 @@ async fn connect(app: &AppHandle, target: Option<Target>, review: Review) -> Res
             "This address is already saved. Remove the old connection to pair again.".into(),
         );
     }
-    access::pair(&Endpoint::of_user()?, name.to_owned(), &address, review).await
+    access::pair(&endpoint().await?, name.to_owned(), &address, review).await
 }
 
 #[tauri::command]

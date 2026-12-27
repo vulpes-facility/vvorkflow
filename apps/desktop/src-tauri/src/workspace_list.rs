@@ -116,7 +116,7 @@ async fn saved_router(app: AppHandle, engine: RemoteEngine) -> EngineState {
     // A timeout cannot stop a blocking read that has started. Prompt::Never
     // keeps it from waiting for a dialog, and the read holds no catalog lock.
     // A late router drops without a request, so it never connects.
-    tokio::task::spawn_blocking(move || {
+    crate::blocking::run(move || {
         let settings = &app.state::<Workbenches>().settings;
         let engines = app.state::<Engines>();
         let target = engines.target(&engine, Prompt::Never)?;
@@ -125,8 +125,7 @@ async fn saved_router(app: AppHandle, engine: RemoteEngine) -> EngineState {
         }
         engine_client(Some(target), settings.clone())
     })
-    .await
-    .map_err(|error| browser_error(error.to_string()))?
+    .await?
 }
 
 // Only simultaneous reads share a result. It has no window claims, and
@@ -197,14 +196,51 @@ fn changed() -> Unlisted {
     }
 }
 
-fn saved(views: &Workbenches, engines: &Engines, id: &str) -> Result<RemoteEngine, Unlisted> {
-    if !vvorkflow_server::access::configured(&views.settings) {
-        return Err(Unlisted {
-            message: "Remote connections are off.".into(),
-            settings: true,
-        });
+// A paired engine lookup reads the trust file. Read it and the listener
+// settings off the runtime worker, both before and after the request.
+async fn saved(app: &AppHandle, id: &str) -> Result<RemoteEngine, EngineError> {
+    let (app, id) = (app.clone(), id.to_owned());
+    crate::blocking::run(move || {
+        if !vvorkflow_server::access::configured(&app.state::<Workbenches>().settings) {
+            return Err(browser_error("Remote connections are off.".into()));
+        }
+        app.state::<Engines>().find(&id)
+    })
+    .await?
+}
+
+async fn read_source(
+    app: &AppHandle,
+    views: &Workbenches,
+    id: &Option<String>,
+    flight: &Arc<Flight>,
+) -> Listing {
+    let binding = match id {
+        Some(key) => Some(saved(app, key).await.map_err(unusable)?),
+        None => None,
+    };
+    if !views.lists.current(id, flight) {
+        return Err(changed());
     }
-    engines.find(id).map_err(unusable)
+    let source = match &binding {
+        None => Source::Window(views.base.router()),
+        Some(remote) => views
+            .engines()
+            .into_iter()
+            .find(|(key, _)| key == id)
+            .map_or_else(
+                || Source::Saved(remote.clone()),
+                |(_, router)| Source::Window(router),
+            ),
+    };
+    let drafts = id.clone().map(|key| drafts_of(views, key));
+    let answer = listing(source, drafts, |engine| saved_router(app.clone(), engine)).await;
+    if let Some(remote) = binding
+        && saved(app, &remote.id).await.as_ref().ok() != Some(&remote)
+    {
+        return Err(changed());
+    }
+    answer
 }
 
 // All sections start independently. A slow or offline peer cannot delay
@@ -215,39 +251,13 @@ async fn refresh(
     id: &Option<String>,
     flight: &Arc<Flight>,
 ) -> Listing {
-    let engines = app.state::<Engines>();
     let deadline = tokio::time::Instant::now() + ANSWER_TIME;
     for attempt in 0..2 {
         let at = views.base.version().await;
-        if !views.lists.current(id, flight) {
-            return Err(changed());
-        }
-        let binding = id
-            .as_deref()
-            .map(|key| saved(views, &engines, key))
-            .transpose()?;
-        let source = match &binding {
-            None => Source::Window(views.base.router()),
-            Some(remote) => views
-                .engines()
-                .into_iter()
-                .find(|(key, _)| key == id)
-                .map_or_else(
-                    || Source::Saved(remote.clone()),
-                    |(_, router)| Source::Window(router),
-                ),
-        };
-        let drafts = id.clone().map(|key| drafts_of(views, key));
-        let read = listing(source, drafts, |engine| saved_router(app.clone(), engine));
-        let answer = tokio::time::timeout_at(deadline, read)
+        let answer = tokio::time::timeout_at(deadline, read_source(app, views, id, flight))
             .await
             .unwrap_or_else(|_| Err(browser_error("The engine does not answer.".into()).into()));
         if !views.lists.current(id, flight) {
-            return Err(changed());
-        }
-        if let Some(remote) = binding
-            && saved(views, &engines, &remote.id).as_ref().ok() != Some(&remote)
-        {
             return Err(changed());
         }
         if answer.as_ref().is_err_and(|error| error.settings) {
@@ -375,7 +385,7 @@ pub async fn forget_workspace(
     let via = forget_via(
         views.engines(),
         engine.as_deref(),
-        vvorkflow_server::access::configured(&views.settings),
+        super::remote_enabled(&app).await?,
     )?;
     let temporary = !matches!(via, Via::Window(_));
     let forgotten = (engine.clone(), key.clone());
@@ -383,7 +393,7 @@ pub async fn forget_workspace(
         let asker = match via {
             Via::Window(router) => router?,
             Via::Saved(id) => {
-                let saved = app.state::<Engines>().find(&id)?;
+                let saved = saved(&app, &id).await?;
                 saved_router(app, saved).await?
             }
             Via::Local => views.base.router()?,
